@@ -47,6 +47,94 @@ where
     deserializer.deserialize_map(JsonObject)
 }
 
+fn visit_distinct_map<'de, A, K, V, M>(
+    mut access: A,
+    mut out: M,
+    contains: impl Fn(&M, &K) -> bool,
+    mut insert: impl FnMut(&mut M, K, V),
+) -> Result<M, A::Error>
+where
+    A: MapAccess<'de>,
+    K: Deserialize<'de> + Display,
+    V: Deserialize<'de>,
+{
+    while let Some(key) = access.next_key::<K>()? {
+        if contains(&out, &key) {
+            return Err(A::Error::custom(format!("duplicate key {key}")));
+        }
+        let value = access
+            .next_value::<V>()
+            .map_err(|error| A::Error::custom(format!("key {key}: {error}")))?;
+        insert(&mut out, key, value);
+    }
+    Ok(out)
+}
+
+struct OrderedSeq<S> {
+    state: S,
+    unsorted: bool,
+    restated: bool,
+}
+
+impl<S> OrderedSeq<S> {
+    fn new(state: S) -> Self {
+        Self {
+            state,
+            unsorted: false,
+            restated: false,
+        }
+    }
+
+    fn finish<E: Error>(
+        self,
+        unsorted_note: &'static str,
+        restated_note: &'static str,
+    ) -> Result<S, E> {
+        if self.unsorted {
+            read_session::repair(Repair::Spelling, &|| unsorted_note.into());
+        }
+        if self.restated {
+            read_session::repair(Repair::Spelling, &|| restated_note.into());
+        }
+        Ok(self.state)
+    }
+
+    fn step<'de, A: SeqAccess<'de>, K, V>(
+        &mut self,
+        key: K,
+        value: V,
+        existing: impl Fn(&S, &K) -> Option<&V>,
+        last: impl Fn(&S) -> Option<&K>,
+        insert: impl FnOnce(&mut S, K, V),
+        duplicate_msg: impl FnOnce(&K) -> String,
+        conflict_msg: impl FnOnce(&K) -> String,
+        unsorted_msg: impl FnOnce(&K) -> String,
+    ) -> Result<(), A::Error>
+    where
+        K: Ord,
+        V: PartialEq,
+    {
+        if let Some(held) = existing(&self.state, &key) {
+            if !read_session::active() {
+                return Err(A::Error::custom(duplicate_msg(&key)));
+            }
+            if *held != value {
+                return Err(A::Error::custom(conflict_msg(&key)));
+            }
+            self.restated = true;
+            return Ok(());
+        }
+        if last(&self.state).is_some_and(|last| key < *last) {
+            if !read_session::active() {
+                return Err(A::Error::custom(unsorted_msg(&key)));
+            }
+            self.unsorted = true;
+        }
+        insert(&mut self.state, key, value);
+        Ok(())
+    }
+}
+
 struct JsonObject;
 
 impl<'de> Visitor<'de> for JsonObject {
@@ -56,18 +144,15 @@ impl<'de> Visitor<'de> for JsonObject {
         formatter.write_str("a JSON object whose keys are distinct")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
-        let mut fields = serde_json::Map::new();
-        while let Some(key) = access.next_key::<String>()? {
-            if fields.contains_key(&key) {
-                return Err(A::Error::custom(format!("duplicate key {key}")));
-            }
-            let JsonValue(value) = access
-                .next_value::<JsonValue>()
-                .map_err(|error| A::Error::custom(format!("key {key}: {error}")))?;
-            fields.insert(key, value);
-        }
-        Ok(fields)
+    fn visit_map<A: MapAccess<'de>>(self, access: A) -> Result<Self::Value, A::Error> {
+        visit_distinct_map(
+            access,
+            serde_json::Map::new(),
+            serde_json::Map::contains_key,
+            |fields, key, JsonValue(value)| {
+                fields.insert(key, value);
+            },
+        )
     }
 }
 
@@ -148,26 +233,23 @@ where
         formatter.write_str("a map whose keys are distinct")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
-        let mut map = BTreeMap::new();
-        while let Some(key) = access.next_key::<K>()? {
-            if map.contains_key(&key) {
-                return Err(A::Error::custom(format!("duplicate key {key}")));
-            }
-            let value = access
-                .next_value::<V>()
-                .map_err(|error| A::Error::custom(format!("key {key}: {error}")))?;
-            map.insert(key, value);
-        }
-        Ok(map)
+    fn visit_map<A: MapAccess<'de>>(self, access: A) -> Result<Self::Value, A::Error> {
+        visit_distinct_map(
+            access,
+            BTreeMap::new(),
+            BTreeMap::contains_key,
+            |map, key, value: V| {
+                map.insert(key, value);
+            },
+        )
     }
 }
 
 /// A map with a key that is not a JSON string, as `[key, value]` pairs.
 pub mod pairs {
     use super::{
-        fmt, read_session, BTreeMap, Debug, Deserialize, Deserializer, Error, PhantomData, Repair,
-        SeqAccess, Serialize, SerializeSeq, Serializer, Visitor,
+        fmt, BTreeMap, Debug, Deserialize, Deserializer, PhantomData, SeqAccess, Serialize,
+        SerializeSeq, Serializer, Visitor,
     };
 
     /// Writes the entries in key order.
@@ -214,45 +296,25 @@ pub mod pairs {
             }
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
-                let mut out = BTreeMap::new();
-                let mut unsorted = false;
-                let mut restated = false;
+                let mut seq = super::OrderedSeq::new(BTreeMap::new());
                 while let Some((key, value)) = access.next_element::<(K, V)>()? {
-                    if let Some(held) = out.get(&key) {
-                        if !read_session::active() {
-                            return Err(A::Error::custom(format_args!(
-                                "key {key:?} is stated twice"
-                            )));
-                        }
-                        if *held != value {
-                            return Err(A::Error::custom(format_args!(
-                                "key {key:?} is stated twice with different values"
-                            )));
-                        }
-                        restated = true;
-                        continue;
-                    }
-                    if out.last_key_value().is_some_and(|(last, _)| key < *last) {
-                        if !read_session::active() {
-                            return Err(A::Error::custom(format_args!(
-                                "key {key:?} is out of key order"
-                            )));
-                        }
-                        unsorted = true;
-                    }
-                    out.insert(key, value);
+                    seq.step::<A, K, V>(
+                        key,
+                        value,
+                        BTreeMap::get,
+                        |map| map.last_key_value().map(|(last, _)| last),
+                        |map, key, value| {
+                            map.insert(key, value);
+                        },
+                        |key| format!("key {key:?} is stated twice"),
+                        |key| format!("key {key:?} is stated twice with different values"),
+                        |key| format!("key {key:?} is out of key order"),
+                    )?;
                 }
-                if unsorted {
-                    read_session::repair(Repair::Spelling, &|| {
-                        "a pair map states its keys out of order".into()
-                    });
-                }
-                if restated {
-                    read_session::repair(Repair::Spelling, &|| {
-                        "a pair map states a key twice with one value".into()
-                    });
-                }
-                Ok(out)
+                seq.finish(
+                    "a pair map states its keys out of order",
+                    "a pair map states a key twice with one value",
+                )
             }
         }
 
@@ -263,8 +325,8 @@ pub mod pairs {
 /// A set, as an array sorted by value.
 pub mod set {
     use super::{
-        fmt, read_session, BTreeSet, Deserialize, Deserializer, Error, PhantomData, Repair,
-        SeqAccess, Serialize, Serializer, Visitor,
+        fmt, BTreeSet, Deserialize, Deserializer, PhantomData, SeqAccess, Serialize, Serializer,
+        Visitor,
     };
 
     /// Writes the members in order.
@@ -301,36 +363,25 @@ pub mod set {
             }
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
-                let mut out = BTreeSet::new();
-                let mut unsorted = false;
-                let mut restated = false;
+                let mut seq = super::OrderedSeq::new(BTreeSet::new());
                 while let Some(value) = access.next_element::<T>()? {
-                    if out.contains(&value) {
-                        if !read_session::active() {
-                            return Err(A::Error::custom("a set states a member twice"));
-                        }
-                        restated = true;
-                        continue;
-                    }
-                    if out.last().is_some_and(|last| value < *last) {
-                        if !read_session::active() {
-                            return Err(A::Error::custom("a set states a member out of order"));
-                        }
-                        unsorted = true;
-                    }
-                    out.insert(value);
+                    seq.step::<A, T, ()>(
+                        value,
+                        (),
+                        |set, key| set.contains(key).then_some(&()),
+                        BTreeSet::last,
+                        |set, key, ()| {
+                            set.insert(key);
+                        },
+                        |_| "a set states a member twice".into(),
+                        |_| "a set states a member twice".into(),
+                        |_| "a set states a member out of order".into(),
+                    )?;
                 }
-                if unsorted {
-                    read_session::repair(Repair::Spelling, &|| {
-                        "a set states its members out of order".into()
-                    });
-                }
-                if restated {
-                    read_session::repair(Repair::Spelling, &|| {
-                        "a set states a member twice".into()
-                    });
-                }
-                Ok(out)
+                seq.finish(
+                    "a set states its members out of order",
+                    "a set states a member twice",
+                )
             }
         }
 
