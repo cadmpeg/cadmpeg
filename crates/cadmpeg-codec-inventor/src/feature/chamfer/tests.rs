@@ -68,10 +68,12 @@ fn indexes() -> PmDcU32List {
 #[test]
 fn an_empty_edge_item_leaves_the_listed_edges_of_a_chamfer() {
     let (source, mut properties) = fixture(0);
-    properties[0].kind = PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::EdgeCollection,
-        items: reference_list(&[3, 8]),
-    };
+    properties[0].edit(|payload| {
+        payload.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::EdgeCollection,
+            items: reference_list(&[3, 8]),
+        };
+    });
     properties.push(test_property(
         7,
         PmDcFeaturePropertyKind::EdgeItem {
