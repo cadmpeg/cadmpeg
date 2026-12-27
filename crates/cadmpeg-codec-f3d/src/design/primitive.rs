@@ -51,7 +51,7 @@ fn size(value: f64, record: u32) -> Size {
 }
 
 fn frame(matrix: SketchPlacementMatrix) -> Option<Transform> {
-    let [x, y, z, _] = matrix.value.rows();
+    let [x, y, z, _] = matrix.rows();
     Transform::affine([x, y, z].map(|[x, y, z, translation]| [x, y, z, translation * MM_PER_CM]))
 }
 
@@ -233,7 +233,7 @@ fn box_frame(
         ])?;
         return Some((frame, None));
     };
-    let [x, y, z, _] = matrix.rows();
+    let [x, y, z, _] = matrix.value.rows();
     let local = Transform::affine([x, y, z].map(|[x, y, z, translation]| {
         [
             x,

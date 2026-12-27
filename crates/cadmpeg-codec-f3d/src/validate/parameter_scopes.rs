@@ -1491,7 +1491,7 @@ pub(super) fn validate_parameter_scopes(
                             &selection.legacy_external_identity,
                         ) {
                             (None, None) => return true,
-                            (Some(identity), None) => identity.selector_asset_id_offset(),
+                            (Some(identity), None) => identity.selector().selector_asset_id_offset,
                             (None, Some(identity)) => identity.selector_asset_id_offset,
                             (Some(_), Some(_)) => return false,
                         };
