@@ -85,11 +85,11 @@ pub struct F3zDecodedMember {
 #[derive(Debug, Default)]
 pub(super) struct RootWalk {
     pub(super) skipped_history: bool,
-    pub(super) body_states: std::collections::BTreeSet<String>,
+    pub(super) facts: crate::design_v11::records::HistoryFacts,
     pub(super) scope_histories: std::collections::HashMap<String, String>,
     pub(super) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
-    pub(super) body_slots: crate::design_v11::records::BodySlotIndex,
+    pub(super) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
 }
 
@@ -158,8 +158,9 @@ impl F3zDecodedMember {
             bytes.add(key.len())?;
             bytes.add(16)?;
         }
-        for state in &self.walk.body_states {
-            bytes.add(state.len())?;
+        let facts = &self.walk.facts;
+        for text in facts.body_states.iter().chain(facts.items.texts()) {
+            bytes.add(text.len())?;
         }
         for (scope, history) in &self.walk.scope_histories {
             bytes.add(scope.len())?;
@@ -700,10 +701,12 @@ impl<'a> F3zSession<'a> {
                         skipped_history: local.depth() == DecodeDepth::Design
                             && !local.wants(cadmpeg_core::decode::Product::StoredStates)
                             && crate::decode::source_has_history_records(scan),
-                        body_states: std::mem::take(&mut decoded.records.body_states),
+                        facts: decoded.records.take_history_facts(),
                         scope_histories: std::mem::take(&mut decoded.scope_histories),
                         history_owners: std::mem::take(&mut decoded.history_owners),
-                        body_slots: std::mem::take(&mut decoded.records.body_slots),
+                        removed_occurrences: std::mem::take(
+                            &mut decoded.records.removed_occurrences,
+                        ),
                         body_tails: decoded.tail_nodes.take().unwrap_or_default(),
                     };
                     Ok((decoded.into_decoded(), poses, sources, joints, walk))

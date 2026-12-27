@@ -57,15 +57,14 @@ use crate::brep::emit::{
 use crate::brep::geometry::{
     analytic_procedural_surface, coedge_pcurve_interval, coedge_pcurve_ref, collect_carrier,
     decode_curve, decode_surface, pcurve_inline_tail_flags, pcurve_uv_offset,
-    procedural_surface_definition_is_exact_carrier, record_reversed,
-    reverse_procedural_curve_definition, straight_parameter_scale, tolerant_coedge_extension,
-    tolerant_coedge_interval, tolerant_coedge_parameter_start, vertex_point_ref, ExtensionTail,
+    procedural_surface_definition_is_exact_carrier, read_tolerant_coedge_extension,
+    record_reversed, reverse_procedural_curve_definition, straight_parameter_scale,
+    tolerant_coedge_interval, tolerant_coedge_parameter_start, vertex_point_ref,
 };
 use crate::brep::line_pcurves::{line_of, same_values, EVALUATION_ROUNDING};
 use crate::brep::records::BodyNativeKey;
 use crate::brep::topology::intcurve_recovery::{
     edge_endpoints_and_tolerance, edge_raw_range, recover_cacheless_intcurve_with, EdgeUseContext,
-    RecoveredCurve,
 };
 use crate::brep::{
     count_kind, ApproximatedProceduralCurveEdge, AsmBrep, Carriers, ProceduralCurveSource, Stats,
@@ -287,10 +286,7 @@ fn compute_surface_unit_inner(
             let ns = ns?;
             if untyped {
                 cached_unknown.insert(slot, ns.cache_fit_tolerance().map(FitTolerance::get));
-                count_kind(
-                    &mut stats.other_record_kinds,
-                    crate::brep::stats::CACHED_SURFACE_UNTYPED,
-                );
+                crate::brep::stats::count_cached_surface(&mut stats, surf_rec, token_table);
             }
             carriers.surface_geo.insert(
                 slot,
@@ -344,7 +340,10 @@ fn compute_surface_unit_inner(
             unqualified_surface_id,
             &mut carriers,
             &mut cached_unknown,
-            minter.format(),
+            super::super::emit::SurfaceEmitContext {
+                format: minter.format(),
+                token_table,
+            },
         )?;
         if emission == SurfaceEmission::Undecoded {
             undecoded_carrier = true;
@@ -893,23 +892,13 @@ fn compute_curve_unit_inner<'s>(
                 &surface_lookup,
                 &uses,
             )? {
-                Some(RecoveredCurve::Exact(curve)) => {
+                Some(recovered) => {
+                    recovered.count_in(&mut stats);
+                    approximated_residual = recovered.max_residual;
                     carriers.curve_geo.insert(
                         cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(recovered.curve)),
                     );
-                    stats.nurbs_curves += 1;
-                }
-                Some(RecoveredCurve::Approximated {
-                    curve,
-                    max_residual,
-                }) => {
-                    approximated_residual = Some(max_residual);
-                    carriers.curve_geo.insert(
-                        cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    );
-                    stats.nurbs_curves += 1;
                 }
                 None => {
                     sticky_undecoded = true;
@@ -960,23 +949,13 @@ fn compute_curve_unit_inner<'s>(
                 &surface_lookup,
                 &uses,
             )? {
-                Some(RecoveredCurve::Exact(curve)) => {
+                Some(recovered) => {
+                    recovered.count_in(&mut stats);
+                    approximated_residual = recovered.max_residual;
                     carriers.curve_geo.insert(
                         cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(recovered.curve)),
                     );
-                    stats.nurbs_curves += 1;
-                }
-                Some(RecoveredCurve::Approximated {
-                    curve,
-                    max_residual,
-                }) => {
-                    approximated_residual = Some(max_residual);
-                    carriers.curve_geo.insert(
-                        cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    );
-                    stats.nurbs_curves += 1;
                 }
                 None => {
                     sticky_undecoded = true;
@@ -1323,6 +1302,7 @@ pub(crate) struct CoedgeUnitResult {
 }
 
 pub(super) fn compute_coedge_unit(
+    ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
     ce_slot: i64,
     pcurve_unit: Option<&RawPcurveUnitResult>,
@@ -1377,45 +1357,17 @@ pub(super) fn compute_coedge_unit(
                 let parameter_range = FiniteVector::new([*start, *end]).ok_or_else(|| {
                     CodecError::malformed("tolerant coedge parameter interval must be finite")
                 })?;
-                let extension = match save_format_major {
-                    Some(218..=224) => {
-                        tolerant_coedge_extension(r, parameter_start + 2, ExtensionTail::RecordEnd)
-                    }
-                    Some(major) if major > 224 => {
-                        tolerant_coedge_extension(r, parameter_start + 2, ExtensionTail::LongZero)
-                    }
-                    Some(214 | 216..=217) => match chunk_at(flags, r, parameter_start + 2) {
-                        Some(Token::Ref(target)) => {
-                            Some(crate::brep::records::TolerantCoedgeExtension::Reference {
-                                target: (*target >= 0).then_some(*target),
-                            })
-                        }
-                        None => Some(crate::brep::records::TolerantCoedgeExtension::None {}),
-                        Some(_) => None,
-                    },
-                    Some(213 | 215) => {
-                        count_kind(
-                            &mut stats.other_record_kinds,
-                            crate::brep::stats::TCOEDGE_EXTENSION_UNSETTLED,
-                        );
-                        Some(crate::brep::records::TolerantCoedgeExtension::None {})
-                    }
-                    Some(_) => Some(crate::brep::records::TolerantCoedgeExtension::None {}),
-                    None => None,
-                };
-                let row = match extension {
-                    Some(extension) => (parameter_range, extension),
-                    None => {
-                        count_kind(
-                            &mut stats.other_record_kinds,
-                            crate::brep::stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
-                        );
-                        (
-                            parameter_range,
-                            crate::brep::records::TolerantCoedgeExtension::None {},
-                        )
-                    }
-                };
+                let read = read_tolerant_coedge_extension(
+                    ctx,
+                    r,
+                    save_format_major,
+                    token_table,
+                    |index| graph.record(index),
+                )?;
+                if let Some(loss) = read.loss {
+                    count_kind(&mut stats.other_record_kinds, loss);
+                }
+                let row = (parameter_range, read.extension);
                 Some(row)
             }
             _ => None,

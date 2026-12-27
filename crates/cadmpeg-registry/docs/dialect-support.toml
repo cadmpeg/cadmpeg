@@ -33,10 +33,13 @@
 #   site.
 #
 #   Each `[format.<id>]` block declares the published level and the `scored`
-#   rows that level covers. A fixture-backed read level or a recorded
-#   evaluation is a floor for its row, not a ceiling for the format: a value
-#   below the declared level does not contradict it. The renderer prints the
-#   declared level and prints each row's read cell verbatim.
+#   rows that level covers. Optional `inapplicable` (ascending ladder digits
+#   exempt under scoring rule 3) and `extras` (per-domain capabilities above
+#   what the cumulative level and synthesis rows establish) feed the root
+#   README summary tables. A fixture-backed read level or a recorded evaluation
+#   is a floor for its row, not a ceiling for the format: a value below the
+#   declared level does not contradict it. The renderer prints the declared
+#   level and prints each row's read cell verbatim.
 #
 # How the write cell is chosen. There are two write capabilities, and the
 # column never conflates them.
@@ -75,6 +78,7 @@
 
 [format.iges]
 level = 9
+inapplicable = [4, 6]
 scored = [
   "iges:4.0-fixed-ascii",
   "iges:5.0-fixed-ascii",
@@ -85,6 +89,8 @@ scored = [
 
 [format.step]
 level = 8
+inapplicable = [4, 6]
+extras = { write_geometry = "full" }
 scored = [
   "step:ap203-e1",
   "step:ap203-e2",
@@ -97,6 +103,7 @@ scored = [
 
 [format.rhino]
 level = 3
+extras = { read_design = "partial" }
 scored = [
   "rhino:archive-2",
   "rhino:archive-3",
@@ -109,14 +116,17 @@ scored = [
 
 [format.fcstd]
 level = 5
+extras = { write_design = "partial" }
 scored = ["fcstd:schema-4"]
 
 [format.f3d]
 level = 5
+extras = { write_design = "partial" }
 scored = ["f3d:manifest-3-2-0-0", "f3d:f3z-multi-document"]
 
 [format.catia]
 level = 3
+extras = { read_design = "partial" }
 scored = [
   "catia:standard-nested",
   "catia:fbb-only",
@@ -128,18 +138,22 @@ scored = [
 
 [format.creo]
 level = 1
+extras = { read_geometry = "partial", read_design = "partial" }
 scored = ["creo:depdb", "creo:nd", "creo:legacy-ascii"]
 
 [format.sldprt]
 level = 4
+extras = { write_design = "partial" }
 scored = ["sldprt:sw-version-pre-12000", "sldprt:sw-version-12000-plus"]
 
 [format.inventor]
 level = 3
+extras = { read_design = "partial" }
 scored = ["inventor:cfb3-rse31-meta8"]
 
 [format.nx]
 level = 3
+extras = { read_design = "partial" }
 scored = ["nx:splmsstr", "nx:legacy-cfb"]
 
 [format.alibre]
@@ -148,22 +162,27 @@ scored = ["alibre:cfb-acis-binary", "alibre:cfb-assembly"]
 
 [format.sat]
 level = 3
+inapplicable = [4, 6, 7]
 scored = ["sat:text"]
 
 [format.edrawings]
 level = 2
+inapplicable = [4, 6]
 scored = ["edrawings:hsf-19-10", "edrawings:hsf-18-00", "edrawings:hsf-19-00"]
 
 [format.pvz]
 level = 3
+inapplicable = [4, 6]
 scored = ["pvz:pvs-0301", "pvz:pvs-0302", "pvz:pvs-0303", "pvz:pvs-0304", "pvz:pvs-0305"]
 
 [format.usd]
 level = 2
+inapplicable = [4, 6]
 scored = ["usd:usda-1.0"]
 
 [format.solidcraft]
 level = 5
+extras = { write_geometry = "full", write_design = "partial" }
 scored = ["solidcraft:container-1-v57", "solidcraft:json-v57"]
 
 
@@ -1351,6 +1370,7 @@ returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.ironcad]
 level = 3
+extras = { read_design = "partial" }
 scored = ["ironcad:cfb"]
 
 [[support]]
@@ -1509,6 +1529,8 @@ residual path; each charges solidcraft/source.dialect-unverified"""
 
 [format.xt]
 level = 0
+inapplicable = [4, 6, 7]
+extras = { read_geometry = "partial" }
 scored = ["xt:transmit-binary"]
 
 [[support]]
@@ -1566,6 +1588,7 @@ returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.vwx]
 level = 2
+extras = { read_design = "partial" }
 scored = ["vwx:document"]
 
 [[support]]
@@ -1716,6 +1739,8 @@ returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.jt]
 level = 1
+inapplicable = [4, 6]
+extras = { read_geometry = "partial" }
 scored = ["jt:v9"]
 
 [[support]]
@@ -2205,4 +2230,159 @@ write = "none"
 refusal = "no-framing-grammar"
 reason = """
 `slvs:unknown` means no SolveSpaceREVa header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+[format.ifc]
+level = 0
+scored = [
+  "ifc:ifc2x3",
+  "ifc:ifc4",
+  "ifc:ifc4x1",
+  "ifc:ifc4x2",
+  "ifc:ifc4x3",
+]
+
+[[support]]
+dialect = "ifc:ifc2x3"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC2X3. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x1"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X1. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x2"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X2. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x3"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X3. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifcxml"
+read = "refused"
+write = "none"
+refusal = "alternate-encoding-no-grammar"
+reason = "`ifc:ifcxml` is refused before decoding in `cadmpeg-codec-ifc` (`dialect::refuse_ifcxml`) because XML serialization has no reader grammar."
+
+[[support]]
+dialect = "ifc:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`ifc:unknown` admits IFC Part 21 exchanges with an unrecognized or missing `FILE_SCHEMA` using the `ifc:ifc4x3` Part 21 grammar and reports `ifc/schema.unknown`."
+# cgr
+# --------------------------------------------------------------------------
+
+[format.cgr]
+level = 0
+scored = [
+  "cgr:v5-cfv2",
+  "cgr:v5-cfv2-nested",
+  "cgr:v5-cfv2-bagrep",
+]
+
+[[support]]
+dialect = "cgr:v5-cfv2"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, CATPropertySets and CATPreview metadata extraction, FINJPL storage properties, opaque SceneGraph signature/zlib inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:v5-cfv2-nested"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, nested V5_CFV2 SceneGraph store inventory, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:v5-cfv2-bagrep"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, bounded A3 FF BagRep/3DRep scene-tree walk, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "A V5_CFV2 input whose outer directory is truncated, unreadable, or lacks a standalone CGR layout is recovered under cgr:unknown with explicit directory and noncanonical losses when opened with forced codec selection."
+
+# --------------------------------------------------------------------------
+# brep
+# --------------------------------------------------------------------------
+
+[format.brep]
+level = 3
+inapplicable = [4, 6, 7]
+scored = [
+  "brep:text-v1",
+  "brep:text-v2",
+  "brep:text-v3",
+  "brep:binary-v1",
+  "brep:binary-v2",
+  "brep:binary-v3",
+  "brep:binary-v4",
+]
+
+[[support]]
+dialect = "brep:text-v1"
+read = "detected"
+write = "none"
+reason = "Content detection, text V1 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:text-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, text V2 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:text-v3"
+read = "detected"
+write = "emitted"
+reason = "Content detection, text V3 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the read column remains detected. Text V3 files are written with every shown placed body through the FCStd shape writer."
+
+[[support]]
+dialect = "brep:binary-v1"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V1 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V2 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v3"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V3 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v4"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V4 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`brep:unknown` means no Open CASCADE BRep text V1..V3 or binary V1..V4 header matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""

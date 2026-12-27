@@ -7,13 +7,15 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
-use crate::analytic::{sphere_circle_chart_u, sphere_circle_uses_affine_station};
+use crate::analytic::{
+    sphere_circle_chart_u, sphere_circle_expression_agrees, sphere_circle_stations,
+    sphere_circle_uses_affine_station,
+};
 use crate::families::b2::records::B2Circle;
 use crate::layout::sphere_pcurve_coordinate_selector as sphere_selector;
 use crate::wire::bytes::compact_int;
 
 use super::super::rolling_ball_patch::fit_edge_with_error;
-use super::near;
 
 const CHART_FIT_ERROR: f64 = 1.0e-7;
 
@@ -147,11 +149,8 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
     if reflected {
         circle.slope = -circle.slope;
         circle.equator_reflected = true;
-        let mut range = circle.range.map(|u| (u - circle.shift) / circle.direction);
-        if circle.direction < 0.0 {
-            range.reverse();
-        }
-        circle.station_range = IncreasingParameterInterval::new(range)?.endpoints();
+        circle.station_range =
+            sphere_circle_stations(circle.range, circle.shift, circle.direction)?.endpoints();
     } else if sphere_circle_uses_affine_station(false, circle.direction) {
         let mut range = circle.station_range.map(|t| circle.chart_station(t));
         range.reverse();
@@ -181,22 +180,20 @@ fn sphere_equation(
     if view.take(3)? != [0x41, 0x05, 0x81] {
         return None;
     }
-    let shift = view.f64_le()?;
-    let direction = view.f64_le()?;
-    if direction.abs() != 1.0 || view.f64_le()? != 0.0 || view.take(2)? != [0x41, 0x1d] {
+    let affine = [view.f64_le()?, view.f64_le()?, view.f64_le()?];
+    if view.take(2)? != [0x41, 0x1d] {
         return None;
     }
-    let scale = PositiveReal::new(view.f64_le()?)?.get();
-    let slope = view.f64_le()?;
-    let reciprocal = view.f64_le()?;
-    let phase = view.f64_le()? + shift / scale;
-    if !near(scale, radius)
-        || !near(reciprocal, -direction / scale)
-        || !near(latitude_span, std::f64::consts::TAU * scale)
-        || view.f64_le()? != 0.0
-        || !phase.is_finite()
-        || !slope.is_finite()
-    {
+    let mut circle = [0.0; 5];
+    for value in &mut circle {
+        *value = view.f64_le()?;
+    }
+    if !sphere_circle_expression_agrees(affine, circle, radius, latitude_span) {
+        return None;
+    }
+    let ([shift, direction, _], [scale, slope, _, phase, _]) = (affine, circle);
+    let phase = phase + shift / scale;
+    if !phase.is_finite() || !slope.is_finite() {
         return None;
     }
     Some(SphereCircle {

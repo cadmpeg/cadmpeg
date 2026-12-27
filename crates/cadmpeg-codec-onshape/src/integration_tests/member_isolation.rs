@@ -507,7 +507,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
         .fields()
         .contains_key("suppressed"));
     assert!(
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
+        cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
             .unwrap()
             .is_ok()
     );

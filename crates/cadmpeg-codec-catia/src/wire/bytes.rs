@@ -106,7 +106,7 @@ pub(crate) enum AllocationReferenceEncoding {
     TaggedU24,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AllocationReference {
     pub(crate) value: u32,
     pub(crate) encoding: AllocationReferenceEncoding,

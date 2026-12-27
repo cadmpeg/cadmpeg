@@ -216,6 +216,28 @@ fn a_fillet_keeps_what_the_members_of_its_lists_name() {
     assert_eq!(read(&["Fillet_c", "edgeRadiusObject_c"]), []);
 }
 
+/// The first list of a variable fillet holds a size object for each edge.
+#[test]
+fn a_variable_fillet_keeps_the_edge_of_each_edge_size() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[0; 64], 0, HashMap::new(), 0, None);
+    let edge = WalkedEntity::Edge(vec![vec![74, 5, 7, 0, 1], vec![40, 5, 7, 0, 1, 0]]);
+    let face = WalkedEntity::Face(vec![74, 5, 7, 0, 1]);
+    reader.open.push(("VarFillet_c".into(), 2));
+    reader.open.push(("suObList".into(), 30));
+    assert!(reader.starts_fillet_list());
+    reader.entity_reads = vec![(45, Some(edge.clone())), (55, Some(face))];
+    let size = Ptr::Obj {
+        class: "moEdgeDim_c".into(),
+        value: V::None,
+    };
+    for (at, end) in [(34, 50), (50, 60)] {
+        reader.p = end;
+        reader.note_fillet_member(at, &size);
+    }
+    assert_eq!(reader.fillet_lists[0].members, [Some(edge), None]);
+}
+
 #[test]
 fn an_edge_radius_object_names_its_dimension_and_its_edge() {
     let ctx = service_decode_context();
@@ -259,12 +281,12 @@ fn a_datum_in_place_holds_its_data_and_the_features_in_it() {
         }
         reader.open.push(("moExtrusion_c".into(), 10));
         reader.p = 30;
-        assert_eq!(reader.closed_datum(), None);
+        assert_eq!(reader.closed_datum(30), None);
         reader.note_nested("moRefPlane_c", 20);
-        let datum = reader.closed_datum();
+        let datum = reader.closed_datum(30);
         reader.p = 40;
         reader.note_nested("moICE_c", 32);
-        assert_eq!(reader.closed_datum(), None);
+        assert_eq!(reader.closed_datum(40), None);
         reader.p = 44;
         reader.extend_datum(datum);
         let nested = reader.nested_features.iter();
@@ -296,5 +318,29 @@ fn a_face_of_a_macro_feature_has_an_identity() {
         assert_eq!((hop.fid, hop.ts), (33, 7));
         assert_eq!(hop.own, [14_u32, 16].map(u32::to_le_bytes).concat());
         assert!(hop.unlisted());
+    });
+}
+
+/// The objects of the features that hold a plane can end with it. Its data follow them.
+#[test]
+fn a_datum_that_ends_with_its_holders_takes_the_data_after_them() {
+    crate::test_support::carchive::read_with(&[0; 64], None, |reader| {
+        for (at, number) in [(2, 20), (10, 21), (20, 22)] {
+            reader.feature_numbers.insert(at, number);
+        }
+        reader.open.push(("moExtrusion_c".into(), 2));
+        reader.open.push(("moProfileFeature_c".into(), 10));
+        reader.p = 30;
+        reader.note_nested("moRefPlane_c", 20);
+        reader.open.pop();
+        reader.note_nested("moProfileFeature_c", 10);
+        let datum = reader.closed_datum(30);
+        assert_eq!(reader.closed_datum(29), None);
+        reader.p = 44;
+        reader.extend_datum(datum);
+        let nested = reader.nested_features.iter();
+        let nested = nested.map(|inner| (inner.parent, inner.at, inner.end, inner.headed));
+        let expected = [(21, 20, 44, true), (20, 10, 30, false)];
+        assert_eq!(nested.collect::<Vec<_>>(), expected);
     });
 }

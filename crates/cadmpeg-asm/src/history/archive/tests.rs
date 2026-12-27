@@ -4,6 +4,7 @@
 use super::*;
 use crate::brep::attributes::{attribute_next, attribute_owner};
 use crate::brep::carriers::StreamCarriers;
+use crate::brep::incremental::{materialize_slot_changes, AsmSlotChange};
 use crate::history::{
     archived_active_record_count, dense_record_archive, frame_state_records, inserted_record_count,
     snapshot_revision_ids, DeltaStateView, EntityChange, StateRecordView, ACTIVE_DATA_END,
@@ -1422,5 +1423,107 @@ fn chunk0_non_summary_heads_and_batch_materialization_match_single_record() {
             Err(MaterializeError::ReservationDenied { .. })
         ));
         assert_eq!(tight.live_bytes(), 0);
+
+        // One shared slab gives each record that single-record materialization
+        // gives, under either authority and with or without ledger room.
+        let keys: Vec<_> = (0..=5_i64)
+            .map(|rev| archive.record_key(rev).unwrap())
+            .collect();
+        let shape = |id: ArchiveRecordId, rec: &Record| {
+            (
+                id,
+                rec.index,
+                rec.name.clone(),
+                rec.offset,
+                rec.len,
+                rec.tokens.as_slice().to_vec(),
+                rec.tokens.flags(),
+            )
+        };
+        for authority in [
+            ExecutionAuthority::SpeculativeWorker,
+            ExecutionAuthority::GlobalCoordinator,
+        ] {
+            for budget in [&ledger, &tight] {
+                let slab = lease.materialize_untracked(&keys, budget, authority);
+                assert_eq!(slab.len(), keys.len());
+                for (&key, got) in keys.iter().zip(&slab) {
+                    let single = lease.materialize_as(key, budget, authority).ok();
+                    assert_eq!(
+                        got.as_ref().map(|(id, rec)| shape(*id, rec)),
+                        single.map(|rec| shape(rec.id(), rec.as_record())),
+                        "width={width:?} authority={authority:?} key={key:?}"
+                    );
+                }
+                drop(slab);
+                assert_eq!(budget.live_bytes(), 0);
+            }
+        }
+
+        // Slot changes keep pair order on one thread and on many: a pair
+        // without a revision removes its slot, a revision of another slot or
+        // outside the archive leaves it unresolved.
+        let pairs: Vec<(i64, Option<i64>)> = [
+            (0, Some(0)),
+            (1, Some(1)),
+            (2, None),
+            (3, Some(4)),
+            (9, Some(9)),
+            (5, Some(5)),
+        ]
+        .into_iter()
+        .cycle()
+        .take(5_000)
+        .collect();
+        let expected: Vec<_> = pairs
+            .iter()
+            .map(|&(slot, revision)| match revision {
+                None => (slot, "remove", None),
+                Some(rev) => match archive.key_at_slot(rev, slot) {
+                    Some(key) => {
+                        let rec = lease.materialize(key, &ledger).unwrap();
+                        (slot, "upsert", Some(shape(rec.id(), rec.as_record())))
+                    }
+                    None => (slot, "unresolved", None),
+                },
+            })
+            .collect();
+        assert_eq!(expected[2].1, "remove");
+        assert_eq!(expected[3].1, "unresolved");
+        assert_eq!(expected[4].1, "unresolved");
+        assert_eq!(expected[5].1, "upsert");
+        let max_single = keys
+            .iter()
+            .map(|&key| archive.meta(key).unwrap().materialization_bytes())
+            .max()
+            .unwrap();
+        let tight_one = MemoryLedger::with_budget(max_single);
+        for (authority, budget) in [
+            (ExecutionAuthority::GlobalCoordinator, &ledger),
+            (ExecutionAuthority::SpeculativeWorker, &ledger),
+            (ExecutionAuthority::SpeculativeWorker, &tight_one),
+        ] {
+            for workers in [1, 4] {
+                let changes = materialize_slot_changes(&lease, &pairs, budget, authority, workers);
+                let got: Vec<_> = changes
+                    .iter()
+                    .map(|change| match change {
+                        AsmSlotChange::Remove { slot } => (*slot, "remove", None),
+                        AsmSlotChange::Unresolved { slot } => (*slot, "unresolved", None),
+                        AsmSlotChange::Upsert { slot, record } => (
+                            *slot,
+                            "upsert",
+                            Some(shape(record.archive_id().unwrap(), record.as_record())),
+                        ),
+                    })
+                    .collect();
+                assert_eq!(
+                    got, expected,
+                    "width={width:?} authority={authority:?} workers={workers}"
+                );
+                drop(changes);
+                assert_eq!(budget.live_bytes(), 0);
+            }
+        }
     }
 }

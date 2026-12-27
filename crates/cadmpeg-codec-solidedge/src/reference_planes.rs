@@ -10,8 +10,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
 use crate::slots::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, SIDE_AGAINST,
-    SIDE_ALONG,
+    double_object, has_slot_header, is, scalar_object, typed_one_slot, unit_axes, unit_axis,
+    vec3_at, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -34,7 +34,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::FinitePoint3;
 use std::collections::BTreeMap;
 
 pub(crate) const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
@@ -101,23 +101,19 @@ pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, S
     let normal = vec3_at(object.bytes, reference_plane::NORMAL).ok_or_else(|| {
         "the reference-plane normal slot 37 does not hold a finite value".to_owned()
     })?;
-    if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
-        return Err("the reference-plane normal slot 37 is not a unit vector".to_owned());
-    }
     let origin = finite_point(Vector3::new(
         point.x * MM_PER_M,
         point.y * MM_PER_M,
         point.z * MM_PER_M,
     ))?;
-    let normal = UnitVector3::normalized(normal)
-        .ok_or_else(|| "the reference-plane normal slot 37 is not a unit vector".to_owned())?;
     let stored_x = vec3_at(object.bytes, reference_plane_display::X_AXIS)
-        .filter(|candidate| {
-            (candidate.norm() - 1.0).abs() <= EPS_NORMAL_UNIT
-                && candidate.dot(*normal.as_raw()).abs() <= EPS_NORMAL_UNIT
-        })
-        .and_then(|candidate| normal.perpendicular_direction(candidate));
-    let x_axis = stored_x.unwrap_or_else(|| ReferenceRule::SOLID_EDGE_PLANE.direction(normal));
+        .and_then(|x| unit_axes([normal, x], EPS_NORMAL_UNIT, EPS_NORMAL_UNIT));
+    let normal = unit_axis(normal, EPS_NORMAL_UNIT)
+        .ok_or_else(|| "the reference-plane normal slot 37 is not a unit vector".to_owned())?;
+    let x_axis = stored_x.map_or_else(
+        || ReferenceRule::SOLID_EDGE_PLANE.direction(normal),
+        |[_, x_axis]| x_axis,
+    );
     Ok(Construction::<kinds::Plane> {
         resolved: Some(PlaneValue {
             origin,
