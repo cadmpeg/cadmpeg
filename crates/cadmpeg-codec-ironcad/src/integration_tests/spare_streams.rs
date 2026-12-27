@@ -88,29 +88,35 @@ fn a_scene_without_a_body_states_its_root_product_and_units() {
     assert_eq!(root.units.as_ref().unwrap().length, UnitSymbol::In);
 }
 
+fn assert_a_stream_that_does_not_unframe_states_the_reason(stream: &str) {
+    let result = decode(
+        &[
+            (BREP_DATA, &one_part()),
+            (DOCUMENT_DATA, &[]),
+            (SHAPE_DATA, &framed(&[0; 16])),
+            (stream, &damaged_frame()),
+        ],
+        &DecodeOptions::default(),
+    );
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let messages = pending(&result, stream);
+    let [message] = messages.as_slice() else {
+        panic!("one loss of `{stream}`: {messages:?}");
+    };
+    let (_, reason) = message
+        .split_once(" is not decoded: ")
+        .unwrap_or_else(|| panic!("{message}"));
+    assert!(!reason.is_empty());
+}
+
 #[test]
-fn an_appearance_or_layer_stream_that_does_not_unframe_states_the_reason() {
-    let damaged = damaged_frame();
-    for stream in ["Public Access Data", "Shared Objects"] {
-        let result = decode(
-            &[
-                (BREP_DATA, &one_part()),
-                (DOCUMENT_DATA, &[]),
-                (SHAPE_DATA, &framed(&[0; 16])),
-                (stream, &damaged),
-            ],
-            &DecodeOptions::default(),
-        );
-        assert_eq!(result.ir().geometry.bodies.len(), 1);
-        let messages = pending(&result, stream);
-        let [message] = messages.as_slice() else {
-            panic!("one loss of `{stream}`: {messages:?}");
-        };
-        let (_, reason) = message
-            .split_once(" is not decoded: ")
-            .unwrap_or_else(|| panic!("{message}"));
-        assert!(!reason.is_empty());
-    }
+fn an_appearance_stream_that_does_not_unframe_states_the_reason() {
+    assert_a_stream_that_does_not_unframe_states_the_reason("Public Access Data");
+}
+
+#[test]
+fn a_layer_stream_that_does_not_unframe_states_the_reason() {
+    assert_a_stream_that_does_not_unframe_states_the_reason("Shared Objects");
 }
 
 /// `bytes` with the first two data sectors of the stream of `length` bytes
