@@ -26,7 +26,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
 };
-use crate::sole::{sole, sole_in, unanimous_by};
+use crate::sole::{same_ends, sole, sole_in, unanimous_by};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -1239,8 +1239,11 @@ fn marker_pair_coordinates_match(
     let Some(right_second) = right[1].coordinates_m else {
         return false;
     };
-    (left_first == right_first && left_second == right_second)
-        || (left_first == right_second && left_second == right_first)
+    same_ends(
+        [left_first, left_second],
+        [right_first, right_second],
+        |a, b| a == b,
+    )
 }
 
 fn compact_complete_marker_roster_pair<'a>(
@@ -2208,11 +2211,7 @@ pub(super) fn coordinate_roster_arc_center(
     if let Some(CurrentWideArc(endpoints, center)) =
         current_wide_arc_direct_markers(payload, curve, markers)
     {
-        let matches = (resolved_endpoints[0].id() == endpoints[0].id()
-            && resolved_endpoints[1].id() == endpoints[1].id())
-            || (resolved_endpoints[0].id() == endpoints[1].id()
-                && resolved_endpoints[1].id() == endpoints[0].id());
-        if matches {
+        if same_ends(resolved_endpoints, endpoints, |a, b| a.id() == b.id()) {
             return Some(center);
         }
     }
@@ -2246,10 +2245,9 @@ pub(super) fn coordinate_roster_arc_center(
         coordinates
     };
     let endpoint_pair_matches = |roster_endpoints: [&SketchInputEntity; 2]| {
-        (resolved_endpoints[0].id() == roster_endpoints[0].id()
-            && resolved_endpoints[1].id() == roster_endpoints[1].id())
-            || (resolved_endpoints[0].id() == roster_endpoints[1].id()
-                && resolved_endpoints[1].id() == roster_endpoints[0].id())
+        same_ends(resolved_endpoints, roster_endpoints, |a, b| {
+            a.id() == b.id()
+        })
     };
     let mut rostered = [roster(false), roster(true)]
         .into_iter()

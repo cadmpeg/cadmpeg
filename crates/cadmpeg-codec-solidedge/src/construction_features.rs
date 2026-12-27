@@ -146,16 +146,11 @@ fn faces_of_feature(
         ));
     }
     let pick = Picked {
-        target: PickTarget::FeatureResult(feature_id(feature)),
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: NativeNameValue::Integers(vec![i64::from(id)]),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::FeatureResult(feature_id(feature)))
     };
     let selection = Selection::new(
         Anchor::Input,

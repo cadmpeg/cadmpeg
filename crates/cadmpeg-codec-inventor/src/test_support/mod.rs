@@ -191,7 +191,7 @@ pub(crate) fn read_entity(
         id: cadmpeg_ir::design::ids::SketchEntityId::mint(id).expect("entity id"),
         sketch,
         curve,
-        construction: false,
+        construction: Some(false),
         native_ref: None,
         endpoint_refs: Vec::new(),
     }

@@ -60,7 +60,7 @@ fn pick() -> Picked {
             surface: Some(InlineSurface::Cylinder(witness)),
             ..Default::default()
         }),
-        ..super::super::selections::picked(PickTarget::Native { within: None })
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 

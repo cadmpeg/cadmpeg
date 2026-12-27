@@ -46,7 +46,7 @@ const TOPO_STORAGE: &str = "CATSHM_FeatForTopoStorage";
 const SHEET_WALL: &str = "CATSmd_Wall";
 const WIRES: &str = "Skt2DWire";
 const BLENDS: [&str; 4] = ["EdgeFillet", "TritangentFillet", "FaceFillet", "Chamfer"];
-const PATTERNS: [&str; 2] = ["RectPattern", "CircPattern"];
+const PATTERNS: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
 const KEEPS: [&str; 12] = [
     "GSMTranslate",
     "GSMRotate",
@@ -1466,6 +1466,17 @@ impl<'r, 'a> Names<'r, 'a> {
                     (None, _) => Some(None),
                 })
                 .collect::<Option<Vec<_>>>()?
+        } else if class == "UserPattern" {
+            let numbers = pattern.properties().integers("InstanceNumberList")?;
+            let points = pattern.fields().entities("VertexList").len();
+            (second == 0 && first >= 1 && numbers.len() == points).then_some(())?;
+            let mut matches = numbers
+                .iter()
+                .enumerate()
+                .filter_map(|(position, &number)| (number == first).then_some(position));
+            let position = matches.next()?;
+            matches.next().is_none().then_some(())?;
+            vec![i32::try_from(position.checked_add(1)?).ok()?]
         } else {
             (opens("AngularPosition") && opens("RadialPosition")).then_some(())?;
             selects("Direction")?;
