@@ -151,7 +151,7 @@ pub fn with_fitted_curves<'ir>(
         Cow::Owned(ranged) => Some(ranged),
         Cow::Borrowed(_) => None,
     };
-    let mut owned = Cow::Owned(ranged.unwrap_or_else(|| ir.into_owned()));
+    let mut owned: Cow<'ir, CadIr> = Cow::Owned(ranged.unwrap_or_else(|| ir.into_owned()));
     let state = |ir: &mut CadIr, slot: usize, form: Option<SolvedCurveGeometry>| {
         if let CurveGeometry::Procedural { cache, .. } = &mut ir.geometry.curves[slot].geometry {
             *cache = form;

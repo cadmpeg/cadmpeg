@@ -12,9 +12,21 @@ use crate::ids::ProceduralCurveId;
 use crate::transform::Transform;
 use crate::CadIr;
 
-const ORIGIN: Point3 = Point3::new(0.0, 0.0, 0.0);
-const AXIS: Vector3 = Vector3::new(0.0, 0.0, 1.0);
-const MAJOR: Vector3 = Vector3::new(1.0, 0.0, 0.0);
+const ORIGIN: Point3 = Point3 {
+    x: 0.0,
+    y: 0.0,
+    z: 0.0,
+};
+const AXIS: Vector3 = Vector3 {
+    x: 0.0,
+    y: 0.0,
+    z: 1.0,
+};
+const MAJOR: Vector3 = Vector3 {
+    x: 1.0,
+    y: 0.0,
+    z: 0.0,
+};
 const TOLERANCE: f64 = 1.0e-6;
 
 struct OffsetModel {
