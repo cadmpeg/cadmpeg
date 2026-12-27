@@ -866,7 +866,8 @@ fn two_solid_payload() -> String {
             {
                 let number = &token[1..];
                 let index: usize = number.parse().expect("shape reference");
-                payload.push_str(&format!("{}{}", &token[..1], index + 1));
+                payload.push_str(&token[..1]);
+                payload.push_str(&(index + 1).to_string());
             } else {
                 payload.push_str(token);
             }
