@@ -336,7 +336,7 @@ pub(crate) fn transfer(
             read_operation(ctx, object, &owned, &links, &sources)?
         };
         if let Some(ReadOperation::Primitive(_)) = &read {
-            if primitive_placement::resolve(object, &parent_map, &properties_by_owner)?.is_none() {
+            if primitive_placement::resolve(object, &parent_map, &properties_by_owner).is_none() {
                 losses.push(
                     crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
                         .note(format!("{} has no resolved primitive frame", object.id())),

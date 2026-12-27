@@ -1536,7 +1536,7 @@ fn a_malformed_history_is_refused_although_the_document_has_bodies() {
         |ir| {
             design::extrude(ir, "Pad")
                 .native_options
-                .extend(unread_option())
+                .extend(unread_option());
         },
         |ir| design::feature(ir, "Pad").suppressed = Some(Dimension::Literal(true)),
     ];

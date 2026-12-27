@@ -94,13 +94,13 @@ pub(crate) fn transfer(
         let id = neutral_drawing_id(&record.object)?;
         let definition = match role {
             Role::Sheet => {
-                DrawingDefinition::Sheet(reader.sheet(targets, hosts, &graph, &placements)?)
+                DrawingDefinition::Sheet(reader.sheet(targets, hosts, &graph, &placements))
             }
-            Role::Template => DrawingDefinition::Template(reader.template()?),
+            Role::Template => DrawingDefinition::Template(reader.template()),
             Role::Group => {
-                DrawingDefinition::ProjectionGroup(reader.group(targets, hosts, &placements)?)
+                DrawingDefinition::ProjectionGroup(reader.group(targets, hosts, &placements))
             }
-            Role::Clip => DrawingDefinition::Clip(reader.clip(targets, hosts, &placements)?),
+            Role::Clip => DrawingDefinition::Clip(reader.clip(targets, hosts, &placements)),
             Role::View => {
                 if let Some(code) = geometry_loss(record.kind.as_str()) {
                     losses.push(code.note(format!(
@@ -109,7 +109,7 @@ pub(crate) fn transfer(
                         record.object
                     )));
                 }
-                DrawingDefinition::View(Box::new(reader.view(&id, targets, &graph, &mut losses)?))
+                DrawingDefinition::View(Box::new(reader.view(&id, targets, &graph, &mut losses)))
             }
             Role::Native => DrawingDefinition::Native {
                 native_type: NonBlankString::new(record.kind.as_str().to_owned()),
@@ -536,23 +536,23 @@ impl Reader<'_, '_> {
         hosts: &Hosts,
         graph: &Graph<'_>,
         placements: &HashMap<&str, Placement>,
-    ) -> Result<Sheet, CodecError> {
-        Ok(Sheet {
+    ) -> Sheet {
+        Sheet {
             revision: None,
             size: None,
             template: self.link("Template", targets, Role::Template),
             items: self.items(Role::Sheet, targets, hosts, &graph.inside, placements),
             scale: self.scale(None),
             projection: self.projection(&["First angle", "Third angle"]),
-        })
+        }
     }
 
-    fn template(&mut self) -> Result<Template, CodecError> {
+    fn template(&mut self) -> Template {
         self.facts.consumed.insert("EditableTexts");
-        Ok(Template {
+        Template {
             size: self.size(),
             ..Template::default()
-        })
+        }
     }
 
     fn group(
@@ -560,7 +560,7 @@ impl Reader<'_, '_> {
         targets: &LinkTargets,
         hosts: &Hosts,
         placements: &HashMap<&str, Placement>,
-    ) -> Result<ProjectionGroup, CodecError> {
+    ) -> ProjectionGroup {
         let items = self.items(Role::Group, targets, hosts, &BTreeSet::new(), placements);
         let mut anchor = self.link("Anchor", targets, Role::View);
         if let Some(named) = &anchor {
@@ -570,14 +570,14 @@ impl Reader<'_, '_> {
             }
         }
         let scale_from = self.scale_from();
-        Ok(ProjectionGroup {
+        ProjectionGroup {
             items,
             anchor,
-            shows: self.shows()?,
+            shows: self.shows(),
             scale: self.scale(scale_from),
             scale_from,
             projection: self.projection(&["Default", "First angle", "Third angle"]),
-        })
+        }
     }
 
     fn clip(
@@ -585,11 +585,11 @@ impl Reader<'_, '_> {
         targets: &LinkTargets,
         hosts: &Hosts,
         placements: &HashMap<&str, Placement>,
-    ) -> Result<Clip, CodecError> {
-        Ok(Clip {
+    ) -> Clip {
+        Clip {
             items: self.items(Role::Clip, targets, hosts, &BTreeSet::new(), placements),
             size: self.size(),
-        })
+        }
     }
 
     fn view(
@@ -598,7 +598,7 @@ impl Reader<'_, '_> {
         targets: &LinkTargets,
         graph: &Graph<'_>,
         losses: &mut Vec<LossNote>,
-    ) -> Result<View, CodecError> {
+    ) -> View {
         self.facts.consumed.extend(
             self.facts
                 .owned
@@ -650,8 +650,8 @@ impl Reader<'_, '_> {
             (self.scale(scale_from), scale_from)
         };
         let mut view = View {
-            derivation: self.derivation(id, targets, graph)?,
-            shows: self.shows()?,
+            derivation: self.derivation(id, targets, graph),
+            shows: self.shows(),
             scale,
             scale_from,
             direction,
@@ -678,7 +678,7 @@ impl Reader<'_, '_> {
                 self.record.object
             )));
         }
-        Ok(view)
+        view
     }
 
     fn derivation(
@@ -686,8 +686,8 @@ impl Reader<'_, '_> {
         id: &DrawingId,
         targets: &LinkTargets,
         graph: &Graph<'_>,
-    ) -> Result<Option<ViewDerivation>, CodecError> {
-        Ok(match self.record.kind.as_str() {
+    ) -> Option<ViewDerivation> {
+        match self.record.kind.as_str() {
             "TechDraw::DrawProjGroupItem" => match graph.anchors.get(id) {
                 Some(Some(anchor)) if anchor == id => None,
                 Some(anchor) => Some(ViewDerivation::Projected { of: anchor.clone() }),
@@ -726,7 +726,7 @@ impl Reader<'_, '_> {
                 })
             }
             _ => None,
-        })
+        }
     }
 
     fn items(
@@ -785,7 +785,7 @@ impl Reader<'_, '_> {
         self.facts.unstated.push(what);
     }
 
-    fn shows(&mut self) -> Result<Vec<InstanceTarget<PmiTarget>>, CodecError> {
+    fn shows(&mut self) -> Vec<InstanceTarget<PmiTarget>> {
         let mut shows = Vec::new();
         for name in ["Source", "XSource", "Sources"] {
             for link in source_links(self.facts.owned, name).iter().flatten() {
@@ -798,7 +798,7 @@ impl Reader<'_, '_> {
                 self.facts.consumed.insert(name);
             }
         }
-        Ok(shows)
+        shows
     }
 
     fn scale(&mut self, from: Option<ScaleFrom>) -> Option<PositiveReal> {

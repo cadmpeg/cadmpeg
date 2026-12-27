@@ -543,9 +543,7 @@ fn world_placement(
         .iter()
         .find(|object| object.id().as_str() == id)
         .unwrap();
-    crate::design::primitive_placement::resolve(object, &parents, &by_owner)
-        .unwrap()
-        .unwrap()
+    crate::design::primitive_placement::resolve(object, &parents, &by_owner).unwrap()
 }
 
 #[test]

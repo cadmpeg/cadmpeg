@@ -81,11 +81,9 @@ impl Trim {
             let spline = HomogeneousSpline::from(&spline);
             let spline = if to < from { spline.reversed() } else { spline };
             let [start, _] = spline.domain();
-            let (mut knots, poles) =
-                joined_spline(spline.degree(), spline.knots(), spline.poles())?;
-            for knot in &mut knots {
-                *knot = (*knot - start) / speed.abs() + range[0];
-            }
+            let on_edge = |knot: &f64| (knot - start) / speed.abs() + range[0];
+            let knots: Vec<_> = spline.knots().iter().map(on_edge).collect();
+            let (knots, poles) = joined_spline(spline.degree(), &knots, spline.poles())?;
             let rational = poles.iter().any(|pole| pole[3] != 1.0);
             Image::Spline(HomogeneousSpline::new(spline.degree(), knots, poles, rational).ok()?)
         };
@@ -258,8 +256,10 @@ impl Chart<'_> {
             RevolvedProfile::Circular { offset: 0.0, .. } => {
                 Some(if upper { FRAC_PI_2 } else { -FRAC_PI_2 })
             }
-            RevolvedProfile::Ruled { radius, slope, .. } if slope != 0.0 => {
-                Some(-radius / slope).filter(|_| (slope < 0.0) == upper)
+            RevolvedProfile::Ruled { radius, slope, .. }
+                if slope != 0.0 && (slope < 0.0) == upper =>
+            {
+                Some(-radius / slope)
             }
             _ => None,
         }

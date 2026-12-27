@@ -48,7 +48,7 @@ pub(super) fn measure(
     if dimensions.is_empty() {
         return Ok(measurements);
     }
-    let measures = measure_views(ir, objects, properties)?;
+    let measures = measure_views(ir, objects, properties);
     let sources = super::reference::Sources::new(
         &ir.geometry.curves,
         &ir.geometry.edges,
@@ -244,7 +244,7 @@ fn measure_views(
     ir: &cadmpeg_ir::CadIr,
     objects: &[ObjectRecord],
     properties: &Properties<'_>,
-) -> Result<BTreeMap<String, MeasureView>, CodecError> {
+) -> BTreeMap<String, MeasureView> {
     let parts = objects
         .iter()
         .filter(|object| object.type_name == "TechDraw::DrawViewPart")
@@ -276,7 +276,7 @@ fn measure_views(
             },
         );
     }
-    Ok(views)
+    views
 }
 
 fn exact_reference(
@@ -327,7 +327,7 @@ fn exact_reference(
     let Some(view) = measures.get(object) else {
         return Ok(None);
     };
-    if !is_false(properties, object, "Perspective")? {
+    if !is_false(properties, object, "Perspective") {
         return Ok(None);
     }
     let Some(saved) = property(properties, owner, "SavedGeometry") else {
@@ -536,14 +536,14 @@ fn exact_reference(
     Ok(measured.filter(|measured| measured.value.is_some() || !measured.anchors.is_empty()))
 }
 
-fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> Result<bool, CodecError> {
+fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
     let Some(property) = property(properties, owner, name) else {
-        return Ok(false);
+        return false;
     };
     let [value] = property.values() else {
-        return Ok(false);
+        return false;
     };
-    Ok(property.type_name == "App::PropertyBool"
+    property.type_name == "App::PropertyBool"
         && value.tag == "Bool"
         && value.attributes.len() == 1
         && value
@@ -553,5 +553,5 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> Result<bool
         && value
             .text
             .as_ref()
-            .is_none_or(|text| text.trim().is_empty()))
+            .is_none_or(|text| text.trim().is_empty())
 }

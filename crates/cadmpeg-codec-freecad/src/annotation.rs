@@ -8,7 +8,6 @@ mod text;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -24,7 +23,7 @@ use crate::native::{
 pub(crate) fn transfer(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
-) -> Result<Vec<SemanticAnnotationRecord>, CodecError> {
+) -> Vec<SemanticAnnotationRecord> {
     let by_owner = crate::native::properties_by_owner(properties);
     let mut records = Vec::new();
     for object in objects {
@@ -70,7 +69,7 @@ pub(crate) fn transfer(
             });
         }
     }
-    Ok(records)
+    records
 }
 
 pub(crate) fn is_annotation_type(type_name: &str) -> bool {

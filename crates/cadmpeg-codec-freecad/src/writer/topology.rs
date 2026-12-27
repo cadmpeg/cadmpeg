@@ -50,6 +50,9 @@ impl<'a, 'ctx, 'arena> Source<'a, 'ctx, 'arena> {
     }
 }
 
+/// The index of a shape and its sense in the shape that holds it.
+type Child = (usize, Sense);
+
 /// A shape of the text B-rep: the record it states, its data, and its
 /// children with their senses.
 struct Shape {
@@ -57,7 +60,7 @@ struct Shape {
     /// The data. That of an edge grows with each curve that states the edge.
     data: String,
     is_edge: bool,
-    children: Vec<(usize, Sense)>,
+    children: Vec<Child>,
 }
 
 struct Shapes<'s, 'a, 'ctx, 'arena> {
@@ -98,7 +101,7 @@ fn unsupported(message: &str) -> CodecError {
 }
 
 impl Shapes<'_, '_, '_, '_> {
-    fn add(&mut self, id: &str, data: String, children: Vec<(usize, Sense)>) -> usize {
+    fn add(&mut self, id: &str, data: String, children: Vec<Child>) -> usize {
         let index = self.records.len();
         self.records.push(Shape {
             id: id.to_owned(),
@@ -305,7 +308,7 @@ impl Shapes<'_, '_, '_, '_> {
         &mut self,
         boundary: &Loop,
         surface: Option<(&Surface, Option<UnsignedChart>)>,
-    ) -> Result<(Vec<(usize, Sense)>, Option<Vec<Use>>), CodecError> {
+    ) -> Result<(Vec<Child>, Option<Vec<Use>>), CodecError> {
         let LoopBoundary::Ring(ring) = &boundary.boundary else {
             return Err(unsupported("vertex loop"));
         };

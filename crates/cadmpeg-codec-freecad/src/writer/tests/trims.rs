@@ -98,7 +98,7 @@ fn seamless_cylinder() -> CadIr {
 
 /// The bottom of the solid cylinder below one face on `surface`, which ends at
 /// a pole. `stated` tells whether the face states the pole at `tip`.
-fn pointed(surface: SolvedSurfaceGeometry, tip: f64, stated: bool) -> CadIr {
+fn pointed(surface: &SolvedSurfaceGeometry, tip: f64, stated: bool) -> CadIr {
     let mut ir = seamless_cylinder();
     let side = side(&ir);
     ir.geometry
@@ -161,7 +161,7 @@ fn cone(stated: bool) -> CadIr {
         half_angle,
     );
     let surface = SolvedSurfaceGeometry::Cone(surface.expect("a cone"));
-    pointed(surface, CYLINDER_HEIGHT, stated)
+    pointed(&surface, CYLINDER_HEIGHT, stated)
 }
 
 fn hemisphere(stated: bool) -> CadIr {
@@ -172,7 +172,7 @@ fn hemisphere(stated: bool) -> CadIr {
         CYLINDER_RADIUS,
     );
     let surface = SolvedSurfaceGeometry::Sphere(surface.expect("a sphere"));
-    pointed(surface, CYLINDER_RADIUS, stated)
+    pointed(&surface, CYLINDER_RADIUS, stated)
 }
 
 const PERIOD: f64 = 8.0;
@@ -272,7 +272,9 @@ fn tube(from: f64, normal_reversed: bool) -> CadIr {
 
 /// The solid cylinder on four rational arcs, each with its own end poles. The
 /// last join has one more pole, which belongs to no span. The last three arcs
-/// of the side have `reach` times the radius of the first.
+/// of the side have `reach` times the radius of the first. The lower curve in
+/// the parameters of the side has two knots that the interval of the edge does
+/// not tell apart.
 fn joined_tube(reach: f64) -> CadIr {
     let mut ir = tube(0.0, false);
     let knots = [(0.0, 3), (2.0, 3), (4.0, 3), (6.0, 4), (8.0, 3)];
@@ -324,11 +326,18 @@ fn joined_tube(reach: f64) -> CadIr {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.expect("joined rows")));
     let mut pcurves = ir.geometry.pcurves.iter_mut();
     let bottom = pcurves.find(|p| p.id.as_str().ends_with("side-bottom"));
-    let poles = [0.0, 4.0, 4.0, 8.0].map(|u| Point2::new(u, 0.0)).to_vec();
-    let joined = PcurveNurbs::from_lanes(1, vec![0.0, 0.0, 4.0, 4.0, 8.0, 8.0], poles, None, false);
-    bottom.expect("the lower curve").geometry = PcurveGeometry::Nurbs {
+    let bottom = bottom.expect("the lower curve");
+    let near = -1.0e-17;
+    let knots = vec![-8.0, -8.0, -4.0, -4.0, near, near, 0.0, 0.0];
+    let poles = [0.0, 4.0, 4.0, 8.0, 8.0, 8.0].map(|u| Point2::new(u, 0.0));
+    let joined = PcurveNurbs::from_lanes(1, knots, poles.to_vec(), None, false);
+    bottom.geometry = PcurveGeometry::Nurbs {
         nurbs: joined.expect("joined lines"),
     };
+    let use_ = PcurveUse::over(bottom.id.clone(), [-8.0, 0.0], false);
+    let mut coedges = ir.geometry.coedges.iter_mut();
+    let coedge = coedges.find(|c| c.id.as_str().ends_with("side-bottom"));
+    coedge.expect("the lower use").pcurves = vec![use_.expect("a use")];
     ir
 }
 

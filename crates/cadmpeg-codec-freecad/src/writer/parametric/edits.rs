@@ -84,7 +84,7 @@ impl<'p> Places<'p> {
                 .map(|it| (it.id().as_str(), it.name().as_str()))
                 .collect(),
             cells: sheets
-                .flat_map(|sheet| sheet.cells())
+                .flat_map(cadmpeg_ir::design::spreadsheet::Spreadsheet::cells)
                 .map(|cell| (&cell.parameter, cell.address))
                 .collect(),
             natives: parameters

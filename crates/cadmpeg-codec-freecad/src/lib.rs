@@ -1022,7 +1022,7 @@ impl CodecBackend for FcstdCodec {
                 namespace.set_arena(ctx, "joints", &joint_records)?;
             }
             let drawings = drawing::transfer(&graph.objects, &graph.properties)?;
-            let annotations = annotation::transfer(&graph.objects, &graph.properties)?;
+            let annotations = annotation::transfer(&graph.objects, &graph.properties);
             let link_targets = drawing::LinkTargets::new(&drawings)?;
             let hosts = annotation::hosts::Hosts::new(&drawings, &annotations, &link_targets);
             transfer_losses.extend(drawing::transfer_neutral(

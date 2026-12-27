@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A property whose stored value has no reading costs only that value.
 
+use std::fmt::Write as _;
+
 use crate::native::joint::JointRecord;
 use crate::native::{AttachmentRecord, DrawingRecord, PropertyBody, PropertyRecord};
 use crate::test_support::test_archive::{assert_valid_document, decode_document};
@@ -24,10 +26,12 @@ fn decode(objects: &[(&str, &str, &str)]) -> DecodeResult {
     let stored = stored.iter().chain(objects);
     for (kind, name, properties) in stored {
         let count = properties.matches("<Property name=").count();
-        declared.push_str(&format!(r#"<Object type="{kind}" name="{name}"/>"#));
-        data.push_str(&format!(
+        write!(declared, r#"<Object type="{kind}" name="{name}"/>"#).unwrap();
+        write!(
+            data,
             r#"<Object name="{name}"><Properties Count="{count}">{properties}</Properties></Object>"#
-        ));
+        )
+        .unwrap();
     }
     let count = objects.len() + 1;
     let result = decode_document(&format!(
@@ -134,7 +138,7 @@ fn a_joint_without_one_readable_kind_is_the_only_record_given_up() {
 /// Enumeration values that `FreeCAD` does not write.
 const BROKEN_ENUMERATIONS: [&str; 9] = [
     r#"<String value="First"/>"#,
-    r#"<Integer/>"#,
+    "<Integer/>",
     r#"<Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Wrapper><Enum value="First"/></Wrapper></CustomEnumList>"#,
     r#"<Wrapper><Integer value="0"/></Wrapper><CustomEnumList count="1"><Enum value="First"/></CustomEnumList>"#,
     r#"<Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="First"/><Enum value="Second"/></CustomEnumList>"#,
