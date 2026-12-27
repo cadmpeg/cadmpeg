@@ -91,6 +91,10 @@ pub(crate) enum Sab {
     SubName(&'static str),
     Ref(i32),
     Long(i32),
+    Enum(i32),
+    Double(f64),
+    Open,
+    Close,
     Position([f64; 3]),
     Vector([f64; 3]),
     True,
@@ -137,10 +141,20 @@ pub(crate) fn acis_stream(items: &[Sab]) -> Vec<u8> {
                 bytes.push(0x0c);
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
-            Sab::Long(value) => {
-                bytes.push(0x04);
+            Sab::Long(value) | Sab::Enum(value) => {
+                bytes.push(if matches!(item, Sab::Long(_)) {
+                    0x04
+                } else {
+                    0x15
+                });
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
+            Sab::Double(value) => {
+                bytes.push(0x06);
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            Sab::Open => bytes.push(0x0f),
+            Sab::Close => bytes.push(0x10),
             Sab::Position(value) | Sab::Vector(value) => {
                 bytes.push(if matches!(item, Sab::Position(_)) {
                     0x13
@@ -170,14 +184,74 @@ pub(crate) fn face_body(surface: &'static str) -> Vec<u8> {
 }
 
 pub(crate) fn plane_face_body_with_extension(extension: i32) -> Vec<u8> {
-    face_body_with("plane", 4, extension)
+    acis_stream(&face_items("plane", 4, extension, -1))
+}
+
+/// A plane face bounded by one closed edge. Its curve is an intersection that
+/// stores a parameter curve on the first support and no support surface.
+pub(crate) fn plane_face_body_with_unmapped_support() -> Vec<u8> {
+    use Sab::{Close, Double, End, Enum, False, Long, Name, Open, Position, Ref, SubName};
+    const CORNERS: [[f64; 3]; 4] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0],
+    ];
+    let prefix = [Ref(-1), Long(-1), Long(-1), Ref(-1)];
+    let polyline = |dimension: usize| {
+        let mut items = vec![Name("nubs"), Long(1), Enum(0), Long(4)];
+        for knot in [0.0, 1.0, 2.0, 3.0] {
+            items.extend([Double(knot), Long(1)]);
+        }
+        items.extend(
+            CORNERS
+                .iter()
+                .flat_map(|corner| &corner[..dimension])
+                .map(|&value| Double(value)),
+        );
+        items
+    };
+    let mut items = face_items("plane", 4, -1, 5);
+    let mut record = |name, fields: &[Sab]| {
+        items.push(Name(name));
+        items.extend(prefix);
+        items.extend_from_slice(fields);
+        items.push(End);
+    };
+    record("loop", &[Ref(-1), Ref(6), Ref(3)]);
+    record(
+        "coedge",
+        &[Ref(6), Ref(6), Ref(-1), Ref(7), False, Ref(5), Ref(-1)],
+    );
+    record(
+        "edge",
+        &[
+            Ref(8),
+            Double(0.0),
+            Ref(8),
+            Double(3.0),
+            Ref(6),
+            Ref(10),
+            False,
+        ],
+    );
+    record("vertex", &[Ref(7), Ref(9)]);
+    record("point", &[Position(CORNERS[0])]);
+    items.extend([SubName("intcurve"), Name("curve")]);
+    items.extend(prefix);
+    items.extend([False, Open, Name("int_int_cur")]);
+    items.extend(polyline(3));
+    items.extend([Double(0.0), Name("null_surface"), Name("null_surface")]);
+    items.extend(polyline(2));
+    items.extend([Name("nullbs"), Close, End]);
+    acis_stream(&items)
 }
 
 pub(crate) fn face_body_on(surface: &'static str, surface_ref: i32) -> Vec<u8> {
-    face_body_with(surface, surface_ref, -1)
+    acis_stream(&face_items(surface, surface_ref, -1, -1))
 }
 
-fn face_body_with(surface: &'static str, surface_ref: i32, extension: i32) -> Vec<u8> {
+fn face_items(surface: &'static str, surface_ref: i32, extension: i32, loop_ref: i32) -> Vec<Sab> {
     use Sab::{End, False, Long, Name, Position, Ref, SubName, True, Vector};
     let low = Position([0.0, 0.0, 0.0]);
     let high = Position([1.0, 1.0, 0.0]);
@@ -213,7 +287,7 @@ fn face_body_with(surface: &'static str, surface_ref: i32, extension: i32) -> Ve
     items.extend(prefix);
     items.extend([
         Ref(-1),
-        Ref(-1),
+        Ref(loop_ref),
         Ref(2),
         Ref(-1),
         Ref(surface_ref),
@@ -238,7 +312,7 @@ fn face_body_with(surface: &'static str, surface_ref: i32, extension: i32) -> Ve
         False,
         End,
     ]);
-    acis_stream(&items)
+    items
 }
 
 pub(crate) fn parasolid_record(description: &str, user_fields: u32) -> Vec<u8> {
