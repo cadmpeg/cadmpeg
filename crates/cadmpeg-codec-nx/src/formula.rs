@@ -58,7 +58,7 @@ pub(crate) fn arithmetic(text: &str) -> Option<Node<&str>> {
             Token::Name(name) => canonical.reference(name),
         }
     }
-    canonical.tree().ok()
+    canonical.tree_of_any_depth().ok()
 }
 
 pub(crate) fn evaluate(

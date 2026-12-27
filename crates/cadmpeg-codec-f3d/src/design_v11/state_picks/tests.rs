@@ -314,9 +314,10 @@ fn combine_resolution(
         .push(body_recipe(102, 1, tool_slot));
 
     let mut marks: Vec<Mark> = Vec::new();
-    let mut losses = vec![F3dLossCode::FeatureDesignOperandNative.note(format!(
-        "feature {combine_id}: the design operation states all or part of target, tools in the terms of the source alone."
-    ))];
+    let mut losses = vec![super::native_operand_loss(
+        &combine_id,
+        &BTreeSet::from(["target".to_owned(), "tools".to_owned()]),
+    )];
 
     let cleared = resolve(
         &mut ir,
