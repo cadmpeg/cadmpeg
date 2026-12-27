@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind solved placement geometry to `JointOrigin` scopes.
 
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -18,7 +17,6 @@ pub(crate) fn solved_frame(
     if scope.kind() != DesignFeatureKind::JointOrigin {
         return None;
     }
-    let stream = native_stream(&scope.id)?;
     let mut carriers = placements
         .iter()
         .filter(|placement| names_placement(scope, placement));
