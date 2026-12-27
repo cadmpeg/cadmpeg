@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable type identities of parameter-scope families.
 
+use super::super::occurrence_transfer::{paste_prefix_table, PasteKind};
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::derived_base;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
@@ -309,9 +310,9 @@ pub(super) fn paste_scope_prefix(
     if !guid.eq_ignore_ascii_case(PASTE_TYPE) {
         return None;
     }
-    let copy = super::super::occurrence_transfer::copy_paste_prefix_table(bytes, start)
+    let copy = paste_prefix_table(PasteKind::Copy, bytes, start)
         .map(|table_at| (table_at, DesignFeatureKind::CopyPaste));
-    let cut = super::super::occurrence_transfer::cut_paste_prefix_table(bytes, start)
+    let cut = paste_prefix_table(PasteKind::Cut, bytes, start)
         .map(|table_at| (table_at, DesignFeatureKind::native("CutPaste")));
     match (copy, cut) {
         (Some(_), Some(_)) => None,
