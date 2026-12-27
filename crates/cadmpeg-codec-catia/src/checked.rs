@@ -25,6 +25,12 @@ impl DeviationTolerance for ExactDeviation {
     const TOLERANCE: f64 = 1.0e-12;
 }
 
+/// Whether a measured length is one within `Tolerance`. A direction with a
+/// component that is not finite has no finite length and is not admitted.
+fn admits_length<Tolerance: DeviationTolerance>(length: f64) -> bool {
+    (length - 1.0).abs() <= Tolerance::TOLERANCE
+}
+
 pub(crate) trait LengthMeasurement: Copy {
     /// The direction's measured length.
     fn length(value: [f64; 3]) -> f64;
@@ -102,11 +108,7 @@ pub(crate) type RelaxedUnitVector2 = UnitVector2<RelaxedDeviation>;
 
 impl<Tolerance: DeviationTolerance> UnitVector2<Tolerance> {
     pub(crate) fn from_hypot(value: [f64; 2]) -> Option<Self> {
-        if !(value.iter().all(|component| component.is_finite())
-            && (value[0].hypot(value[1]) - 1.0).abs() <= Tolerance::TOLERANCE)
-        {
-            return None;
-        }
+        admits_length::<Tolerance>(value[0].hypot(value[1])).then_some(())?;
         cadmpeg_ir::units::UnitVector2::new(value).map(|direction| Self(direction, PhantomData))
     }
 
@@ -143,20 +145,14 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
     UnitVector3<Tolerance, Measurement>
 {
     pub(crate) fn new(value: [f64; 3]) -> Option<Self> {
-        if !(value.iter().all(|component| component.is_finite())
-            && (Measurement::length(value) - 1.0).abs() <= Tolerance::TOLERANCE)
-        {
-            return None;
-        }
+        admits_length::<Tolerance>(Measurement::length(value)).then_some(())?;
         cadmpeg_ir::units::UnitVector3::new(Vector3::from(value))
             .map(|direction| Self(direction, PhantomData))
     }
 
     pub(crate) fn from_scaled(stored: [f64; 3], scale: f64) -> Option<Self> {
         let length = stored[0].hypot(stored[1]).hypot(stored[2]);
-        if !(length.is_finite() && ((length / scale) - 1.0).abs() <= Tolerance::TOLERANCE) {
-            return None;
-        }
+        admits_length::<Tolerance>(length / scale).then_some(())?;
         Self::new(stored.map(|component| component / scale))
     }
 

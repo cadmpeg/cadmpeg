@@ -239,8 +239,7 @@ pub(crate) fn state_bodies(
     for (body, place) in ir.geometry.bodies.iter_mut().zip(places) {
         if body.name.is_none() {
             if let Some(name) = body_name(part, place) {
-                ctx.retain_bytes(u64_from_index(name.len()), "retain CATIA body name")?;
-                body.name = Some(name.to_owned());
+                body.name = Some(ctx.retain_text(name, "retain CATIA body name")?);
                 annotations.derived(&body.id, "name")?;
             }
         }

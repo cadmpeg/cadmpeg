@@ -3775,17 +3775,6 @@ fn charge_class_text(ctx: &DecodeContext<'_>, entry: &str, name: &str) -> Result
     )
 }
 
-fn retained_class_name(
-    ctx: &DecodeContext<'_>,
-    name: Option<&str>,
-) -> Result<Option<String>, CodecError> {
-    let Some(name) = name else {
-        return Ok(None);
-    };
-    ctx.retain_bytes(u64_from_index(name.len()), CLASS_TEXT_OPERATION)?;
-    Ok(Some(name.to_owned()))
-}
-
 fn design_class(
     ctx: &DecodeContext<'_>,
     record: &CatiaObjectRecord,
@@ -4154,7 +4143,11 @@ impl CatiaEntityReferenceIndex<'_> {
         Ok(CatiaEntityReference::Resolved {
             entity_id,
             entity: entity.to_owned(),
-            class_name: retained_class_name(ctx, self.classes.get(&key).map(String::as_str))?,
+            class_name: self
+                .classes
+                .get(&key)
+                .map(|name| ctx.retain_text(name, CLASS_TEXT_OPERATION))
+                .transpose()?,
         })
     }
 }

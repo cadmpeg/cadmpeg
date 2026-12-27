@@ -122,13 +122,6 @@ impl<'a> BodyExtent<'a> {
         Self::bounded(image, directory.len(), directory.start)
     }
 
-    fn tail_from(image: &'a [u8], start: usize) -> Option<Self> {
-        (start <= image.len()).then_some(Self {
-            image,
-            range: start..image.len(),
-        })
-    }
-
     fn bounded(image: &'a [u8], start: usize, end: usize) -> Option<Self> {
         (start <= end && end <= image.len()).then_some(Self {
             image,
@@ -538,7 +531,7 @@ pub(crate) fn outer_preamble_range(data: &[u8]) -> Option<Range<usize>> {
         (data.starts_with(OUTER_MAGIC)
             && View::u32_be_at(data, outer_hdr::DIRECTORY_OFFSET) == Some(0)
             && View::u32_be_at(data, outer_hdr::DIRECTORY_LENGTH) == Some(0))
-        .then(|| BodyExtent::tail_from(data, outer_hdr::FILL_FF))
+        .then(|| BodyExtent::bounded(data, outer_hdr::FILL_FF, data.len()))
         .flatten()
     })?;
     let range = body.range();
@@ -1100,18 +1093,13 @@ impl<'a> V5OuterStreamView<'a> {
             return None;
         }
         let outer = parse_outer_stream_directory(data);
-        let inventory = outer
-            .as_ref()
-            .map(|dir| outer_container_inventory(data, dir))
-            .unwrap_or_default();
-        let kind = if outer.is_some() {
+        let inventory = container_inventory(data, outer.as_ref());
+        let kind =
             classify_v5_with_outer(data, outer.as_ref(), &inventory.declared_classes, || {
-                nested_store_holds_part(data, outer.as_ref())
-            })
-        } else {
-            let classes = parse_framed_declaration_classes(data);
-            classify_v5_with_outer(data, None, &classes, || nested_store_holds_part(data, None))
-        };
+                nested_store::select(data, outer.as_ref())
+                    .as_ref()
+                    .is_some_and(catalogs_part_stream)
+            });
         Some(Self {
             data,
             outer,
@@ -1193,19 +1181,7 @@ fn stream_bytes_from_outer<'a>(
 /// (no in-tree caller; detection admits every `V5_CFV2` container).
 #[must_use]
 pub fn classify_v5_document(data: &[u8]) -> V5DocumentKind {
-    if !data.starts_with(OUTER_MAGIC) {
-        return V5DocumentKind::NotV5;
-    }
-    let outer = parse_outer_stream_directory(data);
-    if let Some(dir) = outer.as_ref() {
-        let inventory = outer_container_inventory(data, dir);
-        classify_v5_with_outer(data, Some(dir), &inventory.declared_classes, || {
-            nested_store_holds_part(data, Some(dir))
-        })
-    } else {
-        let classes = parse_framed_declaration_classes(data);
-        classify_v5_with_outer(data, None, &classes, || nested_store_holds_part(data, None))
-    }
+    V5OuterStreamView::parse(data).map_or(V5DocumentKind::NotV5, |view| view.kind)
 }
 
 fn catalogs_part_stream(directory: &InnerDir) -> bool {
@@ -1213,12 +1189,6 @@ fn catalogs_part_stream(directory: &InnerDir) -> bool {
         .descriptors
         .iter()
         .any(|stream| matches!(stream.name.as_str(), "MainDataStream" | "SurfacicReps"))
-}
-
-fn nested_store_holds_part(data: &[u8], outer: Option<&InnerDir>) -> bool {
-    nested_store::select(data, outer)
-        .as_ref()
-        .is_some_and(catalogs_part_stream)
 }
 
 fn contains_unprefixed_marker(data: &[u8], marker: &[u8], forbidden_prefix: u8) -> bool {
@@ -1660,6 +1630,18 @@ pub(crate) fn outer_container_declarations(
     outer_container_inventory(data, outer).resolved
 }
 
+/// The containers that a file declares. A file without an outer directory has
+/// no stream that a declaration could name, so it keeps the classes alone.
+fn container_inventory(data: &[u8], outer: Option<&InnerDir>) -> OuterContainerInventory {
+    match outer {
+        Some(outer) => outer_container_inventory(data, outer),
+        None => OuterContainerInventory {
+            declared_classes: parse_outer_container_declarations(data, |_| None).declared_classes,
+            ..OuterContainerInventory::default()
+        },
+    }
+}
+
 fn outer_container_inventory(data: &[u8], outer: &InnerDir) -> OuterContainerInventory {
     let mut data_descriptors = outer
         .descriptors
@@ -1868,10 +1850,6 @@ fn declaration_names(data: &[u8]) -> Option<(&str, &str, usize)> {
     ))
 }
 
-fn parse_framed_declaration_classes(data: &[u8]) -> Vec<String> {
-    parse_outer_container_declarations(data, |_| None).declared_classes
-}
-
 /// Reconstruct the logical BREP buffer: the uniquely largest canonical
 /// `MainDataStream` followed by the uniquely largest canonical `SurfacicReps`
 /// ([spec §3.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#34-nested-container-stream-directory)). The BREP view requires both. A directory that
@@ -1977,10 +1955,7 @@ pub(crate) fn scan_bytes<'a>(
     };
     let preview = preview_image_in_outer(&data, outer.as_ref());
     let summary = summary_information(&data, outer.as_ref());
-    let outer_container_inventory = match outer.as_ref() {
-        Some(directory) => outer_container_inventory(&data, directory),
-        None => OuterContainerInventory::default(),
-    };
+    let outer_container_inventory = container_inventory(&data, outer.as_ref());
 
     let mut census = Census {
         e5_markers: outer_body
