@@ -411,30 +411,6 @@ impl EndConditionToken {
     }
 }
 
-#[cfg(test)]
-mod end_condition_tests {
-    use super::EndConditionToken;
-
-    #[test]
-    fn end_condition_tokens_ignore_ascii_case() {
-        for (input, expected) in [
-            ("symmetric", EndConditionToken::Symmetric),
-            ("SYMMETRIC", EndConditionToken::Symmetric),
-            ("twosided", EndConditionToken::TwoSided),
-            ("blind", EndConditionToken::Blind),
-            ("throughall", EndConditionToken::ThroughAll),
-            ("throughallboth", EndConditionToken::ThroughAllBoth),
-            ("throughnext", EndConditionToken::ThroughNext),
-            ("tovertex", EndConditionToken::ToVertex),
-            ("toface", EndConditionToken::ToFace),
-            ("offsetfromface", EndConditionToken::OffsetFromFace),
-        ] {
-            assert_eq!(EndConditionToken::parse(input), Some(expected), "{input}");
-        }
-        assert_eq!(EndConditionToken::parse("unknown"), None);
-    }
-}
-
 fn end_condition(feature: &Feature, key: &str) -> Option<EndConditionToken> {
     EndConditionToken::parse(feature.properties.get(key)?)
 }
@@ -740,5 +716,29 @@ pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &Paramet
             exact_integer_f64(*integer) == Some(real.get())
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod end_condition_tests {
+    use super::EndConditionToken;
+
+    #[test]
+    fn end_condition_tokens_ignore_ascii_case() {
+        for (input, expected) in [
+            ("symmetric", EndConditionToken::Symmetric),
+            ("SYMMETRIC", EndConditionToken::Symmetric),
+            ("twosided", EndConditionToken::TwoSided),
+            ("blind", EndConditionToken::Blind),
+            ("throughall", EndConditionToken::ThroughAll),
+            ("throughallboth", EndConditionToken::ThroughAllBoth),
+            ("throughnext", EndConditionToken::ThroughNext),
+            ("tovertex", EndConditionToken::ToVertex),
+            ("toface", EndConditionToken::ToFace),
+            ("offsetfromface", EndConditionToken::OffsetFromFace),
+        ] {
+            assert_eq!(EndConditionToken::parse(input), Some(expected), "{input}");
+        }
+        assert_eq!(EndConditionToken::parse("unknown"), None);
     }
 }

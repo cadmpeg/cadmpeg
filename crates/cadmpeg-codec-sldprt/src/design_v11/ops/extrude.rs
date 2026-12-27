@@ -450,7 +450,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .as_ref()
             .and_then(|sketch| reader.travel(sketch, sheet, claim, &span));
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
-        reader.direction(claim, stored.is_some(), stated, swept.as_ref())
+        Some(reader.direction(claim, stored.is_some(), stated, swept.as_ref()))
     };
     let direction = spec
         .filter(|_| !record.properties.contains_key("Direction"))
@@ -942,7 +942,7 @@ impl Reader<'_> {
         stored: bool,
         stated: bool,
         swept: Option<&Swept>,
-    ) -> Option<ExtrudeDirection> {
+    ) -> ExtrudeDirection {
         let solid = &self.context.solid;
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);
@@ -955,9 +955,9 @@ impl Reader<'_> {
                 self.out.extrudes.contradicted.push(extrude);
             }
             self.inferred("definition.operation.value.direction");
-            return Some(ExtrudeDirection::ProfileNormal {
+            return ExtrudeDirection::ProfileNormal {
                 reversed: Some(Dimension::Literal(true)),
-            });
+            };
         }
         if contradicted || (two_sided && verdict == Some(true)) {
             self.inferred("definition.operation.value.direction");
@@ -969,9 +969,9 @@ impl Reader<'_> {
             let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
             self.out.extrudes.contradicted.push(extrude);
         }
-        Some(ExtrudeDirection::ProfileNormal {
+        ExtrudeDirection::ProfileNormal {
             reversed: (reversed && !contradicted).then_some(Dimension::Literal(true)),
-        })
+        }
     }
 
     fn travel(

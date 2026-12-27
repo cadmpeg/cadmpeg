@@ -33,6 +33,7 @@ use crate::history::literals::{
     parse_point3_mm, parse_positive_length_mm, parse_vector3, strip_diameter_modifier,
     valid_direction, DimensionText, DisplayNumber,
 };
+use crate::history::parameters::EndConditionToken as Token;
 use crate::records;
 use crate::records::classify;
 use crate::resolved_features::hole_profile::{
@@ -190,9 +191,9 @@ impl<'a> Reader<'a> {
 
     fn position_markers<'e, E>(
         &self,
-        configuration: &Option<String>,
+        configuration: Option<&str>,
         position: &records::Feature,
-        helpers: HashSet<&'e str>,
+        helpers: &HashSet<&'e str>,
         points: impl IntoIterator<Item = (&'e E, Option<&'e str>)>,
         require_match: bool,
     ) -> Option<Vec<&'e E>> {
@@ -202,7 +203,7 @@ impl<'a> Reader<'a> {
             .read
             .lanes
             .iter()
-            .filter(|lane| &lane.configuration == configuration)
+            .filter(|lane| lane.configuration.as_deref() == configuration)
             .flat_map(|lane| &lane.sketch_entities)
             .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()));
         let mut by_ref = HashMap::<&'e str, Vec<&'e E>>::new();
@@ -259,7 +260,13 @@ impl<'a> Reader<'a> {
                     .map(cadmpeg_ir::ids::Identity::as_str),
             )
         });
-        self.position_markers(&stored.configuration, position, helpers, points, false)?;
+        self.position_markers(
+            stored.configuration.as_deref(),
+            position,
+            &helpers,
+            points,
+            false,
+        )?;
         self.sketch(&position.id)
     }
 
@@ -354,8 +361,13 @@ impl<'a> Reader<'a> {
                     .map(cadmpeg_ir::ids::Identity::as_str),
             )
         });
-        let matched =
-            self.position_markers(&spatial.configuration, position, helpers, points, true)?;
+        let matched = self.position_markers(
+            spatial.configuration.as_deref(),
+            position,
+            &helpers,
+            points,
+            true,
+        )?;
         let mut selected = Vec::new();
         let mut seen = BTreeSet::new();
         for entity in matched {
@@ -813,7 +825,6 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .properties
         .get("EndCondition")
         .map(String::as_str);
-    use crate::history::parameters::EndConditionToken as Token;
     let end = match property {
         Some(word) => match Token::parse(word) {
             Some(Token::ThroughAll) => Some(EndCondition::ThroughAll),

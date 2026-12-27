@@ -1818,11 +1818,11 @@ pub(crate) fn virtual_component_key(name: &str) -> Option<String> {
 
 const XML_LEAD_MARKERS: [u8; 2] = [0x85, 0x86];
 
-pub(crate) fn decode_xml_text<'a>(
-    bytes: &'a [u8],
+pub(crate) fn decode_xml_text(
+    bytes: &[u8],
     strip_lead: bool,
     decode_utf16: impl FnOnce(&[u8]) -> Result<String, CodecError>,
-) -> Result<std::borrow::Cow<'a, str>, CodecError> {
+) -> Result<std::borrow::Cow<'_, str>, CodecError> {
     let bytes = if strip_lead {
         match bytes.split_first() {
             Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,

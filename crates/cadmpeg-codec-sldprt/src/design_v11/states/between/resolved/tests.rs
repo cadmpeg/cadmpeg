@@ -1259,13 +1259,63 @@ fn break_corner_with_two_shared_edges_does_not_join() {
 #[test]
 fn break_corner_with_four_face_lists_uses_end_faces_to_disambiguate() {
     let operation = break_corner_operation("chamfer", &picks(&[3, 2, 4, 5]));
-    let state = cube(&[
+    let mut state = cube(&[
         ("front", 3),
         ("back", 3),
         ("top", 2),
         ("left", 4),
         ("right", 5),
+        ("bottom", 6),
     ]);
+    let edge_between = |face_a: &str, face_b: &str| {
+        let has = |face: &str, suffix: &str| face.ends_with(suffix);
+        let top = state
+            .records
+            .faces
+            .iter()
+            .find(|face| has(face.id.as_str(), face_b))
+            .unwrap()
+            .id
+            .clone();
+        let back = state
+            .records
+            .faces
+            .iter()
+            .find(|face| has(face.id.as_str(), face_a))
+            .unwrap()
+            .id
+            .clone();
+        state
+            .records
+            .edges
+            .iter()
+            .find(|edge| {
+                edge.uses.len() == 2
+                    && edge.uses.iter().any(|u| u.face == back)
+                    && edge.uses.iter().any(|u| u.face == top)
+            })
+            .unwrap()
+            .ends
+            .as_ref()
+            .unwrap()
+            .end
+            .clone()
+    };
+    let shared_vertex = edge_between("#back", "#top");
+    let other_vertex = edge_between("#back", "#bottom");
+    for edge in &mut state.records.edges {
+        let uses_back = edge.uses.iter().any(|u| u.face.as_str().ends_with("#back"));
+        let uses_top = edge.uses.iter().any(|u| u.face.as_str().ends_with("#top"));
+        if uses_back && uses_top {
+            if let Some(ends) = &mut edge.ends {
+                if ends.start == shared_vertex {
+                    ends.start = other_vertex.clone();
+                } else if ends.end == shared_vertex {
+                    ends.end = other_vertex.clone();
+                }
+            }
+        }
+    }
     assert!(resolved(&operation, &state).is_some());
 }
 

@@ -31,6 +31,7 @@ use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::history::parameters::EndConditionToken as Token;
 use crate::loss::SldprtLossCode;
 use crate::records::classify;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
@@ -247,7 +248,6 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         derived_chord,
         sketch.as_ref(),
     );
-    use crate::history::parameters::EndConditionToken as Token;
     let end_condition = record
         .properties
         .get("EndCondition")

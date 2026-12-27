@@ -281,7 +281,7 @@ fn a_dimension_without_a_scalar_takes_the_loose_parameter_of_its_name() {
 fn a_deep_constant_global_equation_is_named_unread() {
     let deep = format!("{}2*3", "-".repeat(65));
     let xml = format!(
-        r#"<Keywords><Equations><Dimension Name="G1">{deep}</Dimension></Equations></Keywords>"#
+        r#"<Keywords><Feature Type="EquationDriven"><Dimension Name="G1">{deep}</Dimension></Feature></Keywords>"#
     );
     let ir = part_with_history(xml.as_bytes(), &[]);
     let native = crate::test_support::native::sldprt_native(&ir);

@@ -908,7 +908,7 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
     };
     let context = reader.context;
     let holds = |list: &Vec<u32>, start: [f64; 3], end: [f64; 3]| {
-        let held = context.names.faces_of(list).into_iter().filter_map(|face| {
+        let held = context.names.faces_of(list).filter_map(|face| {
             let geometry = context.surface_of(face)?.geometry.solved()?;
             let near = |point: [f64; 3]| {
                 let point = millimetres(point)?.get();
