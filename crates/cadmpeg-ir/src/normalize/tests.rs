@@ -4,8 +4,9 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
-use crate::codec::{Codec, CodecBackend, Confidence, DecodeBody, DecodeOptions, DecodeResult, Decoded};
-use crate::ids::FormatId;
+use crate::codec::{
+    Codec, CodecBackend, Confidence, DecodeBody, DecodeOptions, DecodeResult, Decoded,
+};
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DesignConfiguration, OccurrenceOverride,
     Overrides,
@@ -16,6 +17,7 @@ use crate::design::scope::OccurrenceDesign;
 use crate::design::selection::{OccurrencePath, PathStep, StepRef, Witness};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::{Curve, CurveGeometry, InlineCurve, SolvedCurveGeometry};
+use crate::ids::FormatId;
 use crate::ids::{EdgeId, OccurrenceId, ProductDefinitionId};
 use crate::math::Point3;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};

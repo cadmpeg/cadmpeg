@@ -1045,7 +1045,7 @@ pub(crate) fn decode_with_test_limits(
     limits: DecodeLimits,
 ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
     use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence};
-use cadmpeg_ir::ids::FormatId;
+    use cadmpeg_ir::ids::FormatId;
 
     struct LimitedCodec(DecodeLimits);
 

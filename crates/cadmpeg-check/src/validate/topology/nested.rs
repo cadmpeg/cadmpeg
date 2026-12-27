@@ -6,9 +6,9 @@ use cadmpeg_core::CodecError;
 use crate::validate::geometry_consistency::check_edge_endpoint_consistency;
 use crate::validate::identity_order::check_identity_and_order;
 use crate::validate::referential_integrity::check_typed_references;
+use cadmpeg_ir::document::native_view::NativeView;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::document::native_view::NativeView;
 use cadmpeg_ir::report::check::Finding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

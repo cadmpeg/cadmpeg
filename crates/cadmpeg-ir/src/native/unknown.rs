@@ -238,8 +238,8 @@ impl UnknownRecord {
 
 #[cfg(test)]
 mod tests {
-    use crate::native::unknown::{NativeUnknownRecord, UnknownRecord};
     use crate::ids::UnknownId;
+    use crate::native::unknown::{NativeUnknownRecord, UnknownRecord};
     use cadmpeg_core::serde_erase::json;
 
     #[test]

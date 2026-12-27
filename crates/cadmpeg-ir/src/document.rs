@@ -32,13 +32,13 @@ use crate::geometry::{
 };
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use crate::native::unknown::NativeUnknownRecord;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
-use crate::native::unknown::NativeUnknownRecord;
 use crate::up_axis::UpAxis;
 use cadmpeg_core::text::NonBlankString;
 

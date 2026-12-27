@@ -150,8 +150,8 @@ use cadmpeg_ir::codec::write::{
     ExportBody, NativeDisposition, NativeDispositions, PatchConsumption, WritePath,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
-use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::source_fidelity::CodecDigests;

@@ -1087,7 +1087,7 @@ where
 pub struct NativeNamespace {
     /// Record arenas keyed by stable arena name.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
-    arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
+    pub(crate) arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
 }
 
 impl Serialize for NativeNamespace {

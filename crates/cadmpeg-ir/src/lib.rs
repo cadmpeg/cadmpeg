@@ -106,6 +106,7 @@ pub use diff::{
 };
 pub use document::{ArenaHome, ArenaName, CadIr, ScopeViolation, SourceMeta, IR_VERSION};
 pub use ids::{is_valid_identity, IdentityError};
+pub use native::unknown::{NativeUnknownRecord, UnknownRecord};
 pub use native::{
     LossCount, Native, NativeConvertError, NativeField, NativeNamespace, NativeRecord,
 };
@@ -139,7 +140,6 @@ pub use subd::{
     SubdPlaneFrame, SubdRadialMapSelector, SubdRadialSymmetryMap, SubdScheme, SubdSecondaryGrip,
     SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdVertex, SubdVertexGripLayout, SubdVertexTag,
 };
-pub use unknown::{NativeUnknownRecord, UnknownRecord};
 
 pub mod unknown;
 

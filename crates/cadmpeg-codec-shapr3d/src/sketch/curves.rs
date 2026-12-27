@@ -17,9 +17,10 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use serde_json::Value;
 
+use crate::history::value::METRES_TO_MM;
+
 use super::ids;
 
-pub(super) const METERS_TO_MM: f64 = 1000.0;
 pub(super) const EPS_LEN_MM: f64 = 1e-9;
 const EPS_RADIUS_TOL_MM: f64 = 1e-3;
 const EPS_UNIT_VEC: f64 = 1e-12;
@@ -79,7 +80,7 @@ struct CurveBuildOut {
 }
 
 pub(super) fn mm_from_m(value_m: f64) -> Option<f64> {
-    let mm = value_m * METERS_TO_MM;
+    let mm = value_m * METRES_TO_MM;
     mm.is_finite().then_some(mm)
 }
 
@@ -88,7 +89,7 @@ pub(super) fn finite_point2_mm(value: &Value) -> Option<(Option<String>, FiniteP
     let x = obj.get("x")?.as_f64().and_then(mm_from_m)?;
     let y = obj.get("y")?.as_f64().and_then(mm_from_m)?;
     let pt = FinitePoint2::new(Point2::new(x, y))?;
-    let key = obj.get("id").and_then(ids::json_id_key);
+    let key = ids::field_id_key(obj, "id");
     Some((key, pt))
 }
 
@@ -119,7 +120,7 @@ pub(super) fn decode_json_curve(
         .and_then(Value::as_i64)
         .ok_or_else(|| CurveDecodeError::Unreadable("curve Data JSON lacks integer type".into()))?;
 
-    let entity_id = ids::curve_entity_id(controller_key, curve_key);
+    let entity_id = ids::entity_id(controller_key, "c", curve_key);
     let mut out = CurveBuildOut {
         points: Vec::new(),
         fit_helpers: Vec::new(),
@@ -194,19 +195,23 @@ fn push_point(
     }
 }
 
+fn require_point(
+    obj: &serde_json::Map<String, Value>,
+    curve: &str,
+    field: &str,
+) -> Result<(Option<String>, FinitePoint2), CurveDecodeError> {
+    obj.get(field).and_then(finite_point2_mm).ok_or_else(|| {
+        CurveDecodeError::Unreadable(format!("{curve} missing finite {field} point"))
+    })
+}
+
 fn decode_line(
     obj: &serde_json::Map<String, Value>,
     entity_id: &SketchEntityId,
     points: &mut Vec<PointRecord>,
 ) -> Result<(CurveKind, EntityDefinition<Planar>), CurveDecodeError> {
-    let (sk, start) = obj
-        .get("start")
-        .and_then(finite_point2_mm)
-        .ok_or_else(|| CurveDecodeError::Unreadable("line missing finite start point".into()))?;
-    let (ek, end) = obj
-        .get("end")
-        .and_then(finite_point2_mm)
-        .ok_or_else(|| CurveDecodeError::Unreadable("line missing finite end point".into()))?;
+    let (sk, start) = require_point(obj, "line", "start")?;
+    let (ek, end) = require_point(obj, "line", "end")?;
     let dx = end.get().u - start.get().u;
     let dy = end.get().v - start.get().v;
     if dx.hypot(dy) <= EPS_LEN_MM {
@@ -225,18 +230,9 @@ fn decode_arc(
     entity_id: &SketchEntityId,
     points: &mut Vec<PointRecord>,
 ) -> Result<(CurveKind, EntityDefinition<Planar>), CurveDecodeError> {
-    let (ck, center) = obj
-        .get("center")
-        .and_then(finite_point2_mm)
-        .ok_or_else(|| CurveDecodeError::Unreadable("arc missing finite center point".into()))?;
-    let (sk, start_pt) = obj
-        .get("start")
-        .and_then(finite_point2_mm)
-        .ok_or_else(|| CurveDecodeError::Unreadable("arc missing finite start point".into()))?;
-    let (ek, end_pt) = obj
-        .get("end")
-        .and_then(finite_point2_mm)
-        .ok_or_else(|| CurveDecodeError::Unreadable("arc missing finite end point".into()))?;
+    let (ck, center) = require_point(obj, "arc", "center")?;
+    let (sk, start_pt) = require_point(obj, "arc", "start")?;
+    let (ek, end_pt) = require_point(obj, "arc", "end")?;
     let curve = make_arc_curve(center, start_pt, end_pt)?;
     push_point(points, entity_id, DefiningRole::Center, ck, center);
     push_point(points, entity_id, DefiningRole::Start, sk, start_pt);
@@ -283,10 +279,7 @@ fn decode_circle(
     entity_id: &SketchEntityId,
     points: &mut Vec<PointRecord>,
 ) -> Result<(CurveKind, EntityDefinition<Planar>), CurveDecodeError> {
-    let (ck, center) = obj
-        .get("center")
-        .and_then(finite_point2_mm)
-        .ok_or_else(|| CurveDecodeError::Unreadable("circle missing finite center".into()))?;
+    let (ck, center) = require_point(obj, "circle", "center")?;
     let radius_mm = obj
         .get("radius")
         .and_then(Value::as_f64)
@@ -624,7 +617,7 @@ fn decode_fit_spline(
         let helper_key = pk
             .clone()
             .unwrap_or_else(|| format!("{curve_key}-fit-{idx_u32}"));
-        let helper_id = ids::point_entity_id(controller_key, "fp", &helper_key);
+        let helper_id = ids::entity_id(controller_key, "fp", &helper_key);
         out.fit_helpers.push(SketchEntity {
             roles: vec![EntityRole {
                 of: entity_id.clone(),
@@ -667,10 +660,7 @@ fn decode_ellipse(
     entity_id: &SketchEntityId,
     points: &mut Vec<PointRecord>,
 ) -> Result<(CurveKind, EntityDefinition<Planar>), CurveDecodeError> {
-    let (ck, center) = obj
-        .get("center")
-        .and_then(finite_point2_mm)
-        .ok_or_else(|| CurveDecodeError::Unreadable("ellipse missing finite center".into()))?;
+    let (ck, center) = require_point(obj, "ellipse", "center")?;
     let dir_obj = obj
         .get("direction")
         .and_then(Value::as_object)

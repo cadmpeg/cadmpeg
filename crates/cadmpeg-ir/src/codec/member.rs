@@ -8,6 +8,7 @@
 //! states the `File` definition of the component and takes out, with
 //! [`Decoded::retain_records`], what the document already holds.
 
+use crate::source_fidelity::Moved;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;

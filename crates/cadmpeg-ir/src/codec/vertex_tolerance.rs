@@ -49,7 +49,6 @@ use cadmpeg_core::CodecError;
 use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
 };
-use crate::report::loss::decode::DecodeLossCode;
 use crate::document::Topology;
 use crate::eval::admission::ModelEvaluationPass;
 use crate::eval::carrier_ends::{
@@ -65,6 +64,7 @@ use crate::math::minimum;
 use crate::math::Point3;
 use crate::provenance::Exactness;
 use crate::queries::states::visit::{visit_resolved_states, StateView};
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::loss::LossNote;
 use crate::scalar::PositiveLength;
 use crate::topology::{IncreasingParameterInterval, Vertex};

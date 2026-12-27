@@ -111,6 +111,16 @@ pub(super) struct Part21TargetIndex {
     face_names: HashMap<String, Vec<u64>>,
 }
 
+/// Result of matching a target token within one Part 21 member (or across members).
+enum TokenMatch {
+    /// Uniquely matched target.
+    Unique(PmiTarget),
+    /// No matching entity, anchor, or face name.
+    NotFound(String),
+    /// Multiple matching faces or entities (must never be discarded as absent).
+    Ambiguous(String),
+}
+
 impl Part21TargetIndex {
     pub(super) fn build(
         entry_name: String,
@@ -145,15 +155,15 @@ impl Part21TargetIndex {
         }
     }
 
-    fn resolve_entity_id(&self, entity_id: u64) -> Result<PmiTarget, String> {
+    fn resolve_entity_id(&self, entity_id: u64) -> TokenMatch {
         if let Some(faces) = self.entity_to_faces.get(&entity_id) {
             return match faces.as_slice() {
-                [sole] => Ok(PmiTarget::Face { face: sole.clone() }),
-                [] => Err(format!(
+                [sole] => TokenMatch::Unique(PmiTarget::Face { face: sole.clone() }),
+                [] => TokenMatch::NotFound(format!(
                     "entity #{entity_id} in '{}' has no decoded face",
                     self.entry_name
                 )),
-                many => Err(format!(
+                many => TokenMatch::Ambiguous(format!(
                     "entity #{entity_id} in '{}' maps ambiguously to {} decoded faces",
                     self.entry_name,
                     many.len()
@@ -161,20 +171,20 @@ impl Part21TargetIndex {
             };
         }
         if let Some(surface) = self.surface_to_id.get(&entity_id) {
-            return Ok(PmiTarget::Surface {
+            return TokenMatch::Unique(PmiTarget::Surface {
                 surface: surface.clone(),
             });
         }
-        Err(format!(
+        TokenMatch::NotFound(format!(
             "entity #{entity_id} in '{}' does not identify a decoded face or surface",
             self.entry_name
         ))
     }
 
-    fn resolve_token(&self, raw_token: &str) -> Result<PmiTarget, String> {
+    fn resolve_token(&self, raw_token: &str) -> TokenMatch {
         let token = raw_token.trim();
         if token.is_empty() {
-            return Ok(PmiTarget::Product {
+            return TokenMatch::Unique(PmiTarget::Product {
                 product: self.view_def_id.clone(),
             });
         }
@@ -189,7 +199,7 @@ impl Part21TargetIndex {
             {
                 return self.resolve_entity_id(entity_id);
             }
-            return Err(format!(
+            return TokenMatch::NotFound(format!(
                 "entity/anchor '{token}' was not found in '{}'",
                 self.entry_name
             ));
@@ -200,11 +210,11 @@ impl Part21TargetIndex {
         if let Some(ids) = self.face_names.get(token) {
             return match ids.as_slice() {
                 [sole] => self.resolve_entity_id(*sole),
-                [] => Err(format!(
+                [] => TokenMatch::NotFound(format!(
                     "face name '{token}' in '{}' has no matching face",
                     self.entry_name
                 )),
-                many => Err(format!(
+                many => TokenMatch::Ambiguous(format!(
                     "face name '{token}' in '{}' matches {} faces ambiguously",
                     self.entry_name,
                     many.len()
@@ -216,7 +226,7 @@ impl Part21TargetIndex {
                 return self.resolve_entity_id(entity_id);
             }
         }
-        Err(format!(
+        TokenMatch::NotFound(format!(
             "target token '{token}' was not found in '{}'",
             self.entry_name
         ))
@@ -236,7 +246,7 @@ fn trailing_step_entity_id(id: &str, marker: &str) -> Option<u64> {
 /// Registry of all resolved Part 21 archive members for cross-file PMI binding.
 #[derive(Default)]
 pub(super) struct Part21TargetRegistry {
-    by_entry: HashMap<String, Part21TargetIndex>,
+    by_entry: BTreeMap<String, Part21TargetIndex>,
     entry_by_view_def: HashMap<ProductDefinitionId, String>,
 }
 
@@ -255,6 +265,45 @@ impl Part21TargetRegistry {
     fn get_by_view_def(&self, def_id: &ProductDefinitionId) -> Option<&Part21TargetIndex> {
         let entry = self.entry_by_view_def.get(def_id)?;
         self.by_entry.get(entry)
+    }
+
+    /// Searches all resolved members deterministically in entry-name order,
+    /// propagating per-member ambiguity so an ambiguous match in one member
+    /// can never be discarded in favor of a unique match in another.
+    fn resolve_token_across_members(&self, token: &str) -> TokenMatch {
+        let mut sole: Option<PmiTarget> = None;
+        let mut matched_members: Vec<&str> = Vec::new();
+        let mut ambiguous_reasons: Vec<String> = Vec::new();
+
+        for (entry, entry_index) in &self.by_entry {
+            match entry_index.resolve_token(token) {
+                TokenMatch::Unique(target) => {
+                    matched_members.push(entry.as_str());
+                    if sole.is_none() {
+                        sole = Some(target);
+                    }
+                }
+                TokenMatch::Ambiguous(reason) => {
+                    ambiguous_reasons.push(reason);
+                }
+                TokenMatch::NotFound(_) => {}
+            }
+        }
+
+        if !ambiguous_reasons.is_empty() {
+            return TokenMatch::Ambiguous(ambiguous_reasons.join("; "));
+        }
+        match (matched_members.len(), sole) {
+            (1, Some(target)) => TokenMatch::Unique(target),
+            (0, _) => TokenMatch::NotFound(
+                "cross-file target specifies no source file and matches no resolved Part 21 member"
+                    .to_owned(),
+            ),
+            _ => TokenMatch::Ambiguous(format!(
+                "cross-file target specifies no source file and matches multiple resolved Part 21 members: {}",
+                matched_members.join(", ")
+            )),
+        }
     }
 }
 
@@ -643,9 +692,21 @@ fn decode_datum_system(
             continue;
         };
 
-        let prec_val = match parse_precedence(ref_node) {
-            Some(p) => p,
-            None => match order_idx.checked_add(1).and_then(|n| u32::try_from(n).ok()) {
+        let precedence = match parse_precedence(ref_node) {
+            Precedence::Explicit(p) => p,
+            Precedence::Invalid(raw) => {
+                any_unresolved = true;
+                losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+                    "AP242 XML DatumSystem '{}' has invalid precedence '{raw}' for datum '{datum_uid}'",
+                    ds_uid.unwrap_or("<unnamed>")
+                )));
+                continue;
+            }
+            Precedence::Omitted => match order_idx
+                .checked_add(1)
+                .and_then(|n| u32::try_from(n).ok())
+                .and_then(NonZeroU32::new)
+            {
                 Some(p) => p,
                 None => {
                     any_unresolved = true;
@@ -657,18 +718,10 @@ fn decode_datum_system(
                 }
             },
         };
-        let Some(precedence) = NonZeroU32::new(prec_val) else {
-            any_unresolved = true;
-            losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-                "AP242 XML DatumSystem '{}' has invalid zero precedence for datum '{datum_uid}'",
-                ds_uid.unwrap_or("<unnamed>")
-            )));
-            continue;
-        };
 
         let modifiers = read_datum_modifiers(ref_node, losses);
         entries.push((
-            prec_val,
+            precedence.get(),
             order_idx,
             DatumReference {
                 modifiers,
@@ -677,13 +730,14 @@ fn decode_datum_system(
         ));
     }
 
+    if any_unresolved {
+        return None;
+    }
     if entries.is_empty() {
-        if !any_unresolved {
-            losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
-                "AP242 XML DatumSystem '{}' declares no datum references",
-                ds_uid.unwrap_or("<unnamed>")
-            )));
-        }
+        losses.push(StepLossCode::PmiDatumSystemUnresolved.note(format!(
+            "AP242 XML DatumSystem '{}' declares no datum references",
+            ds_uid.unwrap_or("<unnamed>")
+        )));
         return None;
     }
 
@@ -703,22 +757,49 @@ fn decode_datum_system(
     Some(id)
 }
 
-fn parse_precedence(node: Node<'_, '_>) -> Option<u32> {
-    let raw = node
+/// Tri-state datum precedence rank distinguishing omitted input from invalid
+/// explicit values.
+enum Precedence {
+    Omitted,
+    Explicit(NonZeroU32),
+    Invalid(String),
+}
+
+fn parse_precedence(node: Node<'_, '_>) -> Precedence {
+    let raw = if let Some(v) = node
         .attribute("precedence")
         .or_else(|| node.attribute("order"))
-        .or_else(|| xml::child(node, "Precedence").and_then(xml::non_empty_text))
-        .or_else(|| xml::child(node, "Order").and_then(xml::non_empty_text))
-        .or_else(|| xml::child(node, "Level").and_then(xml::non_empty_text))?;
+    {
+        v
+    } else if let Some(child) = xml::child(node, "Precedence")
+        .or_else(|| xml::child(node, "Order"))
+        .or_else(|| xml::child(node, "Level"))
+    {
+        child.text().unwrap_or("")
+    } else {
+        return Precedence::Omitted;
+    };
     let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Precedence::Invalid(String::new());
+    }
     if let Ok(n) = trimmed.parse::<u32>() {
-        return (n > 0).then_some(n);
+        return match NonZeroU32::new(n) {
+            Some(nz) => Precedence::Explicit(nz),
+            None => Precedence::Invalid(trimmed.to_owned()),
+        };
     }
     match trimmed.to_ascii_lowercase().as_str() {
-        "primary" | "1st" | "first" => Some(1),
-        "secondary" | "2nd" | "second" => Some(2),
-        "tertiary" | "3rd" | "third" => Some(3),
-        _ => None,
+        "primary" | "1st" | "first" => Precedence::Explicit(NonZeroU32::MIN),
+        "secondary" | "2nd" | "second" => match NonZeroU32::new(2) {
+            Some(nz) => Precedence::Explicit(nz),
+            None => Precedence::Invalid(trimmed.to_owned()),
+        },
+        "tertiary" | "3rd" | "third" => match NonZeroU32::new(3) {
+            Some(nz) => Precedence::Explicit(nz),
+            None => Precedence::Invalid(trimmed.to_owned()),
+        },
+        _ => Precedence::Invalid(trimmed.to_owned()),
     }
 }
 
@@ -733,7 +814,7 @@ fn decode_diameter_size<'a, 'input>(
     let s_uid = xml::uid(size_el);
     let label = s_uid.unwrap_or("<unnamed>");
 
-    let nominal_mm = read_named_length_mm(
+    let nominal_read = read_named_length_mm(
         pctx,
         size_el,
         &["NominalValue", "Nominal", "Value", "ValueComponent"],
@@ -746,13 +827,17 @@ fn decode_diameter_size<'a, 'input>(
     let (tolerance, midpoint_nominal) = read_size_tolerance_mm(
         pctx,
         size_el,
-        nominal_mm,
+        nominal_read.resolved(),
         assumed_unit_charged,
         losses,
         label,
     );
 
-    let final_nominal = nominal_mm.or(midpoint_nominal);
+    let final_nominal = match nominal_read {
+        LengthRead::Resolved(val) => Some(val),
+        LengthRead::Unresolved => None,
+        LengthRead::Absent => midpoint_nominal,
+    };
     let mut dim = PmiDimension::new(PmiDimensionKind::Diameter);
     if let Some(val) = final_nominal {
         dim.nominal = PmiValue::new(val, PmiQuantity::Length).map(Dimension::Literal);
@@ -791,7 +876,7 @@ fn decode_position_tolerance<'a, 'input>(
     let label = t_uid.unwrap_or("<unnamed>");
 
     // Magnitude from the tolerance element or its nested ToleranceZone.
-    let mut magnitude_mm = read_named_length_mm(
+    let mut magnitude_read = read_named_length_mm(
         pctx,
         tol_el,
         &[
@@ -808,23 +893,24 @@ fn decode_position_tolerance<'a, 'input>(
         label,
     );
 
-    let (zones, zone_mag_mm) =
+    let (zones, zone_mag_read) =
         read_tolerance_zones(pctx, tol_el, assumed_unit_charged, losses, label);
-    if magnitude_mm.is_none() {
-        magnitude_mm = zone_mag_mm;
+    if matches!(magnitude_read, LengthRead::Absent) {
+        magnitude_read = zone_mag_read;
     }
 
-    let magnitude = match magnitude_mm {
-        Some(v) if v >= 0.0 && v.is_finite() => {
+    let magnitude = match magnitude_read {
+        LengthRead::Resolved(v) if v >= 0.0 && v.is_finite() => {
             PmiValue::new(v, PmiQuantity::Length).and_then(PmiMagnitude::new)
         }
-        Some(v) => {
+        LengthRead::Resolved(v) => {
             losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
                 "AP242 XML PositionTolerance '{label}' has invalid magnitude {v}"
             )));
             None
         }
-        None => {
+        LengthRead::Unresolved => None,
+        LengthRead::Absent => {
             losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
                 "AP242 XML PositionTolerance '{label}' states no readable tolerance magnitude"
             )));
@@ -897,9 +983,9 @@ fn read_tolerance_zones(
     assumed_unit_charged: &mut bool,
     losses: &mut Vec<LossNote>,
     label: &str,
-) -> (Vec<ToleranceZone>, Option<f64>) {
+) -> (Vec<ToleranceZone>, LengthRead) {
     let mut zones = Vec::new();
-    let mut zone_mag = None;
+    let mut zone_mag = LengthRead::Absent;
 
     if let Some(attr) = tol_el
         .attribute("zoneForm")
@@ -940,7 +1026,7 @@ fn read_tolerance_zones(
                 {
                     zones.push(ToleranceZone::new(ToleranceZoneForm::CylindricalOrCircular));
                 }
-                if zone_mag.is_none() {
+                if matches!(zone_mag, LengthRead::Absent) {
                     zone_mag = read_named_length_mm(
                         pctx,
                         resolved_node,
@@ -959,7 +1045,7 @@ fn read_tolerance_zones(
             }
             "DiameterZone" | "CylindricalZone" => {
                 zones.push(ToleranceZone::new(ToleranceZoneForm::CylindricalOrCircular));
-                if zone_mag.is_none() {
+                if matches!(zone_mag, LengthRead::Absent) {
                     zone_mag =
                         read_length_value_mm(pctx, child, assumed_unit_charged, losses, label);
                 }
@@ -1045,12 +1131,18 @@ fn read_size_tolerance_mm(
         label,
     );
 
-    if let (Some(lo), Some(hi)) = (lower_dev, upper_dev) {
-        return (make_deviation_tolerance(lo, hi, label, losses), None);
+    match (lower_dev, upper_dev) {
+        (LengthRead::Resolved(lo), LengthRead::Resolved(hi)) => {
+            return (make_deviation_tolerance(lo, hi, label, losses), None);
+        }
+        (LengthRead::Unresolved, _) | (_, LengthRead::Unresolved) => {
+            return (None, None);
+        }
+        _ => {}
     }
 
     // 2. Symmetric ± value.
-    if let Some(sym) = read_named_length_mm(
+    match read_named_length_mm(
         pctx,
         pm_container,
         &["ToleranceValue", "SymmetricTolerance", "PlusMinus"],
@@ -1059,13 +1151,17 @@ fn read_size_tolerance_mm(
         losses,
         label,
     ) {
-        if sym > 0.0 && sym.is_finite() {
+        LengthRead::Resolved(sym) if sym > 0.0 && sym.is_finite() => {
             return (make_deviation_tolerance(-sym, sym, label, losses), None);
         }
-        losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
-            "AP242 XML DiameterSize '{label}' has non-positive symmetric tolerance {sym}"
-        )));
-        return (None, None);
+        LengthRead::Resolved(sym) => {
+            losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                "AP242 XML DiameterSize '{label}' has non-positive symmetric tolerance {sym}"
+            )));
+            return (None, None);
+        }
+        LengthRead::Unresolved => return (None, None),
+        LengthRead::Absent => {}
     }
 
     // 3. Absolute range limits [LowerLimit, UpperLimit].
@@ -1090,35 +1186,39 @@ fn read_size_tolerance_mm(
         losses,
         label,
     );
-    if let (Some(lo_lim), Some(hi_lim)) = (lower_lim, upper_lim) {
-        let mid = 0.5 * (lo_lim + hi_lim);
-        let base_nom = nominal_mm.unwrap_or(mid);
-        let (Some(nom_f), Some(lo_f), Some(hi_f)) = (
-            FiniteReal::new(base_nom),
-            FiniteReal::new(lo_lim),
-            FiniteReal::new(hi_lim),
-        ) else {
-            losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
-                "AP242 XML DiameterSize '{label}' has non-finite range limits"
-            )));
-            return (None, None);
-        };
-        let tol = match DeviationPair::of_limits(nom_f, lo_f, hi_f) {
-            Some(DeviationPair::Ordered(devs)) => Some(Tolerance::Deviations(devs)),
-            Some(DeviationPair::Reversed(devs)) => {
-                losses.push(StepLossCode::DecodeWarning.note(format!(
-                    "AP242 XML DiameterSize '{label}' had reversed range limits; ordered low-to-high"
-                )));
-                Some(Tolerance::Deviations(devs))
-            }
-            Some(DeviationPair::Equal(_)) | None => {
+    match (lower_lim, upper_lim) {
+        (LengthRead::Resolved(lo_lim), LengthRead::Resolved(hi_lim)) => {
+            let mid = 0.5 * (lo_lim + hi_lim);
+            let base_nom = nominal_mm.unwrap_or(mid);
+            let (Some(nom_f), Some(lo_f), Some(hi_f)) = (
+                FiniteReal::new(base_nom),
+                FiniteReal::new(lo_lim),
+                FiniteReal::new(hi_lim),
+            ) else {
                 losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
-                    "AP242 XML DiameterSize '{label}' range limits collapse to zero band"
+                    "AP242 XML DiameterSize '{label}' has non-finite range limits"
                 )));
-                None
-            }
-        };
-        return (tol, nominal_mm.is_none().then_some(mid));
+                return (None, None);
+            };
+            let tol = match DeviationPair::of_limits(nom_f, lo_f, hi_f) {
+                Some(DeviationPair::Ordered(devs)) => Some(Tolerance::Deviations(devs)),
+                Some(DeviationPair::Reversed(devs)) => {
+                    losses.push(StepLossCode::DecodeWarning.note(format!(
+                        "AP242 XML DiameterSize '{label}' had reversed range limits; ordered low-to-high"
+                    )));
+                    Some(Tolerance::Deviations(devs))
+                }
+                Some(DeviationPair::Equal(_)) | None => {
+                    losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+                        "AP242 XML DiameterSize '{label}' range limits collapse to zero band"
+                    )));
+                    None
+                }
+            };
+            return (tol, nominal_mm.is_none().then_some(mid));
+        }
+        (LengthRead::Unresolved, _) | (_, LengthRead::Unresolved) => return (None, None),
+        _ => {}
     }
 
     (None, None)
@@ -1153,6 +1253,32 @@ fn make_deviation_tolerance(
     }
 }
 
+/// Tri-state result of reading a length measure so an explicitly stated but
+/// invalid/unresolved value or unit never falls back to an enclosing unit,
+/// sibling field, or document default.
+#[derive(Debug, Clone, Copy)]
+enum LengthRead {
+    Resolved(f64),
+    Absent,
+    Unresolved,
+}
+
+impl LengthRead {
+    fn resolved(self) -> Option<f64> {
+        match self {
+            Self::Resolved(v) => Some(v),
+            Self::Absent | Self::Unresolved => None,
+        }
+    }
+}
+
+/// Tri-state result of inspecting a single XML node for an explicit length unit.
+enum UnitLookup {
+    Resolved(f64),
+    Absent,
+    Unresolved,
+}
+
 fn read_named_length_mm(
     pctx: &PmiDecodeContext<'_, '_, '_>,
     parent: Node<'_, '_>,
@@ -1161,7 +1287,7 @@ fn read_named_length_mm(
     assumed_unit_charged: &mut bool,
     losses: &mut Vec<LossNote>,
     label: &str,
-) -> Option<f64> {
+) -> LengthRead {
     for &name in child_names {
         if let Some(el) = xml::child(parent, name) {
             return read_length_value_mm(pctx, el, assumed_unit_charged, losses, label);
@@ -1177,19 +1303,23 @@ fn read_named_length_mm(
                 losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
                     "AP242 XML PMI '{label}' attribute '{attr}' has non-numeric value '{trimmed}'"
                 )));
-                return None;
+                return LengthRead::Unresolved;
             };
             if !num.is_finite() {
                 losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
                     "AP242 XML PMI '{label}' attribute '{attr}' is non-finite"
                 )));
-                return None;
+                return LengthRead::Unresolved;
             }
-            let scale = resolve_length_scale(pctx, parent, assumed_unit_charged, losses, label)?;
-            return Some(num * scale);
+            let scale = match lookup_length_unit(pctx, parent, losses, label) {
+                UnitLookup::Resolved(s) => s,
+                UnitLookup::Absent => default_length_scale(pctx, assumed_unit_charged, losses),
+                UnitLookup::Unresolved => return LengthRead::Unresolved,
+            };
+            return LengthRead::Resolved(num * scale);
         }
     }
-    None
+    LengthRead::Absent
 }
 
 fn read_length_value_mm(
@@ -1198,7 +1328,7 @@ fn read_length_value_mm(
     assumed_unit_charged: &mut bool,
     losses: &mut Vec<LossNote>,
     label: &str,
-) -> Option<f64> {
+) -> LengthRead {
     let inner = xml::child(el, "MeasureWithUnit")
         .or_else(|| xml::child(el, "LengthMeasure"))
         .or_else(|| xml::child(el, "Measure"))
@@ -1207,75 +1337,112 @@ fn read_length_value_mm(
     let value_node = xml::child(inner, "ValueComponent")
         .or_else(|| xml::child(inner, "Value"))
         .unwrap_or(inner);
-    let raw_text = xml::non_empty_text(value_node)
+    let Some(raw_text) = xml::non_empty_text(value_node)
         .or_else(|| value_node.attribute("value"))
-        .or_else(|| inner.attribute("value"))?;
+        .or_else(|| inner.attribute("value"))
+    else {
+        return match lookup_length_unit(pctx, inner, losses, label) {
+            UnitLookup::Unresolved => LengthRead::Unresolved,
+            UnitLookup::Resolved(_) => LengthRead::Absent,
+            UnitLookup::Absent if inner != el => {
+                match lookup_length_unit(pctx, el, losses, label) {
+                    UnitLookup::Unresolved => LengthRead::Unresolved,
+                    UnitLookup::Resolved(_) | UnitLookup::Absent => LengthRead::Absent,
+                }
+            }
+            UnitLookup::Absent => LengthRead::Absent,
+        };
+    };
     let trimmed = raw_text.trim();
     let Ok(num) = trimmed.parse::<f64>() else {
         losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
             "AP242 XML PMI '{label}' has non-numeric length value '{trimmed}'"
         )));
-        return None;
+        return LengthRead::Unresolved;
     };
     if !num.is_finite() {
         losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
             "AP242 XML PMI '{label}' has non-finite length value"
         )));
-        return None;
+        return LengthRead::Unresolved;
     }
 
     let scale = if inner == el {
-        resolve_length_scale(pctx, inner, assumed_unit_charged, losses, label)?
+        match lookup_length_unit(pctx, inner, losses, label) {
+            UnitLookup::Resolved(s) => s,
+            UnitLookup::Absent => default_length_scale(pctx, assumed_unit_charged, losses),
+            UnitLookup::Unresolved => return LengthRead::Unresolved,
+        }
     } else {
-        resolve_length_scale(pctx, inner, assumed_unit_charged, losses, label)
-            .or_else(|| resolve_length_scale(pctx, el, assumed_unit_charged, losses, label))?
+        match lookup_length_unit(pctx, inner, losses, label) {
+            UnitLookup::Resolved(s) => s,
+            UnitLookup::Unresolved => return LengthRead::Unresolved,
+            UnitLookup::Absent => match lookup_length_unit(pctx, el, losses, label) {
+                UnitLookup::Resolved(s) => s,
+                UnitLookup::Unresolved => return LengthRead::Unresolved,
+                UnitLookup::Absent => default_length_scale(pctx, assumed_unit_charged, losses),
+            },
+        }
     };
-    Some(num * scale)
+    LengthRead::Resolved(num * scale)
 }
 
-fn resolve_length_scale(
+fn lookup_length_unit(
     pctx: &PmiDecodeContext<'_, '_, '_>,
     node: Node<'_, '_>,
-    assumed_unit_charged: &mut bool,
     losses: &mut Vec<LossNote>,
     label: &str,
-) -> Option<f64> {
-    if let Some(unit_el) = xml::child(node, "Unit").or_else(|| xml::child(node, "UnitComponent")) {
-        if let Some(u_ref) = xml::uid_ref(unit_el) {
-            return match pctx.index.units.get(u_ref).copied() {
-                Some(xml::ParsedUnit::Length { scale_to_mm, .. }) => Some(scale_to_mm),
-                Some(xml::ParsedUnit::Angle(_)) => {
-                    losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
-                        "AP242 XML PMI '{label}' references angle unit '{u_ref}' for a length value"
-                    )));
-                    None
-                }
-                None => {
-                    losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
-                        "AP242 XML PMI '{label}' references unknown length unit '{u_ref}'"
-                    )));
-                    None
-                }
-            };
-        }
-        return match xml::parse_unit(unit_el) {
-            Some(xml::ParsedUnit::Length { scale_to_mm, .. }) => Some(scale_to_mm),
-            _ => {
+) -> UnitLookup {
+    let Some(unit_el) = xml::child(node, "Unit").or_else(|| xml::child(node, "UnitComponent"))
+    else {
+        return UnitLookup::Absent;
+    };
+    if let Some(u_ref) = xml::uid_ref(unit_el) {
+        return match pctx.index.units.get(u_ref).copied() {
+            Some(xml::ParsedUnit::Length { scale_to_mm, .. }) => UnitLookup::Resolved(scale_to_mm),
+            Some(xml::ParsedUnit::Angle(_)) => {
                 losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
-                    "AP242 XML PMI '{label}' declares an unrecognized inline length unit"
+                    "AP242 XML PMI '{label}' references angle unit '{u_ref}' for a length value"
                 )));
-                None
+                UnitLookup::Unresolved
+            }
+            None => {
+                losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
+                    "AP242 XML PMI '{label}' references unknown length unit '{u_ref}'"
+                )));
+                UnitLookup::Unresolved
             }
         };
     }
+    match xml::parse_unit(unit_el) {
+        Some(xml::ParsedUnit::Length { scale_to_mm, .. }) => UnitLookup::Resolved(scale_to_mm),
+        Some(xml::ParsedUnit::Angle(_)) => {
+            losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
+                "AP242 XML PMI '{label}' declares an angle unit for a length value"
+            )));
+            UnitLookup::Unresolved
+        }
+        None => {
+            losses.push(StepLossCode::PmiLengthUnitUnresolved.note(format!(
+                "AP242 XML PMI '{label}' declares an unrecognized inline length unit"
+            )));
+            UnitLookup::Unresolved
+        }
+    }
+}
 
+fn default_length_scale(
+    pctx: &PmiDecodeContext<'_, '_, '_>,
+    assumed_unit_charged: &mut bool,
+    losses: &mut Vec<LossNote>,
+) -> f64 {
     if !pctx.default_unit_stated && !*assumed_unit_charged {
         *assumed_unit_charged = true;
         losses.push(StepLossCode::DocumentLengthUnitAssumed.note(
             "AP242 XML declares no ExchangeContext.DefaultUnit; PMI lengths assumed to be millimetres",
         ));
     }
-    Some(pctx.default_scale_to_mm)
+    pctx.default_scale_to_mm
 }
 
 fn read_datum_label(node: Node<'_, '_>) -> Option<String> {
@@ -1487,16 +1654,21 @@ fn resolve_target_node<'a, 'input>(
             return;
         }
         if let Some(model) = pctx.index.external_models.get(u_ref) {
-            let path = model
-                .external_file_uid
-                .and_then(|f| pctx.index.files.get(f))
-                .and_then(|f| f.path.as_deref())
-                .or(model.inline_item_path.as_deref())
-                .or(model.id.as_deref());
-            if let Some(raw_path) = path {
-                push_cross_file_target(pctx, raw_path, None, out, losses);
-                return;
+            match resolve_model_file_qualifier(pctx, u_ref, model) {
+                FileQualifier::Path(raw_path) => {
+                    push_cross_file_target(pctx, &raw_path, None, out, losses);
+                }
+                FileQualifier::Broken { file_key, reason } => {
+                    losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                        "AP242 XML PMI target in file reference '{file_key}' is unresolved: {reason}"
+                    )));
+                    out.push(InstanceTarget::new(make_external_or_unresolved(
+                        &file_key, None,
+                    )));
+                }
+                FileQualifier::Absent => {}
             }
+            return;
         }
         if let Some(file) = pctx.index.files.get(u_ref) {
             if let Some(raw_path) = file.path.as_deref() {
@@ -1592,41 +1764,80 @@ fn has_inline_external_ref_fields(node: Node<'_, '_>) -> bool {
         || xml::child(node, "SourceFile").is_some()
 }
 
+/// Tri-state file qualifier on an external element reference so an explicit
+/// broken file reference never falls back to searching other loaded members.
+enum FileQualifier {
+    Absent,
+    Path(String),
+    Broken { file_key: String, reason: String },
+}
+
+fn resolve_model_file_qualifier(
+    pctx: &PmiDecodeContext<'_, '_, '_>,
+    model_ref: &str,
+    model: &super::ExternalModelInfo<'_>,
+) -> FileQualifier {
+    if let Some(f_uid) = model.external_file_uid {
+        return match pctx.index.files.get(f_uid).and_then(|f| f.path.as_deref()) {
+            Some(path) => FileQualifier::Path(path.to_owned()),
+            None => FileQualifier::Broken {
+                file_key: f_uid.to_owned(),
+                reason:
+                    "ExternalFile uidRef on ExternalGeometricModel does not resolve to a file path"
+                        .to_owned(),
+            },
+        };
+    }
+    if let Some(path) = model.inline_item_path.as_deref().or(model.id.as_deref()) {
+        return FileQualifier::Path(path.to_owned());
+    }
+    FileQualifier::Broken {
+        file_key: model_ref.to_owned(),
+        reason: "ExternalGeometricModel declares no file path".to_owned(),
+    }
+}
+
 fn resolve_external_element_ref(
     pctx: &PmiDecodeContext<'_, '_, '_>,
     node: Node<'_, '_>,
     out: &mut Vec<InstanceTarget<PmiTarget>>,
     losses: &mut Vec<LossNote>,
 ) {
-    // 1. Identify referenced file path (if any).
-    let file_path = resolve_file_path_from_node(pctx, node);
+    // 1. Identify referenced file path (if any), keeping broken explicit
+    //    qualifiers distinct from an absent qualifier.
+    let file_qualifier = classify_file_qualifier(pctx, node);
 
     // 2. Identify object/anchor/entity token inside that file (if any).
     let object_token = read_object_token(node);
 
-    match (file_path.as_deref(), object_token.as_deref()) {
-        (Some(raw_path), token) => {
-            push_cross_file_target(pctx, raw_path, token, out, losses);
+    match (file_qualifier, object_token.as_deref()) {
+        (FileQualifier::Path(raw_path), token) => {
+            push_cross_file_target(pctx, &raw_path, token, out, losses);
         }
-        (None, Some(token)) => {
+        (FileQualifier::Broken { file_key, reason }, token) => {
+            let msg = match token {
+                Some(tok) => format!(
+                    "AP242 XML PMI target '{tok}' in file reference '{file_key}' is unresolved: {reason}"
+                ),
+                None => format!(
+                    "AP242 XML PMI target in file reference '{file_key}' is unresolved: {reason}"
+                ),
+            };
+            losses.push(StepLossCode::ContainerReferenceUnresolved.note(msg));
+            out.push(InstanceTarget::new(make_external_or_unresolved(
+                &file_key, token,
+            )));
+        }
+        (FileQualifier::Absent, Some(token)) => {
             // Only attempt an unambiguous match across all resolved Part 21 members.
-            let mut hits = Vec::new();
-            for entry_index in pctx.targets.by_entry.values() {
-                if let Ok(target) = entry_index.resolve_token(token) {
-                    hits.push(target);
+            match pctx.targets.resolve_token_across_members(token) {
+                TokenMatch::Unique(target) => out.push(InstanceTarget::new(target)),
+                TokenMatch::NotFound(reason) | TokenMatch::Ambiguous(reason) => {
+                    out.push(unresolved_target(token, &reason, losses));
                 }
             }
-            if hits.len() == 1 {
-                out.push(InstanceTarget::new(hits.remove(0)));
-            } else {
-                out.push(unresolved_target(
-                    token,
-                    "cross-file target specifies no source file and does not uniquely match any resolved Part 21 member",
-                    losses,
-                ));
-            }
         }
-        (None, None) => {
+        (FileQualifier::Absent, None) => {
             let label = xml::uid(node).unwrap_or("ExternalElementReference");
             out.push(unresolved_target(
                 label,
@@ -1637,63 +1848,103 @@ fn resolve_external_element_ref(
     }
 }
 
-fn resolve_file_path_from_node(
+fn classify_file_qualifier(
     pctx: &PmiDecodeContext<'_, '_, '_>,
     node: Node<'_, '_>,
-) -> Option<String> {
-    if let Some(model_ref) = xml::child(node, "ExternalGeometricModel")
-        .or_else(|| xml::child(node, "Model"))
-        .and_then(xml::uid_ref)
+) -> FileQualifier {
+    if let Some(model_el) =
+        xml::child(node, "ExternalGeometricModel").or_else(|| xml::child(node, "Model"))
     {
-        if let Some(model) = pctx.index.external_models.get(model_ref) {
-            if let Some(f_uid) = model.external_file_uid {
-                if let Some(path) = pctx.index.files.get(f_uid).and_then(|f| f.path.as_deref()) {
-                    return Some(path.to_owned());
-                }
-            }
-            if let Some(path) = model.inline_item_path.as_deref().or(model.id.as_deref()) {
-                return Some(path.to_owned());
-            }
-        }
+        let Some(model_ref) = xml::uid_ref(model_el) else {
+            return FileQualifier::Broken {
+                file_key: model_el.tag_name().name().to_owned(),
+                reason: "element has no uidRef".to_owned(),
+            };
+        };
+        return match pctx.index.external_models.get(model_ref) {
+            Some(model) => resolve_model_file_qualifier(pctx, model_ref, model),
+            None => FileQualifier::Broken {
+                file_key: model_ref.to_owned(),
+                reason: "ExternalGeometricModel uidRef does not resolve".to_owned(),
+            },
+        };
     }
-    if let Some(file_ref) = xml::child(node, "ExternalFile")
+    if let Some(file_el) = xml::child(node, "ExternalFile")
         .or_else(|| xml::child(node, "File"))
         .or_else(|| xml::child(node, "Document"))
-        .and_then(xml::uid_ref)
     {
-        if let Some(path) = pctx
-            .index
-            .files
-            .get(file_ref)
-            .and_then(|f| f.path.as_deref())
-        {
-            return Some(path.to_owned());
-        }
-        if let Some(path) = pctx
-            .index
-            .documents
-            .get(file_ref)
-            .and_then(|d| d.path.as_deref())
-        {
-            return Some(path.to_owned());
-        }
-    }
-    if let Some(view_ref) = xml::child(node, "PartView").and_then(xml::uid_ref) {
-        if let Some(def_id) = pctx.view_def_by_uid.get(view_ref) {
-            if let Some(entry_index) = pctx.targets.get_by_view_def(def_id) {
-                return Some(entry_index.entry_name.clone());
+        if let Some(file_ref) = xml::uid_ref(file_el) {
+            if let Some(path) = pctx
+                .index
+                .files
+                .get(file_ref)
+                .and_then(|f| f.path.as_deref())
+            {
+                return FileQualifier::Path(path.to_owned());
             }
+            if let Some(path) = pctx
+                .index
+                .documents
+                .get(file_ref)
+                .and_then(|d| d.path.as_deref())
+            {
+                return FileQualifier::Path(path.to_owned());
+            }
+            return FileQualifier::Broken {
+                file_key: file_ref.to_owned(),
+                reason: "file/document uidRef does not resolve to a file path".to_owned(),
+            };
+        }
+        if let Some(text) = xml::read_text_select(file_el) {
+            return FileQualifier::Path(text);
+        }
+        return FileQualifier::Broken {
+            file_key: file_el.tag_name().name().to_owned(),
+            reason: "element declares no uidRef or file path".to_owned(),
+        };
+    }
+    if let Some(view_el) = xml::child(node, "PartView") {
+        let Some(view_ref) = xml::uid_ref(view_el) else {
+            return FileQualifier::Broken {
+                file_key: "PartView".to_owned(),
+                reason: "element has no uidRef".to_owned(),
+            };
+        };
+        return match pctx.view_def_by_uid.get(view_ref) {
+            Some(def_id) => match pctx.targets.get_by_view_def(def_id) {
+                Some(entry_index) => FileQualifier::Path(entry_index.entry_name.clone()),
+                None => FileQualifier::Broken {
+                    file_key: view_ref.to_owned(),
+                    reason: "PartView has no decoded Part 21 member".to_owned(),
+                },
+            },
+            None => FileQualifier::Broken {
+                file_key: view_ref.to_owned(),
+                reason: "PartView uidRef does not resolve".to_owned(),
+            },
+        };
+    }
+    for name in ["SourceFile", "SourceId", "FilePath"] {
+        if let Some(el) = xml::child(node, name) {
+            return match xml::read_text_select(el) {
+                Some(text) => FileQualifier::Path(text),
+                None => FileQualifier::Broken {
+                    file_key: name.to_owned(),
+                    reason: "element has no file path text".to_owned(),
+                },
+            };
         }
     }
-    for name in ["SourceFile", "SourceId", "FilePath", "ExternalFile", "File"] {
-        if let Some(text) = xml::child(node, name).and_then(xml::read_text_select) {
-            return Some(text);
-        }
+    if let Some(raw) = node.attribute("file").or_else(|| node.attribute("source")) {
+        return match xml::meaningful(raw) {
+            Some(val) => FileQualifier::Path(val.to_owned()),
+            None => FileQualifier::Broken {
+                file_key: raw.to_owned(),
+                reason: "file attribute is empty or placeholder".to_owned(),
+            },
+        };
     }
-    node.attribute("file")
-        .or_else(|| node.attribute("source"))
-        .and_then(xml::meaningful)
-        .map(str::to_owned)
+    FileQualifier::Absent
 }
 
 fn read_object_token(node: Node<'_, '_>) -> Option<String> {
@@ -1770,8 +2021,8 @@ fn push_cross_file_target(
             }));
         }
         Some(token) => match target_index.resolve_token(token) {
-            Ok(target) => out.push(InstanceTarget::new(target)),
-            Err(reason) => {
+            TokenMatch::Unique(target) => out.push(InstanceTarget::new(target)),
+            TokenMatch::NotFound(reason) | TokenMatch::Ambiguous(reason) => {
                 losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
                     "AP242 XML PMI target '{token}' in '{entry_name}' is unresolved: {reason}"
                 )));

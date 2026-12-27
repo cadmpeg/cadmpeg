@@ -25,10 +25,10 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 use super::sketches::{support_links, Attached, Scope, Targets};
 use super::Source;
 use crate::attachment::map_mode_name;
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::design::resolve::index_occurrences;
 use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const TWO_POINT_LINE: &str = "TwoPointLine";
 const NORMAL_TO_EDGE: &str = "NormalToEdge";

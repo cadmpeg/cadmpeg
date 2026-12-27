@@ -402,7 +402,6 @@ mod tests {
     use cadmpeg_core::text::{CodecId, NonBlankString};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
-use cadmpeg_ir::ids::FormatId;
     use cadmpeg_ir::design::feature::{
         Feature, FeatureDefinition, FeatureOperation, OperationFamily,
     };
@@ -411,6 +410,7 @@ use cadmpeg_ir::ids::FormatId;
     use cadmpeg_ir::design::scope::DesignScope;
     use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, View as DrawingView};
     use cadmpeg_ir::examples::{directed_subd_sum, unit_cube};
+    use cadmpeg_ir::ids::FormatId;
     use cadmpeg_ir::pmi::PmiTarget;
     use cadmpeg_ir::references::InstanceTarget;
     use cadmpeg_ir::report::decode::DecodeTransfer;

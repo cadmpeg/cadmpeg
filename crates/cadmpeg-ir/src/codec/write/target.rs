@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Target domains, requests, and resolution against an encoder catalog.
 
-use crate::ids::FormatId;
 use crate::document::CadIr;
+use crate::ids::FormatId;
 use crate::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind};
 use crate::report::Severity;
 use cadmpeg_core::dialect::DialectId;
