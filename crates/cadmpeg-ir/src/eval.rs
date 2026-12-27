@@ -93,6 +93,7 @@ mod analytic_partials;
 mod basis;
 mod bezier;
 pub mod canal;
+pub mod carrier_ends;
 pub mod composition_bounds;
 mod contact_track;
 mod depth;

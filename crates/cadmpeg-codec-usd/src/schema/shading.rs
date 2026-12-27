@@ -219,7 +219,7 @@ pub(crate) fn material(stage: &Stage<'_>, path: &str, issues: &mut Issues) -> Bo
     };
     let mut surface = SurfaceShader {
         material: path.to_owned(),
-        name: material.name.clone(),
+        name: material.display_name().to_owned(),
         shader: own.id.clone(),
         inputs: Vec::new(),
         base_color_unsupported: false,

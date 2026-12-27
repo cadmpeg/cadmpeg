@@ -654,6 +654,13 @@ fn conics_preserve_radius_ratio_and_signed_sweep() {
     };
     assert_eq!(radii.map(PositiveLength::get), [32.0, 8.0]);
     assert!(range.is_none());
+    let raw = synthetic_conic(0x73, 2.0, cc::LEN);
+    let (_, entries) = curve_record(&raw).expect("ellipse with the longer second axis");
+    let DrawingCurveGeometry::Ellipse { radii, major, .. } = entries[0].geometry else {
+        panic!("ellipse")
+    };
+    assert_eq!(radii.map(PositiveLength::get), [64.0, 32.0]);
+    assert_eq!(major.get(), [0.0, 1.0]);
     for end in [1.2f64, -1.2] {
         let mut raw = synthetic_conic(0x74, 1.0, ca::LEN);
         raw[cp::FLAG] = u8::from(end > 0.0);

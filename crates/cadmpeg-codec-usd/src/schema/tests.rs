@@ -3,8 +3,7 @@
 use super::{integers, vectors3, Issues};
 use crate::layers::Layers;
 use crate::stage::{compose, Prim};
-use crate::test_support::{prim_layer, with_context};
-use crate::text::grammar::parse_layer;
+use crate::test_support::{parse_layer, prim_layer, with_context};
 
 pub(crate) fn with_prim<T>(body: &str, run: impl FnOnce(&Prim<'_>, &mut Issues) -> T) -> T {
     with_layer(&prim_layer(body), |stage, issues| {
