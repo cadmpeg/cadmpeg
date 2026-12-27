@@ -54,7 +54,7 @@ fn decode_zero_entity_falls_back_to_metadata() {
 fn scan_and_decode(
     file: Vec<u8>,
 ) -> (
-    crate::container::ContainerScan<'static>,
+    crate::families::scan::FamilyScan<'static>,
     crate::native::CatiaNative,
 ) {
     let scan = crate::test_support::scan_service(file);
