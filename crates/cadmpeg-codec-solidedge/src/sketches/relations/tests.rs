@@ -864,3 +864,110 @@ fn a_shared_sketch_picks_only_a_plane_listed_before_its_first_user() {
         );
     }
 }
+
+#[test]
+fn projected_edge_proxy_projects_keypoint_and_linear_dim_with_witness() {
+    let line_marker: [u8; 19] = [
+        0x02, 0xC0, 0x13, 0x4E, 0x2D, 0xD1, 0xD3, 0xCD, 0x11, 0x8A, 0xEA, 0x08, 0x00, 0x36, 0x01,
+        0xB4, 0x4A, 0x00, 0x00,
+    ];
+    let circle_marker: [u8; 19] = [
+        0x02, 0x80, 0xD2, 0x2A, 0x90, 0xE1, 0xD3, 0xCD, 0x11, 0x8A, 0xEA, 0x08, 0x00, 0x36, 0x01,
+        0xB4, 0x4A, 0x00, 0x00,
+    ];
+    let make_edge_proxy = |marker: &[u8], vals: &[f64]| {
+        let mut raw = vec![0_u8; 220];
+        raw[8..12].copy_from_slice(&0x0020_0025_u32.to_le_bytes());
+        raw[16..21].copy_from_slice(&[0xC8, 0x02, 0x93, 0x42, 0x02]);
+        raw[100..100 + marker.len()].copy_from_slice(marker);
+        let mut at = 100 + marker.len();
+        for &v in vals {
+            raw[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            at += 8;
+        }
+        raw[8..].to_vec()
+    };
+
+    // Keypoint: line 200 end at (10 mm, 0) == midpoint of proxy line 400 ((10,-20)->(10,20)).
+    let mut kp_line = vec![0_u8; 46 - 8];
+    put_u32(&mut kp_line, 8, 200);
+    put_u32(&mut kp_line, 12, 400);
+    put_u32(&mut kp_line, 34, 0x2);
+    put_u32(&mut kp_line, 42, 0x20);
+
+    // Keypoint: circle 201 center at (30 mm, 5 mm) == center of proxy circle 401.
+    let mut kp_circle = vec![0_u8; 46 - 8];
+    put_u32(&mut kp_circle, 8, 201);
+    put_u32(&mut kp_circle, 12, 401);
+    put_u32(&mut kp_circle, 34, 0x4);
+    put_u32(&mut kp_circle, 42, 0x4);
+
+    // Linear dim: circle 201 center at u=30 mm to proxy line 400 at u=10 mm => 20 mm.
+    let mut dim = vec![0_u8; 260 - 8];
+    dim[0] = 1;
+    put_u32(&mut dim, 144, 2);
+    put_u32(&mut dim, 148, 201);
+    put_u32(&mut dim, 148 + 26, 0x4);
+    put_u32(&mut dim, 148 + 38, 400);
+    put_u32(&mut dim, 148 + 38 + 26, 0);
+    put_f64(&mut dim, 144 + 20 + 76, 0.02);
+
+    // Mismatched distance (25 mm instead of 20 mm) must stay unread.
+    let mut bad_dim = dim.clone();
+    put_f64(&mut bad_dim, 144 + 20 + 76, 0.025);
+
+    let doc = build_doc(
+        &[200, 201, 300, 301, 302, 303],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (201, "CLSID_JCircle2d", circle_body(0.03, 0.005, 0.004)),
+            (300, "CLSID_JKeyPoint2d", kp_line),
+            (301, "CLSID_JKeyPoint2d", kp_circle),
+            (302, "CLSID_JDim", dim),
+            (303, "CLSID_JDim", bad_dim),
+            (
+                400,
+                "CLSID_JMTopologyProxy",
+                make_edge_proxy(&line_marker, &[0.01, -0.02, 0.01, 0.02]),
+            ),
+            (
+                401,
+                "CLSID_JMTopologyProxy",
+                make_edge_proxy(&circle_marker, &[0.03, 0.005, 0.004]),
+            ),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    let rels = &result.ir().design.sketch_constraints;
+    let coins = rels
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.relation,
+                SketchRelation::Coincident {
+                    b: Operand::Model(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(coins, 2);
+    let dists = rels
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.relation,
+                SketchRelation::Distance {
+                    b: Operand::Model(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(dists, 1);
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec!["1 profile member(s) of class CLSID_JDim are not read: proxy operand"]
+    );
+}

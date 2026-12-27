@@ -7894,7 +7894,8 @@ absence ([PTC, Introduction to pgl2pv](https://support.ptc.com/help/creo/view/r1
 ### 8.9 Neutral geometric-tolerance attributes
 
 The `NeuPrtSld` `attributes` field stores an object array. Its header has
-`f4 05 f8 <count> f7 <class> fb`. The first row labels `name`, `value`,
+`f8 <count> f7 <class> fb`. One close can stand before it: `f1`, `f2`, `f3`, or
+`f4 <count>`. It closes levels of the preceding field. The first row labels `name`, `value`,
 `ref_id`, `ref_type`, `ref_name`, `unit`, and `designated`. Later rows store
 those fields in that order without the labels. A value has an `e2` compound
 and a type: `32` is a real, `33` is a null-terminated byte string, `34` is an
