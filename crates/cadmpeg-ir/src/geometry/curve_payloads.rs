@@ -1032,6 +1032,7 @@ fn spring_context_sides<R>(
                 )),
                 SpringPcurve::Range(_) => None,
             },
+            ..IntcurveSupportSide::new()
         },
         IntcurveSupportSide {
             surface: match &supports[1] {
@@ -1041,6 +1042,7 @@ fn spring_context_sides<R>(
             pcurve: second_pcurve
                 .cloned()
                 .map(|pcurve| super::procedural_curves::SupportPcurve::new(pcurve, None)),
+            ..IntcurveSupportSide::new()
         },
     ]
 }

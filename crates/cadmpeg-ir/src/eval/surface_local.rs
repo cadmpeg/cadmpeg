@@ -564,44 +564,35 @@ pub(super) fn nurbs_surface_foot_jet_with_patch(
                         {
                             let [du, dv] = first.map(finite_vector);
                             return Ok(super::SurfaceFootJet {
-                                point,
-                                du,
-                                dv,
                                 second: Some(second.map(finite_vector)),
+                                ..super::SurfaceFootJet::new(point, du, dv)
                             });
                         }
                     } else if pay_at_once(scratch, lanes.point_work + first_work).is_some() {
                         let [du, dv] = first.map(finite_vector);
-                        return Ok(super::SurfaceFootJet {
-                            point,
-                            du,
-                            dv,
-                            second: None,
-                        });
+                        return Ok(super::SurfaceFootJet::new(point, du, dv));
                     }
                 }
                 if pay_at_once(scratch, lanes.point_work).is_some() {
                     let order =
                         fast_nurbs_local(surface, at, lanes.point, None).first_order_exact(scratch);
                     let partials = order.partials()?;
-                    return Ok(super::SurfaceFootJet {
-                        point: partials.point,
-                        du: partials.du,
-                        dv: partials.dv,
-                        second: None,
-                    });
+                    return Ok(super::SurfaceFootJet::new(
+                        partials.point,
+                        partials.du,
+                        partials.dv,
+                    ));
                 }
             }
         }
         let partials = nurbs_surface_local_exact(scratch, surface, at)?
             .first_order(scratch)
             .partials()?;
-        Ok(super::SurfaceFootJet {
-            point: partials.point,
-            du: partials.du,
-            dv: partials.dv,
-            second: None,
-        })
+        Ok(super::SurfaceFootJet::new(
+            partials.point,
+            partials.du,
+            partials.dv,
+        ))
     });
     scratch.settle(result)
 }
