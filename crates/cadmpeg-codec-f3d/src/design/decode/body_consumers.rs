@@ -190,11 +190,7 @@ fn consumed_nodes(
     let extrudes: Vec<(u64, u32)> = meta
         .types
         .iter()
-        .filter(|kind| {
-            kind.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
-        })
+        .filter(|kind| kind.is_type(EXTRUDE_TYPE_GUID))
         .flat_map(|kind| kind.entities.values().map(|entity| (*entity, kind.version)))
         .collect();
     let run_consumers = entities_of(meta, |guid| {

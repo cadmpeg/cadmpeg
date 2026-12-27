@@ -280,12 +280,13 @@ fn family_for_segment(
 
 fn finding(message: String, entity: Option<String>) -> Finding {
     Finding {
-        related: Vec::new(),
-        check: Check::NativeLinks,
-        rule: DRAWING_RECORDS,
-        severity: Severity::Error,
-        message,
         entity,
+        ..Finding::new(
+            Check::NativeLinks,
+            DRAWING_RECORDS,
+            Severity::Error,
+            message,
+        )
     }
 }
 
