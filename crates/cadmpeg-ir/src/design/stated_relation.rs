@@ -59,6 +59,12 @@ impl CurvePoint {
             Self::Center => DefiningRole::Center,
         }
     }
+
+    /// The point at which a point entity with `role` stands on its curve.
+    #[must_use]
+    pub fn of_role(role: DefiningRole) -> Option<Self> {
+        Self::ALL.into_iter().find(|point| point.role() == role)
+    }
 }
 
 /// An entity of a planar sketch, or a point of one.

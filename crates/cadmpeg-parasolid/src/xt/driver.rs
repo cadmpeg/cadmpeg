@@ -1925,14 +1925,10 @@ fn closed_chart_uses(
     if closed.is_empty() {
         return BTreeMap::new();
     }
-    let positions = ir
-        .geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut arcs = seam::curve_arcs(&view.graph, &carriers.reversed_curves, &closed, |xmt| {
-        positions.get(carriers.points_by_xmt.get(&xmt)?).copied()
+        let point = records.points(carriers.points_by_xmt.get(&xmt)?.as_str())?;
+        Some(point.position().get())
     });
     let mut edges = BTreeMap::<u32, usize>::new();
     for edge in view.graph.of_kind(NodeKind::Edge) {

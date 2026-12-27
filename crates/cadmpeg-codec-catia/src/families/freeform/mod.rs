@@ -33,6 +33,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
@@ -3020,17 +3021,13 @@ fn append_resolved_consolidated_surface_curves(
 
     let mut surface_ids = HashMap::<ConsolidatedCarrierKey, SurfaceId>::new();
     let standard_carrier_surfaces = standard_carrier_surface_ids(ir);
-    let mut point_positions = HashMap::new();
-    for point in &ir.geometry.points {
-        let id = point.id.clone();
-        point_positions.insert(id, point.position().get());
-    }
+    let records = TopologyRecords::new(&ir.geometry);
     let mut vertex_positions = HashMap::new();
     let mut vertex_tolerances = HashMap::new();
     for vertex in &ir.geometry.vertices {
-        if let Some(position) = point_positions.get(&vertex.point) {
+        if let Some(point) = records.points(vertex.point.as_str()) {
             let id = vertex.id.clone();
-            vertex_positions.insert(id, *position);
+            vertex_positions.insert(id, point.position().get());
         }
         let id = vertex.id.clone();
         vertex_tolerances.insert(id, vertex.tolerance);
@@ -3040,35 +3037,13 @@ fn append_resolved_consolidated_surface_curves(
         let id = curve.id.clone();
         curve_indices.insert(id, index);
     }
-    let mut face_surfaces = HashMap::new();
-    let mut face_tolerances = HashMap::new();
-    for face in &ir.geometry.faces {
-        let face_id = face.id.clone();
-        let surface_id = face.surface.clone();
-        face_surfaces.insert(face_id, surface_id);
-        let face_id = face.id.clone();
-        face_tolerances.insert(face_id, face.tolerance);
-    }
-    let mut loop_surfaces = HashMap::new();
-    let mut loop_faces = HashMap::new();
-    for loop_ in &ir.geometry.loops {
-        loop_faces.entry(&loop_.id).or_insert(&loop_.face);
-        let Some(surface_id) = face_surfaces.get(&loop_.face) else {
-            continue;
-        };
-        let loop_id = loop_.id.clone();
-        let surface_id = surface_id.clone();
-        loop_surfaces.insert(loop_id, surface_id);
-    }
     let mut coedge_surfaces = Vec::new();
     let mut coedge_face_tolerances = Vec::new();
     for coedge in &ir.geometry.coedges {
-        let surface = loop_surfaces.get(&coedge.owner_loop).cloned();
-        coedge_surfaces.push(surface);
-        let tolerance = loop_faces
-            .get(&coedge.owner_loop)
-            .and_then(|face| face_tolerances.get(*face).copied().flatten());
-        coedge_face_tolerances.push(tolerance);
+        let face = (records.loops(coedge.owner_loop.as_str()))
+            .and_then(|loop_| records.faces(loop_.face.as_str()));
+        coedge_surfaces.push(face.map(|face| face.surface.clone()));
+        coedge_face_tolerances.push(face.and_then(|face| face.tolerance));
     }
     let mut procedures = HashMap::<_, Vec<_>>::new();
     for (index, procedure) in ir.geometry.procedural_curves.iter().enumerate() {

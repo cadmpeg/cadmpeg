@@ -86,13 +86,10 @@ pub(super) fn unjoined_open_shells(
         body.kind = BodyKind::Sheet;
     }
     let children = geometry.child_lists();
-    let mut shell_regions = BTreeMap::new();
-    for shell in &geometry.shells {
-        shell_regions.entry(&shell.id).or_insert(&shell.region);
-    }
-    let mut records = BTreeMap::new();
+    let records = TopologyRecords::new(geometry);
+    let mut unjoined_faces = BTreeMap::new();
     for face in &mut unjoined.geometry.faces {
-        records.entry(face.id.clone()).or_insert(face);
+        unjoined_faces.entry(face.id.clone()).or_insert(face);
     }
     for body in geometry.bodies.iter().filter(|body| restated_kind(body)) {
         let regions = children.stated_body_regions(&body.id);
@@ -111,7 +108,7 @@ pub(super) fn unjoined_open_shells(
             continue;
         }
         let kept_shell = first.shell.clone();
-        let kept_region = shell_regions.get(&kept_shell).copied()?.clone();
+        let kept_region = records.shells(kept_shell.as_str())?.region.clone();
         let removed_regions = regions
             .iter()
             .map(|region| region.id.clone())
@@ -158,7 +155,7 @@ pub(super) fn unjoined_open_shells(
                 .geometry
                 .shells
                 .push(Shell::new(shell_id.clone(), region_id));
-            records.get_mut(&face.id)?.shell = shell_id;
+            unjoined_faces.get_mut(&face.id)?.shell = shell_id;
             bodies.push(body_id.to_string());
             sources.insert(body_id, body.id.clone());
         }
@@ -166,7 +163,6 @@ pub(super) fn unjoined_open_shells(
     }
     let faces = geometry.body_owners().of_faces(&geometry.faces);
     let body_of_loop = loop_bodies(&faces, &geometry.loops);
-    let records = TopologyRecords::new(geometry);
     let mut uses = BTreeMap::<EdgeId, usize>::new();
     let mut copies = Vec::new();
     let mut shared = BTreeSet::new();

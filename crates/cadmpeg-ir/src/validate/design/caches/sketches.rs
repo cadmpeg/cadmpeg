@@ -154,24 +154,20 @@ pub(super) fn check_sketches(
             };
             let point = coordinates(*point);
             for role in &entity.roles {
-                let expected = match (&role.role, curves.get(role.of.as_str())) {
-                    (_, Some(curve)) => {
-                        match CurvePoint::ALL
-                            .into_iter()
-                            .find(|at| at.role() == role.role)
-                        {
-                            Some(at) => curve.evaluated_point(ctx, at)?.map(coordinates),
-                            None => None,
-                        }
-                    }
-                    (DefiningRole::Insertion, None) => block_instances
-                        .get(role.of.as_str())
+                let of = role.of.as_str();
+                let expected = if role.role == DefiningRole::Insertion {
+                    block_instances
+                        .get(of)
                         .and_then(|block| block.placement)
                         .map(|placement| {
                             let rows = placement.affine_rows();
                             [rows[0][2], rows[1][2]]
-                        }),
-                    (_, None) => None,
+                        })
+                } else {
+                    match (curves.get(of), CurvePoint::of_role(role.role)) {
+                        (Some(curve), Some(at)) => curve.evaluated_point(ctx, at)?.map(coordinates),
+                        _ => None,
+                    }
                 };
                 let Some(expected) = expected else {
                     continue;

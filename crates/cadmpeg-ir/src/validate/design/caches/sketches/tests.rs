@@ -637,6 +637,14 @@ fn a_block_instance_placement_agrees_with_its_insertion_and_resolved_operands() 
     );
     assert_eq!(warnings(&bad_insertion, insertion_rule).len(), 1);
     assert!(warnings(&bad_insertion, placement_rule).is_empty());
+    let mut solved = bad_insertion;
+    let EntityDefinition::Defined { solved: curve, .. } =
+        &mut solved.design.sketch_entities[0].definition
+    else {
+        panic!("the block instance is a defined entity");
+    };
+    *curve = Some(PlanarCurve::Point(point2(5.0, -3.0)));
+    assert_eq!(warnings(&solved, insertion_rule).len(), 1);
 
     let bad_linear = sketched(
         vec![

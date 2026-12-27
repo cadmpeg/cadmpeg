@@ -393,13 +393,8 @@ pub(crate) fn emit_topology(
     } else {
         BTreeSet::new()
     };
-    let surface_geometries: Lookup<&SurfaceId, &SurfaceGeometry> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .filter(|_| stored_ownership)
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
+    let geometry_of = |id: &SurfaceId| records.surfaces(id.as_str()).map(|item| &item.geometry);
     let mut loopless_faces = Vec::new();
     for face in graph
         .of_kind(NodeKind::Face)
@@ -419,7 +414,7 @@ pub(crate) fn emit_topology(
         };
         let untyped_stored = face_fields.surface.is_some_and(|xmt| {
             framed.contains(&u32::from(xmt))
-                && surface_geometries.get(surface).is_some_and(|geometry| {
+                && geometry_of(surface).is_some_and(|geometry| {
                     matches!(
                         geometry,
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
@@ -430,9 +425,7 @@ pub(crate) fn emit_topology(
             && face_fields.loop_xmt.is_none()
             && !untyped_stored
             && (loop_named_faces.contains(&face.xmt())
-                || !surface_geometries
-                    .get(surface)
-                    .is_some_and(|geometry| loopless_whole_surface(geometry)))
+                || !geometry_of(surface).is_some_and(loopless_whole_surface))
         {
             loopless_faces.push(face);
             continue;
