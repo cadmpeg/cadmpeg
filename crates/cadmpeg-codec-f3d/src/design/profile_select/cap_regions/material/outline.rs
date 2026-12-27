@@ -133,6 +133,11 @@ pub(super) struct Outline<'a> {
 }
 
 impl Outline<'_> {
+    /// Whether chords stand for a curve that can lie beside them.
+    pub(super) fn has_chords(&self) -> bool {
+        self.sides.iter().any(|side| side.slack > 0.0)
+    }
+
     pub(super) fn area(&self) -> Area {
         let mut area = Area {
             pieces: Vec::new(),

@@ -2233,12 +2233,13 @@ fn bind_one_extrude_profile_selection_indexed(
                         profile,
                         ruled_out,
                         taken,
+                        bounded,
                         ..
                     } = changed.shown;
-                    let profile = ProfileRef::Planar(profile);
-                    (profile, (taken, ruled_out), assumptions, rings)
+                    let idle = (taken, ruled_out, bounded);
+                    (ProfileRef::Planar(profile), idle, assumptions, rings)
                 });
-            if let Some((selected, (taken, ruled_out), assumptions, rings)) =
+            if let Some((selected, (taken, ruled_out, bounded), assumptions, rings)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
@@ -2246,6 +2247,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 let others = if taken > 0 {
                     format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
+                } else if ruled_out == 0 && bounded == 0 {
+                    "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
                 } else if ruled_out == 0 {
                     "over every other region of its Sketch the step leaves material or air in its reach, or a stored hole ring bounds the region".to_owned()
                 } else {
