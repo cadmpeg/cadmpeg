@@ -126,26 +126,25 @@ fn declaration_end(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
-fn spaces(bytes: &[u8], mut at: usize) -> usize {
-    while bytes
-        .get(at)
-        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
-    {
+fn is_xml_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+fn advance_while(bytes: &[u8], mut at: usize, keep: impl Fn(u8) -> bool) -> usize {
+    while bytes.get(at).copied().is_some_and(&keep) {
         at += 1;
     }
     at
 }
 
-fn name_end(bytes: &[u8], mut at: usize) -> usize {
-    while bytes.get(at).is_some_and(|byte| {
-        !matches!(
-            byte,
-            b' ' | b'\t' | b'\n' | b'\r' | b'"' | b'\'' | b'%' | b'[' | b'>'
-        )
-    }) {
-        at += 1;
-    }
-    at
+fn spaces(bytes: &[u8], at: usize) -> usize {
+    advance_while(bytes, at, is_xml_space)
+}
+
+fn name_end(bytes: &[u8], at: usize) -> usize {
+    advance_while(bytes, at, |byte| {
+        !is_xml_space(byte) && !matches!(byte, b'"' | b'\'' | b'%' | b'[' | b'>')
+    })
 }
 
 fn literal_end(bytes: &[u8], at: usize) -> Result<usize, &'static str> {
