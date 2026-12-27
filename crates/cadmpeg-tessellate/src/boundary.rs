@@ -13,7 +13,7 @@ use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::edge_range::{
     conic_angle, forward_range, model_curve_period, seam_allowance, whole_range,
 };
-use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id};
+use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
@@ -91,12 +91,6 @@ pub(crate) struct Sampler<'t, 'ir> {
     pub(crate) angle: f64,
 }
 
-fn resource(limit: impl std::fmt::Debug) -> Refusal {
-    Refusal::new(format!(
-        "an evaluation exceeded a resource limit: {limit:?}"
-    ))
-}
-
 fn circle_radius(geometry: &SolvedCurveGeometry) -> Option<f64> {
     match geometry {
         SolvedCurveGeometry::Circle(c) => Some(c.radius().get()),
@@ -152,11 +146,10 @@ pub(crate) fn samples<'t>(
 
 impl Sampler<'_, '_> {
     pub(crate) fn curve_point(&self, curve: &CurveId, t: f64) -> Result<Option<Point3>, Refusal> {
-        finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
+        crate::eval_in_slice(self.admission, self.work, |admission| {
             model_curve_point_by_id(admission, self.index, curve, t)
-        }))
+        })
         .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
-        .map_err(resource)
     }
 
     fn vertex_point(&self, vertex: &cadmpeg_ir::ids::VertexId) -> Result<Point3, Refusal> {
@@ -173,18 +166,31 @@ impl Sampler<'_, '_> {
         Ok(point.position().get())
     }
 
+    fn edge_reach(&self, edge: &Edge, vertex: &cadmpeg_ir::ids::VertexId) -> f64 {
+        [
+            edge.tolerance.map(|tolerance| tolerance.magnitude().get()),
+            self.index
+                .vertices(vertex.as_str(), StandardIndex)
+                .and_then(|vertex| vertex.tolerance)
+                .map(|tolerance| tolerance.magnitude().get()),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(self.chord, f64::max)
+    }
+
     fn nearest(
         &self,
         curve: &CurveId,
         point: Point3,
         domain: [f64; 2],
-    ) -> Result<Option<f64>, Refusal> {
+    ) -> Result<Option<(f64, f64)>, Refusal> {
         let gap = |t: f64| -> Result<f64, Refusal> {
             let on = self.curve_point(curve, t)?;
             Ok(on.map_or(f64::INFINITY, |on| distance(on, point)))
         };
         let nearest = sampled(domain, NEAREST_SAMPLES, NEAREST_STEPS, 0.0, gap)?;
-        Ok(nearest.map(|nearest| nearest.parameter))
+        Ok(nearest.map(|nearest| (nearest.parameter, nearest.value)))
     }
 
     fn range(&self, edge: &Edge, curve: &CurveId) -> Result<[f64; 2], Refusal> {
@@ -203,16 +209,42 @@ impl Sampler<'_, '_> {
         };
         let start = self.vertex_point(&ends.start)?;
         let end = self.vertex_point(&ends.end)?;
+        let off =
+            |place: &str| Refusal::new(format!("the edge {} {place} is off its curve", edge.id));
         if let Some(SolvedCurveGeometry::Line(line)) = geometry {
             let origin = line.origin().get();
             let direction = cadmpeg_ir::math::Vector3::from(line.direction());
-            let along = |point: Point3| dot(sub(point, origin), direction);
-            return Ok([along(start), along(end)]);
+            let along = |point: Point3, vertex: &cadmpeg_ir::ids::VertexId, place: &str| {
+                let t = dot(sub(point, origin), direction);
+                let on = Point3::new(
+                    origin.x + direction.x * t,
+                    origin.y + direction.y * t,
+                    origin.z + direction.z * t,
+                );
+                (distance(on, point) <= self.edge_reach(edge, vertex))
+                    .then_some(t)
+                    .ok_or_else(|| off(place))
+            };
+            return Ok([
+                along(start, &ends.start, "start")?,
+                along(end, &ends.end, "end")?,
+            ]);
         }
         let domain = whole()?;
         let period = model_curve_period(self.index, curve);
         let closed = ends.start == ends.end;
         if closed && period.is_none() {
+            let reach = self.edge_reach(edge, &ends.start);
+            let at_start = self
+                .curve_point(curve, domain[0])?
+                .is_some_and(|on| distance(on, start) <= reach);
+            let on_curve = at_start
+                || self
+                    .nearest(curve, start, domain)?
+                    .is_some_and(|(_, gap)| gap <= reach);
+            if !on_curve {
+                return Err(off("start"));
+            }
             return Ok(domain);
         }
         let conic = geometry.filter(|_| {
@@ -220,20 +252,26 @@ impl Sampler<'_, '_> {
                 .procedural_curves_for_curve(curve.as_str(), StandardIndex)
                 .is_none()
         });
-        let parameter = |point: Point3, place: &str| -> Result<f64, Refusal> {
-            let nearest = match conic.and_then(|conic| conic_angle(conic, point)) {
-                Some(angle) => Some(angle),
+        let parameter = |point: Point3,
+                         vertex: &cadmpeg_ir::ids::VertexId,
+                         place: &str|
+         -> Result<f64, Refusal> {
+            let found = match conic.and_then(|conic| conic_angle(conic, point)) {
+                Some(angle) => self
+                    .curve_point(curve, angle)?
+                    .map(|on| (angle, distance(on, point))),
                 None => self.nearest(curve, point, domain)?,
             };
-            nearest.ok_or_else(|| {
-                Refusal::new(format!("the edge {} {place} is off its curve", edge.id))
-            })
+            match found {
+                Some((t, gap)) if gap <= self.edge_reach(edge, vertex) => Ok(t),
+                _ => Err(off(place)),
+            }
         };
-        let first = parameter(start, "start")?;
+        let first = parameter(start, &ends.start, "start")?;
         let last = if closed {
             first
         } else {
-            parameter(end, "end")?
+            parameter(end, &ends.end, "end")?
         };
         Ok(period
             .and_then(|period| forward_range([first, last], period, seam_allowance(period)))
@@ -311,17 +349,7 @@ impl Sampler<'_, '_> {
             return Ok(false);
         };
         let at = self.vertex_point(vertex)?;
-        let reach = [
-            edge.tolerance.map(|tolerance| tolerance.magnitude().get()),
-            self.index
-                .vertices(vertex.as_str(), StandardIndex)
-                .and_then(|vertex| vertex.tolerance)
-                .map(|tolerance| tolerance.magnitude().get()),
-        ]
-        .into_iter()
-        .flatten()
-        .fold(self.chord, f64::max);
-        Ok(distance(point, at) <= reach)
+        Ok(distance(point, at) <= self.edge_reach(edge, vertex))
     }
 
     fn sample(
@@ -894,14 +922,9 @@ fn pcurve_image(
     for (t, point) in params.iter().zip(points) {
         let fraction = if span == 0.0 { 0.0 } else { (t - first) / span };
         let s = range[0] + (range[1] - range[0]) * fraction;
-        let uv = finite_or_refusal(
-            sampler
-                .admission
-                .within_work_slice(sampler.work, |admission| {
-                    pcurve_uv(admission, &pcurve.geometry, s)
-                }),
-        )
-        .map_err(resource)?;
+        let uv = crate::eval_in_slice(sampler.admission, sampler.work, |admission| {
+            pcurve_uv(admission, &pcurve.geometry, s)
+        })?;
         let Some(uv) = uv else {
             return Ok(None);
         };

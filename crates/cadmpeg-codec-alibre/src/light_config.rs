@@ -21,6 +21,7 @@ use cadmpeg_core::decode::View;
 
 use crate::container::DocumentKind;
 use crate::part21::{Part21, Value};
+use crate::references::framed_text;
 
 const PART_KIND: u32 = 1;
 const ASSEMBLY_KIND: u32 = 2;
@@ -49,8 +50,7 @@ fn parse(mut stream: View<'_>) -> Option<LightConfigurations<'_>> {
     let mut entries = Vec::new();
     while stream.remaining() > 0 {
         let kind = stream.u32_le()?;
-        let name_len = usize::from(stream.u16_be()?);
-        let name = std::str::from_utf8(stream.take(name_len)?).ok()?;
+        let name = framed_text(&mut stream)?;
         let index = stream.u32_le()?;
         let flag = stream.u8()?;
         let face_rgba: [u8; 4] = stream.take(4)?.try_into().ok()?;
