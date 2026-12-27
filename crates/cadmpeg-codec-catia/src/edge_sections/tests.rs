@@ -193,7 +193,7 @@ fn points(ir: &CadIr) -> Vec<Point3> {
     crate::test_support::with_service_context(|ctx| {
         (0..=41)
             .map(|step| {
-                let parameter = low + (high - low) * f64::from(step) / 41.0;
+                let parameter = (low + (high - low) * f64::from(step) / 41.0).min(high);
                 cadmpeg_ir::eval::decode::curve_point_solved(ctx, curve, parameter)
                     .expect("point")
                     .get()
