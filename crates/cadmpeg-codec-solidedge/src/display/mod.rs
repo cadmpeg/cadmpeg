@@ -663,9 +663,8 @@ fn attach_cache(
     if level.all_have_uv && !level.uvs.is_empty() {
         if let Some(uv_name) = NonBlankString::new("uv") {
             let coords = TextureCoordinates {
-                name: uv_name,
-                addressing: TextureCoordinateAddressing::Vertex,
                 values: level.uvs,
+                ..TextureCoordinates::new(uv_name, TextureCoordinateAddressing::Vertex)
             };
             tess = match tess.with_texture_coordinates(vec![coords]) {
                 Ok(with_uv) => with_uv,

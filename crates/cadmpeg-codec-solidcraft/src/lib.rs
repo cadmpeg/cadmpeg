@@ -49,6 +49,7 @@ mod migrate;
 mod notes;
 mod package;
 mod points;
+mod section;
 mod seed_replay;
 mod source;
 mod writer;

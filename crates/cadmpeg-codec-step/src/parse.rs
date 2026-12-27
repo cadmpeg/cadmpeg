@@ -35,6 +35,8 @@ mod records;
 mod recovery;
 pub(crate) mod schema_identifier;
 mod short_names;
+mod signature;
+mod strings;
 
 use self::expansion::{
     anchor_values, expand_items, null_circular_anchor_references, AnchorResolver,
@@ -436,7 +438,7 @@ pub(crate) struct Exchange {
     omitted_spans: Vec<Range<usize>>,
     given_up: Vec<GivenUpStatement>,
     lost_records: BTreeMap<u64, usize>,
-    lost: crate::reader::LostInstances,
+    lost: crate::lost::LostInstances,
     schema_identifiers: Vec<AdmittedSchemaIdentifier>,
     implementation_level: DeclaredImplementationLevel,
     entity_ids: EntityIndex,
@@ -529,7 +531,7 @@ impl Exchange {
         self.lost_records.get(&id).copied()
     }
 
-    pub(crate) fn lost(&self) -> &crate::reader::LostInstances {
+    pub(crate) fn lost(&self) -> &crate::lost::LostInstances {
         &self.lost
     }
 
@@ -563,7 +565,7 @@ impl Exchange {
         &self,
         bytes: &[u8],
     ) -> Result<String, cadmpeg_ir::part21::strings::StringError> {
-        crate::strings::decode(bytes, self.implementation_level.level())
+        strings::decode(bytes, self.implementation_level.level())
     }
 
     pub(crate) fn release_source_graph(&mut self) -> Vec<Range<usize>> {
@@ -741,7 +743,7 @@ fn parse_header_inner(input: &[u8], budget: &DecodeContext<'_>) -> Result<Exchan
         omitted_spans: Vec::new(),
         given_up: Vec::new(),
         lost_records: BTreeMap::new(),
-        lost: crate::reader::LostInstances::default(),
+        lost: crate::lost::LostInstances::default(),
         schema_identifiers: header_admission.schema_identifiers,
         implementation_level: header_admission.implementation_level,
         entity_ids: EntityIndex::default(),
@@ -763,7 +765,7 @@ pub(crate) fn exchange_lexer<'input, 'ctx, 'arena>(
     input: &'input [u8],
     budget: &'ctx DecodeContext<'arena>,
 ) -> Lexer<'input, 'ctx, 'arena> {
-    match crate::codec::draft_exchange_offset(input) {
+    match crate::encodings::draft_exchange_offset(input) {
         Some(at) => Lexer::draft(input, budget, at),
         None => Lexer::new(input, budget),
     }
@@ -967,8 +969,8 @@ impl Parser<'_, '_, '_> {
     fn parse_header_section(&mut self) -> Result<ParsedHeader, ParseError> {
         let draft = self.lexer.is_draft();
         let mut omitted_spans = Vec::new();
-        if let Some(offset) =
-            crate::codec::draft_exchange_offset(self.lexer.input()).filter(|&offset| offset != 0)
+        if let Some(offset) = crate::encodings::draft_exchange_offset(self.lexer.input())
+            .filter(|&offset| offset != 0)
         {
             self.diagnostic(
                 0,
@@ -1253,7 +1255,7 @@ impl Parser<'_, '_, '_> {
             self.punct(&TokenKind::Semicolon)?;
             let span = start..self.previous_end();
             let payload = payload_start..payload_end;
-            crate::signature::decode_payload(self.lexer.input(), &payload, self.budget)?;
+            signature::decode_payload(self.lexer.input(), &payload, self.budget)?;
             signatures.push(span);
         }
         if self.current.is_some() {
@@ -1487,7 +1489,7 @@ impl Parser<'_, '_, '_> {
                 omitted_spans,
                 given_up: self.given_up,
                 lost_records: self.given_up_names,
-                lost: crate::reader::LostInstances::default(),
+                lost: crate::lost::LostInstances::default(),
                 schema_identifiers: header_admission.schema_identifiers,
                 implementation_level: header_admission.implementation_level,
                 entity_ids,
@@ -2495,7 +2497,7 @@ fn decoded_string(value: &Value, implementation_level: ImplementationLevel) -> O
 }
 
 fn decoded_bytes(bytes: &[u8], implementation_level: ImplementationLevel) -> Option<String> {
-    crate::strings::decode(bytes, implementation_level).ok()
+    strings::decode(bytes, implementation_level).ok()
 }
 
 fn schema_identifier_matches(schema_identifiers: &[String], schema_name: &str) -> bool {
