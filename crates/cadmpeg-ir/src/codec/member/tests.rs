@@ -279,6 +279,57 @@ fn free_text_fields_outside_source_text_list_keep_identity_shaped_text() {
 #[test]
 fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
     let mut doc = decoded(b"component", "part");
+    let edge = json!({
+        "id": "test:model:edge#0",
+        "carrier": {},
+        "ends": {
+            "start": "test:model:vertex#0",
+            "end": "test:model:vertex#1"
+        }
+    });
+    let skin_construction = json!({
+        "surface_boolean": 0,
+        "surface_normal": 0,
+        "surface_direction": 0,
+        "count": 0,
+        "parameter": 0.0,
+        "layout": {
+            "kind": "profiles",
+            "profiles": [],
+            "path": "test:model:curve#0",
+            "tail": [0, 0]
+        },
+        "direction": { "x": 0.0, "y": 0.0, "z": 1.0 },
+        "trailing_parameter": 0.0,
+        "formula": { "kind": "null" },
+        "parameter_curve": "test:model:curve#1",
+        "discontinuities": [[], [], [], [], [], []],
+        "discontinuity_flag": false
+    });
+    let skin_surface = json!({
+        "id": "test:model:procedural-surface#0",
+        "definition": {
+            "kind": "skin",
+            "construction": skin_construction
+        }
+    });
+    let body = json!({
+        "bodies": [],
+        "regions": [],
+        "shells": [],
+        "faces": [],
+        "loops": [],
+        "coedges": [],
+        "edges": [edge],
+        "vertices": [],
+        "points": [],
+        "surfaces": [],
+        "curves": [],
+        "subds": [],
+        "pcurves": [],
+        "procedural_surfaces": [skin_surface],
+        "procedural_curves": []
+    });
     let pub_value = json!({
         "id": "test:model:publication#1",
         "scope": "test:model:definition#root",
@@ -287,54 +338,7 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
             "target": { "kind": "native", "value": {} },
             "witness": {
                 "curves": [],
-                "body": {
-                    "bodies": [],
-                    "regions": [],
-                    "shells": [],
-                    "faces": [],
-                    "loops": [],
-                    "coedges": [],
-                    "edges": [{
-                        "id": "test:model:edge#0",
-                        "carrier": {},
-                        "ends": {
-                            "start": "test:model:vertex#0",
-                            "end": "test:model:vertex#1"
-                        }
-                    }],
-                    "vertices": [],
-                    "points": [],
-                    "surfaces": [],
-                    "curves": [],
-                    "subds": [],
-                    "pcurves": [],
-                    "procedural_surfaces": [{
-                        "id": "test:model:procedural-surface#0",
-                        "definition": {
-                            "kind": "skin",
-                            "construction": {
-                                "surface_boolean": 0,
-                                "surface_normal": 0,
-                                "surface_direction": 0,
-                                "count": 0,
-                                "parameter": 0.0,
-                                "layout": {
-                                    "kind": "profiles",
-                                    "profiles": [],
-                                    "path": "test:model:curve#0",
-                                    "tail": [0, 0]
-                                },
-                                "direction": { "x": 0.0, "y": 0.0, "z": 1.0 },
-                                "trailing_parameter": 0.0,
-                                "formula": { "kind": "null" },
-                                "parameter_curve": "test:model:curve#1",
-                                "discontinuities": [[], [], [], [], [], []],
-                                "discontinuity_flag": false
-                            }
-                        }
-                    }],
-                    "procedural_curves": []
-                }
+                "body": body
             }
         }
     });
