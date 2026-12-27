@@ -462,7 +462,7 @@ fn a_point_far_along_a_principal_axis_lies_on_it_by_its_angle() {
         );
         marker.feature_ref = Some("profile".into());
         marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(point);
-        markers.push(marker);
+        markers.push(marker.with_test_identity(u32::try_from(index).ok(), None));
     }
     for offset in line_offsets {
         let mut marker = crate::records::SketchInputEntity::new(
