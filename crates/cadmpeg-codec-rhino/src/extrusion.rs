@@ -40,6 +40,9 @@ const ON_V5_EXTRUSION_DISPLAY_MESH_CACHE: Uuid = Uuid::from_canonical([
 /// length of an up vector and its angle to the path.
 const UNIT_TOLERANCE: f64 = 1.490_116_119_385e-8;
 const MITER_Z_MINIMUM: f64 = 1.0 / 64.0;
+/// The V range of a side surface. A CADIR extrusion has its directrix along U
+/// and moves it by its whole direction over one unit of V.
+pub(crate) const PATH_RANGE: [f64; 2] = [0.0, 1.0];
 
 #[derive(Debug, Clone)]
 pub(crate) struct ExtrusionBoundary {
@@ -65,13 +68,13 @@ pub(crate) struct CapPcurve {
 #[derive(Debug, Clone)]
 pub(crate) struct DecodedExtrusion {
     pub(crate) boundaries: Vec<ExtrusionBoundary>,
-    pub(crate) direction: Vector3,
+    /// The translation from the start profile to the end profile. Unequal miters
+    /// turn the profiles apart, and no translation joins them.
+    pub(crate) direction: Option<Vector3>,
     pub(crate) cap_origins: [Point3; 2],
     pub(crate) cap_normals: [UnitVector3; 2],
     pub(crate) cap_u_axes: [UnitVector3; 2],
     pub(crate) caps: [bool; 2],
-    pub(crate) path_domain: FiniteVector<2>,
-    pub(crate) transposed: bool,
     pub(crate) meshes: Vec<crate::mesh::DecodedMesh>,
     pub(crate) warnings: Diagnostics,
 }
@@ -152,9 +155,8 @@ pub(crate) fn decode(
         crate::wire::vector(vector(&mut reader)?.0.get()),
         crate::wire::vector(vector(&mut reader)?.0.get()),
     ];
-    let path_domain =
-        increasing_interval(interval(&mut reader)?.0, reader.position(), "path domain")?;
-    let transposed = reader.bool_with_writer_version(writer_version)?;
+    increasing_interval(interval(&mut reader)?.0, reader.position(), "path domain")?;
+    reader.bool_with_writer_version(writer_version)?;
     let profile_count = if minor >= 1 { reader.i32()? } else { 1 };
     if profile_count <= 0 {
         return Err(error(
@@ -262,7 +264,8 @@ pub(crate) fn decode(
         path_from.translated(path_delta, trim[0]),
         path_from.translated(path_delta, trim[1]),
     ];
-    let direction = cap_origins[1].vector_from(cap_origins[0]);
+    let direction =
+        (active_miters[0] == active_miters[1]).then(|| cap_origins[1].vector_from(cap_origins[0]));
     let mut boundaries = Vec::new();
     let mut orientations = Vec::new();
     for source in source_boundaries {
@@ -305,13 +308,8 @@ pub(crate) fn decode(
         let end_frame = cap_frame(xaxis.into(), up, tangent, active_miters[1], version_offset)?;
         let start_pcurve = cap_pcurve(&start_nurbs, cap_origins[0], start_frame, version_offset)?;
         let end_pcurve = cap_pcurve(&end_nurbs, cap_origins[1], end_frame, version_offset)?;
-        let lateral = crate::surfaces::extrusion_nurbs(
-            &start_nurbs,
-            &end_nurbs,
-            path_domain,
-            transposed,
-            version_offset,
-        )?;
+        let lateral = NurbsSurface::ruled(&start_nurbs, &end_nurbs, PATH_RANGE)
+            .map_err(|error| GeometryError::malformed(version_offset, error.to_string()))?;
         let seam = [
             curve_start(expand.ctx(), &start_nurbs, version_offset)?,
             curve_start(expand.ctx(), &end_nurbs, version_offset)?,
@@ -361,8 +359,6 @@ pub(crate) fn decode(
         cap_normals: [cap_frames[0].1, cap_frames[1].1],
         cap_u_axes: [cap_frames[0].0, cap_frames[1].0],
         caps,
-        path_domain,
-        transposed,
         meshes,
         warnings,
     })
@@ -1416,7 +1412,7 @@ pub(crate) mod tests {
             assert_eq!(decoded.boundaries.len(), 1);
             assert_eq!(
                 decoded.boundaries[0].lateral.v_knots().as_slice(),
-                vec![4.0, 4.0, 9.0, 9.0]
+                vec![0.0, 0.0, 1.0, 1.0]
             );
             assert_eq!(
                 decoded.caps,
@@ -1463,7 +1459,7 @@ pub(crate) mod tests {
         assert_eq!(decoded.cap_origins[1], Point3::new(254.0, 508.0, 952.5));
         let first = decoded.boundaries[0].start_nurbs.control_points()[1];
         assert_eq!(first, Point3::new(304.8, 508.0, 825.5));
-        assert_eq!(decoded.direction, Vector3::new(0.0, 0.0, 127.0));
+        assert_eq!(decoded.direction, Some(Vector3::new(0.0, 0.0, 127.0)));
     }
 
     #[test]

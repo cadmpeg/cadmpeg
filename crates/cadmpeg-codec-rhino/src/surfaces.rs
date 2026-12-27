@@ -619,21 +619,6 @@ fn revolution_nurbs(
     Ok(surface)
 }
 
-pub(crate) fn extrusion_nurbs(
-    start: &NurbsCurve,
-    end: &NurbsCurve,
-    path_domain: FiniteVector<2>,
-    transposed: bool,
-    offset: usize,
-) -> Result<NurbsSurface, GeometryError> {
-    let mut surface = NurbsSurface::ruled(start, end, path_domain.get())
-        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    if transposed {
-        surface.transpose_parameter_axes();
-    }
-    Ok(surface)
-}
-
 pub(crate) fn read_nurbs_curve(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,

@@ -4392,6 +4392,12 @@ zero and is source-invalid. CADIR retains that bounded source record instead
 of admitting typed extrusion geometry. A typed extrusion also requires the
 profile to have an exact NURBS representation and to lie in the profile plane.
 
+The path domain and `transposed` state the parameters of the side surface and do
+not change its shape. CADIR states each side surface with the profile along U
+and the path along V over `[0, 1]`, the parameters of its extrusion
+construction. With unequal miters the end profile is not a translation of the
+start profile, and CADIR states the side surface as a ruled NURBS surface alone.
+
 Miter vectors are serialized even when their presence flags are false. Minor
 1 appends `i32 profile count`. Minor 2 appends bottom and top cap booleans.
 Minor 3 appends an anonymous mesh-cache chunk. The complete 1.3 order is the

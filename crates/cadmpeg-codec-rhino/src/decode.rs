@@ -2983,21 +2983,32 @@ impl<'a> DecodeContext<'a> {
             }
             let mut laterals = Vec::new();
             for (index, committed) in boundaries.iter().enumerate() {
+                let lateral_key = key
+                    .clone()
+                    .then(cadmpeg_ir::identity_key!(".lateral-"))
+                    .then(index);
+                let lateral = committed.boundary.lateral.clone();
+                let Some(direction) = extrusion.direction else {
+                    let surface = nurbs_surface_record(lateral_key, &association, lateral);
+                    annotate_derived(candidate_annotations, &surface.id);
+                    links.push(surface.id.to_string());
+                    laterals.push(surface.id.clone());
+                    candidate.geometry.surfaces.push(surface);
+                    continue;
+                };
                 let construction =
                     cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
                         committed.directrix.clone(),
                         None,
-                        extrusion.direction,
+                        direction,
                         None,
                         None,
                     )
                     .map_err(|error| CandidateError::Admission(error.to_string()))?;
                 let records = procedural_surface_records(
-                    key.clone()
-                        .then(cadmpeg_ir::identity_key!(".lateral-"))
-                        .then(index),
+                    lateral_key,
                     &association,
-                    committed.boundary.lateral.clone(),
+                    lateral,
                     ProceduralSurfaceDefinition::Extrusion(construction),
                 );
                 laterals.push(push_procedural_surface(
@@ -3496,21 +3507,29 @@ fn procedural_surface_records(
     geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
     definition: ProceduralSurfaceDefinition,
 ) -> (Surface, ProceduralSurface) {
-    let surface = Surface {
-        source_object: Some(association.clone()),
-        ..Surface::new(
-            cadmpeg_ir::ids::SurfaceId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                key.clone(),
-            ),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(geometry)),
-        )
-    };
+    let surface = nurbs_surface_record(key.clone(), association, geometry);
     let id = cadmpeg_ir::ids::ProceduralSurfaceId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "object", "procedural-surface"),
         key,
     );
     (surface, ProceduralSurface::new(id, definition, None))
+}
+
+fn nurbs_surface_record(
+    key: IdentityKey,
+    association: &SourceObjectAssociation,
+    geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
+) -> Surface {
+    Surface {
+        source_object: Some(association.clone()),
+        ..Surface::new(
+            cadmpeg_ir::ids::SurfaceId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                key,
+            ),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(geometry)),
+        )
+    }
 }
 
 /// Adds a procedural surface to a candidate, and its two records to the links
@@ -3575,7 +3594,6 @@ fn stage_extrusion_body<'b>(
             .then(cap)
     };
     let first_coedge = ir.geometry.coedges.len();
-    let [path_start, path_end] = extrusion.path_domain.get();
     let mut cap_loops = [Vec::new(), Vec::new()];
     for (profile, (committed, surface)) in profiles.enumerate() {
         let boundary = committed.boundary;
@@ -3673,7 +3691,8 @@ fn stage_extrusion_body<'b>(
             )?);
         }
 
-        let path_range = [path_start, path_end];
+        let path_range = crate::extrusion::PATH_RANGE;
+        let [path_start, path_end] = path_range;
         let seam_line = NurbsCurve::from_lanes(
             1,
             cadmpeg_ir::geometry::nurbs::linear_knots(path_range),
@@ -3705,22 +3724,15 @@ fn stage_extrusion_body<'b>(
                     .map_err(|error| staging(&error))?,
             )
         });
-        let chart = |u: f64, v: f64| {
-            if extrusion.transposed {
-                Point2::new(v, u)
-            } else {
-                Point2::new(u, v)
-            }
-        };
         let [profile_start, profile_end] = profile_range;
-        let along_profile = (chart(1.0, 0.0), profile_range);
-        let along_path = (chart(0.0, 1.0), path_range);
+        let along_profile = (Point2::new(1.0, 0.0), profile_range);
+        let along_path = (Point2::new(0.0, 1.0), path_range);
         let mut uses = Vec::new();
         for (index, (edge, origin, (direction, range), against)) in [
-            (&rims[0], chart(0.0, path_start), along_profile, false),
-            (&seam, chart(profile_end, 0.0), along_path, false),
-            (&rims[1], chart(0.0, path_end), along_profile, true),
-            (&seam, chart(profile_start, 0.0), along_path, true),
+            (&rims[0], Point2::new(0.0, path_start), along_profile, false),
+            (&seam, Point2::new(profile_end, 0.0), along_path, false),
+            (&rims[1], Point2::new(0.0, path_end), along_profile, true),
+            (&seam, Point2::new(profile_start, 0.0), along_path, true),
         ]
         .into_iter()
         .enumerate()
@@ -3751,7 +3763,7 @@ fn stage_extrusion_body<'b>(
                 face,
                 shell_id.clone(),
                 surface,
-                face_sense(extrusion.transposed),
+                Sense::Forward,
                 cadmpeg_ir::topology::FaceLoops::unspecified(vec![boundary_loop]),
             )
         });
