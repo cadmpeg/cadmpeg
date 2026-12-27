@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "zw3d", "plasticity", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "zw3d", "plasticity", "dgn", "xt", "3dxml", "jt",
   "onshape",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
@@ -53,6 +53,7 @@ rvt = ["dep:cadmpeg-codec-rvt"]
 dwg = ["dep:cadmpeg-codec-dwg"]
 zw3d = ["dep:cadmpeg-codec-zw3d"]
 plasticity = ["dep:cadmpeg-codec-plasticity"]
+dgn = ["dep:cadmpeg-codec-dgn"]
 xt = ["dep:cadmpeg-codec-xt"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
 jt = ["dep:cadmpeg-codec-jt"]
@@ -92,6 +93,7 @@ cadmpeg-codec-rvt = { path = "../cadmpeg-codec-rvt", optional = true }
 cadmpeg-codec-dwg = { path = "../cadmpeg-codec-dwg", optional = true }
 cadmpeg-codec-zw3d = { path = "../cadmpeg-codec-zw3d", optional = true }
 cadmpeg-codec-plasticity = { path = "../cadmpeg-codec-plasticity", optional = true }
+cadmpeg-codec-dgn = { path = "../cadmpeg-codec-dgn", optional = true }
 cadmpeg-codec-xt = { path = "../cadmpeg-codec-xt", optional = true }
 cadmpeg-codec-3dxml = { path = "../cadmpeg-codec-3dxml", optional = true }
 cadmpeg-codec-jt = { path = "../cadmpeg-codec-jt", optional = true }
@@ -988,6 +990,14 @@ test = false
 doc = false
 bench = false
 required-features = ["plasticity"]
+
+[[bin]]
+name = "dgn_codec"
+path = "fuzz_targets/dgn_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["dgn"]
 
 [[bin]]
 name = "xt_codec"

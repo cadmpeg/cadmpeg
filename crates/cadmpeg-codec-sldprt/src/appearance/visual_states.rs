@@ -421,15 +421,8 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
     {
         let part = &object[..class.content.end()];
         let mut paths = 0;
-        let Some(last_marker) = class.content.end().checked_sub(15) else {
-            continue;
-        };
-        for at in class.content.start()..last_marker {
-            if part.get(at..at + 16)
-                != Some(&crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER)
-            {
-                continue;
-            }
+        let content = class.content.start()..class.content.end();
+        for at in crate::resolved_features::selections::component_vector_markers(part, content) {
             if let Some(components) =
                 crate::resolved_features::selections::component_vector_path_at(part, at)
             {

@@ -309,6 +309,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dgn"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+]
+
+[[package]]
 name = "cadmpeg-codec-dwg"
 version = "0.7.17"
 dependencies = [
@@ -895,6 +907,7 @@ dependencies = [
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
+ "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwg",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",

@@ -21,18 +21,12 @@ use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
 
 const SPLIT_PIECE_SIDE_TOLERANCE: f64 = 1.0e-6;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Across,
-    Above,
-    Below,
-}
 
 struct StateBodies<'a> {
     surfaces: StateRows<'a>,
@@ -73,25 +67,15 @@ impl<'a> StateBodies<'a> {
     /// The side of `plane` on which `body` lies.
     fn side(&self, body: i64, plane: &HistoricalMirrorPlane) -> Option<Side> {
         let normal = Vector3::from(UnitVector3::normalized(plane.normal)?);
-        let (mut above, mut below) = (false, false);
-        for point in self.points(body)? {
-            let height = point.vector_from(plane.origin).dot(normal);
-            above |= height > SPLIT_PIECE_SIDE_TOLERANCE;
-            below |= height < -SPLIT_PIECE_SIDE_TOLERANCE;
-        }
-        match (above, below) {
-            (true, true) => Some(Side::Across),
-            (true, false) => Some(Side::Above),
-            (false, true) => Some(Side::Below),
-            (false, false) => None,
-        }
+        let points = self.points(body)?.into_iter();
+        let heights = points.map(|point| point.vector_from(plane.origin).dot(normal));
+        Some(Side::of_values(heights, SPLIT_PIECE_SIDE_TOLERANCE))
     }
 
-    /// The side of `plane` on which `body` lies with a face in the plane.
-    fn piece_side(&self, body: i64, plane: &HistoricalMirrorPlane) -> Option<Side> {
-        let side = self
-            .side(body, plane)
-            .filter(|side| *side != Side::Across)?;
+    /// Whether `body` lies on the positive side of `plane`, with a face in the
+    /// plane. `None` where it has no such face or does not lie on one side.
+    fn piece_side(&self, body: i64, plane: &HistoricalMirrorPlane) -> Option<bool> {
+        let side = self.side(body, plane)?.positive()?;
         self.faces(body)?
             .into_iter()
             .any(|face| match self.surfaces.carrier(face) {
@@ -124,7 +108,7 @@ fn cuts_a_body(
         .partition(|body| before.bodies.contains(body));
     let kept = kept
         .into_iter()
-        .filter(|body| old.side(*body, plane) == Some(Side::Across))
+        .filter(|body| old.side(*body, plane) == Some(Side::Both))
         .filter_map(|body| new.piece_side(body, plane))
         .collect::<Vec<_>>();
     !kept.is_empty()
