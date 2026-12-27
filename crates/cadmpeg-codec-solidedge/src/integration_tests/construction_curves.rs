@@ -476,7 +476,7 @@ fn two_directions_of_a_surface_state_both_depths() {
             entity
                 .definition
                 .solved_curve()
-                .and_then(|curve| curve.ends())
+                .and_then(cadmpeg_ir::design::ops::sketch::PlanarCurve::ends)
         })
         .map(|[a, b]| (b.u - a.u).hypot(b.v - a.v))
         .sum::<f64>();

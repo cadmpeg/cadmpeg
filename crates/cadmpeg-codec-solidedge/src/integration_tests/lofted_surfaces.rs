@@ -280,14 +280,22 @@ fn a_document_with_one_construction_object_states_a_lofted_sheet() {
 #[test]
 fn a_surface_that_names_the_last_feature_follows_it_and_shares_its_sketches() {
     let result = after_flange(FLANGE);
-    let ids: Vec<_> = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.id.clone())
-        .collect();
-    assert_eq!(ids, [feature_id(FLANGE), feature_id(SURFACE)]);
+    let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+        &result.ir().design.containers[0]
+    else {
+        panic!("expected a timeline");
+    };
+    let shared = [feature_id(section(0)), feature_id(section(1))];
+    assert_eq!(
+        *members,
+        [
+            shared[0].clone(),
+            shared[1].clone(),
+            feature_id(FLANGE),
+            feature_id(SURFACE)
+        ]
+        .map(cadmpeg_ir::design::refs::Member::Feature)
+    );
     assert_eq!(section_targets(loft(&result)), sketches(3));
     let owners: Vec<_> = result
         .ir()
@@ -298,7 +306,7 @@ fn a_surface_that_names_the_last_feature_follows_it_and_shares_its_sketches() {
         .collect();
     assert_eq!(
         owners,
-        [feature_id(FLANGE), feature_id(FLANGE), feature_id(SURFACE)]
+        [shared[0].clone(), shared[1].clone(), feature_id(SURFACE)]
     );
     assert!(!charges(&result, SolidEdgeLossCode::SketchUnread));
     assert!(!charges(&result, SolidEdgeLossCode::FeatureRollbackUnread));
@@ -427,7 +435,7 @@ fn lofted_flange_keeps_sections_thickness_side_and_inside_radius() {
                 entity
                     .definition
                     .solved_curve()
-                    .and_then(|curve| curve.ends())
+                    .and_then(cadmpeg_ir::design::ops::sketch::PlanarCurve::ends)
             })
             .map(|[a, b]| (b.u - a.u).hypot(b.v - a.v))
             .sum::<f64>();
@@ -563,7 +571,7 @@ fn construction_loft_keeps_section_lengths_and_sheet_area() {
                     && entity
                         .definition
                         .solved_curve()
-                        .and_then(|curve| curve.ends())
+                        .and_then(cadmpeg_ir::design::ops::sketch::PlanarCurve::ends)
                         .is_some()
             })
             .unwrap();
