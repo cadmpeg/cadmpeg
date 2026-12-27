@@ -488,9 +488,9 @@ pub enum SplitMethod {
 /// The pieces a split keeps. `S` is the side flag of the tools, or one per
 /// element.
 macro_rules! define_kept {
-    ($(#[$meta:meta])* $vis:vis enum $name:ident) => {
+    ($name:ident; $(#[$meta:meta])*) => {
         $(#[$meta])*
-        $vis enum $name<S> {
+        pub enum $name<S> {
             /// Every piece.
             All {
                 /// The form of the pieces. `None` means not read.
@@ -532,6 +532,7 @@ macro_rules! define_kept {
 }
 
 define_kept! {
+    Kept;
     /// The pieces a split keeps. `S` is the side flag of the tools, or one per
     /// element.
     #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -546,11 +547,11 @@ define_kept! {
         )
     )]
     #[derive(cadmpeg_derive::OneZero)]
-    pub enum Kept
 }
 
 #[cfg(feature = "schema")]
 define_kept! {
+    KeptSchema;
     #[doc(hidden)]
     /// The pieces a split keeps. `S` is the side flag of the tools, or one per
     /// element.
@@ -565,7 +566,6 @@ define_kept! {
             deserialize = "S: ::serde::de::DeserializeOwned"
         )
     )]
-    pub enum KeptSchema
 }
 
 #[cfg(feature = "schema")]
