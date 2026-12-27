@@ -440,26 +440,26 @@ pub(super) fn replaced_edges(
         let across = kept_shared.iter().filter(|edge| !along.contains(edge));
         found.crossed.extend(across);
         found.passed.extend(along);
-        let sole = beside.split_first().filter(|(edge, others)| {
-            others
-                .iter()
-                .all(|other| rows.is_piece_beside(*other, **edge, boundary))
-        });
-        if let Some((edge, _)) = sole {
+        let Some((edge, others)) = beside.split_first() else {
+            continue;
+        };
+        let pieces = deleted_edges
+            .get_or_insert_with(|| DeletedEdges::new(input, &input_boundaries, &deleted))
+            .between_the_surfaces_of(*edge, |face| {
+                kept_supports.contains(&face) || deleted_faces.contains(&face)
+            })
+            .into_iter()
+            .filter(|piece| rows.is_piece_beside(*piece, *edge, boundary))
+            .collect::<Vec<_>>();
+        if others.iter().all(|other| pieces.contains(other)) {
             let radius = match strip {
                 Some(Strip::Blend(_)) => radii.get(carrier).copied().flatten(),
                 _ => None,
             };
             found.replaced.push((*edge, radius));
-            let pieces = deleted_edges
-                .get_or_insert_with(|| DeletedEdges::new(input, &input_boundaries, &deleted))
-                .between_the_surfaces_of(*edge, |face| {
-                    kept_supports.contains(&face) || deleted_faces.contains(&face)
-                });
-            let replaced = pieces
-                .into_iter()
-                .filter(|piece| rows.is_piece_beside(*piece, *edge, boundary));
-            found.replaced.extend(replaced.map(|piece| (piece, radius)));
+            found
+                .replaced
+                .extend(pieces.into_iter().map(|piece| (piece, radius)));
         }
     }
     for (edge, _) in &found.replaced {

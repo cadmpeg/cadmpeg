@@ -6,7 +6,8 @@ use crate::design::edge_resolve::group_edges::{
 };
 use crate::design::edge_resolve::{first_side_pair_note, treated_pieces_note};
 use crate::test_support::history::{
-    edge_sample, face_edge_transition, history_scope, operand_group_wire, single_loop_faces,
+    edge_sample, face_edge_transition, history_scope, operand_group_wire, recipe_operand_reference,
+    single_loop_faces,
 };
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -759,6 +760,21 @@ fn a_blend_replaces_both_pieces_of_an_edge_between_its_supports() {
 }
 
 #[test]
+fn edges_of_one_length_between_other_surfaces_are_no_pieces_of_each_other() {
+    // Face 14 keeps a surface of its own and bounds the blend beside edge 18.
+    let [mut input, _] = divided((0.0, [6.0, 10.0]), [0.0, 10.0]);
+    for row in &mut input.face_surfaces {
+        if row.entity == 14 {
+            row.carrier = 114;
+        }
+    }
+    let output = single_loop_faces(&[(10, &[30]), (11, &[31]), (14, &[32]), (20, &[30, 31, 32])]);
+    let mut output = with_ends(output, &[[0.0, 10.0], [0.0, 10.0]]);
+    cylinder(&mut output, 20, 3.0);
+    assert_eq!(shown(&input, &output), found(&[], &TIED));
+}
+
+#[test]
 fn an_edge_that_is_no_whole_piece_beside_the_blend_is_not_replaced() {
     let first = found(&[(17, Some(3.0))], &[]);
     // The blend ends before the piece, or within it.
@@ -796,6 +812,29 @@ fn two_members_state_one_edge_where_its_faces_are_the_only_ones_with_their_names
         read(&operands),
         [GroupEdges::state(1, [17, 18, 19]).assumed()]
     );
+    // One Design reference of the second name of the last member joins another
+    // face.
+    let name = |faces: &[&[i64]]| {
+        faces
+            .iter()
+            .map(|faces| recipe_operand_reference(2, "side", 7, faces))
+            .collect::<Vec<_>>()
+    };
+    for (faces, completes) in [
+        ([&[11][..], &[11][..]], true),
+        ([&[11][..], &[11, 12][..]], false),
+    ] {
+        let mut references = vec![recipe_operand_reference(1, "top", 7, &[10])];
+        references.extend(name(&faces));
+        operands[2].recipe_references = references;
+        let expected = if completes {
+            GroupEdges::state(1, [17, 18, 19]).assumed()
+        } else {
+            GroupEdges::Unread
+        };
+        assert_eq!(read(&operands), [expected]);
+    }
+    operands[2].recipe_references.clear();
     // A second face has the first name of the last member.
     operands[2].recipe_reference_contexts[0]
         .preceding_faces
