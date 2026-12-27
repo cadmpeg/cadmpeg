@@ -1065,16 +1065,36 @@ fn close_loop_by_periods(
     loop_meets(&splines, periods).then_some(splines)
 }
 
-fn parameter_bounds<'a>(
+fn spline_points<'a>(
     splines: impl IntoIterator<Item = &'a HomogeneousSpline>,
-) -> Option<[[f64; 2]; 2]> {
+) -> impl Iterator<Item = [f64; 2]> {
+    let points = splines.into_iter().flat_map(HomogeneousSpline::points);
+    points.map(|point| [point.x, point.y])
+}
+
+type ParameterBounds = [[f64; 2]; 2];
+
+fn parameter_bounds(points: impl Iterator<Item = [f64; 2]>) -> Option<ParameterBounds> {
     let mut bounds = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
-    for point in splines.into_iter().flat_map(HomogeneousSpline::points) {
-        for (axis, value) in [point.x, point.y].into_iter().enumerate() {
-            bounds[axis] = [bounds[axis][0].min(value), bounds[axis][1].max(value)];
+    for point in points {
+        for (bound, value) in bounds.iter_mut().zip(point) {
+            *bound = [bound[0].min(value), bound[1].max(value)];
         }
     }
     bounds.iter().all(|[lo, hi]| lo <= hi).then_some(bounds)
+}
+
+/// The whole periods that bring the middle of `moved` nearest that of `reference`.
+fn turns_beside(
+    reference: Option<ParameterBounds>,
+    moved: Option<ParameterBounds>,
+    periods: [Option<f64>; 2],
+) -> [f64; 2] {
+    let middle = |bounds: ParameterBounds| bounds.map(|[lo, hi]| lo.midpoint(hi));
+    match (reference, moved) {
+        (Some(reference), Some(moved)) => joint(middle(reference), middle(moved), periods).shift,
+        _ => [0.0; 2],
+    }
 }
 
 fn place_closed_loops(
@@ -1096,14 +1116,12 @@ fn place_closed_loops(
         .collect::<Vec<_>>();
     let mut placed = Vec::with_capacity(closed.len());
     for (range, mut splines) in closed {
-        let mut shift = [0.0; 2];
-        if let (Some(reference), Some(bounds)) = (
-            parameter_bounds(&placed_splines),
-            parameter_bounds(&splines),
-        ) {
-            let middle = |bounds: [[f64; 2]; 2]| bounds.map(|[lo, hi]| lo.midpoint(hi));
-            shift = joint(middle(reference), middle(bounds), periods).shift;
-        }
+        let reference = parameter_bounds(spline_points(&placed_splines));
+        let shift = turns_beside(
+            reference,
+            parameter_bounds(spline_points(&splines)),
+            periods,
+        );
         if shift != [0.0; 2] {
             for spline in &mut splines {
                 shift_spline(spline, shift);
@@ -1119,7 +1137,7 @@ fn spans_fit<'a>(
     splines: impl IntoIterator<Item = &'a HomogeneousSpline>,
     periods: [Option<f64>; 2],
 ) -> bool {
-    parameter_bounds(splines).is_some_and(|bounds| {
+    parameter_bounds(spline_points(splines)).is_some_and(|bounds| {
         (0..2).all(|axis| {
             periods[axis].is_none_or(|period| {
                 !exact::exceeds_one_period(bounds[axis][1] - bounds[axis][0], period)

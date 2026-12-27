@@ -17,7 +17,10 @@ use crate::chunks::{
     checked_count_bytes, checksum_note, chunk_at, direct_checksum_note, ArchiveVersion,
     BoundedReader, FramingError,
 };
-use crate::class_wrapper::{parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{
+    parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataDescriptor,
+    UserdataSource,
+};
 use crate::records::{OpaqueRecord, Record, Table};
 use crate::wire::{finite, read_finite, read_uuid_list, uuid, DecoderBound, Uuid};
 
@@ -2302,30 +2305,30 @@ fn parse_layer(
         per_viewport_settings: Vec::new(),
     };
     let mut source_requires_opaque = serialized_id.is_some_and(super::wire::Uuid::is_nil);
-    if let Some(descriptor) =
-        userdata
-            .iter()
-            .filter_map(UserdataDescriptor::known)
-            .find(|descriptor| {
-                descriptor.class_uuid == LAYER_EXTENSIONS
-                    && descriptor.item_uuid == LAYER_EXTENSIONS
-            })
+    if let Some(descriptor) = userdata_records(
+        userdata,
+        LAYER_EXTENSIONS,
+        LAYER_EXTENSIONS,
+        UserdataSource::Any,
+    )
+    .next()
     {
-        match parse_layer_extensions(
+        let parsed = parse_layer_extensions(
             data,
             descriptor,
             archive,
             layer.hierarchy.map(|hierarchy| hierarchy.parent_id),
-        ) {
-            Ok(settings) => layer.per_viewport_settings = settings,
-            Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
-            Err(error) => {
-                source_requires_opaque = true;
-                warnings.push(format_args!(
-                    "layer per-viewport userdata at offset {} could not be transferred: {error}",
-                    descriptor.range.start
-                ));
-            }
+        );
+        match warnings.optional(
+            parsed,
+            None,
+            format_args!(
+                "layer per-viewport userdata at offset {} could not be transferred",
+                descriptor.range.start
+            ),
+        )? {
+            Some(settings) => layer.per_viewport_settings = settings,
+            None => source_requires_opaque = true,
         }
     }
     if version.1 >= 10 {

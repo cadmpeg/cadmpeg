@@ -2515,6 +2515,12 @@ A boundary of type `-1` gives a loop without a role in CADIR. A permutation of
 another length than its trims pairs none of them; CADIR reports it and keeps
 each trim on its own edge.
 
+A face that does not read is given up alone, with a loss. Its mated trims keep
+their places in the shell permutation, and an edge curve that one of them stores
+still serves its mate. A face with a seam or mated trim that has no model-space
+edge curve after the pairing is given up too: without the curve, the two ends of
+the trim have no positions.
+
 `TCODE_LEGACY_SHL` (`0x00010003`) contains one
 `TCODE_LEGACY_SHLSTUFF` (`0x00010103`):
 
@@ -4577,7 +4583,8 @@ vertex. At another end of a smooth edge it is `1/2 + cos(a / n) / 3`, held to
 the interval from 1/6 to 5/6. `n` is the number of faces in the sector, which
 the crease edges at the vertex bound. `a` is a full turn at a dart and a half
 turn at a crease. At a corner, `a` is the angle between the two crease edges,
-rounded to a multiple of 5 degrees from 5 to 180 degrees. Writers before
+rounded to a multiple of 5 degrees from 5 to 180 degrees. Where one crease edge
+is the bound on both sides of the sector, `a` is a half turn. Writers before
 openNURBS 7.17 store a wrong coefficient on a smooth edge that ends at a corner.
 The decoder leaves the coefficients of such an edge out and reports them.
 

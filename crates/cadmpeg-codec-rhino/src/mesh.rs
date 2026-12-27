@@ -24,7 +24,7 @@ use sha1::{Digest, Sha1};
 use crate::chunks::{
     chunk_at, verify_checksum, ArchiveVersion, BoundedReader, ChecksumStatus, FramingError,
 };
-use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource};
 use crate::curves::error;
 use crate::geometry_error::GeometryError;
 use crate::settings::MillimeterScale;
@@ -379,15 +379,13 @@ pub(crate) fn decode(
         }
     }
     if ngon_count == 0 {
-        if let Some(extra) = userdata
-            .iter()
-            .filter_map(UserdataDescriptor::known)
-            .find(|value| {
-                value.class_uuid == V4V5_MESH_NGON_USERDATA
-                    && value.item_uuid == V4V5_MESH_NGON_USERDATA
-                    && (value.application_uuid.is_none()
-                        || value.application_uuid == Some(OPENNURBS4))
-            })
+        if let Some(extra) = userdata_records(
+            userdata,
+            V4V5_MESH_NGON_USERDATA,
+            V4V5_MESH_NGON_USERDATA,
+            UserdataSource::StatedOrNone(OPENNURBS4),
+        )
+        .next()
         {
             match decoded.warnings.optional(
                 read_v4v5_ngon_userdata(data, extra, archive, vertex_count, face_count),
@@ -419,13 +417,13 @@ pub(crate) fn decode(
             .push(format_args!("ON_Mesh skipped {skipped} trailing bytes"));
     }
     if double_vertices.is_none() {
-        if let Some(extra) = userdata
-            .iter()
-            .filter_map(UserdataDescriptor::known)
-            .find(|value| {
-                value.class_uuid == V5_MESH_DOUBLE_VERTICES
-                    && value.item_uuid == V5_MESH_DOUBLE_VERTICES
-            })
+        if let Some(extra) = userdata_records(
+            userdata,
+            V5_MESH_DOUBLE_VERTICES,
+            V5_MESH_DOUBLE_VERTICES,
+            UserdataSource::Any,
+        )
+        .next()
         {
             match decoded.warnings.optional(
                 read_v5_double_vertices(data, extra, archive, &decoded.vertices),
@@ -456,11 +454,7 @@ pub(crate) fn decode(
             false,
         ),
     ] {
-        for extra in userdata
-            .iter()
-            .filter_map(UserdataDescriptor::known)
-            .filter(|value| value.class_uuid == class && value.item_uuid == class)
-        {
+        for extra in userdata_records(userdata, class, class, UserdataSource::Any) {
             if let Err(error) =
                 parse_mesh_correspondence_userdata(data, extra.payload_range.clone(), mapping)
             {
@@ -472,13 +466,15 @@ pub(crate) fn decode(
         }
     }
 
-    let proxy_fingerprint = if userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .any(|extra| {
-            extra.class_uuid == crate::subd::SUBD_MESH_PROXY_USERDATA
-                && extra.item_uuid == crate::subd::SUBD_MESH_PROXY_USERDATA
-        }) {
+    let proxy_fingerprint = if userdata_records(
+        userdata,
+        crate::subd::SUBD_MESH_PROXY_USERDATA,
+        crate::subd::SUBD_MESH_PROXY_USERDATA,
+        UserdataSource::Any,
+    )
+    .next()
+    .is_some()
+    {
         Some(native_proxy_fingerprint(&faces, &decoded.vertices))
     } else {
         None

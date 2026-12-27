@@ -722,22 +722,17 @@ pub(crate) fn parse_records(
 ) -> Result<HistoryScan, CodecError> {
     let mut result = HistoryScan::default();
     for record in records {
-        match parse_record(ctx, bytes, record, archive, warnings) {
-            Ok(value) => {
-                result.records.push(value);
-            }
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                warnings.push(format_args!(
-                    "history record at {} degraded: {error}",
-                    record.range.start
-                ));
-
-                result.opaque_records.push(OpaqueRecord {
-                    table_typecode,
-                    record: record.clone(),
-                });
-            }
+        let parsed = parse_record(ctx, bytes, record, archive, warnings);
+        let label = format!("history record at {} degraded", record.range.start);
+        match warnings
+            .optional(parsed, None, label)
+            .map_err(framing_error)?
+        {
+            Some(value) => result.records.push(value),
+            None => result.opaque_records.push(OpaqueRecord {
+                table_typecode,
+                record: record.clone(),
+            }),
         }
     }
     Ok(result)

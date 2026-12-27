@@ -236,13 +236,15 @@ fn four_square_cage(tag: SubdVertexTag, creases: usize) -> SubdCage {
 fn an_unstated_sector_coefficient_is_that_of_its_sector() {
     // The coefficient is 1/2 + cos(angle / faces) / 3 (§5.6). The angle is a
     // turn at a dart, a half turn at a crease, and the angle between the
-    // creases at a corner. Each outer end has two faces and a half turn.
+    // creases at a corner, or a half turn where the corner has one crease.
+    // Each outer end has two faces and a half turn.
     let third_of = |angle: f64| 0.5 + angle.cos() / 3.0;
     let right = std::f64::consts::FRAC_PI_2;
     for (tag, creases, expected) in [
         (SubdVertexTag::Smooth, 0, 0.0),
         (SubdVertexTag::Dart, 1, 0.5),
         (SubdVertexTag::Corner, 2, third_of(right / 3.0)),
+        (SubdVertexTag::Corner, 1, third_of(2.0 * right / 4.0)),
     ] {
         let (written, _) = read_back(&four_square_cage(tag, creases), RhinoArchiveVersion::V8);
         for (index, edge) in written.edges().iter().take(4).enumerate() {

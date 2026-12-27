@@ -167,7 +167,7 @@ impl Trace {
                 ])
             }
             Path::Projected { projection, .. } => Some(projection.hull().into()),
-            Path::Stated(spline) => super::parameter_bounds([spline]),
+            Path::Stated(spline) => super::parameter_bounds(super::spline_points([spline])),
         }
     }
 }
@@ -272,30 +272,16 @@ fn beside_each_other(
     periods: [Option<f64>; 2],
     chains: Vec<Vec<Trace>>,
 ) -> Result<Vec<Trace>, String> {
-    let middle = |chain: &Vec<Trace>| -> [f64; 2] {
-        let ends = chain.iter().flat_map(Trace::ends).map(<[f64; 2]>::from);
-        let bounds = ends.fold([[f64::INFINITY, f64::NEG_INFINITY]; 2], |bounds, end| {
-            std::array::from_fn(|axis| {
-                [
-                    bounds[axis][0].min(end[axis]),
-                    bounds[axis][1].max(end[axis]),
-                ]
-            })
-        });
-        bounds.map(|[low, high]| f64::midpoint(low, high))
+    let bounds = |chain: &Vec<Trace>| {
+        let ends = chain.iter().flat_map(Trace::ends);
+        super::parameter_bounds(ends.map(<[f64; 2]>::from))
     };
     let held = |chain: &Vec<Trace>| chain.iter().any(Trace::is_stated);
-    let Some(reference) = chains
-        .iter()
-        .find(|chain| held(chain))
-        .or(chains.first())
-        .map(middle)
-    else {
-        return Ok(Vec::new());
-    };
+    let first = chains.iter().find(|chain| held(chain)).or(chains.first());
+    let reference = first.and_then(bounds);
     let mut traces = Vec::new();
     for mut chain in chains {
-        let shift = joint(reference, middle(&chain), periods).shift;
+        let shift = super::turns_beside(reference, bounds(&chain), periods);
         if shift != [0.0; 2] {
             if held(&chain) {
                 return Err("the stated pcurves of its loops lie on different turns".into());

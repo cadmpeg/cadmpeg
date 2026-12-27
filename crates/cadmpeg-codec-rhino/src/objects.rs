@@ -6,9 +6,9 @@ use crate::chunks::{
     FramingError,
 };
 use crate::class_wrapper::{
-    first_userdata, parse_class_wrapper_with_userdata, parse_userdata, require_long,
-    require_short_zero, AttributeUserdata, AttributeUserdataDescriptor, ClassDescriptor,
-    ClassUserdata, UserdataDescriptor, CLASS_END, CLASS_USERDATA,
+    parse_class_wrapper_with_userdata, parse_userdata, require_long, require_short_zero,
+    userdata_records, AttributeUserdata, AttributeUserdataDescriptor, ClassDescriptor,
+    ClassUserdata, UserdataDescriptor, UserdataSource, CLASS_END, CLASS_USERDATA,
 };
 use crate::loss::Diagnostics;
 use crate::wire::{finite, read_finite, read_uuid_list, uuid, Uuid, ANONYMOUS};
@@ -986,12 +986,13 @@ fn parse_obsolete_custom_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
-    let Some(descriptor) = first_userdata(
+    let Some(descriptor) = userdata_records(
         descriptors,
         OBSOLETE_CUSTOM_MESH_USERDATA,
         OBSOLETE_CUSTOM_MESH_USERDATA,
-        None,
-    ) else {
+        UserdataSource::Any,
+    )
+    .next() else {
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
@@ -1025,12 +1026,13 @@ fn parse_per_object_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
-    let Some(descriptor) = first_userdata(
+    let Some(descriptor) = userdata_records(
         descriptors,
         PER_OBJECT_MESH_PARAMETERS_USERDATA,
         PER_OBJECT_MESH_PARAMETERS_USERDATA,
-        None,
-    ) else {
+        UserdataSource::Any,
+    )
+    .next() else {
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();

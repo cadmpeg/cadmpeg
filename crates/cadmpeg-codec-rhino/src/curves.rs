@@ -2,7 +2,7 @@
 //! Bounded Rhino point and simple-curve payload decoding.
 
 use crate::geometry_error::GeometryError;
-use crate::loss::Diagnostics;
+use crate::loss::{Diagnostics, PartError};
 use std::f64::consts::TAU;
 use std::ops::Range;
 
@@ -788,7 +788,7 @@ fn fit_polycurve_piece(
         }
         DecodedCurve::Leaf { .. } => match exact_nurbs(piece, offset) {
             Ok(exact) => remap_nurbs_domain(exact.curve, target, offset)?,
-            Err(GeometryError::Codec(error)) => return Err(GeometryError::Codec(error)),
+            Err(error) if error.is_limit() => return Err(error),
             Err(_) => return Ok(()),
         },
     };

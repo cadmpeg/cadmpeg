@@ -105,21 +105,63 @@ impl AttributeUserdataDescriptor {
     }
 }
 
-/// The first known record of a class and item, from `application` where it is stated.
-pub(crate) fn first_userdata(
-    descriptors: &[AttributeUserdataDescriptor],
+pub(crate) trait Userdata {
+    type Record;
+
+    /// A known record with its class and item, and the application that wrote it.
+    fn identified(&self) -> Option<(&Self::Record, [Uuid; 2], Option<Uuid>)>;
+}
+
+impl Userdata for UserdataDescriptor {
+    type Record = ClassUserdata;
+
+    fn identified(&self) -> Option<(&ClassUserdata, [Uuid; 2], Option<Uuid>)> {
+        let record = self.known()?;
+        let identity = [record.class_uuid, record.item_uuid];
+        Some((record, identity, record.application_uuid))
+    }
+}
+
+impl Userdata for AttributeUserdataDescriptor {
+    type Record = AttributeUserdata;
+
+    fn identified(&self) -> Option<(&AttributeUserdata, [Uuid; 2], Option<Uuid>)> {
+        let record = self.known()?;
+        let identity = [record.class_uuid, record.item_uuid];
+        Some((record, identity, record.application_uuid))
+    }
+}
+
+/// The application that a searched user-data record comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum UserdataSource {
+    Any,
+    Stated(Uuid),
+    /// Early records state no application.
+    StatedOrNone(Uuid),
+}
+
+/// The known records of a class and item, in the order of the file.
+pub(crate) fn userdata_records<D: Userdata>(
+    descriptors: &[D],
     class_uuid: Uuid,
     item_uuid: Uuid,
-    application_uuid: Option<Uuid>,
-) -> Option<&AttributeUserdata> {
+    source: UserdataSource,
+) -> impl DoubleEndedIterator<Item = &D::Record> {
     descriptors
         .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == class_uuid
-                && descriptor.item_uuid == item_uuid
-                && (application_uuid.is_none() || descriptor.application_uuid == application_uuid)
+        .filter_map(D::identified)
+        .filter(move |(_, identity, application)| {
+            *identity == [class_uuid, item_uuid]
+                && match source {
+                    UserdataSource::Any => true,
+                    UserdataSource::Stated(uuid) => *application == Some(uuid),
+                    UserdataSource::StatedOrNone(uuid) => {
+                        application.is_none_or(|stated| stated == uuid)
+                    }
+                }
         })
+        .map(|(record, _, _)| record)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

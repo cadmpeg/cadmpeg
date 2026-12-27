@@ -18,7 +18,9 @@ use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
-use crate::class_wrapper::{parse_class_wrapper_with_userdata, UserdataDescriptor};
+use crate::class_wrapper::{
+    parse_class_wrapper_with_userdata, userdata_records, UserdataDescriptor, UserdataSource,
+};
 use crate::curves::{
     decode_embedded_curve_2d, error, exact_nurbs, points_coincident, DecodedCurve,
 };
@@ -790,14 +792,13 @@ fn read_v5_mesh_cache(
         writer_version,
         scale,
     } = format;
-    let Some(cache) = userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|value| {
-            value.class_uuid == ON_V5_EXTRUSION_DISPLAY_MESH_CACHE
-                && value.item_uuid == ON_V5_EXTRUSION_DISPLAY_MESH_CACHE
-        })
-    else {
+    let Some(cache) = userdata_records(
+        userdata,
+        ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+        ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+        UserdataSource::Any,
+    )
+    .next() else {
         return Ok(Vec::new());
     };
 

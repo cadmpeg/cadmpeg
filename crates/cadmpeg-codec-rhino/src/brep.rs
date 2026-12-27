@@ -3,7 +3,7 @@
 //!
 //! Stops at a validated native representation; no topology IDs or IR carriers.
 
-use crate::loss::Diagnostics;
+use crate::loss::{Diagnostics, PartError};
 use cadmpeg_ir::disjoint_set;
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -20,7 +20,8 @@ use crate::chunks::{
     ChecksumStatus, Chunk,
 };
 use crate::class_wrapper::{
-    parse_class_wrapper, parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor,
+    parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records, ClassUserdata,
+    UserdataDescriptor, UserdataSource,
 };
 use crate::curves::{error, DecodedGeometry};
 use crate::geometry_error::GeometryError;
@@ -822,7 +823,7 @@ impl BrepParse {
                     warnings: validation_warnings,
                 }))
             }
-            Err(error @ GeometryError::Codec(_)) => Err(error),
+            Err(error) if error.is_limit() => Err(error),
             Err(error) => Ok(Self::SemanticInvalid {
                 raw,
                 error,
@@ -905,15 +906,13 @@ pub(crate) fn parse(
         (Vec::new(), Vec::new(), None, false)
     };
     if !inline_region_loaded {
-        if let Some(extra) = userdata
-            .iter()
-            .filter_map(UserdataDescriptor::known)
-            .find(|value| {
-                value.class_uuid == V5_BREP_REGION_TOPOLOGY_USERDATA
-                    && value.item_uuid == V5_BREP_REGION_TOPOLOGY_USERDATA
-                    && (value.application_uuid.is_none()
-                        || value.application_uuid == Some(OPENNURBS4))
-            })
+        if let Some(extra) = userdata_records(
+            userdata,
+            V5_BREP_REGION_TOPOLOGY_USERDATA,
+            V5_BREP_REGION_TOPOLOGY_USERDATA,
+            UserdataSource::StatedOrNone(OPENNURBS4),
+        )
+        .next()
         {
             let parsed =
                 read_region_topology_userdata(bytes, extra, archive, faces.len(), &mut warnings);
@@ -953,6 +952,7 @@ pub(crate) fn parse(
     )
 }
 
+#[derive(Clone)]
 pub(crate) struct LegacyEdgeCurve {
     pub(crate) offset: usize,
     pub(crate) domain: Interval,
@@ -1258,40 +1258,51 @@ fn compact<T>(values: &mut Vec<T>, keep: &[bool]) -> Vec<i32> {
         .collect()
 }
 
-/// Gives up each face that no edge places: a face without boundary loops, or
-/// with a loop whose trims all have no edge. The edges of such a face alone go
-/// with it. Trims and parameter curves, and faces and surfaces, share their
+/// Gives up each face that no edge places: a face without boundary loops, with a
+/// loop whose trims all have no edge, or with a seam or mated trim that has none.
+/// The edges of such a face alone go with it. Trims and parameter curves, and faces and surfaces, share their
 /// positions in the records without stored vertices.
 fn drop_unplaced_faces(
+    offset: usize,
     raw: &mut RawBrep,
     edge_curves: &mut Vec<LegacyEdgeCurve>,
     warnings: &mut Diagnostics,
-) {
-    let has_edge = |boundary: &RawBrepLoop| {
-        boundary
-            .trims
-            .iter()
-            .filter_map(|trim| raw.trims.get(position(Some(*trim))?))
-            .any(|trim| trim.edge.is_some())
+) -> Result<(), GeometryError> {
+    let placed = |boundary: &RawBrepLoop| {
+        let trims = || {
+            let records = boundary.trims.iter();
+            records.filter_map(|trim| raw.trims.get(position(Some(*trim))?))
+        };
+        trims().any(|trim| trim.edge.is_some())
+            && trims().all(|trim| {
+                trim.edge.is_some()
+                    || !matches!(trim.trim_type, RawTrimKind::Seam | RawTrimKind::Mated)
+            })
     };
     let mut keep_faces = raw
         .faces
         .iter()
         .map(|face| !face.loops.is_empty())
         .collect::<Vec<_>>();
-    for boundary in raw.loops.iter().filter(|boundary| !has_edge(boundary)) {
+    for boundary in raw.loops.iter().filter(|boundary| !placed(boundary)) {
         if let Some(kept) = position(Some(boundary.face)).and_then(|face| keep_faces.get_mut(face))
         {
             *kept = false;
         }
     }
-    if !keep_faces.contains(&false) || !keep_faces.contains(&true) {
-        return;
+    if !keep_faces.contains(&false) {
+        return Ok(());
+    }
+    if !keep_faces.contains(&true) {
+        return Err(error(
+            offset,
+            "no face of the legacy Brep has edges that place it",
+        ));
     }
     for (face, _) in keep_faces.iter().enumerate().filter(|(_, kept)| !**kept) {
         warnings.push_coded(
             crate::loss::RhinoLossCode::TopologyBrepFallback,
-            format_args!("legacy Brep face {face} has no boundary with an edge and was given up"),
+            format_args!("legacy Brep face {face} has no edge for its boundary or for a paired trim and was given up"),
         );
     }
     let kept_at = |keep: &[bool], index: i32| {
@@ -1358,6 +1369,7 @@ fn drop_unplaced_faces(
             moved(&edges, edge);
         }
     }
+    Ok(())
 }
 
 /// Builds the vertices and edges of a record that stores neither, after the
@@ -1369,7 +1381,7 @@ pub(crate) fn legacy_topology(
     raw: &mut RawBrep,
     warnings: &mut Diagnostics,
 ) -> Result<(), GeometryError> {
-    drop_unplaced_faces(raw, edge_curves, warnings);
+    drop_unplaced_faces(offset, raw, edge_curves, warnings)?;
     let RawBrep {
         loops,
         trims,

@@ -4,6 +4,7 @@
 use crate::loss::Diagnostics;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
@@ -50,10 +51,10 @@ fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
 }
 
 use crate::chunks::ArchiveVersion;
-use crate::class_wrapper::UserdataDescriptor;
+use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
 use crate::container::Scan;
 use crate::history::v11::{NativeObject, PendingNative};
-use crate::loss::RhinoLossCode;
+use crate::loss::{PartError, RhinoLossCode};
 use crate::objects::{ObjectDescriptor, ObjectRecord};
 use crate::records::OpaqueRecord;
 use crate::retention::{self, SourceRetention};
@@ -82,7 +83,9 @@ impl From<cadmpeg_core::CodecError> for CandidateError {
 impl From<crate::geometry_error::GeometryError> for CandidateError {
     fn from(error: crate::geometry_error::GeometryError) -> Self {
         match error {
-            crate::geometry_error::GeometryError::Codec(error) => Self::Codec(error),
+            crate::geometry_error::GeometryError::Codec(error @ CodecError::ResourceLimit(_)) => {
+                Self::Codec(error)
+            }
             error => Self::Admission(error.to_string()),
         }
     }
@@ -795,26 +798,24 @@ impl<'a> DecodeContext<'a> {
                     },
                     &mut self.mesh_budget,
                 );
-                match decoded {
-                    Ok(mesh) => {
-                        let proxy = object
-                            .userdata
-                            .iter()
-                            .filter_map(UserdataDescriptor::known)
-                            .find(|extra| {
-                                extra.class_uuid == crate::subd::SUBD_MESH_PROXY_USERDATA
-                                    && extra.item_uuid == crate::subd::SUBD_MESH_PROXY_USERDATA
-                            })
-                            .cloned();
-                        let mut proxy_transferred = false;
-                        if let (Some(extra), Some(fingerprint)) = (proxy, mesh.proxy_fingerprint) {
-                            let subd_id = {
-                                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SubdId::compose(
-                                    &cadmpeg_ir::identity_namespace!("rhino", "object", "subd"),
-                                    key.clone(),
-                                ))
-                            }?;
-                            match crate::subd::decode_mesh_proxy(
+                if let Some(mesh) = self.decoded_payload(source_order, "mesh", decoded)? {
+                    let proxy = userdata_records(
+                        &object.userdata,
+                        crate::subd::SUBD_MESH_PROXY_USERDATA,
+                        crate::subd::SUBD_MESH_PROXY_USERDATA,
+                        UserdataSource::Any,
+                    )
+                    .next()
+                    .cloned();
+                    let mut proxy_transferred = false;
+                    if let (Some(extra), Some(fingerprint)) = (proxy, mesh.proxy_fingerprint) {
+                        let subd_id = {
+                            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SubdId::compose(
+                                &cadmpeg_ir::identity_namespace!("rhino", "object", "subd"),
+                                key.clone(),
+                            ))
+                        }?;
+                        match crate::subd::decode_mesh_proxy(
                                 self.scan.data,
                                 &extra,
                                 self.archive(),
@@ -842,28 +843,14 @@ impl<'a> DecodeContext<'a> {
                                 }
                                 Err(error) => self.scan_warning(source_order, format_args!("SubD mesh proxy dropped: {error}; parent mesh retained")),
                             }
-                        }
-                        if !proxy_transferred && self.commit_mesh(source_order, mesh)? {
-                            self.mark_decoded(source_order);
-                        } else if !proxy_transferred {
-                            self.mark_failed(
-                                source_order,
-                                Cause::Undecoded,
-                                format_args!("mesh candidate was not committed"),
-                            );
-                        }
                     }
-                    Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
-                    Err(
-                        error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. },
-                    ) => {
-                        self.scan_warning(source_order, format_args!("mesh retained: {error}"));
-                    }
-                    Err(error) => {
+                    if !proxy_transferred && self.commit_mesh(source_order, mesh)? {
+                        self.mark_decoded(source_order);
+                    } else if !proxy_transferred {
                         self.mark_failed(
                             source_order,
-                            error.cause(),
-                            format_args!("mesh failed: {error}"),
+                            Cause::Undecoded,
+                            format_args!("mesh candidate was not committed"),
                         );
                     }
                 }
@@ -896,7 +883,9 @@ impl<'a> DecodeContext<'a> {
                         );
                     }
                 }
-                Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+                Err(crate::geometry_error::GeometryError::Codec(
+                    error @ CodecError::ResourceLimit(_),
+                )) => return Err(error),
                 Err(error) => {
                     let future = matches!(
                         error,
@@ -1067,7 +1056,9 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Option<T>, cadmpeg_core::CodecError> {
         match decoded {
             Ok(value) => return Ok(Some(value)),
-            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(crate::geometry_error::GeometryError::Codec(
+                error @ CodecError::ResourceLimit(_),
+            )) => return Err(error),
             Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
                 self.scan_warning(source_order, format_args!("{label} retained: {error}"));
             }
@@ -2154,7 +2145,9 @@ impl<'a> DecodeContext<'a> {
                     self.commit_unknown_surface(source_order)?;
                 }
             }
-            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(crate::geometry_error::GeometryError::Codec(
+                error @ CodecError::ResourceLimit(_),
+            )) => return Err(error),
             Err(error) => {
                 self.scan_warning(
                     source_order,
@@ -3403,7 +3396,9 @@ impl<'a> DecodeContext<'a> {
                     }
                 }
             }
-            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(crate::geometry_error::GeometryError::Codec(
+                error @ CodecError::ResourceLimit(_),
+            )) => return Err(error),
             Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
                 self.scan_warning(
                     source_order,
@@ -4119,7 +4114,7 @@ fn stage_brep_carriers(
                         .tessellations
                         .push(mesh.tessellation);
                 }
-                Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
+                Err(error) if error.is_limit() => return Err(error),
                 Err(error) => staged.mesh_cache_slot_dropped(kind, index, &error),
             }
         }
@@ -4151,9 +4146,7 @@ fn stage_brep_carriers(
                     },
                 ) {
                     Ok(id) => id,
-                    Err(error @ crate::geometry_error::GeometryError::Codec(_)) => {
-                        return Err(error)
-                    }
+                    Err(error) if error.is_limit() => return Err(error),
                     Err(error) => {
                         child_cause = Some(format!("C3 slot {index}: {error}"));
                         continue;
@@ -4165,7 +4158,7 @@ fn stage_brep_carriers(
             Ok(_) => {
                 child_cause = Some(format!("C3 slot {index} is not a curve"));
             }
-            Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
+            Err(error) if error.is_limit() => return Err(error),
             Err(error) => {
                 child_cause = Some(format!("C3 slot {index}: {error}"));
             }
@@ -4257,9 +4250,7 @@ fn stage_brep_carriers(
                             },
                         );
                     }
-                    Err(error @ crate::geometry_error::GeometryError::Codec(_)) => {
-                        return Err(error)
-                    }
+                    Err(error) if error.is_limit() => return Err(error),
                     Err(error) => {
                         child_cause = Some(format!("surface slot {index}: {error}"));
                     }
@@ -4268,7 +4259,7 @@ fn stage_brep_carriers(
             Ok(_) => {
                 child_cause = Some(format!("surface slot {index} is not a surface"));
             }
-            Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
+            Err(error) if error.is_limit() => return Err(error),
             Err(error) => {
                 child_cause = Some(format!("surface slot {index}: {error}"));
             }
@@ -5471,9 +5462,9 @@ fn transform_curve(
         (None, SolvedCurveGeometry::Circle(_)) => {
             let decoded = crate::curves::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
             let exact = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
-                crate::geometry_error::GeometryError::Codec(error) => {
-                    ReferenceFailure::Codec(error)
-                }
+                crate::geometry_error::GeometryError::Codec(
+                    error @ CodecError::ResourceLimit(_),
+                ) => ReferenceFailure::Codec(error),
                 other => ReferenceFailure::Semantic(format!(
                     "analytic instance curve conversion failed: {other}"
                 )),

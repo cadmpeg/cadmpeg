@@ -440,7 +440,47 @@ impl RhinoLossCode {
 
 #[cfg(test)]
 mod tests {
-    use super::RhinoLossCode;
+    use super::{Diagnostics, RhinoLossCode};
+    use crate::geometry_error::GeometryError;
+    use cadmpeg_core::decode::{ResourceDimension, ResourceFailure, ResourceLimit};
+    use cadmpeg_core::CodecError;
+
+    #[test]
+    fn only_a_limit_in_an_optional_part_ends_the_record() {
+        let limit = ResourceLimit::new(
+            ResourceDimension::Entities,
+            ResourceFailure::BudgetExceeded,
+            1,
+            1,
+            1,
+            "test",
+        );
+        for (error, ends) in [
+            (CodecError::ResourceLimit(limit), true),
+            (CodecError::NotImplemented("form".into()), false),
+            (CodecError::Malformed("form".into()), false),
+        ] {
+            let case = error.to_string();
+            let mut warnings = Diagnostics::new();
+            let part = warnings.optional(
+                Err::<(), _>(GeometryError::Codec(error)),
+                RhinoLossCode::TrimPcurveDropped,
+                "part",
+            );
+            assert_eq!(
+                matches!(
+                    part,
+                    Err(GeometryError::Codec(CodecError::ResourceLimit(_)))
+                ),
+                ends,
+                "{case}"
+            );
+            assert_eq!(matches!(part, Ok(None)), !ends, "{case}");
+            let codes = warnings.iter().map(|warning| warning.code);
+            let expected = (!ends).then_some(Some(RhinoLossCode::TrimPcurveDropped));
+            assert!(codes.eq(expected), "{case}");
+        }
+    }
 
     #[test]
     fn code_strings_are_pinned() {

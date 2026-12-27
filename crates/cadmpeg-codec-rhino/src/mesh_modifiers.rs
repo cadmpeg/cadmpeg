@@ -2,7 +2,9 @@
 //! XML-backed mesh modifier userdata attached to object attributes.
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{first_userdata, AttributeUserdata, AttributeUserdataDescriptor};
+use crate::class_wrapper::{
+    userdata_records, AttributeUserdata, AttributeUserdataDescriptor, UserdataSource,
+};
 use crate::loss::Diagnostics;
 use crate::settings;
 use crate::wire::Uuid;
@@ -206,12 +208,13 @@ pub(crate) fn parse_attribute_userdata(
     let displacement = parse_modifier(
         ctx,
         bytes,
-        first_userdata(
+        userdata_records(
             descriptors,
             DISPLACEMENT_CLASS,
             DISPLACEMENT_ITEM,
-            Some(MESH_MODIFIER_PLUGIN),
-        ),
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
         "displacement",
         warnings,
         |ctx, xml, version| parse_xml(ctx, xml, version, archive),
@@ -219,12 +222,13 @@ pub(crate) fn parse_attribute_userdata(
     let edge_softening = parse_modifier(
         ctx,
         bytes,
-        first_userdata(
+        userdata_records(
             descriptors,
             EDGE_SOFTENING_CLASS,
             EDGE_SOFTENING_ITEM,
-            Some(MESH_MODIFIER_PLUGIN),
-        ),
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
         "edge-softening",
         warnings,
         parse_edge_softening_xml,
@@ -232,12 +236,13 @@ pub(crate) fn parse_attribute_userdata(
     let thickening = parse_modifier(
         ctx,
         bytes,
-        first_userdata(
+        userdata_records(
             descriptors,
             THICKENING_CLASS,
             THICKENING_ITEM,
-            Some(MESH_MODIFIER_PLUGIN),
-        ),
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
         "thickening",
         warnings,
         parse_thickening_xml,
@@ -245,12 +250,13 @@ pub(crate) fn parse_attribute_userdata(
     let curve_piping = parse_modifier(
         ctx,
         bytes,
-        first_userdata(
+        userdata_records(
             descriptors,
             CURVE_PIPING_CLASS,
             CURVE_PIPING_ITEM,
-            Some(MESH_MODIFIER_PLUGIN),
-        ),
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
         "curve-piping",
         warnings,
         parse_curve_piping_xml,
@@ -258,12 +264,13 @@ pub(crate) fn parse_attribute_userdata(
     let shut_lining = parse_modifier(
         ctx,
         bytes,
-        first_userdata(
+        userdata_records(
             descriptors,
             SHUT_LINING_CLASS,
             SHUT_LINING_ITEM,
-            Some(MESH_MODIFIER_PLUGIN),
-        ),
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
         "shut-lining",
         warnings,
         parse_shut_lining_xml,

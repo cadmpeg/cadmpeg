@@ -24,8 +24,9 @@ use crate::chunks::{
     FramingError,
 };
 use crate::class_wrapper::{
-    parse_class_wrapper, parse_class_wrapper_with_userdata, AttributeUserdataDescriptor,
-    ClassDescriptor, ClassUserdata, UserdataDescriptor,
+    parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records,
+    AttributeUserdataDescriptor, ClassDescriptor, ClassUserdata, UserdataDescriptor,
+    UserdataSource,
 };
 use crate::container::{give_up_table_record, NativeInstall, Scan};
 use crate::loss::RhinoLossCode;
@@ -1263,11 +1264,14 @@ fn first_user_string_records(
     source_offset: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<UserStringRecord>, Vec<UserStringRecord>), CodecError> {
-    let geometry_range = class_userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|value| value.class_uuid == USER_STRING_LIST && value.item_uuid == USER_STRING_LIST)
-        .map(|value| value.payload_range.clone());
+    let geometry_range = userdata_records(
+        class_userdata,
+        USER_STRING_LIST,
+        USER_STRING_LIST,
+        UserdataSource::Any,
+    )
+    .next()
+    .map(|value| value.payload_range.clone());
     let geometry = read_user_string_records(
         ctx,
         data,
@@ -1277,12 +1281,13 @@ fn first_user_string_records(
         "object user-string userdata",
         losses,
     )?;
-    let attributes_range = crate::class_wrapper::first_userdata(
+    let attributes_range = userdata_records(
         attribute_userdata,
         USER_STRING_LIST,
         USER_STRING_LIST,
-        None,
+        UserdataSource::Any,
     )
+    .next()
     .map(|value| value.payload_range.clone());
     let mut attributes = read_user_string_records(
         ctx,
@@ -1704,15 +1709,12 @@ fn classify_rdk_material_payload(
 fn rdk_material_records(
     userdata: &[UserdataDescriptor],
 ) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
-    userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|value| {
-            value.class_uuid == RDK_CLASS
-                && value.item_uuid == RDK_USERDATA
-                && (value.application_uuid.is_none()
-                    || value.application_uuid == Some(RDK_APPLICATION))
-        })
+    userdata_records(
+        userdata,
+        RDK_CLASS,
+        RDK_USERDATA,
+        UserdataSource::StatedOrNone(RDK_APPLICATION),
+    )
 }
 
 fn legacy_rdk_material_instance_id(
@@ -3959,15 +3961,13 @@ fn parse_texture_mapping(
         let mut warnings = Diagnostics::new();
         let (value, userdata) =
             parse_class_wrapper_with_userdata(data, object.range(), archive, &mut warnings)?;
-        let cache_requires_opaque =
-            userdata
-                .iter()
-                .filter_map(UserdataDescriptor::known)
-                .any(|value| {
-                    value.class_uuid == MAPPING_CRC_CACHE
-                        && value.item_uuid == MAPPING_CRC_CACHE
-                        && parse_mapping_crc_cache(data, value.payload_range.clone()).is_err()
-                });
+        let cache_requires_opaque = userdata_records(
+            &userdata,
+            MAPPING_CRC_CACHE,
+            MAPPING_CRC_CACHE,
+            UserdataSource::Any,
+        )
+        .any(|value| parse_mapping_crc_cache(data, value.payload_range.clone()).is_err());
         (Some(format!("{}", value.class_uuid)), cache_requires_opaque)
     };
     reader.skip(object.next_offset() - reader.position())?;
@@ -4393,15 +4393,14 @@ pub(crate) fn install(
                             record.range.start
                         ));
                     }
-                    let physically_based = if let Some(value) = userdata
-                        .iter()
-                        .filter_map(UserdataDescriptor::known)
-                        .find(|value| {
-                            value.class_uuid == PHYSICALLY_BASED_MATERIAL_USERDATA
-                                && value.item_uuid == PHYSICALLY_BASED_MATERIAL_USERDATA
-                                && (value.application_uuid.is_none()
-                                    || value.application_uuid == Some(OPENNURBS6_APPLICATION))
-                        }) {
+                    let physically_based = if let Some(value) = userdata_records(
+                        userdata,
+                        PHYSICALLY_BASED_MATERIAL_USERDATA,
+                        PHYSICALLY_BASED_MATERIAL_USERDATA,
+                        UserdataSource::StatedOrNone(OPENNURBS6_APPLICATION),
+                    )
+                    .next()
+                    {
                         match parse_physically_based_material(
                             scan.data,
                             value.payload_range.clone(),
@@ -4595,14 +4594,13 @@ pub(crate) fn install(
                         &mut failure,
                         class_data_with_userdata(scan.data, record, scan.archive, V5_DIMSTYLE),
                     )? {
-                        let extra =
-                            userdata
-                                .iter()
-                                .filter_map(UserdataDescriptor::known)
-                                .find(|value| {
-                                    value.class_uuid == DIMSTYLE_EXTRA
-                                        && value.item_uuid == DIMSTYLE_EXTRA
-                                });
+                        let extra = userdata_records(
+                            userdata,
+                            DIMSTYLE_EXTRA,
+                            DIMSTYLE_EXTRA,
+                            UserdataSource::Any,
+                        )
+                        .next();
                         let extra = match extra {
                             Some(value) => match parse_v5_dimension_style_extra(
                                 scan.data,

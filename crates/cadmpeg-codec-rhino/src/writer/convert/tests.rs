@@ -61,7 +61,8 @@ fn closed_loops_move_by_whole_periods_into_the_face() {
         let placed = super::place_closed_loops(&pcurves, vec![(0..4, closed())], periods);
         assert_eq!(placed.is_some(), held, "inner loop from u = {inner}");
         if let Some(placed) = placed {
-            let bounds = super::parameter_bounds(&placed[0].1).expect("bounds");
+            let bounds =
+                super::parameter_bounds(super::spline_points(&placed[0].1)).expect("bounds");
             assert!(
                 (bounds[0][0] - 0.0).abs() <= 1e-12 && (bounds[0][1] - TAU).abs() <= 1e-12,
                 "{bounds:?}"

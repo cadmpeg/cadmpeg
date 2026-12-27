@@ -615,6 +615,8 @@ fn sector_coefficient(
     }
     let angle = match tag {
         SubdVertexTag::Dart => std::f64::consts::TAU,
+        // One crease alone bounds the sector on both sides.
+        SubdVertexTag::Corner if bounds[0] == bounds[1] => std::f64::consts::PI,
         SubdVertexTag::Corner => {
             let [first, second] = bounds.map(|bound| {
                 let ends = edges[bound].vertices();
