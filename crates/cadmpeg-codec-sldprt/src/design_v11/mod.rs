@@ -341,6 +341,7 @@ pub(crate) fn project(
             folders.join(", ")
         )));
     }
+    losses.extend(typed::further_origins(&timeline.further_origins));
     timeline.grouped =
         sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
