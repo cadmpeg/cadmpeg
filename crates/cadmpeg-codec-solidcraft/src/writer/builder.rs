@@ -702,25 +702,30 @@ struct SerializedFeatures {
 struct BodyCount {
     feature: FeatureId,
     bodies: usize,
-    /// The bodies that the feature makes or changes.
-    names: Vec<String>,
-    /// Whether a later record names one of `names`.
-    named_later: bool,
+    /// Whether the feature is of a kind that the writer lets make more bodies
+    /// than it counts.
+    several: bool,
+    /// Whether a later record names a body, or states a feature that can make
+    /// or change one.
+    followed: bool,
 }
 
 impl BodyCount {
-    fn after(feature: &FeatureId, lineage: &super::lower::Lineage) -> Self {
-        let made = lineage.feature_bodies.get(feature).into_iter();
-        let changed = lineage.feature_targets.get(feature).into_iter().flatten();
-        let mut names: Vec<_> = made.chain(changed).cloned().collect();
-        if names.is_empty() {
-            names.clone_from(&lineage.active_bodies);
-        }
+    fn after(feature: &Feature, bodies: usize) -> Self {
         Self {
-            feature: feature.clone(),
-            bodies: lineage.active_bodies.len(),
-            names,
-            named_later: false,
+            feature: feature.id.clone(),
+            bodies,
+            several: matches!(
+                feature.definition.operation,
+                FeatureOperation::Extrude(_)
+                    | FeatureOperation::Revolve(_)
+                    | FeatureOperation::Sweep(_)
+                    | FeatureOperation::Loft(_)
+                    | FeatureOperation::HelicalSweep(_)
+                    | FeatureOperation::Combine(_)
+                    | FeatureOperation::Pattern(_)
+            ),
+            followed: false,
         }
     }
 }
@@ -1335,11 +1340,13 @@ fn serialize_features(
                         }
                     }
                 }
+                let lineage = &lowered.lineage;
                 if changes_bodies(item) {
-                    body_counts.push(BodyCount::after(&source, &lowered.lineage));
-                } else if let Some(last) = body_counts.last_mut().filter(|last| !last.named_later) {
+                    body_counts.push(BodyCount::after(&item.feature, lineage.active_bodies.len()));
+                } else if let Some(last) = body_counts.last_mut().filter(|last| !last.followed) {
                     let named = strings_in(&record);
-                    last.named_later = last.names.iter().any(|name| named.contains(name));
+                    last.followed = !makes_no_body(&item.feature.definition.operation)
+                        || named.iter().any(|name| lineage.body_counter.has_made(name));
                 }
                 sources.push(source);
                 record
@@ -1455,21 +1462,11 @@ fn assembly_body_groups<'a>(
     Ok(groups)
 }
 
-/// Whether the current states of the design hold each body of `ir`. They hold no
-/// `unproduced` body.
-fn states_hold_each_body(ir: &CadIr) -> bool {
-    let current = ir.design.scopes.iter().flat_map(|scope| &scope.current);
-    let held: BTreeSet<_> = current.flat_map(|state| &state.bodies).collect();
-    ir.geometry
-        .bodies
-        .iter()
-        .all(|body| held.contains(&body.id))
-}
-
 /// Whether the last of `counts` can make more bodies than the writer counts.
 /// The target names each of these bodies, and the writer knows one name. So the
-/// design is one part, the writer counts right after each earlier feature, and
-/// no later record names a body of the last one.
+/// design is one part, the writer counts right after each earlier feature, no
+/// later record names a body or can change one, and the current state after the
+/// last feature holds each body.
 fn last_makes_several_bodies(
     ir: &CadIr,
     assembly: &AssemblyPlan,
@@ -1477,33 +1474,53 @@ fn last_makes_several_bodies(
     counts: &[BodyCount],
     limits: &cadmpeg_core::decode::ResourceLimits,
 ) -> bool {
-    let (Some(scope), Some((last, earlier))) = (&lowered.scope, counts.split_last()) else {
+    let (Some(definition), Some((last, earlier))) = (&lowered.scope, counts.split_last()) else {
         return false;
     };
-    let stated = |count: &BodyCount| {
-        let position = Position::After(Member::Feature(count.feature.clone()));
-        let configuration = lowered.configuration.as_ref();
-        super::lower::identity_state(ir, scope, configuration, &position, limits)
-            .map(|state| state.records().bodies.len())
+    let configuration = lowered.configuration.as_ref();
+    let scope = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == *definition);
+    let Some([current]) = scope.map(|scope| scope.current.as_slice()) else {
+        return false;
     };
     // The state after a feature is that of its container alone.
-    let features: BTreeSet<_> = counts.iter().map(|count| &count.feature).collect();
     let in_one_container = ir.design.containers.iter().any(|container| {
-        let Container::Ordered { members, .. } = container else {
+        let Container::Ordered { id, members, .. } = container else {
             return false;
         };
-        let counted =
-            |member: &&Member| matches!(member, Member::Feature(id) if features.contains(id));
-        members.iter().filter(counted).count() == features.len()
+        let index = |feature: &FeatureId| {
+            let is_feature =
+                |member: &Member| matches!(member, Member::Feature(id) if id == feature);
+            members.iter().position(is_feature)
+        };
+        let current_is_later = |last: usize| match &current.at {
+            Position::After(Member::Container(built)) => built == id,
+            Position::After(Member::Feature(feature)) => {
+                index(feature).is_some_and(|at| at >= last)
+            }
+            _ => false,
+        };
+        index(&last.feature).is_some_and(current_is_later)
+            && earlier.iter().all(|count| index(&count.feature).is_some())
     });
-    !last.named_later
+    let after = |count: &BodyCount| Position::After(Member::Feature(count.feature.clone()));
+    let counted = |count: &BodyCount| {
+        let state = ir.usable_state_at(definition, configuration, &[after(count)], limits);
+        let state = state.ok().flatten();
+        state.is_some_and(|(_, state)| state.records().bodies.len() == count.bodies)
+    };
+    let bodies = &ir.geometry.bodies;
+    let stated = super::lower::identity_state(ir, definition, configuration, &after(last), limits);
+    last.several
+        && !last.followed
         && in_one_container
         && assembly.is_part(ir)
-        && states_hold_each_body(ir)
-        && earlier
-            .iter()
-            .all(|count| stated(count) == Some(count.bodies))
-        && stated(last).is_none_or(|bodies| bodies == ir.geometry.bodies.len())
+        && bodies.iter().all(|body| current.bodies.contains(&body.id))
+        && stated.is_none_or(|state| state.records().bodies.len() == bodies.len())
+        && earlier.iter().all(counted)
 }
 
 fn written_body_groups<'a>(
@@ -2324,16 +2341,7 @@ fn build_document(
                             last_makes_several_bodies(ir, &assembly, &lowered, counts, limits)
                         },
                     )?;
-                    if let Some((loss, last)) = assumed.zip(counts.last()) {
-                        let lineage = &mut lowered.lineage;
-                        lineage.losses.get_mut().push(loss);
-                        for name in &last.names {
-                            lineage.seal_body(name);
-                        }
-                        lineage
-                            .body_ids
-                            .retain(|_, name| !last.names.contains(name));
-                    }
+                    lowered.lineage.losses.get_mut().extend(assumed);
                 }
                 live_timeline(&lowered, &write, done)?
             }
@@ -2574,7 +2582,7 @@ fn require_owned_bodies(
             )));
         }
         loss = Some(SolidcraftLossCode::WriterFeatureBodiesAssumed.note(format!(
-            "The writer counts {count} of the {owned} bodies of component {id}. It assumes that the last feature that changes a body makes the others."
+            "The writer counts {count} of the {owned} bodies of component {id}. It assumes that the last feature that changes a body makes the others. A look of one of them can be on another one."
         )));
     }
     Ok(loss)

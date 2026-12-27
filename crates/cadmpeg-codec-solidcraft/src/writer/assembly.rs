@@ -314,14 +314,21 @@ impl AssemblyPlan {
     }
 
     /// Whether the design is one part: each definition but the root is an
-    /// external document that no occurrence places and that holds no body.
+    /// external document that no occurrence places and that holds no body and
+    /// no feature.
     pub(super) fn is_part(&self, ir: &CadIr) -> bool {
+        let is_root = |id| self.components.get(id) == Some(&0);
         ir.model.occurrences.is_empty()
             && ir.model.product_definitions.iter().all(|product| {
-                self.components.get(&product.id) == Some(&0)
+                is_root(&product.id)
                     || (matches!(product.storage, Storage::External(_))
                         && product.bodies.is_empty())
             })
+            && ir
+                .design
+                .features
+                .iter()
+                .all(|feature| feature.component.as_ref().is_none_or(is_root))
     }
 
     pub(super) fn has_omissions(&self) -> bool {
@@ -862,6 +869,16 @@ mod tests {
             .bodies
             .push("test:model:body#other".try_into().unwrap());
         assert!(!is_part(&with_body));
+        let mut with_feature = external.clone();
+        let mut features = cadmpeg_test_support::design::cube_with_extrusion()
+            .design
+            .features;
+        assert!(features.iter().all(|feature| feature.component.is_none()));
+        with_feature.design.features.clone_from(&features);
+        assert!(is_part(&with_feature));
+        features[0].component = Some("test:model:definition#other".try_into().unwrap());
+        with_feature.design.features = features;
+        assert!(!is_part(&with_feature));
         external.model.product_definitions[0]
             .occurrences
             .push(placed.id.clone());

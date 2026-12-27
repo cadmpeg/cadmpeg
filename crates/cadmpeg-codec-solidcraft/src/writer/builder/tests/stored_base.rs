@@ -25,7 +25,7 @@ fn close(actual: f64, expected: f64) {
     );
 }
 
-fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
+pub(super) fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
     FeatureOperation::Stored {
         bodies: Some(bodies),
         tessellations: Vec::new(),
