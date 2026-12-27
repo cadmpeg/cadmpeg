@@ -100,6 +100,7 @@ pub(in crate::design_v11) fn project_from_read(
                 bodies: &[],
             },
             body_modifiers: &[],
+            local_body_owners: &[],
             length: None,
             equations,
             length_places: None,

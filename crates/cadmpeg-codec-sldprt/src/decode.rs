@@ -1526,7 +1526,7 @@ fn merge_local_stream_list(
 
 /// The Imported feature that owns the bodies of each imported-body site, by
 /// site key (spec §3.3).
-pub(crate) fn local_body_owners(scan: &ContainerScan<'_>) -> Vec<(String, String)> {
+fn local_body_owners(scan: &ContainerScan<'_>) -> Vec<(String, String)> {
     let mut owners = Vec::new();
     for section in scan.sections() {
         if !is_local_bodies_section(section.name().unwrap_or("")) {
@@ -3833,6 +3833,7 @@ fn build_ir(
                 body_modifiers: topology
                     .as_ref()
                     .map_or(&[][..], |topology| &topology.body_modifiers),
+                local_body_owners: &local_body_owners(scan),
                 length: length_unit,
                 equations,
                 length_places,
