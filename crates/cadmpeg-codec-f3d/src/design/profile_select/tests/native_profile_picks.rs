@@ -111,19 +111,21 @@ impl Circles {
 
     fn resolution(&self) -> SketchProfileResolution<'_> {
         SketchProfileResolution {
-            profile_curves: &[],
             entities: &[],
-            entity_selection_operands: &[],
-            placements: &self.placements,
-            curve_identities: &self.curves,
-            sketches: &self.sketches,
-            sketch_entities: &self.entities,
-            spatial_sketches: &[],
-            spatial_sketch_entities: &[],
             histories: &[],
             scope_histories: super::no_scope_histories(),
             linear_tolerance: 1.0e-7,
             angular_tolerance: 1.0e-9,
+            paths: EntitySelectionPathResolution {
+                profile_curves: &[],
+                operands: &[],
+                placements: &self.placements,
+                curve_identities: &self.curves,
+                sketches: &self.sketches,
+                sketch_entities: &self.entities,
+                spatial_sketches: &[],
+                spatial_sketch_entities: &[],
+            },
         }
     }
 }

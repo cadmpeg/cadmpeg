@@ -6,7 +6,8 @@ use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrusions::AbsentProfileCurves;
 use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+    SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
@@ -426,18 +427,20 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
-                    operands: &[],
-                    profile_curves: if case.form == Form::Nested {
-                        &[]
-                    } else {
-                        &selections
+                    paths: EntitySelectionPathResolution {
+                        operands: &[],
+                        profile_curves: if case.form == Form::Nested {
+                            &[]
+                        } else {
+                            &selections
+                        },
+                        placements: &placements,
+                        curve_identities: &curves,
+                        sketches: &sketches,
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
                     },
-                    placements: &placements,
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &entities,

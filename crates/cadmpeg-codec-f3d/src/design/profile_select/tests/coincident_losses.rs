@@ -4,7 +4,7 @@
 
 use super::super::{
     bind_loft_and_revolve_sketch_selections, bind_scope_sketch_profiles, BoundSketchSelections,
-    ProfileGeometryWork, ScopeProfile, SketchProfileResolution,
+    EntitySelectionPathResolution, ProfileGeometryWork, ScopeProfile, SketchProfileResolution,
 };
 use super::{group, loop_selection};
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
@@ -121,7 +121,10 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
         .unwrap()
     });
     let resolution = SketchProfileResolution {
-        profile_curves: &selections,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &selections,
+            ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities)
     };
     let work = ProfileGeometryWork::new();
@@ -316,7 +319,10 @@ fn assert_revolve_losses(
     .unwrap();
     let resolution = SketchProfileResolution {
         entities: &entities,
-        profile_curves: &selections,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &selections,
+            ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
     };
     assert_direction_losses(&scope, |work| {

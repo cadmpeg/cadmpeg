@@ -183,18 +183,23 @@ impl<'a> HeldCurves<'a> {
         resolution: &SketchCurveSelectionResolution<'a>,
     ) -> Option<Self> {
         let placement = DesignSketchPlacement::sole_of_suffix(
-            resolution.placements,
+            resolution.paths.placements,
             stored.stream,
             stored.owner.into(),
         )?;
         let id = crate::record_ids::neutral_sketch_id(placement);
-        let sketch = resolution.sketches.iter().find(|sketch| sketch.id == id)?;
+        let sketch = resolution
+            .paths
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == id)?;
         Some(Self {
             sketch,
             stream: stored.stream,
             owner: stored.owner,
             curves: SketchCurveIndex::new(
                 resolution
+                    .paths
                     .curve_identities
                     .iter()
                     .filter(|curve| curve.owner_reference == Some(stored.owner)),
@@ -546,7 +551,7 @@ pub(super) fn stored_sketch<'a>(
     scope: &'a DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'a>,
 ) -> Option<&'a Sketch> {
-    let stored = StoredProfile::of(scope, selection.groups, selection.profile_curves)?;
+    let stored = StoredProfile::of(scope, selection.groups, selection.paths.profile_curves)?;
     HeldCurves::of(&stored, selection).map(|held| held.sketch)
 }
 
@@ -563,7 +568,8 @@ pub(super) fn from_outlines(
     {
         return Ok(None);
     }
-    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.profile_curves) else {
+    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.paths.profile_curves)
+    else {
         return Ok(None);
     };
     let Some(held) = HeldCurves::of(&stored, selection) else {
@@ -652,7 +658,8 @@ fn read_current_profile(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<CurrentProfile>, CodecError> {
-    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.profile_curves) else {
+    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.paths.profile_curves)
+    else {
         return Ok(None);
     };
     let Some(held) = HeldCurves::of(&stored, selection) else {

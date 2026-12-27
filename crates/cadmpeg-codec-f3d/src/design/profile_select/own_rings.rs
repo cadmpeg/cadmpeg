@@ -84,7 +84,7 @@ pub(super) fn of_extrude(
         if !operand_is_whole(scope, operand, selection) {
             return Ok(None);
         }
-        let path = selection.path_resolution();
+        let path = selection.paths;
         return resolve_operand(stream, operand, &path, resolution, coincident);
     }
     let mut groups = selection.groups.iter().filter(|group| {
@@ -95,7 +95,7 @@ pub(super) fn of_extrude(
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return Ok(None);
     };
-    resolve_group(group, &selection.path_resolution(), resolution, coincident)
+    resolve_group(group, &selection.paths, resolution, coincident)
 }
 
 /// The area of the stored rings of the only profile group of a Revolve.

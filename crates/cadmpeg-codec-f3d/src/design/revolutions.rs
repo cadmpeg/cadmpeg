@@ -138,9 +138,13 @@ pub(crate) fn orient(
                 runs_against(
                     axis.origin.get(),
                     *axis.direction.as_raw(),
-                    resolution.sketches.iter().find(|held| held.id == *sketch)?,
+                    resolution
+                        .paths
+                        .sketches
+                        .iter()
+                        .find(|held| held.id == *sketch)?,
                     profile,
-                    resolution.sketch_entities,
+                    resolution.paths.sketch_entities,
                     stored.reversed,
                     tolerances,
                 )
@@ -177,12 +181,19 @@ fn assumed_sense(
         .and_then(ProfileRef::planar)
         .and_then(PlanarProfileRef::sketch);
     let held = held.or(named.as_ref().map(|(sketch, _)| sketch));
-    let sketch = held.and_then(|id| resolution.sketches.iter().find(|sketch| sketch.id == *id));
+    let sketch = held.and_then(|id| {
+        resolution
+            .paths
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == *id)
+    });
     let Some(sketch) = sketch else {
         return (false, DesignAxisSense::SelectedLine);
     };
     let leans = |admits: &dyn Fn(&SketchEntity) -> bool| {
         let curves = resolution
+            .paths
             .sketch_entities
             .iter()
             .filter(|entity| entity.sketch == sketch.id && admits(entity));

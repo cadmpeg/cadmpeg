@@ -232,7 +232,7 @@ fn names_curves(
     selection: &SketchCurveSelectionResolution<'_>,
 ) -> bool {
     profile_groups(scope, selection).any(|group| {
-        selection.profile_curves.iter().any(|curves| {
+        selection.paths.profile_curves.iter().any(|curves| {
             native_stream(&curves.id) == native_stream(&group.id)
                 && curves.scope_record_index == group.scope_record_index
                 && curves.group_record_index == group.record_index
@@ -282,7 +282,7 @@ fn of_operand(
                         owner,
                         member,
                         sketch,
-                        selection.curve_identities,
+                        selection.paths.curve_identities,
                         resolution.entities,
                     );
                     (member, curve.map(SketchEntity::id))
@@ -311,7 +311,7 @@ fn of_operand(
                 owner,
                 loops,
                 sketch,
-                selection.curve_identities,
+                selection.paths.curve_identities,
                 resolution.entities,
             );
             let closes = match rings {
@@ -388,7 +388,7 @@ fn of_open_group(
     };
     let stream = native_stream(&group.id);
     let candidates = stream.and_then(|stream| {
-        profile_curve_selection_candidates(group, stream, &selection.path_resolution(), true, true)
+        profile_curve_selection_candidates(group, stream, &selection.paths, true, true)
     });
     let Some((_, entries)) = candidates.filter(|(owner, _)| *owner == sketch.id) else {
         return Ok(None);
@@ -396,7 +396,7 @@ fn of_open_group(
     let mut entries = entries.into_iter();
     let mut stored = Stored::default();
     let mut selected_rings = Vec::new();
-    for member in member_selections(group, selection.profile_curves) {
+    for member in member_selections(group, selection.paths.profile_curves) {
         let Some(member) = member else {
             return Ok(None);
         };

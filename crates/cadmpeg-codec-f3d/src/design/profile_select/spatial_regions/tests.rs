@@ -380,8 +380,8 @@ fn bound_in(
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     use crate::design::profile_select::{
-        bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
-        ProfileGeometryWork, SketchCurveSelectionResolution,
+        bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+        ExtrudeProfileResolution, ProfileGeometryWork, SketchCurveSelectionResolution,
     };
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_f3d_native::records::feature::scope::{
@@ -418,14 +418,16 @@ fn bound_in(
                 sketches: &[],
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &placements,
-                    curve_identities: &identities,
-                    sketches: &[],
-                    sketch_entities: &[],
-                    spatial_sketches: &spatial_sketches,
-                    spatial_sketch_entities: &entities,
+                    paths: EntitySelectionPathResolution {
+                        operands: &[],
+                        profile_curves: &[],
+                        placements: &placements,
+                        curve_identities: &identities,
+                        sketches: &[],
+                        sketch_entities: &[],
+                        spatial_sketches: &spatial_sketches,
+                        spatial_sketch_entities: &entities,
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &[],

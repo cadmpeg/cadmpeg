@@ -3,8 +3,8 @@
 //! chain, when it picks a text, and when its Sketch is spatial.
 
 use super::super::{
-    bind_loft_and_revolve_sketch_selections, BoundSketchSelections, ProfileGeometryWork,
-    SketchProfileResolution,
+    bind_loft_and_revolve_sketch_selections, BoundSketchSelections, EntitySelectionPathResolution,
+    ProfileGeometryWork, SketchProfileResolution,
 };
 use super::coincident_losses::{line, profile_group, sketch_of, OWNER, STREAM};
 use super::{loop_selection, spatial_line, spatial_profile};
@@ -77,7 +77,10 @@ fn picked_curves(shapes: Vec<SketchGeometry>) -> (ProfileRef, bool, Vec<SketchEn
     selection.owner_text = OWNER.to_string();
     let (archive, ..) = fixture_with_member_ring(&named, [0, 1, 1]);
     let resolution = SketchProfileResolution {
-        profile_curves: std::slice::from_ref(&selection),
+        paths: EntitySelectionPathResolution {
+            profile_curves: std::slice::from_ref(&selection),
+            ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities)
     };
     let (section, unresolved) = bind_loft(&archive, &[], &resolution);
@@ -137,9 +140,12 @@ fn spatial_section(ends: &[[(f64, f64, f64); 2]]) -> (ProfileRef, bool) {
     selection.owner_text = OWNER.to_string();
     let (archive, ..) = fixture_with_member_ring(&named, [0, 1, 1]);
     let resolution = SketchProfileResolution {
-        profile_curves: std::slice::from_ref(&selection),
-        spatial_sketches: &sketches,
-        spatial_sketch_entities: &entities,
+        paths: EntitySelectionPathResolution {
+            profile_curves: std::slice::from_ref(&selection),
+            spatial_sketches: &sketches,
+            spatial_sketch_entities: &entities,
+            ..super::planar_resolution(&[], &placements, &curves, &[], &[]).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &[], &[])
     };
     bind_loft(&archive, &[], &resolution)
@@ -271,8 +277,11 @@ fn spatial_revolve(profiles: &[&[u64]]) -> (bool, bool) {
     }];
     let resolution = SketchProfileResolution {
         entities: &operands,
-        spatial_sketches: &spatial_sketches,
-        spatial_sketch_entities: &spatial_entities,
+        paths: EntitySelectionPathResolution {
+            spatial_sketches: &spatial_sketches,
+            spatial_sketch_entities: &spatial_entities,
+            ..super::planar_resolution(&[], &placements, &curves, &[], &[]).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &[], &[])
     };
     let bound = with_scan(&archive, |scan| {

@@ -93,7 +93,11 @@ pub(super) fn bind(
         let Some(in_plane) = read else {
             continue;
         };
-        if !in_plane.holds_every_member(stream, operand, inputs.curve_resolution.curve_identities) {
+        if !in_plane.holds_every_member(
+            stream,
+            operand,
+            inputs.curve_resolution.paths.curve_identities,
+        ) {
             continue;
         }
         in_plane.state(&id, extrusion, inputs, losses)?;
@@ -109,9 +113,9 @@ impl<'a> InPlaneSketch<'a> {
         inputs: &ExtrudeBindInputs<'a>,
     ) -> Result<Option<Self>, CodecError> {
         let tolerance = inputs.resolution.linear_tolerance;
-        let identities = inputs.curve_resolution.curve_identities;
+        let identities = inputs.curve_resolution.paths.curve_identities;
         let Some(placement) = DesignSketchPlacement::sole_of_sketch(
-            inputs.curve_resolution.placements,
+            inputs.curve_resolution.paths.placements,
             stream,
             &operand.entity_id,
         )
@@ -236,14 +240,13 @@ impl<'a> InPlaneSketch<'a> {
                 sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: selections.groups,
-                    operands: selections.operands,
-                    profile_curves: selections.profile_curves,
-                    placements: selections.placements,
-                    curve_identities: selections.curve_identities,
-                    sketches,
-                    sketch_entities: &self.entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: EntitySelectionPathResolution {
+                        sketches,
+                        sketch_entities: &self.entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                        ..selections.paths
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &self.entities,
