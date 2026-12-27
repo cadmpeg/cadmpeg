@@ -1,7 +1,6 @@
 //! Boolean operation codes for extrusion, revolution and sweep.
 
 use super::is_class_token;
-use super::names::name_end;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::classification::FeatureClass;
 use crate::framed_string::MARKER as STRING_MARKER;
@@ -253,7 +252,7 @@ fn inline_operation_fields(
     include_compact: bool,
 ) -> Option<(u16, u8)> {
     let name_offset = usize::try_from(name.offset).ok()?;
-    let trailer = name_end(&lane.native_payload, name_offset)?;
+    let trailer = name.end()?;
     let bytes = lane.native_payload.get(trailer..trailer + 19)?;
     let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == STRING_MARKER
         || lane
@@ -342,10 +341,7 @@ fn inline_join_has_class_scope(
     }) {
         return true;
     }
-    let Some(trailer) = usize::try_from(name.offset)
-        .ok()
-        .and_then(|offset| name_end(&lane.native_payload, offset))
-    else {
+    let Some(trailer) = name.end() else {
         return false;
     };
     !complete_compact_operation_trailer(&lane.native_payload, trailer)

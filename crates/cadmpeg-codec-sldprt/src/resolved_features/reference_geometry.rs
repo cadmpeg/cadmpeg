@@ -601,8 +601,7 @@ fn resolved_reference_point(
     const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
 
     let object_id = name.object_id.and_then(ObjectId::value)?;
-    let name_start = usize::try_from(name.offset).ok()?;
-    let name_end = name_end(payload, name_start)?;
+    let name_end = name.end()?;
     let header = payload.get(name_end..name_end.checked_add(16)?)?;
     if header[..HEADER_ZEROS.len()] != HEADER_ZEROS
         || !SCHEMA_BYTES.contains(&header[HEADER_ZEROS.len()])
@@ -767,10 +766,7 @@ fn coordinate_system_numerical_frame(
     let Some(object_id) = name.object_id.and_then(ObjectId::value) else {
         return NumericalFrame::Absent;
     };
-    let Some(name_start) = usize::try_from(name.offset).ok() else {
-        return NumericalFrame::Absent;
-    };
-    let Some(name_end) = name_end(payload, name_start) else {
+    let Some(name_end) = name.end() else {
         return NumericalFrame::Absent;
     };
     let Some(end) = name_end.checked_add(cs_num::LEN) else {
@@ -1485,7 +1481,7 @@ pub(crate) fn enrich_history_sketch_block_references(
 }
 
 fn sketch_block_definition_index(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
-    let name_end = name_end(payload, usize::try_from(name.offset).ok()?)?;
+    let name_end = name.end()?;
     View::u16_le_at(payload, name_end.checked_add(instance_tail::DEFINITION)?)
         .filter(|index| (1..0x7fff).contains(index))
 }
@@ -1693,7 +1689,7 @@ fn sketch_block_compact_local_id(
     record_end: usize,
 ) -> Option<u16> {
     let name_start = usize::try_from(name.offset).ok()?;
-    let name_end = name_end(payload, name_start)?;
+    let name_end = name.end()?;
     let header_start = name_end.checked_add(instance_tail::DEFINITION)?;
     let header = View::u16_le_at(payload, header_start)?;
     (sketch_block_record_local_id(payload, name_start, record_end)? == header).then_some(header)

@@ -10,7 +10,6 @@ use std::iter;
 
 use cadmpeg_core::decode::View;
 
-use super::names::name_end;
 use super::{is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
@@ -133,10 +132,7 @@ pub(crate) fn stated_parameters<'l>(
             let Some(name) = names.get(scalar.name.as_str()) else {
                 continue;
             };
-            let Some(header) = usize::try_from(name.offset)
-                .ok()
-                .and_then(|offset| name_end(payload, offset))
-            else {
+            let Some(header) = name.end() else {
                 continue;
             };
             if scalar_header_end(payload, header).is_some() {
