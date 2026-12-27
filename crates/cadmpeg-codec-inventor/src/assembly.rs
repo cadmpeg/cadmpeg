@@ -2163,4 +2163,59 @@ mod tests {
         assert_eq!(projection.unbuilt_placements.len(), 3);
         assert!(projection.grounded.is_empty());
     }
+
+    fn component_instance_payload(occurrence_id: u32, x: f64) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend(0_u32.to_le_bytes());
+        payload.extend(4_u16.to_le_bytes());
+        for word in [6, 0x8000_0001, 0] {
+            payload.extend(u32::to_le_bytes(word));
+        }
+        payload.extend(0x8421_u16.to_le_bytes());
+        payload.extend(0x7bd6_u16.to_le_bytes());
+        payload.extend(x.to_le_bytes());
+        payload.extend([0; 101]);
+        for word in [0, occurrence_id, 1, 0, 1, 0, 0] {
+            payload.extend(u32::to_le_bytes(word));
+        }
+        payload
+    }
+
+    #[test]
+    fn an_instance_without_a_graphics_placement_stands_at_its_own_transform() {
+        with_first_record(
+            &primary_envelope_fixture(),
+            super::COMPONENT_INSTANCE_TYPE,
+            &component_instance_payload(7, 1.25),
+            DecodePolicy::service(),
+            |segment| {
+                segment.kind = SegmentKind::AmRx;
+                segment.registry = Some(crate::rse::RegistryJoin { version_major: 10 });
+            },
+            |ctx, rse| {
+                let found = inventory(ctx, rse)?;
+                let [instance] = found.instances.as_slice() else {
+                    panic!("one component instance must be read");
+                };
+                let mut instance = ComponentInstanceRecord::from_instance(ctx, instance)?;
+                instance.reference_index = Some(1);
+                let projection = super::project_component_instances(
+                    ctx,
+                    &[instance],
+                    &[database_reference(1, "synthetic/first.ipt")],
+                    &[],
+                    &[],
+                )?;
+                let [occurrence] = projection.occurrences.as_slice() else {
+                    panic!("the instance must be placed by its own transform");
+                };
+                let rows = occurrence.transform.expect("a placed occurrence").rows();
+                assert_eq!(rows[0], [1.0, 0.0, 0.0, 12.5]);
+                assert_eq!(occurrence.suppressed, None);
+                assert!(projection.unbuilt_placements.is_empty());
+                Ok(())
+            },
+        )
+        .expect("a component instance record");
+    }
 }

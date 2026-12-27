@@ -718,3 +718,25 @@ fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
         }
     }
 }
+
+#[test]
+fn two_selectors_of_one_source_index_keep_the_edge_of_their_own_item() {
+    let bytes = selector_bytes(&[31, 37], &[], 29);
+    let selectors = [4, 5].map(|item| {
+        let mut selector = parse(View::over_retained(&bytes), 29)
+            .expect("framed")
+            .expect("selector");
+        selector.item = PmDcReference::from_packed(0x8000_0000 | item);
+        selector
+    });
+    let edges = selected(
+        &crate::native::test_ctx(),
+        &records(44, &[31, 37]),
+        &selectors,
+        44,
+    )
+    .expect("no resource refusal");
+    let mut items = edges.values().map(|edge| edge.item).collect::<Vec<_>>();
+    items.sort_unstable();
+    assert_eq!(items, [3, 4]);
+}

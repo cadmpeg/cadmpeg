@@ -2695,6 +2695,55 @@ mod tests {
     }
 
     #[test]
+    fn a_formula_without_text_keeps_the_stored_value_of_its_parameter() {
+        let negate = |node| PmDcExpressionKind::Unary {
+            operation: PmDcUnaryOperation::Negate,
+            operand: formula_node(node),
+        };
+        let deep = std::iter::once(value_one())
+            .chain((0..6).map(negate))
+            .collect::<Vec<_>>();
+        let open = vec![
+            value_one(),
+            PmDcExpressionKind::ParameterReference {
+                operand: reference(0, false),
+            },
+        ];
+        let cycle = vec![value_one(), negate(2), negate(1)];
+        let wide = doubling_chain(14);
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_recursion_depth = 5;
+        for (name, policy, kinds, counts) in [
+            ("deep", &policy, deep, (0, 1)),
+            ("open", &policy, open, (1, 0)),
+            ("cycle", &policy, cycle, (1, 0)),
+            ("wide", &DecodePolicy::service(), wide, (0, 1)),
+        ] {
+            let last = u32::try_from(kinds.len() - 1).expect("small fixture");
+            let mut inventory = formula_inventory(kinds, &[formula_node(0), formula_node(0)]);
+            inventory.parameters[0].edit(|parameter| {
+                parameter.formula = formula_node(last);
+                parameter.model_value = real(2.5);
+            });
+            let projection = project(policy, &inventory).unwrap_or_else(|error| {
+                panic!("the {name} formula stops the whole projection: {error}")
+            });
+            assert_eq!(
+                (projection.unresolved, projection.bounded),
+                counts,
+                "{name}"
+            );
+            let [unread, read] = projection.reads.as_slice() else {
+                panic!("{name}: {} parameter(s)", projection.reads.len());
+            };
+            assert_eq!(unread.name, "p0");
+            assert_eq!(unread.formula.text, "");
+            assert_eq!(unread.value(), Some(ParameterValue::Real(real(2.5))));
+            assert_eq!(read.formula.text, "1");
+        }
+    }
+
+    #[test]
     fn parameters_sharing_a_formula_measure_it_once_and_render_the_same_text() {
         const LEAVES: u32 = 1 << 11;
         const OPEN_SHARERS: usize = 1 << 12;

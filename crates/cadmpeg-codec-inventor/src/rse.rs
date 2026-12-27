@@ -1492,6 +1492,7 @@ mod tests {
                     &[([0x39; 16], vec![0x27; 24])],
                     vec![(KERNEL_LINK, marked.clone())],
                     major,
+                    false,
                 );
             let arena = DecodeArena::new();
             let (ctx, root) =

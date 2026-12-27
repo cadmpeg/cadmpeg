@@ -212,6 +212,40 @@ fn incomplete_sketch_keeps_its_frame_and_marks_missing_members() {
 }
 
 #[test]
+fn a_curve_of_every_kind_states_the_construction_flag_that_it_stores() {
+    let mut ir = fixture();
+    let radius = cadmpeg_ir::scalar::Length::new(2.0).expect("length");
+    let angle = |value| cadmpeg_ir::scalar::Angle::new(value).expect("angle");
+    for construction in [false, true] {
+        add_entity(
+            &mut ir,
+            &format!("circle-{construction}"),
+            Geometry::Circle {
+                center: Point2::new(0.0, 0.0),
+                radius,
+            },
+            construction,
+        );
+        add_entity(
+            &mut ir,
+            &format!("arc-{construction}"),
+            Geometry::Arc {
+                center: Point2::new(9.0, 0.0),
+                radius,
+                start_angle: angle(0.0),
+                end_angle: angle(1.0),
+            },
+            construction,
+        );
+    }
+    run(&mut ir);
+    let stated = (ir.design.sketch_entities.iter())
+        .map(|entity| entity.construction)
+        .collect::<Vec<_>>();
+    assert_eq!(stated, [Some(false), Some(false), Some(true), Some(true)]);
+}
+
+#[test]
 fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
     let mut ir = fixture();
     for (name, start, end) in [

@@ -1771,6 +1771,31 @@ mod tests {
     }
 
     #[test]
+    fn a_line_and_a_plane_are_parallel_within_the_limit_of_two_planes() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        for (tilt, satisfied) in [(0.0_f64, true), (1e-4, true), (1e-2, false)] {
+            let along = [tilt.cos(), 0.0, tilt.sin()];
+            let mut planes = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
+            planes.sides[1] = plane_side_axes(2, along, [0.0, 1.0, 0.0]);
+            let mut line = node(KIND_MATE, 0, 0.0);
+            line.sides[1] = line_side(2);
+            line.sides[1].geometry = GeometryCopy::Line {
+                point: [0.0; 3],
+                direction: along,
+            };
+            for node in [planes, line] {
+                let mut ir = assembly_ir();
+                let mut losses = Vec::new();
+                project(&ctx, &mut ir, &[node], &mut losses).expect("projection");
+                assert_eq!(losses.is_empty(), satisfied, "{tilt}: {losses:?}");
+                assert_eq!(ir.design.features.len(), usize::from(satisfied));
+            }
+        }
+    }
+
+    #[test]
     fn a_line_and_plane_mate_projects_a_coincident_joint() {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();

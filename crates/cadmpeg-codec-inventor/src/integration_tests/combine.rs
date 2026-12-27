@@ -101,3 +101,88 @@ fn body_selector_validation_checks_decoded_member_links() {
         }
     });
 }
+
+/// The local codes of the losses that name a retained feature.
+fn operand_losses(bytes: Vec<u8>) -> Vec<String> {
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("feature decode");
+    assert_eq!(decoded.ir().design.features.len(), 1);
+    assert!(matches!(
+        decoded.ir().design.features[0].definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    decoded
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code().to_owned())
+        .filter(|code| code.ends_with("-operands-native"))
+        .collect()
+}
+
+#[test]
+fn a_feature_whose_operands_are_refused_charges_the_loss_of_its_family_once() {
+    use crate::test_support::combine::feature_document;
+    for (class, slots, code) in [
+        (
+            "1a7d751fd2119c54a00020803603c8c9",
+            20,
+            "feature.hole-operands-native",
+        ),
+        (
+            "12963cb8d1118a2860008bb801f31bb0",
+            10,
+            "feature.shell-operands-native",
+        ),
+        (
+            "336723c07e40eacb2eff669e9add87f8",
+            4,
+            "feature.combine-operands-native",
+        ),
+        (
+            "608ba39ed6117473279943ad7fbe0b63",
+            6,
+            "feature.stitch-operands-native",
+        ),
+        (
+            "07bf96d3344d4745cb00a48531198cd7",
+            9,
+            "feature.bend-part-operands-native",
+        ),
+    ] {
+        assert_eq!(
+            operand_losses(feature_document(class, &vec![0; slots], Vec::new())),
+            [code]
+        );
+    }
+}
+
+#[test]
+fn a_face_deletion_with_an_unread_heal_mode_keeps_its_faces() {
+    use crate::test_support::combine::delete_face_document;
+    for controls in [[true, false], [false, false], [false, true]] {
+        let decoded = InventorCodec
+            .decode(
+                &mut std::io::Cursor::new(delete_face_document(controls)),
+                &DecodeOptions::default(),
+            )
+            .expect("DeleteFace decode");
+        let [feature] = decoded.ir().design.features.as_slice() else {
+            panic!("one DeleteFace feature");
+        };
+        let FeatureOperation::DeleteFaces(delete) = &feature.definition.operation else {
+            panic!(
+                "a DeleteFaces operation, not {:?}",
+                feature.definition.operation
+            );
+        };
+        assert_eq!(delete.heal, None);
+        assert_eq!(delete.native_options.len(), 2);
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "feature.delete-face-heal-unread"));
+    }
+}
