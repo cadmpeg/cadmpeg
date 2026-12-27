@@ -21,6 +21,7 @@ use crate::layout::captured_position_v4_identity_locator as v4_identity;
 use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::error::readable;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;

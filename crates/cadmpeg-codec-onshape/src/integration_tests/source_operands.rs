@@ -590,6 +590,75 @@ fn a_two_direction_extrude_states_its_second_extent_without_the_legacy_loss() {
     validate(result);
 }
 
+fn amount(limit: &Value) -> f64 {
+    assert_eq!(limit["kind"], "amount");
+    limit["value"]["value"].as_f64().unwrap()
+}
+
+#[test]
+fn the_ends_of_an_extrude_lie_on_the_sides_that_its_flags_state() {
+    for (reversed, opposite, start) in [
+        (false, false, 3.0),
+        (false, true, -3.0),
+        (true, false, -3.0),
+        (true, true, 3.0),
+    ] {
+        let bytes = part_studio("plate-fillet", |document| {
+            let extrude = &mut document["features"][1];
+            rows(extrude).retain(|row| row["parameterId"] != "oppositeDirection");
+            rows(extrude).extend([
+                json!({"parameterId":"oppositeDirection","value":reversed}),
+                json!({"parameterId":"hasSecondDirection","value":true}),
+                json!({"parameterId":"secondDirectionBound","value":"BLIND"}),
+                json!({"parameterId":"secondDirectionDepth","expression":"3 mm"}),
+                json!({"parameterId":"secondDirectionOppositeDirection","value":opposite}),
+            ]);
+        });
+        let result = decode(&bytes);
+        let extrude = &design_operation(result.ir(), "Plate")["value"];
+        assert_eq!(extrude["direction"]["reversed"]["value"], json!(reversed));
+        assert_eq!(
+            amount(&extrude["span"]["start"]),
+            start,
+            "{reversed} {opposite}"
+        );
+        assert!(amount(&extrude["span"]["end"]) > 0.0);
+    }
+}
+
+#[test]
+fn a_revolve_with_a_second_end_turns_forward_from_its_start_to_its_end() {
+    for (reversed, back, start, end) in [
+        (false, "30 deg", -30.0, 90.0),
+        (false, "330 deg", 30.0, 90.0),
+        (true, "30 deg", 30.0, -90.0),
+        (true, "330 deg", -30.0, -90.0),
+    ] {
+        let bytes = part_studio("revolve", |document| {
+            let revolve = &mut document["features"][1];
+            parameter(revolve, "revolveType")["value"] = json!("ONE_DIRECTION");
+            rows(revolve).retain(|row| row["parameterId"] != "oppositeDirection");
+            rows(revolve).extend([
+                json!({"parameterId":"oppositeDirection","value":reversed}),
+                json!({"parameterId":"angle","expression":"90 deg"}),
+                json!({"parameterId":"hasStartBound","value":true}),
+                json!({"parameterId":"startBound","value":"BLIND"}),
+                json!({"parameterId":"angleBack","expression":back}),
+            ]);
+        });
+        let result = decode(&bytes);
+        let span = &design_operation(result.ir(), "Ring")["value"]["span"];
+        for (side, degrees) in [("start", start), ("end", end)] {
+            let read = amount(&span[side]).to_degrees();
+            assert!(
+                (read - degrees).abs() < 1e-9,
+                "{reversed} {back} {side}: {read}"
+            );
+        }
+        assert!(parameter_loss(&result, "angleBack", "Ring"));
+    }
+}
+
 #[test]
 fn an_up_to_face_extrude_extends_and_translates_its_limit() {
     for flip in [false, true] {
