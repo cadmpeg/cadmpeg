@@ -17,7 +17,7 @@ use cadmpeg_f3d_native::history_records::CachedRecordArchive;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition,
 };
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
@@ -464,7 +464,7 @@ fn bind_with_source(
             let changed: Slots = views[index]
                 .changes
                 .iter()
-                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
+                .map(|change| change.slot())
                 .filter(|slot| {
                     match (
                         binder.live_record_at(*slot),
@@ -2668,7 +2668,7 @@ fn plan_steps_parallel(
             let changed: Slots = states[index]
                 .changes
                 .iter()
-                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
+                .map(|change| change.slot())
                 .filter(|slot| {
                     match (
                         binder.live_record_at(*slot),
@@ -2763,7 +2763,7 @@ fn plan_steps_serial(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'_>) -
             let changed: Slots = states[index]
                 .changes
                 .iter()
-                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
+                .map(|change| change.slot())
                 .filter(|slot| {
                     match (
                         binder.live_record_at(*slot),

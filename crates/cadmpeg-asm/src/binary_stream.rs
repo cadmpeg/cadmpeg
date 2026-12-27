@@ -2,7 +2,7 @@
 //! The framing of a binary model stream: its header, the start of its records,
 //! and the boundary of its construction history.
 
-use crate::kernel_header::{scan_string_region, BinaryHeader, KernelFamily, RefWidth};
+use crate::kernel_header::{read_string_region, BinaryHeader, KernelFamily, RefWidth};
 
 impl BinaryHeader {
     /// Parse the header of a binary stream of either family. `None` when the
@@ -22,10 +22,11 @@ impl BinaryHeader {
             (KernelFamily::Asm, RefWidth::Four) => crate::layout::asmheader_binaryfile4::LEN,
             (KernelFamily::Asm, RefWidth::Eight) => crate::layout::asmheader_binaryfile8::LEN,
         };
-        let (strings, doubles, position) = scan_string_region(bytes, strings_at);
-        if strings != 3 || doubles != 3 {
+        let region = read_string_region(bytes, strings_at);
+        if region.strings.contains(&None) || region.doubles.contains(&None) {
             return None;
         }
+        let position = region.end;
         Some(if self.metadata.has_extended_records() {
             crate::acis_header::skip_key(bytes, position)
         } else {

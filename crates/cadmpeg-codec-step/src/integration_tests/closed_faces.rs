@@ -39,21 +39,17 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
         let shell = id(ShellId::mint, "shell", index);
         let surface = id(SurfaceId::mint, "surface", index);
         let face = id(FaceId::mint, "face", index);
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: shell.clone(),
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            shell.clone(),
             surface,
             sense,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::unspecified(Vec::new()),
+        ));
         ir.geometry
             .shells
             .push(Shell::new(shell.clone(), region.clone()));
@@ -62,15 +58,7 @@ fn solid(ir: &mut CadIr, surfaces: Vec<(SolvedSurfaceGeometry, Sense)>) {
     ir.geometry
         .regions
         .push(Region::new(region.clone(), body.clone(), shells));
-    ir.geometry.bodies.push(Body {
-        id: body,
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body, BodyKind::Solid));
 }
 
 fn sphere(radius: f64) -> SolvedSurfaceGeometry {
@@ -165,11 +153,9 @@ fn pole_pair(ir: &mut CadIr, height: f64) {
             FinitePoint3::new(Point3::new(0.0, 0.0, z)).expect("point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertex.clone(), point));
         ir.geometry.loops.push(Loop {
             id: lp.clone(),
             face: ir.geometry.faces[0].id.clone(),

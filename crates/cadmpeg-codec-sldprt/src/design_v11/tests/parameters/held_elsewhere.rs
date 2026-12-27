@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dimensions whose scalars stand after or outside the object of their feature.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -95,7 +96,7 @@ fn a_dimension_after_a_feature_in_place_is_of_the_feature_around_it() {
             end: sketch + 2,
             headed: false,
         };
-        exact.insert_nested(&lane, vec![sketch]);
+        walk_of(&mut exact, &lane).nested_features = vec![sketch];
         let mut decoded = decoded(&native, &[]);
         let (histories, lanes) = (&native.feature_histories, &native.feature_input_lanes);
         decoded.hold_dimensions_after_nested(histories, lanes, &exact);
@@ -111,13 +112,13 @@ fn a_feature_shows_the_dimensions_of_its_sketch_and_of_the_plane_of_the_sketch()
     let lane = &native.feature_input_lanes[0];
     let mut exact = ExactProfiles::default();
     let site = start(&native, "Sketch1") + 1;
-    exact.insert_children(&lane.id, vec![(8, vec![9])]);
+    walk_of(&mut exact, &lane.id).feature_children = vec![(8, vec![9])];
     let plane = Some(PlaneObject {
         start: site,
         end: site,
         feature: Some(10),
     });
-    exact.insert_planes(&lane.id, vec![SketchPlanePointer { site, plane }]);
+    walk_of(&mut exact, &lane.id).sketch_planes = vec![SketchPlanePointer { site, plane }];
     let (histories, lanes) = (&native.feature_histories, &native.feature_input_lanes);
     let shown = shown_records(histories, &[], lanes, &exact);
     let [tool, sketch, plane] = &histories[0].features[..] else {
@@ -135,14 +136,14 @@ fn a_feature_shows_the_dimensions_of_its_sketch_and_of_the_plane_of_the_sketch()
 
     // A child that is no sketch, and a plane whose pointer stands in no sketch.
     let mut exact = ExactProfiles::default();
-    exact.insert_children(&lane.id, vec![(8, vec![10])]);
+    walk_of(&mut exact, &lane.id).feature_children = vec![(8, vec![10])];
     let site = start(&native, "Plane1") + 1;
     let plane = Some(PlaneObject {
         start: site,
         end: site,
         feature: Some(8),
     });
-    exact.insert_planes(&lane.id, vec![SketchPlanePointer { site, plane }]);
+    walk_of(&mut exact, &lane.id).sketch_planes = vec![SketchPlanePointer { site, plane }];
     let shown = shown_records(histories, &[], lanes, &exact);
     assert!(shown.records.is_empty());
 }

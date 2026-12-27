@@ -2,6 +2,7 @@
 //! The owner record that a `Derived Base Feature` frame names.
 
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::{
     derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
     derived_base_owner_reference as owner,
@@ -19,8 +20,9 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use std::collections::HashSet;
 
-use super::component_items::{local, names_any, registered, zeros};
+use super::component_items::{local, names_any, registered};
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame};
+use super::scopes::shared_frames::zero_run_end;
 
 const MIRROR_COMPONENT: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
 const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
@@ -158,7 +160,7 @@ fn derived_base_run(frame: &[u8], start: usize) -> Option<DesignDerivedBaseRun> 
     use crate::layout::derived_base_source_pair_prefix as prefix;
     let header = crate::layout::indexed_design_record_header::LEN;
     let count = View::u32_le_at(frame, prefix::BODY_REFERENCE_COUNT)?;
-    if !zeros(frame, header, prefix::BODY_MARKER.checked_sub(header)?)
+    if zero_run_end(frame, header, prefix::BODY_MARKER.checked_sub(header)?).is_none()
         || frame.get(prefix::BODY_MARKER) != Some(&prefix::BODY_MARKER_VALUE)
         || !count.is_multiple_of(2)
     {
@@ -173,15 +175,14 @@ fn derived_base_run(frame: &[u8], start: usize) -> Option<DesignDerivedBaseRun> 
     let mut results = Vec::new();
     for index in 0..count {
         let (body, end) = read(at)?;
-        if !zeros(frame, end, 4) {
-            return None;
-        }
         if index >= count / 2 {
             results.push(body);
         }
-        at = end.checked_add(4)?;
+        at = zero_run_end(frame, end, 4)?;
     }
-    if frame.get(at) != Some(&prefix::COPY_MARKER_VALUE) || !zeros(frame, at.checked_add(1)?, 4) {
+    if frame.get(at) != Some(&prefix::COPY_MARKER_VALUE)
+        || zero_run_end(frame, at.checked_add(1)?, 4).is_none()
+    {
         return None;
     }
     let (owner, end) = read(at.checked_add(5)?)?;
@@ -209,10 +210,7 @@ pub(crate) fn derived_base_source(frame: &[u8], start: usize) -> Option<DesignDe
     }
     let read = |at: usize, trailing: usize| {
         if frame.get(at.checked_sub(1)?) != Some(&1)
-            || frame
-                .get(at.checked_add(8)?..at.checked_add(8 + trailing)?)?
-                .iter()
-                .any(|byte| *byte != 0)
+            || !zeros_in(frame, at.checked_add(8)?..at.checked_add(8 + trailing)?)
         {
             return None;
         }
@@ -239,11 +237,7 @@ pub(crate) fn derived_base_source(frame: &[u8], start: usize) -> Option<DesignDe
 fn registered_as(frame: &DesignPrimaryFrame<'_>, guid: &str, version: u32) -> bool {
     frame
         .design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(guid)
-        && frame.design_type.version == version
-        && frame.design_type.module == DESIGN_MODULE_FUSION
+        .is_registered_as((guid, version, DESIGN_MODULE_FUSION))
 }
 
 fn mirror_owner(

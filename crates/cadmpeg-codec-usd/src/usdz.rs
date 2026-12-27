@@ -172,7 +172,7 @@ fn package_layer_by(
     }
     let root = std::str::from_utf8(root).map_or_else(
         |_| root.to_vec(),
-        |text| crate::writer::text::without_assets(text, &left_out).into_bytes(),
+        |text| crate::asset_path::without_assets(text, &left_out).into_bytes(),
     );
     let kept: Vec<(&str, &[u8])> = std::iter::once((ROOT_MEMBER, root.as_slice()))
         .chain(

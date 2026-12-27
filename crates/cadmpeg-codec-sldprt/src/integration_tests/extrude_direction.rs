@@ -527,8 +527,8 @@ fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
 
 #[test]
 fn a_depth_edited_off_its_stored_caps_is_written() {
-    use cadmpeg_ir::design::edit::Literal;
     use cadmpeg_ir::design::units::{Unit, UnitSymbol};
+    use cadmpeg_ir::edit::Literal;
 
     let travel = |ir: &cadmpeg_ir::CadIr| {
         let mut features = ir.design.features.iter();

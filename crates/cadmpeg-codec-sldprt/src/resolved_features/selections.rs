@@ -26,6 +26,7 @@ use crate::classification::{
     classify_type_token, native_object_class, FeatureClass, NativeClassKind,
 };
 use crate::records::operand_tag::NativeOperandTag;
+use crate::records::variable_fillet_dimension_index_for_feature;
 use crate::records::{
     BodyRetention, FeatureInputBodySelection, FeatureInputComponentPathEntry,
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
@@ -90,12 +91,11 @@ pub(crate) fn compact_body_selections(
         let selection = if kind == NativeClassKind::DeleteBody {
             compact_body_selection_vector(&lane.native_payload[start..end], start, next_token)
         } else if kind == NativeClassKind::Operation(FeatureClass::MoveBody) {
-            let mut data_classes = lane.classes.iter().filter(|class| {
+            match sole(lane.classes.iter().filter(|class| {
                 class.name == "moMoveCopyBodyData_c"
                     && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
-            });
-            match (data_classes.next(), data_classes.next()) {
-                (Some(class), None) => super::direct_edits::move_body_translation_record(
+            })) {
+                Some(class) => super::direct_edits::move_body_translation_record(
                     &lane.native_payload,
                     start,
                     end,
@@ -139,14 +139,11 @@ pub(crate) fn compact_body_selections(
 }
 
 fn compact_body_state_token(lane: &FeatureInputLane) -> Option<u16> {
-    let mut classes = lane
-        .classes
-        .iter()
-        .filter(|class| class.name == "moDeleteBodyData_c");
-    let class = classes.next()?;
-    if classes.next().is_some() {
-        return None;
-    }
+    let class = sole(
+        lane.classes
+            .iter()
+            .filter(|class| class.name == "moDeleteBodyData_c"),
+    )?;
     let offset = usize::try_from(class.offset).ok()?;
     View::u16_le_at(&lane.native_payload, offset + 8 + class.name.len())
 }
@@ -461,11 +458,11 @@ pub(super) fn compact_surface_selections(
     let features = LazyCell::new(|| {
         FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane)
     });
-    let mut classes = lane
+    let classes = lane
         .classes
         .iter()
         .filter(|class| class.name == "moCompSurfaceBody_c");
-    let surface_class = classes.next().filter(|_| classes.next().is_none());
+    let surface_class = sole(classes);
     let surface_token = surface_class.and_then(|class| {
         usize::try_from(class.offset)
             .ok()
@@ -853,12 +850,12 @@ fn face_reference_plane_selection_candidates(
     start: usize,
     end: usize,
 ) -> Vec<(usize, Vec<FeatureInputComponentPathEntry>)> {
-    let mut data_classes = lane.classes.iter().filter(|class| {
+    let data_classes = lane.classes.iter().filter(|class| {
         class.name == "moFaceRefPlnData_c"
             && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
     });
     let mut candidates = Vec::new();
-    if let (Some(data_class), None) = (data_classes.next(), data_classes.next()) {
+    if let Some(data_class) = sole(data_classes) {
         let Some(body) = usize::try_from(data_class.offset)
             .ok()
             .and_then(|offset| offset.checked_add(6 + data_class.name.len()))
@@ -1764,11 +1761,11 @@ fn counted_surface_component_path_at(
 }
 
 fn mirror_surface_type_prefix(lane: &FeatureInputLane) -> Option<[u8; 4]> {
-    let mut classes = lane
+    let classes = lane
         .classes
         .iter()
         .filter(|class| class.name == "moMirPatternSurfIdRep_c");
-    let class = classes.next().filter(|_| classes.next().is_none())?;
+    let class = sole(classes)?;
     let offset = usize::try_from(class.offset).ok()?;
     let signature = offset.checked_add(8 + class.name.len())?;
     let prefix: [u8; 4] = lane
@@ -2160,41 +2157,20 @@ pub(super) fn variable_fillet_control_references(
     let mut result = Vec::new();
     let mut start = control_start;
     for (marker, references) in controls {
-        let mut names = lane
-            .names
-            .iter()
-            .filter(|name| {
-                name.offset > u64_from_index(start) && name.offset < u64_from_index(marker)
-            })
-            .filter(|name| {
-                variable_fillet_dimension_index_for_feature(feature, &name.value).is_some()
-            });
-        let name = names.next()?;
-        if names.next().is_some() {
-            return None;
-        }
+        let name = sole(
+            lane.names
+                .iter()
+                .filter(|name| {
+                    name.offset > u64_from_index(start) && name.offset < u64_from_index(marker)
+                })
+                .filter(|name| {
+                    variable_fillet_dimension_index_for_feature(feature, &name.value).is_some()
+                }),
+        )?;
         result.push(VariableFilletControl(name.value.clone(), references));
         start = marker;
     }
     (!result.is_empty()).then_some(result)
-}
-
-pub(crate) fn variable_fillet_dimension_index_for_feature(
-    feature: &crate::records::Feature,
-    name: &str,
-) -> Option<usize> {
-    if name == "D1" && !feature.parameters.contains_key("D01") {
-        // SW2013-era lanes use D1 for the second variable-radius control.
-        return Some(1);
-    }
-    let suffix = name.strip_prefix("D0")?;
-    if suffix.is_empty() {
-        return Some(0);
-    }
-    if suffix.starts_with('0') || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    suffix.parse().ok()
 }
 
 pub(super) fn compact_component_path_end_at(payload: &[u8], marker: usize) -> Option<usize> {
@@ -2711,11 +2687,9 @@ pub(super) fn component_profile_placed_record_at(
     } else {
         &[placement::SHORT_SOURCE, placement::SOURCE]
     };
-    let mut sources = placements.iter().filter_map(|&at| {
+    sole(placements.iter().filter_map(|&at| {
         component_source_record_at(payload, prefix + at).map(|(source, end)| (source, end, at))
-    });
-    let source = sources.next()?;
-    sources.next().is_none().then_some(source)
+    }))
 }
 
 /// Whether the child prefix at `prefix` places its one complete source record

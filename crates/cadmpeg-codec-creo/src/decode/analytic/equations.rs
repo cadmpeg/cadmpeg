@@ -3,7 +3,8 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::analytic::ConeSurface;
+use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::section::{
     plane_cone, plane_cylinder, CylinderSection, CylinderSectionLimits,
@@ -38,7 +39,44 @@ pub(in crate::decode) struct CylinderEquation {
     pub(in crate::decode) radius: f64,
 }
 
+impl From<&CylinderSurface> for CylinderEquation {
+    fn from(surface: &CylinderSurface) -> Self {
+        let frame = surface.frame();
+        Self {
+            origin: surface.origin().get().into(),
+            axis: (*frame.axis().as_raw()).into(),
+            ref_direction: (*frame.reference().as_raw()).into(),
+            radius: surface.radius().get(),
+        }
+    }
+}
+
 impl CylinderEquation {
+    /// Whether two stored cylinders are one: their radii agree and their axes
+    /// are one line.
+    pub(in crate::decode) fn is_same(&self, other: &Self) -> bool {
+        let (Some(axis), Some(other_axis)) =
+            (unit_direction(self.axis), unit_direction(other.axis))
+        else {
+            return false;
+        };
+        let within = EPS_AGREE
+            * self
+                .origin
+                .into_iter()
+                .chain(other.origin)
+                .chain([self.radius, other.radius])
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+        (self.radius - other.radius).abs() <= within
+            && parallel::lines(
+                (Point3::from(self.origin), axis),
+                (Point3::from(other.origin), other_axis),
+                EPS_AGREE,
+            )
+            .is_some_and(|(_, distance)| distance <= within)
+    }
+
     pub(in crate::decode) fn section(
         self,
         plane: PlaneEquation,

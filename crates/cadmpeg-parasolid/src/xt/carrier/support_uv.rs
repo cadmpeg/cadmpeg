@@ -49,8 +49,8 @@ use cadmpeg_ir::geometry::{
     procedural_surfaces::ProceduralSurfaceDefinition,
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
@@ -2889,15 +2889,32 @@ fn attempt_support_uv_lane(
                     let candidate = match &surface.geometry {
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                             if let Some(seed) = seed {
-                                fit_nurbs_surface_parameter_locally(
-                                    geometry_budget.ctx,
-                                    nurbs,
-                                    *point,
-                                    Some(seed),
-                                    solve_tolerance,
-                                    geometry_budget,
-                                )?
-                                .map(|parameters| (parameters.get(), true))
+                                let tight = if origin == SeedOrigin::Decoded
+                                    && solve_tolerance > LINEAR_RESOLUTION_MM
+                                {
+                                    fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        LINEAR_RESOLUTION_MM,
+                                        geometry_budget,
+                                    )?
+                                } else {
+                                    None
+                                };
+                                let fitted = match tight {
+                                    Some(parameters) => Some(parameters),
+                                    None => fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        solve_tolerance,
+                                        geometry_budget,
+                                    )?,
+                                };
+                                fitted.map(|parameters| (parameters.get(), true))
                             } else {
                                 unseeded_nurbs_surface_parameters_with_index_and_budget(
                                     model_index,

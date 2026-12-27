@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Focused validation checks for carriers parameterization.
 
-use crate::index::identities::BorrowedIdentities;
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
-
 use crate::document::CadIr;
-use crate::geometry::carrier_use::{visit_uses, Carrier, CarrierUse};
 use crate::geometry::pcurve::PcurveGeometry;
-use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+use crate::queries::carrier_use::{unreached, CarrierUse};
 use crate::report::{
     check::{Check, Finding},
     Severity,
@@ -18,167 +14,31 @@ const EPS_CARRIERS_PARAMETERIZATION_PERIODIC_PCURVE_SPAN: f64 = 1.0e-12;
 const EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9: f64 = 1.0e-9;
 const EPS_CARRIERS_PARAMETERIZATION_PARAMETER_IN_DOMAIN_E12: f64 = 1.0e-12;
 
-pub(crate) fn unreached_carriers(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<std::collections::BTreeSet<String>, CodecError> {
-    if ir.fragment {
-        return Ok(std::collections::BTreeSet::new());
-    }
-    let mut findings = Vec::new();
-    check_carrier_reachability(
-        ctx,
-        crate::native::view::NativeView::new(ir, None),
-        &ir.geometry,
-        &mut findings,
-    )?;
-    let orphan = crate::rule_name!("carriers_parameterization.orphan-carrier");
-    Ok(findings
-        .into_iter()
-        .filter(|finding| finding.rule == orphan)
-        .filter_map(|finding| finding.entity)
-        .collect())
-}
-
-struct ReachedCarriers<'a> {
-    carriers: BorrowedIdentities<'a, ReachedCarrier<'a>>,
-    pending: Vec<&'a Curve>,
-}
-
-struct ReachedCarrier<'a> {
-    reached: bool,
-    curve: Option<&'a Curve>,
-}
-
-impl<'a> ReachedCarriers<'a> {
-    fn add(&mut self, id: &'a str, curve: Option<&'a Curve>, reached: bool) {
-        self.carriers.insert(
-            id,
-            ReachedCarrier {
-                reached: false,
-                curve,
-            },
-        );
-        if reached {
-            self.reach(id);
-        }
-    }
-
-    fn reach(&mut self, id: &str) {
-        if let Some(carrier) = self.carriers.get_mut(id) {
-            if !carrier.reached {
-                carrier.reached = true;
-                self.pending.extend(carrier.curve);
-            }
-        }
-    }
-
-    fn is_reached(&self, id: &str) -> bool {
-        self.carriers.get(id).is_some_and(|carrier| carrier.reached)
-    }
-}
-
 pub(super) fn check_carrier_reachability(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     view: crate::native::view::NativeView<'_>,
     geometry: &crate::document::Topology,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut carriers = ReachedCarriers {
-        carriers: BorrowedIdentities::new(),
-        pending: Vec::new(),
-    };
-    for surface in &geometry.surfaces {
-        carriers.add(surface.id.as_str(), None, surface.source_object.is_some());
-    }
-    for curve in &geometry.curves {
-        let reached = curve.source_object.is_some();
-        carriers.add(curve.id.as_str(), Some(curve), reached);
-    }
-    view.for_each(|_, arena, records| {
-        if arena == "unknowns" {
-            for record in records.records() {
-                for link in record.links() {
-                    carriers.reach(link.as_ref());
-                }
-            }
-        }
-    });
-    for pcurve in &geometry.pcurves {
-        carriers.add(pcurve.id.as_str(), None, false);
-    }
-    for point in &geometry.points {
-        carriers.add(point.id.as_str(), None, point.source_object.is_some());
-    }
-    visit_uses(view.ir, geometry, |use_| {
-        let (CarrierUse::Surface(id)
-        | CarrierUse::Curve(id)
-        | CarrierUse::Pcurve(id)
-        | CarrierUse::Point(id)) = use_;
-        carriers.reach(id);
-    });
-    let owners = BorrowedIdentities::build(|add| {
-        for surface in &geometry.surfaces {
-            if let Some(construction) = surface.geometry.procedural_construction() {
-                add(construction.as_str(), surface.id.as_str());
-            }
-        }
-        for curve in &geometry.curves {
-            if let Some(construction) = curve.geometry.procedural_construction() {
-                add(construction.as_str(), curve.id.as_str());
-            }
-        }
-    });
-    let constructions = (geometry
-        .procedural_surfaces
-        .iter()
-        .map(Carrier::ProceduralSurface))
-    .chain(
-        geometry
-            .procedural_curves
-            .iter()
-            .map(Carrier::ProceduralCurve),
-    );
-    for construction in constructions {
-        if let Some(owner) = owners.get_unique(construction.id().as_str()) {
-            carriers.reach(owner);
-        }
-        construction.visit_references(ctx, &mut |id| {
-            carriers.reach(id);
-            Ok(())
-        })?;
-    }
-    while let Some(curve) = carriers.pending.pop() {
-        Carrier::Curve(curve).visit_references(ctx, &mut |id| {
-            carriers.reach(id);
-            Ok(())
-        })?;
-    }
-    macro_rules! check_orphans {
-        ($arena:ident, $kind:literal) => {
-            for entity in &geometry.$arena {
-                let id = entity.id.as_str();
-                if !carriers.is_reached(id) {
-                    super::record_finding(
-                        findings,
-                        Check::CarrierReachability,
-                        Severity::Error,
-                        Some(id),
-                        crate::rule!(
-                            "carriers_parameterization.orphan-carrier",
-                            "orphan {} carrier",
-                            $kind
-                        ),
-                    );
-                }
-            }
+    for carrier in unreached(ctx, view, geometry)? {
+        let (id, kind) = match carrier {
+            CarrierUse::Surface(id) => (id, "surface"),
+            CarrierUse::Curve(id) => (id, "curve"),
+            CarrierUse::Pcurve(id) => (id, "pcurve"),
+            CarrierUse::Point(id) => (id, "point"),
         };
+        super::record_finding(
+            findings,
+            Check::CarrierReachability,
+            Severity::Error,
+            Some(id),
+            crate::rule!(
+                "carriers_parameterization.orphan-carrier",
+                "orphan {} carrier",
+                kind
+            ),
+        );
     }
-    check_orphans!(surfaces, "surface");
-    check_orphans!(curves, "curve");
-    check_orphans!(pcurves, "pcurve");
-    check_orphans!(points, "point");
-
     Ok(())
 }
 

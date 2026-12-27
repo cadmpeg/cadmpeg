@@ -46,6 +46,7 @@ use crate::design::units::ValueKind;
 use crate::document::Design;
 use crate::ids::ProductDefinitionId;
 use crate::math::{Point2, Point3};
+use crate::queries::design::DesignRecords;
 use crate::report::check::Check;
 use crate::report::Severity;
 use crate::scalar::Length;
@@ -54,7 +55,6 @@ use crate::units::FinitePoint3;
 use crate::validate::design::index::DesignIndex;
 use crate::validate::design::ops::check_native_keys;
 use crate::validate::design::ops::sketches::check_region_pick;
-use crate::validate::design::records::DesignRecords;
 
 fn id<T: DeserializeOwned>(raw: &str) -> T {
     cadmpeg_core::serde_erase::from_json_value(&Value::String(format!("test:design:id#{raw}")))

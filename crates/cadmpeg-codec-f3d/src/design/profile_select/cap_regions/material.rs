@@ -25,14 +25,15 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::{
-    atomic_sketch_regions_cached, boundary_use_carrier_indexed, carrier_pieces_contain,
-    chosen_regions, distance, edge_piece, full_circle, oriented_loops, refined_samples,
-    ring_bounds, sides_of_middle, unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex,
-    PlaneFrame, Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
+    atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
+    edge_piece, full_circle, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
+    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
+    PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ProfileGeometryWork;
@@ -157,10 +158,11 @@ impl Wall {
                     center: other_center,
                     radius: other_radius,
                 },
-            ) => {
-                distance(*center, *other_center) <= tolerance
-                    && (radius - other_radius).abs() <= tolerance
-            }
+            ) => same_circle(
+                (*center, *radius),
+                (*other_center, *other_radius),
+                tolerance,
+            ),
             _ => false,
         }
     }
@@ -340,7 +342,7 @@ impl<'a> State<'a> {
             }
             let bounds = pieces
                 .iter()
-                .map(piece_bounds)
+                .map(|piece| Aabb2::from(piece.bounds()))
                 .fold(Aabb2::EMPTY, Aabb2::union);
             (!pieces.is_empty()).then_some((pieces, bounds, sampled))
         };
@@ -391,18 +393,6 @@ impl<'a> State<'a> {
             && agrees(bounds.low.z, bounds.high.z, normal.z))
         .then(|| full_circle(center, radius, start))
         .flatten()
-    }
-}
-
-fn piece_bounds(piece: &PlanarSegment) -> Aabb2 {
-    match *piece {
-        PlanarSegment::Line { start, end } => ring_bounds(&[start, end]).unwrap_or(Aabb2::EMPTY),
-        PlanarSegment::Arc { center, radius, .. } => Aabb2 {
-            min_u: center.u - radius.get(),
-            min_v: center.v - radius.get(),
-            max_u: center.u + radius.get(),
-            max_v: center.v + radius.get(),
-        },
     }
 }
 
@@ -830,7 +820,7 @@ fn outlines<'a>(
             for use_ in &sampled[ring].region.boundary {
                 pieces.push((
                     use_key(use_),
-                    boundary_use_carrier_indexed(use_, entities, work)?,
+                    boundary_use_carrier(use_, entities, Some(work))?,
                 ));
             }
         }
@@ -1081,7 +1071,7 @@ pub(in crate::design::profile_select) fn changed_regions(
         return Ok(None);
     };
     let Some(regions) =
-        atomic_sketch_regions_cached(sketch, resolution.entities, tolerance, work, resolution.ctx)?
+        atomic_sketch_regions(sketch, resolution.entities, tolerance, work, resolution.ctx)?
     else {
         return Ok(None);
     };

@@ -1081,9 +1081,8 @@ fn append_component(
             .points
             .push(Point::new(point_id.clone(), point, None));
         ir.geometry.vertices.push(Vertex {
-            id: vertex_id,
-            point: point_id,
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(vertex_gaps[&vertex].max(GAP_MM)),
+            ..Vertex::new(vertex_id, point_id)
         });
     }
     for (&edge, uses) in &edges {
@@ -1121,24 +1120,24 @@ fn append_component(
                 "tolerance",
             ));
         }
-        ir.geometry.curves.push(Curve {
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(side.curve.clone())),
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(side.curve.clone())),
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge_id,
-            carrier: EdgeCarrier::new(
-                Some(curve),
-                Some(side.curve.full_knot_endpoints().endpoints()),
-            )
-            .map_err(CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 id!(VertexId, "vertex", side.vertices[0].0),
                 id!(VertexId, "vertex", side.vertices[1].0),
             )),
             tolerance,
+            ..Edge::new(
+                edge_id,
+                EdgeCarrier::new(
+                    Some(curve),
+                    Some(side.curve.full_knot_endpoints().endpoints()),
+                )
+                .map_err(CodecError::malformed)?,
+            )
         });
     }
     let mut faces = Vec::new();
@@ -1163,12 +1162,14 @@ fn append_component(
             "face_surface",
         )?;
         ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(patch.surface.clone()),
             source_object: tags
                 .get(&(source, patch.face))
                 .map(|tag| cgm_source("face", *tag))
                 .transpose()?,
+            ..Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Solved(patch.surface.clone()),
+            )
         });
         let outer = ring.clone();
         let mut inner_rings = Vec::new();
@@ -1228,13 +1229,14 @@ fn append_component(
                 .map_err(CodecError::malformed)?;
                 coedges.push(id.clone());
                 ir.geometry.coedges.push(Coedge {
-                    radial_next: id.clone(),
-                    id,
-                    owner_loop: ring.clone(),
-                    edge: id!(EdgeId, "edge", side.edge),
-                    sense: sense((side.forward == orders[&(patch.face, side.edge)]) != flip_shell),
                     pcurves: vec![pcurve_use],
-                    use_curve: None,
+                    ..Coedge::new(
+                        id.clone(),
+                        ring.clone(),
+                        id!(EdgeId, "edge", side.edge),
+                        id,
+                        sense((side.forward == orders[&(patch.face, side.edge)]) != flip_shell),
+                    )
                 });
             }
             if flip_shell {
@@ -1249,14 +1251,14 @@ fn append_component(
             });
         }
         ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: shell.clone(),
-            surface,
-            sense: sense(patch.forward != flip_shell),
-            loops: FaceLoops::classified(outer, inner_rings),
-            name: None,
-            color: None,
             tolerance,
+            ..Face::new(
+                face.clone(),
+                shell.clone(),
+                surface,
+                sense(patch.forward != flip_shell),
+                FaceLoops::classified(outer, inner_rings),
+            )
         });
         faces.push(face);
     }
@@ -1294,17 +1296,15 @@ fn append_component(
             annotations.field_exactness(&body_id, "visible", Exactness::Derived)?;
         }
         ir.geometry.bodies.push(Body {
-            id: body_id,
-            kind: if closed_solid {
-                BodyKind::Solid
-            } else {
-                BodyKind::Sheet
-            },
-            transform: None,
-            name: None,
-            color: None,
             visible: hidden.then_some(false),
-            unstated: None,
+            ..Body::new(
+                body_id,
+                if closed_solid {
+                    BodyKind::Solid
+                } else {
+                    BodyKind::Sheet
+                },
+            )
         });
     } else if !closed_solid {
         if let Some(existing) = ir
@@ -1408,9 +1408,8 @@ fn append_wire_body(
             .points
             .push(Point::new(point_id.clone(), finite, None));
         ir.geometry.vertices.push(Vertex {
-            id: vertex_id,
-            point: point_id,
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(vertex_gaps[&vid].max(GAP_MM)),
+            ..Vertex::new(vertex_id, point_id)
         });
     }
     let mut edge_ids = Vec::new();
@@ -1427,24 +1426,24 @@ fn append_wire_body(
             edge.edge,
             "wire_edge",
         )?;
-        ir.geometry.curves.push(Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(edge.curve.clone())),
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(edge.curve.clone())),
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: EdgeCarrier::new(
-                Some(curve_id),
-                Some(edge.curve.full_knot_endpoints().endpoints()),
-            )
-            .map_err(CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 id!(VertexId, "vertex", edge.vertices[0].0),
                 id!(VertexId, "vertex", edge.vertices[1].0),
             )),
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(GAP_MM),
+            ..Edge::new(
+                edge_id.clone(),
+                EdgeCarrier::new(
+                    Some(curve_id),
+                    Some(edge.curve.full_knot_endpoints().endpoints()),
+                )
+                .map_err(CodecError::malformed)?,
+            )
         });
         edge_ids.push(edge_id);
     }

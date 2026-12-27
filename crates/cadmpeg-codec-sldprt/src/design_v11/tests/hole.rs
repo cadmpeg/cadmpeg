@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::put_cstring;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -87,7 +88,7 @@ fn hole(
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -270,7 +271,7 @@ fn hole_before_serialized_profile(
     let datums = crate::resolved_features::datums::Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -1088,7 +1089,7 @@ fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
     let at = usize::try_from(at.unwrap().offset).unwrap() + 1;
     for (per_mm, read) in [(0.5, Some(2.0)), (1.0, None)] {
         let mut exact = ExactProfiles::default();
-        exact.insert_thread_values(&lane.id, vec![ThreadValues { at, per_mm }]);
+        walk_of(&mut exact, &lane.id).thread_values = vec![ThreadValues { at, per_mm }];
         let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);
@@ -1359,7 +1360,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         let datums = crate::resolved_features::datums::Datums::default();
         let mut read = crate::design_read::DesignRead {
-            nodes: crate::design_read::nodes::read(
+            nodes: crate::node_read::read(
                 &native.feature_histories,
                 &datums,
                 &native.feature_input_lanes,
@@ -1513,7 +1514,7 @@ fn marked_position_picks(
     native.feature_input_lanes = vec![lane];
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,

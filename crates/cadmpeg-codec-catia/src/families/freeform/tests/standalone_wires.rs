@@ -91,10 +91,9 @@ fn a_free_spline_becomes_a_wire_between_its_stored_limits() {
 fn standalone_clamped_curve_becomes_a_valid_wire_edge() {
     let mut ir = CadIr::empty();
     let curve_id = CurveId::mint("catia:test:curve#0".to_string()).expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -104,8 +103,7 @@ fn standalone_clamped_curve_becomes_a_valid_wire_edge() {
             )
             .expect("valid linear NURBS"),
         )),
-        source_object: None,
-    });
+    ));
     assert!(with_admission(|admission| attach_standalone_wires(
         &mut ir,
         &mut AnnotationBuilder::new(),
@@ -142,10 +140,9 @@ fn standalone_clamped_curve_becomes_a_valid_wire_edge() {
 fn a_full_turn_wire_is_a_closed_edge_without_vertices() {
     let circle = |ir: &mut CadIr, range| {
         let curve_id = CurveId::mint("catia:test:curve#0").expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::new(
                     cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                         .expect("finite"),
@@ -157,8 +154,7 @@ fn a_full_turn_wire_is_a_closed_edge_without_vertices() {
                     cadmpeg_ir::scalar::PositiveLength::new(4.0).expect("positive"),
                 ),
             )),
-            source_object: None,
-        });
+        ));
         assert!(with_admission(|admission| attach_standalone_wires(
             ir,
             &mut AnnotationBuilder::new(),
@@ -187,10 +183,9 @@ fn a_full_turn_wire_is_a_closed_edge_without_vertices() {
 fn rejected_later_wire_leaves_all_topology_arenas_unchanged() {
     let mut ir = CadIr::empty();
     let curve_id = CurveId::mint("catia:test:curve#0").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -200,8 +195,7 @@ fn rejected_later_wire_leaves_all_topology_arenas_unchanged() {
             )
             .expect("valid linear NURBS"),
         )),
-        source_object: None,
-    });
+    ));
     let before = ir.clone();
     assert!(!with_admission(|admission| attach_standalone_wires(
         &mut ir,

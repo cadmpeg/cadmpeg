@@ -287,3 +287,21 @@ fn decode_rejects_cyclic_boolean_tree_references() {
         2
     );
 }
+
+#[test]
+fn an_unreadable_boolean_term_keeps_its_place_in_the_postfix_order() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(158, 0, "SPHERE", "00000000", "158,1,0,0,0;"),
+        OwnedTestEntity::new(180, 0, "TREE", "00000000", "180,3,-1,1.5,1;"),
+    ]));
+    let tree = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"][0];
+
+    assert_eq!(
+        tree.fields().unwrap()["terms"],
+        cadmpeg_core::json!([
+            {"kind": "operand", "entity": "iges:entity:directory#1", "raw": -1},
+            {"kind": "unreadable"},
+            {"kind": "operation", "operation": 1},
+        ])
+    );
+}

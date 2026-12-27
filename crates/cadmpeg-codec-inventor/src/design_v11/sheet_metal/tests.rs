@@ -264,26 +264,19 @@ fn push_parameter(
     use cadmpeg_ir::design::units::ValueKind;
 
     ir.design.parameters.push(DesignParameter {
-        id,
-        scope: ir.model.product_definitions[0].id.clone(),
-        owner: None,
-        position: None,
         name: cadmpeg_core::text::NonBlankString::new(name),
         kind: Some(ValueKind::Quantity(quantity)),
-        unit: None,
-        definition: ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::Inventor,
-            tokens: Vec::new(),
-            unplaced: Vec::new(),
-        }),
         value,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
         native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
+        ..DesignParameter::new(
+            id,
+            ir.model.product_definitions[0].id.clone(),
+            ParameterDefinition::Expression(Expression::Source {
+                dialect: ExpressionDialect::Inventor,
+                tokens: Vec::new(),
+                unplaced: Vec::new(),
+            }),
+        )
     });
 }
 

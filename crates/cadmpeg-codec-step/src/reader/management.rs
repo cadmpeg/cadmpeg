@@ -268,10 +268,12 @@ impl Reader<'_, '_> {
             let key = key.dash(key_word!("definition")).dash(target.step);
             let mut push = |key: IdentityKey, name: String, values: &[Option<AttributeValue>]| {
                 self.attributes.push(SourceAttribute {
-                    id: AttributeId::from(ids::data(kind!("management_attribute"), key)),
-                    target: AttributeTarget::ProductDefinition(target.definition.clone()).into(),
-                    name,
                     values: values.to_vec(),
+                    ..SourceAttribute::new(
+                        AttributeId::from(ids::data(kind!("management_attribute"), key)),
+                        AttributeTarget::ProductDefinition(target.definition.clone()).into(),
+                        name,
+                    )
                 });
             };
             for (list, word, values) in &statement.lists {

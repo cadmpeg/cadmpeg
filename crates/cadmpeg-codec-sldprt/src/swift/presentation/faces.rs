@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::View;
 
 use super::{framed_text, OBJECT_TAG};
-use crate::carchive::declaration::{declaration_at, declarations, Declaration};
+use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::layout::identity_reference_header as header;
+use crate::sole::sole;
 
 const IDENTITY_CLASS_SUFFIX: &str = "IdRep_c";
 const FEATURE_RECORD_CLASS: &str = "moFR_c";
@@ -269,7 +270,7 @@ impl<'a> Reader<'a> {
         tags.into_iter()
             .filter(|tag| {
                 let index = tag & !OBJECT_TAG;
-                let mut feasible = declared.iter().filter(|declared| {
+                let feasible = declared.iter().filter(|declared| {
                     let below = anchors
                         .iter()
                         .filter(|(at, _)| *at < declared.offset)
@@ -283,10 +284,7 @@ impl<'a> Reader<'a> {
                     below.is_none_or(|below| below < index)
                         && above.is_none_or(|above| index < above)
                 });
-                matches!(
-                    (feasible.next(), feasible.next()),
-                    (Some(declared), None) if declared.name == FACE_REFERENCE_CLASS
-                )
+                sole(feasible).is_some_and(|declared| declared.name == FACE_REFERENCE_CLASS)
             })
             .collect()
     }

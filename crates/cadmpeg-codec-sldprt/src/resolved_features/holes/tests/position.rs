@@ -2,32 +2,39 @@
 
 use super::{lane, lane_with_position_reference, native_history};
 use crate::records::{
-    FeatureInputClass, FeatureInputName, FeatureInputScalar, FeatureInputScalarRole, FeatureSource,
-    ObjectId,
+    Feature, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputScalar,
+    FeatureInputScalarRole, FeatureSource, ObjectId,
 };
 use crate::resolved_features::holes::{
     enrich_history_hole_constructions, hole_position_sketch_source, serialized_hole_profiles,
     HolePositionSketches,
 };
 use crate::resolved_features::parameters::enrich_history_parameters;
+use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::stream_votes::StreamVotes;
 use std::collections::BTreeMap;
+
+fn position_source(hole: &Feature, lane: &FeatureInputLane) -> Option<u32> {
+    let names = FeatureObjectNames::new(&lane.names);
+    hole_position_sketch_source(hole, &(lane, names))
+}
 
 #[test]
 fn hole_position_carrier_presence_requires_a_serialized_position_source() {
     let history = native_history();
     let hole = &history.features[0];
-    assert_eq!(hole_position_sketch_source(hole, &lane()), None);
+    assert_eq!(position_source(hole, &lane()), None);
     assert_eq!(
-        hole_position_sketch_source(hole, &lane_with_position_reference(12)),
+        position_source(hole, &lane_with_position_reference(12)),
         Some(12)
     );
 }
 
 #[test]
 fn position_sketch_index_matches_the_candidate_scan() {
-    use crate::classification::{classify, FeatureClass};
-    use crate::records::{FeatureHistory, FeatureInputLane};
-    use crate::resolved_features::scalars::FeatureObjectNames;
+    use crate::classification::FeatureClass;
+    use crate::records::classify;
+    use crate::records::FeatureHistory;
 
     fn linear<'a>(
         source: u32,
@@ -598,7 +605,12 @@ fn parameter_class_supplies_an_operandless_scalar_unit() {
         archive_object_id: None,
     });
 
-    enrich_history_parameters(std::slice::from_mut(&mut history), [&lane], true);
+    enrich_history_parameters(
+        std::slice::from_mut(&mut history),
+        [&lane],
+        true,
+        &mut StreamVotes::default(),
+    );
     assert_eq!(
         history.features[0].parameters.get("D1").map(String::as_str),
         Some("6.283185307179586rad")

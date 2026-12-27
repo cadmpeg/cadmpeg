@@ -8,10 +8,11 @@ use super::selections::{
     compact_mixed_component_path, component_vector_at, component_vector_markers,
     component_vector_path_at, is_component_vector_selector,
 };
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
+use crate::records::classify;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
+use crate::stored::{self, finite_f64};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 
@@ -20,6 +21,7 @@ use crate::layout::draft_addressed_normal_frame as addressed_frame;
 use crate::layout::draft_aligned_direction_frame as aligned_dir;
 use crate::layout::draft_extended_direction_frame as extended_dir;
 use crate::layout::draft_plane_reference_prefix as draft_plane;
+use crate::sole::{sole, unanimous, unanimous_by};
 
 const EPS_DRAFTS_SAME_DRAFT_OPERANDS_E12: f64 = 1.0e-12;
 
@@ -160,11 +162,7 @@ fn sentinel_normal_at(
             return None;
         }
     }
-    let vector = Vector3::new(
-        View::f64_le_at(frame, pull)?,
-        View::f64_le_at(frame, pull + 8)?,
-        View::f64_le_at(frame, pull + 16)?,
-    );
+    let vector = stored::vector(frame, pull)?;
     UnitVector3::new(vector).map(without_rounding)
 }
 
@@ -259,11 +257,7 @@ fn addressed_neutral_operands(
         {
             continue;
         }
-        let normal = UnitVector3::new(Vector3::new(
-            View::f64_le_at(frame, addressed_frame::NORMAL)?,
-            View::f64_le_at(frame, addressed_frame::NORMAL + 8)?,
-            View::f64_le_at(frame, addressed_frame::NORMAL + 16)?,
-        ))?;
+        let normal = UnitVector3::new(stored::vector(frame, addressed_frame::NORMAL)?)?;
         if direction.replace(normal).is_some() {
             return None;
         }
@@ -364,14 +358,12 @@ fn compact_parting_line_draft_operands(
             records.push((marker, role, paths, selection_end));
         }
     }
-    let mut parting_records = records
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, role, _, _))| *role == CompactDraftSelectionRole::PartingTool);
-    let (parting_index, parting_record) = parting_records.next()?;
-    if parting_records.next().is_some() {
-        return None;
-    }
+    let (parting_index, parting_record) = sole(
+        records
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, role, _, _))| *role == CompactDraftSelectionRole::PartingTool),
+    )?;
     let first_face = records.iter().find(|(marker, role, _, _)| {
         *role == CompactDraftSelectionRole::DraftedFace && *marker > parting_record.0
     })?;
@@ -470,7 +462,7 @@ fn same_draft_anchor(left: &DraftAnchor, right: &DraftAnchor) -> bool {
 }
 
 fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8; 2]> {
-    let mut tokens = lane.classes.iter().filter_map(|class| {
+    unanimous(lane.classes.iter().filter_map(|class| {
         if class.name != "moPlaneRef_w" {
             return None;
         }
@@ -479,9 +471,7 @@ fn unique_declared_plane_reference_token(lane: &FeatureInputLane) -> Option<[u8;
             .checked_add(6 + class.name.len())?;
         let value = View::u16_le_at(&lane.native_payload, body)?;
         is_class_token(value).then_some(value.to_le_bytes())
-    });
-    let first = tokens.next()?;
-    tokens.all(|token| token == first).then_some(first)
+    }))
 }
 
 fn draft_plane_reference_marker(payload: &[u8], offset: usize, object_end: usize) -> Option<usize> {
@@ -565,11 +555,7 @@ fn unique_declared_draft_direction(
         {
             return None;
         }
-        let vector = Vector3::new(
-            View::f64_le_at(frame, neutral::PULL_DIRECTION)?,
-            View::f64_le_at(frame, neutral::PULL_DIRECTION + 8)?,
-            View::f64_le_at(frame, neutral::PULL_DIRECTION + 16)?,
-        );
+        let vector = stored::vector(frame, neutral::PULL_DIRECTION)?;
         direction = Some(without_rounding(UnitVector3::new(vector)?));
     }
     direction
@@ -580,7 +566,7 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
     let final_frame_start = end
         .checked_sub(aligned_dir::LEN)
         .filter(|end| *end >= start)?;
-    let mut candidates = (start..=final_frame_start)
+    let candidates = (start..=final_frame_start)
         .filter(|offset| payload.get(*offset..*offset + HANDLES.len()) == Some(HANDLES.as_slice()))
         .filter_map(|offset| {
             let frame = payload.get(offset..end)?;
@@ -590,22 +576,14 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
             {
                 return None;
             }
-            let scalar = |relative: usize| {
-                let value = View::f64_le_at(frame, relative)?;
-                value.is_finite().then_some(value)
-            };
             if !(DIRECTION_FRAME_PREFIX_LEN..aligned_dir::LEN)
                 .step_by(8)
-                .all(|relative| scalar(relative).is_some())
+                .all(|relative| finite_f64(frame, relative).is_some())
             {
                 return None;
             }
             let direction_at = |relative: usize| {
-                let direction = Vector3::new(
-                    View::f64_le_at(frame, relative)?,
-                    View::f64_le_at(frame, relative + 8)?,
-                    View::f64_le_at(frame, relative + 16)?,
-                );
+                let direction = stored::vector(frame, relative)?;
                 UnitVector3::new(direction).map(without_rounding)
             };
             direction_at(aligned_dir::PULL_DIRECTION).or_else(|| {
@@ -615,11 +593,7 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
                     .flatten()
             })
         });
-    let direction = candidates.next()?;
-    if candidates.any(|candidate| candidate != direction) {
-        return None;
-    }
-    Some(direction)
+    unanimous(candidates)
 }
 
 pub(crate) fn draft_operands_of(
@@ -635,10 +609,7 @@ pub(crate) fn draft_operands_of(
     candidates
         .into_iter()
         .filter_map(|(feature, operands)| {
-            let (first, rest) = operands.split_first()?;
-            rest.iter()
-                .all(|other| same_draft_operands(first, other))
-                .then(|| (feature, first.clone()))
+            Some((feature, unanimous_by(operands, same_draft_operands)?))
         })
         .collect()
 }

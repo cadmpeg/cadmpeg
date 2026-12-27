@@ -3339,12 +3339,7 @@ impl FormRecordTypes {
                     .registered
                     .entry(entity)
                     .and_modify(|old| {
-                        if old.is_some_and(|previous| {
-                            !meta.types[previous]
-                                .type_guid
-                                .as_str()
-                                .eq_ignore_ascii_case(guid)
-                        }) {
+                        if old.is_some_and(|previous| !meta.types[previous].is_type(guid)) {
                             *old = None;
                         }
                     })
@@ -3355,10 +3350,7 @@ impl FormRecordTypes {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)
                     && design_type.module
                         == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && design_type.base_type_guid.value().is_some_and(|base| {
-                        base.as_str()
-                            .eq_ignore_ascii_case("CB844AB6-240D-4FC9-9C9F-3679DC896D6F")
-                    })
+                    && design_type.has_base("CB844AB6-240D-4FC9-9C9F-3679DC896D6F")
                 {
                     for entity in entities {
                         match u32::try_from(entity) {

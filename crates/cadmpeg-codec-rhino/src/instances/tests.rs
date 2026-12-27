@@ -20,13 +20,14 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{ArchiveVersion, BoundedReader};
+use crate::test_support::test_archive::segment_curve_payload;
 use crate::test_support::test_dump::{
     anonymous_chunk, circle_payload, definition_record, document_with_definitions, file_reference,
-    instance_reference_payload, mesh_payload, nurbs_curve_payload, object_record_with_payload,
-    point_payload, scan_with_objects, set_identity, set_test_units, transform, utf16_bytes,
-    v5_definition_payload, v5_definition_payload_with_paths, v6_definition_payload,
-    ARC_CURVE_CLASS, INSTANCE_REFERENCE_CLASS, MESH_CLASS, NURBS_CURVE_CLASS, POINT_CLASS,
-    REV_SURFACE_CLASS, SUBD_CLASS,
+    instance_reference_payload, mesh_payload, object_record_with_payload, point_payload,
+    scan_with_objects, set_identity, set_test_units, transform, utf16_bytes, v5_definition_payload,
+    v5_definition_payload_with_paths, v6_definition_payload, ARC_CURVE_CLASS,
+    INSTANCE_REFERENCE_CLASS, MESH_CLASS, NURBS_CURVE_CLASS, POINT_CLASS, REV_SURFACE_CLASS,
+    SUBD_CLASS,
 };
 use crate::wire::Uuid;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -346,7 +347,7 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         archive,
         4,
         NURBS_CURVE_CLASS,
-        &nurbs_curve_payload([[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]),
+        &segment_curve_payload(3, &[1.0, 0.0, 0.0, 2.0, 0.0, 0.0]),
     );
     let nested = object_record_with_payload(
         archive,
@@ -425,7 +426,7 @@ pub(crate) fn references_with_nil_and_duplicate_ids_have_distinct_path_segments(
         archive,
         4,
         NURBS_CURVE_CLASS,
-        &nurbs_curve_payload([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+        &segment_curve_payload(3, &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
     );
     let reference = || {
         object_record_with_payload(
@@ -560,7 +561,7 @@ pub(crate) fn instance_bakes_mesh_subd_and_normals_without_changing_subd_metadat
             &(wire::field::<Vec<subd::SubdEdge>>(&(subd.cage), "edges")[0]),
             "sharpness"
         ),
-        [0.25, 0.25]
+        [0.0, 0.0]
     );
     assert_eq!(
         wire::field::<[f64; 2]>(

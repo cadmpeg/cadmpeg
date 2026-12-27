@@ -30,8 +30,6 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
-use crate::CodecError;
-
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -432,12 +430,6 @@ impl fmt::Display for DuplicateDialectLayer {
 }
 
 impl Error for DuplicateDialectLayer {}
-
-impl From<DuplicateDialectLayer> for CodecError {
-    fn from(DuplicateDialectLayer(layer): DuplicateDialectLayer) -> Self {
-        Self::malformed(format_args!("duplicate dialect layer key: {layer:?}"))
-    }
-}
 
 impl DialectLayers {
     /// Constructs dialect layers with one primary and no extra layers.

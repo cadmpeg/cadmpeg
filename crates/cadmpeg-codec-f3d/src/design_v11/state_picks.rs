@@ -2620,7 +2620,7 @@ impl<'a> ScopeStates<'a> {
         }
 
         let limits = cadmpeg_core::decode::ResourceLimits::default();
-        let mut chains = cadmpeg_ir::design::edit::state_view::StateChains::new(
+        let mut chains = cadmpeg_ir::queries::state_view::StateChains::new(
             scope_evals.iter().copied(),
             scope
                 .current
@@ -3974,8 +3974,8 @@ impl FeatureWalker<'_, '_> {
                 if candidates.len() >= 2 {
                     candidates.truncate(16);
                     return Some(PickResolution::Unresolved(UnresolvedPick {
-                        reason: UnresolvedPickReason::MultipleCandidates,
                         candidates: Some(candidates),
+                        ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
                     }));
                 }
             }
@@ -3996,8 +3996,8 @@ impl FeatureWalker<'_, '_> {
                 }
             }
             return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: unresolved_reason(unresolved.reason),
                 candidates: (!candidates.is_empty()).then_some(candidates),
+                ..UnresolvedPick::new(unresolved_reason(unresolved.reason))
             }));
         }
         let (EntityKind::Edge, slots, _) = self.slots.resolve(key, expected)? else {
@@ -4018,8 +4018,8 @@ impl FeatureWalker<'_, '_> {
             .edge_slot_candidates(stored, self.prefix, source, slots[0]);
         if candidates.len() > 1 {
             return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: UnresolvedPickReason::MultipleCandidates,
                 candidates: Some(candidates),
+                ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
             }));
         }
         if candidates.is_empty()
@@ -4027,15 +4027,13 @@ impl FeatureWalker<'_, '_> {
                 .states
                 .edge_slot_in_other_state(stored, self.prefix, source, slots[0])
         {
-            return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: UnresolvedPickReason::DifferentEvaluation,
-                candidates: None,
-            }));
+            return Some(PickResolution::Unresolved(UnresolvedPick::new(
+                UnresolvedPickReason::DifferentEvaluation,
+            )));
         }
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound,
+        )))
     }
 
     fn resolve_together<O: MemberOrder>(
@@ -5844,7 +5842,7 @@ fn order_loft_edge_picks(
     };
     let mut index_remap = FastMap::with_capacity_and_hasher(
         links.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     let mut old_picks = std::mem::take(picks);
     for (new_idx, link) in links.iter().enumerate() {

@@ -255,6 +255,12 @@ pub(crate) fn compact_int(data: &[u8], offset: usize) -> (u32, usize) {
     }
 }
 
+/// Whether the bytes are exactly one complete entity reference.
+pub(crate) fn is_entity_reference(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&token::ENTITY_REF)
+        && reference_id(bytes, 1).is_ok_and(|(_, end)| end == bytes.len())
+}
+
 pub(crate) fn reference_id(data: &[u8], offset: usize) -> Result<(u32, usize), &'static str> {
     let Some(&head) = data.get(offset) else {
         return Err("reference id is truncated");

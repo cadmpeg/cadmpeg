@@ -45,26 +45,20 @@ fn fixture(cylinders: &[(&str, &str, f64)]) -> CadIr {
                 FinitePoint3::new(Point3::new(radius, 0., z)).unwrap(),
                 None,
             ));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
             ir.geometry.edges.push(Edge {
-                id: edge.clone(),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-                carrier: EdgeCarrier::Free,
-                tolerance: None,
+                ..Edge::new(edge.clone(), EdgeCarrier::Free)
             });
-            ir.geometry.coedges.push(Coedge {
-                id: coedge.clone(),
-                owner_loop: boundary.clone(),
+            ir.geometry.coedges.push(Coedge::new(
+                coedge.clone(),
+                boundary.clone(),
                 edge,
-                radial_next: coedge.clone(),
-                sense: Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+                coedge.clone(),
+                Sense::Forward,
+            ));
             ir.geometry.loops.push(Loop {
                 id: boundary.clone(),
                 face: face.clone(),
@@ -72,9 +66,9 @@ fn fixture(cylinders: &[(&str, &str, f64)]) -> CadIr {
             });
             loops.push(boundary);
         }
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                     Point3::new(0., 0., 0.),
                     Vector3::new(0., 0., 1.),
@@ -83,18 +77,14 @@ fn fixture(cylinders: &[(&str, &str, f64)]) -> CadIr {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: shell.clone(),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            shell.clone(),
             surface,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(loops),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            FaceLoops::unspecified(loops),
+        ));
         if !ir.geometry.shells.iter().any(|s| s.id == shell) {
             ir.geometry
                 .shells
@@ -102,15 +92,7 @@ fn fixture(cylinders: &[(&str, &str, f64)]) -> CadIr {
             ir.geometry
                 .regions
                 .push(Region::new(region.clone(), body.clone(), vec![shell]));
-            ir.geometry.bodies.push(Body {
-                id: body,
-                kind: BodyKind::Sheet,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            });
+            ir.geometry.bodies.push(Body::new(body, BodyKind::Sheet));
         }
     }
     ir

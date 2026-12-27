@@ -10,7 +10,7 @@ use super::ids::{ContainerId, FeatureId};
 use super::refs::Member;
 use super::scope::DesignScope;
 use crate::document::Design;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 /// The containers of a design, by their ids, from which the timeline of each
 /// scope is read.
