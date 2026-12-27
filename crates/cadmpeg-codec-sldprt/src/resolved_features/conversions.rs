@@ -103,13 +103,11 @@ fn window(
     by_source: &HashMap<u32, Option<&Feature>>,
 ) -> Option<(usize, usize)> {
     let (start, after) = lane_objects::from_object(lane, source)?;
-    let end = after.iter().find(|(_, id)| match by_source.get(id) {
-        Some(Some(feature)) => {
+    let end = after.iter().find(|(_, id)| {
+        by_source.get(id).copied().flatten().is_none_or(|feature| {
             feature.input_class.as_deref() != Some(BEND_CLASS)
                 && !is_profile_feature_object(feature)
-        }
-        Some(None) => true,
-        None => false,
+        })
     });
     Some((
         start,
@@ -132,7 +130,8 @@ pub(crate) fn fixed_face(
 
 fn stated(payload: &[u8], (start, end): (usize, usize)) -> Option<(Stated, usize)> {
     let window = payload.get(start..end)?;
-    let parameters = only(window, PARAMETERS_DECLARATION).map(|at| start + at)?;
+    let declarations = memchr::memmem::find_iter(window, PARAMETERS_DECLARATION);
+    let parameters = sole(declarations).map(|at| start + at)?;
     let parameters = parameters + PARAMETERS_DECLARATION.len();
     let thickness_at = parameters + head::THICKNESS;
     let thickness = View::f64_le_at(payload, thickness_at).filter(|value| length(*value))?;
@@ -230,10 +229,6 @@ fn radius_at(payload: &[u8], at: usize) -> Option<BendRadius> {
 
 fn length(value: f64) -> bool {
     value.is_finite() && value > 0.0 && value <= LENGTH_CEILING
-}
-
-fn only(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    sole(memchr::memmem::find_iter(haystack, needle))
 }
 
 #[cfg(test)]
