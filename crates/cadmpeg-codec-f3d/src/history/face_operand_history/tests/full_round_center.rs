@@ -178,6 +178,7 @@ fn a_loft_section_without_a_face_is_the_deleted_face_with_its_names() {
     assert_eq!(case(&[101], &[101, 103]), (vec![101], own_name));
     assert_eq!(case(&[101], &[103]), (vec![], vec![]));
     assert_eq!(case(&[100, 101], &[101, 103]), (vec![], vec![]));
+    assert_eq!(case(&[101, 103], &[101, 103]), (vec![], vec![]));
     let shell = operation_scope(DesignFeatureKind::Shell);
     assert_eq!(
         selected_by_names(&shell, &[101], &[101, 103], false),
