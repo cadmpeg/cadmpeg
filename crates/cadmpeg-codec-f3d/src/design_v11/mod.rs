@@ -1556,8 +1556,9 @@ fn settle_components(
 /// Leave the components of a member document unstated where stating them makes
 /// its scope span a record of another file, or a definition that another scope
 /// spans. A scope with several definitions spans the files without a scope that
-/// it places (CADIR §5.1), but the records of a component file are its own
-/// (§3.1), and a body belongs to one scope.
+/// it places (CADIR §5.1). The `File` definition of such a file is a record of
+/// the file that places it, but its other records are its own (CADIR §2.2), and
+/// a body belongs to one scope.
 fn withhold_components_of_shared_spans(
     ir: &mut CadIr,
     scoped: &[(ProductDefinitionId, BTreeSet<FeatureId>)],
