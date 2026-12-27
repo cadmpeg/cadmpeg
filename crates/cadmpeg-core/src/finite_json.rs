@@ -687,6 +687,26 @@ mod tests {
             }
         }
 
+        struct FailingWriter(usize);
+        impl std::io::Write for FailingWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(std::io::Error::other("sink full"));
+                }
+                let take = buf.len().min(self.0);
+                self.0 -= take;
+                Ok(take)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        #[derive(serde::Serialize)]
+        enum E {
+            Pair(u8, u8),
+        }
+
         // 1. RawValue struct invokes JsonStructs::begin/end, matching old finite_json.
         let trace = Trace(RefCell::new(Vec::new()));
         let mut out = Vec::new();
@@ -718,24 +738,6 @@ mod tests {
         assert_eq!(depth, 1);
 
         // 4. Variant compound error unwinds depth/level cleanly on sink write failure.
-        struct FailingWriter(usize);
-        impl std::io::Write for FailingWriter {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                if self.0 == 0 {
-                    return Err(std::io::Error::other("sink full"));
-                }
-                let take = buf.len().min(self.0);
-                self.0 -= take;
-                Ok(take)
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        #[derive(serde::Serialize)]
-        enum E {
-            Pair(u8, u8),
-        }
         let mut w = FailingWriter(10);
         let err = write_pretty_json_erased(None, JsonFloats::Canonical, None, &mut w, &|s| {
             serde::Serialize::serialize(&E::Pair(1, 2), s)
