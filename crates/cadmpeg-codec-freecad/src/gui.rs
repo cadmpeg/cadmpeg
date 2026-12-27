@@ -36,7 +36,7 @@ use crate::native::{
     parse_bool, GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord, ObjectRecord,
     PropertyRecord,
 };
-use crate::topology_transfer::TopologyOccurrence;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 use color::{convert_packed_alpha, decode_color};
 use lists::validate_gui_list_payloads;
 use material::MaterialElement;
@@ -63,6 +63,20 @@ pub(crate) struct Graph {
     pub(crate) properties: Vec<GuiPropertyRecord>,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) given_up: Option<GivenUpPart>,
+}
+
+impl Graph {
+    fn properties_by_name(&self) -> HashMap<&str, HashMap<&str, &GuiPropertyRecord>> {
+        let mut named = HashMap::<_, HashMap<_, _>>::new();
+        for property in &self.properties {
+            named
+                .entry(property.owner.as_str())
+                .or_default()
+                .entry(property.name.as_str())
+                .or_insert(property);
+        }
+        named
+    }
 }
 
 pub(crate) struct GuiSources<'a, 'b> {
@@ -607,6 +621,7 @@ fn transfer_schema_one(
         &mut plan,
         &graph,
         &material_lists,
+        sources,
         &lookups,
         &mut material_losses,
     )?;

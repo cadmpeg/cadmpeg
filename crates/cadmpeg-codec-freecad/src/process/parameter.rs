@@ -25,6 +25,7 @@ use crate::design::cell_content::formula::{
 };
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
 use crate::design::v11::parameters::{property_kind, property_python, property_quantity};
+use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, ObjectRecord, PropertyRecord};
 
@@ -150,13 +151,14 @@ impl Stored {
                     unit: Unit::default(),
                 })
             }
-            ("Enumeration", []) => match source::option(property) {
-                Some(option) => Self::text(option.to_owned()),
-                None if source::options(property).is_empty() => {
+            ("Enumeration", []) => {
+                let selected = Enumeration::of(property)?;
+                if selected.has_own_entries() {
+                    Self::text(selected.label()?.to_owned())
+                } else {
                     Self::integer(source::integer(property)?)
                 }
-                None => None,
-            },
+            }
             ("String" | "File" | "FileIncluded" | "Font", []) => {
                 Self::text(source::value(property)?.to_owned())
             }
@@ -416,12 +418,14 @@ impl<'a> Parameters<'a> {
             Owner::Job { setup, .. } => (ProcessOwner::Setup(setup.clone()), ""),
         };
         let parameter = ProcessParameter {
-            id: id.clone(),
-            owner,
-            name: NonBlankString::new(format!("{prefix}{path}"))?,
             kind: Some(stored.kind),
-            definition,
             value: Some(stored.value),
+            ..ProcessParameter::new(
+                id.clone(),
+                owner,
+                NonBlankString::new(format!("{prefix}{path}"))?,
+                definition,
+            )
         };
         self.minted.insert(id.clone(), parameter);
         Some(id)
@@ -441,12 +445,14 @@ impl<'a> Parameters<'a> {
         };
         let id = parameter_id(object, name).ok()?;
         let parameter = ProcessParameter {
-            id: id.clone(),
-            owner,
-            name: NonBlankString::new(format!("{prefix}{name}"))?,
             kind: Some(ValueKind::Quantity(quantity)),
-            definition: ProcessDefinition::Expression(Expression::Neutral(Neutral(tree))),
             value: FiniteReal::new(value).map(ParameterValue::Number),
+            ..ProcessParameter::new(
+                id.clone(),
+                owner,
+                NonBlankString::new(format!("{prefix}{name}"))?,
+                ProcessDefinition::Expression(Expression::Neutral(Neutral(tree))),
+            )
         };
         self.minted.insert(id.clone(), parameter);
         Some(id)
@@ -505,10 +511,7 @@ impl<'a> Parameters<'a> {
                 operand
             }
             Target::Design(id, kind) => Operand::new(
-                ParamRef::Design(ParameterRef {
-                    target: RefTarget::Parameter(id),
-                    through: None,
-                }),
+                ParamRef::Design(ParameterRef::new(RefTarget::Parameter(id))),
                 kind,
             ),
         };
@@ -549,7 +552,8 @@ impl<'a> Parameters<'a> {
             .graph
             .names
             .property(object, path)
-            .map_or_else(Vec::new, source::options);
+            .and_then(Enumeration::of)
+            .map_or_else(Vec::new, |stated| stated.labels().collect());
         let assigned = Assigned {
             kind: &stored.kind,
             unit: stored.unit.clone(),
@@ -692,7 +696,7 @@ impl<'p, 'a> Fields<'p, 'a> {
     }
 
     pub(super) fn option(&self, name: &str) -> Option<&'a str> {
-        source::option(self.property(name)?)
+        Enumeration::of(self.property(name)?)?.label()
     }
 
     pub(super) fn number(&self, name: &str) -> Option<f64> {
@@ -748,7 +752,7 @@ impl<'p, 'a> Fields<'p, 'a> {
         read: impl Fn(&str) -> Option<T>,
     ) -> Option<Choice<T>> {
         let property = self.property(name)?;
-        let Some(option) = source::option(property) else {
+        let Some(option) = Enumeration::of(property).and_then(|selected| selected.label()) else {
             if source::integer(property).is_some() {
                 self.charge(&format!("{name} stores an index with no list item"));
             }
@@ -761,6 +765,7 @@ impl<'p, 'a> Fields<'p, 'a> {
             return Some(Choice {
                 value,
                 parameters: BTreeSet::from([id]),
+                ..Choice::new()
             });
         }
         let value = value?;
@@ -881,7 +886,7 @@ impl<'p, 'a> Fields<'p, 'a> {
                 continue;
             }
             if property.type_name == "App::PropertyEnumeration"
-                && source::option(property) == Some("")
+                && Enumeration::of(property).and_then(|selected| selected.label()) == Some("")
             {
                 continue;
             }

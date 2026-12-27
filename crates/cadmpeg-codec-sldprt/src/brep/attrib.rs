@@ -141,7 +141,7 @@ fn identity_payloads(
     unique_payloads(
         family_values(facts, family, fields)
             .filter_map(|(owner, values)| Some((owner, values?)))
-            .filter(|(_, values)| matches!(values, [value] if *value != 0 && *value != u32::MAX))
+            .filter(|(_, values)| matches!(values, [value] if FeatureSourceId::try_from(*value).is_ok()))
             .map(|(owner, values)| (owner, values.to_vec()))
             .collect(),
     )
@@ -155,8 +155,7 @@ pub(super) fn face_payloads(facts: &AttributeFacts) -> Vec<(u32, Vec<u32>)> {
                 && values[FACE_ID_GUARD] == 0
                 && (values.len() != 4 || values[0] == 36)
                 && FeatureSourceId::try_from(values[FACE_ID_FEATURE]).is_ok()
-                && values[2] != 0
-                && values[2] != u32::MAX
+                && FeatureSourceId::try_from(values[2]).is_ok()
         })
         .map(|(owner, values)| (owner, values.to_vec()))
         .collect()

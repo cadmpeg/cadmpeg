@@ -212,21 +212,22 @@ fn basis_curve(
     }
 }
 
+/// The points of each curve. A count that is negative or exceeds the points
+/// leaves no start for the curves after it, which have no points then.
 fn split<'p>(
     prim: &Prim<'_>,
     points: &'p [[f64; 3]],
     issues: &mut Issues,
 ) -> Option<Vec<Option<&'p [[f64; 3]]>>> {
     let counts = integers(prim, "curveVertexCounts", issues)?;
-    let mut start = 0_usize;
+    let mut rest = Some(points);
     Some(
         counts
             .iter()
             .map(|count| {
-                let end = start.checked_add(index(*count)?)?;
-                let slice = points.get(start..end);
-                start = end;
-                slice
+                let (slice, after) = rest.take()?.split_at_checked(index(*count)?)?;
+                rest = Some(after);
+                Some(slice)
             })
             .collect(),
     )
@@ -285,52 +286,49 @@ pub(crate) fn nurbs_curves(prim: &Prim<'_>, issues: &mut Issues) -> Result<Batch
     let orders = integers(prim, "order", issues).ok_or_else(|| issues.cause_since(since))?;
     let knots = reals(prim, "knots", 1, issues).ok_or_else(|| issues.cause_since(since))?;
     let ranges = reals(prim, "ranges", 2, issues);
-    let weights =
-        reals(prim, "pointWeights", 1, issues).filter(|weights| weights.len() == points.len());
+    let weights = reals(prim, "pointWeights", 1, issues);
+    if weights
+        .as_ref()
+        .is_some_and(|weights| weights.len() != points.len())
+    {
+        return Err(Cause::Unreadable);
+    }
     let mut out = Batch::default();
     let mut point_start = 0_usize;
-    let mut knot_start = 0_usize;
+    let mut knot_start = Some(0_usize);
     let since = issues.malformed.len();
     let slices = split(prim, &points, issues).ok_or_else(|| issues.cause_since(since))?;
     for (curve, slice) in slices.into_iter().enumerate() {
-        let Some(slice) = slice else {
-            out.broken += 1;
-            continue;
-        };
-        let count = slice.len();
-        let order = orders.get(curve).copied().and_then(index);
-        let knot_end = order.and_then(|order| knot_start.checked_add(count.checked_add(order)?));
-        let parsed = order
-            .filter(|order| *order >= 1 && *order <= count)
-            .zip(knot_end)
-            .and_then(|(order, knot_end)| {
-                let curve_knots = knots.get(knot_start..knot_end)?.to_vec();
-                let curve_weights = weights
-                    .as_ref()
-                    .and_then(|weights| weights.get(point_start..point_start.checked_add(count)?))
-                    .map(<[f64]>::to_vec);
-                let domain = [*curve_knots.get(order - 1)?, *curve_knots.get(count)?];
-                let range = ranges
-                    .as_ref()
-                    .and_then(|ranges| ranges.get(2 * curve..2 * curve + 2))
-                    .map(|range| [range[0], range[1]])
-                    .filter(|range| *range != domain);
-                Some(CurveData {
-                    degree: u32::try_from(order - 1).ok()?,
-                    knots: curve_knots,
-                    points: slice.to_vec(),
-                    weights: curve_weights,
-                    range,
-                })
-            });
-        point_start += count;
-        match knot_end {
-            Some(end) => knot_start = end,
-            None => {
-                out.broken += 1;
-                break;
+        let parsed = slice.and_then(|slice| {
+            let count = slice.len();
+            let start = knot_start.take()?;
+            let order = index(*orders.get(curve)?)?;
+            let knot_end = start.checked_add(count.checked_add(order)?)?;
+            knot_start = Some(knot_end);
+            let points_of_curve = point_start..point_start.checked_add(count)?;
+            point_start = points_of_curve.end;
+            if !(1..=count).contains(&order) {
+                return None;
             }
-        }
+            let curve_knots = knots.get(start..knot_end)?.to_vec();
+            let curve_weights = weights
+                .as_ref()
+                .and_then(|weights| weights.get(points_of_curve))
+                .map(<[f64]>::to_vec);
+            let domain = [*curve_knots.get(order - 1)?, *curve_knots.get(count)?];
+            let range = ranges
+                .as_ref()
+                .and_then(|ranges| ranges.get(2 * curve..2 * curve + 2))
+                .map(|range| [range[0], range[1]])
+                .filter(|range| *range != domain);
+            Some(CurveData {
+                degree: u32::try_from(order - 1).ok()?,
+                knots: curve_knots,
+                points: slice.to_vec(),
+                weights: curve_weights,
+                range,
+            })
+        });
         match parsed {
             Some(curve) => out.curves.push(curve),
             None => out.broken += 1,

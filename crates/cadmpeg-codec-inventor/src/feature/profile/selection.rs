@@ -60,6 +60,22 @@ pub(crate) enum PathCurve {
 }
 
 impl ProfileIndex<'_> {
+    pub(in crate::feature) fn curve_entity_id(
+        &self,
+        token: &str,
+        sketch_ordinal: u32,
+        sketch: &ReadSketch,
+        associative_id: i64,
+    ) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
+        let id = self
+            .curves
+            .get(&(token, sketch_ordinal, associative_id))?
+            .as_deref()?;
+        let entity = self.by_id.get(id)?;
+        (entity.sketch == sketch.id && !entity.is_construction() && !entity.is_point())
+            .then(|| entity.id.clone())
+    }
+
     pub(in crate::feature) fn whole_sketch(
         &self,
         token: &str,
@@ -76,14 +92,14 @@ impl ProfileIndex<'_> {
             .iter()
             .map(|use_| {
                 let entity = *self.by_id.get(use_.entity.as_str())?;
-                (entity.sketch == sketch.id && !entity.construction).then_some(entity)
+                (entity.sketch == sketch.id && !entity.is_construction()).then_some(entity)
             })
             .collect::<Option<Vec<_>>>()?;
         let count = self
             .by_id
             .values()
             .filter(|entity| {
-                entity.sketch == sketch.id && !entity.construction && !entity.is_point()
+                entity.sketch == sketch.id && !entity.is_construction() && !entity.is_point()
             })
             .count();
         if count != curves.len() {
@@ -100,7 +116,7 @@ impl ProfileIndex<'_> {
     }
 
     fn wire(&self, token: &str, ordinal: u32) -> Option<(&PmDcKernelEntityLink, &ProfileWire)> {
-        let link = *self.kernel_links.get(&(token, ordinal))?;
+        let link = (*self.kernel_links.get(&(token, ordinal))?)?;
         let body = self
             .bodies
             .get(&(token, link.body.record_ordinal()?))?
@@ -200,7 +216,7 @@ impl ProfileIndex<'_> {
         edge: &ProfileEdge,
     ) -> Option<Piece<'p>> {
         let mut matches = self.by_id.values().filter_map(|entity| {
-            (entity.sketch == sketch.id && !entity.construction && !entity.is_point())
+            (entity.sketch == sketch.id && !entity.is_construction() && !entity.is_point())
                 .then(|| Piece::new(frame, entity, edge))
                 .flatten()
                 .filter(|piece| piece.whole)
@@ -243,7 +259,7 @@ impl ProfileIndex<'_> {
                     .get(&(token, sketch_ordinal, *name))?
                     .as_deref()?;
                 let entity = *self.by_id.get(id)?;
-                (entity.sketch == sketch.id && !entity.construction).then_some(entity)
+                (entity.sketch == sketch.id && !entity.is_construction()).then_some(entity)
             })
             .collect::<Option<Vec<_>>>()?;
         let distinct = curves
@@ -283,34 +299,35 @@ impl ProfileIndex<'_> {
             let named = names
                 .iter()
                 .any(|name| self.curves.contains_key(&(token, *sketch_ordinal, *name)));
-            let curves = wire
-                .edges
-                .iter()
-                .zip(&names)
-                .map(|(edge, name)| {
-                    if !named {
-                        let piece = self.whole_piece(&frame, sketch, edge)?;
-                        return Some((
-                            piece.entity.id.clone(),
-                            path_curve(&frame, &piece, edge),
-                            sweep_curve(&frame, &piece, edge),
-                        ));
-                    }
-                    let id = self
-                        .curves
-                        .get(&(token, *sketch_ordinal, *name))?
-                        .as_deref()?;
-                    let entity = self.by_id.get(id)?;
-                    let piece = Piece::new(&frame, entity, edge)?;
-                    (entity.sketch == sketch.id && !entity.construction && piece.whole).then(|| {
-                        (
-                            entity.id.clone(),
-                            path_curve(&frame, &piece, edge),
-                            sweep_curve(&frame, &piece, edge),
-                        )
+            let curves =
+                wire.edges
+                    .iter()
+                    .zip(&names)
+                    .map(|(edge, name)| {
+                        if !named {
+                            let piece = self.whole_piece(&frame, sketch, edge)?;
+                            return Some((
+                                piece.entity.id.clone(),
+                                path_curve(&frame, &piece, edge),
+                                sweep_curve(&frame, &piece, edge),
+                            ));
+                        }
+                        let id = self
+                            .curves
+                            .get(&(token, *sketch_ordinal, *name))?
+                            .as_deref()?;
+                        let entity = self.by_id.get(id)?;
+                        let piece = Piece::new(&frame, entity, edge)?;
+                        (entity.sketch == sketch.id && !entity.is_construction() && piece.whole)
+                            .then(|| {
+                                (
+                                    entity.id.clone(),
+                                    path_curve(&frame, &piece, edge),
+                                    sweep_curve(&frame, &piece, edge),
+                                )
+                            })
                     })
-                })
-                .collect::<Option<Vec<_>>>();
+                    .collect::<Option<Vec<_>>>();
             if let Some(found) = curves {
                 if resolved {
                     return None;
@@ -399,7 +416,7 @@ impl ProfileIndex<'_> {
                 .as_deref()?;
             let piece = Piece::new(&frame, self.by_id.get(id)?, edge)?;
             let entity = piece.entity;
-            if entity.sketch != sketch.id || entity.construction {
+            if entity.sketch != sketch.id || entity.is_construction() {
                 return None;
             }
             match owners.iter().find(|(seen, _)| seen == name) {
@@ -440,7 +457,7 @@ impl ProfileIndex<'_> {
         let mut curves = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for &ordinal in links {
-            let link = *self.kernel_links.get(&(token, ordinal))?;
+            let link = (*self.kernel_links.get(&(token, ordinal))?)?;
             let body = self
                 .bodies
                 .get(&(token, link.body.record_ordinal()?))?
@@ -466,7 +483,7 @@ impl ProfileIndex<'_> {
                         .get(&(token, sketch_ordinal, name.associative_id))?
                         .as_deref()?;
                     let entity = *self.by_id.get(id)?;
-                    if entity.sketch != sketch.id || entity.construction {
+                    if entity.sketch != sketch.id || entity.is_construction() {
                         return None;
                     }
                     named.push((entity, edge));

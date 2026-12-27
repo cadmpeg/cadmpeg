@@ -14,7 +14,8 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use super::bend::Bend;
 use super::bend_wall::{self, holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
 use super::operand::{Links, ReadSelection};
-use super::{property, ObjectRecord, PropertyRecord};
+use super::{ObjectRecord, PropertyRecord};
+use crate::native::property;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadCornerRelief {
@@ -71,7 +72,7 @@ fn read_cut(
     owned: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Result<ReadCut, &'static str>, CodecError> {
-    let form = match super::enumeration_label(ctx, owned, "ReliefSketch")?.as_deref() {
+    let form = match super::enumeration_label(owned, "ReliefSketch") {
         Some("Circle") => ReliefForm::Round,
         Some("Square") => ReliefForm::Square,
         Some("Circle-Scaled" | "Square-Scaled" | "Weld-Scaled") => {

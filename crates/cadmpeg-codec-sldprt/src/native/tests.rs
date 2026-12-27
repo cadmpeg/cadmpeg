@@ -113,7 +113,7 @@ fn emitter_models() -> &'static [crate::native::SldprtNative] {
                 parent,
                 ordinal: 0,
                 offset: 0,
-                family: crate::records::FeatureInputRelationFamily::CircleDiameter,
+                family: crate::classification::FeatureInputRelationFamily::CircleDiameter,
                 class_ref: "sldprt:native:class#0".into(),
                 feature_ref,
                 scalars: crate::records::relation_scalars::RelationScalars::from_refs(
@@ -1014,7 +1014,7 @@ fn circle_run_relation(
         parent: "lane".into(),
         ordinal: 0,
         offset: refs[0].offset,
-        family: crate::records::FeatureInputRelationFamily::CircleDiameter,
+        family: crate::classification::FeatureInputRelationFamily::CircleDiameter,
         class_ref: "class".into(),
         feature_ref: "sketch".into(),
         scalars: crate::records::relation_scalars::RelationScalars::from_refs(

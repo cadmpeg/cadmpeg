@@ -194,10 +194,13 @@ is open (DR-250), and the decoder reports `assembly.motion-binding-assumed`.
 Flag bytes other than `00 00`, and other than `01 00` in a suppressed scope, are
 open (DR-249), and the decoder reports `assembly.no-result-paths-assumed`. The
 operand paths are assumed to name the operands in both cases. A scope with a
-path that skips its wrapper index follows the rule above. The decoder reads each other version-3
-scope that a fixed layout admits with that layout. Where that layout stores no
-facing byte, the decoder reports `assembly.scope-grammar-unread`: the joint
-states no facing, and the joint reference and the flag bytes are not read for it.
+path that skips its wrapper index follows the rule above. When the version-3
+grammar and a fixed layout both read another version-3 scope, the decoder uses
+the grammar. It uses the fixed layout only when that layout alone gives the
+operand paths, or when the grammar does not read the scope. Where that layout
+stores no facing byte, the decoder reports `assembly.scope-grammar-unread`: the
+joint states no facing, and the joint reference and the flag bytes are not read
+for it.
 
 Version 5 uses the same type GUID and field order with these extensions.
 Its joint reference selects type version 6.
@@ -775,12 +778,12 @@ After the six slots, a version-5 joint record stores the u32 kind code, the u32 
 
 A version-3 `Assemble` scope can reference a joint record at another index than the one before the scope. The scope takes its operand paths, and the motion and limits of that joint record, when all of these conditions hold:
 
-- The joint record has type version 5 and no property, and the occurrence lists of its two connectors are those of the two operand paths of the scope, in connector order. At least one list is not empty.
-- No other `Assemble` or `As-built` scope references the joint record, and the record at the index after it is not such a scope.
+- The joint record has type version 5, and the occurrence lists of its two connectors are those of the two operand paths of the scope, in connector order. At least one list is not empty.
+- No other `Assemble` or `As-built` scope names the joint record. An `Assemble` scope whose record the grammar of its version reads names the one joint that the grammar gives. An `As-built` scope names the joint record at the index before it. Without a readable record, an `Assemble` scope names the joint record at the index before it and each joint record to which its bytes can hold a reference.
 - The two flag bytes of the scope tail are `00 00`, or `01 00` in a suppressed scope.
 - Each path that is not a root path leads through all its keys to a projected occurrence.
 
-Another scope with a joint record at another index is open (DR-250). Its connectors keep their frames without an occurrence, and the decoder reports `assembly.connector-operands-assumed` and `assembly.motion-binding-assumed`. A scope that a fixed `Assemble` layout also reads follows the rules for these scopes in "Assembly operands".
+When two scopes name the joint record, the decoder also reports `assembly.joint-claimed-twice`. Another scope with a joint record at another index is open (DR-250). Its connectors keep their frames without an occurrence, and the decoder reports `assembly.connector-operands-assumed` and `assembly.motion-binding-assumed`. A scope that a fixed `Assemble` layout also reads follows the rules for these scopes in "Assembly operands".
 
 A freedom entry stores, in order: the lock byte, an LP-UTF16 expression, an f64, a u32 word, the u32 freedom code, and an f64 value. The first f64 is the maximum of a rotation whose limits are enabled, in radians, and π in every other entry. The word is `3` in an entry whose freedom is not driven; the expression is then empty and the value `0`. The word is `2` in an entry whose freedom is driven by the expression, and the value is the driven coordinate in radians or centimetres. The word can also be `1`, with an empty expression and a value (DR-94).
 

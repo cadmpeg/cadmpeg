@@ -719,25 +719,17 @@ pub(crate) fn parse_records(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
     table_typecode: u32,
-) -> Result<HistoryScan, CodecError> {
+) -> Result<HistoryScan, FramingError> {
     let mut result = HistoryScan::default();
     for record in records {
-        match parse_record(ctx, bytes, record, archive, warnings) {
-            Ok(value) => {
-                result.records.push(value);
-            }
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                warnings.push(format_args!(
-                    "history record at {} degraded: {error}",
-                    record.range.start
-                ));
-
-                result.opaque_records.push(OpaqueRecord {
-                    table_typecode,
-                    record: record.clone(),
-                });
-            }
+        let parsed = parse_record(ctx, bytes, record, archive, warnings);
+        let label = format!("history record at {} degraded", record.range.start);
+        match warnings.optional(parsed, None, label)? {
+            Some(value) => result.records.push(value),
+            None => result.opaque_records.push(OpaqueRecord {
+                table_typecode,
+                record: record.clone(),
+            }),
         }
     }
     Ok(result)
@@ -754,11 +746,8 @@ fn record_keys(records: &[HistoryRecord]) -> Vec<String> {
     records
         .iter()
         .map(|record| {
-            if !record.id.is_nil() && seen.insert(record.id) {
-                format!("{}", record.id)
-            } else {
-                format!("offset-{}", record.source_range.start)
-            }
+            let place = format_args!("offset-{}", record.source_range.start);
+            crate::wire::record_key(&mut seen, record.id, place)
         })
         .collect()
 }

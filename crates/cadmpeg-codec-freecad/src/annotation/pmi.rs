@@ -28,20 +28,18 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
 use super::hosts::{Frame, Host, Hosts, On};
-use super::{
-    bool_property, dimension_type, number_format, optional_scalar_property,
-    optional_vector_property, texts, DimensionType,
+use super::{dimension_type, number_format, optional_scalar_property, texts, DimensionType};
+use crate::drawing_roles::{LinkTargets, Role};
+use crate::facts::{
+    bool_property, codec_name, link_targets, link_text, optional_vector_property, Facts,
 };
-use crate::drawing::{LinkTargets, Role};
-use crate::drawing_content::Measurement;
-use crate::facts::{codec_name, link_targets, link_text, Facts};
 use crate::loss::FreecadLossCode;
 use crate::native::{
     model_id, parse_bool, AnnotationRuntimeType, PropertyRecord, SemanticAnnotationRecord,
@@ -117,10 +115,7 @@ pub(crate) fn transfer(
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in sources.properties {
-        by_owner.entry(&property.owner).or_default().push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(sources.properties);
     let frames = Frames::new(&ir.model.drawings);
     let pixel_leaders = pixel_leaders(sources.gui);
     let program = sources
@@ -133,7 +128,7 @@ pub(crate) fn transfer(
         if let Some(owned) = by_owner.get(record.object.as_str()) {
             if turns_whole(record.kind)
                 && Facts::new(ctx, owned)
-                    .real("Rotation")?
+                    .real("Rotation")
                     .is_some_and(|rotation| rotation.get() != 0.0)
             {
                 turned.insert(record.object.as_str());
@@ -296,19 +291,19 @@ impl Reader<'_, '_> {
         losses: &mut Vec<LossNote>,
     ) -> Result<(), CodecError> {
         use AnnotationRuntimeType as Kind;
-        let text = texts(self.facts.ctx, self.facts.owned, self.record.kind)?;
-        let name = self.facts.text("Label")?.map(NonBlankString::into_string);
-        let visible = self.facts.flag("Visibility")?;
+        let text = texts(self.facts.owned, self.record.kind);
+        let name = self.facts.text("Label").map(NonBlankString::into_string);
+        let visible = self.facts.flag("Visibility");
         if self.record.kind.is_dimension() {
             return self.dimension(name, visible, stated, losses);
         }
         let mut presentation = Presentation::new(None, None, Vec::new());
-        presentation.text_style = self.text_style()?;
+        presentation.text_style = self.text_style();
         match self.record.kind {
             Kind::Annotation | Kind::AnnotationLabel => {
                 presentation.form = Some(PresentationForm::Note);
                 presentation.text = self.lines("LabelText", text);
-                presentation.placement = self.model_point()?.map(Placement::Point);
+                presentation.placement = self.model_point().map(Placement::Point);
             }
             Kind::DrawViewAnnotation | Kind::DrawViewAnnotationPython => {
                 presentation.form = Some(PresentationForm::Note);
@@ -317,14 +312,14 @@ impl Reader<'_, '_> {
                 presentation.text = self.lines("Text", text);
                 presentation.placement = self.placement(losses, Self::offset)?;
                 presentation.anchor = centered(presentation.placement.as_ref());
-                self.rotation(&mut presentation.placement)?;
+                self.rotation(&mut presentation.placement);
             }
             Kind::DrawRichAnno | Kind::DrawRichAnnoPython => {
                 presentation.form = Some(PresentationForm::Note);
                 presentation.text = self.rich_text(text);
                 presentation.placement = self.placement(losses, |reader| {
-                    match bool_property(reader.facts.ctx, reader.facts.owned, "OriginCentered")? {
-                        Some(false) => Ok(None),
+                    match bool_property(reader.facts.owned, "OriginCentered") {
+                        Some(false) => None,
                         _ => {
                             reader
                                 .facts
@@ -345,31 +340,27 @@ impl Reader<'_, '_> {
                 });
                 presentation.placement = self.placement(losses, Self::offset)?;
                 presentation.anchor = centered(presentation.placement.as_ref());
-                self.rotation(&mut presentation.placement)?;
+                self.rotation(&mut presentation.placement);
             }
             Kind::DrawWeldSymbol | Kind::DrawWeldSymbolPython => {
                 presentation.form = Some(PresentationForm::Symbol);
                 presentation.text = self.lines("TailText", text);
                 presentation.placement = self.placement(losses, |reader| {
-                    if reader.since_1_0 {
-                        reader.offset()
-                    } else {
-                        Ok(None)
-                    }
+                    reader.since_1_0.then(|| reader.offset()).flatten()
                 })?;
             }
             Kind::DrawViewBalloon => {
                 presentation.text = self.lines("Text", text);
                 presentation.placement = self.placement(losses, Self::balloon_at)?;
                 presentation.anchor = centered(presentation.placement.as_ref());
-                presentation.form = Some(PresentationForm::Balloon { tip: self.tip()? });
+                presentation.form = Some(PresentationForm::Balloon { tip: self.tip() });
             }
             Kind::DrawLeaderLine | Kind::DrawLeaderLinePython => {
                 let mut path = Vec::new();
                 presentation.placement = self.placement(losses, |reader| {
-                    let (at, points) = reader.leader()?;
+                    let (at, points) = reader.leader();
                     path = points;
-                    Ok(at)
+                    at
                 })?;
                 presentation.form = Some(PresentationForm::Leader { path });
             }
@@ -400,20 +391,19 @@ impl Reader<'_, '_> {
         stated: &mut Stated,
         losses: &mut Vec<LossNote>,
     ) -> Result<(), CodecError> {
-        let ctx = self.facts.ctx;
         let owned = self.facts.owned;
-        let kind = dimension_type(ctx, owned)?;
+        let kind = dimension_type(owned);
         let measurement = self.sources.measurements.get(&self.record.object);
         if self
             .facts
-            .stored("SavedGeometry")?
+            .stored("SavedGeometry")
             .is_some_and(|saved| saved.type_name == "Part::PropertyTopoShapeList")
         {
             self.facts.consumed.insert("SavedGeometry");
         }
-        let mut dimension = PmiDimension::new(self.kind(&kind)?);
+        let mut dimension = PmiDimension::new(self.kind(&kind));
         let angular = dimension.dimension.is_angular();
-        let inverted = self.facts.flag("Inverted")?;
+        let inverted = self.facts.flag("Inverted");
         dimension.nominal = measurement
             .and_then(|measurement| measurement.value)
             .and_then(|value| match inverted {
@@ -422,9 +412,9 @@ impl Reader<'_, '_> {
             })
             .zip(dimension.dimension.quantity())
             .map(|(value, quantity)| Dimension::Literal(PmiValue::from_parts(value, quantity)));
-        dimension.measured = self.measured()?;
-        dimension.along = self.along(&kind, dimension.measured.as_ref())?;
-        let arbitrary_tolerances = self.tolerance(&mut dimension)?;
+        dimension.measured = self.measured();
+        dimension.along = self.along(&kind, dimension.measured.as_ref());
+        let arbitrary_tolerances = self.tolerance(&mut dimension);
         if angular {
             dimension.angle_selection = inverted.map(|inverted| {
                 if inverted {
@@ -439,8 +429,8 @@ impl Reader<'_, '_> {
             dimension.first_side = Some(NonZeroU32::MIN);
         }
 
-        let arbitrary = bool_property(ctx, owned, "Arbitrary")?;
-        let format = self.facts.peek("FormatSpec", "String")?;
+        let arbitrary = bool_property(owned, "Arbitrary");
+        let format = self.facts.peek("FormatSpec", "String");
         let mut number = None;
         let mut text = None;
         if arbitrary == Some(true) {
@@ -456,7 +446,7 @@ impl Reader<'_, '_> {
             number = format.and_then(number_format);
             if let Some(number) = &mut number {
                 self.facts.consumed.insert("FormatSpec");
-                number.unit_shown = self.facts.flag("ShowUnits")?;
+                number.unit_shown = self.facts.flag("ShowUnits");
             }
         }
         let placement = self.placement(losses, Self::offset)?;
@@ -464,18 +454,18 @@ impl Reader<'_, '_> {
         let display = DimensionDisplay {
             number_format: number,
             negated: inverted.filter(|_| !angular),
-            line_directions: self.line_directions(placement.is_some() && !angular)?,
+            line_directions: self.line_directions(placement.is_some() && !angular),
             anchors: measurement
                 .filter(|_| in_view)
                 .map(|measurement| measurement.anchors.clone())
                 .unwrap_or_default(),
-            line_at: None,
+            ..DimensionDisplay::new()
         };
         let id = annotation_id(&self.record.object, "dimension")?;
         let mut presentation = Presentation::new(text, placement, vec![id.clone()]);
         presentation.anchor = centered(presentation.placement.as_ref());
         presentation.form = Some(PresentationForm::Dimension(display));
-        presentation.text_style = self.text_style()?;
+        presentation.text_style = self.text_style();
         presentation.assets = self
             .facts
             .assets(self.sources.entries, &mut stated.assets)?;
@@ -567,7 +557,7 @@ impl Reader<'_, '_> {
     fn placement(
         &mut self,
         losses: &mut Vec<LossNote>,
-        at: impl FnOnce(&mut Self) -> Result<Option<FiniteVector<2>>, CodecError>,
+        at: impl FnOnce(&mut Self) -> Option<FiniteVector<2>>,
     ) -> Result<Option<Placement>, CodecError> {
         let Some(host) = self.host else {
             return Ok(None);
@@ -595,7 +585,7 @@ impl Reader<'_, '_> {
             On::Drawing { .. } => false,
         };
         let at = if host.positions() && !moved {
-            at(self)?
+            at(self)
         } else {
             None
         };
@@ -626,38 +616,30 @@ impl Reader<'_, '_> {
         }))
     }
 
-    fn offset(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
-        let position = self.position()?;
+    fn offset(&mut self) -> Option<FiniteVector<2>> {
+        let position = self.position();
         if position.is_some() {
             self.facts.consumed.extend(["X", "Y"]);
         }
-        Ok(position)
+        position
     }
 
-    fn position(&self) -> Result<Option<FiniteVector<2>>, CodecError> {
-        let coordinate = |name| -> Result<Option<f64>, CodecError> {
-            Ok(self
-                .facts
-                .peek(name, "Float")?
-                .and_then(|text| text.parse().ok()))
-        };
-        Ok(coordinate("X")?
-            .zip(coordinate("Y")?)
-            .and_then(|(x, y)| FiniteVector::new([x, y])))
+    fn position(&self) -> Option<FiniteVector<2>> {
+        let coordinate = |name| self.facts.peek(name, "Float")?.parse().ok();
+        FiniteVector::new([coordinate("X")?, coordinate("Y")?])
     }
 
-    fn rotation(&mut self, placement: &mut Option<Placement>) -> Result<(), CodecError> {
+    fn rotation(&mut self, placement: &mut Option<Placement>) {
         if !self.host.is_some_and(Host::positions) {
-            return Ok(());
+            return;
         }
-        let degrees = self.facts.real("Rotation")?;
+        let degrees = self.facts.real("Rotation");
         let angle = degrees.and_then(|degrees| Angle::new(degrees.get().to_radians()));
         if let Some(Placement::Drawing { rotation, .. } | Placement::Annotation { rotation, .. }) =
             placement
         {
             *rotation = angle;
         }
-        Ok(())
     }
 
     fn view(&self) -> Option<&DrawingId> {
@@ -675,66 +657,64 @@ impl Reader<'_, '_> {
         }
     }
 
-    fn balloon_at(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
-        let Some(scale) = self.view().and_then(|view| self.frames.scale(view)) else {
-            return Ok(None);
-        };
-        let at = self.position()?.and_then(|position| {
+    fn balloon_at(&mut self) -> Option<FiniteVector<2>> {
+        let scale = self.view().and_then(|view| self.frames.scale(view))?;
+        let at = self.position().and_then(|position| {
             let [x, y] = position.get();
             FiniteVector::new([x * scale.get(), y * scale.get()])
         });
         if at.is_some() {
             self.facts.consumed.extend(["X", "Y"]);
         }
-        Ok(at)
+        at
     }
 
-    fn tip(&mut self) -> Result<Option<FiniteVector<2>>, CodecError> {
+    fn tip(&mut self) -> Option<FiniteVector<2>> {
         let framed = self
             .view()
             .is_some_and(|view| self.since_1_0 || self.frames.is_upright(view));
         if !framed {
-            return Ok(None);
+            return None;
         }
-        let x = self.facts.peek("OriginX", "Float")?;
-        let y = self.facts.peek("OriginY", "Float")?;
+        let x = self.facts.peek("OriginX", "Float");
+        let y = self.facts.peek("OriginY", "Float");
         let tip = x
             .zip(y)
             .and_then(|(x, y)| FiniteVector::new([x.parse().ok()?, y.parse().ok()?]));
         if tip.is_some() {
             self.facts.consumed.extend(["OriginX", "OriginY"]);
         }
-        Ok(tip)
+        tip
     }
 
-    fn leader(&mut self) -> Result<(Option<FiniteVector<2>>, Vec<FiniteVector<2>>), CodecError> {
+    fn leader(&mut self) -> (Option<FiniteVector<2>>, Vec<FiniteVector<2>>) {
         let nothing = (None, Vec::new());
         let Some((view, scale)) = self
             .view()
             .and_then(|view| Some((view, self.frames.scale(view)?.get())))
         else {
-            return Ok(nothing);
+            return nothing;
         };
         let Some(rotation) = self.frames.rotation(view) else {
-            return Ok(nothing);
+            return nothing;
         };
-        let flag = |name| bool_property(self.facts.ctx, self.facts.owned, name);
-        let rotates = flag("RotatesWithParent")?;
-        let scalable = flag("Scalable")? == Some(true);
-        let horizontal = flag("AutoHorizontal")? == Some(true);
+        let flag = |name| bool_property(self.facts.owned, name);
+        let rotates = flag("RotatesWithParent");
+        let scalable = flag("Scalable") == Some(true);
+        let horizontal = flag("AutoHorizontal") == Some(true);
         let turned = rotation != 0.0;
         if turned && rotates.is_none() {
-            return Ok(nothing);
+            return nothing;
         }
         let turn = |[x, y]: [f64; 2], angle: f64| {
             let (sin, cos) = angle.sin_cos();
             [x * cos - y * sin, x * sin + y * cos]
         };
-        let Some(attach) = self.position()?.map(|position| {
+        let Some(attach) = self.position().map(|position| {
             let [x, y] = position.get();
             turn([x * scale, y * scale], rotation)
         }) else {
-            return Ok(nothing);
+            return nothing;
         };
         self.facts.consumed.extend(["X", "Y"]);
         let at = FiniteVector::new(attach);
@@ -743,7 +723,7 @@ impl Reader<'_, '_> {
             .points("WayPoints")
             .filter(|_| !(pixels || turned && horizontal))
         else {
-            return Ok((at, Vec::new()));
+            return (at, Vec::new());
         };
         let angle = if rotates == Some(true) { rotation } else { 0.0 };
         let size = if scalable { scale } else { 1.0 };
@@ -767,51 +747,35 @@ impl Reader<'_, '_> {
             .map(|[x, y]| FiniteVector::new([attach[0] + x, attach[1] + y]))
             .collect::<Option<Vec<_>>>();
         let Some(path) = path else {
-            return Ok((at, Vec::new()));
+            return (at, Vec::new());
         };
         self.facts.consumed.insert("WayPoints");
         self.facts.consume_typed(
             &["Scalable", "RotatesWithParent", "AutoHorizontal"],
             "App::PropertyBool",
         );
-        Ok((at, path))
+        (at, path)
     }
 
     fn points(&self, name: &str) -> Option<Vec<FiniteVector<3>>> {
-        let property = self.facts.stored(name).ok()??;
+        let property = self.facts.stored(name)?;
         crate::product::parse_vector_list(property, self.sources.entries).ok()
     }
 
-    fn model_point(&mut self) -> Result<Option<FinitePoint3>, CodecError> {
-        let vector = |reader: &Self, name| {
-            let vector = optional_vector_property(
-                reader.facts.ctx,
-                reader.facts.owned,
-                name,
-                &["App::PropertyVector"],
-            )?;
-            if vector.is_some_and(|vector| vector.iter().any(|value| !value.is_finite())) {
-                return Err(CodecError::Malformed(
-                    "annotation position contains a non-finite coordinate".into(),
-                ));
-            }
-            Ok(vector)
-        };
+    fn model_point(&mut self) -> Option<FinitePoint3> {
+        let vector = |name| optional_vector_property(self.facts.owned, name);
         let [x, y, z] = if self.record.kind == AnnotationRuntimeType::Annotation {
-            let Some(position) = vector(self, "Position")? else {
-                return Ok(None);
-            };
+            let position = vector("Position")?;
             self.facts.consumed.insert("Position");
-            position
+            position.get()
         } else {
-            let base = vector(self, "BasePosition")?.unwrap_or_default();
-            let Some(text) = vector(self, "TextPosition")? else {
-                return Ok(None);
-            };
+            let base = vector("BasePosition").map_or([0.0; 3], FiniteVector::get);
+            let text = vector("TextPosition")?;
             self.facts.consumed.insert("TextPosition");
+            let text = text.get();
             [base[0] + text[0], base[1] + text[1], base[2] + text[2]]
         };
-        Ok(FinitePoint3::new(cadmpeg_ir::math::Point3 { x, y, z }))
+        FinitePoint3::new(cadmpeg_ir::math::Point3 { x, y, z })
     }
 
     fn lines(&mut self, name: &'static str, lines: Option<Vec<String>>) -> Option<String> {
@@ -829,41 +793,42 @@ impl Reader<'_, '_> {
         (!shown.trim().is_empty()).then_some(shown)
     }
 
-    fn text_style(&mut self) -> Result<Option<TextStyle>, CodecError> {
+    fn text_style(&mut self) -> Option<TextStyle> {
         let sized = self
             .facts
-            .stored("TextSize")?
+            .stored("TextSize")
             .is_some_and(|property| property.type_name == "App::PropertyLength");
         let height = if sized && !self.em_heights {
-            self.facts.length("TextSize")?
+            self.facts.length("TextSize")
         } else {
             None
         };
         let written = self
             .facts
-            .stored("Font")?
+            .stored("Font")
             .is_some_and(|property| property.type_name == "App::PropertyFont");
         let font_family = if written {
-            self.facts.text("Font")?.map(NonBlankString::into_string)
+            self.facts.text("Font").map(NonBlankString::into_string)
         } else {
             None
         };
         let style = TextStyle {
             height,
             font_family,
+            ..TextStyle::new()
         };
-        Ok((!style.is_empty()).then_some(style))
+        (!style.is_empty()).then_some(style)
     }
 
-    fn kind(&mut self, kind: &DimensionType) -> Result<PmiDimensionKind, CodecError> {
+    fn kind(&mut self, kind: &DimensionType) -> PmiDimensionKind {
         if self.record.kind == AnnotationRuntimeType::DrawViewDimExtent {
-            return Ok(PmiDimensionKind::Extent);
+            return PmiDimensionKind::Extent;
         }
         if !matches!(kind, DimensionType::DistanceX | DimensionType::DistanceY) {
             self.facts
                 .consume_typed(&["Type"], "App::PropertyEnumeration");
         }
-        Ok(match kind {
+        match kind {
             DimensionType::Distance | DimensionType::DistanceX | DimensionType::DistanceY => {
                 PmiDimensionKind::Linear
             }
@@ -871,19 +836,19 @@ impl Reader<'_, '_> {
             DimensionType::Diameter => PmiDimensionKind::Diameter,
             DimensionType::Angle | DimensionType::Angle3Pt => PmiDimensionKind::Angular,
             DimensionType::Area => PmiDimensionKind::Area {
-                holes_excluded: self.facts.flag("UseActualArea")?,
+                holes_excluded: self.facts.flag("UseActualArea"),
             },
             DimensionType::Other(value) => PmiDimensionKind::Native(NativeName {
                 codec: cadmpeg_ir::codec_id!("fcstd"),
                 value: value.clone(),
             }),
-        })
+        }
     }
 
-    fn measured(&mut self) -> Result<Option<MeasuredIn>, CodecError> {
+    fn measured(&mut self) -> Option<MeasuredIn> {
         let measured = match self
             .facts
-            .peek_selection("MeasureType", &["True", "Projected"])?
+            .peek_selection("MeasureType", &["True", "Projected"])
         {
             Some("True") => Some(MeasuredIn::Model),
             Some("Projected") => self.view().cloned().map(MeasuredIn::View),
@@ -892,62 +857,55 @@ impl Reader<'_, '_> {
         if measured.is_some() {
             self.facts.consumed.insert("MeasureType");
         }
-        Ok(measured)
+        measured
     }
 
     fn along(
         &mut self,
         kind: &DimensionType,
         measured: Option<&MeasuredIn>,
-    ) -> Result<Option<MeasuredAlong>, CodecError> {
+    ) -> Option<MeasuredAlong> {
         if !matches!(measured, Some(MeasuredIn::View(_))) {
-            return Ok(None);
+            return None;
         }
         if self.record.kind == AnnotationRuntimeType::DrawViewDimExtent {
-            let along = match self.facts.peek("DirExtent", "Integer")? {
+            let along = match self.facts.peek("DirExtent", "Integer") {
                 Some("0") => MeasuredAlong::SheetX,
                 Some("1") => MeasuredAlong::SheetY,
-                _ => return Ok(None),
+                _ => return None,
             };
             self.facts.consumed.insert("DirExtent");
-            return Ok(Some(along));
+            return Some(along);
         }
         let along = match kind {
             DimensionType::DistanceX => MeasuredAlong::SheetX,
             DimensionType::DistanceY => MeasuredAlong::SheetY,
-            _ => return Ok(None),
+            _ => return None,
         };
         self.facts.consumed.insert("Type");
-        Ok(Some(along))
+        Some(along)
     }
 
-    fn tolerance(&mut self, dimension: &mut PmiDimension) -> Result<bool, CodecError> {
-        let basic = self.facts.flag("TheoreticalExact")? == Some(true);
-        let ctx = self.facts.ctx;
+    fn tolerance(&mut self, dimension: &mut PmiDimension) -> bool {
+        let basic = self.facts.flag("TheoreticalExact") == Some(true);
         let owned = self.facts.owned;
-        let texts = bool_property(ctx, owned, "ArbitraryTolerances")?;
+        let texts = bool_property(owned, "ArbitraryTolerances");
         if texts == Some(false) {
             self.facts.consumed.insert("ArbitraryTolerances");
         }
         let texts = texts == Some(true);
-        let equal = bool_property(ctx, owned, "EqualTolerance")? == Some(true);
+        let equal = bool_property(owned, "EqualTolerance") == Some(true);
         let quantity = dimension.dimension.quantity();
-        let deviation = |name| -> Result<Option<f64>, CodecError> {
-            let value = optional_scalar_property(ctx, owned, name, TOLERANCE_TYPES)?;
-            let value = value.map(|value| {
-                if quantity == Some(PmiQuantity::Angle) {
-                    value.to_radians()
-                } else {
-                    value
-                }
-            });
-            if value.is_some_and(|value| !value.is_finite()) {
-                return Err(CodecError::malformed("dimension tolerance must be finite"));
-            }
-            Ok(value)
+        let deviation = |name| {
+            let value = optional_scalar_property(owned, name, TOLERANCE_TYPES)?.get();
+            Some(if quantity == Some(PmiQuantity::Angle) {
+                value.to_radians()
+            } else {
+                value
+            })
         };
-        let over = deviation("OverTolerance")?;
-        let under = deviation("UnderTolerance")?;
+        let over = deviation("OverTolerance");
+        let under = deviation("UnderTolerance");
         let upper = over;
         let lower = if equal { over.map(|over| -over) } else { under };
         let limits = (upper.unwrap_or(0.0), lower.unwrap_or(0.0));
@@ -978,39 +936,30 @@ impl Reader<'_, '_> {
             self.facts
                 .consume_typed(&["EqualTolerance"], "App::PropertyBool");
         }
-        Ok(texts)
+        texts
     }
 
-    fn line_directions(&mut self, admitted: bool) -> Result<Option<LineDirections>, CodecError> {
-        match bool_property(self.facts.ctx, self.facts.owned, "AngleOverride")? {
+    fn line_directions(&mut self, admitted: bool) -> Option<LineDirections> {
+        match bool_property(self.facts.owned, "AngleOverride") {
             Some(true) if admitted => {}
             Some(false) => {
                 self.facts.consumed.insert("AngleOverride");
-                return Ok(None);
+                return None;
             }
-            _ => return Ok(None),
+            _ => return None,
         }
-        let angle = |reader: &Self, name| -> Result<Option<Angle>, CodecError> {
-            let degrees = optional_scalar_property(
-                reader.facts.ctx,
-                reader.facts.owned,
-                name,
-                &["App::PropertyAngle"],
-            )?;
-            Ok(degrees.and_then(|degrees| Angle::new(degrees.to_radians())))
+        let angle = |name| {
+            let degrees = optional_scalar_property(self.facts.owned, name, &["App::PropertyAngle"]);
+            degrees.and_then(|degrees| Angle::new(degrees.get().to_radians()))
         };
-        let Some((dimension_line, extension_lines)) =
-            angle(self, "LineAngle")?.zip(angle(self, "ExtensionAngle")?)
-        else {
-            return Ok(None);
-        };
+        let (dimension_line, extension_lines) = angle("LineAngle").zip(angle("ExtensionAngle"))?;
         self.facts
             .consumed
             .extend(["AngleOverride", "LineAngle", "ExtensionAngle"]);
-        Ok(Some(LineDirections {
+        Some(LineDirections {
             dimension_line,
             extension_lines,
-        }))
+        })
     }
 
     fn targets(&mut self, kind: &PmiDimensionKind) -> Vec<InstanceTarget<PmiTarget>> {
@@ -1110,17 +1059,16 @@ fn annotation_id(object: &str, part: &str) -> Result<PmiId, CodecError> {
 }
 
 fn quantity_option(value: f64, quantity: Option<PmiQuantity>) -> Option<NativeOption> {
-    match quantity {
-        Some(PmiQuantity::Length) => Some(NativeOption::Length(Dimension::Literal(Length::new(
-            value,
-        )?))),
-        Some(PmiQuantity::Angle) => {
-            Some(NativeOption::Angle(Dimension::Literal(Angle::new(value)?)))
-        }
-        _ => Some(NativeOption::Real(Dimension::Literal(FiniteReal::new(
-            value,
-        )?))),
-    }
+    let value = FiniteReal::new(value)?;
+    Some(match quantity {
+        Some(quantity) => NativeOption::measured(PmiValue::from_parts(value, quantity)),
+        None => NativeOption::Real(Dimension::Literal(value)),
+    })
+}
+
+pub(crate) struct Measurement {
+    pub(crate) value: Option<FiniteReal>,
+    pub(crate) anchors: Vec<FiniteVector<2>>,
 }
 
 #[cfg(test)]

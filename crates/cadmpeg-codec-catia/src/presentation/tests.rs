@@ -29,15 +29,7 @@ use crate::test_support::test_scene_tree::{
 use crate::test_support::with_service_context;
 
 fn body(id: &str, kind: BodyKind) -> Body {
-    Body {
-        id: BodyId::mint(id.to_owned()).expect("id"),
-        kind,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }
+    Body::new(BodyId::mint(id.to_owned()).expect("id"), kind)
 }
 
 fn model(bodies: &[(&str, BodyKind)]) -> CadIr {

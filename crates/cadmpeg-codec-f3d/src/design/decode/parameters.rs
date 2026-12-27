@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design parameter, owner, and companion frames.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use crate::container::ContainerScan;
 use crate::design::decode::body::decode_stream;
@@ -29,7 +29,7 @@ use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::indexed_companion_record_prefix as companion_prefix;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::typed_reference_companion_prefix as typed_companion;
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -103,6 +103,7 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let bytes = scan.entry_bytes(&entry.name)?;
+        let offsets = scan.design_record_offsets(&entry.name)?;
         let tail_targets = parameter_tail_targets(scan, &entry.name)?;
         let mut position = 0usize;
         let mut emitted_record_indices = HashSet::new();
@@ -111,8 +112,8 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
         let mut driven_flag_count = 0usize;
         let mut unowned = Vec::new();
         let mut header_flagged = Vec::new();
-        while let Some(at) = next_indexed_record_offset(bytes, position) {
-            let end = next_indexed_record_offset(bytes, at + 11).unwrap_or(bytes.len());
+        while let Some(at) = offsets.next_offset(position) {
+            let end = offsets.next_offset(at + 11).unwrap_or(bytes.len());
             let frame = &bytes[at..end];
             let grammar = parse_design_parameter(frame)?;
             let refused = grammar.is_some() && tail_targets.refuses(frame);
@@ -1026,11 +1027,7 @@ fn compact_trailer_parameter(
     };
     let evaluated_value = View::f64_le_at(payload, name_end)?;
     let tail_start = name_end.checked_add(8)?;
-    if !is_parameter_tail(payload.get(tail_start..)?)
-        || source_kind.is_empty()
-        || (document
-            && !cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind))
-    {
+    if !is_parameter_tail(payload.get(tail_start..)?) || source_kind.is_empty() {
         return None;
     }
     Some(Ok(ParsedDesignParameter {
@@ -1038,7 +1035,7 @@ fn compact_trailer_parameter(
         record_index,
         source_ordinal,
         source_kind,
-        document: None,
+        document: document.then_some(true),
         owner_record_index,
         family_discriminator: None,
         discriminator_offset: 0,
@@ -1308,8 +1305,8 @@ fn parse_typed_compact_design_parameter(
         };
         let evaluated_value = View::f64_le_at(payload, name_end)?;
         if source_kind.is_empty()
-            || owner_record_index.is_none()
-                != cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind)
+            || (owner_record_index.is_some()
+                && cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind))
         {
             return None;
         }
@@ -1318,7 +1315,7 @@ fn parse_typed_compact_design_parameter(
             record_index,
             source_ordinal,
             source_kind,
-            document: None,
+            document: owner_record_index.is_none().then_some(true),
             owner_record_index,
             family_discriminator: None,
             discriminator_offset: 0,

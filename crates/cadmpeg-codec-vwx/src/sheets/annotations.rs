@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{utf16le, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::document::CadIr;
@@ -26,8 +26,7 @@ use crate::tables::DocumentTables;
 
 use super::drawings::{placement_for_record, DrawingsIndex};
 use super::offsets::{
-    decode_utf16le_cstr_printable, decode_utf16le_strict, dimension_layout, text_layout,
-    DimensionLayout, TextLayout,
+    decode_utf16le_cstr_printable, dimension_layout, text_layout, DimensionLayout, TextLayout,
 };
 
 const FONT_TABLE_KIND: u8 = 74;
@@ -195,7 +194,7 @@ fn parse_text_record(payload: &[u8], tl: TextLayout, fonts: &FontTable) -> TextP
     let Some(char_start) = cc.checked_mul(2).and_then(|v| payload.len().checked_sub(v)) else {
         return TextParseResult::Damaged;
     };
-    let Some(raw_text) = decode_utf16le_strict(&payload[char_start..]) else {
+    let Some(raw_text) = utf16le(&payload[char_start..]) else {
         return TextParseResult::Damaged;
     };
     let text = raw_text.replace("\r\n", "\n").replace('\r', "\n");
@@ -244,6 +243,7 @@ fn build_text_style(
     let style = TextStyle {
         height,
         font_family,
+        ..TextStyle::new()
     };
     (!style.is_empty()).then_some(style)
 }
@@ -832,11 +832,8 @@ fn emit_dimension(
         anchors.push(a2);
     }
     let display = DimensionDisplay {
-        number_format: None,
-        negated: None,
-        line_directions: None,
         anchors,
-        line_at: None,
+        ..DimensionDisplay::new()
     };
 
     let (text, at, rotation, anchor, style_parts) = match decoded_child {

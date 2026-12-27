@@ -1523,10 +1523,8 @@ impl<'r, 'a> Reader<'r, 'a> {
         let depth = length(depth)?;
         let standard = match (standard, self.text(record, "ThreadDescription")) {
             (Some(standard), Some(size)) => Some(StandardSize {
-                standard,
-                kind: None,
                 size: Some(Dimension::Literal(size)),
-                class: None,
+                ..StandardSize::new(standard)
             }),
             (standard, size) => {
                 for (name, text) in [(standard_key, standard), ("ThreadDescription", size)] {
@@ -1543,11 +1541,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             standard,
             major_diameter: major.map(dimension),
             minor_diameter: minor.map(dimension),
-            pitch_diameter: None,
             pitch: pitch.map(dimension),
             hand: (sense == Some(0)).then_some(Hand::Right),
             length: depth.map(|depth| ThreadLength::Blind(dimension(depth))),
-            modeled: None,
+            ..ThreadSpec::new()
         })
     }
 
@@ -1583,8 +1580,8 @@ impl<'r, 'a> Reader<'r, 'a> {
             "HoleCounterDrilledType" => Some(Recess {
                 neck: interior.map(|angle| Cone {
                     diameter: diameter.clone(),
-                    depth: None,
                     angle: Some(angle),
+                    ..Cone::new()
                 }),
                 head: Some(HoleHead::Counterbore { diameter, depth }),
                 taper: None,
@@ -1600,6 +1597,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                         diameter,
                         depth,
                         angle,
+                        ..Cone::new()
                     })),
                     ..Recess::default()
                 })
@@ -1646,7 +1644,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     if let Some((set, seen)) = before {
                         let new = edges.into_iter().filter(|edge| seen.insert(edge.entity_id));
                         set.edges.extend(new);
-                        if ribbon.class() == VARIABLE_RIBBON {
+                        if ribbon.class() == VARIABLE_RIBBON && set.size.is_none() {
                             self.open.blend_sizes.push(ribbon.object.id.clone());
                         }
                         continue;
@@ -1692,7 +1690,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     size: size.map(BallRadius::Constant),
                 })
             }
-            VARIABLE_RIBBON if lacks(ribbon, &[RADII]) => Ok(StoredSize::Absent),
+            VARIABLE_RIBBON if lacks(ribbon, &[RADII, "Radius"]) => Ok(StoredSize::Absent),
             VARIABLE_RIBBON => {
                 let mut stations = Vec::new();
                 for stored in self.records(ribbon, RADII) {

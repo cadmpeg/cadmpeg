@@ -35,10 +35,11 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::carchive::reader::V;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 use super::mates::sides::MateSide;
 use super::mates::{MateAlignment, MateRecord};
-use super::METRES_TO_MILLIMETRES;
 
 const EPS_DIRECTION_LENGTH: f64 = 1e-12;
 const EPS_FRAME_TRANSLATION: f64 = 1e-6;
@@ -139,12 +140,12 @@ impl Tree {
                 .cmp(names.iter().copied())
                 .is_lt()
         });
-        let mut found = self.by_name[first..]
-            .iter()
-            .map(|&index| &self.paths[index])
-            .take_while(|path| path.names == names);
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
+        sole(
+            self.by_name[first..]
+                .iter()
+                .map(|&index| &self.paths[index])
+                .take_while(|path| path.names == names),
+        )
     }
 
     fn placed(&self, frame: &[f64]) -> Option<&Placed> {
@@ -155,7 +156,7 @@ impl Tree {
             }
             _ => return None,
         };
-        let [tx, ty, tz] = [tx, ty, tz].map(|value| value * METRES_TO_MILLIMETRES);
+        let [tx, ty, tz] = [tx, ty, tz].map(|value| value * NATIVE_TO_IR);
         let stated = Transform::affine([
             [r00, r10, r20, tx],
             [r01, r11, r21, ty],
@@ -164,17 +165,17 @@ impl Tree {
         let first = self
             .by_x
             .partition_point(|(x, _)| x - tx < -EPS_FRAME_TRANSLATION);
-        let mut found = self.by_x[first..]
-            .iter()
-            .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
-            .map(|&(_, index)| &self.paths[index])
-            .filter(|path| {
-                path.world.is_some_and(|world| {
-                    world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
-                })
-            });
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
+        sole(
+            self.by_x[first..]
+                .iter()
+                .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
+                .map(|&(_, index)| &self.paths[index])
+                .filter(|path| {
+                    path.world.is_some_and(|world| {
+                        world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
+                    })
+                }),
+        )
     }
 
     fn root_occurrence(&self, occurrence: &OccurrenceId) -> Option<&Placed> {
@@ -291,7 +292,7 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
         instance,
         name,
         kind,
-        origin: origin.map(|point| point.map(|value| value * METRES_TO_MILLIMETRES)),
+        origin: origin.map(|point| point.map(|value| value * NATIVE_TO_IR)),
         axis,
         lost,
     }
@@ -337,13 +338,10 @@ impl Operand<'_> {
             return None;
         }
         Some(Picked {
-            target: PickTarget::Native { within: None },
             context: self.path.map(Placed::context),
             native,
-            domain: None,
             witness,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         })
     }
 
@@ -419,11 +417,7 @@ fn named(picks: Vec<Picked>) -> OrderedSelection {
 }
 
 fn unread() -> OrderedSelection {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Current, Picks::Unread)
 }
 
 fn native_name(text: String) -> Option<NativeName> {
@@ -787,12 +781,7 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
                 Pairwise::Rigid => JointKind::Motion {
                     motion: JointMotion::Rigid,
                     axes: None,
-                    offset: JointOffset {
-                        x: None,
-                        y: None,
-                        z: None,
-                        angle: None,
-                    },
+                    offset: JointOffset::new(),
                     limits: Vec::new(),
                     drives: Vec::new(),
                 },
@@ -852,31 +841,22 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
             .push(format!("{label} (alignment word 0)"));
     }
     let joint = Joint {
-        connectors,
-        kind,
         alignment: match record.alignment {
             Some(MateAlignment::Aligned) => Some(Alignment::Aligned),
             Some(MateAlignment::AntiAligned) => Some(Alignment::Opposed),
             Some(MateAlignment::None) | None => None,
         },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Joint::new(connectors, kind)
     };
     Feature {
-        id: feature_id(record),
         name: (!record.name.is_empty()).then(|| record.name.clone()),
         suppressed: record.suppressed.map(Dimension::Literal),
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Joint(Box::new(joint)),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
         native_ref: cadmpeg_ir::native::native_record_id(record.id.clone()),
+        ..Feature::new(
+            feature_id(record),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
+        )
     }
 }
 
@@ -884,13 +864,13 @@ fn concentric_third(form: &Form, operands: &[Operand<'_>]) -> Option<usize> {
     if !form.concentric() || operands.len() != 3 {
         return None;
     }
-    let mut other = operands
-        .iter()
-        .enumerate()
-        .filter(|(_, operand)| !operand.kind.axial())
-        .map(|(index, _)| index);
-    let third = other.next()?;
-    other.next().is_none().then_some(third)
+    sole(
+        operands
+            .iter()
+            .enumerate()
+            .filter(|(_, operand)| !operand.kind.axial())
+            .map(|(index, _)| index),
+    )
 }
 
 fn native_kind(class: &str) -> JointKind {

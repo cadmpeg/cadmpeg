@@ -65,7 +65,7 @@ fn body_ids(ir: &CadIr) -> Vec<&BodyId> {
 }
 
 fn unlisted_findings(ir: &CadIr) -> usize {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -209,13 +209,7 @@ fn a_stored_body_that_an_evaluation_holds_leaves_without_an_unstated_loss() {
         ..Default::default()
     };
     ir.design.evaluations.push(Evaluation {
-        id: mint::<EvaluationId>("sldprt:model:evaluation#7:1"),
-        scope: ir.model.product_definitions[0].id.clone(),
         configuration: Some(configuration.clone()),
-        of: Evaluated::State(Position::Start(mint::<ContainerId>(
-            "sldprt:model:container#timeline",
-        ))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -223,7 +217,14 @@ fn a_stored_body_that_an_evaluation_holds_leaves_without_an_unstated_loss() {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            mint::<EvaluationId>("sldprt:model:evaluation#7:1"),
+            ir.model.product_definitions[0].id.clone(),
+            Evaluated::State(Position::Start(mint::<ContainerId>(
+                "sldprt:model:container#timeline",
+            ))),
+            EvaluationStatus::Current,
+        )
     });
 
     let losses = drop_unstated(&mut ir, &HashMap::from([(stored.clone(), 1)]));

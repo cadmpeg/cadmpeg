@@ -102,7 +102,7 @@ fn the_default_tree_takes_the_native_identifiers_and_user_objects_follow_it() {
         ("Comments", 8),
         ("Solid Bodies", 9),
         ("Surface Bodies", 10),
-        (super::MATERIAL_NAME, 11),
+        (super::nodes::MATERIAL.name, 11),
         ("Ambient", 12),
         ("Directional1", 13),
         ("Directional2", 14),
@@ -357,4 +357,36 @@ fn cstring_at(bytes: &[u8], text: &str) -> usize {
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+}
+
+#[test]
+fn the_right_plane_keeps_the_signs_of_its_zeros() {
+    let streams = streams(0);
+    let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
+    let rotation = [-0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0]
+        .map(f64::to_le_bytes)
+        .concat();
+    assert!(resolved
+        .windows(rotation.len())
+        .any(|window| window == rotation));
+}
+
+#[test]
+fn the_keywords_of_a_sketch_state_its_dimensions() {
+    let (streams, _) = extruded_top_sketch_streams();
+    let keywords = stream(&streams, "swXmlContents/KeyWords");
+    let text = std::str::from_utf8(&keywords[1..]).expect("UTF-8");
+    let document = roxmltree::Document::parse(text).expect("XML");
+    let sketch = document
+        .descendants()
+        .find(|node| node.attribute("Name") == Some("Sketch1"))
+        .expect("the sketch");
+    let dimensions = sketch
+        .children()
+        .map(|node| (node.attribute("Name"), node.text()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        dimensions,
+        [(Some("d1"), Some("<MOD-DIAM>10")), (Some("d2"), Some("10"))]
+    );
 }

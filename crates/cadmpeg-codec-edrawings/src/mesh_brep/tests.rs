@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic meshes through [`add_mesh_body`].
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::validate::validate_neutral;
 
 use super::{
     add_mesh_body, repair, weld, MeshBrepError, MeshBrepOptions, MeshBrepSummary, MeshInput,
@@ -1014,4 +1014,20 @@ fn fine_weld_is_skipped_when_extent_raises_it_above_requested() {
     assert!(!summary.fine_weld);
     assert_eq!(body_kind(&ir), BodyKind::Sheet);
     assert_valid(&ir);
+}
+
+#[test]
+fn a_triangle_that_a_closed_crack_collapses_is_counted() {
+    let (mut positions, mut triangles) = grid_cube(1, 0.0);
+    for p in &mut positions[4..8] {
+        p[2] += 0.004;
+    }
+    let (_, without) = convert(&positions, &triangles).unwrap();
+    assert_eq!(without.dropped_degenerate_triangles, 0);
+    let [x, y, z] = positions[0];
+    let first = index(positions.len());
+    positions.extend([[x, y, z], [x, y, z - 0.004], [x - 5.0, y - 5.0, z]]);
+    triangles.push([first, first + 1, first + 2]);
+    let (_, with) = convert(&positions, &triangles).unwrap();
+    assert_eq!(with.dropped_degenerate_triangles, 1, "{with:?}");
 }

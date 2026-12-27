@@ -171,7 +171,7 @@ fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) 
     if let ReadProfile::Unresolved(_) = &read {
         return super::operand::PROFILE_CARRIERS
             .iter()
-            .find_map(|name| super::property(properties, name))
+            .find_map(|name| crate::native::property(properties, name))
             .map_or(read, |property| ReadProfile::Native(property.id.clone()));
     }
     read
@@ -188,13 +188,13 @@ fn part_extrusion(
         draft(required!(taper_angle(ctx, properties, PART_FORWARD.taper)?)),
         draft(required!(taper_angle(ctx, properties, PART_REVERSE.taper)?)),
     ];
-    let stored_class = match super::property(properties, "FaceMakerClass") {
+    let stored_class = match crate::native::property(properties, "FaceMakerClass") {
         Some(property) => super::string_property_value(ctx, property)?,
         None => None,
     };
     let raw_direction = super::vector_property(ctx, properties, "Dir")?;
     let direction_magnitude = raw_direction.map(|direction| direction.get().norm());
-    let direction_mode = required!(super::enumeration_selector(ctx, properties, "DirMode", 0)?);
+    let direction_mode = required!(super::enumeration_selector(properties, "DirMode", 0));
     let (vector, source) = match direction_mode {
         0 => (
             Some(required!(UnitVector3::normalized(
@@ -203,7 +203,7 @@ fn part_extrusion(
             ReadDirectionSource::Custom,
         ),
         1 => {
-            let reference = required!(super::property(properties, "DirLink"));
+            let reference = required!(crate::native::property(properties, "DirLink"));
             if reference.links().len() != 1 {
                 return Ok(None);
             }
@@ -246,9 +246,9 @@ fn part_extrusion(
         None if reversed => ReadDirection::ReversedProfileNormal,
         None => ReadDirection::ProfileNormal,
     };
-    let face_maker = if super::property(properties, "FaceMakerClass").is_some() {
+    let face_maker = if crate::native::property(properties, "FaceMakerClass").is_some() {
         let class = required!(face_maker_class(stored_class));
-        if super::property(properties, "FaceMakerMode").is_some()
+        if crate::native::property(properties, "FaceMakerMode").is_some()
             && required!(u32::try_from(required!(super::integer_property(
                 ctx,
                 properties,
@@ -263,7 +263,7 @@ fn part_extrusion(
     } else {
         None
     };
-    let inner_wire_taper = if super::property(properties, "InnerWireTaper").is_some() {
+    let inner_wire_taper = if crate::native::property(properties, "InnerWireTaper").is_some() {
         Some(
             match required!(super::integer_property(ctx, properties, "InnerWireTaper")?) {
                 0 => ReadInnerTaper::Inverted,
@@ -374,7 +374,7 @@ fn pad(
         profile_normal,
         ..
     } = &carried;
-    let legacy_two_lengths = legacy_two_lengths(ctx, properties)?;
+    let legacy_two_lengths = legacy_two_lengths(properties);
     let side = required!(side_type(ctx, properties)?);
     let read_side = |number| pad_side(ctx, kind, properties, links, number, legacy_two_lengths);
     let extent = match side {
@@ -399,7 +399,7 @@ fn pad(
     let is_nonempty_link = |link: Option<&crate::native::LinkTarget>| {
         link.is_some_and(|link| link.document().is_some() || link.object().is_some())
     };
-    let reference_axis = super::property(properties, "ReferenceAxis").filter(|property| {
+    let reference_axis = crate::native::property(properties, "ReferenceAxis").filter(|property| {
         property
             .links()
             .iter()
@@ -549,13 +549,12 @@ fn termination(
         0
     } else {
         required!(super::enumeration_selector(
-            ctx,
             properties,
             &format!("Type{suffix}"),
             0
-        )?)
+        ))
     };
-    let offset = if super::property(properties, &format!("Offset{suffix}")).is_some() {
+    let offset = if crate::native::property(properties, &format!("Offset{suffix}")).is_some() {
         Some(Length::from_assigned_real(required!(super::scalar_named(
             ctx,
             properties,
@@ -605,24 +604,21 @@ fn taper_angle(
     Ok(SlopeAngle::new(degrees.get().to_radians()))
 }
 
-fn legacy_two_lengths(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<bool, CodecError> {
-    Ok(super::property(properties, "SideType").is_none()
-        && super::enumeration_selector(ctx, properties, "Type", 0)? == Some(4))
+fn legacy_two_lengths(properties: &[&PropertyRecord]) -> bool {
+    crate::native::property(properties, "SideType").is_none()
+        && super::enumeration_selector(properties, "Type", 0) == Some(4)
 }
 
 fn side_type(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
 ) -> Result<Option<u64>, CodecError> {
-    Ok(if legacy_two_lengths(ctx, properties)? {
+    Ok(if legacy_two_lengths(properties) {
         Some(1)
     } else if required!(super::bool_selector(ctx, properties, "Midplane", false)?) {
         Some(2)
-    } else if super::property(properties, "SideType").is_some() {
-        super::enumeration_selector(ctx, properties, "SideType", 0)?
+    } else if crate::native::property(properties, "SideType").is_some() {
+        super::enumeration_selector(properties, "SideType", 0)
     } else {
         Some(0)
     })

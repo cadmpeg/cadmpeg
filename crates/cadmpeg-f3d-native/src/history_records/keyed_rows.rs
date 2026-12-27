@@ -5,13 +5,15 @@ use super::fast_map::FastMap;
 use super::{AsmHistoricalRelation, AsmHistoricalRow, SharedVec, SharedVecIter};
 use std::sync::OnceLock;
 
+#[derive(Clone, Copy)]
 struct RankBlock {
     first: usize,
     keys: u64,
 }
 
 /// The ranks of the keys of a table, one block for 64 key values.
-struct DenseRanks {
+#[derive(Clone)]
+pub struct DenseRanks {
     first: i64,
     blocks: Vec<RankBlock>,
 }
@@ -252,7 +254,7 @@ fn key_order<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Vec<usize>> {
 impl DenseRanks {
     /// `None` where the table is small, sparse or not in key order, or repeats
     /// a key.
-    fn new<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Self> {
+    pub fn new<T: AsmHistoricalRow>(rows: &SharedVec<T>) -> Option<Self> {
         if rows.len() < 64 || !rows.in_key_order() {
             return None;
         }
@@ -283,7 +285,7 @@ impl DenseRanks {
     }
 
     #[inline]
-    fn rank(&self, key: i64) -> Option<usize> {
+    pub fn rank(&self, key: i64) -> Option<usize> {
         if key < self.first {
             return None;
         }
@@ -323,7 +325,11 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
     }
 
     /// The rank in key order of the first row of `key`.
+    #[inline]
     pub fn first_rank(&self, key: i64) -> Option<usize> {
+        if let Some(Some(dense)) = self.dense.get() {
+            return dense.rank(key);
+        }
         let (rank, row) = match self.order() {
             Some(order) => {
                 let rank = order.partition_point(|&row| self.rows[row].key() < key);
@@ -343,6 +349,13 @@ impl<T: AsmHistoricalRow> LazyKeyedRows<T> {
         self.dense
             .get_or_init(|| DenseRanks::new(&self.rows))
             .is_some()
+    }
+
+    /// The precomputed dense ranks, where [`Self::ensure_dense`] found the
+    /// table dense.
+    #[inline]
+    pub fn dense_ranks(&self) -> Option<&DenseRanks> {
+        self.dense.get()?.as_ref()
     }
 
     /// The rank of the row of `key`, where [`Self::ensure_dense`] found the

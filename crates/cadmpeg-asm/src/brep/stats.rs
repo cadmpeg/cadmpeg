@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loss counts retained from ASM B-rep admission.
 
+use crate::nurbs::proc_surface::{DecodedProceduralSurface, DroppedFields};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{btree_map::Entry, BTreeMap};
@@ -15,7 +16,31 @@ pub(crate) const TEDGE_TOLERANCE_UNRESOLVED: &str = "tedge-tolerance-unresolved"
 
 pub(crate) const CACHED_SURFACE_UNTYPED: &str = "cached-procedural-surface-untyped";
 
+pub(crate) fn cached_surface_kind(key: &str) -> Option<&str> {
+    if key == CACHED_SURFACE_UNTYPED {
+        Some("unresolved")
+    } else {
+        key.strip_prefix(CACHED_SURFACE_UNTYPED)?.strip_prefix(':')
+    }
+}
+
+pub(super) fn count_cached_surface(
+    stats: &mut Stats,
+    record: &crate::sab::Record,
+    table: &crate::nurbs::toks::SubtypeTable,
+) {
+    let kind = crate::nurbs::toks::construction_subtype_resolving_refs(&record.tokens, table);
+    let kind = kind.as_deref().unwrap_or_else(|| record.head());
+    super::count_kind(
+        &mut stats.other_record_kinds,
+        &format!("{CACHED_SURFACE_UNTYPED}:{kind}"),
+    );
+}
+
 pub(crate) const SURFACE_FIELDS_UNPROJECTED: &str = "procedural-surface-fields-unprojected";
+
+pub(crate) const INTERSECTION_WAY_ASSUMED: &str = "intersection-curve-way-assumed";
+pub(crate) const SUPPORT_PCURVE_DROPPED: &str = "procedural-surface-support-pcurve-dropped";
 
 /// Counts used to construct the B-rep loss report.
 #[derive(Default, Clone)]
@@ -115,6 +140,16 @@ impl Stats {
                 (other_record_kinds, &other.other_record_kinds),
             ],
         )
+    }
+
+    pub(crate) fn count_dropped_fields(&mut self, surface: &DecodedProceduralSurface) {
+        if let Some(dropped) = surface.dropped() {
+            let kind = match dropped {
+                DroppedFields::Native => SURFACE_FIELDS_UNPROJECTED,
+                DroppedFields::SupportPcurve => SUPPORT_PCURVE_DROPPED,
+            };
+            super::count_kind(&mut self.other_record_kinds, kind);
+        }
     }
 
     pub(super) fn merge(&mut self, other: &Self) {

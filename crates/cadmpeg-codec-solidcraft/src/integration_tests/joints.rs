@@ -159,6 +159,7 @@ fn the_offset_of_a_joint_is_that_of_its_second_frame_from_the_first() {
                 y: length(2.0),
                 z: length(10.0),
                 angle: Some(Dimension::Literal(Angle::new(0.5).unwrap())),
+                ..JointOffset::new()
             },
             "flip {flip}"
         );
@@ -246,9 +247,11 @@ fn construction_axis_two_planes_decodes_and_resolves_axis_snap_joints() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let report =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let report = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
 
     let axis_feature = result

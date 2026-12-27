@@ -2,18 +2,20 @@
 //! Native conic trim parameters and their STEP spline representation.
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, SphericalGreatCirclePcurve};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
-use crate::analytic::{sphere_circle_chart_u, sphere_circle_uses_affine_station};
+use crate::analytic::{
+    sphere_circle_chart_u, sphere_circle_expression_agrees, sphere_circle_stations,
+    sphere_circle_uses_affine_station,
+};
 use crate::families::b2::records::B2Circle;
 use crate::layout::sphere_pcurve_coordinate_selector as sphere_selector;
 use crate::wire::bytes::compact_int;
 
 use super::super::rolling_ball_patch::fit_edge_with_error;
-use super::near;
 
 const CHART_FIT_ERROR: f64 = 1.0e-7;
 
@@ -91,7 +93,7 @@ pub(super) struct SphereCircle {
     /// Increasing intrinsic station interval of the curve.
     station_range: [f64; 2],
     pub(super) equator_reflected: bool,
-    radius: f64,
+    pub(super) radius: f64,
     slope: f64,
     phase: f64,
     shift: f64,
@@ -107,14 +109,12 @@ impl SphereCircle {
         self.station_range
     }
 
-    pub(super) fn fit(self, range: [f64; 2]) -> Option<PcurveGeometry> {
-        fit_curve(range, |t| {
-            [
-                t,
-                self.radius * (self.slope * (t / self.radius - self.phase).cos()).atan(),
-            ]
-        })
-        .map(|(curve, _)| curve)
+    /// The curve over chart U, in the angles of the sphere.
+    pub(super) fn pcurve(self) -> Option<PcurveGeometry> {
+        let rate = self.radius.recip();
+        SphericalGreatCirclePcurve::try_new(0.0, rate, self.phase, self.slope)
+            .ok()
+            .map(PcurveGeometry::SphericalGreatCircle)
     }
 }
 
@@ -149,11 +149,8 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
     if reflected {
         circle.slope = -circle.slope;
         circle.equator_reflected = true;
-        let mut range = circle.range.map(|u| (u - circle.shift) / circle.direction);
-        if circle.direction < 0.0 {
-            range.reverse();
-        }
-        circle.station_range = IncreasingParameterInterval::new(range)?.endpoints();
+        circle.station_range =
+            sphere_circle_stations(circle.range, circle.shift, circle.direction)?.endpoints();
     } else if sphere_circle_uses_affine_station(false, circle.direction) {
         let mut range = circle.station_range.map(|t| circle.chart_station(t));
         range.reverse();
@@ -183,22 +180,20 @@ fn sphere_equation(
     if view.take(3)? != [0x41, 0x05, 0x81] {
         return None;
     }
-    let shift = view.f64_le()?;
-    let direction = view.f64_le()?;
-    if direction.abs() != 1.0 || view.f64_le()? != 0.0 || view.take(2)? != [0x41, 0x1d] {
+    let affine = [view.f64_le()?, view.f64_le()?, view.f64_le()?];
+    if view.take(2)? != [0x41, 0x1d] {
         return None;
     }
-    let scale = PositiveReal::new(view.f64_le()?)?.get();
-    let slope = view.f64_le()?;
-    let reciprocal = view.f64_le()?;
-    let phase = view.f64_le()? + shift / scale;
-    if !near(scale, radius)
-        || !near(reciprocal, -direction / scale)
-        || !near(latitude_span, std::f64::consts::TAU * scale)
-        || view.f64_le()? != 0.0
-        || !phase.is_finite()
-        || !slope.is_finite()
-    {
+    let mut circle = [0.0; 5];
+    for value in &mut circle {
+        *value = view.f64_le()?;
+    }
+    if !sphere_circle_expression_agrees(affine, circle, radius, latitude_span) {
+        return None;
+    }
+    let ([shift, direction, _], [scale, slope, _, phase, _]) = (affine, circle);
+    let phase = phase + shift / scale;
+    if !phase.is_finite() || !slope.is_finite() {
         return None;
     }
     Some(SphereCircle {
@@ -218,6 +213,7 @@ mod tests {
     use super::sphere_circle;
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::pcurve_uv;
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 
     fn equation(slope: f64, direction: f64) -> Vec<u8> {
         let mut bytes = vec![0x41, 0x05, 0x81];
@@ -259,7 +255,7 @@ mod tests {
             for direction in [-1.0, 1.0] {
                 let bytes = sphere_trim(reflected, 0.75, direction);
                 let circle = sphere_circle(&bytes, 2.0).expect("complete sphere expression");
-                let curve = circle.fit(circle.range).expect("fitted sphere trim");
+                let curve = circle.pcurve().expect("sphere trim");
                 let [lo, hi] = circle.range;
                 let sign = if reflected { -1.0 } else { 1.0 };
                 for sample in 0..=40 {
@@ -267,18 +263,34 @@ mod tests {
                     let uv = pcurve_uv(EvaluationAdmission::Standard, &curve, t)
                         .expect("finite chart point")
                         .get();
-                    let azimuth = uv.u / 2.0;
-                    let latitude = uv.v / 2.0;
+                    let azimuth = uv.u;
+                    let latitude = uv.v;
                     let expected = sign * (0.75 * (t / 2.0 - 0.55).cos()).atan();
-                    assert!((uv.u - t).abs() < 1.0e-7);
-                    assert!((latitude - expected).abs() < 1.0e-7);
+                    assert!((uv.u - t / 2.0).abs() < 1.0e-12);
+                    assert!((latitude - expected).abs() < 1.0e-12);
                     let x = latitude.cos() * azimuth.cos();
                     let y = latitude.cos() * azimuth.sin();
                     let z = latitude.sin();
                     let plane = z - sign * 0.75 * (0.55_f64.cos() * x + 0.55_f64.sin() * y);
-                    assert!(plane.abs() < 1.0e-7);
+                    assert!(plane.abs() < 1.0e-12);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_sphere_circle_trim_is_a_great_circle() {
+        let circle = sphere_circle(&sphere_trim(false, 0.75, 1.0), 2.0).expect("sphere trim");
+        let Some(PcurveGeometry::SphericalGreatCircle(great)) = circle.pcurve() else {
+            panic!("a great circle");
+        };
+        for (value, expected) in [
+            (great.azimuth_origin(), 0.0),
+            (great.azimuth_rate(), 0.5),
+            (great.plane_phase(), 0.55),
+            (great.plane_slope(), 0.75),
+        ] {
+            assert!((value.get() - expected).abs() < 1.0e-12, "{great:?}");
         }
     }
 
@@ -292,17 +304,17 @@ mod tests {
         assert!((circle.range[1] - 2.6).abs() < 1.0e-12);
         assert!((circle.chart_station(s_lo) - 2.6).abs() < 1.0e-12);
         assert!((circle.chart_station(s_hi) - (-2.4)).abs() < 1.0e-12);
-        let curve = circle.fit(circle.range).expect("fitted sphere trim");
+        let curve = circle.pcurve().expect("sphere trim");
         for sample in 0..=40 {
             let station = (s_hi - s_lo).mul_add(f64::from(sample) / 40.0, s_lo);
             let u = circle.chart_station(station);
             let point = pcurve_uv(EvaluationAdmission::Standard, &curve, u)
                 .expect("finite chart point")
                 .get();
-            let expected_u = 0.6 - station;
-            let expected_v = 2.0 * (0.75 * (-station / 2.0 - 0.25).cos()).atan();
-            assert!((point.u - expected_u).abs() < 1.0e-7);
-            assert!((point.v - expected_v).abs() < 1.0e-7);
+            let expected_u = (0.6 - station) / 2.0;
+            let expected_v = (0.75 * (-station / 2.0 - 0.25).cos()).atan();
+            assert!((point.u - expected_u).abs() < 1.0e-12);
+            assert!((point.v - expected_v).abs() < 1.0e-12);
         }
     }
 }

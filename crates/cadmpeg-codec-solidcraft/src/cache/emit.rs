@@ -257,9 +257,8 @@ pub(super) fn emit(
             .points
             .push(Point::new(ids.point(vertex), position, None));
         sink.geometry.vertices.push(Vertex {
-            id: ids.vertex(vertex),
-            point: ids.point(vertex),
             tolerance: tolerance(record.tolerance),
+            ..Vertex::new(ids.vertex(vertex), ids.point(vertex))
         });
         positions.push(record.point);
     }
@@ -275,12 +274,10 @@ pub(super) fn emit(
                 Ok(found) => {
                     let curve = ids.curve(edge);
                     let curve_index = sink.geometry.curves.len();
-                    sink.geometry.curves.push(Curve {
-                        id: curve.clone(),
-                        geometry: CurveGeometry::Solved(found.geometry),
-                        parameter_range: None,
-                        source_object: None,
-                    });
+                    sink.geometry.curves.push(Curve::new(
+                        curve.clone(),
+                        CurveGeometry::Solved(found.geometry),
+                    ));
                     sink.annotations.exactness(&curve, Exactness::Derived);
                     if found.approximated {
                         approximated += 1;
@@ -303,10 +300,9 @@ pub(super) fn emit(
                 }
             };
         sink.geometry.edges.push(Edge {
-            id: ids.edge(edge),
-            carrier,
             ends: Some(EdgeEnds::new(ids.vertex(start), ids.vertex(end))),
             tolerance: tolerance(record.tolerance),
+            ..Edge::new(ids.edge(edge), carrier)
         });
     }
     sink.tally
@@ -340,11 +336,10 @@ pub(super) fn emit(
         };
         let surface = ids.surface(face);
         let surface_index = sink.geometry.surfaces.len();
-        sink.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        sink.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
         sink.annotations.exactness(&surface, Exactness::Derived);
         let face_id = ids.face(face);
         let reversed = !forward;
@@ -382,10 +377,9 @@ pub(super) fn emit(
                                         let [low, high] = brep.edges[edge].interval;
                                         let range = if runs { [low, high] } else { [high, low] };
                                         pcurves.push(PcurveUse {
-                                            pcurve,
-                                            isoparametric: None,
                                             parameter_range: DirectedParameterRange::new(range)
                                                 .ok(),
+                                            ..PcurveUse::new(pcurve)
                                         });
                                     }
                                     Err(_) => omitted += 1,
@@ -418,10 +412,9 @@ pub(super) fn emit(
                                         sink.annotations.exactness(&pcurve, Exactness::Derived);
                                         let range = if runs { [low, high] } else { [high, low] };
                                         pcurves.push(PcurveUse {
-                                            pcurve,
-                                            isoparametric: None,
                                             parameter_range: DirectedParameterRange::new(range)
                                                 .ok(),
+                                            ..PcurveUse::new(pcurve)
                                         });
                                     }
                                     None => omitted += 1,
@@ -430,20 +423,21 @@ pub(super) fn emit(
                             Transfer::Omit => {}
                         }
                         sink.geometry.coedges.push(Coedge {
-                            id: coedge.clone(),
-                            owner_loop: loop_id.clone(),
-                            edge: ids.edge(edge),
-                            radial_next: radial
-                                .get(&(face, loop_index, position))
-                                .cloned()
-                                .unwrap_or_else(|| coedge.clone()),
-                            sense: if runs {
-                                Sense::Forward
-                            } else {
-                                Sense::Reversed
-                            },
                             pcurves,
-                            use_curve: None,
+                            ..Coedge::new(
+                                coedge.clone(),
+                                loop_id.clone(),
+                                ids.edge(edge),
+                                radial
+                                    .get(&(face, loop_index, position))
+                                    .cloned()
+                                    .unwrap_or_else(|| coedge.clone()),
+                                if runs {
+                                    Sense::Forward
+                                } else {
+                                    Sense::Reversed
+                                },
+                            )
                         });
                         ring.push(coedge);
                     }
@@ -467,20 +461,17 @@ pub(super) fn emit(
         {
             sink.annotations.exactness(&face_id, Exactness::Derived);
         }
-        sink.geometry.faces.push(Face {
-            id: face_id,
-            shell: ids.shell(shell),
+        sink.geometry.faces.push(Face::new(
+            face_id,
+            ids.shell(shell),
             surface,
-            sense: if forward == agrees {
+            if forward == agrees {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
-            loops: FaceLoops::unspecified(loops),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::unspecified(loops),
+        ));
     }
     sink.tally
         .add(SolidcraftLossCode::SurfaceUntyped, untyped_surfaces);
@@ -548,18 +539,16 @@ pub(super) fn emit(
         .iter()
         .all(|shell| !matches!(shell, NativeShell::Faces { .. }));
     sink.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: match (solid, open) {
-            (true, false) => BodyKind::Solid,
-            (false, true) if only_wires => BodyKind::Wire,
-            (false, true) => BodyKind::Sheet,
-            _ => BodyKind::General,
-        },
-        transform: None,
         name,
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(
+            body.clone(),
+            match (solid, open) {
+                (true, false) => BodyKind::Solid,
+                (false, true) if only_wires => BodyKind::Wire,
+                (false, true) => BodyKind::Sheet,
+                _ => BodyKind::General,
+            },
+        )
     });
     Ok(Some(body))
 }

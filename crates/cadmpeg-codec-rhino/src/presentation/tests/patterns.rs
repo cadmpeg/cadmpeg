@@ -9,7 +9,6 @@ use crate::presentation::install;
 use crate::presentation::parse_hatch_pattern;
 use crate::presentation::parse_linetype;
 use crate::presentation::tests::anonymous;
-use crate::presentation::tests::anonymous_body;
 use crate::presentation::PatternTransferError;
 use crate::presentation::ANONYMOUS;
 use crate::presentation::HATCH_PATTERN;
@@ -19,7 +18,7 @@ use crate::presentation::LINETYPE_TABLE;
 use crate::presentation::MODEL_ATTRIBUTES;
 use crate::settings::StandardUnit;
 use crate::settings::UnitBinding;
-use crate::test_support::test_dump::utf16_bytes;
+use crate::test_support::test_dump::{crc_chunk, utf16_bytes};
 use cadmpeg_ir::document::CadIr;
 
 fn with_test_context<R>(
@@ -58,7 +57,10 @@ fn modern_hatch_pattern_record(
     line.extend(5.0_f64.to_le_bytes());
     line.extend((-2.0_f64).to_le_bytes());
     let mut line_list = 1_i32.to_le_bytes().to_vec();
-    line_list.extend(anonymous(0, &line));
+    let line_chunk = anonymous(0, &line);
+    let line_start = line_list.len();
+    line_list.extend(&line_chunk);
+    let line_range = line_start..line_list.len();
 
     let mut component = 1_i32.to_le_bytes().to_vec();
     component.extend(0_i32.to_le_bytes());
@@ -70,19 +72,29 @@ fn modern_hatch_pattern_record(
     component.extend(5_i32.to_le_bytes());
     component.push(1);
     component.extend(utf16_bytes("modern hatch"));
-    component.extend(crc32fast::hash(&component).to_le_bytes());
-    let mut component_chunk = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    component_chunk
-        .extend((i64::try_from(component.len()).expect("fixture value fits i64")).to_le_bytes());
-    component_chunk.extend(component);
+    let component_chunk = crc_chunk(archive, MODEL_ATTRIBUTES, &component);
 
+    let component_len = component_chunk.len();
     let mut body = component_chunk;
     body.extend(1_i32.to_le_bytes());
     body.extend(utf16_bytes("modern description"));
-    body.extend(anonymous_body(&line_list));
+    let lines_chunk = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        ANONYMOUS,
+        &line_list,
+        &[line_range],
+    );
+    let lines_start = body.len();
+    body.extend(&lines_chunk);
+    let lines_range = lines_start..body.len();
     body.push(pattern_unit_system);
     body.push(u8::from(always_model_distances));
-    let anonymous = anonymous(0, &body);
+    let anonymous = crate::test_support::test_dump::anonymous_chunk_excluding(
+        archive,
+        0,
+        &body,
+        &[0..component_len, lines_range],
+    );
     let class =
         crate::test_support::test_dump::class_wrapper(archive, HATCH_PATTERN.to_wire(), &anonymous);
     crate::test_support::test_dump::crc_chunk_excluding(
@@ -104,12 +116,9 @@ fn modern_linetype(archive: ArchiveVersion, always_model_distance: bool) -> Vec<
     component.extend(9_i32.to_le_bytes());
     component.push(1);
     component.extend(utf16_bytes("modern dash"));
-    component.extend(crc32fast::hash(&component).to_le_bytes());
-    let mut attributes = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    attributes
-        .extend((i64::try_from(component.len()).expect("fixture value fits i64")).to_le_bytes());
-    attributes.extend(component);
+    let attributes = crc_chunk(archive, MODEL_ATTRIBUTES, &component);
 
+    let attr_len = attributes.len();
     let mut body = attributes;
     body.extend(2_i32.to_le_bytes());
     body.extend(2.5_f64.to_le_bytes());
@@ -133,13 +142,20 @@ fn modern_linetype(archive: ArchiveVersion, always_model_distance: bool) -> Vec<
 
     let mut payload = 2_i32.to_le_bytes().to_vec();
     payload.extend(3_i32.to_le_bytes());
+    let component_start = payload.len();
     payload.extend(body);
-    crate::test_support::test_dump::crc_chunk(archive, ANONYMOUS, &payload)
+    crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        ANONYMOUS,
+        &payload,
+        std::slice::from_ref(&(component_start..component_start + attr_len)),
+    )
 }
 
 #[test]
 fn modern_linetype_scales_only_model_distance_segments() {
     let model_distance_bytes = modern_linetype(ArchiveVersion::V8, true);
+    let mut warnings = crate::loss::Diagnostics::new();
     let model_distance = with_test_context(&model_distance_bytes, |ctx| {
         parse_linetype(
             ctx,
@@ -148,9 +164,11 @@ fn modern_linetype_scales_only_model_distance_segments() {
             ArchiveVersion::V8,
             UnitBinding::Millimeters(StandardUnit::Inches.into()),
             0,
+            &mut warnings,
         )
     })
     .expect("model-distance linetype");
+    assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(model_distance.name, "modern dash");
     assert_eq!(model_distance.archive_index, Some(9));
     assert_eq!(
@@ -184,6 +202,7 @@ fn modern_linetype_scales_only_model_distance_segments() {
             ArchiveVersion::V8,
             UnitBinding::Unavailable,
             0,
+            &mut crate::loss::Diagnostics::new(),
         )
     });
     assert!(matches!(
@@ -192,6 +211,7 @@ fn modern_linetype_scales_only_model_distance_segments() {
     ));
 
     let print_distance_bytes = modern_linetype(ArchiveVersion::V8, false);
+    let mut print_warnings = crate::loss::Diagnostics::new();
     let print_distance = with_test_context(&print_distance_bytes, |ctx| {
         parse_linetype(
             ctx,
@@ -200,9 +220,11 @@ fn modern_linetype_scales_only_model_distance_segments() {
             ArchiveVersion::V8,
             UnitBinding::Millimeters(StandardUnit::Inches.into()),
             0,
+            &mut print_warnings,
         )
     })
     .expect("print-distance linetype");
+    assert!(print_warnings.is_empty(), "{print_warnings:?}");
     assert_eq!(
         print_distance.segments[0].length_millimeters,
         crate::test_support::finite(2.5)
@@ -213,6 +235,31 @@ fn modern_linetype_scales_only_model_distance_segments() {
     );
     assert!(!print_distance.always_model_distance);
     assert_eq!(print_distance.taper_points, model_distance.taper_points);
+
+    let mut corrupted = modern_linetype(ArchiveVersion::V8, false);
+    let outer = crate::chunks::chunk_at(&corrupted, 0, corrupted.len(), ArchiveVersion::V8, false)
+        .expect("outer chunk");
+    corrupted[outer.body().end] ^= 0xff;
+    let mut bad_warnings = crate::loss::Diagnostics::new();
+    with_test_context(&corrupted, |ctx| {
+        parse_linetype(
+            ctx,
+            &corrupted,
+            0..corrupted.len(),
+            ArchiveVersion::V8,
+            UnitBinding::Millimeters(StandardUnit::Inches.into()),
+            0,
+            &mut bad_warnings,
+        )
+    })
+    .expect("corrupted CRC still parses linetype");
+    assert!(
+        bad_warnings.iter().any(|warning| {
+            warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)
+                && warning.message.contains("linetype CRC mismatch")
+        }),
+        "{bad_warnings:?}"
+    );
 }
 
 #[track_caller]
@@ -437,7 +484,15 @@ fn solid_hatch_pattern_needs_no_length_binding() {
         UnitBinding::Unavailable,
     ] {
         let pattern = with_test_context(&bytes, |ctx| {
-            parse_hatch_pattern(ctx, &bytes, 0..bytes.len(), ArchiveVersion::V5, binding, 23)
+            parse_hatch_pattern(
+                ctx,
+                &bytes,
+                0..bytes.len(),
+                ArchiveVersion::V5,
+                binding,
+                23,
+                &mut crate::loss::Diagnostics::new(),
+            )
         })
         .expect("solid hatch has no dimensional payload");
         assert!(pattern.lines.is_empty());

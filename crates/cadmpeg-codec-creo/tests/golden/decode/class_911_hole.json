@@ -751,7 +751,7 @@
             "namespace": "creo"
           }
         },
-        "message": "PSB container decoded structurally: 3 section(s), unknown layout, VisibGeom namespace census srf_array=1 / crv_array=0; 1 typed surface rows, 0 labeled curve prototypes, 0 canonical curve-topology rows, and 0 closed native loops were decoded. Outline-backed planes, guarded non-axis support frames, complete ND first-instance plane, cylinder, cone, torus, and interpolation-spline prototypes, unbound straight positional surface-of-extrusion planes, topology-bound planes with analytic boundary carriers, `fc 05` cylinders with a resolved axis-normal cap plane, four-entry two-cap and blind circular-sweep cylinders, four-entry simple-hole cylinders with complete cap outlines, radius-anchored class-911 counterbore and bore patches, and compact simple-hole cylinders with complete positional carriers, complementary split-outline cylinders bound to an axis-normal plane, complete positional cylinder bodies, complete support-apex and planar-envelope positional cones, and complete local-system positional tori transfer as carriers; other parameter bodies remain structural records.",
+        "message": "PSB container decoded structurally: 3 section(s), unknown layout, VisibGeom namespace census srf_array=1 / crv_array=0; 1 typed surface rows, 0 labeled curve prototypes, 0 canonical curve-topology rows, and 0 closed native loops were decoded. Outline-backed planes, guarded non-axis support frames, complete ND first-instance plane, cylinder, cone, torus, and interpolation-spline prototypes, unbound straight positional surface-of-extrusion planes, topology-bound planes with analytic boundary carriers, `fc 05` cylinders with a resolved axis-normal cap plane, four-entry two-cap and blind circular-sweep cylinders, four-entry simple-hole cylinders with complete cap outlines, radius-anchored class-911 counterbore and bore patches, and compact simple-hole cylinders with complete positional carriers, complementary split-outline cylinders bound to an axis-normal plane, complete positional cylinder bodies, complete local-system and planar-envelope positional cones, and complete local-system positional tori transfer as carriers; other parameter bodies remain structural records.",
         "severity": "info"
       },
       {
@@ -811,19 +811,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 unique VisibGeom surface row(s) were not transferred as carriers and remain structural namespace records (cylinder=1).",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.recognized-incomplete",
-            "kind": "feature_history_retained",
-            "namespace": "creo"
-          }
-        },
-        "message": "1 recognized non-sweep history feature(s) retain incomplete required construction operands (hole=1).",
+        "message": "Unique VisibGeom surface rows were not transferred as carriers and remain structural namespace records: cylinder [7]",
         "severity": "warning"
       },
       {
@@ -836,6 +824,18 @@
           }
         },
         "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.recognized-incomplete",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#4",
         "severity": "warning"
       }
     ],

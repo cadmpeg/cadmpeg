@@ -432,16 +432,14 @@ mod tests {
 
     fn body_with(transform: Option<Transform>) -> Body {
         Body {
-            unstated: None,
-            id: BodyId::compose(
-                &cadmpeg_ir::identity_namespace!("test", "surface_diff", "body"),
-                0_usize,
-            ),
-            kind: BodyKind::Solid,
             transform,
-            name: None,
-            color: None,
-            visible: None,
+            ..Body::new(
+                BodyId::compose(
+                    &cadmpeg_ir::identity_namespace!("test", "surface_diff", "body"),
+                    0_usize,
+                ),
+                BodyKind::Solid,
+            )
         }
     }
 
@@ -551,6 +549,8 @@ mod tests {
             coedges: Vec::new(),
             deviation,
             refinement_exhausted: false,
+            fallback_normals: false,
+            sense_reversed: false,
         };
         let mut out = Mesh {
             points: Vec::new(),

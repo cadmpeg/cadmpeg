@@ -7,14 +7,15 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::BoundaryFill;
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
+use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::selection::{Anchor, SetSelection};
 
-use super::body::Source;
+use super::body::{boolean_op, Source};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::boundary_fill::{
     DesignBoundaryFill, DesignBoundaryFillOperands,
 };
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 
 pub(super) fn boundary_fill(
     stored: Option<&DesignBoundaryFill>,
@@ -33,13 +34,9 @@ pub(super) fn boundary_fill(
     if cells.is_empty() {
         cells.push(source.unread("the cells"));
     }
-    let boolean = match stored.map(|stored| stored.operation_word) {
-        Some(1) => Some(Some(BooleanOp::Join)),
-        Some(2) => Some(Some(BooleanOp::Cut)),
-        Some(3) => Some(Some(BooleanOp::Intersect)),
-        Some(4) => Some(None),
-        _ => None,
-    };
+    let boolean = stored
+        .and_then(|stored| DesignExtrudeOperation::from_code(stored.operation_word))
+        .map(boolean_op);
     if boolean.is_none() {
         source.unstated("the result operation");
     }
@@ -56,10 +53,7 @@ pub(super) fn boundary_fill(
             }
         });
     FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
-        tools,
         cells,
-        regions: None,
-        cap_planar: None,
         merge: operands.map(|_| Dimension::Literal(true)),
         tools_after,
         boolean: boolean.map(|op| match op {
@@ -69,8 +63,7 @@ pub(super) fn boundary_fill(
             },
             None => Boolean::NewBody,
         }),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..BoundaryFill::new(tools)
     }))
 }
 

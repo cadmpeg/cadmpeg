@@ -15,7 +15,7 @@ use crate::design::refs::{Evaluated, RecordRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{PathStep, StepRef};
 use crate::products::{InstanceBodies, ProductDefinition, Storage};
-use crate::queries::entities::{remove, upsert};
+use crate::queries::entities::upsert;
 use crate::topology::{Body, BodyKind, Region};
 use crate::transform::Transform;
 
@@ -32,31 +32,26 @@ fn position(key: u32) -> Position {
 }
 
 fn path(key: u32) -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", key)),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(id(
+        "occurrence",
+        key,
+    )))])
 }
 
 fn name(text: &str) -> NameEntry {
     NameEntry {
-        name: None,
         native: Some(NativeName {
             codec: crate::codec_id!("test"),
             value: NativeNameValue::Text(NonBlankString::new(text).unwrap()),
         }),
+        ..NameEntry::new()
     }
 }
 
 fn body(key: u32, label: Option<&str>) -> Body {
     Body {
-        unstated: None,
-        id: id("body", key),
-        kind: BodyKind::Solid,
-        transform: None,
         name: label.map(str::to_owned),
-        color: None,
-        visible: None,
+        ..Body::new(id("body", key), BodyKind::Solid)
     }
 }
 
@@ -66,13 +61,13 @@ fn region(key: u32, body_key: u32) -> Region {
 
 fn eval_record(key: u32, scope_key: u32, base: StateBase, delta: StateDelta) -> Evaluation {
     Evaluation {
-        id: id("evaluation", key),
-        scope: id("definition", scope_key),
-        configuration: None,
-        of: Evaluated::State(position(key + 1)),
-        status: EvaluationStatus::Current,
         content: Some(StateContent { base, delta }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", key),
+            id("definition", scope_key),
+            Evaluated::State(position(key + 1)),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -106,12 +101,12 @@ fn composed(ir: &CadIr, id: &EvaluationId) -> State {
         }
     }
     for delta in deltas.into_iter().rev() {
-        let removed = delta
+        let removed: BTreeSet<_> = delta
             .removed
             .iter()
             .map(|record| record.id().to_owned())
             .collect();
-        remove(&mut state.records, &removed);
+        state.records.retain_records(&|id| !removed.contains(id));
         upsert(&mut state.records, delta.records.clone());
         state = State {
             records: state.records,
@@ -172,8 +167,8 @@ fn chain_document(len: u32, current_root: bool, base_records: u32) -> CadIr {
             .collect::<BTreeMap<_, _>>()
             .into();
         scope_def.instance_bodies.push(InstanceBodies {
-            occurrence: path(1),
             bodies: root_bodies.iter().take(1).map(|b| b.id.clone()).collect(),
+            ..InstanceBodies::new(path(1))
         });
         ir.design.scopes.push(DesignScope {
             definition: id("definition", 1),
@@ -182,11 +177,9 @@ fn chain_document(len: u32, current_root: bool, base_records: u32) -> CadIr {
             active_arrangements: BTreeSet::new(),
             occurrences: BTreeMap::new(),
             current: vec![CurrentState {
-                at: position(1),
                 bodies: root_bodies.iter().map(|b| b.id.clone()).collect(),
                 poses: BTreeMap::from([(path(1), Transform::identity())]),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(position(1), EvaluationStatus::Current)
             }],
             unproduced: BTreeSet::new(),
             unstated: None,

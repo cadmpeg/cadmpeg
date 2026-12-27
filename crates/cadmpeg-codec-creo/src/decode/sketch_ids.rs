@@ -180,58 +180,53 @@ pub(super) fn binary_flag_value(flag: crate::feature::definitions::BinaryFlag) -
     }
 }
 
-fn definition_identity_is_ambiguous(
+/// What names the records of a feature definition: its identifier, or its
+/// offset where another definition has that identifier too.
+fn definition_key(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
-) -> bool {
-    scan.features
-        .definitions
-        .iter()
-        .filter(|candidate| candidate.identity.id() == definition.identity.id())
-        .count()
-        != 1
-        || definition.identity.id() == 0
+) -> String {
+    let id = definition.identity.id();
+    let definitions = &scan.features.definitions;
+    if id == 0
+        || definitions
+            .iter()
+            .filter(|other| other.identity.id() == id)
+            .count()
+            != 1
+    {
+        format!("offset:{}", definition.offset)
+    } else {
+        id.to_string()
+    }
 }
 
 pub(super) fn feature_definition_record_id(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> String {
-    if definition_identity_is_ambiguous(scan, definition) {
-        format!(
-            "creo:featdefs:feature_definition#offset:{}",
-            definition.offset
-        )
-    } else {
-        format!(
-            "creo:featdefs:feature_definition#{}",
-            definition.identity.id()
-        )
-    }
+    format!(
+        "creo:featdefs:feature_definition#{}",
+        definition_key(scan, definition)
+    )
 }
 
 pub(super) fn feature_sketch_record_id_in_scan(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> String {
-    if definition_identity_is_ambiguous(scan, definition) {
-        format!("creo:featdefs:sketch#offset:{}", definition.offset)
-    } else {
-        format!("creo:featdefs:sketch#{}", definition.identity.id())
-    }
+    format!("creo:featdefs:sketch#{}", definition_key(scan, definition))
 }
 
 pub(super) fn model_sketch_id(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Option<SketchId> {
-    let ambiguous = definition_identity_is_ambiguous(scan, definition);
-    let text = if ambiguous {
-        format!("creo:model:sketch#offset:{}", definition.offset)
-    } else {
-        format!("creo:model:sketch#{}", definition.identity.id())
-    };
-    SketchId::try_from(text).ok()
+    SketchId::try_from(format!(
+        "creo:model:sketch#{}",
+        definition_key(scan, definition)
+    ))
+    .ok()
 }
 
 pub(super) fn sketch_identity_scope(sketch: &SketchId) -> &str {

@@ -1443,3 +1443,205 @@ fn a_distance_to_a_circle_is_the_shortest_distance() {
     let oval = vec![ellipse(0.0, 0.0, 3.0, 2.0), circle(9.0, 0.0, 2.0)];
     native(&decode_constraint(oval, 33, &[A, B], Some(4.0)));
 }
+
+#[test]
+fn radial_distance_prefix_transfers_only_for_one_centerline_at_matching_distance() {
+    const FIRST_CLASS_MNG: u8 = END_POINT + 1;
+    let radial_prefix = [
+        0xac, 0x96, 0x17, 0xe5, 0x00, 0x00, 0x00, 0xdb, 0x38, 0x3b, 0xe9, 0xd3,
+    ];
+    let centerline = || {
+        let mut catalog = CATALOG.to_vec();
+        catalog.extend(["PRTSketch", "Sketch"]);
+        catalog.extend(CLASSES);
+        catalog.push("MngFlgs");
+        catalog
+    };
+    let decode_radial = |curves: Vec<(Curve, u8)>,
+                         prefix: [u8; 12],
+                         number: u32,
+                         document: [u8; 16],
+                         operands: &[u8],
+                         value: Option<f64>| {
+        let mng_flgs = FIRST_CLASS_MNG;
+        let catalog = with_data_bloc(centerline());
+        let mut records = part()
+            .into_iter()
+            .map(|(entity_id, prefix, payload)| ValuedEntity {
+                entity_id,
+                prefix,
+                payload,
+                value: Vec::new(),
+                suffix: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        records[4] = solver(SOLVE_MANAGER);
+        let mut support = list_field(FTR_LIST, &[ORIGIN, H, V]);
+        support.push(0xfe);
+        records.push(record(SUPPORT_ID, SUPPORT, support));
+        for (id, tag) in [(ORIGIN, AXIS_ORIGIN), (H, AXIS_H), (V, AXIS_V)] {
+            records.push(record(id, tag, vec![0xfe]));
+        }
+        let mut roster = vec![SUPPORT_ID];
+        let mut next = A;
+        for ((tag, packet), flags) in curves {
+            let mut value_bytes = field_packet(packet);
+            if flags != 0 {
+                value_bytes.pop();
+                value_bytes.extend([
+                    mng_flgs, 0x81, 0xe8, 0x20, 0x0a, 0x37, 0x82, 0x81, flags, 0xfe,
+                ]);
+            }
+            records.push(ValuedEntity {
+                value: value_bytes,
+                ..record(next, tag, vec![0xfe])
+            });
+            roster.push(next);
+            next += 1;
+        }
+        let value_id = value.map(|value| {
+            let mut suffix = vec![0x84, 0x96, 0x82, VALUE];
+            real(&mut suffix, value);
+            records.push(ValuedEntity {
+                suffix,
+                ..record(next, VALUE, vec![0xfe])
+            });
+            next += 1;
+            next - 1
+        });
+        records.push(record(
+            next,
+            CONSTRAINT,
+            constraint_payload(
+                prefixed_identity(document, prefix, number, 0),
+                operands,
+                value_id,
+            ),
+        ));
+        roster.push(next);
+        records[3].prefix = vec![0x00, 0x08, SKETCH, SKETCH + 1];
+        records[3].payload = roster_field(&roster);
+        let mut heads = vec![vec![0x12, 0x85, 0x83]; records.len()];
+        if let Some(value_id) = value_id {
+            if let Some(pos) = records
+                .iter()
+                .position(|r| r.entity_id == u32::from(value_id))
+            {
+                heads[pos] = vec![0x12, 0x85, 0x81 + 5];
+            }
+        }
+        super::decode(
+            outer_container_catpart(&stream_with_catalog_values_and_heads(
+                &records, &heads, &catalog,
+            ))
+            .0,
+            &DecodeOptions::default(),
+        )
+    };
+    // Positive: [centerline, line], [line, centerline], [centerline, point], [point, centerline].
+    for (first, second, expected_dist) in [
+        (
+            (line([0.0, 0.0], [0.0, 1.0], 10.0), 0x01),
+            (line([3.5, 0.0], [0.0, 1.0], 5.0), 0x00),
+            3.5,
+        ),
+        (
+            (line([3.5, 0.0], [0.0, 1.0], 5.0), 0x00),
+            (line([0.0, 0.0], [0.0, 1.0], 10.0), 0x01),
+            3.5,
+        ),
+        (
+            (line([0.0, 0.0], [0.0, 1.0], 10.0), 0x01),
+            (point(5.0, 2.0), 0x00),
+            5.0,
+        ),
+        (
+            (point(5.0, 2.0), 0x00),
+            (line([0.0, 0.0], [0.0, 1.0], 10.0), 0x01),
+            5.0,
+        ),
+    ] {
+        let result = decode_radial(
+            vec![first, second],
+            radial_prefix,
+            20,
+            CONSTRAINT_DOCUMENT,
+            &[A, B],
+            Some(expected_dist),
+        );
+        let SketchRelation::Distance {
+            along: Some(DistanceAxis::Aligned),
+            doubled: Some(false),
+            value,
+            ..
+        } = stated(&result)
+        else {
+            panic!("an un-doubled aligned radial distance");
+        };
+        assert_eq!(
+            dimension_scalar(&result, value, cadmpeg_ir::scalar::Length::get),
+            expected_dist
+        );
+    }
+
+    // Negative: both centerlines, neither centerline, doubled value, non-parallel line,
+    // missing value, wrong number, wrong document, wrong operand count.
+    let cl = (line([0.0, 0.0], [0.0, 1.0], 10.0), 0x01);
+    let par = (line([3.5, 0.0], [0.0, 1.0], 5.0), 0x00);
+    let angled = (line([3.5, 0.0], [1.0, 1.0], 5.0), 0x00);
+    for (curves, number, document, operands, value) in [
+        (
+            vec![cl.clone(), (line([3.5, 0.0], [0.0, 1.0], 5.0), 0x01)],
+            20,
+            CONSTRAINT_DOCUMENT,
+            &[A, B][..],
+            Some(3.5),
+        ),
+        (
+            vec![(line([0.0, 0.0], [0.0, 1.0], 10.0), 0x00), par.clone()],
+            20,
+            CONSTRAINT_DOCUMENT,
+            &[A, B],
+            Some(3.5),
+        ),
+        (
+            vec![cl.clone(), par.clone()],
+            20,
+            CONSTRAINT_DOCUMENT,
+            &[A, B],
+            Some(7.0),
+        ),
+        (
+            vec![cl.clone(), angled],
+            20,
+            CONSTRAINT_DOCUMENT,
+            &[A, B],
+            Some(3.5),
+        ),
+        (
+            vec![cl.clone(), par.clone()],
+            20,
+            CONSTRAINT_DOCUMENT,
+            &[A, B],
+            None,
+        ),
+        (
+            vec![cl.clone(), par.clone()],
+            21,
+            CONSTRAINT_DOCUMENT,
+            &[A, B],
+            Some(3.5),
+        ),
+        (vec![cl.clone(), par], 20, [0x11; 16], &[A, B], Some(3.5)),
+        (vec![cl], 20, CONSTRAINT_DOCUMENT, &[A], Some(3.5)),
+    ] {
+        native(&decode_radial(
+            curves,
+            radial_prefix,
+            number,
+            document,
+            operands,
+            value,
+        ));
+    }
+}

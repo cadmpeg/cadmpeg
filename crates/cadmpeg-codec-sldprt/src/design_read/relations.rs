@@ -2,7 +2,7 @@
 //! The relations and dimensions of the planar sketches of a part, as their
 //! records state them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -10,6 +10,8 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Planar, RadialMeasure};
 use cadmpeg_ir::design::stated_relation::{Place, SketchLocus, StatedRelation, StoredOperand};
 use cadmpeg_ir::scalar::PositiveAngle;
+
+use crate::carchive::reader::WalkedProjection;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchConstraint {
@@ -202,6 +204,9 @@ pub(crate) enum SketchConstraintDefinitionInput {
     },
 }
 
+/// The flag of a relation-table row that the sketch does not apply.
+pub(crate) const NOT_APPLIED_ROW_FLAG: u64 = 1;
+
 impl SketchConstraintDefinitionInput {
     pub(crate) fn stated(&self) -> (&str, StatedRelation<'_, Planar>) {
         use StatedRelation as Stated;
@@ -356,6 +361,18 @@ impl SketchConstraintDefinition {
     pub(crate) fn kind(&self) -> &SketchConstraintDefinitionInput {
         &self.0
     }
+
+    /// Whether the relation is a row of a relation table with row flag `1`,
+    /// which the sketch does not apply.
+    pub(crate) fn not_applied(&self) -> bool {
+        matches!(
+            self.0,
+            SketchConstraintDefinitionInput::Native {
+                native_flags: Some(NOT_APPLIED_ROW_FLAG),
+                ..
+            }
+        )
+    }
 }
 
 impl TryFrom<SketchConstraintDefinitionInput> for SketchConstraintDefinition {
@@ -379,5 +396,45 @@ impl TryFrom<SketchConstraintDefinitionInput> for SketchConstraintDefinition {
             return Err("a sketch relation must name its operands");
         }
         Ok(Self(kind))
+    }
+}
+
+/// The array of a sketch's records that a handle selects from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ArrayKind {
+    Point,
+    Line,
+    Arc,
+}
+
+/// An operand of a relation-table row: a place of the sketch, or what the record of an entity
+/// projected from outside the sketch names, where the walk read it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RowPlace {
+    Own(SketchLocus),
+    Outside(Option<WalkedProjection>),
+}
+
+/// A row of flag `0` whose operands are each a place of the sketch or an entity outside it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowRelation {
+    pub(crate) code: u32,
+    pub(crate) operands: Vec<(ArrayKind, RowPlace)>,
+}
+
+/// The rows of the relation tables that name entities outside their sketch, and the records that
+/// the handles of the sketches select.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct RowRelations {
+    pub(crate) rows: HashMap<SketchConstraintId, RowRelation>,
+    pub(crate) slots: HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
+}
+
+impl RowRelations {
+    pub(crate) fn extend(&mut self, read: Self) {
+        self.rows.extend(read.rows);
+        for (slot, entity) in read.slots {
+            self.slots.entry(slot).or_insert(entity);
+        }
     }
 }

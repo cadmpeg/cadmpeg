@@ -4,8 +4,9 @@
 
 use super::super::{
     bind_face_source_profiles, bind_loft_and_revolve_sketch_selections, BoundSketchSelections,
-    SketchProfileResolution,
+    EntitySelectionPathResolution, SketchProfileResolution,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::loss::F3dLossCode;
@@ -110,19 +111,21 @@ impl Circles {
 
     fn resolution(&self) -> SketchProfileResolution<'_> {
         SketchProfileResolution {
-            profile_curves: &[],
             entities: &[],
-            entity_selection_operands: &[],
-            placements: &self.placements,
-            curve_identities: &self.curves,
-            sketches: &self.sketches,
-            sketch_entities: &self.entities,
-            spatial_sketches: &[],
-            spatial_sketch_entities: &[],
             histories: &[],
             scope_histories: super::no_scope_histories(),
             linear_tolerance: 1.0e-7,
             angular_tolerance: 1.0e-9,
+            paths: EntitySelectionPathResolution {
+                profile_curves: &[],
+                operands: &[],
+                placements: &self.placements,
+                curve_identities: &self.curves,
+                sketches: &self.sketches,
+                sketch_entities: &self.entities,
+                spatial_sketches: &[],
+                spatial_sketch_entities: &[],
+            },
         }
     }
 }
@@ -354,7 +357,7 @@ fn each_loft_section_that_meets_the_arrangement_cap_is_counted() {
     let work = super::super::ProfileGeometryWork::with_arrangement_work(0);
     let (bound, _, _) = bind_loft_with(&work, 2, ANNULUS, ONCE);
     assert!(bound.profiles.is_empty());
-    assert_eq!(work.counts()[1], 2);
+    assert_eq!(work.count(ProfileNotes::ARRANGEMENT_SKIPPED), 2);
     let losses = work.losses();
     assert_eq!(
         losses
@@ -364,7 +367,7 @@ fn each_loft_section_that_meets_the_arrangement_cap_is_counted() {
         1
     );
     work.finish_selection();
-    assert_eq!(work.counts()[1], 2);
+    assert_eq!(work.count(ProfileNotes::ARRANGEMENT_SKIPPED), 2);
     assert_eq!(work.losses(), losses);
 }
 

@@ -48,7 +48,10 @@ use face_operands::{
 use fillets::{
     validate_fillet_operand_groups, validate_fillet_radius_groups, validate_fillet_sets,
 };
-use links::{validate_body_links, validate_history_graphs, validate_subentity_tags};
+use links::{
+    validate_body_links, validate_history_graphs, validate_subentity_tags,
+    validate_topology_metadata,
+};
 use operand_groups::{
     validate_body_recipe_operands, validate_edge_identity_operands, validate_operand_group_carriers,
 };
@@ -96,32 +99,6 @@ fn design_stream(id: &str) -> &str {
     ids::native_stream(id).unwrap_or(ids::DEFAULT_STREAM)
 }
 
-fn type_table<'a>(
-    native: &'a native::F3dNative,
-    stream: &str,
-) -> Vec<&'a records::entity_header::SegmentType> {
-    let segment = stream.strip_suffix("BulkStream.dat");
-    let mut rows = native
-        .design_types
-        .iter()
-        .filter(|row| design_stream(row.id()).strip_suffix("MetaStream.dat") == segment)
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|row| row.byte_offset);
-    rows
-}
-
-fn registered_row<'a>(
-    rows: &[&'a records::entity_header::SegmentType],
-    class_tag: &records::references::DesignClassTag,
-    entity: u64,
-) -> Option<&'a records::entity_header::SegmentType> {
-    let row = *rows.get(class_tag.dynamic_ordinal()?)?;
-    row.entities
-        .values()
-        .any(|registered| *registered == entity)
-        .then_some(row)
-}
-
 fn design_stream_contains_entry(stream: &str, entry: &str) -> bool {
     ids::native_scope_matches(stream, entry)
 }
@@ -152,7 +129,7 @@ struct Indexes<'a> {
     recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
     ir: &'a CadIr,
     native: &'a native::F3dNative,
-    records_by_index: HashMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
+    records_by_index: FastMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
     recipes_by_id: FastMap<&'a str, &'a records::recipes::ConstructionRecipe>,
     parameters_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameter>,
     owners_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
@@ -186,12 +163,13 @@ fn push_constant_finding(
     entity: Option<String>,
 ) {
     findings.push(Finding {
-        related: Vec::new(),
-        check,
-        rule: cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
-        severity: Severity::Error,
-        message: message.into(),
         entity,
+        ..Finding::new(
+            check,
+            cadmpeg_ir::rule_name!("f3d/validate.native-constant"),
+            Severity::Error,
+            message.into(),
+        )
     });
 }
 
@@ -202,12 +180,13 @@ fn push_unread_operand_finding(
     entity: Option<String>,
 ) {
     findings.push(Finding {
-        related: Vec::new(),
-        check,
-        rule: cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
-        severity: Severity::Warning,
-        message: message.into(),
         entity,
+        ..Finding::new(
+            check,
+            cadmpeg_ir::rule_name!("f3d/validate.operand-unread"),
+            Severity::Warning,
+            message.into(),
+        )
     });
 }
 
@@ -233,7 +212,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
             .design_record_headers
             .iter()
             .map(|record| ((design_stream(&record.id), record.record_index), record))
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let recipes_by_id = if compacted_only {
             FastMap::default()
         } else {
@@ -486,13 +465,13 @@ pub(crate) fn validate_native_with_source(
         }
     };
     let mut findings = validate_loaded(decode, token, ir, &native, compacted_with_source)?;
-    findings.extend(skipped.into_iter().map(|reason| Finding {
-        rule: cadmpeg_ir::rule_name!("f3d/validate.skipped-native-arena-row"),
-        check: Check::FragmentSkipped,
-        severity: Severity::Info,
-        entity: None,
-        related: Vec::new(),
-        message: format!("skipped native arena row: {reason}"),
+    findings.extend(skipped.into_iter().map(|reason| {
+        Finding::new(
+            Check::FragmentSkipped,
+            cadmpeg_ir::rule_name!("f3d/validate.skipped-native-arena-row"),
+            Severity::Info,
+            format!("skipped native arena row: {reason}"),
+        )
     }));
     Ok(findings)
 }
@@ -610,6 +589,7 @@ fn validate_loaded(
     ];
     let full_only_groups: &[Group<'_>] = &[
         &|ctx, findings| {
+            validate_topology_metadata(ctx, findings);
             validate_act(ctx, findings)?;
             validate_body_bindings(ctx, findings)?;
             Ok(())

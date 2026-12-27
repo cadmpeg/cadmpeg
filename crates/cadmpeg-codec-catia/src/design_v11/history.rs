@@ -779,10 +779,8 @@ impl Statements<'_, '_, '_> {
                 }
             };
             let derivation = Derivation {
-                mode: element.mode.clone(),
-                source,
                 piece: element.piece,
-                link: None,
+                ..Derivation::new(element.mode.clone(), source)
             };
             projections.push((
                 &element.id,
@@ -803,16 +801,11 @@ impl Statements<'_, '_, '_> {
             let mut roles = fit_roles.remove(id).unwrap_or_default();
             roles.extend(stored_roles.iter().cloned());
             self.sketch_entities.push(SketchEntity {
-                id: id.clone(),
-                sketch: record.id.clone(),
-                definition,
                 roles,
                 construction,
                 centerline,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
                 native_ref: native_record_id(native_ref.clone()),
+                ..SketchEntity::new(id.clone(), record.id.clone(), definition)
             });
         }
         for point in &record.minted_points {
@@ -906,16 +899,10 @@ impl Statements<'_, '_, '_> {
                     let source_settings = std::mem::take(source_settings);
                     built.definition.operation =
                         FeatureOperation::TemplateInstance(Box::new(TemplateInstance {
-                            template: Template {
-                                name: None,
-                                library: None,
-                                variant: None,
-                            },
-                            inputs: Vec::new(),
-                            parameters: Vec::new(),
                             members: members.clone(),
                             native_options,
                             source_settings,
+                            ..TemplateInstance::new(Template::new())
                         }));
                 }
                 _ => {}
@@ -960,19 +947,10 @@ fn feature(
     }
     Ok(Feature {
         unstated: stated.unstated,
-        id,
         name,
         suppressed: suppressed.then_some(Dimension::Literal(true)),
-        definition: FeatureDefinition {
-            operation: stated.operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: native_ref.and_then(native_record_id),
+        ..Feature::new(id, FeatureDefinition::new(stated.operation))
     })
 }
 

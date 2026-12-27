@@ -999,6 +999,23 @@ mod tests {
     }
 
     #[test]
+    fn endpoint_gates_use_the_precision_of_the_stored_samples() {
+        for (distance, one_point) in [(1.0e-6, true), (1.0e-4, false)] {
+            let points = [[1.0, 0.0, 0.0], [1.0 + distance, 0.0, 0.0]];
+            assert_eq!(super::pcurve_endpoint_is_ambiguous(&points), !one_point);
+            assert_eq!(
+                super::pcurve_candidate_agrees_with_fixed_points(
+                    [1, 2],
+                    [points[1], [5.0, 0.0, 0.0]],
+                    [0x01, 0xf6],
+                    &std::collections::BTreeMap::from([(1, points[0]), (2, [5.0, 0.0, 0.0])]),
+                ),
+                one_point
+            );
+        }
+    }
+
+    #[test]
     fn numerical_followup_tangent_conics_state_the_contact_point() {
         const HEADING: f64 = 0.39;
         const RADIUS: f64 = 2000.0;
@@ -1082,12 +1099,10 @@ mod tests {
             "creo:visibgeom:edge#5",
             "creo:visibgeom:curve#4294967295",
         ] {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(id.to_owned()).expect("identity grammar"),
-                geometry: line.clone(),
-                source_object: None,
-            });
+            ir.geometry.curves.push(Curve::new(
+                CurveId::mint(id.to_owned()).expect("identity grammar"),
+                line.clone(),
+            ));
         }
         let index = VisibleModelCurves::new(&ir.geometry.curves);
         let position = |curve: &Curve| {

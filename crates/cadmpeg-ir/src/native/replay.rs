@@ -304,7 +304,7 @@ impl<'de, D: de::Deserializer<'de>> ser::Serialize for Pending<D> {
 /// One pass reads the text with the parser's recursion limit lifted. An object
 /// key is plain text: the `serde_json` `Value` reader would treat a first key
 /// spelling its `RawValue` protocol token as embedded JSON.
-pub(crate) fn value(json: &str) -> serde_json::Result<Value> {
+pub fn value(json: &str) -> serde_json::Result<Value> {
     let mut deserializer = serde_json::Deserializer::from_str(json);
     deserializer.disable_recursion_limit();
     let value = de::DeserializeSeed::deserialize(Plain, &mut deserializer)?;

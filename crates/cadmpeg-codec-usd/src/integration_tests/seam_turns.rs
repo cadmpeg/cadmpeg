@@ -58,13 +58,8 @@ impl IrBuilder {
             vec![id(ShellId::mint, "shell")],
         ));
         ir.geometry.bodies.push(Body {
-            id: id(BodyId::mint, "body"),
-            kind,
-            transform: None,
             name: Some(name.to_owned()),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(id(BodyId::mint, "body"), kind)
         });
         Self { ir }
     }
@@ -75,19 +70,17 @@ impl IrBuilder {
             FinitePoint3::new(p).unwrap(),
             None,
         ));
-        self.ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, key),
-            point: id(PointId::mint, key),
-            tolerance: None,
-        });
+        self.ir
+            .geometry
+            .vertices
+            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
     }
 
     fn surface(&mut self, key: &str, geometry: SolvedSurfaceGeometry) {
-        self.ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, key),
-            source_object: None,
-            geometry: SurfaceGeometry::Solved(geometry),
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, key),
+            SurfaceGeometry::Solved(geometry),
+        ));
     }
 
     fn edge(
@@ -98,20 +91,19 @@ impl IrBuilder {
         start: &str,
         end: &str,
     ) {
-        self.ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, key),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(curve),
-        });
+        self.ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, key),
+            CurveGeometry::Solved(curve),
+        ));
         self.ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, start),
                 id(VertexId::mint, end),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, key),
+                EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
+            )
         });
     }
 
@@ -150,17 +142,17 @@ impl IrBuilder {
         let mut ring = Vec::new();
         for &(ckey, edge, csense, pkey, prange, next) in coedges {
             self.ir.geometry.coedges.push(Coedge {
-                id: id(CoedgeId::mint, ckey),
-                owner_loop: id(LoopId::mint, &loop_key),
-                edge: id(EdgeId::mint, edge),
-                radial_next: id(CoedgeId::mint, next),
-                sense: csense,
                 pcurves: vec![PcurveUse {
-                    pcurve: id(PcurveId::mint, pkey),
-                    isoparametric: None,
                     parameter_range: Some(DirectedParameterRange::new(prange).unwrap()),
+                    ..PcurveUse::new(id(PcurveId::mint, pkey))
                 }],
-                use_curve: None,
+                ..Coedge::new(
+                    id(CoedgeId::mint, ckey),
+                    id(LoopId::mint, &loop_key),
+                    id(EdgeId::mint, edge),
+                    id(CoedgeId::mint, next),
+                    csense,
+                )
             });
             ring.push(id(CoedgeId::mint, ckey));
         }
@@ -169,16 +161,13 @@ impl IrBuilder {
             face: id(FaceId::mint, key),
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
         });
-        self.ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, key),
-            shell: id(ShellId::mint, "shell"),
-            surface: id(SurfaceId::mint, surface),
+        self.ir.geometry.faces.push(Face::new(
+            id(FaceId::mint, key),
+            id(ShellId::mint, "shell"),
+            id(SurfaceId::mint, surface),
             sense,
-            loops: FaceLoops::classified(id(LoopId::mint, &loop_key), Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::classified(id(LoopId::mint, &loop_key), Vec::new()),
+        ));
     }
 
     fn finish(mut self) -> CadIr {
@@ -211,7 +200,7 @@ fn round_trip_and_check(ir: &CadIr) -> CadIr {
         .unwrap()
         .ir()
         .clone();
-    let check = cadmpeg_ir::validate::validate_neutral(&read).expect("validate read-back");
+    let check = cadmpeg_check::validate::validate_neutral(&read).expect("validate read-back");
     assert!(check.is_ok(), "findings: {:#?}", check.findings);
     read
 }

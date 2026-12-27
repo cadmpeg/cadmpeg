@@ -10,6 +10,7 @@
 //! and names no host format.
 
 use crate::xt::project::RingPartners;
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
@@ -100,10 +101,11 @@ use crate::xt::project::{
     annotate_node, bound_trim_range_solved, canonical_pcurve_trim_range, classify_body_kinds,
     copy_endpoint_witnesses, curve_tag, decoded_tolerance, emit_topology,
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
-    ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
-    resolve_offsets, retain_live_unknown_links, retain_unresolved_topology_carriers, surface_tag,
-    unknown_stream_record, ChainCutLoops, DerivedBodyKind, OffsetEmitter, TopologyBudgets,
-    TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
+    move_trims_into_pcurve_domains, ordered_curve_candidates, ordered_point_candidates,
+    ordered_surface_candidates, resolve_offsets, retain_live_unknown_links,
+    retain_unresolved_topology_carriers, surface_tag, unknown_stream_record, ChainCutLoops,
+    DerivedBodyKind, OffsetEmitter, TopologyBudgets, TopologyLosses, TopologyProjection,
+    TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{
@@ -453,12 +455,7 @@ fn classify_shell_roles(
     {
         return Ok(());
     }
-    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| (body.id.as_str(), body.kind))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut evidence = Vec::new();
     for (si, stream) in streams.iter().enumerate() {
         if stream.kind == XtKind::Preview {
@@ -475,14 +472,14 @@ fn classify_shell_roles(
                 host.profiles.identity.kind(XtIdentityKind::Body),
                 node.xmt(),
             )?;
-            let Some(kind) = body_kinds.get(id.as_str()) else {
+            let Some(kind) = records.bodies(id.as_str()).map(|body| body.kind) else {
                 continue;
             };
             let stored = graph
                 .body_types()
                 .get(&node.xmt())
                 .and_then(|body_type| stored_body_kind(*body_type))
-                .unwrap_or(*kind);
+                .unwrap_or(kind);
             kinds.insert(node.xmt(), stored);
         }
         if !kinds.is_empty() {
@@ -985,7 +982,7 @@ fn decode_stream(
     let accumulated_geometry = std::mem::take(&mut state.ir.geometry);
     let accumulated_model = std::mem::take(&mut state.ir.model);
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&state.ir.geometry);
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(&state.ir.geometry);
     let mut intersection_index = IntersectionIncidenceIndex::default();
     let parsed_nurbs = match pass.host.hooks.replay_solves() {
         Some(solves) => {
@@ -1087,7 +1084,7 @@ fn decode_stream(
         &mut carriers.bindings(),
         SupportPass::Final,
     );
-    settle_stream_carriers(state, pass, &mut carriers, &mut intersection_index)?;
+    settle_stream_carriers(ctx, state, pass, &mut carriers, &mut intersection_index)?;
     let stated_lanes =
         crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(&state.ir, procedural_start);
     // An EDGE runs against a type-59 BLEND_BOUND curve whose common-header
@@ -1304,7 +1301,7 @@ pub fn complete_blend_boundaries(
         let geometry = bound
             .surface
             .as_ref()
-            .and_then(|id| surfaces.get(id))
+            .and_then(|id| surfaces.get(id).copied())
             .zip(bound.boundary)
             .and_then(|(geometry, boundary)| blend_boundary_curve(geometry, boundary));
         let Some(geometry) = geometry else {
@@ -1453,11 +1450,9 @@ fn emit_points_and_surfaces(
             .points
             .push(Point::new(pid.clone(), position, None));
 
-        ir.geometry.vertices.push(Vertex {
-            id: vid.clone(),
-            point: pid.clone(),
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vid.clone(), pid.clone()));
         points_by_xmt.insert(node.xmt(), pid);
         counts.points += 1;
     }
@@ -1498,11 +1493,9 @@ fn emit_points_and_surfaces(
         );
         write_fields(annotations, projection, XtProjectionSite::Surface, &id)?;
 
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(id.clone(), geometry));
         surfaces_by_xmt.insert(node.xmt(), id);
     }
     for (fi, surf) in nurbs_surfaces.iter().enumerate() {
@@ -1527,11 +1520,9 @@ fn emit_points_and_surfaces(
         }
         write_fields(annotations, projection, XtProjectionSite::NurbsSurface, &id)?;
 
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: surf.geometry.clone(),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(id.clone(), surf.geometry.clone()));
         if let Some(node) = graph.at_pos(surf.pos) {
             surfaces_by_xmt.insert(node.xmt(), id);
         }
@@ -1543,7 +1534,7 @@ fn resolve_stream_offsets(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
     saved: &BTreeMap<u32, (SurfaceId, f64)>,
     pending_offsets: &mut Vec<(usize, OffsetSurface)>,
 ) -> Result<(), CodecError> {
@@ -1567,7 +1558,7 @@ fn emit_blend_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,
@@ -1635,15 +1626,9 @@ fn emit_blend_surfaces(
         )?;
 
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
-                construction: procedural_id.clone(),
-                cache: None,
-            },
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: host.codec_format.clone(),
-                object_id: cadmpeg_core::text::NonBlankString::new(format!(
+            source_object: Some(SourceObjectAssociation::new(
+                host.codec_format.clone(),
+                cadmpeg_core::text::NonBlankString::new(format!(
                     "{}:blend-surface-record#{}",
                     scope.prefix(),
                     blend.xmt
@@ -1651,8 +1636,14 @@ fn emit_blend_surfaces(
                 .ok_or_else(|| {
                     cadmpeg_core::CodecError::malformed("source object_id must not be empty")
                 })?,
-                instance_path: Vec::new(),
-            }),
+            )),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Procedural {
+                    construction: procedural_id.clone(),
+                    cache: None,
+                },
+            )
         });
         annotations.note(
             &procedural_id,
@@ -1771,12 +1762,7 @@ fn emit_curves(
         );
         write_fields(annotations, projection, XtProjectionSite::Curve, &id)?;
 
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(id.clone(), geometry));
         curves_by_xmt.insert(node.xmt(), id);
     }
     for (ci, crv) in nurbs_curves.iter().enumerate() {
@@ -1797,12 +1783,9 @@ fn emit_curves(
         }
         write_fields(annotations, projection, XtProjectionSite::NurbsCurve, &id)?;
 
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: crv.geometry.clone(),
-            source_object: None,
-        });
+        ir.geometry
+            .curves
+            .push(Curve::new(id.clone(), crv.geometry.clone()));
         if let Some(node) = graph.at_pos(crv.pos) {
             curves_by_xmt.insert(node.xmt(), id);
         }
@@ -1859,9 +1842,10 @@ fn emit_curves(
             });
         ir.geometry.curves.push(Curve {
             parameter_range: domain,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline(curve.geometry)),
-            source_object: None,
+            ..Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Polyline(curve.geometry)),
+            )
         });
         if curve.reversed {
             reversed_curves.insert(curve.xmt);
@@ -1929,14 +1913,10 @@ fn closed_chart_uses(
     if closed.is_empty() {
         return BTreeMap::new();
     }
-    let positions = ir
-        .geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut arcs = seam::curve_arcs(&view.graph, &carriers.reversed_curves, &closed, |xmt| {
-        positions.get(carriers.points_by_xmt.get(&xmt)?).copied()
+        let point = records.points(carriers.points_by_xmt.get(&xmt)?.as_str())?;
+        Some(point.position().get())
     });
     let mut edges = BTreeMap::<u32, usize>::new();
     for edge in view.graph.of_kind(NodeKind::Edge) {
@@ -2219,7 +2199,7 @@ fn emit_intersections(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
     intersections: StreamIntersections,
 ) -> Result<(), CodecError> {
     let StreamIntersections {
@@ -2375,33 +2355,9 @@ fn emit_intersections(
         }
 
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: if let Some(charted) = charted {
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                    cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-                        1,
-                        cadmpeg_ir::geometry::nurbs::linear_knots(charted.samples.parameters()),
-                        charted.samples.points(),
-                        None,
-                        false,
-                    )
-                    .map_err(|error| CodecError::Malformed(error.to_string()))?,
-                ))
-            } else if uncharted.is_some() {
-                CurveGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                }
-            } else {
-                CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                    record: Some(unknown_id.clone()),
-                })
-            },
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: host.codec_format.clone(),
-                object_id: cadmpeg_core::text::NonBlankString::new(format!(
+            source_object: Some(SourceObjectAssociation::new(
+                host.codec_format.clone(),
+                cadmpeg_core::text::NonBlankString::new(format!(
                     "{}:intersection-record#{}",
                     scope.prefix(),
                     construction.xmt
@@ -2409,8 +2365,31 @@ fn emit_intersections(
                 .ok_or_else(|| {
                     cadmpeg_core::CodecError::malformed("source object_id must not be empty")
                 })?,
-                instance_path: Vec::new(),
-            }),
+            )),
+            ..Curve::new(
+                curve_id.clone(),
+                if let Some(charted) = charted {
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                            1,
+                            cadmpeg_ir::geometry::nurbs::linear_knots(charted.samples.parameters()),
+                            charted.samples.points(),
+                            None,
+                            false,
+                        )
+                        .map_err(|error| CodecError::Malformed(error.to_string()))?,
+                    ))
+                } else if uncharted.is_some() {
+                    CurveGeometry::Procedural {
+                        construction: procedural_id.clone(),
+                        cache: None,
+                    }
+                } else {
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                        record: Some(unknown_id.clone()),
+                    })
+                },
+            )
         });
         annotations.note(
             &procedural_id,
@@ -2858,7 +2837,7 @@ fn emit_swept_and_spun_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,
@@ -2914,15 +2893,9 @@ fn emit_swept_and_spun_surfaces(
             &surface_id,
         )?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
-                construction: procedural_id.clone(),
-                cache: None,
-            },
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: host.codec_format.clone(),
-                object_id: cadmpeg_core::text::NonBlankString::new(format!(
+            source_object: Some(SourceObjectAssociation::new(
+                host.codec_format.clone(),
+                cadmpeg_core::text::NonBlankString::new(format!(
                     "{}:swept-surface-record#{}",
                     scope.prefix(),
                     swept.xmt
@@ -2930,8 +2903,14 @@ fn emit_swept_and_spun_surfaces(
                 .ok_or_else(|| {
                     cadmpeg_core::CodecError::malformed("source object_id must not be empty")
                 })?,
-                instance_path: Vec::new(),
-            }),
+            )),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Procedural {
+                    construction: procedural_id.clone(),
+                    cache: None,
+                },
+            )
         });
         annotations.note(
             &procedural_id,
@@ -3061,22 +3040,22 @@ fn emit_swept_and_spun_surfaces(
             &surface_id,
         )?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
-                construction: procedural_id.clone(),
-                cache: None,
-            },
-            source_object: Some(SourceObjectAssociation {
-                geometry_role: None,
-                format: host.codec_format.clone(),
-                object_id: cadmpeg_core::text::NonBlankString::new(format!(
+            source_object: Some(SourceObjectAssociation::new(
+                host.codec_format.clone(),
+                cadmpeg_core::text::NonBlankString::new(format!(
                     "{}:spun-surface-record#{}",
                     scope.prefix(),
                     spun.xmt
                 ))
                 .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-                instance_path: Vec::new(),
-            }),
+            )),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Procedural {
+                    construction: procedural_id.clone(),
+                    cache: None,
+                },
+            )
         });
         annotations.note(
             &procedural_id,
@@ -3196,11 +3175,10 @@ fn emit_meshes(
                 mesh.pos
             ))
         })?;
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(polygonal)),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(polygonal)),
+        ));
         surfaces_by_xmt.insert(mesh.xmt, id);
         counts.mesh_surfaces += 1;
     }
@@ -3208,6 +3186,7 @@ fn emit_meshes(
 }
 
 fn settle_stream_carriers(
+    ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
@@ -3233,6 +3212,7 @@ fn settle_stream_carriers(
         surfaces_by_xmt,
         curves_by_xmt,
         pcurves_by_xmt,
+        pcurve_supports_by_xmt,
         trim_ranges,
         pending_blend_supports,
         chart_fit_tolerances,
@@ -3251,6 +3231,14 @@ fn settle_stream_carriers(
             count: invalid_pcurves.len(),
         });
     }
+    move_trims_into_pcurve_domains(
+        ctx,
+        ir,
+        view,
+        pcurves_by_xmt,
+        pcurve_supports_by_xmt,
+        trim_ranges,
+    )?;
     let extended_pcurves = extend_linear_pcurve_domains(ir, pcurves_by_xmt, trim_ranges)?;
     if extended_pcurves > 0 {
         native_facts.push(XtLoss::PcurveDomainExtended {
@@ -3397,6 +3385,8 @@ fn project_stream_topology(
             reversed_curves,
             pcurves: pcurves_by_xmt,
             pcurve_supports: pcurve_supports_by_xmt,
+            trimmed_curves: &view.trimmed_curves,
+            surface_curves: &view.surface_curves,
             trim_ranges,
             chart_fit_tolerances,
             source_stream,
@@ -3620,6 +3610,23 @@ fn complete_stream_lanes(
         native_facts.push(XtLoss::EdgeIntervalDropped {
             stream: si,
             count: topology_projection.dropped_edge_intervals,
+        });
+    }
+    if let Some((count, gap)) = topology_projection.ring_start_conflicts {
+        native_facts.push(XtLoss::RingEdgeStartConflict {
+            stream: si,
+            count,
+            gap,
+        });
+    }
+    let dropped_pcurve_intervals = topology_projection
+        .dropped_pcurve_intervals
+        .checked_add(deferred_fins.dropped_intervals)
+        .ok_or_else(|| CodecError::malformed("XT dropped pcurve interval count overflows"))?;
+    if dropped_pcurve_intervals > 0 {
+        native_facts.push(XtLoss::PcurveIntervalDropped {
+            stream: si,
+            count: dropped_pcurve_intervals,
         });
     }
     if let Some(body) = topology_projection.derived_body {
@@ -4335,10 +4342,8 @@ fn bound_chart_trims(
             continue;
         }
         bounded_curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: sub.carrier.geometry,
             source_object: basis.source_object.clone(),
+            ..Curve::new(id.clone(), sub.carrier.geometry)
         });
         let construction = construction.clone();
         positions.insert(id.clone(), usize::MAX);
@@ -4358,17 +4363,13 @@ fn bounded_chart_supports(
     if bounded.is_empty() {
         return BTreeMap::new();
     }
-    let constructions: BTreeMap<&ProceduralCurveId, &ProceduralCurveDefinition> = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     bounded
         .into_iter()
         .filter_map(|(curve, construction, fit_tolerance)| {
-            let ProceduralCurveDefinition::Intersection { context, .. } =
-                constructions.get(&construction)?
+            let ProceduralCurveDefinition::Intersection { context, .. } = records
+                .procedural_curves(construction.as_str())
+                .map(cadmpeg_ir::geometry::ProceduralCurve::definition)?
             else {
                 return None;
             };

@@ -25,8 +25,8 @@ fn jet(at: [f64; 3], along: [f64; 3]) -> FootJet<1> {
     let [x, y, z] = at;
     let [dx, dy, dz] = along;
     FootJet {
-        point: FinitePoint3::new(Point3::new(x, y, z)).unwrap(),
         partials: Some([FiniteVector3::new(Vector3::new(dx, dy, dz)).unwrap()]),
+        ..FootJet::new(FinitePoint3::new(Point3::new(x, y, z)).unwrap())
     }
 }
 
@@ -112,11 +112,11 @@ fn sphere_foot(target: Point3, seed: [f64; 2]) -> Foot<2> {
             let cv = if v.get() == FRAC_PI_2 { 0.0 } else { cv };
             let finite = |x, y, z| FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
             Ok::<_, Infallible>(Some(FootJet {
-                point: FinitePoint3::new(Point3::new(cv * cu, cv * su, sv)).unwrap(),
                 partials: Some([
                     finite(-cv * su, cv * cu, 0.0),
                     finite(-sv * cu, -sv * su, cv),
                 ]),
+                ..FootJet::new(FinitePoint3::new(Point3::new(cv * cu, cv * su, sv)).unwrap())
             }))
         },
     )
@@ -215,8 +215,10 @@ fn a_search_past_an_edge_finds_the_foot_on_that_edge() {
                 let [u, v] = ordered(parameters.map(FiniteReal::get));
                 let (du, dv) = (along(1.0, 0.0), along(0.8, 0.6));
                 Ok::<_, Infallible>(Some(FootJet {
-                    point: FinitePoint3::new(Point3::new(u + 0.8 * v, 0.6 * v, 0.0)).unwrap(),
                     partials: Some(if flipped { [dv, du] } else { [du, dv] }),
+                    ..FootJet::new(
+                        FinitePoint3::new(Point3::new(u + 0.8 * v, 0.6 * v, 0.0)).unwrap(),
+                    )
                 }))
             },
         )
@@ -264,11 +266,12 @@ fn a_search_on_a_skew_patch_finds_the_nearest_place_from_everywhere() {
                     let foot =
                         surface_foot(&search, target, [real(u), real(v)], |parameters, _| {
                             Ok::<_, Infallible>(Some(FootJet {
-                                point: FinitePoint3::new(at(parameters.map(FiniteReal::get)))
-                                    .unwrap(),
                                 partials: Some(
                                     [du, dv].map(|way| FiniteVector3::new(way).unwrap()),
                                 ),
+                                ..FootJet::new(
+                                    FinitePoint3::new(at(parameters.map(FiniteReal::get))).unwrap(),
+                                )
                             }))
                         })
                         .unwrap()
@@ -365,4 +368,154 @@ fn definitely_farther_never_false_positives() {
     assert!(definitely_farther(overflow, origin, 1.0e300));
     assert!(!definitely_farther(overflow, origin, f64::INFINITY));
     assert!(!definitely_farther(overflow, origin, f64::NAN));
+}
+
+#[test]
+fn definitely_ge_norm_never_false_positives_and_is_nonfinite_safe() {
+    let scales = [
+        0.0,
+        f64::MIN_POSITIVE * 0.25,
+        1.0e-120,
+        1.0e-10,
+        1.0,
+        1.0e120,
+        1.0e200,
+    ];
+    for scale in scales {
+        for (x, y, z) in [
+            (scale, 0.0, 0.0),
+            (scale, -scale, 0.0),
+            (-scale, scale, -scale),
+            (0.5 * scale, 0.8 * scale, 0.9 * scale),
+            (
+                scale * 0.577_350_269_189_625_8,
+                scale * 0.577_350_269_189_625_8,
+                scale * 0.577_350_269_189_625_8,
+            ),
+        ] {
+            let v = Vector3::new(x, y, z);
+            let norm = v.norm();
+            if norm.is_finite() {
+                for threshold in [
+                    -1.0,
+                    0.0,
+                    norm.next_down().next_down(),
+                    norm.next_down(),
+                    norm,
+                    norm.next_up(),
+                    norm.next_up().next_up(),
+                ] {
+                    if definitely_ge_norm(v, threshold) {
+                        assert!(
+                            norm >= threshold,
+                            "false positive at scale={scale} norm={norm:e} threshold={threshold:e}"
+                        );
+                    }
+                }
+            }
+            for special in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                assert!(!definitely_ge_norm(v, special));
+            }
+        }
+    }
+    for bad in [
+        Vector3::new(f64::NAN, 1.0, 1.0),
+        Vector3::new(1.0, f64::INFINITY, 1.0),
+        Vector3::new(1.0, 1.0, f64::NEG_INFINITY),
+    ] {
+        assert!(!definitely_ge_norm(bad, 0.5));
+        assert!(!definitely_ge_norm(bad, f64::NAN));
+    }
+}
+
+#[test]
+fn surface_foot_flat_zone_contraction_and_fair_share_parity() {
+    let paraboloid = |[u, v]: [FiniteReal; 2]| -> FootJet<2> {
+        let (u, v) = (u.get(), v.get());
+        FootJet {
+            partials: Some([
+                FiniteVector3::new(Vector3::new(1.0, 0.0, u)).unwrap(),
+                FiniteVector3::new(Vector3::new(0.0, 1.0, v)).unwrap(),
+            ]),
+            ..FootJet::new(FinitePoint3::new(Point3::new(u, v, 0.5 * (u * u + v * v))).unwrap())
+        }
+    };
+    let cfg = FootSearch {
+        axes: [FootAxis::between([-2.0, 2.0]); 2],
+        steps: 24,
+        trials: 8,
+        reach: 0.0,
+    };
+    // Off-surface target triggers flat-zone contraction; far side-offset triggers FAIR_SHARE halving;
+    // outside-domain target triggers clamped boundary step.
+    let cases = [
+        (Point3::new(0.0, 0.0, -5.0), [0.02, -0.015]),
+        (Point3::new(0.15, -0.25, -2.5), [0.9, -0.8]),
+        (Point3::new(0.8, 0.6, 3.0), [-1.2, 1.1]),
+        (Point3::new(4.0, 3.5, 0.5), [0.5, 0.5]),
+    ];
+    for (target, seed) in cases {
+        let seed = seed.map(real);
+        let fast = surface_foot(&cfg, target, seed, |uv, _| {
+            Ok::<_, Infallible>(Some(paraboloid(uv)))
+        })
+        .unwrap()
+        .unwrap();
+        let general = surface_foot(&cfg, target, seed, |uv, _| {
+            Ok::<_, Infallible>(Some(SecondOrderJet::from(paraboloid(uv))))
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(fast.settled, general.settled);
+        assert_eq!(fast.distance.to_bits(), general.distance.to_bits());
+        assert_eq!(
+            fast.parameters.map(|p| p.get().to_bits()),
+            general.parameters.map(|p| p.get().to_bits())
+        );
+        for noise in [1.0e-9, 1.0e-6, f64::NAN] {
+            let noisy = surface_foot(&cfg, target, seed, |uv, _| {
+                let first = paraboloid(uv);
+                Ok::<_, Infallible>(Some(NoisyFootJet {
+                    point: first.point,
+                    partials: first.partials,
+                    noise,
+                }))
+            })
+            .unwrap()
+            .unwrap();
+            let second_noisy = surface_foot(&cfg, target, seed, |uv, _| {
+                let first = paraboloid(uv);
+                Ok::<_, Infallible>(Some(SecondOrderJet {
+                    point: first.point,
+                    partials: first.partials,
+                    second: None,
+                    noise,
+                }))
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(noisy.settled, second_noisy.settled);
+            assert_eq!(noisy.distance.to_bits(), second_noisy.distance.to_bits());
+            assert_eq!(
+                noisy.parameters.map(|p| p.get().to_bits()),
+                second_noisy.parameters.map(|p| p.get().to_bits())
+            );
+        }
+    }
+}
+
+#[test]
+fn rounding_at_preserves_nan_ignoring_max_semantics() {
+    assert_eq!(
+        rounding_at(Point3::new(10.0, 20.0, f64::NAN), 1.0).to_bits(),
+        (64.0 * f64::EPSILON * 20.0).to_bits()
+    );
+    assert_eq!(
+        rounding_at(Point3::new(10.0, f64::NAN, 5.0), 1.0).to_bits(),
+        (64.0 * f64::EPSILON * 10.0).to_bits()
+    );
+    assert_eq!(
+        rounding_at(Point3::new(10.0, 20.0, f64::NAN), f64::NAN).to_bits(),
+        (64.0 * f64::EPSILON * 20.0).to_bits()
+    );
 }

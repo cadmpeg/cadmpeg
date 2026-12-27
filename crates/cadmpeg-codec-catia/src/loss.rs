@@ -75,6 +75,9 @@ pub(crate) enum CatiaLossCode {
     GeometrySampledMapProfileAssumed,
     /// A face uses the class-`3d` copy of a base surface.
     GeometrySurfaceCopyAssumed,
+    GeometryOffsetResultClassDisagrees,
+    GeometrySurfaceCopyUnresolved,
+    TopologyFaceRosterUnresolved,
     GeometryFaceLoopOffSurface,
     GeometrySurfaceCacheNotTransferred,
     GeometryPlanarCircleVertexRefined,
@@ -93,6 +96,8 @@ pub(crate) enum CatiaLossCode {
     /// A freeform roster core stores `ff ff` after the tag and is read with the `00 00` layout.
     GeometryFreeformCoreMidBytesAssumed,
     GeometryRevolutionProfileUnbound,
+    /// An offset record's parameter box does not select one spline support.
+    GeometryOffsetSupportUnbound,
     GeometryRevolutionWindingPcurvesDropped,
     GeometryLineProfileNotTransferred,
     /// A `0x60` spline support row stores discriminator `ff ff` and is read as the `00 00` form.
@@ -134,6 +139,8 @@ pub(crate) enum CatiaLossCode {
     TopologySheetPatchSearchBounded,
     TopologyB5FacesWithheld,
     TopologyB5PopulationBounded,
+    TopologyB5GraphAmbiguous,
+    GeometryB5ConeOffsetNotTransferred,
     TopologyB5HiddenBodyAssumed,
     TopologyB5VertexGapAssumed,
     TopologyZeroEntitySupportsRetained,
@@ -238,6 +245,8 @@ pub(crate) enum CatiaLossCode {
     /// That remainder stores one trailing marker whose value is 1, in place of
     /// the two tail scalars of the 64-byte remainder. The circle is transferred.
     GeometryE5ShortCircleRemainder,
+    /// A decoded surface that no face and no curve of the result uses.
+    GeometryE5SurfaceUnused,
     /// A class-`0x09` loop omits its surface reference.
     ///
     /// The face surface reference supplies the loop surface. The sign trailer
@@ -525,6 +534,9 @@ impl CatiaLossCode {
             Self::GeometryRollingBallWideFormAssumed => "geometry.rolling-ball-wide-form-assumed",
             Self::GeometrySampledMapProfileAssumed => "geometry.sampled-map-profile-assumed",
             Self::GeometrySurfaceCopyAssumed => "geometry.surface-copy-assumed",
+            Self::GeometryOffsetResultClassDisagrees => "geometry.offset-result-class-disagrees",
+            Self::GeometrySurfaceCopyUnresolved => "geometry.surface-copy-unresolved",
+            Self::TopologyFaceRosterUnresolved => "topology.face-roster-unresolved",
             Self::GeometryFaceLoopOffSurface => "geometry.face-loop-off-surface",
             Self::GeometrySurfaceCacheNotTransferred => "geometry.surface-cache-not-transferred",
             Self::GeometryPlanarCircleVertexRefined => "geometry.planar-circle-vertex-refined",
@@ -554,6 +566,7 @@ impl CatiaLossCode {
                 "topology.surface-roster-signature-assumed"
             }
             Self::GeometryRevolutionProfileUnbound => "geometry.revolution-profile-unbound",
+            Self::GeometryOffsetSupportUnbound => "geometry.offset-support-unbound",
             Self::GeometryRevolutionWindingPcurvesDropped => {
                 "geometry.revolution-winding-pcurves-dropped"
             }
@@ -592,6 +605,8 @@ impl CatiaLossCode {
             Self::TopologySheetPatchSearchBounded => "topology.sheet-patch-search-bounded",
             Self::TopologyB5FacesWithheld => "topology.b5-faces-withheld",
             Self::TopologyB5PopulationBounded => "topology.b5-population-bounded",
+            Self::TopologyB5GraphAmbiguous => "topology.b5-graph-ambiguous",
+            Self::GeometryB5ConeOffsetNotTransferred => "geometry.b5-cone-offset-not-transferred",
             Self::TopologyB5HiddenBodyAssumed => "topology.b5-hidden-body-assumed",
             Self::TopologyB5VertexGapAssumed => "topology.b5-vertex-gap-assumed",
             Self::TopologyZeroEntitySupportsRetained => "topology.zero-entity-supports-retained",
@@ -690,6 +705,7 @@ impl CatiaLossCode {
                 "attributes.pmi-composite-link-untransferred"
             }
             Self::AttributesVisualizationUnbound => "attributes.visualization-unbound",
+            Self::GeometryE5SurfaceUnused => "geometry.e5-surface-unused",
             Self::GeometryE5ShortCircleRemainder => "geometry.e5-short-circle-remainder",
             Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
             Self::TopologyE5ResultUnread => "topology.e5-result-unread",
@@ -821,6 +837,7 @@ impl CatiaLossCode {
             | Self::GeometryRollingBallWideFormAssumed
             | Self::GeometrySampledMapProfileAssumed
             | Self::GeometrySurfaceCopyAssumed
+            | Self::GeometryOffsetResultClassDisagrees
             | Self::GeometryFaceLoopOffSurface
             | Self::GeometryPlanarCircleVertexRefined
             | Self::GeometryE5ReferencedCarrier
@@ -833,6 +850,7 @@ impl CatiaLossCode {
             | Self::GeometryPlaneBoundsNotTransferred
             | Self::GeometryUnresolvedCarriers
             | Self::GeometryE5FaceCarrierUnread
+            | Self::GeometryE5SurfaceUnused
             | Self::GeometryBrepNotTransferred
             | Self::GeometryDisplayMeshFacesUnmapped
             | Self::GeometryDisplayMeshTableUnreadable
@@ -845,8 +863,12 @@ impl CatiaLossCode {
             | Self::GeometryPcurveRechartNonFinite
             | Self::GeometryPcurveCirclePlaneMismatch
             | Self::GeometryPcurveSourceUseUntransferred
+            | Self::GeometryB5ConeOffsetNotTransferred
             | Self::GeometryFaceLocalFreeformNotTransferred
             | Self::GeometryRevolutionProfileUnbound
+            | Self::GeometryOffsetSupportUnbound
+            | Self::GeometrySurfaceCopyUnresolved
+            | Self::TopologyFaceRosterUnresolved
             | Self::GeometryRevolutionWindingPcurvesDropped
             | Self::GeometryConicBranchUnresolved
             | Self::GeometryEdgeCurveNotTransferred
@@ -869,6 +891,7 @@ impl CatiaLossCode {
             | Self::TopologySheetPatchSearchBounded
             | Self::TopologyB5FacesWithheld
             | Self::TopologyB5PopulationBounded
+            | Self::TopologyB5GraphAmbiguous
             | Self::TopologyB5HiddenBodyAssumed
             | Self::TopologyB5VertexGapAssumed
             | Self::TopologyZeroEntityCandidatesBounded
@@ -1048,6 +1071,9 @@ mod tests {
                 "geometry.rolling-ball-wide-form-assumed",
                 "geometry.sampled-map-profile-assumed",
                 "geometry.surface-copy-assumed",
+                "geometry.offset-result-class-disagrees",
+                "geometry.surface-copy-unresolved",
+                "topology.face-roster-unresolved",
                 "geometry.face-loop-off-surface",
                 "geometry.surface-cache-not-transferred",
                 "geometry.planar-circle-vertex-refined",
@@ -1064,6 +1090,7 @@ mod tests {
                 "geometry.face-local-freeform-not-transferred",
                 "geometry.freeform-core-mid-bytes-assumed",
                 "geometry.revolution-profile-unbound",
+                "geometry.offset-support-unbound",
                 "geometry.revolution-winding-pcurves-dropped",
                 "geometry.line-profile-not-transferred",
                 "topology.curve-support-spline-form-assumed",
@@ -1099,6 +1126,8 @@ mod tests {
                 "topology.sheet-patch-search-bounded",
                 "topology.b5-faces-withheld",
                 "topology.b5-population-bounded",
+                "topology.b5-graph-ambiguous",
+                "geometry.b5-cone-offset-not-transferred",
                 "topology.b5-hidden-body-assumed",
                 "topology.b5-vertex-gap-assumed",
                 "topology.zero-entity-supports-retained",
@@ -1192,6 +1221,7 @@ mod tests {
                 "attributes.pmi-composite-link-untransferred",
                 "attributes.visualization-unbound",
                 "geometry.e5-short-circle-remainder",
+                "geometry.e5-surface-unused",
                 "topology.e5-loop-surface-omitted",
                 "topology.e5-result-unread",
                 "topology.e5-unstored-body",

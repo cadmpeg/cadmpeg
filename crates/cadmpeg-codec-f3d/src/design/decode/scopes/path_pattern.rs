@@ -2,12 +2,14 @@
 //! Fixed settings of `PathPattern` scopes.
 
 use super::pattern::{suppressed_keys, PayloadForm, LAST_COMPUTE_OPTION};
+use super::point_data::{point_data_places, PointDataVersion};
 use crate::layout::{
     path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
     path_pattern_start as start_layout, rectangular_pattern_payload_suffix as suffix,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::finite_reals_at;
 use cadmpeg_f3d_native::records::feature::patterns::{
     self, PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
@@ -62,16 +64,7 @@ pub(super) fn exact_path_pattern_settings(
         let start = usize::try_from(scope.byte_offset()).ok()?;
         let prefix_end = usize::try_from(scope.reference_count_offset()).ok()?;
         let prefix = bytes.get(..prefix_end)?;
-        let reference_at = if prefix.get(start.checked_add(11)?..start.checked_add(20)?)? == [0; 9]
-            && View::u32_le_at(prefix, start.checked_add(20)?)? == 1
-            && *prefix.get(start.checked_add(24)?)? == 0
-        {
-            start.checked_add(25)?
-        } else if prefix.get(start.checked_add(11)?..start.checked_add(21)?)? == [0; 10] {
-            start.checked_add(21)?
-        } else {
-            return None;
-        };
+        let reference_at = empty_prologue_end(prefix, start)?;
         let (form, index) = [false, true].into_iter().find_map(|typed| {
             let form = PayloadForm::path(typed);
             Some((form, form.reference(prefix, reference_at)?))
@@ -150,8 +143,10 @@ pub(super) fn exact_path_pattern_settings(
             let end = at.checked_add(start_layout::LEN)?;
             record_ends_at(bytes, at, end).then_some((index, at, end))
         });
-    let start_parameter = start_record.and_then(|(_, start_record_at, _)| {
-        let start_parameter_at = start_record_at.checked_add(start_layout::START_PARAMETER)?;
+    let start_parameter = start_record.and_then(|(_, start_record_at, end)| {
+        let version = PointDataVersion::new(PATH_PATTERN_START_TYPE.1)?;
+        let start_parameter_at =
+            point_data_places(bytes, start_record_at, end, version)?.parameters;
         let [start_parameter] = finite_reals_at::<1>(bytes, start_parameter_at)?;
         Some(Located {
             value: start_parameter,

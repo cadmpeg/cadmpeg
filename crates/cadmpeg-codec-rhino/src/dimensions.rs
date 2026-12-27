@@ -9,7 +9,9 @@ use crate::loss::Diagnostics;
 use std::ops::Range;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{next_class_wrapper, UserdataDescriptor};
+use crate::class_wrapper::{
+    next_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
+};
 use crate::settings::{
     plane, scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane,
 };
@@ -28,7 +30,7 @@ pub(crate) const V5_ANGULAR_EXTRA: Uuid = Uuid::from_canonical([
 pub(crate) const LINEAR: Uuid = Uuid::from_canonical([
     0xe5, 0x50, 0x88, 0x2b, 0xf4, 0x4d, 0x41, 0x54, 0xa1, 0xef, 0x6e, 0x50, 0xcb, 0xbb, 0xf5, 0x43,
 ]);
-const ANGULAR: Uuid = Uuid::from_canonical([
+pub(crate) const ANGULAR: Uuid = Uuid::from_canonical([
     0xd4, 0x17, 0x78, 0x6b, 0xf6, 0xcd, 0x4f, 0x12, 0x9e, 0x1f, 0x06, 0x3f, 0x41, 0x4d, 0xbe, 0xb6,
 ]);
 const RADIAL: Uuid = Uuid::from_canonical([
@@ -78,7 +80,7 @@ enum OrdinateAxis {
     Y,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Definition {
     Linear {
         definition_point: CoordinateLane<2>,
@@ -105,6 +107,35 @@ enum Definition {
     CenterMark {
         radius: NonNegativeReal,
     },
+}
+
+impl Definition {
+    /// The measured value in the dimension plane, before a distance scale.
+    fn measurement(&self) -> f64 {
+        match self {
+            Self::Linear {
+                definition_point, ..
+            } => definition_point[0].abs(),
+            Self::Angular {
+                first_direction,
+                second_direction,
+                ..
+            } => angular_measurement(first_direction.get(), second_direction.get()),
+            Self::Radial {
+                radius_point,
+                diameter,
+                ..
+            } => {
+                radius_point[0].portable_hypot(radius_point[1]) * if *diameter { 2.0 } else { 1.0 }
+            }
+            Self::Ordinate {
+                definition_point,
+                measured_direction,
+                ..
+            } => definition_point[usize::from(*measured_direction == OrdinateAxis::Y)].abs(),
+            Self::CenterMark { .. } => 0.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -143,7 +174,8 @@ pub(crate) struct Dimension {
     distance_scale: PositiveReal,
     definition: Definition,
     measurement: f64,
-    pub(crate) override_present: bool,
+    pub(crate) style_override: Option<crate::presentation::DimStyleOverride>,
+    pub(crate) override_dropped: Option<String>,
 }
 
 pub(crate) struct Annotation {
@@ -158,7 +190,8 @@ pub(crate) struct Annotation {
     pub(crate) kind: i32,
     pub(crate) horizontal_direction: CoordinateLane<2>,
     pub(crate) allow_text_scaling: bool,
-    override_present: bool,
+    style_override: Option<crate::presentation::DimStyleOverride>,
+    override_dropped: Option<String>,
 }
 
 struct TextContent {
@@ -271,6 +304,8 @@ pub(crate) fn annotation(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
+    scale: MillimeterScale,
 ) -> Result<Annotation, FramingError> {
     let (mut annotation, next, version) =
         anonymous(data, reader.position(), reader.end(), archive)?;
@@ -278,13 +313,46 @@ pub(crate) fn annotation(
     let dimstyle_id = uuid(&mut annotation)?;
     let plane = plane(&mut annotation)?;
     let annotation_type = if version >= 1 { annotation.i32()? } else { 0 };
-    let mut override_present = false;
+    let mut style_override = None;
+    let mut override_dropped = None;
     if version >= 2 {
         let (mut overrides, override_next, _override_version) =
             anonymous(data, annotation.position(), annotation.end(), archive)?;
         if overrides.bool()? {
-            override_present = true;
-            next_class_wrapper(data, &mut overrides, archive, &mut Diagnostics::new())?;
+            let wrapper_offset = overrides.position();
+            match next_class_wrapper(data, &mut overrides, archive, &mut Diagnostics::new()) {
+                Err(error @ FramingError::Resource(_)) => return Err(error),
+                Err(error) => {
+                    override_dropped = Some(format!("override wrapper invalid: {error}"));
+                }
+                Ok(_) if dimstyle_id.is_nil() => {
+                    override_dropped =
+                        Some("override wrapper has no base dimension style UUID".to_owned());
+                }
+                Ok(wrapper) if wrapper.class_uuid != crate::presentation::DIMSTYLE => {
+                    override_dropped = Some(format!(
+                        "override wrapper class {} is not ON_DimStyle",
+                        wrapper.class_uuid
+                    ));
+                }
+                Ok(wrapper) => {
+                    match crate::presentation::parse_dimension_style_override(
+                        ctx,
+                        data,
+                        wrapper.class_data_range,
+                        archive,
+                        writer_version,
+                        scale,
+                        wrapper_offset,
+                    ) {
+                        Ok(parsed) => style_override = Some(parsed),
+                        Err(error @ FramingError::Resource(_)) => return Err(error),
+                        Err(error) => {
+                            override_dropped = Some(format!("override style unreadable: {error}"));
+                        }
+                    }
+                }
+            }
         }
         overrides.skip_remaining()?;
         annotation.skip(override_next - annotation.position())?;
@@ -309,7 +377,8 @@ pub(crate) fn annotation(
         kind: annotation_type,
         horizontal_direction,
         allow_text_scaling,
-        override_present,
+        style_override,
+        override_dropped,
     })
 }
 
@@ -632,6 +701,56 @@ pub(crate) fn v2_effective_text(annotation: &V2Annotation) -> String {
         .to_owned()
 }
 
+/// The plane of an old linear dimension, moved to its first point, and its
+/// definition from there.
+fn linear_from_points(plane: Plane, points: &[FiniteVector<2>]) -> (Plane, Definition) {
+    let origin = points[0].get();
+    let arrow_midpoint = [
+        (points[1][0] + points[3][0]) * 0.5,
+        (points[1][1] + points[3][1]) * 0.5,
+    ];
+    (
+        shifted_plane(plane, origin),
+        Definition::Linear {
+            definition_point: CoordinateLane::Derived(difference(points[2].get(), origin)),
+            dimension_line_point: CoordinateLane::Derived(difference(arrow_midpoint, origin)),
+        },
+    )
+}
+
+/// The plane of an old radial dimension, moved to its first point, and its
+/// definition from there.
+fn radial_from_points(
+    plane: Plane,
+    points: &[FiniteVector<2>],
+    diameter: bool,
+) -> (Plane, Definition) {
+    let origin = points[0].get();
+    (
+        shifted_plane(plane, origin),
+        Definition::Radial {
+            radius_point: CoordinateLane::Derived(difference(points[1].get(), origin)),
+            dimension_line_point: CoordinateLane::Derived(difference(points[2].get(), origin)),
+            diameter,
+        },
+    )
+}
+
+/// The point of an old angular dimension line at half of the angle.
+fn angular_line_point(angle: f64, radius: f64) -> CoordinateLane<2> {
+    let half = 0.5 * angle;
+    CoordinateLane::Derived([radius * half.portable_cos(), radius * half.portable_sin()])
+}
+
+/// The text point of an old dimension, from its first point. V2 may omit it.
+fn old_text_point(points: &[FiniteVector<2>], index: usize) -> CoordinateLane<2> {
+    CoordinateLane::Derived(
+        points
+            .get(index)
+            .map_or([0.0, 0.0], |point| difference(point.get(), points[0].get())),
+    )
+}
+
 enum LegacyDimensionFields {
     Linear,
     Radial,
@@ -657,6 +776,10 @@ fn decode_legacy(
     // directly; their ordinate class still has the always-present outer 1.1
     // family wrapper.
     // Every V5+ class uses the bounded anonymous family wrapper.
+    // The openNURBS archive-50 framing gate (`opennurbs_internal_V2_annotation.cpp:1062`:
+    // `Archive3dmVersion() >= 5 && ArchiveOpenNURBSVersion() >= 200710180`) does not
+    // apply here because `container.rs` refuses raw archive 5 and direct packed legacy
+    // reading runs only for `ArchiveVersion::V2..=V4`.
     let direct_legacy_common = matches!(
         archive,
         ArchiveVersion::V2 | ArchiveVersion::V3 | ArchiveVersion::V4
@@ -749,21 +872,12 @@ fn decode_legacy(
                     "invalid legacy linear definition",
                 ));
             }
-            let origin = annotation.points[0];
-            let definition_point = difference(annotation.points[2].get(), origin.get());
-            let arrow_midpoint = [
-                (annotation.points[1][0] + annotation.points[3][0]) * 0.5,
-                (annotation.points[1][1] + annotation.points[3][1]) * 0.5,
-            ];
-            let dimension_line_point = difference(arrow_midpoint, origin.get());
+            let (plane, definition) = linear_from_points(annotation.plane, &annotation.points);
             (
-                shifted_plane(annotation.plane, origin.get()),
-                Definition::Linear {
-                    definition_point: CoordinateLane::Derived(definition_point),
-                    dimension_line_point: CoordinateLane::Derived(dimension_line_point),
-                },
-                CoordinateLane::Derived(difference(annotation.points[4].get(), origin.get())),
-                definition_point[0].abs(),
+                plane,
+                definition,
+                old_text_point(&annotation.points, 4),
+                definition.measurement(),
             )
         }
         LegacyDimensionFields::Radial => {
@@ -773,19 +887,13 @@ fn decode_legacy(
                     "invalid legacy radial definition",
                 ));
             }
-            let origin = annotation.points[0];
-            let radius_point = difference(annotation.points[1].get(), origin.get());
-            let dimension_line_point = difference(annotation.points[2].get(), origin.get());
-            let diameter = annotation.kind == 4;
+            let (plane, definition) =
+                radial_from_points(annotation.plane, &annotation.points, annotation.kind == 4);
             (
-                shifted_plane(annotation.plane, origin.get()),
-                Definition::Radial {
-                    radius_point: CoordinateLane::Derived(radius_point),
-                    dimension_line_point: CoordinateLane::Derived(dimension_line_point),
-                    diameter,
-                },
-                CoordinateLane::Derived(dimension_line_point),
-                radius_point[0].portable_hypot(radius_point[1]) * if diameter { 2.0 } else { 1.0 },
+                plane,
+                definition,
+                old_text_point(&annotation.points, 2),
+                definition.measurement(),
             )
         }
         LegacyDimensionFields::Angular { angle, radius } => {
@@ -797,10 +905,6 @@ fn decode_legacy(
             }
             let first_direction = [1.0, 0.0];
             let second_direction = [angle.get().portable_cos(), angle.get().portable_sin()];
-            let dimension_line_point = [
-                radius.get() * (0.5 * angle.get()).portable_cos(),
-                radius.get() * (0.5 * angle.get()).portable_sin(),
-            ];
             (
                 annotation.plane,
                 Definition::Angular {
@@ -810,7 +914,7 @@ fn decode_legacy(
                     // ON_AngularDimension2Extra userdata is absent.
                     first_extension_offset: FiniteReal::NEG_ONE,
                     second_extension_offset: FiniteReal::NEG_ONE,
-                    dimension_line_point: CoordinateLane::Derived(dimension_line_point),
+                    dimension_line_point: angular_line_point(angle.get(), radius.get()),
                 },
                 CoordinateLane::Admitted(annotation.points[0]),
                 angle.get(),
@@ -833,21 +937,17 @@ fn decode_legacy(
                     .ok_or_else(|| {
                         FramingError::structural(range.start, "invalid legacy ordinate direction")
                     })?;
-            let measurement = if measured_direction == OrdinateAxis::X {
-                definition_point[0].abs()
-            } else {
-                definition_point[1].abs()
+            let definition = Definition::Ordinate {
+                definition_point: CoordinateLane::Admitted(definition_point),
+                leader_point: CoordinateLane::Admitted(leader_point),
+                measured_direction,
+                kink_offsets,
             };
             (
                 annotation.plane,
-                Definition::Ordinate {
-                    definition_point: CoordinateLane::Admitted(definition_point),
-                    leader_point: CoordinateLane::Admitted(leader_point),
-                    measured_direction,
-                    kink_offsets,
-                },
+                definition,
                 CoordinateLane::Admitted(leader_point),
-                measurement,
+                definition.measurement(),
             )
         }
     };
@@ -880,7 +980,8 @@ fn decode_legacy(
         distance_scale: PositiveReal::ONE,
         definition,
         measurement,
-        override_present: false,
+        style_override: None,
+        override_dropped: None,
     })
 }
 
@@ -960,26 +1061,11 @@ pub(crate) fn v2_dimension(
                     "invalid V2 linear definition",
                 ));
             }
-            let origin = points[0];
-            let definition_point = difference(points[2].get(), origin.get());
-            let arrow_midpoint = [
-                (points[1][0] + points[3][0]) * 0.5,
-                (points[1][1] + points[3][1]) * 0.5,
-            ];
-            let user_text_point = points
-                .get(4)
-                .copied()
-                .map_or([0.0, 0.0], |point| difference(point.get(), origin.get()));
+            let (plane, definition) = linear_from_points(annotation.plane, points);
             (
-                shifted_plane(annotation.plane, origin.get()),
-                Definition::Linear {
-                    definition_point: CoordinateLane::Derived(definition_point),
-                    dimension_line_point: CoordinateLane::Derived(difference(
-                        arrow_midpoint,
-                        origin.get(),
-                    )),
-                },
-                CoordinateLane::Derived(user_text_point),
+                plane,
+                definition,
+                old_text_point(points, 4),
                 true,
                 (points[1][0] - points[3][0]).portable_hypot(points[1][1] - points[3][1]),
             )
@@ -991,24 +1077,13 @@ pub(crate) fn v2_dimension(
                     "invalid V2 radial definition",
                 ));
             }
-            let origin = points[0];
-            let radius_point = difference(points[1].get(), origin.get());
-            let dimension_line_point = difference(points[2].get(), origin.get());
-            let diameter = kind == 4;
-            let user_text_point = points
-                .get(3)
-                .copied()
-                .map_or([0.0, 0.0], |point| difference(point.get(), origin.get()));
+            let (plane, definition) = radial_from_points(annotation.plane, points, kind == 4);
             (
-                shifted_plane(annotation.plane, origin.get()),
-                Definition::Radial {
-                    radius_point: CoordinateLane::Derived(radius_point),
-                    dimension_line_point: CoordinateLane::Derived(dimension_line_point),
-                    diameter,
-                },
-                CoordinateLane::Derived(user_text_point),
+                plane,
+                definition,
+                old_text_point(points, 3),
                 !annotation.user_positioned_text,
-                radius_point[0].portable_hypot(radius_point[1]) * if diameter { 2.0 } else { 1.0 },
+                definition.measurement(),
             )
         }
         V2Family::Angular { angle, radius } => {
@@ -1030,10 +1105,7 @@ pub(crate) fn v2_dimension(
                     second_direction: CoordinateLane::Admitted(points[1]),
                     first_extension_offset: FiniteReal::NEG_ONE,
                     second_extension_offset: FiniteReal::NEG_ONE,
-                    dimension_line_point: CoordinateLane::Derived([
-                        radius.get() * (0.5 * angle.get()).portable_cos(),
-                        radius.get() * (0.5 * angle.get()).portable_sin(),
-                    ]),
+                    dimension_line_point: angular_line_point(angle.get(), radius.get()),
                 },
                 CoordinateLane::Admitted(user_text_point),
                 !annotation.user_positioned_text,
@@ -1068,7 +1140,8 @@ pub(crate) fn v2_dimension(
         distance_scale: PositiveReal::ONE,
         definition,
         measurement,
-        override_present: false,
+        style_override: None,
+        override_dropped: None,
     })
 }
 
@@ -1120,6 +1193,7 @@ pub(crate) fn decode(
     range: Range<usize>,
     scale: MillimeterScale,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
 ) -> Result<Dimension, FramingError> {
     if matches!(class, V2_LINEAR | V2_ANGULAR | V2_RADIAL) {
         return decode_v2(ctx, data, class, range, scale);
@@ -1131,7 +1205,7 @@ pub(crate) fn decode(
         anonymous(data, range.start, range.end, archive)?;
     let (mut common, common_next, common_version) =
         anonymous(data, outer.position(), outer.end(), archive)?;
-    let mut annotation = annotation(ctx, data, &mut common, archive)?;
+    let mut annotation = annotation(ctx, data, &mut common, archive, writer_version, scale)?;
     annotation.plane = annotation.plane.scaled(
         scale,
         range.start,
@@ -1290,35 +1364,8 @@ pub(crate) fn decode(
     };
     outer.skip_remaining()?;
     let measurement = match &definition {
-        Definition::Linear {
-            definition_point, ..
-        } => definition_point[0].abs() * distance_scale.get(),
-        Definition::Angular {
-            first_direction,
-            second_direction,
-            ..
-        } => angular_measurement(first_direction.get(), second_direction.get()),
-        Definition::Radial {
-            radius_point,
-            diameter,
-            ..
-        } => {
-            radius_point[0].portable_hypot(radius_point[1])
-                * distance_scale.get()
-                * if *diameter { 2.0 } else { 1.0 }
-        }
-        Definition::Ordinate {
-            definition_point,
-            measured_direction,
-            ..
-        } => {
-            (if *measured_direction == OrdinateAxis::X {
-                definition_point[0].abs()
-            } else {
-                definition_point[1].abs()
-            }) * distance_scale.get()
-        }
-        Definition::CenterMark { .. } => 0.0,
+        Definition::Angular { .. } => definition.measurement(),
+        _ => definition.measurement() * distance_scale.get(),
     };
     if !measurement.is_finite() {
         return Err(FramingError::structural(
@@ -1345,62 +1392,74 @@ pub(crate) fn decode(
         distance_scale,
         definition,
         measurement,
-        override_present: annotation.override_present,
+        style_override: annotation.style_override,
+        override_dropped: annotation.override_dropped,
     })
 }
 
+/// Adds the V5 extension records to a dimension. A record that does not read
+/// changes nothing, and its error is in the result.
 pub(crate) fn apply_userdata(
     data: &[u8],
     userdata: &[UserdataDescriptor],
     archive: ArchiveVersion,
     scale: MillimeterScale,
     dimension: &mut Dimension,
-) -> Result<(), FramingError> {
+) -> Result<(), Vec<FramingError>> {
+    let first = |class| userdata_records(userdata, class, class, UserdataSource::Any).next();
+    let mut errors = Vec::new();
     if let Definition::Angular {
         first_extension_offset,
         second_extension_offset,
         ..
     } = &mut dimension.definition
     {
-        if let Some(extra) =
-            userdata
-                .iter()
-                .filter_map(UserdataDescriptor::known)
-                .find(|userdata| {
-                    userdata.class_uuid == V5_ANGULAR_EXTRA
-                        && userdata.item_uuid == V5_ANGULAR_EXTRA
-                })
-        {
-            let (mut reader, _next, _minor) = anonymous(
-                data,
-                extra.payload_range.start,
-                extra.payload_range.end,
-                archive,
-            )?;
-            *first_extension_offset =
-                scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-                    unscaled.charge(FramingError::structural(
-                        reader.position() - 8,
-                        "invalid V5 angular extension offset",
-                    ))
-                })?;
-            *second_extension_offset =
-                scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
-                    unscaled.charge(FramingError::structural(
-                        reader.position() - 8,
-                        "invalid V5 angular extension offset",
-                    ))
-                })?;
-            reader.skip_remaining()?;
+        if let Some(extra) = first(V5_ANGULAR_EXTRA) {
+            match angular_extension_offsets(data, extra, archive, scale) {
+                Ok(offsets) => [*first_extension_offset, *second_extension_offset] = offsets,
+                Err(error) => errors.push(error),
+            }
         }
     }
-    let Some(extra) = userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|userdata| userdata.class_uuid == V5_DIM_EXTRA && userdata.item_uuid == V5_DIM_EXTRA)
-    else {
-        return Ok(());
+    if let Some(extra) = first(V5_DIM_EXTRA) {
+        if let Err(error) = apply_dimension_extension(data, extra, archive, dimension) {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn angular_extension_offsets(
+    data: &[u8],
+    extra: &ClassUserdata,
+    archive: ArchiveVersion,
+    scale: MillimeterScale,
+) -> Result<[FiniteReal; 2], FramingError> {
+    let payload = &extra.payload_range;
+    let (mut reader, _next, _minor) = anonymous(data, payload.start, payload.end, archive)?;
+    let mut offset = || {
+        scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
+            unscaled.charge(FramingError::structural(
+                reader.position() - 8,
+                "invalid V5 angular extension offset",
+            ))
+        })
     };
+    let offsets = [offset()?, offset()?];
+    reader.skip_remaining()?;
+    Ok(offsets)
+}
+
+fn apply_dimension_extension(
+    data: &[u8],
+    extra: &ClassUserdata,
+    archive: ArchiveVersion,
+    dimension: &mut Dimension,
+) -> Result<(), FramingError> {
     let (mut reader, _next, minor) = anonymous(
         data,
         extra.payload_range.start,
@@ -1504,7 +1563,7 @@ pub(crate) mod tests {
     use crate::class_wrapper::UserdataDescriptor;
     use crate::settings::MillimeterScale;
     use crate::test_support::test_dump::{anonymous_chunk, utf16_bytes};
-    use crate::test_support::{push_counted_points, v2_annotation_payload};
+    use crate::test_support::v2_annotation_payload;
     use crate::wire::Uuid;
     use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
@@ -1527,7 +1586,7 @@ pub(crate) mod tests {
         archive: ArchiveVersion,
     ) -> Result<super::Dimension, crate::chunks::FramingError> {
         with_test_context(data, |ctx| {
-            super::decode(ctx, data, class, range, scale, archive)
+            super::decode(ctx, data, class, range, scale, archive, None)
         })
     }
 
@@ -1808,20 +1867,15 @@ pub(crate) mod tests {
     }
 
     fn legacy_annotation_payload(kind: i32, points: &[[f64; 2]]) -> Vec<u8> {
-        let mut annotation = kind.to_le_bytes().to_vec();
-        annotation.extend(0_i32.to_le_bytes());
-        annotation.extend(plane());
-        push_counted_points(&mut annotation, points);
-        annotation.extend(utf16_bytes("<>"));
-        annotation.extend(1_i32.to_le_bytes());
-        annotation.extend(4_i32.to_le_bytes());
-        annotation.extend(1.5_f64.to_le_bytes());
-        annotation.extend(0_i32.to_le_bytes());
-        annotation.push(1);
-        annotation.extend(utf16_bytes("formula"));
-        annotation.extend((-1_i32).to_le_bytes());
-        annotation.extend(17_i32.to_le_bytes());
-        anonymous_chunk(ArchiveVersion::V5, 3, &annotation)
+        crate::test_support::test_dump::LegacyAnnotation {
+            kind,
+            plane: plane(),
+            points,
+            text: "<>",
+            user_positioned: 1,
+            style_index: 4,
+        }
+        .chunk(ArchiveVersion::V5, 0, true, "formula", [-1, 17])
     }
 
     fn legacy_payload(kind: i32, points: &[[f64; 2]], family: &[f64]) -> Vec<u8> {
@@ -1834,14 +1888,17 @@ pub(crate) mod tests {
 
     fn direct_legacy_payload(kind: i32, points: &[[f64; 2]], family: &[f64]) -> Vec<u8> {
         let mut bytes = vec![0x10];
-        bytes.extend(kind.to_le_bytes());
-        bytes.extend(0_i32.to_le_bytes());
-        bytes.extend(plane());
-        push_counted_points(&mut bytes, points);
-        bytes.extend(utf16_bytes("<>"));
-        bytes.extend(0_i32.to_le_bytes());
-        bytes.extend(4_i32.to_le_bytes());
-        bytes.extend(1.5_f64.to_le_bytes());
+        bytes.extend(
+            crate::test_support::test_dump::LegacyAnnotation {
+                kind,
+                plane: plane(),
+                points,
+                text: "<>",
+                user_positioned: 0,
+                style_index: 4,
+            }
+            .fields(),
+        );
         for value in family {
             bytes.extend(value.to_le_bytes());
         }

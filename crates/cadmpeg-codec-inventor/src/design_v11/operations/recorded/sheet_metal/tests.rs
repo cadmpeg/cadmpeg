@@ -4,7 +4,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Picks};
-use cadmpeg_ir::ids::HistoricalEdgeId;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_test_support::ids::mint;
@@ -56,10 +55,9 @@ fn point(values: [f64; 3]) -> cadmpeg_ir::units::FinitePoint3 {
     .expect("point")
 }
 
-fn input_edge(name: &str, selector: u32) -> InputEdge {
+fn input_edge(source: u32) -> InputEdge {
     InputEdge {
-        id: HistoricalEdgeId::mint(format!("inventor:input-edge#{name}")).expect("edge identity"),
-        selector,
+        selector: crate::feature::edge_selection::historical::EdgeKey { item: 1, source },
         sample: EdgeGeometry {
             start: point([0.0, 0.0, 0.0]),
             end: point([2.0, 0.0, 0.0]),
@@ -71,7 +69,7 @@ fn input_edge(name: &str, selector: u32) -> InputEdge {
 
 fn historical() -> EdgeRead {
     EdgeRead::Historical {
-        edges: vec![input_edge("second", 2), input_edge("first", 1)],
+        edges: vec![input_edge(2), input_edge(1)],
         native: ATTACHMENT.to_owned(),
     }
 }

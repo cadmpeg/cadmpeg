@@ -101,10 +101,6 @@ fn anonymous(minor: i32, body: &[u8]) -> Vec<u8> {
     crate::test_support::test_dump::anonymous_chunk(ArchiveVersion::V8, minor, body)
 }
 
-fn anonymous_body(body: &[u8]) -> Vec<u8> {
-    crc_chunk(ArchiveVersion::V8, 0x4000_8000, body)
-}
-
 fn model_attributes_status_chunk(statuses: [u8; 5], name: &str, suffix: &[u8]) -> Vec<u8> {
     let mut payload = 1_i32.to_le_bytes().to_vec();
     payload.extend(0_i32.to_le_bytes());
@@ -122,14 +118,11 @@ fn model_attributes_status_chunk(statuses: [u8; 5], name: &str, suffix: &[u8]) -
         }
     }
     payload.extend(suffix);
-    payload.extend(crc32fast::hash(&payload).to_le_bytes());
-    let mut bytes = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    bytes.extend((i64::try_from(payload.len()).expect("fixture value fits i64")).to_le_bytes());
-    bytes.extend(payload);
-    bytes
+    crate::test_support::test_dump::crc_chunk(ArchiveVersion::V8, MODEL_ATTRIBUTES, &payload)
 }
 
 fn dimension_style_with_attributes(mut body: Vec<u8>, minor: i32, override_bits: &[u8]) -> Vec<u8> {
+    let component_len = body.len();
     for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0] {
         body.extend(value.to_le_bytes());
     }
@@ -224,10 +217,20 @@ fn dimension_style_with_attributes(mut body: Vec<u8>, minor: i32, override_bits:
     body.extend([90_u32, 91].into_iter().flat_map(u32::to_le_bytes));
     body.push(1);
     body.push(0);
-    body.extend(anonymous(0, &[]));
+    let mut excluded: Vec<_> = std::iter::once(0..component_len).collect();
+    let child_a = anonymous(0, &[]);
+    let start_a = body.len();
+    body.extend(&child_a);
+    excluded.push(start_a..body.len());
     body.extend(92_u32.to_le_bytes());
-    body.extend(anonymous(0, &[]));
-    body.extend(anonymous(0, &[]));
+    let child_b = anonymous(0, &[]);
+    let start_b = body.len();
+    body.extend(&child_b);
+    excluded.push(start_b..body.len());
+    let child_c = anonymous(0, &[]);
+    let start_c = body.len();
+    body.extend(&child_c);
+    excluded.push(start_c..body.len());
     for value in 93_u32..105 {
         body.extend(value.to_le_bytes());
     }
@@ -248,7 +251,12 @@ fn dimension_style_with_attributes(mut body: Vec<u8>, minor: i32, override_bits:
         body.extend(1.75_f64.to_le_bytes());
     }
     body.extend([0xaa, 0xbb]);
-    anonymous(minor, &body)
+    crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V8,
+        minor,
+        &body,
+        &excluded,
+    )
 }
 
 #[test]
@@ -369,6 +377,351 @@ fn a_dimension_resolves_the_style_the_document_stores() {
     assert!(!losses_of_a_dimension_naming([0x22; 16]).contains(&unresolved));
     assert!(!losses_of_a_dimension_naming([0; 16]).contains(&unresolved));
     assert!(losses_of_a_dimension_naming([0x33; 16]).contains(&unresolved));
+}
+
+fn dimension_payload_with_override(
+    annotation_type: i32,
+    family: &[u8],
+    dimstyle_wire: [u8; 16],
+    plane: &[u8],
+    allow_text_scaling: bool,
+    override_wrapper: &[u8],
+) -> Vec<u8> {
+    let mut text = utf16_bytes("<>\n");
+    text.extend(plane);
+    text.extend(0.0_f64.to_le_bytes());
+    text.extend(0.0_f64.to_le_bytes());
+    text.extend(0_i32.to_le_bytes());
+    text.extend(0_i32.to_le_bytes());
+    text.extend(1.0_f64.to_le_bytes());
+    text.push(0);
+
+    let mut annotation = anonymous(0, &text);
+    annotation.extend(dimstyle_wire);
+    annotation.extend(plane);
+    annotation.extend(annotation_type.to_le_bytes());
+    let mut override_body = vec![1];
+    override_body.extend(override_wrapper);
+    annotation.extend(anonymous(1, &override_body));
+    annotation.extend(1.0_f64.to_le_bytes());
+    annotation.extend(0.0_f64.to_le_bytes());
+    annotation.push(u8::from(allow_text_scaling));
+
+    let mut common = anonymous(4, &annotation);
+    common.extend(utf16_bytes(""));
+    common.extend(0.0_f64.to_le_bytes());
+    common.push(1);
+    common.extend([0.0_f64; 2].into_iter().flat_map(f64::to_le_bytes));
+    common.extend([0, 0]);
+    common.extend(0_i32.to_le_bytes());
+    common.extend([0; 16]);
+    common.extend(1.0_f64.to_le_bytes());
+    common.extend(0_i32.to_le_bytes());
+
+    let mut outer = anonymous(1, &common);
+    outer.extend(family);
+    anonymous(0, &outer)
+}
+
+fn override_dimstyle_wrapper(override_bits: &[u8]) -> Vec<u8> {
+    crate::test_support::test_dump::class_wrapper(
+        ArchiveVersion::V8,
+        crate::presentation::DIMSTYLE.to_wire(),
+        &dimension_style_with_attributes(
+            model_attributes_status_chunk([0, 1, 0, 1, 1], "override", &[]),
+            11,
+            override_bits,
+        ),
+    )
+}
+
+fn decode_dimension_pair_with_override(
+    class: crate::wire::Uuid,
+    annotation_type: i32,
+    family: &[u8],
+    dimstyle_wire: [u8; 16],
+    allow_text_scaling: bool,
+    override_wrapper: &[u8],
+) -> cadmpeg_ir::codec::DecodeResult {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let style = support::nested_crc_chunk(
+        archive,
+        0x2000_8075,
+        &support::class_wrapper(
+            archive,
+            crate::presentation::DIMSTYLE.to_wire(),
+            &dimension_style_with_attributes(
+                model_attributes_status_chunk([0, 1, 0, 1, 1], "stored", &[]),
+                11,
+                &[],
+            ),
+        ),
+    );
+    let plane = crate::dimensions::tests::plane_bytes(
+        [0.0; 3],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    );
+    let plain = support::object_record_with_payload(
+        archive,
+        0x200,
+        class.to_wire(),
+        &crate::dimensions::tests::dimension_payload(
+            annotation_type,
+            family,
+            dimstyle_wire,
+            &plane,
+            None,
+        ),
+    );
+    let overridden = support::object_record_with_payload(
+        archive,
+        0x200,
+        class.to_wire(),
+        &dimension_payload_with_override(
+            annotation_type,
+            family,
+            dimstyle_wire,
+            &plane,
+            allow_text_scaling,
+            override_wrapper,
+        ),
+    );
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            support::table(archive, 0x1000_0015, &[support::units_record(archive, 2)]),
+            support::table(archive, crate::presentation::DIMSTYLE_TABLE, &[style]),
+            support::table(archive, 0x1000_0013, &[plain, overridden]),
+        ],
+    );
+    crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("dimension pair document decodes")
+}
+
+fn presentations_of(
+    decoded: &cadmpeg_ir::codec::DecodeResult,
+) -> Vec<&cadmpeg_ir::pmi::Presentation> {
+    decoded
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .filter_map(|item| match &item.definition {
+            cadmpeg_ir::pmi::PmiDefinition::Presentation(shown) => Some(shown),
+            _ => None,
+        })
+        .collect()
+}
+
+fn override_bits_for(fields: &[usize]) -> Vec<u8> {
+    let mut bits = vec![0_u8; 77];
+    for &field in fields {
+        bits[field] = 1;
+    }
+    bits
+}
+
+#[test]
+fn dimension_style_overrides_project_only_onto_overridden_dimension() {
+    use cadmpeg_ir::pmi::PresentationForm;
+
+    let dropped = RhinoLossCode::DimensionOverrideDropped.kind();
+    let linear_family = [3.0_f64, 4.0, 8.0, 9.0].map(f64::to_le_bytes).concat();
+    let linear = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        true,
+        &override_dimstyle_wrapper(&override_bits_for(&[9, 12, 21, 22, 59, 71])),
+    );
+    assert!(
+        !linear
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == dropped),
+        "{:?}",
+        linear.report().losses
+    );
+    let linear_shown = presentations_of(&linear);
+    assert_eq!(linear_shown.len(), 2);
+    assert_eq!(linear_shown[0].text_style, None);
+    let Some(PresentationForm::Dimension(plain_display)) = &linear_shown[0].form else {
+        panic!("plain linear dimension display");
+    };
+    assert_eq!(plain_display.number_format, None);
+    // In dimension_style_with_attributes: text_height=7.0, dimension_scale=21.0,
+    // length_resolution=5, prefix="<", suffix=">", rounding=76.0.
+    assert_eq!(
+        linear_shown[1].text_style.as_ref().and_then(|s| s.height),
+        cadmpeg_ir::scalar::PositiveLength::new(147.0)
+    );
+    let Some(PresentationForm::Dimension(overridden_display)) = &linear_shown[1].form else {
+        panic!("overridden linear dimension display");
+    };
+    let format = overridden_display
+        .number_format
+        .as_ref()
+        .expect("override number format");
+    assert_eq!(format.prefix.as_deref(), Some("<"));
+    assert_eq!(format.suffix.as_deref(), Some(">"));
+    assert_eq!(format.decimals, Some(5));
+    assert_eq!(format.round_to, cadmpeg_ir::scalar::FiniteReal::new(76.0));
+}
+
+#[test]
+fn dimension_style_override_respects_cleared_bits_and_reports_unapplied_or_invalid_wrappers() {
+    use cadmpeg_ir::pmi::PresentationForm;
+
+    let dropped = RhinoLossCode::DimensionOverrideDropped.kind();
+    let linear_family = [3.0_f64, 4.0, 8.0, 9.0].map(f64::to_le_bytes).concat();
+
+    // Cleared bits apply nothing and emit no loss.
+    let cleared = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        true,
+        &override_dimstyle_wrapper(&[0_u8; 77]),
+    );
+    assert!(!cleared
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == dropped));
+    let shown = presentations_of(&cleared);
+    assert_eq!(shown[1].text_style, None);
+    let Some(PresentationForm::Dimension(display)) = &shown[1].form else {
+        panic!("linear dimension display");
+    };
+    assert_eq!(display.number_format, None);
+
+    // Unprojected field (Arrowsize = 5) alongside Prefix (21) still projects Prefix and emits loss.
+    let partial = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        true,
+        &override_dimstyle_wrapper(&override_bits_for(&[5, 21])),
+    );
+    assert!(partial
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == dropped));
+    let shown = presentations_of(&partial);
+    let Some(PresentationForm::Dimension(display)) = &shown[1].form else {
+        panic!("linear dimension display");
+    };
+    assert_eq!(
+        display
+            .number_format
+            .as_ref()
+            .and_then(|f| f.prefix.as_deref()),
+        Some("<")
+    );
+
+    // TextHeight (9) + DimensionScale (59) with allow_text_scaling = false leaves height unscaled and charges loss.
+    let unscaled = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        false,
+        &override_dimstyle_wrapper(&override_bits_for(&[9, 59])),
+    );
+    assert!(unscaled
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == dropped));
+    let shown = presentations_of(&unscaled);
+    assert_eq!(
+        shown[1].text_style.as_ref().and_then(|s| s.height),
+        cadmpeg_ir::scalar::PositiveLength::new(7.0)
+    );
+
+    // Wrong class UUID inside override wrapper keeps base dimension and emits loss.
+    let wrong_class = crate::test_support::test_dump::class_wrapper(
+        ArchiveVersion::V8,
+        [0x99; 16],
+        &anonymous(0, &[1, 2, 3]),
+    );
+    let bad = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0x22; 16],
+        true,
+        &wrong_class,
+    );
+    assert_eq!(presentations_of(&bad).len(), 2);
+    assert!(bad.report().losses.iter().any(|loss| loss.code == dropped));
+
+    // Nil base style UUID refuses the override and emits loss.
+    let nil_parent = decode_dimension_pair_with_override(
+        crate::dimensions::LINEAR,
+        1,
+        &linear_family,
+        [0; 16],
+        true,
+        &override_dimstyle_wrapper(&override_bits_for(&[21])),
+    );
+    assert_eq!(presentations_of(&nil_parent).len(), 2);
+    assert!(nil_parent
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == dropped));
+}
+
+#[test]
+fn angular_dimension_override_uses_angular_fields() {
+    use cadmpeg_ir::pmi::PresentationForm;
+
+    let dropped = RhinoLossCode::DimensionOverrideDropped.kind();
+    let mut angular_family = [1.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 2.0]
+        .map(f64::to_le_bytes)
+        .concat();
+    angular_family.truncate(8 * 8);
+    let angular = decode_dimension_pair_with_override(
+        crate::dimensions::ANGULAR,
+        2,
+        &angular_family,
+        [0x22; 16],
+        true,
+        &override_dimstyle_wrapper(&override_bits_for(&[14, 72])),
+    );
+    assert!(
+        !angular
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == dropped),
+        "{:?}",
+        angular.report().losses
+    );
+    let shown = presentations_of(&angular);
+    let Some(PresentationForm::Dimension(display)) = &shown[1].form else {
+        panic!("angular dimension display");
+    };
+    let format = display
+        .number_format
+        .as_ref()
+        .expect("angular override number format");
+    // In dimension_style_with_attributes: angle_resolution=4, angular_rounding=77.0.
+    assert_eq!(format.decimals, Some(4));
+    assert_eq!(format.round_to, cadmpeg_ir::scalar::FiniteReal::new(77.0));
 }
 
 #[test]
@@ -556,18 +909,26 @@ fn texture_payload(minor: i32, suffix: &[u8]) -> Vec<u8> {
         body.extend(value.to_le_bytes());
     }
     body.extend(4_i32.to_le_bytes());
+    let mut file_ref_range = None;
     if minor >= 1 {
+        let start = body.len();
         body.extend(crate::test_support::test_dump::file_reference(
             ArchiveVersion::V8,
             "/full/source.3dm",
             "source.3dm",
         ));
+        file_ref_range = Some(start..body.len());
     }
     if minor >= 2 {
         body.push(1);
     }
     body.extend(suffix);
-    anonymous(minor, &body)
+    crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V8,
+        minor,
+        &body,
+        file_ref_range.as_slice(),
+    )
 }
 
 #[test]
@@ -718,6 +1079,380 @@ fn texture_file_reference_checksum_warning_is_located() {
     );
 }
 
+#[test]
+fn dimension_style_and_pbr_and_v5_extra_check_anonymous_crcs() {
+    use crate::presentation::{
+        parse_dimension_style, parse_physically_based_material, parse_v5_dimension_style_extra,
+        DimensionStyleStamp,
+    };
+
+    // 1. Physically based material (leaf anonymous chunk).
+    let mut pbr_body = Vec::new();
+    for _ in 0..4 {
+        pbr_body.extend(0.5_f32.to_le_bytes());
+    }
+    pbr_body.extend(1_i32.to_le_bytes());
+    pbr_body.extend(0.1_f64.to_le_bytes());
+    for _ in 0..4 {
+        pbr_body.extend(0.2_f32.to_le_bytes());
+    }
+    for _ in 0..14 {
+        pbr_body.extend(0.3_f64.to_le_bytes());
+    }
+    for _ in 0..4 {
+        pbr_body.extend(0.4_f32.to_le_bytes());
+    }
+    let valid_pbr = anonymous(1, &pbr_body);
+    let mut warnings = crate::loss::Diagnostics::new();
+    parse_physically_based_material(
+        &valid_pbr,
+        0..valid_pbr.len(),
+        ArchiveVersion::V8,
+        &mut warnings,
+    )
+    .expect("valid PBR material");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let mut bad_pbr = valid_pbr.clone();
+    *bad_pbr.last_mut().expect("nonempty PBR chunk") ^= 0xff;
+    let mut bad_warnings = crate::loss::Diagnostics::new();
+    parse_physically_based_material(
+        &bad_pbr,
+        0..bad_pbr.len(),
+        ArchiveVersion::V8,
+        &mut bad_warnings,
+    )
+    .expect("corrupted PBR CRC still decodes");
+    assert_eq!(bad_warnings.len(), 1, "{bad_warnings:?}");
+    assert_eq!(
+        bad_warnings[0].code,
+        Some(RhinoLossCode::IntegrityFailure),
+        "{bad_warnings:?}"
+    );
+
+    // 2. V5 dimension-style extra (leaf anonymous chunk).
+    let mut extra_body = vec![0x11; 16];
+    extra_body.extend(0_i32.to_le_bytes());
+    extra_body.extend(0_i32.to_le_bytes());
+    extra_body.extend(0_i32.to_le_bytes());
+    for _ in 0..4 {
+        extra_body.extend(1.0_f64.to_le_bytes());
+    }
+    let valid_extra =
+        crate::test_support::test_dump::anonymous_chunk(ArchiveVersion::V5, 0, &extra_body);
+    let extra_desc = class_userdata(
+        0..valid_extra.len(),
+        crate::presentation::DIMSTYLE_EXTRA,
+        crate::presentation::DIMSTYLE_EXTRA,
+        None,
+    );
+    let mut warnings = crate::loss::Diagnostics::new();
+    parse_v5_dimension_style_extra(
+        &valid_extra,
+        &extra_desc,
+        ArchiveVersion::V5,
+        crate::settings::MillimeterScale::IDENTITY,
+        &mut warnings,
+    )
+    .expect("valid V5 dimstyle extra");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let mut bad_extra = valid_extra.clone();
+    *bad_extra.last_mut().expect("nonempty V5 extra chunk") ^= 0xff;
+    let mut bad_warnings = crate::loss::Diagnostics::new();
+    parse_v5_dimension_style_extra(
+        &bad_extra,
+        &extra_desc,
+        ArchiveVersion::V5,
+        crate::settings::MillimeterScale::IDENTITY,
+        &mut bad_warnings,
+    )
+    .expect("corrupted V5 dimstyle extra still decodes");
+    assert!(
+        bad_warnings.iter().any(|w| {
+            w.code == Some(RhinoLossCode::IntegrityFailure)
+                && w.message.contains("V5 dimension-style extra CRC mismatch")
+        }),
+        "{bad_warnings:?}"
+    );
+
+    // 3. Modern dimension style (outer excluding component and named_child chunks).
+    let attr = model_attributes_status_chunk([1, 1, 1, 1, 1], "dim", &[]);
+    let attr_len = attr.len();
+    let mut excluded: Vec<_> = std::iter::once(0..attr_len).collect();
+    let raw = dimension_style_with_attributes(attr, 11, &[]);
+    let outer_raw = crate::chunks::chunk_at(&raw, 0, raw.len(), ArchiveVersion::V8, false)
+        .expect("outer dimstyle");
+    let body = raw[outer_raw.body().start + 8..outer_raw.body().end].to_vec();
+    let mut cursor = attr_len;
+    for marker in [anonymous(0, &[]), anonymous(0, &[]), anonymous(0, &[])] {
+        let pos = body[cursor..]
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .expect("named child chunk");
+        let start = cursor + pos;
+        let end = start + marker.len();
+        excluded.push(start..end);
+        cursor = end;
+    }
+    let valid_dimstyle = crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V8,
+        11,
+        &body,
+        &excluded,
+    );
+    let mut warnings = crate::loss::Diagnostics::new();
+    parse_dimension_style(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &valid_dimstyle,
+        0..valid_dimstyle.len(),
+        DimensionStyleStamp {
+            archive: ArchiveVersion::V8,
+            writer_version: None,
+        },
+        crate::settings::MillimeterScale::IDENTITY,
+        0,
+        &mut warnings,
+    )
+    .expect("valid dimension style");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let mut bad_dimstyle = valid_dimstyle.clone();
+    *bad_dimstyle.last_mut().expect("nonempty dimstyle chunk") ^= 0xff;
+    let mut bad_warnings = crate::loss::Diagnostics::new();
+    parse_dimension_style(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &bad_dimstyle,
+        0..bad_dimstyle.len(),
+        DimensionStyleStamp {
+            archive: ArchiveVersion::V8,
+            writer_version: None,
+        },
+        crate::settings::MillimeterScale::IDENTITY,
+        0,
+        &mut bad_warnings,
+    )
+    .expect("corrupted dimension style CRC still decodes");
+    assert!(
+        bad_warnings.iter().any(|w| {
+            w.code == Some(RhinoLossCode::IntegrityFailure)
+                && w.message.contains("dimension style CRC mismatch")
+        }),
+        "{bad_warnings:?}"
+    );
+}
+
+#[test]
+fn modern_text_style_checks_nested_font_wide_string_and_panose_crcs() {
+    let component = model_attributes_status_chunk([1, 1, 1, 1, 1], "body", &[]);
+    let wide = crc_chunk(
+        ArchiveVersion::V8,
+        crate::presentation::UTF8_STRING_CHUNK,
+        &[1, b'A', b'r', b'i', b'a', b'l'],
+    );
+    let panose = crc_chunk(
+        ArchiveVersion::V8,
+        0x4000_8000,
+        &[0x10, 2, 0, 5, 3, 0, 0, 0, 0, 0, 0],
+    );
+
+    let mut font_body = 0_u32.to_le_bytes().to_vec();
+    let wide_start = font_body.len();
+    font_body.extend(&wide);
+    let wide_range = wide_start..font_body.len();
+    font_body.extend(utf16_bytes("Arial"));
+    font_body.extend(utf16_bytes("Arial desc"));
+    font_body.extend(400_i32.to_le_bytes());
+    font_body.extend(0.0_f64.to_le_bytes());
+    font_body.extend(12.0_f64.to_le_bytes());
+    font_body.push(0);
+    for _ in 0..10 {
+        font_body.extend(utf16_bytes(""));
+    }
+    let panose_start = font_body.len();
+    font_body.extend(&panose);
+    let panose_range = panose_start..font_body.len();
+    font_body.push(0);
+    let font = crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V8,
+        6,
+        &font_body,
+        &[wide_range, panose_range],
+    );
+
+    let mut style_body = component.clone();
+    let mut style_excluded: Vec<_> = std::iter::once(0..component.len()).collect();
+    style_body.push(0);
+    style_body.push(1);
+    let font_start = style_body.len();
+    style_body.extend(&font);
+    style_excluded.push(font_start..style_body.len());
+    let valid = crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V8,
+        0,
+        &style_body,
+        &style_excluded,
+    );
+
+    let mut losses = Vec::new();
+    let parsed = parse_text_style(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &valid,
+        TextStyleParseInput {
+            range: 0..valid.len(),
+            archive: ArchiveVersion::V8,
+            writer_version: Some(201_802_231),
+            apple_runtime: false,
+            source_offset: 10,
+        },
+        &mut losses,
+    )
+    .expect("valid modern text style");
+    assert_eq!(parsed.font.windows_logfont_name, "Arial");
+    assert!(losses.is_empty(), "{losses:?}");
+
+    let wide_offset = valid
+        .windows(wide.len())
+        .position(|window| window == wide)
+        .expect("wide string chunk");
+    let panose_offset = valid
+        .windows(panose.len())
+        .position(|window| window == panose)
+        .expect("panose chunk");
+    let font_offset = valid
+        .windows(font.len())
+        .position(|window| window == font)
+        .expect("font chunk");
+    let component_offset = valid
+        .windows(component.len())
+        .position(|window| window == component)
+        .expect("component chunk");
+
+    for (label, crc_pos) in [
+        ("wide string CRC mismatch", wide_offset + wide.len() - 1),
+        ("font PANOSE CRC mismatch", panose_offset + panose.len() - 1),
+        ("font CRC mismatch", font_offset + font.len() - 1),
+        (
+            "model-component attributes CRC mismatch",
+            component_offset + component.len() - 1,
+        ),
+        ("text style CRC mismatch", valid.len() - 1),
+    ] {
+        let mut corrupted = valid.clone();
+        corrupted[crc_pos] ^= 0xff;
+        let mut bad_losses = Vec::new();
+        parse_text_style(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &corrupted,
+            TextStyleParseInput {
+                range: 0..corrupted.len(),
+                archive: ArchiveVersion::V8,
+                writer_version: Some(201_802_231),
+                apple_runtime: false,
+                source_offset: 10,
+            },
+            &mut bad_losses,
+        )
+        .expect("corrupted CRC retains typed text style");
+        assert!(
+            bad_losses.iter().any(|loss| {
+                loss.code == RhinoLossCode::IntegrityFailure.kind() && loss.message.contains(label)
+            }),
+            "expected {label}, got {bad_losses:?}"
+        );
+    }
+}
+
+#[test]
+fn texture_mapping_checks_outer_crc_excluding_short_object_chunk() {
+    use crate::presentation::parse_texture_mapping;
+
+    let mut body = vec![0x33; 16];
+    body.extend(1_u32.to_le_bytes());
+    body.extend(2_u32.to_le_bytes());
+    for _ in 0..2 {
+        for index in 0..16 {
+            body.extend((if index % 5 == 0 { 1.0_f64 } else { 0.0 }).to_le_bytes());
+        }
+    }
+    body.extend(utf16_bytes("planar"));
+    let object_start = body.len();
+    body.extend(crate::test_support::test_dump::short_chunk(
+        ArchiveVersion::V8,
+        0x8002_7fff,
+        0,
+    ));
+    let object_range = object_start..body.len();
+    body.extend(0_u32.to_le_bytes());
+    body.push(1);
+    let valid = crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V8,
+        1,
+        &body,
+        &[object_range],
+    );
+
+    let mut warnings = crate::loss::Diagnostics::new();
+    let parsed = parse_texture_mapping(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &valid,
+        0..valid.len(),
+        ArchiveVersion::V8,
+        12,
+        &mut warnings,
+    )
+    .expect("valid texture mapping");
+    assert_eq!(parsed.value.name, "planar");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let mut corrupted = valid;
+    let last = corrupted.len() - 1;
+    corrupted[last] ^= 0xff;
+    let mut bad_warnings = crate::loss::Diagnostics::new();
+    parse_texture_mapping(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &corrupted,
+        0..corrupted.len(),
+        ArchiveVersion::V8,
+        12,
+        &mut bad_warnings,
+    )
+    .expect("corrupted CRC retains typed texture mapping");
+    assert_eq!(bad_warnings.len(), 1, "{bad_warnings:?}");
+    assert_eq!(
+        bad_warnings[0].code,
+        Some(RhinoLossCode::IntegrityFailure),
+        "{bad_warnings:?}"
+    );
+}
+
+#[test]
+fn texture_outer_crc_mismatch_emits_integrity_failure_and_keeps_texture() {
+    let mut bytes = texture_payload(2, &[]);
+    let chunk = crate::chunks::chunk_at(&bytes, 0, bytes.len(), ArchiveVersion::V8, false)
+        .expect("texture chunk");
+    bytes[chunk.body().end] ^= 0xff;
+
+    let mut losses = Vec::new();
+    let value = parse_texture(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &bytes,
+        0..bytes.len(),
+        ArchiveVersion::V8,
+        42,
+        &mut losses,
+    )
+    .expect("texture with stale outer CRC still decodes");
+    assert!(value.file_reference.is_some());
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()
+                && loss.message.contains("texture CRC mismatch")
+        }),
+        "{losses:?}"
+    );
+}
+
 mod patterns;
 
 mod materials;
@@ -739,4 +1474,84 @@ fn a_negative_minor_mapping_channel_is_undecoded() {
     )
     .expect_err("negative minor");
     assert_eq!(error.cause(), cadmpeg_ir::unknown::part::Cause::Undecoded);
+}
+
+#[test]
+fn archive_60_minor_0_dimstyle_omits_arrow_block_uuids_at_or_below_cutoff() {
+    // Build a minor-0 dimension style body truncated right after arrow_types
+    // (dropping the three 16-byte arrow-block UUIDs and everything after minor 0).
+    let attr = model_attributes_status_chunk([1, 1, 1, 1, 1], "dim60", &[]);
+    let attr_len = attr.len();
+    let full = dimension_style_with_attributes(attr, 0, &[]);
+    let outer = crate::chunks::chunk_at(&full, 0, full.len(), ArchiveVersion::V6, false)
+        .expect("outer dimstyle");
+    let raw_body = &full[outer.body().start + 8..outer.body().end];
+    let arrow_marker: Vec<u8> = [82_u32, 83, 84]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let end = raw_body
+        .windows(arrow_marker.len())
+        .position(|window| window == arrow_marker)
+        .expect("arrow_types marker")
+        + arrow_marker.len();
+    let truncated = crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V6,
+        0,
+        &raw_body[..end],
+        std::slice::from_ref(&(0..attr_len)),
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    let mut warnings = crate::loss::Diagnostics::new();
+    let parsed = crate::presentation::parse_dimension_style(
+        &ctx,
+        &truncated,
+        0..truncated.len(),
+        crate::presentation::DimensionStyleStamp {
+            archive: ArchiveVersion::V6,
+            writer_version: Some(2_348_833_437),
+        },
+        crate::settings::MillimeterScale::IDENTITY,
+        0,
+        &mut warnings,
+    )
+    .expect("archive-60 minor-0 dimstyle at cutoff omits arrow block UUIDs");
+    let value = cadmpeg_core::serde_erase::json::to_value(&parsed).expect("json record");
+    assert!(
+        value["controls"].get("arrow_block_uuids").is_none(),
+        "{value:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    for (label, archive, writer_version) in [
+        (
+            "post-cutoff archive 60",
+            ArchiveVersion::V6,
+            Some(2_348_833_438),
+        ),
+        ("unstamped archive 60", ArchiveVersion::V6, None),
+        (
+            "archive 70 at cutoff",
+            ArchiveVersion::V7,
+            Some(2_348_833_437),
+        ),
+    ] {
+        assert!(
+            crate::presentation::parse_dimension_style(
+                &ctx,
+                &truncated,
+                0..truncated.len(),
+                crate::presentation::DimensionStyleStamp {
+                    archive,
+                    writer_version,
+                },
+                crate::settings::MillimeterScale::IDENTITY,
+                0,
+                &mut crate::loss::Diagnostics::new(),
+            )
+            .is_err(),
+            "{label} must require arrow block UUIDs"
+        );
+    }
 }

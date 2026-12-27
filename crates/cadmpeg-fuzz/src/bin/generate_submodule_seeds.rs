@@ -388,6 +388,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
+    write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -430,6 +431,12 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     )?;
     write_seed("seeds/dgn_codec", "minimal_v7", &synthetic_dgn_v7_seed())?;
     write_seed("seeds/dgn_codec", "minimal_v8", &synthetic_dgn_v8_seed()?)?;
+    write_seed("seeds/catiav4_codec", "minimal", &synthetic_catiav4_seed())?;
+    write_seed("seeds/wire_codec", "minimal", &synthetic_wire_seed())?;
+    write_seed("seeds/scdoc_codec", "minimal", &synthetic_scdoc_seed()?)?;
+    write_seed("seeds/dxf_codec", "minimal", &synthetic_dxf_seed())?;
+    write_seed("seeds/pln_codec", "minimal", &synthetic_pln_seed())?;
+    write_seed("seeds/slvs_codec", "minimal", &synthetic_slvs_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1153,6 +1160,20 @@ fn synthetic_dwg_seed() -> Vec<u8> {
     file.to_vec()
 }
 
+fn synthetic_ifc_seed() -> Vec<u8> {
+    b"ISO-10303-21;\n\
+      HEADER;\n\
+      FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n\
+      FILE_NAME('seed.ifc','2026-01-01T00:00:00',(''),(''),'','','');\n\
+      FILE_SCHEMA(('IFC4'));\n\
+      ENDSEC;\n\
+      DATA;\n\
+      #1=IFCPROJECT('0123456789abcdef012345',$,'Seed',$,$,$,$,$,$);\n\
+      ENDSEC;\n\
+      END-ISO-10303-21;\n"
+        .to_vec()
+}
+
 fn synthetic_zw3d_seed() -> Vec<u8> {
     // Minimal 768-byte Z3 asterisk-padded preamble plus representative body markers.
     let mut file = vec![b'*'; 0x300];
@@ -1190,6 +1211,94 @@ fn synthetic_dgn_v8_seed() -> std::io::Result<Vec<u8>> {
             (3, "Dgn-Md", NO_SECTOR, NO_SECTOR),
         ],
     )
+}
+
+fn synthetic_catiav4_seed() -> Vec<u8> {
+    // Minimal valid 80-byte-framed CATIA V4 .model container with control, empty data, and terminator records.
+    const REC: usize = 80;
+    const SPACE: u8 = 0x40;
+    let mut out = Vec::with_capacity(REC * 9);
+    // Record 0: EBCDIC space-padded model name ("MIN")
+    let mut rec0 = [SPACE; REC];
+    rec0[0..3].copy_from_slice(&[0xD4, 0xC9, 0xD5]);
+    out.extend_from_slice(&rec0);
+    // Record 1: ASCII "CATIA   " + header version 7
+    let mut rec1 = [0_u8; REC];
+    rec1[0..8].copy_from_slice(b"CATIA   ");
+    rec1[0x20..0x24].copy_from_slice(&7_u32.to_be_bytes());
+    out.extend_from_slice(&rec1);
+    // Record 2: EBCDIC "ASCI" charset tag + platform code 120
+    let mut rec2 = [0_u8; REC];
+    rec2[48..52].copy_from_slice(&[0xC1, 0xE2, 0xC3, 0xC9]);
+    rec2[52..56].copy_from_slice(&120_u32.to_be_bytes());
+    out.extend_from_slice(&rec2);
+    // Chunk 0: 0xB0-byte (176B) control header padded to 240B
+    let ctrl_len: u32 = 0xB0;
+    let mut hdr0 = [SPACE; REC];
+    hdr0[0..4].copy_from_slice(&ctrl_len.to_be_bytes());
+    out.extend_from_slice(&hdr0);
+    let mut ctrl = vec![0_u8; 0xB0];
+    ctrl[0..4].copy_from_slice(&ctrl_len.to_be_bytes());
+    ctrl[0x50..0x58].copy_from_slice(&1.0_f64.to_be_bytes());
+    out.extend_from_slice(&ctrl);
+    out.resize(out.len() + (REC - (ctrl.len() % REC)), SPACE);
+    // Terminator records
+    for _ in 0..2 {
+        let mut sent = [SPACE; REC];
+        sent[0..4].copy_from_slice(&0xFFFF_FFFF_u32.to_be_bytes());
+        out.extend_from_slice(&sent);
+    }
+    out
+}
+
+fn synthetic_wire_seed() -> Vec<u8> {
+    let mut file = [0_u8; 0x30];
+    file[0x0C..0x1F].copy_from_slice(b"Alias PowerAnimator");
+    file[0x24..0x27].copy_from_slice(b"07.");
+    file.to_vec()
+}
+
+fn synthetic_dxf_seed() -> Vec<u8> {
+    b"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n11\n1.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n".to_vec()
+}
+
+fn synthetic_slvs_seed() -> Vec<u8> {
+    let mut out = b"\xb1\xb2\xb3SolveSpaceREVa\n\n".to_vec();
+    out.extend_from_slice(
+        br"Group.h.v=00000001
+Group.type=5000
+Group.name=#references
+Group.visible=1
+Group.suppress=0
+Group.remap={
+}
+Group.impFile=
+Group.impFileRel=
+AddGroup
+
+Entity.h.v=00010001
+Entity.type=2000
+Entity.construction=0
+Entity.actVisible=1
+AddEntity
+
+Entity.h.v=00010002
+Entity.type=2000
+Entity.construction=0
+Entity.actPoint.x=10.0
+Entity.actVisible=1
+AddEntity
+
+Entity.h.v=00010000
+Entity.type=11000
+Entity.construction=0
+Entity.point[0].v=00010001
+Entity.point[1].v=00010002
+Entity.actVisible=1
+AddEntity
+",
+    );
+    out
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {
@@ -1657,4 +1766,46 @@ mod tests {
         let bulk = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
         assert_eq!(pad_rse_bulk(bulk.clone(), 12).expect("equal length"), bulk);
     }
+}
+
+fn synthetic_scdoc_seed() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use zip::write::SimpleFileOptions;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .last_modified_time(zip::DateTime::default());
+        writer.start_file("docProps/app.xml", opts)?;
+        writer.write_all(
+            br#"<?xml version="1.0"?><Properties xmlns="http://www.spaceclaim.com/designDocument/appProperties"><Application>SpaceClaim</Application><LengthType>MM</LengthType><AppVersion>1.0.0.0</AppVersion></Properties>"#,
+        )?;
+        writer.start_file("SpaceClaim/document.xml", opts)?;
+        writer.write_all(
+            br#"<?xml version="1.0" encoding="utf-8"?><Document version="1.610" xmlns="urn:core"><Design Id="0:1" xmlns="urn:nom"><PartDef Id="0:2" /></Design></Document>"#,
+        )?;
+        writer.start_file("SpaceClaim/Geometry/part1bodies.sab", opts)?;
+        writer.write_all(b"ACIS BinaryFileT\x0b\x00\x00\x00\x00\x00\x00\x01\x00")?;
+        writer.finish()?;
+    }
+    Ok(cursor.into_inner())
+}
+
+fn synthetic_pln_seed() -> Vec<u8> {
+    // Minimal valid ROF FDB v2 header (32 bytes) followed by a 64-byte root BL (0xFDE8) block.
+    let mut file = vec![0_u8; 0x60];
+    file[0x00..0x08].copy_from_slice(b"ROF FDB ");
+    file[0x08..0x0A].copy_from_slice(&16_u16.to_le_bytes());
+    file[0x0A..0x0C].copy_from_slice(&2_u16.to_le_bytes());
+    file[0x0E] = 0x01;
+    file[0x0F] = 0x01;
+    file[0x20..0x22].copy_from_slice(b"BL");
+    file[0x22..0x26].copy_from_slice(&4_u32.to_le_bytes());
+    file[0x26..0x28].copy_from_slice(&0xFDE8_u16.to_le_bytes());
+    file[0x28] = 0x01;
+    file[0x29] = 0xB1;
+    file[0x2A] = 0x80;
+    file[0x3B..0x3F].copy_from_slice(&0x14_u32.to_le_bytes());
+    file[0x3F..0x43].copy_from_slice(&0x8236_u32.to_le_bytes());
+    file
 }

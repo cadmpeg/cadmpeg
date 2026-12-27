@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact post-branch storage references in a bounded Studio Surface record.
 
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
 use super::surface_branches::surface_feature_payload_branches;
@@ -25,32 +26,24 @@ pub(crate) fn studio_post_branch_references(
     let envelope = surface_feature_payload_references(record)?;
     let group = surface_feature_payload_branches(record)?;
     let branches = group.into_branches();
-    let parsed = (|| {
-        let origin = u64_from_index(record.payload_offset());
-        let start = branches.last()?.end_offset().checked_add(8)?;
-        let mut at = usize::try_from(start.checked_sub(origin)?).ok()?;
-        if record.payload().get(at..at.checked_add(PREFIX.len())?) != Some(&PREFIX) {
-            return None;
-        }
-        at += PREFIX.len();
-        let first = PayloadIndexToken::read(record.payload().get(at..)?)?;
-        let mut references = [(first, 0); 8];
-        for reference in &mut references {
-            let token = PayloadIndexToken::read(record.payload().get(at..)?)?;
-            if token.value() == 0 {
-                return None;
-            }
-            *reference = (token, origin.checked_add(u64_from_index(at))?);
-            at += token.raw().len();
-        }
-        if record.payload().get(at..at.checked_add(SUFFIX.len())?) != Some(&SUFFIX) {
-            return None;
-        }
-        at += SUFFIX.len();
-        if origin.checked_add(u64_from_index(at))?.checked_add(10)? != envelope.references()[11].1 {
-            return None;
-        }
-        Some(references)
-    })();
-    parsed
+    let origin = u64_from_index(record.payload_offset());
+    let start = branches.last()?.end_offset().checked_add(8)?;
+    let mut r = Reader {
+        bytes: record.payload(),
+        at: usize::try_from(start.checked_sub(origin)?).ok()?,
+    };
+    r.fixed(&PREFIX)?;
+    let first_at = origin.checked_add(u64_from_index(r.at))?;
+    let first = r.payload().filter(|token| token.value() != 0)?;
+    let mut references = [(first, first_at); 8];
+    for reference in &mut references[1..] {
+        let at = origin.checked_add(u64_from_index(r.at))?;
+        let token = r.payload().filter(|token| token.value() != 0)?;
+        *reference = (token, at);
+    }
+    r.fixed(&SUFFIX)?;
+    if origin.checked_add(u64_from_index(r.at))?.checked_add(10)? != envelope.references()[11].1 {
+        return None;
+    }
+    Some(references)
 }

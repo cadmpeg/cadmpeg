@@ -20,6 +20,7 @@ use cadmpeg_parasolid::xt::carrier::offset::{model_support_parameters, solved_su
 use crate::carrier;
 use crate::carrier::Nodes;
 use crate::geometry;
+use crate::polyline::{halve, Middle, MAX_POINTS};
 
 pub(crate) const FIT_TOLERANCE_MM: f64 = 1.0e-4;
 
@@ -27,9 +28,6 @@ const SEED_SEGMENTS_PER_SPAN: usize = 4;
 
 // resource-cap: MAX_DEPTH = 4
 const MAX_DEPTH: u32 = 12;
-
-// resource-cap: MAX_SAMPLE_POINTS = 4
-const MAX_SAMPLE_POINTS: usize = 16_384;
 
 const MIN_SEED_SEGMENTS: usize = 8;
 
@@ -340,7 +338,7 @@ fn sample_polyline(
     let Some(seeds) = spans
         .checked_mul(SEED_SEGMENTS_PER_SPAN)
         .map(|count| count.max(MIN_SEED_SEGMENTS))
-        .filter(|count| *count < MAX_SAMPLE_POINTS)
+        .filter(|count| *count < MAX_POINTS)
     else {
         return Ok(None);
     };
@@ -378,86 +376,45 @@ fn sample_polyline(
         parameters[step] = parameter;
         points[step] = point;
     }
-    let mut fit_tolerance = FIT_TOLERANCE_MM;
-    let mut departure = 0.0_f64;
-    let mut refined_parameters = vec![parameters[0]];
-    let mut refined_points = vec![points[0]];
-    for index in 1..parameters.len() {
-        let reserved = parameters.len() - 1 - index;
-        let mut pending = vec![(
-            parameters[index - 1],
-            points[index - 1],
-            parameters[index],
-            points[index],
-            0_u32,
-        )];
-        while let Some((start, from, end, to, depth)) = pending.pop() {
-            let middle = 0.5 * (start + end);
-            let midpoint = if middle > start && middle < end {
-                point_at(middle)?
-            } else {
-                None
-            };
-            if through_construction && midpoint.is_none() && middle > start && middle < end {
-                return Ok(None);
+    let Some(halved) = halve(
+        &parameters,
+        &points,
+        |_| 0.0,
+        target,
+        MAX_DEPTH,
+        |span| {
+            if !span.divides() {
+                return Ok(Middle::Keep);
             }
-            let sagitta = midpoint.map(|point| {
-                let chord = Point3::new(
-                    0.5 * (from.x + to.x),
-                    0.5 * (from.y + to.y),
-                    0.5 * (from.z + to.z),
-                );
-                (point, point.distance(chord))
-            });
-            let split = match sagitta {
-                Some((point, distance)) if distance > target => {
-                    if depth < MAX_DEPTH
-                        && refined_points.len() + pending.len() + reserved + 2 <= MAX_SAMPLE_POINTS
-                    {
-                        Some(point)
-                    } else {
-                        fit_tolerance = fit_tolerance.max(distance);
-                        departure = departure.max(distance);
-                        None
-                    }
-                }
-                Some((_, distance)) => {
-                    departure = departure.max(distance);
-                    None
-                }
-                None => None,
-            };
-            match split {
-                Some(point) => {
-                    pending.push((middle, point, end, to, depth + 1));
-                    pending.push((start, from, middle, point, depth + 1));
-                }
-                None => {
-                    refined_parameters.push(end);
-                    refined_points.push(to);
-                }
-            }
-        }
-    }
+            Ok(match point_at(span.middle())? {
+                Some(point) => Middle::At(point),
+                None if through_construction => Middle::Refuse,
+                None => Middle::Keep,
+            })
+        },
+    )?
+    else {
+        return Ok(None);
+    };
     ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(refined_points.len()),
+        cadmpeg_core::decode::u64_from_index(halved.points.len()),
         "sample tolerant edge carrier",
     )?;
-    let knots = linear_knots(refined_parameters);
-    let Ok(curve) = NurbsCurve::from_lanes(1, knots, refined_points, None, false) else {
+    let knots = linear_knots(halved.parameters);
+    let Ok(curve) = NurbsCurve::from_lanes(1, knots, halved.points, None, false) else {
         return Ok(None);
     };
     Ok(Some(Sampled {
         curve,
-        fit_tolerance,
-        departure,
+        fit_tolerance: FIT_TOLERANCE_MM.max(halved.stopped),
+        departure: halved.departure,
         through_construction,
     }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{nearest_station, polyline, FIT_TOLERANCE_MM, MAX_SAMPLE_POINTS};
+    use super::{nearest_station, polyline, FIT_TOLERANCE_MM, MAX_POINTS};
     const TARGET_MM: f64 = 5.0e-6;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -637,8 +594,8 @@ mod tests {
         let sampled = polyline(&ctx, &surface, &pcurve, None, 1.0e-15)
             .expect("evaluation")
             .expect("polyline");
-        assert!(sampled.curve.control_points().len() <= MAX_SAMPLE_POINTS);
-        assert!(sampled.curve.control_points().len() > MAX_SAMPLE_POINTS / 2);
+        assert!(sampled.curve.control_points().len() <= MAX_POINTS);
+        assert!(sampled.curve.control_points().len() > MAX_POINTS / 2);
         assert!(sampled.departure > 1.0e-15);
         ctx.finish_session().expect("session");
     }

@@ -343,6 +343,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.preamble-undecoded",
+            "kind": "record_not_typed",
+            "namespace": "pvz"
+          }
+        },
+        "message": "1 geometry members carry the 19-byte preamble block whose fields are an open item (PVZ-11); the block was not transferred",
+        "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "attributes.appearance-tail-undecoded",
             "kind": "material_not_transferred",
             "namespace": "pvz"
@@ -361,18 +373,6 @@
           }
         },
         "message": "1 tessellation patch headers carry face_ref, flag, and refs fields whose meaning is an open item (PVZ-14); the fields were not transferred",
-        "severity": "info"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "geometry.preamble-undecoded",
-            "kind": "record_not_typed",
-            "namespace": "pvz"
-          }
-        },
-        "message": "1 of 1 geometry members carry the 19-byte preamble block whose fields are an open item (PVZ-11); the block was not transferred",
         "severity": "info"
       }
     ],

@@ -60,7 +60,7 @@ impl E5Topology {
                 loop_.surface = face.record_id;
                 for member in &loop_.members {
                     if let Some(pcurve) = self.pcurves.get_mut(&member.pcurve) {
-                        pcurve.set_surface(face.record_id);
+                        pcurve.surface = face.record_id;
                     }
                 }
             }
@@ -115,7 +115,7 @@ impl E5Topology {
             .collect();
         self.pcurves
             .values()
-            .filter(move |pcurve| !detached.contains(&pcurve.surface_record_id()))
+            .filter(move |pcurve| !detached.contains(&pcurve.surface))
     }
 
     pub(super) fn face_vertices(&self, face: &E5Face) -> HashSet<u32> {
@@ -270,107 +270,69 @@ impl E5PcurveJetSite {
 /// (chart functions), `0xa0` (spline jet), or `0xaa` (NURBS)
 /// record ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum E5Pcurve {
+pub(super) struct E5Pcurve {
+    pub(super) surface: u32,
+    pub(super) range: [FiniteReal; 2],
+    pub(super) kind: E5PcurveKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum E5PcurveKind {
     /// Class `0x96`: a UV line. The 48-byte remainder is
     /// `origin_u, origin_v, dir_u, dir_v, param_lo, param_hi`. The 64-byte
     /// remainder inserts a sentinel after the origin and appends a unit scale.
     Line {
-        surface: u32,
         origin: [FiniteReal; 2],
         direction: [FiniteReal; 2],
-        range: [FiniteReal; 2],
     },
     /// Class `0x97`: `<surface_ref>, center_u, center_v, radius, param_lo,
     /// param_hi` with two intervening `u32` fields (`arcs`). The 64-byte
-    /// remainder stores two tail scalars. The 56-byte remainder stores one
-    /// unit scale in their place.
+    /// remainder ends with two scalars, the 56-byte remainder with one unit scale.
     Circle {
-        surface: u32,
         center: [FiniteReal; 2],
         arcs: [u32; 2],
         radius: PositiveReal,
-        range: [FiniteReal; 2],
-        /// Trailing scalars after the parameter range. The 64-byte remainder
-        /// stores two independent values. The 56-byte remainder stores one
-        /// unit scale, retained in both slots.
-        tail: [FiniteReal; 2],
     },
     /// Class `0x98`: `<surface_ref>, center_u, center_v`, the two `arcs`
     /// fields, the two radii, the axis rotation, the parameter range, and one
     /// unit scale. The 80-byte remainder appends one scalar.
     Ellipse {
-        surface: u32,
         center: [FiniteReal; 2],
         arcs: [u32; 2],
         radii: [PositiveReal; 2],
         rotation: FiniteReal,
-        range: [FiniteReal; 2],
     },
     /// Class `0x9b`: one chart function per axis over one parameter.
-    Functions {
-        surface: u32,
-        chart: [ChartFunction; 2],
-        range: [FiniteReal; 2],
-    },
+    Functions { chart: [ChartFunction; 2] },
     /// Class `0xa0`: a nonperiodic degree-5 C2 B-spline p-curve encoded as a
     /// per-knot position/first-derivative/second-derivative jet ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
     Jet {
-        surface: u32,
         first_arc: i32,
         sites: Vec<E5PcurveJetSite>,
-        range: [FiniteReal; 2],
     },
     /// Class `0xaa`: a tensor-product-free NURBS p-curve with one surface
     /// reference, distinct knots and multiplicities, and 2D control points.
     Nurbs {
-        surface: u32,
         degree: u32,
         knots: Vec<FiniteReal>,
         control_points: Vec<[FiniteReal; 2]>,
         weights: Option<Vec<FiniteReal>>,
-        range: [FiniteReal; 2],
     },
 }
 
-impl E5Pcurve {
+impl E5PcurveKind {
     pub(super) const JET_DEGREE: u32 = 5;
+}
 
-    #[must_use]
-    pub(super) fn surface_record_id(&self) -> u32 {
-        match self {
-            Self::Line { surface, .. }
-            | Self::Circle { surface, .. }
-            | Self::Ellipse { surface, .. }
-            | Self::Functions { surface, .. }
-            | Self::Jet { surface, .. }
-            | Self::Nurbs { surface, .. } => *surface,
-        }
-    }
-
+impl E5Pcurve {
     pub(super) fn native_range(&self) -> [f64; 2] {
-        match self {
-            Self::Line { range, .. }
-            | Self::Circle { range, .. }
-            | Self::Ellipse { range, .. }
-            | Self::Functions { range, .. }
-            | Self::Jet { range, .. }
-            | Self::Nurbs { range, .. } => range.map(FiniteReal::get),
-        }
-    }
-
-    fn set_surface(&mut self, resolved: u32) {
-        match self {
-            Self::Line { surface, .. }
-            | Self::Circle { surface, .. }
-            | Self::Ellipse { surface, .. }
-            | Self::Functions { surface, .. }
-            | Self::Jet { surface, .. }
-            | Self::Nurbs { surface, .. } => *surface = resolved,
-        }
+        self.range.map(FiniteReal::get)
     }
 
     fn resolve_center(&mut self, carrier: &Record<'_>) -> Option<()> {
-        let (Self::Circle { center, arcs, .. } | Self::Ellipse { center, arcs, .. }) = self else {
+        let (E5PcurveKind::Circle { center, arcs, .. }
+        | E5PcurveKind::Ellipse { center, arcs, .. }) = &mut self.kind
+        else {
             return Some(());
         };
         if carrier.class != NURBS_SURFACE_CLASS {
@@ -727,8 +689,8 @@ impl<'a> E5Graph<'a> {
             }
         }
         for pcurve in pcurves.values_mut() {
-            if let Some(surface) = carrier_of(by_id, aliases, pcurve.surface_record_id()) {
-                pcurve.set_surface(surface);
+            if let Some(surface) = carrier_of(by_id, aliases, pcurve.surface) {
+                pcurve.surface = surface;
                 pcurve.resolve_center(by_id.get(&surface)?)?;
             }
         }
@@ -773,12 +735,12 @@ impl<'a> E5Graph<'a> {
                         Some([edge.start_vertex, edge.end_vertex])
                     })
                     .collect::<Option<Vec<_>>>()?;
-                let directions = link_directions(&ends)?;
+                let mut directions = link_directions(&ends)?;
                 for pcurve_id in &raw.pcurves {
                     let pcurve = pcurves.get_mut(pcurve_id)?;
                     if carrier.is_none() {
-                        pcurve.set_surface(face.id);
-                    } else if pcurve.surface_record_id() != surface {
+                        pcurve.surface = face.id;
+                    } else if pcurve.surface != surface {
                         return None;
                     }
                 }
@@ -825,21 +787,29 @@ impl<'a> E5Graph<'a> {
                     reachable_edges.insert(*edge_id);
                 }
                 let root_sign = *root_orientation.get(&face.id)?;
-                let mut local_orientation = None;
-                for (index, &forward) in directions.iter().enumerate() {
-                    let local_sign =
-                        View::i16_le_at(raw.signs, 2 * (3 + 3 * index)).and_then(Sign::from_i16)?;
-                    let candidate = if forward {
-                        local_sign
-                    } else {
-                        local_sign.flipped()
-                    };
-                    if local_orientation.is_some_and(|existing| existing != candidate) {
+                let signs = (0..directions.len())
+                    .map(|index| {
+                        View::i16_le_at(raw.signs, 2 * (3 + 3 * index)).and_then(Sign::from_i16)
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let anchor = ends
+                    .iter()
+                    .position(|[start, end]| start != end)
+                    .unwrap_or(0);
+                let local_orientation = if directions[anchor] {
+                    signs[anchor]
+                } else {
+                    signs[anchor].flipped()
+                };
+                for ((forward, [start, end]), sign) in directions.iter_mut().zip(&ends).zip(signs) {
+                    let agrees = sign == local_orientation;
+                    if start == end {
+                        *forward = agrees;
+                    } else if *forward != agrees {
                         return None;
                     }
-                    local_orientation = Some(candidate);
                 }
-                let absolute_orientation = local_orientation?
+                let absolute_orientation = local_orientation
                     .combine(face.trailer_sign)
                     .combine(root_sign);
                 let mut members = Vec::new();
@@ -935,7 +905,7 @@ impl<'a> E5Graph<'a> {
     pub(super) fn same_shape(&self, left: &E5Topology, right: &E5Topology) -> bool {
         let occurrence = |topology: &E5Topology, member: &E5LoopMember| {
             let mut pcurve = topology.pcurves.get(&member.pcurve)?.clone();
-            pcurve.set_surface(0);
+            pcurve.surface = 0;
             Some((
                 pcurve,
                 member.reversed,
@@ -1325,8 +1295,8 @@ fn bound_representation_parameter(
     if entries.any(|repeated| repeated != entry) {
         return None;
     }
-    let (start, end) = match pcurves.get(&pcurve)? {
-        E5Pcurve::Jet {
+    let (start, end) = match &pcurves.get(&pcurve)?.kind {
+        E5PcurveKind::Jet {
             first_arc, sites, ..
         } => {
             let span = super::parameters::arc_span(*first_arc, entry.code)?;
@@ -1335,7 +1305,7 @@ fn bound_representation_parameter(
                 sites.get(span.checked_add(1)?)?.knot.get(),
             )
         }
-        E5Pcurve::Nurbs { knots, .. } => {
+        E5PcurveKind::Nurbs { knots, .. } => {
             let span = super::parameters::arc_span(0, entry.code)?;
             let interval = knots
                 .windows(2)
@@ -1343,10 +1313,10 @@ fn bound_representation_parameter(
                 .nth(span)?;
             (interval[0].get(), interval[1].get())
         }
-        E5Pcurve::Line { .. }
-        | E5Pcurve::Circle { .. }
-        | E5Pcurve::Ellipse { .. }
-        | E5Pcurve::Functions { .. } => {
+        E5PcurveKind::Line { .. }
+        | E5PcurveKind::Circle { .. }
+        | E5PcurveKind::Ellipse { .. }
+        | E5PcurveKind::Functions { .. } => {
             return (entry.code == 1).then_some(entry.parameter);
         }
     };
@@ -1407,8 +1377,8 @@ pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve
     view.seek(position)?;
     match class {
         0x96 => parse_line_pcurve(surface, &mut view),
-        0x97 => parse_circle_pcurve(surface, &mut view),
-        0x98 => parse_ellipse_pcurve(surface, &mut view),
+        0x97 => parse_conic_pcurve(surface, &mut view, false),
+        0x98 => parse_conic_pcurve(surface, &mut view, true),
         0x9b => parse_function_pcurve(surface, &mut view),
         0xa0 => parse_jet_pcurve(payload, position, surface),
         0xaa => parse_nurbs_pcurve(payload, position, surface),
@@ -1420,34 +1390,23 @@ pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve
 pub(in crate::families) fn chart_curve(circle: bool, payload: &[u8]) -> Option<ChartCurve> {
     let raw = |pair: [FiniteReal; 2]| pair.map(FiniteReal::get);
     let class = if circle { 0x97 } else { 0x96 };
-    match parse_pcurve_payload(class, payload)? {
-        E5Pcurve::Line {
-            origin,
-            direction,
-            range,
-            ..
-        } => Some(ChartCurve {
-            shape: ChartShape::Line {
-                origin: raw(origin),
-                direction: raw(direction),
-            },
-            range: raw(range),
-        }),
-        E5Pcurve::Circle {
-            center,
-            radius,
-            range,
-            ..
-        } => Some(ChartCurve {
-            shape: ChartShape::Circle {
-                center: raw(center),
-                radius: radius.get(),
-                clockwise: false,
-            },
-            range: raw(range),
-        }),
-        _ => None,
-    }
+    let pcurve = parse_pcurve_payload(class, payload)?;
+    let shape = match pcurve.kind {
+        E5PcurveKind::Line { origin, direction } => ChartShape::Line {
+            origin: raw(origin),
+            direction: raw(direction),
+        },
+        E5PcurveKind::Circle { center, radius, .. } => ChartShape::Circle {
+            center: raw(center),
+            radius: radius.get(),
+            clockwise: false,
+        },
+        _ => return None,
+    };
+    Some(ChartCurve {
+        shape,
+        range: raw(pcurve.range),
+    })
 }
 
 /// Third f64 of a 64-byte class-`0x96` remainder.
@@ -1496,68 +1455,51 @@ fn parse_line_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> {
     } else {
         None
     }?;
-    view.is_empty().then_some(E5Pcurve::Line {
+    view.is_empty().then_some(E5Pcurve {
         surface,
-        origin: [coefficients[0], coefficients[1]],
-        direction: [coefficients[2], coefficients[3]],
         range: [coefficients[4], coefficients[5]],
+        kind: E5PcurveKind::Line {
+            origin: [coefficients[0], coefficients[1]],
+            direction: [coefficients[2], coefficients[3]],
+        },
     })
 }
 
-fn parse_circle_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> {
-    let numeric = view.remaining();
-    if numeric != 64 && numeric != 56 {
-        return None;
-    }
-    let center = [finite_f64_le(view)?, finite_f64_le(view)?];
-    let arcs = [view.u32_le()?, view.u32_le()?];
-    let radius = PositiveReal::new(finite_f64_le(view)?.get())?;
-    let range = [finite_f64_le(view)?, finite_f64_le(view)?];
-    let tail = if numeric == 64 {
-        [finite_f64_le(view)?, finite_f64_le(view)?]
-    } else {
-        let marker = finite_f64_le(view)?;
-        if !unit_scale(marker) {
-            return None;
-        }
-        [marker, marker]
+fn parse_conic_pcurve(surface: u32, view: &mut View<'_>, ellipse: bool) -> Option<E5Pcurve> {
+    let long = match (view.remaining(), ellipse) {
+        (64, false) | (80, true) => true,
+        (56, false) | (72, true) => false,
+        _ => return None,
     };
-    view.is_empty().then_some(E5Pcurve::Circle {
-        surface,
-        center,
-        arcs,
-        radius,
-        range,
-        tail,
-    })
-}
-
-fn parse_ellipse_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> {
-    let numeric = view.remaining();
-    if numeric != 72 && numeric != 80 {
-        return None;
-    }
+    let positive = |view: &mut View<'_>| PositiveReal::new(view.f64_le()?);
     let center = [finite_f64_le(view)?, finite_f64_le(view)?];
     let arcs = [view.u32_le()?, view.u32_le()?];
-    let radii = [
-        PositiveReal::new(finite_f64_le(view)?.get())?,
-        PositiveReal::new(finite_f64_le(view)?.get())?,
-    ];
-    let rotation = finite_f64_le(view)?;
+    let radius = positive(view)?;
+    let kind = if ellipse {
+        E5PcurveKind::Ellipse {
+            center,
+            arcs,
+            radii: [radius, positive(view)?],
+            rotation: finite_f64_le(view)?,
+        }
+    } else {
+        E5PcurveKind::Circle {
+            center,
+            arcs,
+            radius,
+        }
+    };
     let range = [finite_f64_le(view)?, finite_f64_le(view)?];
-    if !unit_scale(finite_f64_le(view)?) {
-        return None;
-    }
-    if numeric == 80 {
+    let first = finite_f64_le(view)?;
+    if long {
         finite_f64_le(view)?;
     }
-    (view.is_empty() && range[0] < range[1]).then_some(E5Pcurve::Ellipse {
+    let stated = (long && !ellipse) || unit_scale(first);
+    let ordered = !ellipse || range[0] < range[1];
+    (stated && ordered && view.is_empty()).then_some(E5Pcurve {
         surface,
-        center,
-        arcs,
-        radii,
-        rotation,
         range,
+        kind,
     })
 }
 
@@ -1565,10 +1507,10 @@ fn parse_function_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> 
     let range = [finite_f64_le(view)?, finite_f64_le(view)?];
     let _domain = [finite_f64_le(view)?, finite_f64_le(view)?];
     let chart = [ChartFunction::read(view)?, ChartFunction::read(view)?];
-    (view.is_empty() && range[0] < range[1]).then_some(E5Pcurve::Functions {
+    (view.is_empty() && range[0] < range[1]).then_some(E5Pcurve {
         surface,
-        chart,
         range,
+        kind: E5PcurveKind::Functions { chart },
     })
 }
 
@@ -1613,7 +1555,9 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
         .checked_sub(E5_NURBS_PCURVE_TAIL_BYTES)
         .map(|remaining| remaining / if rational { 24 } else { 16 })?;
     let (expanded_knots, control_count) =
-        expand_nurbs_knots_limited(degree, &knots, &multiplicities, max_control_count)?;
+        expand_knots(degree, &knots, &multiplicities, |_, control_count| {
+            control_count <= max_control_count
+        })?;
     let control_count_u64 = u64_from_index(control_count);
     view.counted(control_count_u64, 16)?;
 
@@ -1646,35 +1590,18 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
     let degree_index = usize::try_from(degree).ok()?;
     let domain_start = expanded_knots[degree_index].get();
     let domain_end = expanded_knots[control_count].get();
-    let tolerance = EPS_PARAMETER_ENDPOINT * (1.0 + (domain_end - domain_start).abs());
-    if domain_start >= domain_end
-        || !tolerance.is_finite()
-        || range[0].get() < domain_start - tolerance
-        || range[1].get() > domain_end + tolerance
-    {
+    if !crate::math::range_in_knots(range.map(FiniteReal::get), [domain_start, domain_end]) {
         return None;
     }
-    view.is_empty().then_some(E5Pcurve::Nurbs {
+    view.is_empty().then_some(E5Pcurve {
         surface,
-        degree,
-        knots: expanded_knots,
-        control_points,
-        weights,
         range,
-    })
-}
-
-fn expand_nurbs_knots_limited(
-    degree: u32,
-    knots: &[FiniteReal],
-    multiplicities: &[u32],
-    max_control_count: usize,
-) -> Option<(Vec<FiniteReal>, usize)> {
-    if knots.is_empty() {
-        return None;
-    }
-    expand_knots(degree, knots, multiplicities, |_, control_count| {
-        control_count <= max_control_count
+        kind: E5PcurveKind::Nurbs {
+            degree,
+            knots: expanded_knots,
+            control_points,
+            weights,
+        },
     })
 }
 
@@ -1723,7 +1650,6 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
         .ok()
         .and_then(|count| count.checked_mul(3))
         .and_then(|interior| (degree + 1).checked_add(interior));
-    let range_tolerance = EPS_PARAMETER_ENDPOINT * (1.0 + first_knot.abs().max(final_knot.abs()));
     if !view.is_empty()
         || knots.windows(2).any(|pair| pair[0] >= pair[1])
         || multiplicities
@@ -1741,10 +1667,7 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
             .iter()
             .try_fold(0_u32, |sum, multiplicity| sum.checked_add(*multiplicity))
             != expected_sum
-        || !range_tolerance.is_finite()
-        || range_values[0].get() >= range_values[1].get()
-        || range_values[0].get() < first_knot - range_tolerance
-        || range_values[1].get() > final_knot + range_tolerance
+        || !crate::math::range_in_knots(range_values.map(FiniteReal::get), [first_knot, final_knot])
     {
         return None;
     }
@@ -1768,11 +1691,10 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
             second_derivatives: [ddu, ddv],
         });
     }
-    Some(E5Pcurve::Jet {
+    Some(E5Pcurve {
         surface,
-        first_arc,
-        sites,
         range: [range_values[0], range_values[1]],
+        kind: E5PcurveKind::Jet { first_arc, sites },
     })
 }
 
@@ -2167,34 +2089,41 @@ pub(super) struct E5UncertainForms {
     pub(super) omitted_loop_surface: bool,
 }
 
-pub(super) fn uncertain_e5_forms(bytes: &[u8]) -> E5UncertainForms {
+pub(super) fn uncertain_e5_forms(bytes: &[u8], topology: &E5Topology) -> E5UncertainForms {
+    let loops: HashSet<u32> = topology
+        .faces
+        .iter()
+        .flat_map(|face| &face.loops)
+        .map(|loop_| loop_.record_id)
+        .collect();
     let mut forms = E5UncertainForms::default();
     for record in records(bytes) {
-        if record.class == 0x97
-            && matches!(parse_pcurve(&record), Some(E5Pcurve::Circle { .. }))
-            && circle_numeric_len(&record) == Some(56)
-        {
-            forms.short_circle = true;
-        }
-        if record.class == 0x09
-            && matches!(parse_loop(&record), Some(loop_record) if loop_record.surface.is_none())
-        {
-            forms.omitted_loop_surface = true;
+        match record.class {
+            0x97 => {
+                forms.short_circle |= topology.pcurves.contains_key(&record.id)
+                    && circle_numeric_len(&record) == Some(56);
+            }
+            0x09 => {
+                forms.omitted_loop_surface |= loops.contains(&record.id)
+                    && parse_loop(&record).is_some_and(|loop_| loop_.surface.is_none());
+            }
+            _ => {}
         }
     }
     forms
 }
 
 pub(super) fn topology_uses_jet_subrange(topology: &E5Topology) -> bool {
-    topology.carried_pcurves().any(|pcurve| match pcurve {
-        E5Pcurve::Jet { sites, range, .. } => {
+    topology.carried_pcurves().any(|pcurve| match &pcurve.kind {
+        E5PcurveKind::Jet { sites, .. } => {
             let [Some(first_knot), Some(final_knot)] =
                 [sites.first(), sites.last()].map(|site| site.map(|site| site.knot.get()))
             else {
                 return false;
             };
-            range[0].get() != first_knot
-                || (range[1].get() - final_knot).abs() > EPS_PARAMETER_ENDPOINT * final_knot.abs()
+            pcurve.range[0].get() != first_knot
+                || (pcurve.range[1].get() - final_knot).abs()
+                    > EPS_PARAMETER_ENDPOINT * final_knot.abs()
         }
         _ => false,
     })
@@ -2248,8 +2177,8 @@ pub(super) fn assumed_forms(bytes: &[u8], topology: &E5Topology) -> usize {
     });
     let pcurves = topology.carried_pcurves().filter(|pcurve| {
         matches!(
-            pcurve,
-            E5Pcurve::Ellipse { .. } | E5Pcurve::Functions { .. }
+            pcurve.kind,
+            E5PcurveKind::Ellipse { .. } | E5PcurveKind::Functions { .. }
         )
     });
     faces.count() + pcurves.count()
@@ -2264,8 +2193,8 @@ pub(super) fn assumed_nurbs_forms(surfaces: &[E5Surface], topology: &E5Topology)
         .filter(|surface| surface.assumed_form && named.contains(&surface.record_id));
     let rational = topology.carried_pcurves().filter(|pcurve| {
         matches!(
-            pcurve,
-            E5Pcurve::Nurbs {
+            pcurve.kind,
+            E5PcurveKind::Nurbs {
                 weights: Some(_),
                 ..
             }

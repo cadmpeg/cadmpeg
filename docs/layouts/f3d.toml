@@ -625,6 +625,43 @@ source = "spec"
 anchor = "the projection flag at offset 21"
 
 [[record]]
+name = "sketch_derivation_prefix_v3"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs"
+kind = "byte"
+section = "Records of a Sketch item"
+anchor = "In version `3`, the record stores the indexed header"
+size = 24
+note = "Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23"
+
+[[record.field]]
+name = "zero_pair"
+offset = 21
+type = "bytes[2]"
+source = "spec"
+anchor = "In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23"
+
+[[record.field]]
+name = "projection_flag"
+offset = 23
+type = "u8"
+source = "spec"
+anchor = "the projection flag at offset 23"
+
+[[record]]
 name = "sketch_derivation_prefix_v4"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs"
 kind = "byte"
@@ -8354,12 +8391,12 @@ note = "The standard assembly forms use the two tabulated scope-relative locator
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = '748 => ((class_tag == "430" && paired_class_tag == "262").then_some(Standard), Some((8, 4, 8)), Some([366, 377])),'
+contains = 'of_classes(("430", "262"), Standard),'
 note = "The class-430/262 748-byte Assemble form uses the standard locator-reference offsets."
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = "alignment: AssemblyAlignmentLanes::Variable(lanes), locator_offsets: Some([366, 377]),"
+contains = '("283", "264") | ("347", "260") => (Some(VariableReference), Some([366, 377])),'
 note = "The variable-span class-283/264 and class-347/260 Assemble forms use the standard locator-reference offsets and are admitted by class pair."
 
 [[record.code]]
@@ -8374,7 +8411,7 @@ note = "The 732-byte compact assembly form uses the two tabulated scope-relative
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = '744 => ((class_tag == "430" && paired_class_tag == "262").then_some(Compact), Some((8, 4, 8)), Some([362, 373])),'
+contains = 'of_classes(("430", "262"), Compact),'
 note = "The class-430/262 744-byte Assemble form uses the compact locator-reference offsets."
 
 [[record.code]]
@@ -13105,11 +13142,25 @@ source = "spec"
 anchor = "offset 20 stores `u8 1`, offsets 21 through 35 are zero"
 
 [[record.field]]
-name = "zero_run_15"
+name = "prologue_zero_run_8"
 offset = 21
-type = "bytes[15]"
+type = "bytes[8]"
 source = "spec"
-anchor = "offsets 21 through 35 are zero"
+anchor = "offsets 21 through 28 are zero"
+
+[[record.field]]
+name = "prologue_flag"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "offset 29 stores `u8 0` or `u8 1`"
+
+[[record.field]]
+name = "prologue_zero_run_6"
+offset = 30
+type = "bytes[6]"
+source = "spec"
+anchor = "offsets 30 through 35 are zero"
 
 [[record.field]]
 name = "shared_metadata_marker"

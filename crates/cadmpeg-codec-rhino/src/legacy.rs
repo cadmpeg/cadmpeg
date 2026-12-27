@@ -16,7 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
-use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::{finite_or_refusal, nurbs_curve_parameter_domain};
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
     Curve, CurveGeometry, SolvedCurveGeometry,
@@ -28,8 +28,7 @@ use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::tessellation::Tessellation;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -41,10 +40,14 @@ use crate::brep::{
     RawTrimIso, RawTrimKind, ValidatedRawBrep,
 };
 use crate::chunks::{chunk_at, parse_header, ArchiveVersion, BoundedReader, FramingError};
-use crate::container::{give_up_retained, V1_RECORD_PART};
-use crate::curves::{DecodedCurve, DecodedGeometry, NurbsJoin};
+use crate::container::{framing_error, give_up_retained, V1_RECORD_PART};
+use crate::curves::DecodedGeometry;
+use crate::decode::unplaced::{object_body_ids, push_wire_body, Wire};
+use crate::decode::ObjectDisplay;
+use crate::decoded_curve::DecodedCurve;
 use crate::layout::file_header;
 use crate::loss::{Diagnostics, RhinoLossCode};
+use crate::nurbs_join::NurbsJoin;
 use crate::retention::SourceRetention;
 use crate::settings::{Interval, MillimeterScale};
 use crate::surfaces::{DecodedSurface, TypedSurface};
@@ -866,7 +869,7 @@ fn legacy_curve(
 ) -> Result<NurbsJoin, CodecError> {
     let offset = range.start;
     let segments = legacy_curve_segments(data, range, scale)?;
-    crate::curves::join_nurbs_segments(&segments, offset).map_err(geometry_error)
+    crate::nurbs_join::join_nurbs_segments(&segments, offset).map_err(geometry_error)
 }
 
 fn nested_chunk(
@@ -1533,14 +1536,9 @@ fn legacy_surface(
 }
 
 fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
-    let degree = usize::try_from(curve.degree())
-        .map_err(|_| CodecError::Malformed("V1 curve degree overflow".to_string()))?;
-    let end = curve
-        .knots()
-        .len()
-        .checked_sub(degree + 1)
-        .ok_or_else(|| CodecError::Malformed("invalid V1 curve knot vector".to_string()))?;
-    Ok([curve.knots()[degree], curve.knots()[end]])
+    nurbs_curve_parameter_domain(curve)
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .ok_or_else(|| CodecError::malformed("V1 curve domain is not finite and ordered"))
 }
 
 fn curve_interval(curve: &NurbsCurve) -> Result<Interval, CodecError> {
@@ -1576,6 +1574,7 @@ fn surface_carrier(surface: NurbsSurface) -> RawBrepCarrier {
             geometry: TypedSurface::Nurbs(surface),
             derived: true,
         },
+        warnings: Diagnostics::new(),
     })
 }
 
@@ -1597,49 +1596,121 @@ struct LegacyBrepReader<'c, 'a> {
     scale: MillimeterScale,
     brep: RawBrep,
     edge_curves: Vec<LegacyEdgeCurve>,
+    mated: Vec<PairedTrim>,
     warnings: Diagnostics,
 }
 
+type EdgeCurveSlot = (LegacyEdgeCurve, Option<RawBrepCarrier>);
+
+/// A trim that a pairing list counts. A trim of a face that was given up has no
+/// record; it keeps the edge curve that it stores.
+struct PairedTrim {
+    record: Option<usize>,
+    spare: Option<EdgeCurveSlot>,
+}
+
+/// A face whose trims are all counted. `fault` is the first part of it that does
+/// not read.
+struct LegacyFace {
+    reversed_surface: bool,
+    seams: Vec<usize>,
+    surface: Option<NurbsSurface>,
+    loops: Vec<i32>,
+    fault: Option<CodecError>,
+    source_range: Range<usize>,
+}
+
+/// Keeps the first error in `fault`. A resource limit ends the record.
+fn sound<T>(
+    read: Result<T, CodecError>,
+    fault: &mut Option<CodecError>,
+) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) => {
+            fault.get_or_insert(error);
+            Ok(None)
+        }
+    }
+}
+
 impl LegacyBrepReader<'_, '_> {
-    fn trim(&mut self, range: Range<usize>, loop_index: i32) -> Result<(), CodecError> {
+    /// Reads a trim. Its kind and its place are counted also where the rest of
+    /// it does not read.
+    fn trim(
+        &mut self,
+        range: Range<usize>,
+        loop_index: i32,
+        fault: &mut Option<CodecError>,
+    ) -> Result<(), CodecError> {
         let stuff = nested_stuff(self.data, range, TCODE_LEGACY_TRM, TCODE_LEGACY_TRMSTUFF)?;
         let mut reader = BoundedReader::new(self.data, stuff.body().start, stuff.body().end)
             .map_err(|error| malformed(&error))?;
         let flags = reader.u8().map_err(|error| malformed(&error))?;
-        let has_edge = flags % 2 != 0;
         let trim_type = if flags & 2 != 0 {
             RawTrimKind::Seam
-        } else if flags & 6 != 0 {
+        } else if flags & 4 != 0 {
             RawTrimKind::Mated
         } else {
             RawTrimKind::Unknown
         };
+        if trim_type == RawTrimKind::Mated {
+            self.mated.push(PairedTrim {
+                record: Some(self.brep.trims.len()),
+                spare: None,
+            });
+        }
+        let first_edge = self.edge_curves.len();
+        let read = self.trim_record(&mut reader, flags, trim_type, loop_index, stuff.range());
+        if sound(read, fault)?.is_none() {
+            let spare = self.take_edge_curve(first_edge);
+            if let Some(slot) = self
+                .mated
+                .last_mut()
+                .filter(|_| trim_type == RawTrimKind::Mated)
+            {
+                *slot = PairedTrim {
+                    record: None,
+                    spare,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    fn trim_record(
+        &mut self,
+        reader: &mut BoundedReader<'_>,
+        flags: u8,
+        trim_type: RawTrimKind,
+        loop_index: i32,
+        source_range: Range<usize>,
+    ) -> Result<(), CodecError> {
         let reversed_3d = reader.i32().map_err(|error| malformed(&error))? != 0;
         let _continuity = reader.i32().map_err(|error| malformed(&error))?;
         let _monotonicity = reader.i32().map_err(|error| malformed(&error))?;
         let tolerance_3d = reader.f64().map_err(|error| malformed(&error))? * self.scale.value();
         let tolerance_2d = reader.f64().map_err(|error| malformed(&error))?;
         let [tolerance_2d, tolerance_3d] = [tolerance_2d, tolerance_3d].map(stated_tolerance);
-        let wrapper = nested_chunk(self.data, &mut reader, TCODE_LEGACY_CRV)?;
-        let pcurve = legacy_curve(self.data, wrapper.body(), MillimeterScale::IDENTITY)?;
-        let domain = curve_interval(&pcurve.curve)?;
-        let edge = if has_edge {
-            let wrapper = nested_chunk(self.data, &mut reader, TCODE_LEGACY_CRV)?;
+        let wrapper = nested_chunk(self.data, reader, TCODE_LEGACY_CRV)?;
+        let edge = if flags & 1 != 0 {
+            let wrapper = nested_chunk(self.data, reader, TCODE_LEGACY_CRV)?;
             let joined = legacy_curve(self.data, wrapper.body(), self.scale)?;
-            let edge = next_index(self.edge_curves.len())?;
-            self.edge_curves.push(LegacyEdgeCurve {
+            let edge_curve = LegacyEdgeCurve {
                 offset: wrapper.header_start,
                 domain: curve_interval(&joined.curve)?,
                 endpoints: curve_ends(self.ctx, &joined.curve)?.map(|point| {
                     let point = point.get();
                     [point.x, point.y, point.z]
                 }),
-            });
-            self.brep.c3.push(Some(curve_carrier(joined)));
-            Some(edge)
+            };
+            Some(self.add_edge_curve((edge_curve, Some(curve_carrier(joined))))?)
         } else {
             None
         };
+        let pcurve = legacy_curve(self.data, wrapper.body(), MillimeterScale::IDENTITY)?;
+        let domain = curve_interval(&pcurve.curve)?;
         let index = next_index(self.brep.trims.len())?;
         self.brep.c2.push(Some(curve_carrier(pcurve)));
         self.brep.trims.push(RawBrepTrim {
@@ -1657,34 +1728,53 @@ impl LegacyBrepReader<'_, '_> {
             proxy_reversed: false,
             reserved: Vec::new(),
             legacy_tolerances: [tolerance_2d, tolerance_3d],
-            source_range: stuff.range(),
+            source_range,
         });
         Ok(())
     }
 
-    fn boundary(&mut self, range: Range<usize>, face: i32) -> Result<i32, CodecError> {
+    fn add_edge_curve(&mut self, (curve, carrier): EdgeCurveSlot) -> Result<i32, CodecError> {
+        let edge = next_index(self.edge_curves.len())?;
+        self.edge_curves.push(curve);
+        self.brep.c3.push(carrier);
+        Ok(edge)
+    }
+
+    fn take_edge_curve(&mut self, edge: usize) -> Option<EdgeCurveSlot> {
+        Some((
+            self.edge_curves.get(edge)?.clone(),
+            self.brep.c3.get_mut(edge)?.take(),
+        ))
+    }
+
+    fn boundary(
+        &mut self,
+        range: Range<usize>,
+        face: i32,
+        fault: &mut Option<CodecError>,
+    ) -> Result<i32, CodecError> {
         let stuff = nested_stuff(self.data, range, TCODE_LEGACY_BND, TCODE_LEGACY_BNDSTUFF)?;
         let mut reader = BoundedReader::new(self.data, stuff.body().start, stuff.body().end)
             .map_err(|error| malformed(&error))?;
-        let count = usize::try_from(reader.i32().map_err(|error| malformed(&error))?)
-            .ok()
-            .filter(|count| *count > 0)
-            .ok_or_else(|| CodecError::Malformed("invalid V1 boundary trim count".to_string()))?;
+        let count = reader.i32().map_err(|error| malformed(&error))?;
         let loop_type =
             RawLoopKind::from_boundary_type(reader.i32().map_err(|error| malformed(&error))?)
-                .ok_or_else(|| CodecError::Malformed("invalid V1 boundary type".to_string()))?;
+                .ok_or_else(|| CodecError::malformed("invalid V1 boundary type"));
+        let loop_type = sound(loop_type, fault)?.unwrap_or(RawLoopKind::Unknown);
         reader.skip(32).map_err(|error| malformed(&error))?;
-        if count > reader.remaining() / 8 {
-            return Err(CodecError::Malformed(
-                "V1 boundary trim count exceeds the remaining bytes".to_string(),
-            ));
+        let count = usize::try_from(count)
+            .ok()
+            .filter(|count| *count <= reader.remaining() / 8)
+            .ok_or_else(|| CodecError::malformed("invalid V1 boundary trim count"))?;
+        if count == 0 {
+            fault.get_or_insert_with(|| CodecError::malformed("V1 boundary has no trim"));
         }
         let index = next_index(self.brep.loops.len())?;
         let mut trims = Vec::new();
         for _ in 0..count {
             let trim = nested_chunk(self.data, &mut reader, TCODE_LEGACY_TRM)?;
             trims.push(next_index(self.brep.trims.len())?);
-            self.trim(trim.body(), index)?;
+            self.trim(trim.body(), index, fault)?;
         }
         self.brep.loops.push(RawBrepLoop {
             index,
@@ -1696,46 +1786,69 @@ impl LegacyBrepReader<'_, '_> {
         Ok(index)
     }
 
-    fn face(&mut self, range: Range<usize>) -> Result<(), CodecError> {
+    /// Reads a face up to its last trim. An error leaves the count of its trims open.
+    fn face_record(&mut self, range: Range<usize>) -> Result<LegacyFace, CodecError> {
         let stuff = nested_stuff(self.data, range, TCODE_LEGACY_FAC, TCODE_LEGACY_FACSTUFF)?;
         let mut reader = BoundedReader::new(self.data, stuff.body().start, stuff.body().end)
             .map_err(|error| malformed(&error))?;
-        let reversed_surface = match reader.i32().map_err(|error| malformed(&error))? {
-            0 => false,
-            1 => true,
-            _ => {
-                return Err(CodecError::Malformed(
-                    "invalid V1 face reversal".to_string(),
-                ));
-            }
-        };
+        let mut fault = None;
+        let reversed_surface = reader.i32().map_err(|error| malformed(&error))?;
+        if !matches!(reversed_surface, 0 | 1) {
+            fault = Some(CodecError::malformed("invalid V1 face reversal"));
+        }
         let _face_type = reader.i32().map_err(|error| malformed(&error))?;
         let boundary_flags = reader.i32().map_err(|error| malformed(&error))?;
-        if boundary_flags < 0 {
-            return Err(CodecError::Malformed(
-                "invalid V1 face boundary count".to_string(),
-            ));
-        }
-        let boundary_count = usize::try_from(boundary_flags / 2)
-            .map_err(|_| CodecError::Malformed("V1 face boundary count overflow".to_string()))?;
         reader.skip(48).map_err(|error| malformed(&error))?;
         let seams = legacy_mates(&mut reader, "face seam")?;
         let surface = nested_chunk(self.data, &mut reader, TCODE_LEGACY_SRF)?;
-        let surface = legacy_surface(self.data, surface.body(), self.scale)?;
-        self.brep.surfaces.push(Some(surface_carrier(surface)));
-        if boundary_count > reader.remaining() / 8 {
-            return Err(CodecError::Malformed(
-                "V1 face boundary count exceeds the remaining bytes".to_string(),
-            ));
-        }
+        let surface = sound(
+            legacy_surface(self.data, surface.body(), self.scale),
+            &mut fault,
+        )?;
+        let boundary_count = usize::try_from(boundary_flags)
+            .map(|flags| flags / 2)
+            .ok()
+            .filter(|count| *count <= reader.remaining() / 8)
+            .ok_or_else(|| CodecError::malformed("invalid V1 face boundary count"))?;
         let index = next_index(self.brep.faces.len())?;
-        let first_trim = self.brep.trims.len();
-        let first_loop = self.brep.loops.len();
         let mut loops = Vec::new();
         for _ in 0..boundary_count {
             let boundary = nested_chunk(self.data, &mut reader, TCODE_LEGACY_BND)?;
-            loops.push(self.boundary(boundary.body(), index)?);
+            loops.push(self.boundary(boundary.body(), index, &mut fault)?);
         }
+        Ok(LegacyFace {
+            reversed_surface: reversed_surface == 1,
+            seams,
+            surface,
+            loops,
+            fault,
+            source_range: stuff.range(),
+        })
+    }
+
+    /// Adds a face whose loops start at `first_loop` and whose trims start at
+    /// `first_trim`.
+    fn place_face(
+        &mut self,
+        face: LegacyFace,
+        first_loop: usize,
+        first_trim: usize,
+    ) -> Result<(), CodecError> {
+        let LegacyFace {
+            reversed_surface,
+            seams,
+            surface,
+            mut loops,
+            fault,
+            source_range,
+        } = face;
+        let surface = match (fault, surface) {
+            (None, Some(surface)) => surface,
+            (fault, _) => {
+                return Err(fault.unwrap_or_else(|| CodecError::malformed("V1 face has no surface")))
+            }
+        };
+        let index = next_index(self.brep.faces.len())?;
         let mut outer = None;
         let mut inner = false;
         for (position, boundary) in self.brep.loops[first_loop..].iter().enumerate() {
@@ -1758,7 +1871,15 @@ impl LegacyBrepReader<'_, '_> {
             }
             None => {}
         }
-        self.glue(RawTrimKind::Seam, first_trim, &seams);
+        let slots = (first_trim..self.brep.trims.len())
+            .filter(|trim| self.brep.trims[*trim].trim_type == RawTrimKind::Seam)
+            .map(|trim| PairedTrim {
+                record: Some(trim),
+                spare: None,
+            })
+            .collect();
+        self.glue(RawTrimKind::Seam, slots, &[], &seams)?;
+        self.brep.surfaces.push(Some(surface_carrier(surface)));
         self.brep.faces.push(RawBrepFace {
             index,
             loops,
@@ -1767,9 +1888,15 @@ impl LegacyBrepReader<'_, '_> {
             material_channel: 0,
             uuid: None,
             color: None,
-            source_range: stuff.range(),
+            source_range,
         });
         Ok(())
+    }
+
+    /// Reads a face alone.
+    fn face(&mut self, range: Range<usize>) -> Result<(), CodecError> {
+        let face = self.face_record(range)?;
+        self.place_face(face, 0, 0)
     }
 
     fn shell(&mut self, range: Range<usize>) -> Result<(), CodecError> {
@@ -1790,42 +1917,126 @@ impl LegacyBrepReader<'_, '_> {
                 "V1 shell face count exceeds the remaining bytes".to_string(),
             ));
         }
-        for _ in 0..face_count {
+        let mut open_counts = Vec::new();
+        for position in 0..face_count {
             let face = nested_chunk(self.data, &mut reader, TCODE_LEGACY_FAC)?;
-            self.face(face.body())?;
+            let first_curve = self.edge_curves.len();
+            let first_trim = self.brep.trims.len();
+            let first_loop = self.brep.loops.len();
+            let first_mated = self.mated.len();
+            let read = match self.face_record(face.body()) {
+                Ok(face) => self.place_face(face, first_loop, first_trim),
+                Err(error) => {
+                    open_counts.push(self.mated.len());
+                    Err(error)
+                }
+            };
+            let code = RhinoLossCode::TopologyBrepFallback;
+            let label = format!("face {position} of the V1 shell was given up");
+            if self.warnings.optional(read, code, label)?.is_some() {
+                continue;
+            }
+            for slot in first_mated..self.mated.len() {
+                if let Some(record) = self.mated[slot].record.take() {
+                    let edge = self.brep.trims.get(record).and_then(|trim| trim.edge);
+                    self.mated[slot].spare = edge
+                        .and_then(|edge| usize::try_from(edge).ok())
+                        .and_then(|edge| self.take_edge_curve(edge));
+                }
+            }
+            self.edge_curves.truncate(first_curve);
+            self.brep.c3.truncate(first_curve);
+            self.brep.c2.truncate(first_trim);
+            self.brep.trims.truncate(first_trim);
+            self.brep.loops.truncate(first_loop);
         }
-        self.glue(RawTrimKind::Mated, 0, &mates);
-        Ok(())
+        if self.brep.faces.is_empty() {
+            return Err(CodecError::malformed("no face of the V1 shell was read"));
+        }
+        let mated = std::mem::take(&mut self.mated);
+        self.glue(RawTrimKind::Mated, mated, &open_counts, &mates)
     }
 
-    fn glue(&mut self, kind: RawTrimKind, first: usize, mates: &[usize]) {
-        let trims = &mut self.brep.trims;
-        let glued = (first..trims.len())
-            .filter(|index| trims[*index].trim_type == kind)
+    /// Gives both trims of each stored pair one edge. `open_counts` holds the
+    /// position in `slots` of each face whose trims were not all counted. The
+    /// list then places the slots before the first of them from its start and the
+    /// slots after the last from its end.
+    fn glue(
+        &mut self,
+        kind: RawTrimKind,
+        mut slots: Vec<PairedTrim>,
+        open_counts: &[usize],
+        mates: &[usize],
+    ) -> Result<(), CodecError> {
+        let missing = match mates.len().checked_sub(slots.len()) {
+            Some(missing) if missing == 0 || !open_counts.is_empty() => missing,
+            _ => {
+                self.warnings.push(format_args!(
+                    "V1 Brep pairs {} {kind:?} trims and stores {}; no pair of them shares an edge",
+                    mates.len(),
+                    slots.len()
+                ));
+                return Ok(());
+            }
+        };
+        let front = match open_counts.first() {
+            Some(first) if missing > 0 => *first,
+            _ => slots.len(),
+        };
+        let back = match open_counts.last() {
+            Some(last) if missing > 0 => *last,
+            _ => slots.len(),
+        };
+        let slot_of = |place: usize| match place.checked_sub(missing) {
+            _ if place < front => Some(place),
+            Some(slot) if (back..slots.len()).contains(&slot) => Some(slot),
+            _ => None,
+        };
+        let pairs = mates
+            .iter()
+            .enumerate()
+            .filter_map(|(place, mate)| Some((slot_of(place)?, slot_of(*mate)?)))
             .collect::<Vec<_>>();
-        if mates.is_empty() {
-            return;
-        }
-        if mates.len() != glued.len() {
-            self.warnings.push(format_args!(
-                "V1 Brep pairs {} {kind:?} trims and stores {}; no pair of them shares an edge",
-                mates.len(),
-                glued.len()
-            ));
-            return;
-        }
-        for (index, mate) in glued.iter().zip(mates) {
-            let Some(mate) = glued.get(*mate) else {
+        for (slot, mate) in pairs {
+            let Some(record) = slots[slot].record else {
                 continue;
             };
-            let edge = match (trims[*index].edge, trims[*mate].edge) {
+            let edge = self.brep.trims[record].edge;
+            let Some(mate_record) = slots[mate].record else {
+                if let (None, Some(spare)) = (edge, slots[mate].spare.take()) {
+                    self.brep.trims[record].edge = Some(self.add_edge_curve(spare)?);
+                }
+                continue;
+            };
+            let edge = match (edge, self.brep.trims[mate_record].edge) {
                 (Some(edge), None) | (None, Some(edge)) => Some(edge),
                 _ => continue,
             };
-            trims[*index].edge = edge;
-            trims[*mate].edge = edge;
+            self.brep.trims[record].edge = edge;
+            self.brep.trims[mate_record].edge = edge;
         }
+        Ok(())
     }
+}
+
+/// The unit system of a V1 document, and its linear and angular tolerance.
+fn v1_units(data: &[u8], chunk: &crate::chunks::Chunk) -> Result<(i32, [f64; 2]), CodecError> {
+    let body = chunk.body();
+    let read = || {
+        let mut reader = BoundedReader::new(data, body.start, body.end)?;
+        let version = reader.i32()?;
+        if version != 1 {
+            return Err(crate::chunks::FramingError::unsupported(
+                body.start,
+                format!("unsupported V1 unit structure {version}"),
+            ));
+        }
+        let unit = reader.i32()?;
+        let linear = reader.f64()?;
+        let _relative_tolerance = reader.f64()?;
+        Ok((unit, [linear, reader.f64()?]))
+    };
+    read().map_err(crate::container::framing_error)
 }
 
 fn legacy_mates(reader: &mut BoundedReader<'_>, label: &str) -> Result<Vec<usize>, CodecError> {
@@ -1858,6 +2069,7 @@ fn legacy_brep(
         scale,
         brep: RawBrep::default(),
         edge_curves: Vec::new(),
+        mated: Vec::new(),
         warnings: Diagnostics::new(),
     };
     if chunk.typecode == TCODE_LEGACY_FAC {
@@ -1867,16 +2079,16 @@ fn legacy_brep(
     }
     let LegacyBrepReader {
         mut brep,
-        edge_curves,
-        warnings,
+        mut edge_curves,
+        mut warnings,
         ..
     } = reader;
-    (brep.vertices, brep.edges) = crate::brep::legacy_topology(
+    crate::brep::legacy_topology(
         ctx,
         chunk.header_start,
-        &edge_curves,
-        &brep.loops,
-        &mut brep.trims,
+        &mut edge_curves,
+        &mut brep,
+        &mut warnings,
     )
     .map_err(geometry_error)?;
     let brep = ValidatedRawBrep::try_new(brep).map_err(geometry_error)?;
@@ -1884,13 +2096,11 @@ fn legacy_brep(
 }
 
 fn v1_association(record: &UnknownId) -> Result<SourceObjectAssociation, CodecError> {
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new(record.as_str().to_owned())
+    Ok(SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new(record.as_str().to_owned())
             .ok_or_else(|| CodecError::malformed("V1 record identity is blank"))?,
-        instance_path: Vec::new(),
-    })
+    ))
 }
 
 fn transfer_brep(
@@ -2091,96 +2301,33 @@ fn legacy_mesh(
     .map_err(|err| CodecError::Malformed(err.to_string()))
 }
 
-fn wire_body_ids(key: &IdentityKey) -> WireBodyIds {
-    WireBodyIds {
-        body: cadmpeg_ir::ids::BodyId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-            key.clone(),
-        ),
-        region: cadmpeg_ir::ids::RegionId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-            key.clone(),
-        ),
-        shell: cadmpeg_ir::ids::ShellId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-            key.clone(),
-        ),
-    }
-}
-
-struct WireCurve {
-    curve: NurbsCurve,
-    range: cadmpeg_ir::topology::ParameterInterval,
-    ends: [FinitePoint3; 2],
-}
-
-impl WireCurve {
-    fn new(ctx: &DecodeContext<'_>, curve: NurbsCurve) -> Result<Self, CodecError> {
-        let range = cadmpeg_ir::topology::ParameterInterval::new(curve_domain(&curve)?)
-            .map_err(|_| CodecError::malformed("V1 curve domain is not finite and ordered"))?;
-        let ends = curve_ends(ctx, &curve)?;
-        Ok(Self { curve, range, ends })
-    }
-}
-
 fn push_wire_curve(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    annotations: &mut cadmpeg_ir::Annotations,
     key: &str,
-    wire: WireCurve,
+    (curve, ends): (NurbsCurve, [FinitePoint3; 2]),
 ) -> Result<(), CodecError> {
     ctx.charge_entities(9, "Rhino V1 curve topology")?;
-    let entity = legacy_identity_key(key)?;
     let body = legacy_identity_key(format!("curve-{key}"))?;
-    let ends = [
-        legacy_identity_key(format!("{key}.start"))?,
-        legacy_identity_key(format!("{key}.end"))?,
-    ];
-    let curve_id = cadmpeg_ir::ids::CurveId::compose(
+    let key = legacy_identity_key(key)?;
+    let id = cadmpeg_ir::ids::CurveId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
-        entity.clone(),
+        key.clone(),
     );
-    let edge_id = cadmpeg_ir::ids::EdgeId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "object", "edge"),
-        entity,
-    );
-    let vertices = ends.clone().map(|end| {
-        cadmpeg_ir::ids::VertexId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
-            end,
-        )
-    });
-    let points = ends.map(|end| {
-        cadmpeg_ir::ids::PointId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
-            end,
-        )
-    });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(wire.curve)),
-        source_object: None,
-    });
-    for ((vertex, point), position) in vertices.iter().zip(points).zip(wire.ends) {
-        ir.geometry
-            .points
-            .push(Point::new(point.clone(), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
-            tolerance: None,
-        });
-    }
-    let [start, end] = vertices;
-    ir.geometry.edges.push(Edge {
-        id: edge_id.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::Bounded(curve_id, wire.range),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
-        tolerance: None,
-    });
-    ir.geometry
-        .push_wire_body(wire_body_ids(&body), vec![edge_id], Vec::new());
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ));
+    let wire = Wire {
+        curve: id,
+        ends,
+        key: &key,
+        ids: object_body_ids(&body),
+        association: None,
+        display: ObjectDisplay::default(),
+    };
+    push_wire_body(ir, annotations, wire)?;
     Ok(())
 }
 
@@ -2207,19 +2354,22 @@ fn transfer_direct(
         ),
         V1DirectPayload::NurbsCurve(curve) => {
             let curve = preclass::curve(curve, scale, offset).map_err(geometry_error)?;
-            push_wire_curve(ctx, ir, key, WireCurve::new(ctx, curve)?)?;
+            let ends = curve_ends(ctx, &curve)?;
+            push_wire_curve(ctx, ir, annotations, key, (curve, ends))?;
             Ok(Vec::new())
         }
         V1DirectPayload::NurbsSurface(surface) => {
             let surface = preclass::surface(surface, scale, offset).map_err(geometry_error)?;
             ctx.charge_entities(1, "Rhino V1 surface")?;
             ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-                id: cadmpeg_ir::ids::SurfaceId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                    legacy_identity_key(key)?,
-                ),
-                geometry: TypedSurface::Nurbs(surface).into_geometry(),
                 source_object: Some(v1_association(&v1_record_id(chunk))?),
+                ..cadmpeg_ir::geometry::Surface::new(
+                    cadmpeg_ir::ids::SurfaceId::compose(
+                        &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                        legacy_identity_key(key)?,
+                    ),
+                    TypedSurface::Nurbs(surface).into_geometry(),
+                )
             });
             Ok(Vec::new())
         }
@@ -2237,10 +2387,7 @@ pub(crate) fn decode_v1(
 ) -> Result<Decoded, CodecError> {
     let ctx = expand.ctx();
     let data = expand.data();
-    let header = parse_header(data).map_err(|error| match error {
-        FramingError::Resource(limit) => CodecError::ResourceLimit(limit),
-        other => malformed(&other),
-    })?;
+    let header = parse_header(data).map_err(framing_error)?;
     if header.archive_version != ArchiveVersion::V1 {
         return Err(CodecError::Malformed(
             "legacy decoder requires V1".to_string(),
@@ -2285,7 +2432,8 @@ pub(crate) fn decode_v1(
         given_up: Vec::new(),
         diagnostics: Vec::new(),
     };
-    let mut tolerance_losses = Vec::new();
+    let mut has_unit_record = false;
+    let mut unit_losses = Vec::new();
     let mut brep_losses = Vec::new();
     let mut direct_losses = Vec::new();
     let mut direct_geometry = false;
@@ -2304,41 +2452,41 @@ pub(crate) fn decode_v1(
         let first_body = ir.geometry.bodies.len();
         let first_mesh = ir.model.tessellations.len();
         if chunk.typecode == TCODE_UNIT_AND_TOLERANCES && !chunk.short() {
-            let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)
-                .map_err(|error| malformed(&error))?;
-            let version = reader.i32().map_err(|error| malformed(&error))?;
-            if version != 1 {
-                return Err(CodecError::malformed(format_args!(
-                    "unsupported V1 unit structure {version}"
-                )));
+            has_unit_record = true;
+            match v1_units(data, &chunk) {
+                Ok((unit, [linear, angular])) => {
+                    if let Some(unit) = crate::settings::StandardUnit::from_value(unit) {
+                        scale = unit.into();
+                    } else {
+                        unit_losses.push(RhinoLossCode::GeometryLengthUnitAssumed.note(
+                            format_args!(
+                                "the V1 document stores unit system {unit}; length values are read as millimetres"
+                            ),
+                        ));
+                    }
+                    let linear = linear * scale.value();
+                    ir.tolerances.linear = crate::decode::admitted_tolerance(
+                        cadmpeg_ir::scalar::PositiveLength::new(linear),
+                        linear,
+                        CadIr::empty().tolerances.linear,
+                        "linear",
+                        &mut unit_losses,
+                    );
+                    ir.tolerances.angular = crate::decode::admitted_tolerance(
+                        cadmpeg_ir::scalar::PositiveAngle::new(angular),
+                        angular,
+                        CadIr::empty().tolerances.angular,
+                        "angular",
+                        &mut unit_losses,
+                    );
+                }
+                Err(error) => {
+                    unit_losses.push(RhinoLossCode::GeometryLengthUnitAssumed.note(
+                        "the unit record of the V1 document does not read; length values are read as millimetres",
+                    ));
+                    records.refuse(&chunk, "unit record", error)?;
+                }
             }
-            let unit = reader.i32().map_err(|error| malformed(&error))?;
-            scale = if unit == 0 {
-                MillimeterScale::IDENTITY
-            } else {
-                crate::settings::StandardUnit::from_value(unit)
-                    .map(MillimeterScale::from)
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!("unsupported V1 unit system {unit}"))
-                    })?
-            };
-            let linear = reader.f64().map_err(|error| malformed(&error))? * scale.value();
-            ir.tolerances.linear = crate::decode::admitted_tolerance(
-                cadmpeg_ir::scalar::PositiveLength::new(linear),
-                linear,
-                CadIr::empty().tolerances.linear,
-                "linear",
-                &mut tolerance_losses,
-            );
-            let _relative_tolerance = reader.f64().map_err(|error| malformed(&error))?;
-            let angular = reader.f64().map_err(|error| malformed(&error))?;
-            ir.tolerances.angular = crate::decode::admitted_tolerance(
-                cadmpeg_ir::scalar::PositiveAngle::new(angular),
-                angular,
-                CadIr::empty().tolerances.angular,
-                "angular",
-                &mut tolerance_losses,
-            );
         } else if document::is_document_record(chunk.typecode) {
             match document::decode(data, &chunk, layer_count) {
                 Ok(payload) => {
@@ -2378,13 +2526,11 @@ pub(crate) fn decode_v1(
             ir.geometry
                 .points
                 .push(Point::new(point_id.clone(), position, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex_id.clone(),
-                point: point_id,
-                tolerance: None,
-            });
             ir.geometry
-                .push_wire_body(wire_body_ids(&key), Vec::new(), vec![vertex_id]);
+                .vertices
+                .push(Vertex::new(vertex_id.clone(), point_id));
+            ir.geometry
+                .push_wire_body(object_body_ids(&key), Vec::new(), vec![vertex_id]);
             records.keep_typed(&chunk)?;
             decoded += 1;
         } else if matches!(
@@ -2453,7 +2599,7 @@ pub(crate) fn decode_v1(
                 legacy_curve_segments(data, chunk.body().clone(), scale).and_then(|segments| {
                     segments
                         .into_iter()
-                        .map(|curve| WireCurve::new(ctx, curve))
+                        .map(|curve| curve_ends(ctx, &curve).map(|ends| (curve, ends)))
                         .collect::<Result<Vec<_>, _>>()
                 });
             match wires {
@@ -2462,6 +2608,7 @@ pub(crate) fn decode_v1(
                         push_wire_curve(
                             ctx,
                             &mut ir,
+                            &mut annotations,
                             &format!("legacy-{decoded_curves:06}"),
                             wire,
                         )?;
@@ -2539,6 +2686,12 @@ pub(crate) fn decode_v1(
         }
         offset = chunk.next_offset();
     }
+    if !has_unit_record {
+        unit_losses.push(
+            RhinoLossCode::GeometryLengthUnitAssumed
+                .note("the V1 document has no unit record; length values are read as millimetres"),
+        );
+    }
     ir.model.presentation_layers =
         document::presentation_layers(ctx, &direct_records, items_on_layer)?;
     if !direct_records.is_empty() {
@@ -2583,7 +2736,7 @@ pub(crate) fn decode_v1(
             )),
         });
     }
-    losses.append(&mut tolerance_losses);
+    losses.append(&mut unit_losses);
     losses.append(&mut brep_losses);
     losses.append(&mut direct_losses);
     let mut notes = Vec::new();
@@ -2629,13 +2782,14 @@ pub(crate) fn decode_v1(
             .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model]))
             .chain(records.typed),
     )?;
-    losses.extend(crate::container::commit_given_up(
+    crate::container::commit_given_up(
         ctx,
         data,
         &mut ir,
         &mut source_fidelity,
         records.given_up,
-    )?);
+        &mut losses,
+    )?;
     Ok(Decoded {
         ir,
         body: {
@@ -2671,14 +2825,16 @@ fn v1_nurbs_object<T>(
 
 #[cfg(test)]
 mod tests {
+    mod brep_topology;
+
     use super::{
         TCODE_ANGULAR_DIMENSION, TCODE_ANNOTATION_LEADER, TCODE_COMMENT,
         TCODE_COMPRESSED_MESH_GEOMETRY, TCODE_ENDOFFILE, TCODE_ENDOFTABLE, TCODE_LEGACY_BND,
         TCODE_LEGACY_BNDSTUFF, TCODE_LEGACY_CRV, TCODE_LEGACY_CRVSTUFF, TCODE_LEGACY_FAC,
-        TCODE_LEGACY_FACSTUFF, TCODE_LEGACY_SHL, TCODE_LEGACY_SHLSTUFF, TCODE_LEGACY_SPL,
-        TCODE_LEGACY_SPLSTUFF, TCODE_LEGACY_SRF, TCODE_LEGACY_SRFSTUFF, TCODE_LEGACY_TRM,
-        TCODE_LEGACY_TRMSTUFF, TCODE_LINEAR_DIMENSION, TCODE_MESH_OBJECT, TCODE_RADIAL_DIMENSION,
-        TCODE_RHINOIO_OBJECT_BREP, TCODE_RHINOIO_OBJECT_DATA, TCODE_RHINOIO_OBJECT_NURBS_CURVE,
+        TCODE_LEGACY_FACSTUFF, TCODE_LEGACY_SPL, TCODE_LEGACY_SPLSTUFF, TCODE_LEGACY_SRF,
+        TCODE_LEGACY_SRFSTUFF, TCODE_LEGACY_TRM, TCODE_LEGACY_TRMSTUFF, TCODE_LINEAR_DIMENSION,
+        TCODE_MESH_OBJECT, TCODE_RADIAL_DIMENSION, TCODE_RHINOIO_OBJECT_BREP,
+        TCODE_RHINOIO_OBJECT_DATA, TCODE_RHINOIO_OBJECT_NURBS_CURVE,
         TCODE_RHINOIO_OBJECT_NURBS_SURFACE, TCODE_RH_POINT, TCODE_TEXT_BLOCK,
         TCODE_UNIT_AND_TOLERANCES,
     };
@@ -2947,15 +3103,18 @@ mod tests {
         data
     }
 
+    pub(super) fn unit_record(version: i32, unit: i32) -> Vec<u8> {
+        let mut units = version.to_le_bytes().to_vec();
+        units.extend(unit.to_le_bytes());
+        for tolerance in [0.01_f64, 0.02, 0.03] {
+            units.extend(tolerance.to_le_bytes());
+        }
+        chunk(TCODE_UNIT_AND_TOLERANCES, &units)
+    }
+
     fn v1_settings_archive() -> Vec<u8> {
-        let mut units = Vec::new();
-        units.extend(1_i32.to_le_bytes());
-        units.extend(4_i32.to_le_bytes());
-        units.extend(0.01_f64.to_le_bytes());
-        units.extend(0.02_f64.to_le_bytes());
-        units.extend(0.03_f64.to_le_bytes());
         let mut data = archive(&[]);
-        data.extend(chunk(TCODE_UNIT_AND_TOLERANCES, &units));
+        data.extend(unit_record(1, 4));
         for typecode in [
             super::document::NAMED_CPLANE,
             super::document::NAMED_VIEW,
@@ -3366,25 +3525,19 @@ mod tests {
         crate::decode::seal_for_test(decode_v1(data).expect(expectation), false)
     }
 
-    fn legacy_face_archive_with(corners: &[[f64; 3]], trim_flags: &[u8], glue: &[u16]) -> Vec<u8> {
-        assert_eq!(corners.len(), trim_flags.len());
-        let trims = (0..corners.len())
-            .map(|index| {
-                legacy_trim(
-                    corners[index],
-                    corners[(index + 1) % corners.len()],
-                    trim_flags[index],
-                )
-            })
-            .collect::<Vec<_>>();
-        legacy_face_archive_of(&trims, glue)
-    }
-
     fn legacy_face_archive_of(trims: &[Vec<u8>], glue: &[u16]) -> Vec<u8> {
         legacy_face_archive_in(0, trims, glue)
     }
 
     fn legacy_face_archive_in(boundary_type: i32, trims: &[Vec<u8>], glue: &[u16]) -> Vec<u8> {
+        let mut archive = crate::chunks::MAGIC.to_vec();
+        archive.extend(*b"       1");
+        archive.extend(chunk(TCODE_COMMENT, b"legacy face"));
+        archive.extend(legacy_face(Some((boundary_type, trims)), glue));
+        archive
+    }
+
+    fn legacy_boundary(boundary_type: i32, trims: &[Vec<u8>]) -> Vec<u8> {
         let mut boundary = (i32::try_from(trims.len()).expect("fixture value fits i32"))
             .to_le_bytes()
             .to_vec();
@@ -3393,13 +3546,16 @@ mod tests {
             boundary.extend(value.to_le_bytes());
         }
         boundary.extend(trims.concat());
-        let boundary = legacy_chunk(
+        legacy_chunk(
             TCODE_LEGACY_BND,
             &legacy_chunk(TCODE_LEGACY_BNDSTUFF, &boundary),
-        );
+        )
+    }
+
+    fn legacy_face(boundary: Option<(i32, &[Vec<u8>])>, glue: &[u16]) -> Vec<u8> {
         let mut face = 0_i32.to_le_bytes().to_vec();
         face.extend(0_i32.to_le_bytes());
-        face.extend(3_i32.to_le_bytes());
+        face.extend((if boundary.is_some() { 3_i32 } else { 1 }).to_le_bytes());
         for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0] {
             face.extend(value.to_le_bytes());
         }
@@ -3408,26 +3564,29 @@ mod tests {
             face.extend(value.to_le_bytes());
         }
         face.extend(legacy_surface());
-        face.extend(boundary);
-        let face = legacy_chunk(
+        if let Some((boundary_type, trims)) = boundary {
+            face.extend(legacy_boundary(boundary_type, trims));
+        }
+        legacy_chunk(
             TCODE_LEGACY_FAC,
             &legacy_chunk(TCODE_LEGACY_FACSTUFF, &face),
-        );
-        let mut archive = crate::chunks::MAGIC.to_vec();
-        archive.extend(*b"       1");
-        archive.extend(chunk(TCODE_COMMENT, b"legacy face"));
-        archive.extend(face);
-        archive
+        )
     }
 
-    fn legacy_face_archive() -> Vec<u8> {
+    fn legacy_square_trims(flags: u8) -> Vec<Vec<u8>> {
         let corners = [
             [0.0_f64, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [1.0, 1.0, 0.0],
             [0.0, 1.0, 0.0],
         ];
-        legacy_face_archive_with(&corners, &[1, 1, 1, 1], &[])
+        (0..4)
+            .map(|index| legacy_trim(corners[index], corners[(index + 1) % 4], flags))
+            .collect()
+    }
+
+    fn legacy_face_archive() -> Vec<u8> {
+        legacy_face_archive_of(&legacy_square_trims(1), &[])
     }
 
     #[test]
@@ -3465,42 +3624,6 @@ mod tests {
             .flat_map(f32::to_le_bytes)
             .collect::<Vec<_>>();
         assert_eq!(channel.data(), expected);
-    }
-
-    fn legacy_shell_archive() -> Vec<u8> {
-        let face_archive = legacy_face_archive();
-        let comment = chunk_at(
-            &face_archive,
-            32,
-            face_archive.len(),
-            ArchiveVersion::V1,
-            false,
-        )
-        .expect("comment chunk");
-        let face = chunk_at(
-            &face_archive,
-            comment.next_offset(),
-            face_archive.len(),
-            ArchiveVersion::V1,
-            false,
-        )
-        .expect("face chunk");
-        let mut shell = 1_i32.to_le_bytes().to_vec();
-        shell.extend(1_i32.to_le_bytes());
-        for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0] {
-            shell.extend(value.to_le_bytes());
-        }
-        shell.extend(0_i32.to_le_bytes());
-        shell.extend_from_slice(&face_archive[face.range()]);
-        let shell = legacy_chunk(
-            TCODE_LEGACY_SHL,
-            &legacy_chunk(TCODE_LEGACY_SHLSTUFF, &shell),
-        );
-        let mut archive = crate::chunks::MAGIC.to_vec();
-        archive.extend(*b"       1");
-        archive.extend(chunk(TCODE_COMMENT, b"legacy shell"));
-        archive.extend(shell);
-        archive
     }
 
     #[test]
@@ -3857,6 +3980,7 @@ mod tests {
     #[test]
     fn v1_preclass_curve_and_surface_give_neutral_geometry() {
         let mut bytes = archive(&[]);
+        bytes.extend(unit_record(1, 2));
         bytes.extend(rhinoio_line(
             true,
             &[&[0.0, 0.0, 0.0, 1.0], &[2.0, 4.0, 6.0, 2.0]],
@@ -3891,6 +4015,7 @@ mod tests {
     #[test]
     fn v1_preclass_brep_gives_neutral_topology() {
         let mut bytes = archive(&[]);
+        bytes.extend(unit_record(1, 2));
         bytes.extend(rhinoio_square_brep());
         let result = sealed_v1(&bytes, "V1 pre-class Brep");
         let geometry = &result.ir().geometry;
@@ -3908,7 +4033,7 @@ mod tests {
             );
         }
         assert!(result.report().losses.is_empty(), "{:?}", result.report());
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }
@@ -3958,310 +4083,49 @@ mod tests {
                 "{value}: {nominals:?}"
             );
         }
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }
 
     #[test]
-    fn v1_legacy_face_decodes_complete_brep_topology() {
-        let result = sealed_v1(&legacy_face_archive(), "valid V1 face archive");
-        let geometry = &result.ir().geometry;
-        assert_eq!(geometry.bodies.len(), 1, "{:?}", result.report());
-        assert_eq!(geometry.faces.len(), 1);
-        assert_eq!(geometry.loops.len(), 1);
-        assert_eq!(geometry.coedges.len(), 4);
-        assert_eq!(geometry.edges.len(), 4);
-        assert_eq!(geometry.pcurves.len(), 4);
-        assert_eq!(geometry.surfaces.len(), 1);
-        assert_eq!(wire::coverage(result.report())["legacy_v1_breps"], 1);
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
-            .expect("validate the neutral model");
-        assert!(report.is_ok(), "{report:?}");
-    }
-
-    #[test]
-    fn v1_legacy_shell_decodes_nested_faces() {
-        let result = sealed_v1(&legacy_shell_archive(), "valid V1 shell archive");
-        assert_eq!(
-            result.ir().geometry.bodies.len(),
+    fn v1_closed_free_curve_is_an_edge_without_vertices() {
+        let mut data = archive(&[]);
+        data.extend(legacy_curve_of(&[rational_spline(
             1,
-            "{:?}",
-            result.report()
-        );
-        assert_eq!(result.ir().geometry.faces.len(), 1);
-        assert_eq!(wire::coverage(result.report())["legacy_v1_breps"], 1);
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
-            .expect("validate the neutral model");
-        assert!(report.is_ok(), "{report:?}");
-    }
-
-    #[test]
-    fn v1_rejected_brep_retains_its_source_without_partial_model_entities() {
-        let mut source = legacy_face_archive();
-        let baseline = sealed_v1(&source, "valid legacy face baseline");
-        assert_eq!(baseline.ir().geometry.bodies.len(), 1);
-        let offsets = source
-            .windows(4)
-            .enumerate()
-            .filter_map(|(offset, bytes)| {
-                (bytes == TCODE_LEGACY_BNDSTUFF.to_le_bytes()).then_some(offset)
-            })
-            .collect::<Vec<_>>();
-        let [offset] = offsets.as_slice() else {
-            panic!("fixture must contain exactly one boundary record");
-        };
-        let boundary = chunk_at(&source, *offset, source.len(), ArchiveVersion::V1, false)
-            .expect("framed boundary");
-        let role_offset = boundary.body().start + 4;
-        source[role_offset..role_offset + 4].copy_from_slice(&1_i32.to_le_bytes());
-        for typecode in [
-            TCODE_LEGACY_BNDSTUFF,
-            TCODE_LEGACY_BND,
-            TCODE_LEGACY_FACSTUFF,
-            TCODE_LEGACY_FAC,
-        ] {
-            let offsets = source
-                .windows(4)
-                .enumerate()
-                .filter_map(|(offset, bytes)| (bytes == typecode.to_le_bytes()).then_some(offset))
-                .collect::<Vec<_>>();
-            let [offset] = offsets.as_slice() else {
-                panic!("fixture must contain one ancestor of each type");
-            };
-            let chunk = chunk_at(&source, *offset, source.len(), ArchiveVersion::V1, false)
-                .expect("framed ancestor");
-            let body = chunk.body();
-            let checksum = crate::chunks::crc16(0, &source[body.clone()]);
-            source[body.end..chunk.next_offset()].copy_from_slice(&checksum.to_le_bytes());
-        }
-        let comment =
-            chunk_at(&source, 32, source.len(), ArchiveVersion::V1, false).expect("framed comment");
-        let face = chunk_at(
-            &source,
-            comment.next_offset(),
-            source.len(),
-            ArchiveVersion::V1,
-            false,
-        )
-        .expect("framed face");
-        let result =
-            EditableDecodeResult::from(sealed_v1(&source, "invalid BREP remains source-retained"));
-        let [root] = result.ir().model.product_definitions.as_slice() else {
-            panic!("only the root definition is a model entity");
-        };
-        assert!(root.is_document_root() && root.bodies.is_empty());
-        assert_eq!(result.ir().entity_count(), 1);
-        assert!(result
-            .source_fidelity()
-            .retained_records()
-            .values()
-            .any(|record| {
-                record.data() == Some(&source[comment.next_offset()..face.next_offset()])
-            }));
-        assert!(result
-            .report()
-            .notes
-            .iter()
-            .any(|note| { note.contains("states no outer boundary") }));
-    }
-
-    #[test]
-    fn v1_trim_curves_that_do_not_meet_report_the_moved_join() {
-        let corners = [
-            [0.0_f64, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
-        let first = [
-            [corners[0], [0.5, 0.0, 0.0]],
-            [[0.5, 0.01, 0.0], corners[1]],
-        ];
-        let trims = [
-            legacy_trim_with(
-                1,
-                false,
-                &legacy_lines(&first, 2),
-                Some(&legacy_lines(&first, 3)),
-            ),
-            legacy_trim(corners[1], corners[2], 1),
-            legacy_trim(corners[2], corners[3], 1),
-            legacy_trim(corners[3], corners[0], 1),
-        ];
-        let result = sealed_v1(&legacy_face_archive_of(&trims, &[]), "V1 face with a gap");
-        let joins = result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == RhinoLossCode::PolycurveJoinGap.kind())
-            .map(|loss| loss.message.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(joins.len(), 2, "{joins:?}");
-        for carrier in ["trim 0", "C3 slot 0"] {
-            assert!(
-                joins
-                    .iter()
-                    .any(|message| message.contains(carrier) && message.contains("0.01")),
-                "{carrier}: {joins:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn v1_vertices_follow_trim_connectivity_not_nearby_coordinates() {
-        let corners = [
-            [0.0_f64, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0005, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
-        let result = sealed_v1(
-            &legacy_face_archive_with(&corners, &[1, 1, 1, 1], &[]),
-            "nearby but topologically distinct V1 vertices are valid",
-        );
-        assert_eq!(result.ir().geometry.vertices.len(), 4);
-        assert_eq!(result.ir().geometry.edges.len(), 4);
-        let edge_endpoints = result
-            .ir()
-            .geometry
-            .edges
-            .iter()
-            .map(|edge| {
-                let ends = edge.ends.clone().unwrap();
-                (ends.start, ends.end)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(edge_endpoints[0].0, edge_endpoints[3].1);
-        assert_ne!(edge_endpoints[0].0, edge_endpoints[2].0);
-    }
-
-    #[test]
-    fn v1_edge_against_its_trim_keeps_its_two_ends_apart() {
-        let corners = [
-            [0.0_f64, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
-        let trims = [
-            legacy_trim(corners[0], corners[1], 1),
-            legacy_trim_with(
-                1,
-                true,
-                &legacy_line(corners[1], corners[2], 2),
-                Some(&legacy_line(corners[2], corners[1], 3)),
-            ),
-            legacy_trim(corners[2], corners[3], 1),
-            legacy_trim(corners[3], corners[0], 1),
-        ];
-        let result = sealed_v1(
-            &legacy_face_archive_of(&trims, &[]),
-            "a V1 face with an edge that runs against its trim",
-        );
+            &[0.0, 0.0, 1.0, 1.0],
+            &[
+                ([0.0, 0.0, 0.0], 1.0),
+                ([2.0, 0.0, 0.0], 1.0),
+                ([0.0, 0.0, 0.0], 1.0),
+            ],
+        )]));
+        let result = sealed_v1(&data, "a closed V1 curve");
         let geometry = &result.ir().geometry;
-        assert_eq!(geometry.edges.len(), 4);
-        let mut points = geometry
-            .points
-            .iter()
-            .map(|point| {
-                let point = point.position().get();
-                [point.x, point.y, point.z]
-            })
-            .collect::<Vec<_>>();
-        points.sort_by(|left, right| left.partial_cmp(right).expect("finite points"));
-        assert_eq!(points, [corners[0], corners[3], corners[1], corners[2]]);
+        assert_eq!(geometry.edges.len(), 1);
+        assert!(geometry.edges[0].ends.is_none());
+        assert!(geometry.vertices.is_empty());
     }
 
     #[test]
-    fn v1_boundary_of_type_minus_one_bounds_its_face_without_a_role() {
-        let corners = [
-            [0.0_f64, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
-        let trims = [0, 1, 2, 3].map(|at| legacy_trim(corners[at], corners[(at + 1) % 4], 1));
-        for (boundary_type, classified) in [(0, true), (-1, false)] {
-            let result = sealed_v1(
-                &legacy_face_archive_in(boundary_type, &trims, &[]),
-                "a V1 face with one boundary",
-            );
-            let geometry = &result.ir().geometry;
-            let boundary = geometry.loops[0].id.clone();
-            assert_eq!(
-                geometry.faces[0].loops,
-                if classified {
-                    cadmpeg_ir::topology::FaceLoops::classified(boundary, Vec::new())
-                } else {
-                    cadmpeg_ir::topology::FaceLoops::unspecified(vec![boundary])
-                }
-            );
-            assert_eq!(
-                geometry.bodies[0].kind,
-                cadmpeg_ir::topology::BodyKind::Sheet
+    fn v1_unknown_units_keep_the_geometry_and_charge_the_assumption() {
+        for stated in [Some((1_i32, 255_i32)), Some((1, 26)), Some((2, 4)), None] {
+            let units = stated.map_or_else(Vec::new, |(version, unit)| unit_record(version, unit));
+            let points = archive(&[[1.0, 2.0, 3.0]]);
+            let body = archive(&[]).len();
+            let data = [&points[..body], &units, &points[body..]].concat();
+            let result = sealed_v1(&data, "a V1 file with unknown units");
+            assert_eq!(result.ir().geometry.points.len(), 1, "{stated:?}");
+            assert!(
+                result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == RhinoLossCode::GeometryLengthUnitAssumed.kind()),
+                "{stated:?}: {:?}",
+                result.report().losses
             );
         }
-    }
-
-    #[test]
-    fn v1_seam_pairing_of_another_length_is_reported() {
-        let corners = [
-            [0.0_f64, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
-        let result = sealed_v1(
-            &legacy_face_archive_with(&corners, &[3, 3, 3, 3], &[1, 0]),
-            "a V1 face that pairs two of its four seam trims",
-        );
-        assert_eq!(result.ir().geometry.edges.len(), 4);
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == RhinoLossCode::ObjectDecodeDiagnostic.kind()
-                && loss.message.contains("pairs 2 Seam trims and stores 4")
-        }));
-    }
-
-    #[test]
-    fn v1_seam_glue_keeps_two_explicit_edge_curves_separate() {
-        let corners = [
-            [0.0_f64, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
-        let result = sealed_v1(
-            &legacy_face_archive_with(&corners, &[3, 3, 3, 3], &[1, 0, 3, 2]),
-            "explicit seam edge curves are valid",
-        );
-        assert_eq!(result.ir().geometry.edges.len(), 4);
-        assert_eq!(result.ir().geometry.curves.len(), 4);
-        assert!(result
-            .ir()
-            .geometry
-            .edges
-            .iter()
-            .all(|edge| edge.curve().is_some()));
-    }
-
-    #[test]
-    fn v1_seam_glue_attaches_curve_less_trim_to_explicit_edge() {
-        let corners = [
-            [0.0_f64, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
-        let result = sealed_v1(
-            &legacy_face_archive_with(&corners, &[3, 2, 3, 2], &[1, 0, 3, 2]),
-            "curve-less seam partners are valid",
-        );
-        assert_eq!(result.ir().geometry.edges.len(), 2);
-        assert_eq!(result.ir().geometry.curves.len(), 2);
-        let coedges = &result.ir().geometry.coedges;
-        assert_eq!(coedges[0].edge, coedges[1].edge);
-        assert_eq!(coedges[2].edge, coedges[3].edge);
     }
 
     struct BrepVersionField(i32);

@@ -3,7 +3,7 @@
 //! a face, each span mapped onto the surface within a stated distance of the
 //! edge curve.
 
-use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
+use cadmpeg_ir::eval::curve_tangent_solved;
 use cadmpeg_ir::geometry::pcurve::trace::{
     parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
 };
@@ -132,19 +132,10 @@ impl Derivation<'_, '_, '_, '_, '_> {
     fn curve_tangent(&self, t: f64) -> Result<Option<Vector3>, Refusal> {
         if let Some(geometry) = self.solved {
             let sampler = self.sampler;
-            return finite_or_refusal(
-                sampler
-                    .admission
-                    .within_work_slice(sampler.work, |admission| {
-                        curve_tangent_solved(admission, geometry, t)
-                    }),
-            )
-            .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get))
-            .map_err(|limit| {
-                Refusal::new(format!(
-                    "an evaluation exceeded a resource limit: {limit:?}"
-                ))
-            });
+            return crate::eval_in_slice(sampler.admission, sampler.work, |admission| {
+                curve_tangent_solved(admission, geometry, t)
+            })
+            .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get));
         }
         let [low, high] = self.range;
         let step = (high - low) * DIFFERENCE_STEP;
@@ -195,11 +186,10 @@ impl Derivation<'_, '_, '_, '_, '_> {
 
     fn node(&self, t: f64, uv: Uv) -> Result<TraceNode, Refusal> {
         Ok(TraceNode {
-            t,
-            uv: Point2::new(uv[0], uv[1]),
             tangent: self
                 .tangent(t, uv)?
                 .map(|tangent| Point2::new(tangent[0], tangent[1])),
+            ..TraceNode::new(t, Point2::new(uv[0], uv[1]))
         })
     }
 
@@ -244,11 +234,10 @@ fn unit_spline(nodes: &[TraceNode]) -> Option<DerivedPcurve> {
     let nodes: Vec<TraceNode> = nodes
         .iter()
         .map(|node| TraceNode {
-            t: (node.t - first.t) / span,
-            uv: node.uv,
             tangent: node
                 .tangent
                 .map(|tangent| Point2::new(tangent.u * span, tangent.v * span)),
+            ..TraceNode::new((node.t - first.t) / span, node.uv)
         })
         .collect();
     let curve = spline(&nodes)?;

@@ -7,6 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension as Value;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::ids::{IdentityKey, PmiId};
+use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::pmi::{
     DimensionDisplay, MeasuredIn, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
     PmiQuantity, PmiValue, Presentation, PresentationForm, TextStyle,
@@ -34,6 +35,7 @@ pub(crate) struct Projected {
     pub(crate) annotations: Vec<PmiAnnotation>,
     pub(crate) derived_nominal: Option<PmiId>,
     pub(crate) losses: Vec<(RhinoLossCode, &'static str)>,
+    pub(crate) unapplied_override_count: usize,
 }
 
 pub(crate) fn project(
@@ -89,11 +91,14 @@ impl Projection<'_, '_, '_> {
             Definition::CenterMark { radius } => Some(radius),
             _ => None,
         };
+        let angular = matches!(self.dimension.definition, Definition::Angular { .. });
+        let (override_number_format, override_text_style, unapplied_override_count) =
+            self.override_projection(angular);
         let form = match centre_mark {
             Some(radius) => PresentationForm::CenterMark {
                 radius: NonNegativeLength::new(radius.get()),
             },
-            None => PresentationForm::Dimension(self.display()?),
+            None => PresentationForm::Dimension(self.display(override_number_format)?),
         };
         if self.site.frame.is_none() {
             self.unstated("its placement");
@@ -114,7 +119,7 @@ impl Projection<'_, '_, '_> {
                 Vec::new(),
                 PmiDefinition::Dimension(dimension),
             );
-            annotation.name = self.name();
+            annotation.name = crate::presentation::named(self.site.name);
             annotation.native_ref = cadmpeg_ir::native::native_record_id(self.site.record);
             semantics.push(dimension_id);
             annotations.push(annotation);
@@ -128,7 +133,7 @@ impl Projection<'_, '_, '_> {
             semantics,
         );
         presentation.form = Some(form);
-        presentation.text_style = self.text_style();
+        presentation.text_style = override_text_style.or_else(|| self.text_style());
         let mut shown = PmiAnnotation::new(
             presentation_id,
             Vec::new(),
@@ -140,7 +145,7 @@ impl Projection<'_, '_, '_> {
         match annotations.first_mut() {
             Some(dimension) => dimension.native_options = self.measured.into_map(),
             None => {
-                shown.name = (!self.site.name.trim().is_empty()).then(|| self.site.name.to_owned());
+                shown.name = crate::presentation::named(self.site.name);
                 shown.native_options.append(&mut self.measured.into_map());
             }
         }
@@ -149,11 +154,8 @@ impl Projection<'_, '_, '_> {
             annotations,
             derived_nominal,
             losses: self.losses,
+            unapplied_override_count,
         })
-    }
-
-    fn name(&self) -> Option<String> {
-        (!self.site.name.trim().is_empty()).then(|| self.site.name.to_owned())
     }
 
     fn unstated(&mut self, what: &'static str) {
@@ -282,7 +284,7 @@ impl Projection<'_, '_, '_> {
         let height = PositiveLength::new(text_height.get())?;
         Some(TextStyle {
             height: Some(height),
-            font_family: None,
+            ..TextStyle::new()
         })
     }
 
@@ -352,13 +354,114 @@ impl Projection<'_, '_, '_> {
         }
     }
 
-    fn display(&mut self) -> Result<DimensionDisplay, CodecError> {
+    fn override_projection(
+        &self,
+        angular: bool,
+    ) -> (Option<NumberFormat>, Option<TextStyle>, usize) {
+        let Some(ov) = &self.dimension.style_override else {
+            return (None, None, 0);
+        };
+        let mut unapplied = ov.unapplied_override_count;
+        let text_height = match (
+            ov.text_height_mm,
+            ov.dimension_scale,
+            self.dimension.allow_text_scaling,
+        ) {
+            (Some(height), Some(scale), true) => {
+                match PositiveLength::new(height.get() * scale.get()) {
+                    Some(scaled) => Some(scaled),
+                    None => {
+                        unapplied += 1;
+                        Some(height)
+                    }
+                }
+            }
+            (Some(height), Some(_), false) => {
+                unapplied += 1;
+                Some(height)
+            }
+            (Some(height), None, _) => Some(height),
+            (None, Some(_), _) => {
+                unapplied += 1;
+                None
+            }
+            (None, None, _) => None,
+        };
+        let text_style = text_height.map(|height| TextStyle {
+            height: Some(height),
+            ..TextStyle::new()
+        });
+        let decimals = if angular {
+            if ov.length_resolution.is_some() {
+                unapplied += 1;
+            }
+            ov.angle_resolution
+        } else {
+            if ov.angle_resolution.is_some() {
+                unapplied += 1;
+            }
+            ov.length_resolution
+        };
+        let round_to = if angular {
+            if ov.rounding.is_some() {
+                unapplied += 1;
+            }
+            ov.angular_rounding
+        } else {
+            if ov.angular_rounding.is_some() {
+                unapplied += 1;
+            }
+            ov.rounding
+        };
+        let raw_zero = if angular {
+            if ov.zero_suppression.is_some() {
+                unapplied += 1;
+            }
+            ov.angular_zero_suppression
+        } else {
+            if ov.angular_zero_suppression.is_some() {
+                unapplied += 1;
+            }
+            ov.zero_suppression
+        };
+        let trim_zeros = match raw_zero {
+            None => None,
+            Some(0) => Some(false),
+            Some(2) => Some(true),
+            Some(3) => {
+                // Leading-zero suppression has no neutral PMI field.
+                unapplied += 1;
+                Some(true)
+            }
+            Some(_) => {
+                unapplied += 1;
+                None
+            }
+        };
+        let format = NumberFormat {
+            prefix: ov.prefix.clone(),
+            suffix: ov.suffix.clone(),
+            decimals,
+            trim_zeros,
+            round_to,
+            ..NumberFormat::new()
+        };
+        let number_format = (format.prefix.is_some()
+            || format.suffix.is_some()
+            || format.decimals.is_some()
+            || format.trim_zeros.is_some()
+            || format.round_to.is_some())
+        .then_some(format);
+        (number_format, text_style, unapplied)
+    }
+
+    fn display(
+        &mut self,
+        number_format: Option<NumberFormat>,
+    ) -> Result<DimensionDisplay, CodecError> {
         let empty = DimensionDisplay {
-            number_format: None,
-            negated: None,
-            line_directions: None,
-            anchors: Vec::new(),
-            line_at: None,
+            number_format,
+            ..DimensionDisplay::new()
         };
         let (anchors, line_at) = match &self.dimension.definition {
             Definition::Linear {

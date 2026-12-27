@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product containers and link occurrences recovered from the application graph.
 
+use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
+use crate::native::document_definition_id;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
-use crate::placement::{own_placement_matrix, placement_components};
+use crate::placement::{own_placement_matrix, placement_components, placement_matrix};
 use crate::real_list;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::Identity;
@@ -18,9 +21,9 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use crate::brep::ShapePayloadMeta;
 use crate::native::{
-    malformed, parse_bool, ContainerNode, CopyOnChangePolicy as NativeCopyOnChangePolicy,
-    LinkArrayCardinality, LinkOccurrence, ObjectRecord, ProductNode, ProductNodeRecord,
-    PropertyRecord,
+    malformed, parse_bool, properties_by_owner, ContainerNode,
+    CopyOnChangePolicy as NativeCopyOnChangePolicy, LinkArrayCardinality, LinkOccurrence,
+    ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::keyed_cycles;
@@ -121,6 +124,35 @@ fn stored<'a, T>(
     }
 }
 
+/// The value that `read` gives for `property`; a property with none is given up.
+pub(crate) fn readable_property<'a, T>(
+    losses: &mut Vec<LossNote>,
+    property: Option<&'a PropertyRecord>,
+    read: impl FnOnce(&'a PropertyRecord) -> Result<T, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    let Some(property) = property else {
+        return Ok(None);
+    };
+    match read(property) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => give_up(losses, property, error, None).map(|()| None),
+    }
+}
+
+/// The frame of the placement property `name`. One that the file does not save is
+/// given up, because nothing restores its value.
+pub(crate) fn stored_frame(
+    losses: &mut Vec<LossNote>,
+    owned: &[&PropertyRecord],
+    name: &str,
+) -> Result<Option<FiniteFrame>, CodecError> {
+    let property = owned
+        .iter()
+        .copied()
+        .find(|property| property.name == name && property.unreadable().is_none());
+    Ok(readable_property(losses, property, placement_matrix)?.flatten())
+}
+
 /// Reports property `property`, given up for `error`, and the record
 /// `dropped` that the decoder builds only from it (§3.3).
 pub(crate) fn give_up(
@@ -162,15 +194,7 @@ pub(crate) fn transfer(
     entries: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<ProductNodes, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if !by_owner.contains_key(property.owner.as_str()) {
-            by_owner.insert(&property.owner, Vec::new());
-        }
-        if let Some(owned) = by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
+    let by_owner = properties_by_owner(properties);
     let mut output = Vec::new();
     let mut unplaced = HashSet::new();
     let mut unresolved = Vec::new();
@@ -466,10 +490,10 @@ fn dropped_element_names(
     if !property.links().is_empty() {
         return Ok(linked_object_names(property.links()));
     }
-    let xml = match ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
+    let Some(xml) =
+        readable(ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list"))?
+    else {
+        return Ok(Vec::new());
     };
     Ok(xml
         .root_element()
@@ -711,6 +735,9 @@ pub(crate) struct Products {
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
     pub(crate) parents: HashMap<OccurrenceId, OccurrenceId>,
+    /// The part of the root location of a body that the placement of its
+    /// object does not hold.
+    residuals: HashMap<BodyId, Transform>,
 }
 
 pub(crate) struct Sources<'a> {
@@ -785,7 +812,7 @@ impl<'a> Components<'a> {
             .collect::<HashSet<_>>();
         let datum_objects = objects
             .iter()
-            .filter(|object| crate::design::is_datum_object(&object.type_name))
+            .filter(|object| crate::type_names::is_datum_object(&object.type_name))
             .map(|object| object.id().as_str())
             .collect::<HashSet<_>>();
         let link_objects = objects
@@ -882,23 +909,6 @@ impl<'a> Components<'a> {
     }
 }
 
-fn properties_by_owner(
-    properties: &[PropertyRecord],
-) -> (HashMap<&str, Vec<&PropertyRecord>>, Vec<&str>) {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    let mut owners = Vec::new();
-    for property in properties {
-        if !properties_by_owner.contains_key(property.owner.as_str()) {
-            properties_by_owner.insert(property.owner.as_str(), Vec::new());
-            owners.push(property.owner.as_str());
-        }
-        if let Some(owned) = properties_by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
-    (properties_by_owner, owners)
-}
-
 /// The objects whose `Shape` a product definition can own: the components
 /// that are not datums (§6.2). A decode that keeps no design reads this to
 /// find the shapes it would transfer only to discard.
@@ -908,7 +918,7 @@ pub(crate) fn definition_shape_owners<'a>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
 ) -> Result<HashSet<&'a str>, CodecError> {
-    let (properties_by_owner, _) = properties_by_owner(properties);
+    let properties_by_owner = properties_by_owner(properties);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let components = Components::new(records, joints, objects, &parent_map)?;
     Ok(components
@@ -917,6 +927,9 @@ pub(crate) fn definition_shape_owners<'a>(
         .filter(|object| !components.datum_objects.contains(object))
         .collect())
 }
+
+const EPS_RESIDUAL: f64 = 1.0e-9;
+const EPS_RESIDUAL_AXES: f64 = 1.0e-12;
 
 fn project(
     ctx: &DecodeContext<'_>,
@@ -935,7 +948,7 @@ fn project(
         tessellations,
     } = *sources;
     let records = nodes.records.as_slice();
-    let (properties_by_owner, owners) = properties_by_owner(properties);
+    let properties_by_owner = properties_by_owner(properties);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let Components {
         record_by_object,
@@ -955,7 +968,11 @@ fn project(
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
-    for owner in owners {
+    let mut read = HashSet::new();
+    for owner in properties.iter().map(|property| property.owner.as_str()) {
+        if !read.insert(owner) {
+            continue;
+        }
         if let Some(record) = record_by_object.get(owner) {
             if let Some(frame) = record.local_transform() {
                 placements_by_object.insert(owner, frame.transform());
@@ -1007,6 +1024,7 @@ fn project(
             bodies_by_owner.entry(owner).or_default().push(body);
         }
     }
+    let mut residuals = HashMap::new();
     for (&owner, owned) in &bodies_by_owner {
         let location = owned[0].transform.unwrap_or_default();
         if location.is_proper_rigid()
@@ -1017,6 +1035,21 @@ fn project(
             placements_by_object.insert(owner, location);
             if !dropped_link(owner) {
                 unplaced.remove(owner);
+            }
+            continue;
+        }
+        let from_object = placements_by_object
+            .get(owner)
+            .copied()
+            .unwrap_or_default()
+            .try_inverse_affine()
+            .map_err(CodecError::malformed)?;
+        for body in owned {
+            let residual = from_object
+                .compose(body.transform.unwrap_or_default())
+                .map_err(CodecError::malformed)?;
+            if !residual.agrees_with(Transform::default(), EPS_RESIDUAL, EPS_RESIDUAL_AXES) {
+                residuals.insert(body.id.clone(), residual);
             }
         }
     }
@@ -1533,16 +1566,8 @@ fn project(
         definitions,
         occurrences,
         parents,
+        residuals,
     })
-}
-
-pub(crate) fn document_definition_id() -> Result<ProductDefinitionId, CodecError> {
-    ProductDefinitionId::mint(crate::native::model_id(
-        "product_definition",
-        "document",
-        "root",
-    ))
-    .map_err(CodecError::malformed)
 }
 
 fn external_definition(
@@ -1575,17 +1600,13 @@ fn definition_source_name(definition: &ProductDefinition) -> Option<String> {
     }
 }
 
-pub(crate) fn localize_definition_bodies(
-    definitions: &[ProductDefinition],
-    occurrences: &[Occurrence],
-    bodies: &mut [Body],
-) {
-    let localized = localized_bodies(definitions, occurrences);
+pub(crate) fn localize_definition_bodies(products: &Products, bodies: &mut [Body]) {
+    let localized = localized_bodies(&products.definitions, &products.occurrences);
     for body in bodies
         .iter_mut()
         .filter(|body| localized.contains(&body.id))
     {
-        body.transform = None;
+        body.transform = products.residuals.get(&body.id).copied();
     }
 }
 
@@ -1926,7 +1947,7 @@ impl<'a> ParentMap<'a> {
                         continue;
                     }
                     _ if object.type_name == "PartDesign::Body" => {
-                        match crate::design::body_membership_property(owned) {
+                        match crate::native::body_membership_property(owned) {
                             Some(group) => (
                                 Some(group),
                                 group
@@ -2085,13 +2106,7 @@ pub(crate) fn link_occurrence_count(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
 ) -> Result<u64, CodecError> {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = properties_by_owner(properties);
     let element_objects = listed_link_element_objects(records, objects);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let mut total = 0_u64;
@@ -2345,24 +2360,15 @@ fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
 }
 
 fn copy_on_change_value(property: &PropertyRecord) -> Result<NativeCopyOnChangePolicy, CodecError> {
-    let value = single_value(
-        property,
-        "App::PropertyEnumeration",
-        "LinkCopyOnChange",
-        "Integer",
-    )?;
-    let Some(raw) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has no enumeration value",
-            property.id
-        )));
-    };
-    NativeCopyOnChangePolicy::from_raw(raw.to_owned()).map_err(|_| {
-        CodecError::malformed(format_args!(
-            "product property {} has an invalid enumeration Integer value",
-            property.id
-        ))
-    })
+    let raw = Enumeration::of(property)
+        .and_then(|_| property.values()[0].attributes.get("value"))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "product property {} has no enumeration value",
+                property.id
+            ))
+        })?;
+    NativeCopyOnChangePolicy::from_raw(raw.clone()).map_err(CodecError::malformed)
 }
 
 fn scale_property<'a>(

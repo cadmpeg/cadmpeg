@@ -11,7 +11,8 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::Sense;
 
 use super::analytic::{normal_of, CARRIER_TOL};
-use super::{area_vector, dot, point_run_id, PointRunModel, Triangle};
+use super::{area_vector, dot, point_run_id, PointRunModel};
+use crate::closed_shell::Triangle;
 use crate::families::standard::records::StandardSurfaceRecord;
 use crate::surface_distance::{on_surface, vertex_rounding};
 

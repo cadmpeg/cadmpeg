@@ -10,22 +10,21 @@
 //! quadrature, so the listed order of a ring changes no value once its
 //! traversal is known.
 
-use crate::flux::LoopCut;
+use crate::flux::{crease_shift, settled, Bridge, LoopCut};
 use crate::geom::Aabb;
 use crate::tolerance::NESTING_SAMPLE_RELATIVE_DEVIATION;
-use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::planar::bounds;
 
 use crate::ahead::integrate_piece;
-use crate::boundary::piece::{Piece, Sample};
+use crate::boundary::piece::Sample;
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::{Column, SpanBasis};
 use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
-    gauss_kronrod_nodes, integrate, integrate_gk7, integrate_gk7_panels, integrate_panels,
-    nodes_gk7, Target, NODES, NODES_GK7,
+    gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec, Target, GK15, GK7,
+    NODES, NODES_GK7,
 };
 use crate::reason::UnavailableReason;
 use crate::region::{ClosedRegion, LoopIntegral, LoopShape, Region};
@@ -159,21 +158,22 @@ fn cut_loop_integral(
                 bridge.swept(eval, chart, t, sample.uv, sample.swept)?,
             ])
         };
-        let integral = integrate(
+        let integral = integrate_point(
             &mut charge,
             &mut integrand,
-            piece.t0,
-            piece.t1,
+            None,
+            [piece.t0, piece.t1],
             &LoopCut::breaks(cut.as_ref(), position, piece.breaks()),
-            target,
+            &GK15,
+            RuleSpec::gk15(target),
         )?;
         value += integral.value[0];
         error += integral.error[0];
         swept += integral.value[1].abs()
             + bridge.ends(0, |[_, v]| {
                 let v = cut.map_or(v, |cut| cut.wrap(base, v));
-                antiderivative(chart, v).map(|g| g - g0)
-            })?;
+                antiderivative(chart, v).map(|g| [g - g0])
+            })?[0];
     }
     accept(error, scale)?;
     Ok(LoopIntegral {
@@ -181,145 +181,6 @@ fn cut_loop_integral(
         error: error + settled(swept)?,
         base,
     })
-}
-
-struct Bridge {
-    ends: Option<[([f64; 2], [f64; 2]); 2]>,
-}
-
-impl Bridge {
-    fn of(
-        eval: &Eval<'_, '_>,
-        chart: &Chart<'_>,
-        pieces: &[Piece<'_>],
-        position: usize,
-    ) -> Measure<Self> {
-        let piece = &pieces[position];
-        if !piece.synthesized() || pieces.len() < 2 {
-            return Ok(Self { ends: None });
-        }
-        let before = &pieces[(position + pieces.len() - 1) % pieces.len()];
-        let after = &pieces[(position + 1) % pieces.len()];
-        let steps = [
-            before.inversion_step(eval, chart, before.t1)?,
-            after.inversion_step(eval, chart, after.t0)?,
-        ];
-        if steps.iter().flatten().all(|step| *step == 0.0) {
-            return Ok(Self { ends: None });
-        }
-        let ends = [
-            (piece.sample(eval, chart, piece.t0)?.uv, steps[0]),
-            (piece.sample(eval, chart, piece.t1)?.uv, steps[1]),
-        ];
-        Ok(Self { ends: Some(ends) })
-    }
-
-    fn swept(
-        &self,
-        eval: &Eval<'_, '_>,
-        chart: &Chart<'_>,
-        t: f64,
-        uv: [f64; 2],
-        swept: f64,
-    ) -> Measure<f64> {
-        let Some([(from, start), (to, end)]) = self.ends else {
-            return Ok(swept);
-        };
-        let partials = chart.partials(eval, uv[0], uv[1])?;
-        let across =
-            |step: [f64; 2]| step[0] * (to[1] - from[1]).abs() + step[1] * (to[0] - from[0]).abs();
-        Ok(swept
-            + partials.du.cross(partials.dv).norm() * ((1.0 - t) * across(start) + t * across(end)))
-    }
-
-    fn ends(&self, axis: usize, inner: impl Fn([f64; 2]) -> Measure<f64>) -> Measure<f64> {
-        let Some(ends) = self.ends else {
-            return Ok(0.0);
-        };
-        let mut moved = 0.0;
-        for (uv, step) in ends {
-            if step[axis] != 0.0 {
-                moved += inner(uv)?.abs() * step[axis];
-            }
-        }
-        Ok(moved)
-    }
-}
-
-/// The area by which the breaks at a piece's crease crossings may stand off
-/// the exact crossings. Across a knot line where a NURBS surface is only C0
-/// the integrand jumps, and the break found there is off the line by its
-/// own distance to it plus the remaining inversion step: over the piece
-/// parameter that covers, the quadrature integrates the wrong side's
-/// values, so the jump times that parameter span.
-fn crease_shift(
-    eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    piece: &Piece<'_>,
-    density: impl Fn(f64) -> Measure<f64>,
-) -> Measure<f64> {
-    let Chart::Nurbs(nurbs) = chart else {
-        return Ok(0.0);
-    };
-    let (low, high) = (piece.t0.min(piece.t1), piece.t0.max(piece.t1));
-    let mut shift = 0.0;
-    for axis in 0..2 {
-        let creases = nurbs.creases(axis);
-        if creases.is_empty() {
-            continue;
-        }
-        let knots = if axis == 0 {
-            nurbs.u_breaks()
-        } else {
-            nurbs.v_breaks()
-        };
-        let period = nurbs.periods[axis];
-        let distance = |values: &[f64], x: f64| {
-            let values = if period.is_none() {
-                let mid = values.partition_point(|&v| v < x);
-                &values[mid.max(1) - 1..(mid + 1).min(values.len())]
-            } else {
-                values
-            };
-            values
-                .iter()
-                .map(|value| {
-                    let offset = x - value;
-                    nearest_lift(offset, 0.0, period).abs()
-                })
-                .fold(f64::INFINITY, f64::min)
-        };
-        for t in piece.knot_crossings(eval, chart, axis)? {
-            let sample = piece.sample(eval, chart, t)?;
-            let off = distance(&creases, sample.uv[axis]);
-            if off > distance(knots, sample.uv[axis]) {
-                continue;
-            }
-            let offset = off + sample.uncertainty[axis];
-            if !offset.is_finite() {
-                return Ok(f64::INFINITY);
-            }
-            if offset == 0.0 {
-                continue;
-            }
-            let span = (offset / sample.duv[axis].abs()).min(high - low);
-            let jump = density((t + span).min(high))? - density((t - span).max(low))?;
-            shift += jump.abs() * span;
-        }
-    }
-    Ok(shift)
-}
-
-fn settled(swept: f64) -> Measure<f64> {
-    if swept.is_finite() {
-        Ok(swept)
-    } else {
-        Err(MeasureFailure::unavailable(
-            UnavailableReason::EvaluationNoValue,
-            None,
-            "a boundary point's remaining inversion step is not determined",
-        ))
-    }
 }
 
 fn accept(error: f64, scale: f64) -> Measure<()> {
@@ -387,7 +248,8 @@ fn isoline_area(
         from,
         to,
         breaks,
-        Target::inner([scale * scale / width]),
+        &GK15,
+        RuleSpec::gk15(Target::inner([scale * scale / width])),
     )?;
     if !integral.converged {
         return Err(MeasureFailure::unavailable(
@@ -495,14 +357,16 @@ fn generic_loop_integral(
         value += integral.value[0];
         error += integral.error[0] + integral.value[1].abs();
         swept += integral.value[2].abs()
-            + crease_shift(eval, chart, piece, |t| density(t).map(|[value, ..]| value))?
+            + crease_shift(eval, chart, piece, |t| {
+                density(t).map(|[value, ..]| [value])
+            })?[0]
             + match along_u {
                 Some(u0) => bridge.ends(1, |[u, v]| {
-                    inner_across(eval, chart, v, [u0, u], scale, bases).map(|(row, _)| row)
-                })?,
+                    inner_across(eval, chart, v, [u0, u], scale, bases).map(|(row, _)| [row])
+                })?[0],
                 None => bridge.ends(0, |[u, v]| {
-                    inner(eval, chart, u, [base, v], scale, bases).map(|(column, _)| column)
-                })?,
+                    inner(eval, chart, u, [base, v], scale, bases).map(|(column, _)| [column])
+                })?[0],
             };
     }
     accept(error, scale)?;
@@ -530,14 +394,17 @@ fn isoline_area_coarse(
     }
     let mut charge = |units| eval.charge(units);
     let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, column, a, b);
-    let integral = integrate_gk7_panels(
+    let integral = integrate_panels(
         &mut charge,
         &mut eval_panel,
         from,
         to,
         breaks,
-        Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
-        COARSE_INNER_PANELS,
+        &GK7,
+        RuleSpec::gk7(
+            Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
+            COARSE_INNER_PANELS,
+        ),
     )?;
     Ok(integral
         .converged
@@ -647,21 +514,21 @@ fn generic_loop_integral_coarse(
         }
         let mut charge = |units| eval.charge(units);
         let mut integrand = |t: f64| node(t, piece.sample(eval, chart, t)?);
-        let integral = integrate_gk7(
+        let integral = integrate_point(
             &mut charge,
             &mut integrand,
-            piece.t0,
-            piece.t1,
+            None,
+            [piece.t0, piece.t1],
             &breaks,
-            target,
-            COARSE_OUTER_PANELS,
+            &GK7,
+            RuleSpec::gk7(target, COARSE_OUTER_PANELS),
         )?;
         if uncertain.get() || !integral.converged {
             return Ok(None);
         }
         let shift = crease_shift(eval, chart, piece, |t| {
-            node(t, piece.sample(eval, chart, t)?).map(|[v, ..]| v)
-        })?;
+            node(t, piece.sample(eval, chart, t)?).map(|[v, ..]| [v])
+        })?[0];
         if uncertain.get() {
             return Ok(None);
         }
@@ -671,18 +538,18 @@ fn generic_loop_integral_coarse(
                     inner_across_coarse(eval, chart, v, [u0, u], scale, bases)?
                 else {
                     uncertain.set(true);
-                    return Ok(0.0);
+                    return Ok([0.0]);
                 };
-                Ok(row.abs() + row_err)
-            })?,
+                Ok([row.abs() + row_err])
+            })?[0],
             None => bridge.ends(0, |[u, v]| {
                 let Some((col, col_err)) = inner_coarse(eval, chart, u, [base, v], scale, bases)?
                 else {
                     uncertain.set(true);
-                    return Ok(0.0);
+                    return Ok([0.0]);
                 };
-                Ok(col.abs() + col_err)
-            })?,
+                Ok([col.abs() + col_err])
+            })?[0],
         };
         if uncertain.get() {
             return Ok(None);
@@ -737,13 +604,14 @@ pub(crate) fn domain_area_with_bases(
         let (column, column_error) = inner(eval, chart, u, v, scale, bases)?;
         Ok([column, column_error])
     };
-    let integral = integrate(
+    let integral = integrate_point(
         &mut charge,
         &mut integrand,
-        u0,
-        u1,
+        None,
+        [u0, u1],
         nurbs.u_breaks(),
-        Target::outer([scale * scale, scale * scale]),
+        &GK15,
+        RuleSpec::gk15(Target::outer([scale * scale, scale * scale])),
     )?;
     let numeric_error = integral.error[0] + integral.value[1].abs();
     accept(numeric_error, scale)?;
@@ -983,7 +851,7 @@ mod tests {
     #[test]
     fn loop_integral_for_classification_matches_exact_sign_and_degeneracy() {
         use super::loop_integral_for_classification;
-        use crate::canonical::placement::Placement;
+        use crate::cached_values::Placement;
         use crate::canonical::surface::NurbsChart;
         use crate::test_support::builders::Builder;
         use crate::tolerance::LOOP_DEGENERATE_RELATIVE_AREA;

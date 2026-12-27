@@ -2177,15 +2177,7 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
             body_id.clone(),
             vec![shell_id.clone()],
         ));
-        self.topology.bodies.push(Body {
-            id: body_id.clone(),
-            kind,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        self.topology.bodies.push(Body::new(body_id.clone(), kind));
         Ok((body_id, shell_id))
     }
 
@@ -2194,21 +2186,15 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
         let pid = self.mint::<PointId>("point")?;
         let vid = self.mint::<VertexId>("vertex")?;
         self.topology.points.push(Point::new(pid.clone(), fp, None));
-        self.topology.vertices.push(Vertex {
-            id: vid.clone(),
-            point: pid,
-            tolerance: None,
-        });
+        self.topology.vertices.push(Vertex::new(vid.clone(), pid));
         Ok(vid)
     }
 
     fn push_surface(&mut self, geom: SolvedSurfaceGeometry) -> Result<SurfaceId, BrepError> {
         let sid = self.mint::<SurfaceId>("surface")?;
-        self.topology.surfaces.push(Surface {
-            id: sid.clone(),
-            geometry: SurfaceGeometry::Solved(geom),
-            source_object: None,
-        });
+        self.topology
+            .surfaces
+            .push(Surface::new(sid.clone(), SurfaceGeometry::Solved(geom)));
         Ok(sid)
     }
 
@@ -2221,12 +2207,9 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
     ) -> Result<EdgeId, BrepError> {
         let cid = self.mint::<CurveId>("curve")?;
         let eid = self.mint::<EdgeId>("edge")?;
-        self.topology.curves.push(Curve {
-            id: cid.clone(),
-            geometry: CurveGeometry::Solved(geom),
-            parameter_range: None,
-            source_object: None,
-        });
+        self.topology
+            .curves
+            .push(Curve::new(cid.clone(), CurveGeometry::Solved(geom)));
         let carrier = match range {
             Some(interval) => EdgeCarrier::Bounded(cid, interval),
             None => EdgeCarrier::Curve(cid),
@@ -2237,10 +2220,9 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
                 .flatten()
         });
         self.topology.edges.push(Edge {
-            id: eid.clone(),
-            carrier,
             ends: ends.map(|(s, e)| EdgeEnds::new(s, e)),
             tolerance,
+            ..Edge::new(eid.clone(), carrier)
         });
         Ok(eid)
     }
@@ -2533,15 +2515,13 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
         for u in uses {
             let cid = self.mint::<CoedgeId>("coedge")?;
             let idx = self.topology.coedges.len();
-            self.topology.coedges.push(Coedge {
-                id: cid.clone(),
-                owner_loop: lid.clone(),
-                edge: u.edge.clone(),
-                radial_next: cid.clone(),
-                sense: u.sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            self.topology.coedges.push(Coedge::new(
+                cid.clone(),
+                lid.clone(),
+                u.edge.clone(),
+                cid.clone(),
+                u.sense,
+            ));
             self.coedge_by_edge
                 .entry(u.edge.as_str().to_owned())
                 .or_default()
@@ -2582,16 +2562,9 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
         sense: Sense,
         loops: FaceLoops,
     ) {
-        self.topology.faces.push(Face {
-            id: face_id,
-            shell: shell_id.clone(),
-            surface,
-            sense,
-            loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        self.topology
+            .faces
+            .push(Face::new(face_id, shell_id.clone(), surface, sense, loops));
     }
 
     fn close_radial_pairs(&mut self) -> Result<(), String> {
@@ -2891,7 +2864,7 @@ fn quad_nonplanarity(a: Point3, b: Point3, c: Point3, d: Point3) -> f64 {
 mod tests {
     use super::*;
     use crate::curves::ShapeSegment;
-    use cadmpeg_ir::validate::validate_neutral;
+    use cadmpeg_check::validate::validate_neutral;
     use cadmpeg_ir::CadIr;
 
     fn rect_shape(x0: f64, y0: f64, x1: f64, y1: f64) -> Shape2d {

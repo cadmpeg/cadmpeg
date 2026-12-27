@@ -17,6 +17,7 @@ enum Ring {
     AloneWithPcurves,
     AfterAClosedCircle,
     CurvelessOnItsVertex,
+    CurvelessNearItsVertex,
     CurvelessWithLength,
     CurvelessBare,
 }
@@ -35,7 +36,10 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
     let same_vertex = ring_kind != Ring::BetweenVertices;
     let curveless = matches!(
         ring_kind,
-        Ring::CurvelessOnItsVertex | Ring::CurvelessWithLength | Ring::CurvelessBare
+        Ring::CurvelessOnItsVertex
+            | Ring::CurvelessNearItsVertex
+            | Ring::CurvelessWithLength
+            | Ring::CurvelessBare
     );
     let mut source = unit_cube().expect("unit cube fixture is admitted");
     let (loop_index, ring) = source
@@ -91,33 +95,30 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
     let edge = EdgeId::mint("test:model:edge#collapsed").unwrap();
     let coedge = CoedgeId::mint("test:model:coedge#collapsed").unwrap();
     if !curveless {
-        source.geometry.curves.push(Curve {
-            id: curve.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+        source.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
                 DegenerateCurve::try_new(position.get()).unwrap(),
             )),
-        });
+        ));
     }
     source.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::unbounded((!curveless).then_some(curve)),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             if same_vertex { corner.clone() } else { other },
             corner.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            edge.clone(),
+            EdgeCarrier::unbounded((!curveless).then_some(curve)),
+        )
     });
-    source.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: source.geometry.loops[loop_index].id.clone(),
+    source.geometry.coedges.push(Coedge::new(
+        coedge.clone(),
+        source.geometry.loops[loop_index].id.clone(),
         edge,
-        radial_next: coedge.clone(),
-        sense: Sense::Forward,
-        use_curve: None,
-        pcurves: Vec::new(),
-    });
+        coedge.clone(),
+        Sense::Forward,
+    ));
     let mut coedges = ring;
     coedges.insert(1, coedge.clone());
     if matches!(ring_kind, Ring::Alone | Ring::AloneWithPcurves) {
@@ -152,15 +153,14 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
             .filter(|coedge| coedges.contains(&coedge.id))
         {
             coedge.pcurves.push(PcurveUse {
-                pcurve: pcurve.clone(),
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                ..PcurveUse::new(pcurve.clone())
             });
         }
     }
     if matches!(
         ring_kind,
-        Ring::CurvelessOnItsVertex | Ring::CurvelessWithLength
+        Ring::CurvelessOnItsVertex | Ring::CurvelessNearItsVertex | Ring::CurvelessWithLength
     ) {
         let face_id = source.geometry.loops[loop_index].face.clone();
         let surface_id = source
@@ -183,10 +183,10 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
         surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::new(position, *plane.frame()),
         ));
-        let end = if ring_kind == Ring::CurvelessWithLength {
-            Point2::new(1.0, 0.0)
-        } else {
-            Point2::new(0.0, 0.0)
+        let end = match ring_kind {
+            Ring::CurvelessWithLength => 1.0,
+            Ring::CurvelessNearItsVertex => 0.5 * cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+            _ => 0.0,
         };
         let pcurve = PcurveId::mint("test:model:pcurve#collapsed").unwrap();
         source.geometry.pcurves.push(Pcurve {
@@ -196,7 +196,7 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
                     PcurveNurbsPoles::Polynomial {
-                        points: vec![Point2::new(0.0, 0.0), end],
+                        points: vec![Point2::new(0.0, 0.0), Point2::new(end, 0.0)],
                     },
                     false,
                 )
@@ -211,20 +211,17 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
             .find(|candidate| candidate.id == coedge)
             .unwrap();
         collapsed.pcurves.push(PcurveUse {
-            pcurve,
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(pcurve)
         });
     }
     if ring_kind == Ring::AfterAClosedCircle {
         let circle = CurveId::mint("test:model:curve#closed-circle").unwrap();
         let circle_edge = EdgeId::mint("test:model:edge#closed-circle").unwrap();
         let circle_coedge = CoedgeId::mint("test:model:coedge#closed-circle").unwrap();
-        source.geometry.curves.push(Curve {
-            id: circle.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        source.geometry.curves.push(Curve::new(
+            circle.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 CircleCurve::try_new(
                     Point3::new(position.get().x - 0.25, position.get().y, position.get().z),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -233,25 +230,21 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
                 )
                 .unwrap(),
             )),
-        });
+        ));
         source.geometry.edges.push(Edge {
-            id: circle_edge.clone(),
-            carrier: EdgeCarrier::unbounded(Some(circle)),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 corner_vertex.clone(),
                 corner_vertex,
             )),
-            tolerance: None,
+            ..Edge::new(circle_edge.clone(), EdgeCarrier::unbounded(Some(circle)))
         });
-        source.geometry.coedges.push(Coedge {
-            id: circle_coedge.clone(),
-            owner_loop: source.geometry.loops[loop_index].id.clone(),
-            edge: circle_edge,
-            radial_next: circle_coedge.clone(),
-            sense: Sense::Forward,
-            use_curve: None,
-            pcurves: Vec::new(),
-        });
+        source.geometry.coedges.push(Coedge::new(
+            circle_coedge.clone(),
+            source.geometry.loops[loop_index].id.clone(),
+            circle_edge,
+            circle_coedge.clone(),
+            Sense::Forward,
+        ));
         coedges = vec![circle_coedge, coedge];
     }
     let vertex_uses = source.geometry.loops[loop_index]
@@ -301,13 +294,13 @@ fn writer_leaves_an_edge_collapsed_to_one_vertex_out_of_its_loop() {
 #[test]
 fn writer_leaves_a_curveless_edge_whose_pcurve_stays_at_its_vertex_out_without_a_loss() {
     let plain = written(&unit_cube().expect("unit cube fixture is admitted"));
-    assert_eq!(
-        written(&cube_with_a_collapsed_edge(Ring::CurvelessOnItsVertex)),
-        Written {
-            losses: vec!["step/pcurve.use-native-metadata".to_owned()],
-            ..plain
-        }
-    );
+    let plain = Written {
+        losses: vec!["step/pcurve.use-native-metadata".to_owned()],
+        ..plain
+    };
+    for ring in [Ring::CurvelessOnItsVertex, Ring::CurvelessNearItsVertex] {
+        assert_eq!(written(&cube_with_a_collapsed_edge(ring)), plain);
+    }
 }
 
 #[test]
@@ -451,22 +444,18 @@ fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
     let seam = EdgeId::mint("test:model:edge#seam").unwrap();
     let pole = EdgeId::mint("test:model:edge#pole").unwrap();
     source.geometry.edges.push(Edge {
-        id: seam.clone(),
-        carrier: EdgeCarrier::unbounded(line.curve().cloned()),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             line.ends.as_ref().unwrap().start.clone(),
             line.ends.as_ref().unwrap().end.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(seam.clone(), EdgeCarrier::unbounded(line.curve().cloned()))
     });
     source.geometry.edges.push(Edge {
-        id: pole.clone(),
-        carrier: EdgeCarrier::unbounded(None),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             line.ends.as_ref().unwrap().end.clone(),
             line.ends.as_ref().unwrap().end.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(pole.clone(), EdgeCarrier::unbounded(None))
     });
     let pole_end = if case == SeamRing::BesideALoopWithALongPole {
         Point2::new(1.0, 0.0)
@@ -498,20 +487,14 @@ fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
     .map(|(name, edge, sense, pcurve)| {
         let id = CoedgeId::mint(format!("test:model:coedge#{name}")).unwrap();
         source.geometry.coedges.push(Coedge {
-            id: id.clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge.clone(),
-            radial_next: id.clone(),
-            sense,
-            use_curve: None,
             pcurves: pcurve
                 .map(|pcurve| PcurveUse {
-                    pcurve,
-                    isoparametric: None,
                     parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                    ..PcurveUse::new(pcurve)
                 })
                 .into_iter()
                 .collect(),
+            ..Coedge::new(id.clone(), loop_id.clone(), edge.clone(), id.clone(), sense)
         });
         id
     })

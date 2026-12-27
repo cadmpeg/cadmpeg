@@ -95,7 +95,8 @@ fn second_rotated_connector_keeps_millimetres_and_solved_opposed_sense() {
         definition["rootAssembly"]["features"] = json!([feature]);
         let (model, report) = read(definition);
         let joint = joint_of(joint_features(&model.ir)[0]);
-        assert_eq!(joint.alignment, Some(Alignment::Opposed));
+        let sense = (kind != "BALL").then_some(Alignment::Opposed);
+        assert_eq!(joint.alignment, sense, "{kind}");
         assert_eq!(
             connector_frame(joint, 1).affine_rows(),
             [[-1., 0., 0., 4.], [0., 1., 0., 5.], [0., 0., -1., 6.]]

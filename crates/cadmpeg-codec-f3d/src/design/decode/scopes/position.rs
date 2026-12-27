@@ -3,13 +3,14 @@ use super::shared_frames::zeros;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
-    captured_position_matrix as matrix, captured_position_prefix as prefix,
-    captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
+    captured_position_prefix as prefix, captured_position_row as row,
+    captured_position_suffix as suffix, captured_position_v4 as v4,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReferenceFields};
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::records::feature::position::{
     suffix_zero_counts, DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition,
     DesignCapturedPositions, DesignCapturedPrefix, DesignPositionVersion, FREEDOM_FIXED_LEN,
@@ -41,11 +42,11 @@ pub(super) fn registered(
         .flatten()
 }
 
-pub(super) fn operation_base_version(
-    rows: &std::collections::HashMap<u32, &cadmpeg_f3d_native::records::entity_header::SegmentType>,
+pub(crate) fn operation_base_version<'a>(
+    rows: impl IntoIterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentTypeData>,
 ) -> Option<u32> {
     let mut rows = rows
-        .values()
+        .into_iter()
         .filter(|row| row.is_type(OPERATION_BASE_TYPE_GUID));
     let version = rows.next()?.version;
     rows.next().is_none().then_some(version)
@@ -354,19 +355,12 @@ fn joint_list<'a>(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let mut view = View::over_retained(bytes).child(start, bytes.len())?;
     view.seek(start.checked_add(prefix::ZERO_RUN)?)?;
-    if view.take(prefix::ZERO_RUN_VALUE.len())? != prefix::ZERO_RUN_VALUE {
-        return None;
-    }
-    let flag = match view.u8()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
+    let presence_at = view.position().checked_add(prefix::ZERO_RUN_VALUE.len())?;
+    skip_empty_prologue(&mut view)?;
+    let flag = bytes.get(presence_at) == Some(&1);
     let version_word = matches!(version, DesignPositionVersion::V6);
-    for present in [flag, version_word] {
-        if present && view.u32_le()? != prefix::ZERO_WORD_VALUE {
-            return None;
-        }
+    if version_word && view.u32_le()? != prefix::ZERO_WORD_VALUE {
+        return None;
     }
     let count = view.u32_le()?;
     let count = view.counted(u64::from(count), JOINT_MIN_LEN)?.get();
@@ -483,20 +477,13 @@ fn read_row(bytes: &[u8], view: &mut View<'_>) -> Option<DesignCapturedPosition>
     };
     view.seek(read.end)?;
     let matrix = match view.u8()? {
-        0 => {
-            let offset = u64_from_index(view.position());
+        0 => Some(Located::read(view, |view| {
             let mut values = [FiniteReal::ZERO; 16];
-            let mut coefficients =
-                view.child(view.position(), view.position().checked_add(matrix::LEN)?)?;
             for value in &mut values {
-                *value = FiniteReal::new(coefficients.f64_le()?)?;
+                *value = FiniteReal::new(view.f64_le()?)?;
             }
-            view.seek(coefficients.position())?;
-            Some(Located {
-                value: values,
-                offset,
-            })
-        }
+            Some(values)
+        })?),
         1 => None,
         _ => return None,
     };

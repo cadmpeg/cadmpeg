@@ -25,13 +25,18 @@ default = [
   # generated: default formats
   "3dxml",
   "alibre",
+  "brep",
   "catia",
+  "catiav4",
+  "cgr",
   "creo",
   "dgn",
   "dwg",
+  "dxf",
   "edrawings",
   "f3d",
   "fcstd",
+  "ifc",
   "iges",
   "inventor",
   "ironcad",
@@ -39,19 +44,23 @@ default = [
   "nx",
   "onshape",
   "plasticity",
+  "pln",
   "prc",
   "pvz",
   "rhino",
   "rvt",
   "sat",
+  "scdoc",
   "shapr3d",
   "skp",
   "sldprt",
+  "slvs",
   "solidcraft",
   "solidedge",
   "step",
   "usd",
   "vwx",
+  "wire",
   "xt",
   "zw3d",
   # /generated: default formats
@@ -63,13 +72,18 @@ default = [
 # generated: format features
 3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
+brep = ["cadmpeg-registry/brep", "fcstd"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
+catiav4 = ["cadmpeg-registry/catiav4"]
+cgr = ["cadmpeg-registry/cgr"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwg = ["cadmpeg-registry/dwg"]
+dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
+ifc = ["cadmpeg-registry/ifc"]
 iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
@@ -77,24 +91,29 @@ jt = ["cadmpeg-registry/jt"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 plasticity = ["cadmpeg-registry/plasticity"]
+pln = ["cadmpeg-registry/pln"]
 prc = ["cadmpeg-registry/prc"]
 pvz = ["cadmpeg-registry/pvz"]
 rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]
 rvt = ["cadmpeg-registry/rvt"]
 sat = ["cadmpeg-registry/sat"]
+scdoc = ["cadmpeg-registry/scdoc"]
 shapr3d = ["cadmpeg-registry/shapr3d"]
 skp = ["cadmpeg-registry/skp"]
 sldprt = ["cadmpeg-registry/sldprt", "dep:cadmpeg-codec-sldprt"]
+slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
 usd = ["cadmpeg-registry/usd"]
 vwx = ["cadmpeg-registry/vwx"]
+wire = ["cadmpeg-registry/wire"]
 xt = ["cadmpeg-registry/xt"]
 zw3d = ["cadmpeg-registry/zw3d"]
 # /generated: format features
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true

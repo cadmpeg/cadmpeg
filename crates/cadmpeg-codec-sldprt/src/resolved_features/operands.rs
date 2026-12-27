@@ -1,10 +1,11 @@
 //! Scalar operand marker resolution over the link graph.
 
-use super::relation_table::{ArrayKind, LaneHandles};
+use super::relation_table::LaneHandles;
 use super::selections::{
     operand_accepts_marker, operand_allows_compatible_ordinal_fallback,
     operand_uses_compatible_ordinal,
 };
+use crate::design_read::relations::ArrayKind;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity, SketchInputKind,
@@ -63,11 +64,11 @@ pub(crate) fn resolve_scalar_operand_markers<'a>(
                 resolve(second_operand, &|id| id == first.id())
                     .map(|alternative| [*first, alternative]),
             ];
-            let mut alternatives = alternatives
+            let alternatives = alternatives
                 .into_iter()
                 .flatten()
                 .filter(|[left, right]| left.id() != right.id());
-            if let (Some(alternative), None) = (alternatives.next(), alternatives.next()) {
+            if let Some(alternative) = sole(alternatives) {
                 resolved[0] = Some(alternative[0]);
                 resolved[1] = Some(alternative[1]);
             }

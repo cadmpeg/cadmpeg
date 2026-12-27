@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reference-plane records and the planes their objects store.
 
+use crate::resolved_features::stream_votes::StreamVotes;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::records::{Feature, FeatureHistory, FeatureSource};
@@ -37,7 +38,9 @@ pub(crate) fn placed<const N: usize>(
         planes: planes.map(|(id, plane)| (id.to_owned(), plane)).into(),
         ..Datums::default()
     };
-    datums.place(histories, &[]).unwrap();
+    datums
+        .place(histories, &[], &mut StreamVotes::default())
+        .unwrap();
     datums
 }
 

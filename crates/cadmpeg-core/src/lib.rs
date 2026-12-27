@@ -9,6 +9,7 @@
 
 #[doc(hidden)]
 pub mod absent_key;
+pub mod agreement;
 pub mod body_count;
 pub mod bytes;
 pub mod collections;
@@ -42,6 +43,7 @@ pub mod scan;
 pub mod schema_docs;
 #[doc(hidden)]
 pub mod serde_erase;
+mod space;
 #[doc(hidden)]
 pub mod tag_only;
 #[doc(hidden)]

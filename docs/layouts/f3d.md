@@ -243,6 +243,22 @@ Parsed by:
 | 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the record stores the indexed header, ten zero bytes, and the projection flag at offset 21 |
 | 21 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 21 |
 
+## `sketch_derivation_prefix_v3`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 24 B
+
+Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 21 | 2 | `zero_pair` | `bytes[2]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 23 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 23 |
+
 ## `sketch_derivation_prefix_v4`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 25 B
@@ -4251,7 +4267,9 @@ Offsets are relative to the primary indexed header. The first GUID follows the c
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the 262-byte zero-body form, offsets 11 through 19 are zero |
 | 20 | 1 | `zero_body_marker` | `u8` | little | spec | offset 20 stores `u8 1`, offsets 21 through 35 are zero |
-| 21 | 15 | `zero_run_15` | `bytes[15]` | little | spec | offsets 21 through 35 are zero |
+| 21 | 8 | `prologue_zero_run_8` | `bytes[8]` | little | spec | offsets 21 through 28 are zero |
+| 29 | 1 | `prologue_flag` | `u8` | little | spec | offset 29 stores `u8 0` or `u8 1` |
+| 30 | 6 | `prologue_zero_run_6` | `bytes[6]` | little | spec | offsets 30 through 35 are zero |
 | 36 | 1 | `shared_metadata_marker` | `u8` | little | spec | offset 36 stores the shared-metadata marker |
 | 37 | 8 | `shared_metadata_record` | `u64` | little | spec | offset 37 its u64 record index |
 | 45 | 6 | `shared_metadata_field` | `bytes[6]` | little | spec | offset 45 the six-byte field |

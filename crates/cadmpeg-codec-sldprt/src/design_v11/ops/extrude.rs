@@ -16,10 +16,10 @@ use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, LimitOffset, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::{Picked, SetSelection};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::super::profile_check::Unchecked;
 use super::super::read::selections::Stored;
@@ -41,6 +41,8 @@ use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
     EndSpec, FaceCondition, SecondDirection, SecondEnd, Termination, WalkedFace,
 };
+use crate::sole::sole;
+use crate::stored::{millimetres, NATIVE_TO_IR};
 
 #[derive(Default)]
 pub(super) struct Losses {
@@ -443,6 +445,10 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
         reader.direction(claim, stored.is_some(), stated, swept.as_ref())
     };
+    let direction = spec
+        .filter(|_| !record.properties.contains_key("Direction"))
+        .and_then(|spec| reader.offset_direction(spec, sketch.as_ref(), direction.as_ref(), &span))
+        .or(direction);
     let side = direction.clone();
     let direction = match spec.filter(|_| !record.properties.contains_key("Direction")) {
         Some(spec) => reader.named_direction(spec, sketch.as_ref(), direction),
@@ -476,6 +482,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         SolidOutput {
             body: reader.form(false),
             boolean: Some(Boolean::NewBody),
+            ..SolidOutput::new()
         }
     } else {
         reader.output(sheet, op.as_ref(), false)
@@ -537,18 +544,16 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.out.extrudes.draft_sense.push(feature);
     }
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
-        loops: None,
         direction,
         origin,
         span: Some(span),
         draft,
-        fit: None,
         outside: cuts_outside.then_some(Dimension::Literal(true)),
-        sheet_cut: None,
-        output,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(
+            profile.unwrap_or_else(|| reader.unread_picks(super::EXTRUDE_PROFILE)),
+            output,
+        )
     }))
 }
 
@@ -562,6 +567,32 @@ const ENDS_AT: &str = "the face an extrude ends at";
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
 impl Reader<'_> {
+    /// The direction of the start offset of a symmetric extrude whose profile plane is not placed.
+    /// The extrude goes to both sides of its start, so only the offset has a side.
+    fn offset_direction(
+        &self,
+        spec: &EndSpec,
+        sketch: Option<&SketchId>,
+        direction: Option<&ExtrudeDirection>,
+        span: &Span<Length>,
+    ) -> Option<ExtrudeDirection> {
+        let symmetric = matches!(span, Span::Symmetric { .. });
+        let offset = spec.start == Some(StartCondition::Offset);
+        if !symmetric || !offset || spec.direction.is_some() || spec.travel.is_some() {
+            return None;
+        }
+        let known = sketch.zip(direction);
+        if known.is_some_and(|(sketch, side)| self.first_travel(sketch, side).is_some()) {
+            return None;
+        }
+        let [x, y, z] = spec.start_offset.as_ref()?.span?;
+        let offset = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
+        Some(ExtrudeDirection::Along {
+            direction: Box::new(super::datum::resolved(offset)),
+            lengths_along_normal: None,
+        })
+    }
+
     fn start_offset(
         &mut self,
         spec: &EndSpec,
@@ -627,7 +658,7 @@ impl Reader<'_> {
                 WalkedEntity::SketchPoint { held, .. } => start.point.or(held),
                 _ => start.point,
             });
-            vertex.resolved = point.and_then(model_point);
+            vertex.resolved = point.and_then(millimetres);
             ExtrudeOrigin::Point(vertex)
         })
     }
@@ -658,7 +689,7 @@ impl Reader<'_> {
                     return None;
                 };
                 let distance = read.stored_length(self.record, name)?;
-                offset_witness::solid(self, target, travel, distance * 1000.0)
+                offset_witness::solid(self, target, travel, distance * NATIVE_TO_IR)
             });
             if shown.is_some() && points.is_empty() {
                 self.inferred("definition.operation.value.span");
@@ -694,8 +725,7 @@ impl Reader<'_> {
             .into_iter()
             .find(|name| parameters.contains_key(*name));
         depth.or_else(|| {
-            let mut names = parameters.keys();
-            let name = names.next().filter(|_| names.next().is_none())?;
+            let name = sole(parameters.keys())?;
             Some(name.as_str())
         })
     }
@@ -980,7 +1010,7 @@ impl Reader<'_> {
         let depth = |limit: &Limit<Length>, lane: Option<f64>| match limit {
             Limit::Amount(amount) => {
                 let read = self.amount(amount).map(Length::get);
-                read.or_else(|| lane.map(|depth_m| depth_m * 1000.0))
+                read.or_else(|| lane.map(|depth_m| depth_m * NATIVE_TO_IR))
             }
             _ => None,
         };
@@ -1174,15 +1204,7 @@ impl Reader<'_> {
             | Termination::Body { condition, .. } => condition,
         };
         if *condition == FaceCondition::OffsetFromFace {
-            let offset = self
-                .depth(side)
-                .or_else(|| sole.then(|| self.sole_depth()).flatten());
-            match offset {
-                Some(offset) => {
-                    native_options.insert(face_offset(side), NativeOption::Length(offset));
-                }
-                None => self.unread("the offset of an extrude from its face"),
-            }
+            self.record_face_offset(side, sole, native_options);
         }
         let target = match termination {
             Termination::Face {
@@ -1227,6 +1249,18 @@ impl Reader<'_> {
         })
     }
 
+    fn record_face_offset(&mut self, side: usize, sole: bool, native_options: &mut NativeOptions) {
+        let offset = self
+            .depth(side)
+            .or_else(|| sole.then(|| self.sole_depth()).flatten());
+        match offset {
+            Some(offset) => {
+                native_options.insert(face_offset(side), NativeOption::Length(offset));
+            }
+            None => self.unread("the offset of an extrude from its face"),
+        }
+    }
+
     fn named_end(
         &mut self,
         condition: &str,
@@ -1241,14 +1275,7 @@ impl Reader<'_> {
             "ToFace" | "OffsetFromFace" => {
                 let reference = named_by("Face");
                 if condition == "OffsetFromFace" {
-                    if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
-                        native_options.insert(
-                            cadmpeg_ir::codec_name!("sldprt:face_offset"),
-                            NativeOption::Length(offset),
-                        );
-                    } else {
-                        self.unread("the offset of an extrude from its face");
-                    }
+                    self.record_face_offset(0, true, native_options);
                 }
                 let picks = named(std::iter::once(text(&reference?, None)))?;
                 Some(Limit::ToGeometry {
@@ -1297,8 +1324,7 @@ impl Reader<'_> {
     }
 
     fn sole_depth(&mut self) -> Option<Dimension<Length>> {
-        let mut names = self.record.parameters.keys();
-        let name = names.next().filter(|_| names.next().is_none())?;
+        let name = sole(self.record.parameters.keys())?;
         let depth = self.named_size(name.as_str(), &LENGTH, length)?;
         if let Dimension::Parameter(parameter) = &depth {
             let assumed = (self.feature.id.clone(), parameter.clone());
@@ -1309,7 +1335,7 @@ impl Reader<'_> {
     }
 
     fn lane_depth(&mut self, side: usize, depth_m: Option<f64>) -> Option<Dimension<Length>> {
-        let depth = PositiveLength::new(depth_m? * 1000.0)?;
+        let depth = PositiveLength::new(depth_m? * NATIVE_TO_IR)?;
         self.bind(DEPTHS[side][1], &LENGTH, Some(Length::from(depth)))
     }
 
@@ -1322,7 +1348,7 @@ impl Reader<'_> {
         let picked = picked.or_else(|| text(reference, None));
         let picks = named(std::iter::once(picked))?;
         let mut vertex = coincident(self.selection(picks));
-        vertex.resolved = point_m.and_then(model_point);
+        vertex.resolved = point_m.and_then(millimetres);
         Some(Limit::ToPoint(vertex))
     }
 
@@ -1394,10 +1420,6 @@ fn face_offset(side: usize) -> CodecName {
     } else {
         cadmpeg_ir::codec_name!("sldprt:second_face_offset")
     }
-}
-
-fn model_point([x, y, z]: [f64; 3]) -> Option<FinitePoint3> {
-    FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
 }
 
 fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {

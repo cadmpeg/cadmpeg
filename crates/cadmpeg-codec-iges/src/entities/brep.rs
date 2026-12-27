@@ -11,10 +11,10 @@ use cadmpeg_ir::unknown::part::Cause;
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::ProjectedGlobal;
 use crate::loss::IgesLossCode;
-use crate::parameter::ParameterRecord;
+use crate::parameter::{pointers::CurveUses, ParameterRecord};
+use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
@@ -212,11 +212,10 @@ fn topology_vertex(
     ctx.charge_entities(1, "iges_geometry_brep")?;
     candidate.geometry_mut().points.push(point);
     ctx.charge_entities(1, "iges_geometry_brep")?;
-    candidate.geometry_mut().vertices.push(Vertex {
-        id: vertex_id.clone(),
-        point: point_id,
-        tolerance: None,
-    });
+    candidate
+        .geometry_mut()
+        .vertices
+        .push(Vertex::new(vertex_id.clone(), point_id));
     Ok(Some(
         vertex_ids.entry((list, index)).or_insert(vertex_id).clone(),
     ))
@@ -269,9 +268,9 @@ fn project_pcurve_uses(
             metadata: PcurveMetadata::general(None, Some(parameter_range), checked_tolerance),
         });
         projected.push(PcurveUse {
-            pcurve: id,
             isoparametric: Some(*isoparametric),
             parameter_range: use_range,
+            ..PcurveUse::new(id)
         });
     }
     if traversal == Sense::Reversed {
@@ -895,8 +894,6 @@ fn stage_brep_body<'a, 'entry>(
 
                         ctx.charge_entities(1, "iges_geometry_brep")?;
                         candidate.geometry_mut().edges.push(Edge {
-                            id: id.clone(),
-                            carrier,
                             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                                 vertex_ids
                                     [&(edge_definition.start_list, edge_definition.start_index)]
@@ -904,7 +901,7 @@ fn stage_brep_body<'a, 'entry>(
                                 vertex_ids[&(edge_definition.end_list, edge_definition.end_index)]
                                     .clone(),
                             )),
-                            tolerance: None,
+                            ..Edge::new(id.clone(), carrier)
                         });
                         edge_ids.insert(edge_key, id.clone());
                         id
@@ -971,13 +968,14 @@ fn stage_brep_body<'a, 'entry>(
 
                     ctx.charge_entities(1, "iges_geometry_brep")?;
                     candidate.geometry_mut().coedges.push(Coedge {
-                        id: coedge_id.clone(),
-                        owner_loop: loop_id.clone(),
-                        edge: edge_id,
-                        radial_next: coedge_id,
-                        sense: use_sense,
                         pcurves: projected,
-                        use_curve: None,
+                        ..Coedge::new(
+                            coedge_id.clone(),
+                            loop_id.clone(),
+                            edge_id,
+                            coedge_id,
+                            use_sense,
+                        )
                     });
                 }
                 if !valid {
@@ -1020,9 +1018,8 @@ fn stage_brep_body<'a, 'entry>(
                         .map(|(vertex, after, pcurves)| {
                             let after = after?;
                             coedge_ids.contains(&after).then_some(AnchoredVertexUse {
-                                vertex,
-                                after,
                                 pcurves,
+                                ..AnchoredVertexUse::new(vertex, after)
                             })
                         })
                         .collect::<Option<Vec<_>>>()
@@ -1079,16 +1076,13 @@ fn stage_brep_body<'a, 'entry>(
             };
 
             ctx.charge_entities(1, "iges_geometry_brep")?;
-            candidate.geometry_mut().faces.push(Face {
-                id: face_id.clone(),
-                shell: shell_id.clone(),
-                surface: surface_id,
-                sense: face_sense,
-                loops: face_loops,
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            candidate.geometry_mut().faces.push(Face::new(
+                face_id.clone(),
+                shell_id.clone(),
+                surface_id,
+                face_sense,
+                face_loops,
+            ));
             consumed.insert(face_sequence);
         }
         if !valid {
@@ -1224,13 +1218,8 @@ fn stage_brep_body<'a, 'entry>(
 
     ctx.charge_entities(1, "iges_geometry_brep")?;
     candidate.geometry_mut().bodies.push(Body {
-        id: body_id,
-        kind: definition.kind,
         transform: definition.transform,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(body_id, definition.kind)
     });
     candidate.model_mut().finalize();
     Ok(StagedBrepBody {
@@ -1477,7 +1466,10 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(count) = record.count(1).filter(|count| *count > 0) else {
+        let Some(count) = record
+            .count(CurveUses::LOOP.count)
+            .filter(|count| *count > 0)
+        else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -1486,7 +1478,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let mut index = 2;
+        let mut index = CurveUses::LOOP.first();
         let mut uses = Vec::new();
         let mut needs = None;
         for _ in 0..count {
@@ -1507,13 +1499,20 @@ pub(super) fn project(
                 uses.clear();
                 break;
             };
-            let Some(pcurve_count) = record.count(index + 4) else {
+            let Some(pcurve_count) = CurveUses::LOOP
+                .pcurve_count(index)
+                .and_then(|at| record.count(at))
+            else {
                 uses.clear();
                 break;
             };
             let mut pcurves = Vec::new();
             for pcurve_index in 0..pcurve_count {
-                let isoparametric = match record.integer(index + 5 + pcurve_index * 2) {
+                let Some(at) = CurveUses::LOOP.pcurve(index, pcurve_index) else {
+                    pcurves.clear();
+                    break;
+                };
+                let isoparametric = match record.integer(at - 1) {
                     Some(1) => true,
                     Some(0) => false,
                     _ => {
@@ -1521,7 +1520,7 @@ pub(super) fn project(
                         break;
                     }
                 };
-                let Some(sequence) = pointer(record, index + 6 + pcurve_index * 2) else {
+                let Some(sequence) = pointer(record, at) else {
                     pcurves.clear();
                     break;
                 };
@@ -1590,7 +1589,10 @@ pub(super) fn project(
                 }
             };
             uses.push(use_);
-            index += 5 + pcurve_count * 2;
+            let Some(next) = CurveUses::LOOP.next(index, pcurve_count) else {
+                break;
+            };
+            index = next;
         }
         if uses.len() != count {
             match needs {
