@@ -1493,6 +1493,13 @@ joined through every admitted face. A calculated mass result does not transfer a
 charges a loss, because the field that marks it as current is not known. No field
 of the mass record transfers as a source attribute.
 
+`LargeText` symbol sets of the part and of its features transfer as design
+parameters with their current typed value, unit, description, owner, and part
+order. Symbols of the program, symbols with no name, and symbols of other owners
+are counted and left out. Unread symbol layouts use `NeuPrtSld.attributes`. A
+number with an unknown unit transfers without a quantity. A parameter that a
+relation of its set names transfers with an unread expression. Synthetic tests
+cover both symbol layouts and each refusal.
 
 ## Complete cone, torus, and sphere rows
 

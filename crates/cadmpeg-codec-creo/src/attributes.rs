@@ -12,7 +12,7 @@ pub(crate) enum Value<'a> {
     Text(&'a [u8]),
     Real(Option<f64>),
     Logical(Option<bool>),
-    Other,
+    Integer(Option<i64>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,20 +31,23 @@ impl Integer {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Attribute<'a> {
-    pub(super) name: &'a [u8],
-    pub(super) value: Value<'a>,
-    pub(super) owner: Option<u32>,
-    pub(super) owner_type: Option<u32>,
-    pub(super) unit: &'a [u8],
-    pub(super) offset: usize,
-    pub(super) end: usize,
+pub(crate) struct Attribute<'a> {
+    pub(crate) name: &'a [u8],
+    pub(crate) value: Value<'a>,
+    /// The magnitude of the stored owner number.
+    pub(crate) owner: Option<u32>,
+    /// Whether the stored owner number has a minus sign.
+    pub(crate) negative_owner: bool,
+    pub(crate) owner_type: Option<u32>,
+    pub(crate) unit: &'a [u8],
+    pub(crate) offset: usize,
+    pub(crate) end: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct TableUnread {
-    pub(super) cause: Cause,
-    pub(super) why: &'static str,
+pub(crate) struct TableUnread {
+    pub(crate) cause: Cause,
+    pub(crate) why: &'static str,
 }
 
 impl TableUnread {
@@ -58,7 +61,7 @@ impl TableUnread {
 
 pub(crate) type AttributeTable<'a> = Result<Vec<Option<Attribute<'a>>>, TableUnread>;
 
-pub(super) fn attributes<'a>(
+pub(crate) fn attributes<'a>(
     ctx: &DecodeContext<'_>,
     mut section: View<'a>,
 ) -> Result<AttributeTable<'a>, CodecError> {
@@ -125,6 +128,7 @@ fn prototype<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
     let value = typed_value(view, kind, true)?;
     expect(view, b"\xe0\x01ref_id\0")?;
     framing(view)?;
+    let negative_owner = view.unread().first() == Some(&0xf5);
     let owner = integer(view)?.value();
     expect(view, b"\xe0\x01ref_type\0")?;
     let owner_type = integer(view)?.value();
@@ -140,6 +144,7 @@ fn prototype<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
         name,
         value,
         owner,
+        negative_owner,
         owner_type,
         unit,
         offset,
@@ -161,6 +166,7 @@ fn positional<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
         expect(view, b"\xf1\xf7")?;
         stated(view)?;
     }
+    let negative_owner = view.unread().first() == Some(&0xf5);
     let owner = integer(view)?.value();
     let owner_type = integer(view)?.value();
     text(view)?;
@@ -170,6 +176,7 @@ fn positional<'a>(view: &mut View<'a>) -> Option<Attribute<'a>> {
         name,
         value,
         owner,
+        negative_owner,
         owner_type,
         unit,
         offset,
@@ -192,10 +199,7 @@ fn typed_value<'a>(view: &mut View<'a>, kind: u32, labeled: bool) -> Option<Valu
     Some(match kind {
         0x32 => real(view)?,
         0x33 => Value::Text(text(view)?),
-        0x34 => {
-            integer(view)?;
-            Value::Other
-        }
+        0x34 => Value::Integer(signed_integer(view)?.0),
         0x35 => Value::Logical(match integer(view)? {
             Integer::Value(0) => Some(false),
             Integer::Value(1) => Some(true),

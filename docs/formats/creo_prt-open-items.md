@@ -2244,6 +2244,23 @@ it again without a calculation. Compare `revnum`, `vrevnum`, and each `attr` wit
 the stored geometry revision, and compare the units of each measure with
 `unit_arr`.
 
+### PP-4072. Origin, unit identifier, and name of a `LargeText` symbol
+
+**Question.** Which bits of `attr` state that the program made a symbol? Which
+unit does each `unit_id` name? Where is the name of a symbol whose `name` is
+empty?
+
+**Known.** `creo_prt.md` §8.12 separates the parameters of the part by table,
+`sym_class` 39, and the bits `0x00088000` of `attr`. It reads `unit_id` 0 as inch and
+8 as millimetre: these are the readings that agree with the thread text of a hole
+table, where the pitch and the diameter occur as numbers and in the thread name. A
+symbol with an empty name can hold text, and the decoder leaves it out.
+
+**Need.** Save one part before and after each of these changes, and compare the
+symbol rows: add a parameter, designate it, set its unit to each available unit,
+and add a parameter through a hole table. A table in the file that names the unit
+identifiers or the empty names also answers its part of the question.
+
 ### PP-4065. Other `#UGC:2` intervening tokens and model-kind suffixes
 
 **Question.** What do `#UGC:2` intervening decimal tokens outside `800` and
