@@ -10,10 +10,12 @@
 //! placement.
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::declared_measures::{DeclaredMeasure, DeclaredTarget};
 use cadmpeg_ir::geometry::placement::image::Linear;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Body;
@@ -21,7 +23,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::dialect::StepSchema;
-use crate::loss::StepLossCode;
+use crate::loss::{measure_not_written, told, StepLossCode};
 
 mod occurrences;
 
@@ -43,7 +45,8 @@ pub(crate) fn placed_bodies<'ir>(
     let (split, mut losses) = occurrences::placed_occurrences(ctx, ir, schema)?;
     let placements = (split.geometry.bodies.iter())
         .filter_map(|body| Some((body.id.clone(), stated_in_geometry(body)?)))
-        .collect();
+        .collect::<BTreeMap<_, _>>();
+    let mut images: BTreeSet<_> = placements.keys().cloned().collect();
     let placed =
         cadmpeg_lower::placed_bodies::placed_bodies(ctx, &split, "step:writer", placements)?;
     if schema.supports_operator_3d() {
@@ -60,19 +63,34 @@ pub(crate) fn placed_bodies<'ir>(
          finite range",
         placed.untoleranced,
     ));
-    if !placed.reduced.is_empty() {
-        let reduced = placed.reduced.iter().map(String::as_str);
-        losses.push(StepLossCode::ProceduralReducedToCarrier.note(format!(
-            "{} procedural definition(s) of bodies under a scale or a reflection were reduced to \
-             their placed solved carriers: {}",
-            placed.reduced.len(),
-            reduced.collect::<Vec<_>>().join(", ")
-        )));
+    losses.extend(told(
+        StepLossCode::ProceduralReducedToCarrier,
+        "procedural definition(s)",
+        "of bodies under a scale or a reflection were reduced to their placed solved carriers",
+        &placed.reduced,
+    ));
+    for (body, _) in &placed.kept {
+        images.remove(body);
     }
-    let document = match placed.document {
+    let mut document = match placed.document {
         Cow::Owned(document) => Cow::Owned(document),
         Cow::Borrowed(_) => split,
     };
+    let of_image = |measure: &DeclaredMeasure| {
+        matches!(&measure.target, DeclaredTarget::Bodies { bodies }
+            if bodies.iter().any(|body| images.contains(body)))
+    };
+    if document.model.declared_measures.iter().any(of_image) {
+        let measures = &mut document.to_mut().model.declared_measures;
+        let (dropped, own) = std::mem::take(measures).into_iter().partition(of_image);
+        *measures = own;
+        let reason = "a target body is written as its image under a scale or a reflection";
+        losses.extend(
+            dropped
+                .iter()
+                .map(|measure| measure_not_written(measure, reason)),
+        );
+    }
     Ok((document, losses))
 }
 

@@ -286,7 +286,7 @@ fn typed_parallel_offset(
             Picked::new(target),
         ))),
         value: Some(ScalarDimension::Length(Dimension::Literal(offset))),
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let ref_normal = if flipped_ref {
         parent_plane.normal.reversed()
@@ -349,10 +349,9 @@ pub(crate) fn project(
                     };
                     let assumed = typed.is_none();
                     feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                        element: DatumElement::Plane(typed.unwrap_or(plane)),
-                        link: None,
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
+                        ..Datum::new(DatumElement::Plane(typed.unwrap_or(plane)))
                     }));
                     if !unread.is_empty() {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);

@@ -16,7 +16,6 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchConstraint,
     SketchEntity, SketchRelation,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Point2;
@@ -258,16 +257,12 @@ impl Keypoints {
                     .collect();
                 ctx.charge_entities(1, "project Solid Edge sketch keypoint entity")?;
                 out.entities.push(SketchEntity {
-                    id: id.clone(),
-                    sketch: self.sketch.clone(),
-                    definition: EntityDefinition::Free(PlanarCurve::Point(position)),
                     roles,
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                    native_ref: None,
+                    ..SketchEntity::new(
+                        id.clone(),
+                        self.sketch.clone(),
+                        EntityDefinition::Free(PlanarCurve::Point(position)),
+                    )
                 });
                 if kind == PointKind::Midpoint {
                     let ns =
@@ -334,16 +329,7 @@ pub(super) fn make_constraint(
     sketch: SketchId,
     relation: SketchRelation<Planar>,
 ) -> SketchConstraint<Planar> {
-    SketchConstraint {
-        id,
-        sketch,
-        relation,
-        name: None,
-        active: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }
+    SketchConstraint::new(id, sketch, relation)
 }
 
 pub(super) fn aligned_to_x(dx: f64, dy: f64) -> bool {

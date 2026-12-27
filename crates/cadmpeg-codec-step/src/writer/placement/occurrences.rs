@@ -20,11 +20,11 @@ use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::geometry::placement::image::Linear;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AttributeId, BodyId, CurveId, EdgeId, FaceId, OccurrenceId, PmiId,
     PointId, ProductDefinitionId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
@@ -462,8 +462,8 @@ impl Splitter<'_> {
                         .cloned()
                         .unwrap_or_else(|| occ_id.clone());
                     steps.push(cadmpeg_ir::design::selection::PathStep {
-                        occurrence: StepRef::Occurrence(mapped),
                         configuration: step.configuration.clone(),
+                        ..cadmpeg_ir::design::selection::PathStep::new(StepRef::Occurrence(mapped))
                     });
                 }
                 let bodies = ib
@@ -477,8 +477,8 @@ impl Splitter<'_> {
                     })
                     .collect();
                 Some(InstanceBodies {
-                    occurrence: OccurrencePath(steps),
                     bodies,
+                    ..InstanceBodies::new(OccurrencePath(steps))
                 })
             })
             .collect();
@@ -504,10 +504,10 @@ impl Splitter<'_> {
     fn clone_metadata(&mut self, id_map: &HashMap<String, String>, tag: &str, key: SimilarityKey) {
         // Appearance bindings (unqualified by path/state).
         for binding in self.orig_appearances {
-            if binding.target.path.is_some() || binding.target.state.is_some() {
+            let Some(entity) = binding.target.current() else {
                 continue;
-            }
-            let Some(new_entity) = remap_appearance_target(&binding.target.entity, id_map) else {
+            };
+            let Some(new_entity) = remap_appearance_target(entity, id_map) else {
                 continue;
             };
             let suffix = format!("{tag}-{}", self.next_meta);
@@ -541,10 +541,10 @@ impl Splitter<'_> {
 
         // Source attributes (unqualified by path/state).
         for attr in self.orig_attributes {
-            if attr.target.path.is_some() || attr.target.state.is_some() {
+            let Some(entity) = attr.target.current() else {
                 continue;
-            }
-            let Some(new_entity) = remap_attribute_target(&attr.target.entity, id_map) else {
+            };
+            let Some(new_entity) = remap_attribute_target(entity, id_map) else {
                 continue;
             };
             let suffix = format!("{tag}-{}", self.next_meta);

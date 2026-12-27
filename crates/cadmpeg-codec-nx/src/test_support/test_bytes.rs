@@ -48,15 +48,9 @@ pub(crate) fn attach_test_body_surface(
     let region_id = RegionId::mint(format!("{body_id}:region")).expect("identity grammar");
     let shell_id = ShellId::mint(format!("{body_id}:shell")).expect("identity grammar");
     if !ir.geometry.bodies.iter().any(|body| body.id == *body_id) {
-        ir.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry
+            .bodies
+            .push(Body::new(body_id.clone(), BodyKind::Solid));
         ir.geometry.regions.push(Region::new(
             region_id.clone(),
             body_id.clone(),
@@ -70,16 +64,13 @@ pub(crate) fn attach_test_body_surface(
             .shells
             .push(Shell::new(shell_id.clone(), region_id));
     }
-    ir.geometry.faces.push(Face {
-        id: face_id,
-        shell: shell_id,
+    ir.geometry.faces.push(Face::new(
+        face_id,
+        shell_id,
         surface,
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+    ));
 }
 
 pub(crate) fn base_record(code: u8, xmt: u32, node_id: u32, references: &[u32]) -> Vec<u8> {

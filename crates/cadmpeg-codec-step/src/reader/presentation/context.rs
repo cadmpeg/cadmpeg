@@ -8,8 +8,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, OccurrenceId, ProductDefinitionId, VertexId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::tessellation::{Meshed, TessellationId};
 
 use super::super::{named_parameter, RecordExt, ValueExt};
@@ -420,10 +420,7 @@ fn to_occurrence_path(steps: &[OccurrenceId]) -> OccurrencePath {
         steps
             .iter()
             .cloned()
-            .map(|occurrence| PathStep {
-                occurrence: StepRef::Occurrence(occurrence),
-                configuration: None,
-            })
+            .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence)))
             .collect(),
     )
 }

@@ -321,7 +321,7 @@ fn contour(operation: &Operation, sketches: SketchData<'_>) -> Projected<sheet::
         bend: sheet::BendSpec {
             radius: Some(Dimension::Literal(*inside_radius)),
             radius_side: Some(sheet::RadiusSide::Inside),
-            relief: None,
+            ..sheet::BendSpec::new()
         },
         vertex_bends: Vec::new(),
         rule: None,

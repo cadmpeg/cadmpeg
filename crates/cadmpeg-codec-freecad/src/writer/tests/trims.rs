@@ -272,8 +272,8 @@ fn tube(from: f64, normal_reversed: bool) -> CadIr {
     ir
 }
 
-/// The solid cylinder on four rational arcs, each with its own end poles. The
-/// last join has one more pole, which belongs to no span. The last three arcs
+/// The solid cylinder on four rational arcs, each with its own end poles and
+/// twice the weights of the arc before it. The last join has one more pole, which belongs to no span. The last three arcs
 /// of the side have `reach` times the radius of the first. The lower curve in
 /// the parameters of the side has two knots that the interval of the edge does
 /// not tell apart.
@@ -291,10 +291,11 @@ fn joined_tube(reach: f64) -> CadIr {
                 poles.push((Point3::new(0.0, 0.0, z), 1.0));
             }
             let radius = CYLINDER_RADIUS * if arc == 0 { 1.0 } else { reach };
+            let factor = f64::from(1_u8 << arc);
             for (step, weight) in [(0.0, 1.0), (0.5, half), (1.0, 1.0)] {
                 let (sin, cos) = ((f64::from(arc) + step) * PI / 2.0).sin_cos();
                 let out = radius / weight;
-                poles.push((Point3::new(out * cos, out * sin, z), weight));
+                poles.push((Point3::new(out * cos, out * sin, z), weight * factor));
             }
         }
         poles
@@ -465,6 +466,42 @@ fn a_surface_with_a_jump_leaves_out_its_face_alone() {
         let surface = surface.and_then(|surface| surface.geometry.solved());
         matches!(surface, Some(SolvedSurfaceGeometry::Plane(_)))
     }));
+}
+
+#[test]
+fn a_surface_with_a_weight_that_is_not_positive_leaves_out_its_face_alone() {
+    let mut ir = joined_tube(1.0);
+    let id = ir.geometry.faces[side(&ir)].surface.clone();
+    let carrier = ir.geometry.surfaces.iter_mut().find(|s| s.id == id);
+    let carrier = carrier.expect("the side");
+    let Some(SolvedSurfaceGeometry::Nurbs(spline)) = carrier.geometry.solved() else {
+        panic!("the side is a spline")
+    };
+    let rows = |value: &dyn Fn(usize, usize) -> f64| -> Vec<Vec<f64>> {
+        let row = |u| (0..spline.v_count()).map(|v| value(u, v)).collect();
+        (0..spline.u_count()).map(row).collect()
+    };
+    let poles = (0..spline.u_count()).map(|u| {
+        let row = (0..spline.v_count()).map(|v| spline.pole(u, v).expect("a pole"));
+        row.collect()
+    });
+    let weights = rows(&|u, v| {
+        let weight = spline.weight(u, v).expect("a weight").get();
+        if u == 1 {
+            -weight
+        } else {
+            weight
+        }
+    });
+    let surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(2, spline.u_knots().to_vec(), false),
+        NurbsSurfaceAxis::new(1, spline.v_knots().to_vec(), false),
+        NurbsPoleGrid::from_lanes(poles.collect(), Some(weights)).expect("a grid"),
+        false,
+    );
+    carrier.geometry =
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.expect("a surface")));
+    assert_eq!(read_back(&ir).faces.len(), 2);
 }
 
 #[test]

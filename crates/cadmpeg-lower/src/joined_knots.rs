@@ -1,120 +1,237 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The knots of a spline in a format that admits no inner multiplicity above
-//! the degree.
+//! The knots and poles of a spline as a record can state them that admits no
+//! interior multiplicity above the degree.
 
-/// The distinct knots of one direction, their multiplicities, and the ascending
-/// indices of the poles that the record leaves out.
+use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
+use cadmpeg_ir::math::Point3;
+
+/// One parameter direction of a spline as its record states it.
+pub struct Joined {
+    /// The distinct knots.
+    pub knots: Vec<f64>,
+    /// The multiplicity of each of them.
+    pub multiplicities: Vec<usize>,
+    /// The poles that the record states, each with the factor of its weight.
+    pub poles: Vec<(usize, f64)>,
+}
+
+/// One parameter direction of a spline: its knots and its rows of poles.
 ///
-/// ISO 10303-42 and the OCCT B-rep admit no inner multiplicity above `degree`.
-/// A join of a higher multiplicity between two poles that are the same, by
-/// `same_pole`, is a join of multiplicity `degree` at one of them. The other
-/// poles of a multiplicity above `degree + 1` belong to no span.
-pub fn joined_knots(
-    knots: &[f64],
-    degree: u32,
-    periodic: bool,
-    same_pole: impl Fn(usize, usize) -> bool,
-) -> (Vec<f64>, Vec<usize>, Vec<usize>) {
-    let mut runs: Vec<(f64, usize)> = Vec::new();
-    for &knot in knots {
-        match runs.last_mut() {
-            Some((value, multiplicity)) if *value == knot => *multiplicity += 1,
-            _ => runs.push((knot, 1)),
-        }
+/// ISO 10303-42 and the OCCT B-rep admit no weight that is not positive, and no
+/// interior multiplicity above the degree. At an interior knot of a higher
+/// multiplicity the spline has two pieces with no pole in common. The further
+/// poles of a multiplicity above the degree plus one belong to no span.
+pub struct Direction<'a, F> {
+    /// The knots, each as often as its multiplicity.
+    pub knots: &'a [f64],
+    /// The degree.
+    pub degree: usize,
+    /// Whether the spline repeats outside its domain.
+    pub periodic: bool,
+    /// The number of rows, which the knots go with.
+    pub rows: usize,
+    /// The number of poles in a row.
+    pub across: usize,
+    /// The largest gap between two pieces that meet.
+    pub tolerance: f64,
+    /// The pole of a row at a place across, with its weight.
+    pub pole: F,
+}
+
+/// An interior knot with a piece of the spline on each side.
+struct Break {
+    knot: f64,
+    /// The last row of the piece before the knot.
+    last: usize,
+    /// The first row of the piece after it.
+    first: usize,
+}
+
+/// The distinct values of `knots` and the number of times that each stands.
+pub fn knot_runs(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
+    let runs = knots.chunk_by(|left, right| left == right);
+    runs.map(|run| (run[0], run.len())).unzip()
+}
+
+/// The direction of `n`.
+pub fn curve_direction(
+    n: &NurbsCurve,
+    tolerance: f64,
+) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
+    Direction {
+        knots: n.knots(),
+        degree: index_from_u32(n.degree()),
+        periodic: n.periodic(),
+        rows: n.pole_count(),
+        across: 1,
+        tolerance,
+        pole: |row: usize, _: usize| match n.pole_rows() {
+            NurbsPoles3::Polynomial { points } => (points[row].get(), 1.0),
+            NurbsPoles3::Rational { points } => (points[row].point.get(), points[row].weight.get()),
+        },
     }
-    let mut left_out = Vec::new();
-    let count = runs.len();
-    if let (false, Ok(degree @ 1..), 2..) = (periodic, usize::try_from(degree), count) {
-        let mut before = 0;
-        for (index, (_, multiplicity)) in runs.iter_mut().enumerate() {
-            let stated = *multiplicity;
-            if let Some(spare) = stated
-                .checked_sub(degree)
-                .and_then(|over| over.checked_sub(1))
-            {
-                let inner = index > 0 && index + 1 < count;
-                let joined = inner && same_pole(before - 1, before + spare);
-                let dropped = spare + usize::from(joined);
-                left_out.extend(before..before + dropped);
-                *multiplicity -= dropped;
+}
+
+/// The `u` direction of `n`, or its `v` direction.
+pub fn surface_direction(
+    n: &NurbsSurface,
+    along_u: bool,
+    tolerance: f64,
+) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
+    let (knots, degree, periodic, rows, across) = if along_u {
+        let (rows, across) = (n.u_count(), n.v_count());
+        (n.u_knots(), n.u_degree(), n.u_periodic(), rows, across)
+    } else {
+        let (rows, across) = (n.v_count(), n.u_count());
+        (n.v_knots(), n.v_degree(), n.v_periodic(), rows, across)
+    };
+    Direction {
+        knots,
+        degree: index_from_u32(degree),
+        periodic,
+        rows,
+        across,
+        tolerance,
+        pole: move |row: usize, across: usize| {
+            if along_u {
+                weighted_pole(n, row, across)
+            } else {
+                weighted_pole(n, across, row)
             }
-            before += stated;
-        }
+        },
     }
-    let (values, multiplicities) = runs.into_iter().unzip();
-    (values, multiplicities, left_out)
+}
+
+/// The pole of `n` at a row and a column, with its weight.
+pub fn weighted_pole(n: &NurbsSurface, u: usize, v: usize) -> (Point3, f64) {
+    match n.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => (rows[u][v].get(), 1.0),
+        NurbsPoleGrid::Rational { rows } => (rows[u][v].point.get(), rows[u][v].weight.get()),
+    }
+}
+
+impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
+    fn breaks(&self) -> impl Iterator<Item = Break> + '_ {
+        let mut before = 0;
+        let runs = self.knots.chunk_by(|left, right| left == right);
+        runs.filter_map(move |run| {
+            let start = before;
+            before += run.len();
+            let interior = start > 0 && before < self.knots.len();
+            (interior && run.len() > self.degree && !self.periodic && self.degree > 0).then(|| {
+                Break {
+                    knot: run[0],
+                    last: start - 1,
+                    first: before - self.degree - 1,
+                }
+            })
+        })
+    }
+
+    /// Whether the last row before `at` is the first row after it, within the
+    /// tolerance. A weight that departs from the ratio of the rows by a share
+    /// moves a point of the spline by no more than that share of twice the
+    /// extent of the poles.
+    fn meets(&self, at: &Break) -> bool {
+        let (mut ratio, mut gap, mut share) = (None, 0.0_f64, 0.0_f64);
+        for across in 0..self.across {
+            let (last, last_weight) = (self.pole)(at.last, across);
+            let (first, first_weight) = (self.pole)(at.first, across);
+            let ratio = *ratio.get_or_insert(last_weight / first_weight);
+            let departure = (first_weight * ratio / last_weight - 1.0).abs();
+            if !departure.is_finite() {
+                return false;
+            }
+            share = share.max(departure);
+            gap = gap.max(last.distance(first));
+        }
+        if share > 0.0 {
+            gap += 2.0 * share * self.extent();
+        }
+        gap <= self.tolerance
+    }
+
+    fn poles(&self) -> impl Iterator<Item = (Point3, f64)> + '_ {
+        let places = (0..self.rows).flat_map(move |row| (0..self.across).map(move |at| (row, at)));
+        places.map(move |(row, at)| (self.pole)(row, at))
+    }
+
+    /// The diagonal of the box around the poles.
+    fn extent(&self) -> f64 {
+        let mut poles = self.poles().map(|(pole, _)| pole);
+        let Some(head) = poles.next() else {
+            return 0.0;
+        };
+        let (low, high) = poles.fold((head, head), |(low, high), pole| {
+            (
+                Point3::new(low.x.min(pole.x), low.y.min(pole.y), low.z.min(pole.z)),
+                Point3::new(high.x.max(pole.x), high.y.max(pole.y), high.z.max(pole.z)),
+            )
+        });
+        low.distance(high)
+    }
+
+    /// The parameter ranges of the parts that do not meet each other. One range
+    /// for a spline without a gap.
+    pub fn pieces(&self) -> Vec<[f64; 2]> {
+        let Some((&start, &end)) = (self.knots.get(self.degree)).zip(self.knots.get(self.rows))
+        else {
+            return Vec::new();
+        };
+        let mut pieces = Vec::new();
+        let mut from = start;
+        for at in self.breaks().filter(|at| !self.meets(at)) {
+            pieces.push([from, at.knot]);
+            from = at.knot;
+        }
+        pieces.push([from, end]);
+        pieces
+    }
+
+    /// The direction as a record states it. Where two pieces meet, the record
+    /// states the row that they share once, and the weights of the second piece
+    /// take the ratio of the first. `None` for a spline that no record states.
+    pub fn joined(&self) -> Option<Joined> {
+        let (knots, mut multiplicities) = knot_runs(self.knots);
+        let (mut next, mut end) = (0, self.rows);
+        if let (false, 1.., [first, interior @ .., last]) =
+            (self.periodic, self.degree, &mut multiplicities[..])
+        {
+            let full = self.degree + 1;
+            next = *first - full.min(*first);
+            end -= *last - full.min(*last);
+            for multiplicity in [first, last] {
+                *multiplicity = full.min(*multiplicity);
+            }
+            for multiplicity in interior {
+                *multiplicity = self.degree.min(*multiplicity);
+            }
+        }
+        let mut poles = Vec::with_capacity(self.rows);
+        let mut factor = 1.0;
+        for at in self.breaks() {
+            if !self.meets(&at) {
+                return None;
+            }
+            poles.extend((next..=at.last).map(|pole| (pole, factor)));
+            factor *= (self.pole)(at.last, 0).1 / (self.pole)(at.first, 0).1;
+            next = at.first + 1;
+        }
+        poles.extend((next..end).map(|pole| (pole, factor)));
+        let stated = poles
+            .iter()
+            .flat_map(|(row, _)| (0..self.across).map(move |at| (*row, at)));
+        let positive = stated
+            .into_iter()
+            .all(|(row, at)| (self.pole)(row, at).1 > 0.0);
+        positive.then_some(Joined {
+            knots,
+            multiplicities,
+            poles,
+        })
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::joined_knots;
-
-    /// The value at `t` by the Cox-de Boor recursion, which has a value for each
-    /// multiplicity.
-    fn value(knots: &[f64], degree: usize, poles: &[f64], t: f64) -> f64 {
-        fn basis(knots: &[f64], index: usize, degree: usize, t: f64) -> f64 {
-            if degree == 0 {
-                return f64::from(u8::from(knots[index] <= t && t < knots[index + 1]));
-            }
-            let part = |from: usize, up: bool| {
-                let width = knots[from + degree] - knots[from];
-                if width == 0.0 {
-                    return 0.0;
-                }
-                let share = (t - knots[from]) / width;
-                let share = if up { share } else { 1.0 - share };
-                share * basis(knots, from, degree - 1, t)
-            };
-            part(index, true) + part(index + 1, false)
-        }
-        let each = poles.iter().enumerate();
-        each.map(|(index, pole)| pole * basis(knots, index, degree, t))
-            .sum()
-    }
-
-    #[test]
-    fn a_pole_of_no_span_is_left_out_and_the_curve_keeps_its_values() {
-        for (runs, poles, written) in [
-            // One spare pole at each end, and a join of the same poles.
-            (
-                vec![(0.0, 4), (1.0, 3), (2.0, 4)],
-                vec![9.0, 1.0, 5.0, 2.0, 2.0, 7.0, 3.0, 9.0],
-                vec![3, 2, 3],
-            ),
-            // Two spare poles between the same poles.
-            (
-                vec![(0.0, 3), (1.0, 5), (2.0, 3)],
-                vec![1.0, 5.0, 2.0, 9.0, 9.0, 2.0, 7.0, 3.0],
-                vec![3, 2, 3],
-            ),
-            // A spare pole inside a jump, which stays.
-            (
-                vec![(0.0, 3), (1.0, 4), (2.0, 3)],
-                vec![1.0, 5.0, 2.0, 9.0, 4.0, 7.0, 3.0],
-                vec![3, 3, 3],
-            ),
-        ] {
-            let expand = |values: &[f64], counts: &[usize]| {
-                let runs = values.iter().zip(counts);
-                runs.flat_map(|(value, count)| vec![*value; *count])
-                    .collect::<Vec<_>>()
-            };
-            let (values, counts): (Vec<_>, Vec<_>) = runs.into_iter().unzip();
-            let knots = expand(&values, &counts);
-            let (values, counts, left_out) =
-                joined_knots(&knots, 2, false, |a, b| poles[a] == poles[b]);
-            assert_eq!(counts, written);
-            let short = expand(&values, &counts);
-            let kept = poles.iter().enumerate();
-            let kept = kept
-                .filter(|(index, _)| !left_out.contains(index))
-                .map(|(_, pole)| *pole)
-                .collect::<Vec<_>>();
-            assert_eq!(kept.len() + 3, short.len());
-            for t in [0.0, 0.25, 0.75, 1.0, 1.5, 1.9] {
-                let (left, right) = (value(&knots, 2, &poles, t), value(&short, 2, &kept, t));
-                assert!((left - right).abs() < 1.0e-12, "{t}: {left} {right}");
-            }
-        }
-    }
-}
+mod tests;

@@ -2516,9 +2516,7 @@ pub(crate) fn component_path_names_contained(body: &[u8], placement: u64, target
     let Some((members, _)) = occurrence_path_members(body) else {
         return false;
     };
-    let Some(elements) =
-        ordered_contained_elements(&members).or_else(|| nested_contained_elements(&members))
-    else {
+    let Some(elements) = contained_elements(&members) else {
         return false;
     };
     elements.placement_record_index == placement
@@ -2742,8 +2740,7 @@ pub(crate) fn contained_component_path_pose(
     serializer_magic: Option<u32>,
 ) -> Option<ContainedPathPose> {
     if let Some((members, at)) = occurrence_path_members(body) {
-        let elements =
-            ordered_contained_elements(&members).or_else(|| nested_contained_elements(&members))?;
+        let elements = contained_elements(&members)?;
         if body.get(at) != Some(&0) {
             return None;
         }
@@ -3002,12 +2999,9 @@ pub(crate) fn local_component_path(body: &[u8]) -> Option<Vec<u64>> {
 
 pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
     if let Some((members, _)) = occurrence_path_members(body) {
-        let (elements, nested) = match ordered_contained_elements(&members) {
-            Some(elements) => (elements, false),
-            None => (nested_contained_elements(&members)?, true),
-        };
+        let elements = contained_elements(&members)?;
         return Some(ContainedPath {
-            contained_record_index: (!nested).then_some(elements.contained_record_index),
+            contained_record_index: (!elements.nested).then_some(elements.contained_record_index),
             placement_record_index: elements.placement_record_index,
             owner_record_indices: elements.owner_record_indices,
         });
@@ -3042,11 +3036,11 @@ fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
 pub(crate) fn contained_pose_is_nested(
     pose: &cadmpeg_f3d_native::records::xref::XrefContainedPose,
 ) -> bool {
-    occurrence_path_members(&pose.frame_bytes)
-        .is_some_and(|(members, _)| nested_contained_elements(&members).is_some())
-        || legacy_occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
-            parse_legacy_contained_members(&members).is_some_and(|summary| summary.nested)
-        })
+    occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
+        contained_elements(&members).is_some_and(|elements| elements.nested)
+    }) || legacy_occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
+        parse_legacy_contained_members(&members).is_some_and(|summary| summary.nested)
+    })
 }
 
 pub(crate) fn component_path_has_inline_local_type(body: &[u8]) -> bool {
@@ -3058,6 +3052,8 @@ pub(crate) fn component_path_has_inline_local_type(body: &[u8]) -> bool {
 }
 
 struct ContainedElements<'a> {
+    /// The component and the contained occurrence have different roles.
+    nested: bool,
     role: &'a str,
     component_record_index: u64,
     contained_record_index: u64,
@@ -3065,21 +3061,10 @@ struct ContainedElements<'a> {
     owner_record_indices: Vec<u64>,
 }
 
-fn ordered_contained_elements(members: &PathMembers) -> Option<ContainedElements<'_>> {
-    contained_elements(members, false)
-}
-
-fn nested_contained_elements(members: &PathMembers) -> Option<ContainedElements<'_>> {
-    contained_elements(members, true)
-}
-
-fn contained_elements(members: &PathMembers, nested: bool) -> Option<ContainedElements<'_>> {
+fn contained_elements(members: &PathMembers) -> Option<ContainedElements<'_>> {
     let [(first, _), (second, _), (third, _), rest @ ..] = members.as_slice() else {
         return None;
     };
-    if nested && first.local().is_none() && second.local().is_none() {
-        return None;
-    }
     let (component, contained, placement, owners) = if first.local().is_some() {
         if second.local().is_some() {
             let [(component, _), (contained, _)] = members.get(members.len().checked_sub(2)?..)?
@@ -3104,10 +3089,12 @@ fn contained_elements(members: &PathMembers, nested: bool) -> Option<ContainedEl
         cross_document_target(component, COMPONENT_GUID)?;
     let (contained_record_index, role) =
         cross_document_target(contained, OCCURRENCE_PLACEMENT_TYPE_GUID)?;
-    if (component_role != role) != nested {
+    let nested = component_role != role;
+    if nested && first.local().is_none() && second.local().is_none() {
         return None;
     }
     Some(ContainedElements {
+        nested,
         role,
         component_record_index,
         contained_record_index,

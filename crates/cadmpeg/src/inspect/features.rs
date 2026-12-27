@@ -47,7 +47,7 @@ struct FeaturesReport<'a> {
     scan: &'a DesignScan,
 }
 
-impl crate::commands::reporting::ReportBody for FeaturesReport<'_> {}
+impl crate::reporting::ReportBody for FeaturesReport<'_> {}
 
 pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
     let path = args.file.path();
@@ -73,7 +73,7 @@ pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
         };
         println!(
             "{}",
-            crate::commands::reporting::command_report_json("inspect", &payload)?
+            crate::reporting::command_report_json("inspect", &payload)?
         );
         return Ok(());
     }

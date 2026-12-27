@@ -9,8 +9,6 @@
 //! `feature.extent-unread`. Stored lengths are metres; the design states
 //! millimetres.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -347,22 +345,24 @@ fn helix(
         }
     };
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Profile(mode.section),
-        helix: Helix {
-            placement: Construction::<kinds::Frame> {
-                resolved: Some(placement),
-                ..Construction::default()
-            },
-            start: None,
-            shape: HelixShape::Helix {
-                law: Some(law),
-                taper,
-            },
-            hand: Some(Dimension::Literal(hand)),
-        },
-        output: output(mode.cut),
         native_options,
-        source_settings: BTreeMap::new(),
+        ..HelicalSweep::new(
+            HelicalSection::Profile(mode.section),
+            Helix {
+                hand: Some(Dimension::Literal(hand)),
+                ..Helix::new(
+                    Construction::<kinds::Frame> {
+                        resolved: Some(placement),
+                        ..Construction::default()
+                    },
+                    HelixShape::Helix {
+                        law: Some(law),
+                        taper,
+                    },
+                )
+            },
+            output(mode.cut),
+        )
     }));
     Ok((operation, taper_side, hand_assumed, unread_thin_wall))
 }

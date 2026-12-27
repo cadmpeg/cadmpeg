@@ -6,24 +6,29 @@
 //! counterparts. NURBS carriers use `*_WITH_KNOTS`, with complex instances for
 //! rational geometry.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
     nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
-    pcurve::PcurveGeometry,
+    pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles},
     placement,
     revolved::RevolvedForm,
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint2, UnitVector3, COINCIDENCE_TOLERANCE};
 
 use self::parabola::WrittenParabola;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
+use cadmpeg_lower::joined_knots::{
+    curve_direction, surface_direction, weighted_pole, Direction, Joined,
+};
 
 const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
@@ -36,7 +41,7 @@ pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
             | SolvedSurfaceGeometry::Sphere(_)
             | SolvedSurfaceGeometry::Torus(_) => true,
             SolvedSurfaceGeometry::Cone(cone) => cone_is_writable(cone),
-            SolvedSurfaceGeometry::Nurbs(n) => valid_nurbs_surface(n),
+            SolvedSurfaceGeometry::Nurbs(n) => joined_surface(n).is_some(),
             SolvedSurfaceGeometry::Transformed(_)
             | SolvedSurfaceGeometry::Polygonal(_)
             | SolvedSurfaceGeometry::Unknown { .. } => false,
@@ -49,16 +54,57 @@ fn cone_is_writable(cone: &ConeSurface) -> bool {
         let radius = cone.radius().get();
         return radius > 0.0 && radius * cone.ratio().get() > 0.0;
     }
-    angle.abs() < std::f64::consts::FRAC_PI_2
+    angle.abs() < FRAC_PI_2
 }
 
-fn valid_nurbs_surface(n: &NurbsSurface) -> bool {
-    match n.pole_grid() {
-        NurbsPoleGrid::Polynomial { .. } => true,
-        NurbsPoleGrid::Rational { rows } => {
-            rows.iter().flatten().all(|pole| pole.weight.get() > 0.0)
-        }
+/// The parameter of a spline in the plane has no unit of length.
+const EPS_PCURVE_JOIN: f64 = 1.0e-9;
+
+fn pcurve_direction(n: &PcurveNurbs) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
+    Direction {
+        knots: n.knots(),
+        degree: index_from_u32(n.degree()),
+        periodic: n.periodic(),
+        rows: n.pole_rows().count(),
+        across: 1,
+        tolerance: EPS_PCURVE_JOIN,
+        pole: |row: usize, _: usize| {
+            let (at, weight) = match n.pole_rows() {
+                PcurveNurbsPoles::Polynomial { points } => (points[row], 1.0),
+                PcurveNurbsPoles::Rational { points } => {
+                    (points[row].point, points[row].weight.get())
+                }
+            };
+            (Point3::new(at.get().u, at.get().v, 0.0), weight)
+        },
     }
+}
+
+fn joined_surface(n: &NurbsSurface) -> Option<[Joined; 2]> {
+    Some([
+        surface_direction(n, true, COINCIDENCE_TOLERANCE).joined()?,
+        surface_direction(n, false, COINCIDENCE_TOLERANCE).joined()?,
+    ])
+}
+
+/// The parameter ranges of the pieces of `n`. `None` where they all meet.
+pub(crate) fn curve_pieces(n: &NurbsCurve) -> Option<Vec<[f64; 2]>> {
+    Some(curve_direction(n, COINCIDENCE_TOLERANCE).pieces()).filter(|pieces| pieces.len() > 1)
+}
+
+/// As [`curve_pieces`], for a parameter-space curve.
+pub(crate) fn pcurve_pieces(n: &PcurveNurbs) -> Option<Vec<[f64; 2]>> {
+    Some(pcurve_direction(n).pieces()).filter(|pieces| pieces.len() > 1)
+}
+
+/// As [`curve_pieces`], in each direction of a surface.
+pub(crate) fn surface_pieces(n: &NurbsSurface) -> Option<[Vec<[f64; 2]>; 2]> {
+    let pieces =
+        [true, false].map(|along_u| surface_direction(n, along_u, COINCIDENCE_TOLERANCE).pieces());
+    pieces
+        .iter()
+        .any(|pieces| pieces.len() > 1)
+        .then_some(pieces)
 }
 
 pub(crate) fn is_elliptical_cone(cone: &ConeSurface) -> bool {
@@ -72,9 +118,87 @@ pub(crate) fn unplaced_elliptical_cone(surface: &SolvedSurfaceGeometry) -> Optio
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct ConeNetExtent {
     pub(crate) heights: [f64; 2],
     pub(crate) start: f64,
+}
+
+/// The section angles that a trim keeps.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionArc {
+    low: f64,
+    width: f64,
+}
+
+impl SectionArc {
+    const ROUNDING: f64 = 1.0e-12;
+
+    /// The arc from the first angle to the second in the direction `forward`.
+    pub(crate) fn between(angles: [f64; 2], forward: bool) -> Self {
+        let [low, high] = if forward {
+            angles
+        } else {
+            [angles[1], angles[0]]
+        };
+        let turn = (angles[1] - angles[0]).abs() >= TAU - Self::ROUNDING;
+        let width = if turn {
+            TAU
+        } else {
+            (high - low).rem_euclid(TAU)
+        };
+        Self { low, width }
+    }
+
+    /// The angle in the middle of what the arc leaves of the turn.
+    pub(crate) fn opposite(&self) -> f64 {
+        self.low + 0.5 * (self.width + TAU)
+    }
+
+    /// The angles from `start`, in the turn after it, to the ends of the arc.
+    /// `None` where `start` lies inside the arc.
+    fn ends_after(&self, start: f64) -> Option<[f64; 2]> {
+        if self.width == TAU {
+            return Some([0.0, TAU]);
+        }
+        let low = (self.low - start).rem_euclid(TAU);
+        let high = low + self.width;
+        (high <= TAU + Self::ROUNDING).then_some([low, high.min(TAU)])
+    }
+
+    pub(crate) fn admits_start(&self, start: f64) -> bool {
+        self.ends_after(start).is_some()
+    }
+}
+
+impl ConeNetExtent {
+    /// The parameters of the net at the ends of a trim, and the directions that
+    /// they run in. `None` where the trim passes over the start of the net,
+    /// which ISO 10303-42 admits for no spline, or keeps no height of it.
+    pub(crate) fn net_trim(
+        &self,
+        [angles, heights]: [[f64; 2]; 2],
+        forward: bool,
+    ) -> Option<([[f64; 2]; 2], [bool; 2])> {
+        let [low, high] = self.heights;
+        let heights = heights.map(|height| height.clamp(low, high));
+        if heights[0] == heights[1] {
+            return None;
+        }
+        let ends = SectionArc::between(angles, forward).ends_after(self.start)?;
+        let mut angles = ends.map(|angle| {
+            let quarters = angle / FRAC_PI_2;
+            let arc = quarters.floor().min(3.0);
+            // A rational quarter arc divides its angle as the half chords do.
+            let half = (quarters - arc) * FRAC_PI_4;
+            let (before, after) = (half.portable_sin(), (FRAC_PI_4 - half).portable_sin());
+            self.start + (arc + before / (before + after)) * FRAC_PI_2
+        });
+        if !forward {
+            angles.reverse();
+        }
+        Some(([angles, heights], [forward, heights[1] > heights[0]]))
+    }
 }
 
 pub(crate) fn elliptical_cone_net(
@@ -120,8 +244,10 @@ fn leaf_curve_is_supported(curve: &SolvedCurveGeometry) -> bool {
             | SolvedCurveGeometry::Parabola(_)
             | SolvedCurveGeometry::Hyperbola(_)
             | SolvedCurveGeometry::Degenerate(_)
-            | SolvedCurveGeometry::Nurbs(_)
             | SolvedCurveGeometry::Polyline(_) => true,
+            SolvedCurveGeometry::Nurbs(n) => {
+                curve_direction(n, COINCIDENCE_TOLERANCE).joined().is_some()
+            }
             SolvedCurveGeometry::Transformed(_)
             | SolvedCurveGeometry::Composite { .. }
             | SolvedCurveGeometry::Unknown { .. } => false,
@@ -282,48 +408,31 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
             })
         }
         PcurveGeometry::Nurbs { nurbs } => {
-            let mut points = nurbs
+            let weights = nurbs.pole_rows().weights();
+            let poles: Vec<_> = nurbs
                 .control_points()
                 .iter()
-                .map(|point| point2(e, point.get()))
-                .collect::<Vec<_>>();
-            let mut weights = nurbs.pole_rows().weights();
-            let (knots, multiplicities) = joined_knots::continuous_curve_knots(
-                &mut points,
-                &mut weights,
-                nurbs.knots(),
+                .enumerate()
+                .map(|(index, pole)| {
+                    let weight = weights.as_ref().map_or(1.0, |weights| weights[index]);
+                    (Point3::new(pole.get().u, pole.get().v, 0.0), weight)
+                })
+                .collect();
+            let joined = pcurve_direction(nurbs).joined()?;
+            let points: Vec<_> = joined
+                .poles
+                .iter()
+                .map(|&(pole, _)| point2(e, Point2::new(poles[pole].0.x, poles[pole].0.y)))
+                .collect();
+            let weights = weights.map(|_| stated_weights(&poles, &joined));
+            spline_curve(
+                e,
+                &joined,
+                &points,
+                weights.as_deref(),
                 nurbs.degree(),
                 nurbs.periodic(),
-            );
-            e.emit_with("B_SPLINE_CURVE_WITH_KNOTS", |out| {
-                out.push_str(if weights.is_some() {
-                    "( BOUNDED_CURVE() B_SPLINE_CURVE("
-                } else {
-                    "B_SPLINE_CURVE_WITH_KNOTS('',"
-                });
-                out.push_str(itoa::Buffer::new().format(nurbs.degree()));
-                out.push(',');
-                push_refs(out, &points);
-                out.push_str(",.UNSPECIFIED.,");
-                out.push_str(closed_flag(nurbs.periodic()));
-                out.push_str(",.U.");
-                out.push_str(if weights.is_some() {
-                    ") B_SPLINE_CURVE_WITH_KNOTS("
-                } else {
-                    ","
-                });
-                push_int_list(out, &multiplicities);
-                out.push(',');
-                push_real_list(out, &knots);
-                out.push_str(",.UNSPECIFIED.)");
-                if let Some(w) = weights {
-                    out.push_str(
-                        " CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(",
-                    );
-                    push_real_list(out, &w);
-                    out.push_str(") REPRESENTATION_ITEM('') )");
-                }
-            })
+            )
         }
         PcurveGeometry::Transformed(placed) => {
             let transform = placed.transform();
@@ -804,7 +913,7 @@ fn basis_curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
                 out.push(')');
             })
         }
-        SolvedCurveGeometry::Nurbs(n) => nurbs_curve(e, n),
+        SolvedCurveGeometry::Nurbs(n) => nurbs_curve(e, n)?,
         SolvedCurveGeometry::Polyline(polyline) => {
             let points: Vec<Ref> = polyline
                 .points()
@@ -844,6 +953,19 @@ fn push_real_list(out: &mut String, xs: &[f64]) {
     out.push(')');
 }
 
+fn push_grid<T>(out: &mut String, rows: &[Vec<T>], push: impl Fn(&mut String, &T)) {
+    for (i, row) in rows.iter().enumerate() {
+        out.push_str(if i > 0 { ",(" } else { "(" });
+        for (j, item) in row.iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            push(out, item);
+        }
+        out.push(')');
+    }
+}
+
 fn closed_flag(periodic: bool) -> &'static str {
     if periodic {
         ".T."
@@ -852,85 +974,85 @@ fn closed_flag(periodic: bool) -> &'static str {
     }
 }
 
-fn nurbs_curve(e: &mut impl StepEmit, n: &NurbsCurve) -> Ref {
-    let mut pts: Vec<Ref> = n
-        .control_points()
+fn stated_weights(poles: &[(Point3, f64)], joined: &Joined) -> Vec<f64> {
+    let stated = joined.poles.iter();
+    stated
+        .map(|&(pole, factor)| poles[pole].1 * factor)
+        .collect()
+}
+
+fn nurbs_curve(e: &mut impl StepEmit, n: &NurbsCurve) -> Option<Ref> {
+    let joined = curve_direction(n, COINCIDENCE_TOLERANCE).joined()?;
+    let poles: Vec<_> = n.weighted_poles().collect();
+    let points: Vec<_> = joined
+        .poles
         .iter()
-        .map(|p| point(e, p.get()))
+        .map(|&(pole, _)| point(e, poles[pole].0))
         .collect();
-    let mut weights = n.pole_rows().weights();
-    let (knots, mults) = joined_knots::continuous_curve_knots(
-        &mut pts,
-        &mut weights,
-        n.knots(),
+    let rational = n.pole_rows().weights().is_some();
+    let weights = rational.then(|| stated_weights(&poles, &joined));
+    let weights = weights.as_deref();
+    Some(spline_curve(
+        e,
+        &joined,
+        &points,
+        weights,
         n.degree(),
         n.periodic(),
-    );
+    ))
+}
+
+fn spline_curve(
+    e: &mut impl StepEmit,
+    joined: &Joined,
+    points: &[Ref],
+    weights: Option<&[f64]>,
+    degree: u32,
+    periodic: bool,
+) -> Ref {
     e.emit_with("B_SPLINE_CURVE_WITH_KNOTS", |out| {
         out.push_str(if weights.is_some() {
             "( BOUNDED_CURVE() B_SPLINE_CURVE("
         } else {
             "B_SPLINE_CURVE_WITH_KNOTS('',"
         });
-        out.push_str(itoa::Buffer::new().format(n.degree()));
+        out.push_str(itoa::Buffer::new().format(degree));
         out.push(',');
-        crate::writer::push_refs(out, &pts);
+        push_refs(out, points);
         out.push_str(",.UNSPECIFIED.,");
-        out.push_str(closed_flag(n.periodic()));
+        out.push_str(closed_flag(periodic));
         out.push_str(",.U.");
         out.push_str(if weights.is_some() {
             ") B_SPLINE_CURVE_WITH_KNOTS("
         } else {
             ","
         });
-        push_int_list(out, &mults);
+        push_int_list(out, &joined.multiplicities);
         out.push(',');
-        push_real_list(out, &knots);
+        push_real_list(out, &joined.knots);
         out.push_str(",.UNSPECIFIED.)");
         if let Some(w) = weights {
             out.push_str(" CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(");
-            push_real_list(out, &w);
+            push_real_list(out, w);
             out.push_str(") REPRESENTATION_ITEM('') )");
         }
     })
 }
 
 pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<Ref> {
-    if !valid_nurbs_surface(n) {
-        return None;
+    let [u_joined, v_joined] = joined_surface(n)?;
+    let mut grid = Vec::with_capacity(u_joined.poles.len());
+    for &(u, u_factor) in &u_joined.poles {
+        let mut row = Vec::with_capacity(v_joined.poles.len());
+        for &(v, v_factor) in &v_joined.poles {
+            let (at, weight) = weighted_pole(n, u, v);
+            row.push((point(e, at), weight * u_factor * v_factor));
+        }
+        grid.push(row);
     }
-    let mut grid = Vec::new();
-    let weights = match n.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            grid.extend(rows.iter().flatten().map(|p| point(e, p.get())));
-            None
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            grid.extend(rows.iter().flatten().map(|p| point(e, p.point.get())));
-            Some(rows)
-        }
-    };
-    let v_count = n.v_count();
-    let same_pole = |a: [usize; 2], b: [usize; 2]| {
-        grid[a[0] * v_count + a[1]] == grid[b[0] * v_count + b[1]]
-            && weights.is_none_or(|rows| rows[a[0]][a[1]].weight == rows[b[0]][b[1]].weight)
-    };
-    let (u_knots, u_mults, left_out_rows) = cadmpeg_lower::joined_knots::joined_knots(
-        n.u_knots(),
-        n.u_degree(),
-        n.u_periodic(),
-        |a, b| (0..v_count).all(|v| same_pole([a, v], [b, v])),
-    );
-    let (v_knots, v_mults, left_out_columns) = cadmpeg_lower::joined_knots::joined_knots(
-        n.v_knots(),
-        n.v_degree(),
-        n.v_periodic(),
-        |a, b| (0..n.u_count()).all(|u| same_pole([u, a], [u, b])),
-    );
-    let rows = || (0..n.u_count()).filter(|u| left_out_rows.binary_search(u).is_err());
-    let columns = || (0..v_count).filter(|v| left_out_columns.binary_search(v).is_err());
+    let rational = matches!(n.pole_grid(), NurbsPoleGrid::Rational { .. });
     Some(e.emit_with("B_SPLINE_SURFACE_WITH_KNOTS", |out| {
-        out.push_str(if weights.is_some() {
+        out.push_str(if rational {
             "( BOUNDED_SURFACE() B_SPLINE_SURFACE("
         } else {
             "B_SPLINE_SURFACE_WITH_KNOTS('',"
@@ -941,52 +1063,30 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
             out.push(',');
         }
         out.push('(');
-        for (i, u) in rows().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            out.push('(');
-            for (j, v) in columns().enumerate() {
-                if j > 0 {
-                    out.push(',');
-                }
-                push_ref(out, grid[u * v_count + v]);
-            }
-            out.push(')');
-        }
+        push_grid(out, &grid, |out, (pole, _)| push_ref(out, *pole));
         out.push_str("),.UNSPECIFIED.,");
         out.push_str(closed_flag(n.u_periodic()));
         out.push(',');
         out.push_str(closed_flag(n.v_periodic()));
         out.push_str(",.U.");
-        out.push_str(if weights.is_some() {
+        out.push_str(if rational {
             ") B_SPLINE_SURFACE_WITH_KNOTS("
         } else {
             ","
         });
-        push_int_list(out, &u_mults);
+        push_int_list(out, &u_joined.multiplicities);
         out.push(',');
-        push_int_list(out, &v_mults);
+        push_int_list(out, &v_joined.multiplicities);
         out.push(',');
-        push_real_list(out, &u_knots);
+        push_real_list(out, &u_joined.knots);
         out.push(',');
-        push_real_list(out, &v_knots);
+        push_real_list(out, &v_joined.knots);
         out.push_str(",.UNSPECIFIED.)");
-        if let Some(w) = weights {
+        if rational {
             out.push_str(" GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_SURFACE((");
-            for (i, u) in rows().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push('(');
-                for (j, v) in columns().enumerate() {
-                    if j > 0 {
-                        out.push(',');
-                    }
-                    Emitter::push_real(out, w[u][v].weight.get());
-                }
-                out.push(')');
-            }
+            push_grid(out, &grid, |out, (_, weight)| {
+                Emitter::push_real(out, *weight);
+            });
             out.push_str(")) REPRESENTATION_ITEM('') SURFACE() )");
         }
     }))
@@ -994,7 +1094,8 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
 
 #[cfg(test)]
 mod elliptical_cone_tests;
-mod joined_knots;
+#[cfg(test)]
+mod joined_spline_tests;
 mod parabola;
 #[cfg(test)]
 mod replica_tests;

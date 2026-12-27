@@ -7,7 +7,7 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use cadmpeg_core::decode::ResourceLimit;
+use cadmpeg_core::decode::{index_from_u32, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
@@ -21,9 +21,10 @@ use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
+use cadmpeg_lower::joined_knots::{knot_runs, Direction};
 use cadmpeg_lower::parameter_line::ParameterLine;
 
-use super::{axes_text, joined_spline, spline_text, unsupported, Shapes, Source, MAX_ARCS};
+use super::{axes_text, spline_text, unsupported, Shapes, Source, EPS_VERTEX, MAX_ARCS};
 
 const EPS_ANGLE: f64 = 1.0e-9;
 const EPS_UNIT_SPEED: f64 = 1.0e-12;
@@ -84,9 +85,27 @@ impl Trim {
             let [start, _] = spline.domain();
             let on_edge = |knot: &f64| (knot - start) / speed.abs() + range[0];
             let knots: Vec<_> = spline.knots().iter().map(on_edge).collect();
-            let (knots, poles) = joined_spline(spline.degree(), &knots, spline.poles())?;
+            let given = spline.poles();
+            let joined = Direction {
+                knots: &knots,
+                degree: index_from_u32(spline.degree()),
+                periodic: false,
+                rows: given.len(),
+                across: 1,
+                tolerance: EPS_VERTEX,
+                pole: |row: usize, _: usize| {
+                    let [x, y, _, weight] = given[row];
+                    (Point3::new(x / weight, y / weight, 0.0), weight)
+                },
+            }
+            .joined()?;
+            let runs = joined.knots.iter().zip(&joined.multiplicities);
+            let knots = runs.flat_map(|(knot, count)| std::iter::repeat_n(*knot, *count));
+            let scaled = |&(row, factor): &(usize, f64)| given[row].map(|lane| lane * factor);
+            let poles: Vec<_> = joined.poles.iter().map(scaled).collect();
             let rational = poles.iter().any(|pole| pole[3] != 1.0);
-            Image::Spline(HomogeneousSpline::new(spline.degree(), knots, poles, rational).ok()?)
+            let spline = HomogeneousSpline::new(spline.degree(), knots.collect(), poles, rational);
+            Image::Spline(spline.ok()?)
         };
         Some(Self { range, image })
     }
@@ -186,7 +205,8 @@ impl Trim {
                     1,
                     [first, last].map(|end| end.to_vec()),
                     false,
-                    &[from, from, to, to],
+                    &[from, to],
+                    &[2, 2],
                 )
             }
             Image::Spline(spline) => {
@@ -196,7 +216,8 @@ impl Trim {
                     pole.extend(rational.then_some(*weight));
                     pole
                 });
-                spline_text(spline.degree(), poles, rational, spline.knots())
+                let (knots, multiplicities) = knot_runs(spline.knots());
+                spline_text(spline.degree(), poles, rational, &knots, &multiplicities)
             }
         }
     }
