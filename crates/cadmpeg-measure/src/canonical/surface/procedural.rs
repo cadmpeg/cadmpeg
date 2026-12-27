@@ -4,7 +4,7 @@
 //! by the body placement.
 
 use cadmpeg_ir::eval::foot::{
-    definitely_farther, nearest_starts, surface_foot, FootAxis, FootSearch, SecondOrderJet,
+    definitely_farther, nearest_starts, surface_foot, FootAxis, FootJet, FootSearch, NoisyFootJet,
 };
 use cadmpeg_ir::eval::swept::SweptSurface;
 use cadmpeg_ir::ids::SurfaceId;
@@ -168,7 +168,7 @@ pub(super) fn refine(
         trials: PROCEDURAL_INVERSION_TRIALS,
         reach: 0.0,
     };
-    let foot = surface_foot(&search, point, [u, v], |[u, v], limit| {
+    let mut eval_first = |[u, v]: [FiniteReal; 2], limit: f64| -> Measure<Option<FootJet<2>>> {
         let (u, v) = (u.get(), v.get());
         let found = match chart {
             Chart::Nurbs(nurbs) => nurbs
@@ -184,17 +184,24 @@ pub(super) fn refine(
             Err(failure) if skipped(&failure) => return Ok(None),
             Err(failure) => return Err(failure),
         };
-        Ok(
-            FinitePoint3::new(partials.point).map(|point| SecondOrderJet {
-                point,
-                partials: FiniteVector3::new(partials.du)
-                    .zip(FiniteVector3::new(partials.dv))
-                    .map(|(du, dv)| [du, dv]),
-                second: None,
+        Ok(FinitePoint3::new(partials.point).map(|point| FootJet {
+            point,
+            partials: FiniteVector3::new(partials.du)
+                .zip(FiniteVector3::new(partials.dv))
+                .map(|(du, dv)| [du, dv]),
+        }))
+    };
+    let foot = if noise == 0.0 {
+        surface_foot(&search, point, [u, v], eval_first)?
+    } else {
+        surface_foot(&search, point, [u, v], |uv, limit| {
+            Ok::<_, MeasureFailure>(eval_first(uv, limit)?.map(|first| NoisyFootJet {
+                point: first.point,
+                partials: first.partials,
                 noise,
-            }),
-        )
-    })?;
+            }))
+        })?
+    };
     Ok(foot.map(|foot| (foot.parameters.map(FiniteReal::get), foot.point.get())))
 }
 

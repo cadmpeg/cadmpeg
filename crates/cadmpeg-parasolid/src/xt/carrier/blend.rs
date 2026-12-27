@@ -2574,9 +2574,10 @@ fn exact_ball_contact_with_index_and_budget(
     let closest = std::cell::Cell::new(None);
     surface_foot(&search, center, [seed_u, seed_v], |parameters, limit| {
         let parameters = parameters.map(cadmpeg_ir::scalar::FiniteReal::get);
-        let Some(here) =
-            partials_at(parameters)?.filter(|here| here.point.get().distance(center) <= limit)
-        else {
+        let Some(here) = partials_at(parameters)?.filter(|here| {
+            !definitely_farther(here.point.get(), center, limit)
+                && here.point.get().distance(center) <= limit
+        }) else {
             return Ok(None);
         };
         let offset = here.point.get().vector_from(center);

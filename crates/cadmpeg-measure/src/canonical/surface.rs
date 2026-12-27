@@ -341,6 +341,7 @@ impl<'ir> NurbsChart<'ir> {
         self.evaluated_partials(eval, u, v)
     }
 
+    #[inline]
     pub(super) fn partials_with_patch(
         &self,
         eval: &Eval<'_, '_>,
