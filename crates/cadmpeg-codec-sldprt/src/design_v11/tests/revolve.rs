@@ -765,9 +765,9 @@ fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geo
     } else {
         Vector3::new(0.0, 1.0, 0.0)
     };
-    cadmpeg_ir::geometry::Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:entity#{key}")).unwrap(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    cadmpeg_ir::geometry::Surface::new(
+        cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:entity#{key}")).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(origin[0], origin[1], origin[2]),
                 axis,
@@ -776,8 +776,7 @@ fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geo
             )
             .unwrap(),
         )),
-        source_object: None,
-    }
+    )
 }
 
 #[test]

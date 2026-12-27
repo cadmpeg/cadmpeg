@@ -12,8 +12,9 @@ use crate::test_support::extrusion::{distance, travel};
 use crate::test_support::history::{delta_state, edge_sample, history};
 use cadmpeg_f3d_native::history_records::{
     AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
-    AsmHistoricalEdge, AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistoricalEdge, AsmHistoricalEnvelope, AsmHistoricalFaceSense,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -692,10 +693,23 @@ fn a_join_that_copies_another_target_body_shows_no_region() {
     assert_eq!(shown(whole, DesignExtrudeOperation::NewBody), Some(2));
 }
 
+/// Heights beyond every block.
+const OFF: [f64; 2] = [20.0, 30.0];
+
+/// As [`part_of_the_middle_under`], where the unread face lies off the blocks.
+fn part_of_the_middle(outer: f64, rest: &[Block]) -> [AsmHistoricalTopology; 2] {
+    part_of_the_middle_under(OFF, outer, rest)
+}
+
 /// The outer cells hold material from -1 to `outer`, the middle cell the block
 /// that the step takes or adds up to x 1.8, and `rest` stands in both states.
-/// The outer wall of the last cell is not read.
-fn part_of_the_middle(outer: f64, rest: &[Block]) -> [AsmHistoricalTopology; 2] {
+/// The outer wall of the last cell is not read. Its box lies over all cells,
+/// from `hidden[0]` to `hidden[1]`.
+fn part_of_the_middle_under(
+    hidden: [f64; 2],
+    outer: f64,
+    rest: &[Block],
+) -> [AsmHistoricalTopology; 2] {
     let step = block(12, [1.0, 1.8], 0.0, 5.0);
     let mut open = vec![
         block(11, [0.0, 1.0], -1.0, outer),
@@ -704,7 +718,16 @@ fn part_of_the_middle(outer: f64, rest: &[Block]) -> [AsmHistoricalTopology; 2] 
     open.extend(rest);
     let mut full = open.clone();
     full.insert(1, step);
-    [unread(&full, UNREAD), unread(&open, UNREAD)]
+    [full, open].map(|blocks| {
+        let mut topology = unread(&blocks, UNREAD);
+        topology.face_envelopes.push(AsmHistoricalEnvelope {
+            entity: UNREAD,
+            boundary: Vec::new(),
+            low: Point3::new(-1.0, -1.0, hidden[0]),
+            high: Point3::new(4.0, 2.0, hidden[1]),
+        });
+        topology
+    })
 }
 
 fn solid_strip() -> Vec<Block> {
@@ -760,6 +783,87 @@ fn a_part_without_a_read_face_on_both_sides_refuses_its_region() {
     let mut inner = open_strip();
     inner.push(block(16, [1.8, 2.0], 1.0, 2.0));
     let states = part_of_the_middle(5.0, &inner).map(|body| without_senses(body, 16_000..=16_999));
+    assert_eq!(picked_from(states, DesignExtrudeOperation::Cut), None);
+}
+
+/// The nearest read faces of both strips are at -2 and 12, and the step reaches
+/// from 0 to 5.
+#[test]
+fn an_unread_face_between_the_read_faces_refuses_its_region() {
+    let shown = |hidden| {
+        let cut = part_of_the_middle_under(hidden, 5.0, &open_strip());
+        let [full, open] = part_of_the_middle_under(hidden, 2.0, &solid_strip());
+        [
+            picked_from(cut, DesignExtrudeOperation::Cut),
+            picked_from([open, full], DesignExtrudeOperation::Join),
+        ]
+    };
+    let within = 0.5 * TOLERANCE;
+    for hidden in [
+        [2.4, 2.6],
+        [2.5, 2.5],
+        [-1.5, -1.0],
+        [7.0, 8.0],
+        [-3.0, -1.0],
+        [11.0, 13.0],
+        [-9.0, 19.0],
+    ] {
+        assert_eq!(shown(hidden), [None, None], "{hidden:?}");
+    }
+    for hidden in [
+        [-4.0, -3.0],
+        [13.0, 14.0],
+        [-3.0, -2.0],
+        [12.0, 13.0],
+        [-3.0, -2.0 + within],
+        [12.0 - within, 13.0],
+    ] {
+        assert_eq!(
+            shown(hidden),
+            [Some(middle_cell()), Some(middle_cell())],
+            "{hidden:?}"
+        );
+    }
+}
+
+/// The step takes a part of the middle cell. The top of a slab over the last
+/// cell is a plane with an edge that is not read, or that is read from its
+/// samples, so the slab can end anywhere.
+#[test]
+fn a_plane_with_an_unread_edge_hides_only_its_own_height() {
+    for (bottom, top, expected) in [
+        (12.2, 12.5, Some(middle_cell())),
+        (2.2, 2.5, None),
+        (-3.0, -2.5, Some(middle_cell())),
+    ] {
+        for has_axis in [true, false] {
+            let mut rest = open_strip();
+            rest.push(block(16, [2.0, 3.0], bottom, top));
+            let states = part_of_the_middle(5.0, &rest).map(|mut topology| {
+                let [edge, curve] = [16_504, 16_604];
+                topology
+                    .edge_samples
+                    .push(edge_sample(edge, Point3::new(2.5, 0.1, top), None));
+                topology
+                    .curve_axes
+                    .retain(|axis| has_axis || axis.curve != curve);
+                topology
+            });
+            assert_eq!(
+                picked_from(states, DesignExtrudeOperation::Cut),
+                expected,
+                "{bottom} to {top}, axis {has_axis}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unread_face_without_a_box_refuses_a_part_without_work_for_the_step() {
+    let states = part_of_the_middle(5.0, &open_strip()).map(|mut topology| {
+        topology.face_envelopes.retain(|_| false);
+        topology
+    });
     assert_eq!(picked_from(states, DesignExtrudeOperation::Cut), None);
 }
 

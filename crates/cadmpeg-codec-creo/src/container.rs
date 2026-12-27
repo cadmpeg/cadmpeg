@@ -1843,26 +1843,20 @@ fn two_chart_pcurves_with_modes(
         |record, base| record.offset += base,
         |record| record.offset,
     )?;
-    let mut counts = BTreeMap::new();
-    for record in &records {
-        let count = match counts.entry(record.curve_id) {
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0usize),
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-        };
-        *count += 1;
-    }
-    let ambiguous = counts
+    let ambiguous_ids =
+        cadmpeg_core::decode::repeated_keys(records.iter().map(|record| record.curve_id));
+    records.retain(|record| !ambiguous_ids.contains(&record.curve_id));
+    let read = records
         .iter()
-        .filter_map(|(&id, &count)| (count > 1).then_some(id))
-        .collect();
-    records.retain(|record| counts.get(&record.curve_id) == Some(&1));
-    angular_ids.retain(|id| counts.get(id) == Some(&1));
-    legacy_compatible_ids.retain(|id| counts.get(id) == Some(&1));
+        .map(|record| record.curve_id)
+        .collect::<BTreeSet<_>>();
+    angular_ids.retain(|id| read.contains(id));
+    legacy_compatible_ids.retain(|id| read.contains(id));
     Ok(TwoChartPcurveScan {
         samples: records,
         angular_ids,
         legacy_compatible_ids,
-        ambiguous_ids: ambiguous,
+        ambiguous_ids,
     })
 }
 

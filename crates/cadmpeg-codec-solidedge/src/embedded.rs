@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -68,11 +69,10 @@ impl<'a> Store<'a> {
             let Some(entry) = streams.stream(path) else {
                 return Ok(None);
             };
-            match streams.open(ctx, entry) {
-                Ok(view) => views.push(view),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => return Ok(None),
-            }
+            let Some(view) = readable(streams.open(ctx, entry))? else {
+                return Ok(None);
+            };
+            views.push(view);
         }
         let [cluster, types] = views[..] else {
             return Ok(None);

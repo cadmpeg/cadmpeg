@@ -1654,7 +1654,14 @@ mod extrude_extents {
                 head_consumed: &head_consumed,
             })
             .collect();
-        for picks in super::super::resolve_scopes(&mut shared_ir, &records, &requests).unwrap() {
+        for picks in super::super::resolve_scopes(
+            &mut shared_ir,
+            &records,
+            &requests,
+            &cadmpeg_core::decode::ResourceLimits::default(),
+        )
+        .unwrap()
+        {
             picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
@@ -1769,6 +1776,7 @@ mod extrude_extents {
             &ir.design.evaluations,
             &empty_scope_def,
             meta_empty,
+            &cadmpeg_core::decode::ResourceLimits::default(),
         )
         .is_none());
 
@@ -1779,6 +1787,7 @@ mod extrude_extents {
             &ir.design.evaluations,
             &scope_def,
             meta,
+            &cadmpeg_core::decode::ResourceLimits::default(),
         )
         .unwrap();
         assert_eq!(states.evaluations.len(), 1);

@@ -167,9 +167,11 @@ fn parse_consolidated_pcurve(
         });
     }
 
-    let Ok(sites) = OrderedPcurveSites::try_from(sites) else {
+    let sites = OrderedPcurveSites::try_from(sites).ok()?;
+    let knots = [sites.first()?.knot.get(), sites.last()?.knot.get()];
+    if !crate::math::range_in_knots([range.lower(), range.upper()], knots) {
         return None;
-    };
+    }
     Some(ConsolidatedPcurve {
         pos,
         support_id,

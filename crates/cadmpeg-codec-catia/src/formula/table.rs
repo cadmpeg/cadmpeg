@@ -109,9 +109,7 @@ impl<'a> Knowledge<'_, '_, '_, 'a> {
                     .options
                     .extend(native_integer("design_table_row", row));
             }
-            let free = !drivers
-                .output_counts
-                .contains_key(output.entity.id.as_str());
+            let free = !drivers.outputs.contains_key(output.entity.id.as_str());
             if free && matches!(parameter.definition, ParameterDefinition::Expression(_)) {
                 columns.push(Column {
                     name,
