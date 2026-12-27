@@ -271,6 +271,21 @@ fn an_extrusion_without_a_closed_section_or_an_extent_names_the_refused_body() {
     let (mut scan, ir, section) = admitted_extrusion_fixture();
     scan.features.entity_tables[0].entries.pop();
     assert!(refused(&scan, ir, section).contains("generated side surfaces"));
+
+    let (scan, ir, mut section) = admitted_extrusion_fixture();
+    section.curves[1].stored.geometry = SectionGeometry::Nurbs {
+        curve: cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            [[1.0, 0.0], [f64::MAX, f64::MAX], [1.0, 1.0]]
+                .map(|[u, v]| cadmpeg_ir::math::Point3::new(u, v, 0.0))
+                .to_vec(),
+            None,
+            false,
+        )
+        .expect("spline"),
+    };
+    assert!(!refused(&scan, ir, section).is_empty());
 }
 
 #[test]
