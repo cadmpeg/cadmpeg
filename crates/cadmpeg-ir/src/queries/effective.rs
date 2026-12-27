@@ -176,10 +176,10 @@ impl CadIr {
         for at in 0..levels.len() {
             let occurrence = resolver.resolve_level(&levels, &ids, at)?;
             resolved.push(ResolvedOccurrence {
-                prototype: levels[at].prototype.clone(),
                 transform: occurrence.transform,
                 visible: occurrence.visible,
                 suppressed: occurrence.suppressed,
+                ..ResolvedOccurrence::new(levels[at].prototype.clone())
             });
         }
         Ok(Some(resolved))
@@ -862,7 +862,7 @@ impl CadIr {
             {
                 return Ok(Some(StateRef {
                     configuration: configuration.clone(),
-                    of,
+                    ..StateRef::new(of)
                 }));
             }
         }

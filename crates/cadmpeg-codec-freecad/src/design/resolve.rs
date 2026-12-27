@@ -18,7 +18,7 @@ use super::chamfer_side::EdgeUses;
 use super::feature::ReadFeature;
 use super::operand::{ReadEdges, Resolvable};
 use super::PropertyRecord;
-use crate::brep::topology_transfer::TopologyOccurrence;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 /// Resolves the face, edge, and path selections of `read` into the current
 /// model. A selection resolves only into the current model: the records of an
@@ -331,7 +331,7 @@ impl<'a> Resolver<'a> {
 }
 
 pub(super) fn index_occurrences(
-    occurrences: &[crate::brep::topology_transfer::TopologyOccurrence],
+    occurrences: &[cadmpeg_brep::topology_transfer::TopologyOccurrence],
 ) -> HashMap<(&str, &str, usize), Option<&str>> {
     occurrences_by_key(occurrences)
 }

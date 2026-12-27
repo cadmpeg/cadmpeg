@@ -2,9 +2,9 @@
 
 use cadmpeg_ir::DecodeResult;
 
-use crate::brep::{Tables, TextShapeKind};
 use crate::loss::FreecadLossCode;
 use crate::test_support::test_archive::{assert_valid_document, decode_entries};
+use cadmpeg_brep::{Tables, TextShapeKind};
 
 const SHAPE: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 2
@@ -46,7 +46,7 @@ fn assert_incidence(shape: &str, free_vertices: usize, vertices: usize, losses: 
     let ir = decoded.ir();
     assert_valid_document(ir);
     let payloads = crate::test_support::shape_payloads(ir);
-    let tables = Tables::from_payload(&payloads[0]).expect("shape tables");
+    let tables = Tables::from_shape(&payloads[0].payload).expect("shape tables");
     let compound = tables
         .tshapes
         .iter()

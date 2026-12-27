@@ -2,6 +2,7 @@
 //! Fusion ACT entity table and change-version channel groups.
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use cadmpeg_f3d_native::records::act::is_entity_key;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
@@ -502,7 +503,7 @@ fn decode_channel_group(
         (None, cursor)
     };
     let remainder = &bytes[end..frame.end];
-    let class_tail = if remainder.iter().all(|byte| *byte == 0) {
+    let class_tail = if zeros_in(bytes, end..frame.end) {
         None
     } else {
         Some(
@@ -562,10 +563,7 @@ fn decode_component_link(
         components_marker += 1;
     }
     let (components_root_record, end) = some!(marker_value(bytes, components_marker, frame.end));
-    if !some!(bytes.get(end..frame.end))
-        .iter()
-        .all(|byte| *byte == 0)
-    {
+    if !zeros_in(bytes, end..frame.end) {
         return Ok(None);
     }
     let registry_flag =
@@ -607,11 +605,7 @@ fn marker_ref(
     if end > frame_end {
         return None;
     }
-    bytes
-        .get(position + 5..end)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some((value, end))
+    zeros_in(bytes, position + 5..end).then_some((value, end))
 }
 
 fn marker_value(bytes: &[u8], position: usize, frame_end: usize) -> Option<(u32, usize)> {

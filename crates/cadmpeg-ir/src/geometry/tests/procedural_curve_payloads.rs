@@ -206,10 +206,7 @@ fn an_intersection_without_an_asm_record_omits_that_record() {
     use crate::geometry::procedural_curves::IntersectionAsm;
 
     let context = IntcurveSupportContext::without_discontinuities(
-        std::array::from_fn(|_| IntcurveSupportSide {
-            surface: None,
-            pcurve: None,
-        }),
+        std::array::from_fn(|_| IntcurveSupportSide::new()),
         [0.0, 1.0],
     )
     .unwrap();
@@ -284,10 +281,7 @@ fn a_cache_first_intersection_states_its_tolerance_once_and_reverses_its_bounds(
     };
     let mut definition = ProceduralCurveDefinition::Intersection {
         context: IntcurveSupportContext::try_new(
-            std::array::from_fn(|_| IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            }),
+            std::array::from_fn(|_| IntcurveSupportSide::new()),
             [0.25, 1.0],
             std::array::from_fn(|_| Vec::new()),
         )
@@ -344,10 +338,7 @@ fn silhouette_admission_requires_a_nondegenerate_light_direction_and_finite_draf
 
     let context = || {
         IntcurveSupportContext::try_new(
-            std::array::from_fn(|_| IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            }),
+            std::array::from_fn(|_| IntcurveSupportSide::new()),
             [0.0, 1.0],
             std::array::from_fn(|_| Vec::new()),
         )
@@ -547,10 +538,7 @@ fn degenerate_law_expressions(value: f64) -> Vec<crate::geometry::laws::LawExpre
             flags: [false; 3],
         },
         LawExpression::Edge {
-            curve: crate::geometry::lofts::LoftPathCurve {
-                id: source(),
-                endpoints: None,
-            },
+            curve: crate::geometry::lofts::LoftPathCurve::new(source()),
             parameters: [0.0, value],
         },
         LawExpression::Spline {
@@ -589,10 +577,7 @@ fn the_law_curve_admission_refuses_every_non_finite_formula_constant() {
     use crate::geometry::laws::{FiniteLawFormula, LawExpression, LawFormula};
 
     let primary = named_law(LawExpression::Edge {
-        curve: crate::geometry::lofts::LoftPathCurve {
-            id: source(),
-            endpoints: None,
-        },
+        curve: crate::geometry::lofts::LoftPathCurve::new(source()),
         parameters: [-0.5, 1.5],
     });
     let admitted = law_definition(
@@ -655,8 +640,8 @@ fn numerical_audit_finite_law_checks_edge_curve_endpoints() {
     for endpoints in [None, Some([None, Some(1.0)]), Some([Some(0.0), None])] {
         let formula = named_law(LawExpression::Edge {
             curve: LoftPathCurve {
-                id: source(),
                 endpoints,
+                ..LoftPathCurve::new(source())
             },
             parameters: [0.0, 1.0],
         });
@@ -668,8 +653,8 @@ fn numerical_audit_finite_law_checks_edge_curve_endpoints() {
             endpoints[slot] = Some(invalid);
             let formula = named_law(LawExpression::Edge {
                 curve: LoftPathCurve {
-                    id: source(),
                     endpoints: Some(endpoints),
+                    ..LoftPathCurve::new(source())
                 },
                 parameters: [0.0, 1.0],
             });

@@ -33,28 +33,16 @@ fn after(key: &str) -> Position {
 fn a_name_a_state_and_a_stored_operation_state_a_result() {
     let definition = ProductDefinitionId::mint("test:model:definition#part").unwrap();
     let mut design = Design::default();
-    design.features.push(Feature {
-        id: feature("stored"),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Stored {
-                bodies: Some(vec![body("stored")]),
-                tessellations: Vec::new(),
-                origin: StoredOrigin::Base {},
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            },
-            refine: None,
-            fuzzy_tolerance: None,
-            assembly: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    });
+    design.features.push(Feature::new(
+        feature("stored"),
+        FeatureDefinition::new(FeatureOperation::Stored {
+            bodies: Some(vec![body("stored")]),
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }),
+    ));
     design.names = BTreeMap::from([(
         EntityRef::Body(body("named")),
         NameEntry {
@@ -65,7 +53,7 @@ fn a_name_a_state_and_a_stored_operation_state_a_result() {
                 generator: None,
                 index: None,
             }),
-            native: None,
+            ..NameEntry::new()
         },
     )])
     .into();
@@ -75,23 +63,20 @@ fn a_name_a_state_and_a_stored_operation_state_a_result() {
         .bodies
         .push(from_value(json!({"id": body("evaluated"), "kind": "solid"})).unwrap());
     design.evaluations.push(Evaluation {
-        id: EvaluationId::mint("test:design:evaluation#1").unwrap(),
-        scope: definition.clone(),
-        configuration: None,
-        of: Evaluated::State(after("evaluated")),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint("test:design:evaluation#1").unwrap(),
+            definition.clone(),
+            Evaluated::State(after("evaluated")),
+            EvaluationStatus::Current,
+        )
     });
     let state = |at, held| CurrentState {
-        at,
         bodies: vec![held],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at, EvaluationStatus::Current)
     };
     let start = Position::Start(ContainerId::mint("test:design:container#timeline").unwrap());
     design.scopes.push(DesignScope {

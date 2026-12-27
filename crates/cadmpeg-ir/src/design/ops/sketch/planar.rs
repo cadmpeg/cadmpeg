@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The ends and the center of a planar curve.
 
+use std::f64::consts::FRAC_PI_2;
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::{DefiningRole, PlanarCurve};
@@ -235,22 +237,16 @@ impl PlanarCurve {
             Self::Nurbs(spline) => EndFrames::of_clamped(spline),
             Self::Ellipse {
                 center,
-                major,
-                radii,
-                range: Some(range),
+                range: Some([start, end]),
+                ..
             } => {
-                let [mu, mv] = major.get();
-                let [a, b] = radii.map(PositiveLength::get);
-                EndFrames::new(range.map(|angle| {
-                    let (sin, cos) = angle.get().portable_sin_cos();
-                    [
-                        Point2::new(
-                            center.u + a * cos * mu - b * sin * mv,
-                            center.v + a * cos * mv + b * sin * mu,
-                        ),
-                        Point2::new(-a * sin * mu - b * cos * mv, -a * sin * mv + b * cos * mu),
-                    ]
-                }))
+                let frame = |angle: &Angle| {
+                    let point = self.conic_point(angle.get())?.get();
+                    let conjugate = self.conic_point(angle.get() + FRAC_PI_2)?.get();
+                    let tangent = Point2::new(conjugate.u - center.u, conjugate.v - center.v);
+                    Some([point, tangent])
+                };
+                EndFrames::new([frame(start)?, frame(end)?])
             }
             _ => None,
         }

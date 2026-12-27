@@ -2680,3 +2680,67 @@ unknown_kind = "recovered-residual"
 title = "CATIA V5 container with unreadable or non-CGR outer directory"
 discriminants = { magic = "V5_CFV2\\0", outer_streams = "unreadable or non-CGR directory" }
 witness = "code:crates/cadmpeg-codec-cgr/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Open CASCADE BRep (.brep, .brp)
+# --------------------------------------------------------------------------
+# Standalone Open CASCADE Technology (OCCT) boundary-representation streams
+# use either the ASCII text grammar (`CASCADE Topology V1..V3`, optionally
+# preceded by `DBRep_DrawableShape`) or the binary grammar (`Open CASCADE
+# Topology V1..V4`). Shared framing, geometry, topology, and CADIR transfer
+# live in `cadmpeg-brep` and are reused by both `cadmpeg-codec-brep` and
+# `cadmpeg-codec-freecad`.
+[format.brep]
+complete = false
+
+[[dialect]]
+id = "brep:text-v1"
+title = "Open CASCADE BRep text topology V1"
+discriminants = { form = "text", header = "CASCADE Topology V1, (c) Matra-Datavision" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:text-v2"
+title = "Open CASCADE BRep text topology V2"
+discriminants = { form = "text", header = "CASCADE Topology V2, (c) Matra-Datavision" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:text-v3"
+title = "Open CASCADE BRep text topology V3"
+discriminants = { form = "text", header = "CASCADE Topology V3, (c) Open Cascade" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:binary-v1"
+title = "Open CASCADE BRep binary topology V1"
+discriminants = { form = "binary", header = "Open CASCADE Topology V1" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:binary-v2"
+title = "Open CASCADE BRep binary topology V2"
+discriminants = { form = "binary", header = "Open CASCADE Topology V2" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:binary-v3"
+title = "Open CASCADE BRep binary topology V3"
+discriminants = { form = "binary", header = "Open CASCADE Topology V3" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+id = "brep:binary-v4"
+title = "Open CASCADE BRep binary topology V4"
+discriminants = { form = "binary", header = "Open CASCADE Topology V4" }
+witness = "spec:docs/formats/brep.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# text V1..V3 and binary V1..V4.
+id = "brep:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Open CASCADE BRep text V1..V3 or binary V1..V4 identity"
+discriminants = { header = "any other input" }
+witness = "code:crates/cadmpeg-codec-brep/src/detect.rs"

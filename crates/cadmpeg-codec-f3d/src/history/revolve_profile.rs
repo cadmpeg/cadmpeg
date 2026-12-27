@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::feature_project::revolve::runs_against_plane;
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::revolutions::Revolution;
 use cadmpeg_f3d_native::history_records::face_points::FacePoints;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
@@ -31,7 +31,10 @@ pub(crate) fn orient_face_profiles(
             Some(PlanarProfileRef::HistoricalFaces {
                 state_id, slots, ..
             }),
-        ) = (revolution.axis.as_ref(), revolution.profile.as_ref())
+        ) = (
+            revolution.axis.as_ref(),
+            revolution.profile.as_ref().and_then(ProfileRef::planar),
+        )
         else {
             continue;
         };

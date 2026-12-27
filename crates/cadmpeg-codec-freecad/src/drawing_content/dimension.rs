@@ -18,13 +18,12 @@ use super::reference::{near, Projection, POINT_TOLERANCE};
 use super::{property, Properties};
 use crate::annotation::pmi::Measurement;
 use crate::annotation::{dimension_type, DimensionType};
-use crate::brep::{
-    parse_shape_payload, Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry,
-};
+use crate::brep::parse_shape_payload;
 use crate::enumeration::Enumeration;
 use crate::facts::attribute;
 use crate::loss::FreecadLossCode;
 use crate::native::{AnnotationRuntimeType, ObjectRecord};
+use cadmpeg_brep::{Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry};
 
 pub(super) fn measure(
     ir: &cadmpeg_ir::CadIr,
