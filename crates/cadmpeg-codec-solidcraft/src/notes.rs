@@ -14,8 +14,8 @@ use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiDefinition, Presentation, Pre
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
-use crate::decode::{record_key, SectionOutcome};
 use crate::loss::SolidcraftLossCode;
+use crate::section::{record_key, SectionOutcome};
 
 fn anchor(value: Option<&Value>) -> Option<FinitePoint3> {
     let value = value?;

@@ -14,10 +14,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
 use serde_json::Value;
 
-use crate::decode::{record_key, SectionOutcome};
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 use crate::points::base64;
+use crate::section::{record_key, SectionOutcome};
 
 fn media_type(format: &str) -> Option<&'static str> {
     match format {

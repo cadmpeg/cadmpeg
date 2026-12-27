@@ -1531,12 +1531,9 @@ fn place_contained_poses_in_members_cached(
                 else {
                     continue;
                 };
-                let Some(stored) =
-                    crate::design::components::neutral_affine(pose.transform.map_or(
-                        crate::xref::IDENTITY_ROWS,
-                        cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                    ))
-                else {
+                let Some(stored) = crate::design::components::neutral_affine(
+                    crate::xref::pose_rows(pose.transform),
+                ) else {
                     continue;
                 };
                 let mut stored = source_world
@@ -1557,12 +1554,9 @@ fn place_contained_poses_in_members_cached(
                             )
                         })
                 {
-                    if let Some(source) =
-                        crate::design::components::neutral_affine(reference.transform.map_or(
-                            crate::xref::IDENTITY_ROWS,
-                            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                        ))
-                    {
+                    if let Some(source) = crate::design::components::neutral_affine(
+                        crate::xref::pose_rows(reference.transform),
+                    ) {
                         let source_pose = source_world
                             .compose(source)
                             .and_then(|source| source.compose(*below))
@@ -1953,12 +1947,33 @@ pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
     cadmpeg_f3d_native::ids::qualify(text, occurrence)
 }
 
+/// The ranges of `text` that stand in double quotes. A message prints text of
+/// the file with `{:?}`, so that [`rescope_text`] changes the identities of the
+/// decoder and not the text of the file.
+fn quoted(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut open = None;
+    let mut escaped = false;
+    for (at, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\\' if open.is_some() => escaped = !escaped,
+            b'"' if !escaped => match open.take() {
+                Some(start) => ranges.push(start..at),
+                None => open = Some(at),
+            },
+            _ => escaped = false,
+        }
+    }
+    ranges
+}
+
 fn rescope_text(text: &str, occurrence: &str) -> String {
     use cadmpeg_f3d_native::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
+    let quoted = quoted(text);
     for (at, _) in text.match_indices(SCHEME_PREFIX) {
-        if at < last {
+        if at < last || quoted.iter().any(|range| range.contains(&at)) {
             continue;
         }
         out.push_str(&text[last..at]);

@@ -25,12 +25,12 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, Ft, In, Mm, Rad, M};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use cadmpeg_lower::lowering::lowering_report;
 use serde_json::Value;
 use zip::{CompressionMethod, ZipWriter};
 
+use crate::decode::source_image_id;
 use crate::package::{DOCUMENT_MEMBER, MARKER_MEMBER};
 
 mod assembly;
@@ -77,13 +77,6 @@ fn container<'a>(
         .finish()
         .map_err(|error| zip_error(&error))?
         .into_inner())
-}
-
-pub(crate) fn source_image_id() -> UnknownId {
-    UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("solidcraft", "native", "source-image"),
-        cadmpeg_ir::identity_key!("0"),
-    )
 }
 
 const LABEL: &str = "SolidCraft";
