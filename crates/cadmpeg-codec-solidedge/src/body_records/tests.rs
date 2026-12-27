@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::{design_bodies, DesignBody, OwnedBody, Record};
-use crate::test_support::{body_record, part_owner_bodies};
+use crate::test_support::{body_record, live_section_record, part_owner_bodies};
 
 fn design(creator: u32, features: &[u32]) -> DesignBody {
     DesignBody {
@@ -13,21 +13,6 @@ fn design(creator: u32, features: &[u32]) -> DesignBody {
 
 fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
     super::records(bytes).map(design_bodies)
-}
-
-/// A record of a live section: a name in place of the creator.
-fn live_section_record(body: u32, style: u32, name: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0_u8, 0x80, 2, 0x84];
-    bytes.extend(0x24_u32.to_le_bytes());
-    bytes.extend(body.to_le_bytes());
-    bytes.extend(style.to_le_bytes());
-    bytes.push(2);
-    bytes.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
-    bytes.extend(name);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend(10_u32.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
-    bytes
 }
 
 #[test]

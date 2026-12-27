@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Value;
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::program::Statement;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
