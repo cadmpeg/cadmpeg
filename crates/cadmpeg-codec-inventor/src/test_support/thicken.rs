@@ -151,18 +151,24 @@ pub(crate) fn model_root_bytes(table: u32, segment: &str, members: &[u32]) -> Ve
     bytes
 }
 
-/// A parameter table record of the named references.
-pub(crate) fn parameter_table_bytes(context: u32, names: &[(&str, u32)]) -> Vec<u8> {
+/// A parameter table record that lists `members` and names references.
+pub(crate) fn parameter_table_bytes(
+    context: u32,
+    members: &[u32],
+    names: &[(&str, u32)],
+) -> Vec<u8> {
     let mut bytes = header();
     push_u32(&mut bytes, context);
-    let members: Vec<u32> = names.iter().map(|&(_, member)| member).collect();
-    push_reference_list(&mut bytes, &members);
+    push_reference_list(&mut bytes, members);
     push_u16(&mut bytes, 6);
     push_u16(&mut bytes, 0x3000);
     let count = u32::try_from(names.len()).expect("fixture name count");
-    for value in [count, count, 0] {
-        push_u32(&mut bytes, value);
+    push_u32(&mut bytes, count);
+    if names.is_empty() {
+        return bytes;
     }
+    push_u32(&mut bytes, count);
+    push_u32(&mut bytes, 0);
     for &(name, member) in names {
         push_utf16(&mut bytes, name);
         push_u32(&mut bytes, member);
@@ -185,7 +191,8 @@ fn build_fixture(
     if selected {
         names.push(("SyntheticOffset", packed(26)));
     }
-    let table = parameter_table_bytes(packed(1), &names);
+    let members: Vec<u32> = names.iter().map(|&(_, member)| member).collect();
+    let table = parameter_table_bytes(packed(1), &members, &names);
 
     let mut feature = content(11, 1);
     push_u32(&mut feature, 0);

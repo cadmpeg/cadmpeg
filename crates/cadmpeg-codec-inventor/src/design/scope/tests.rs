@@ -30,11 +30,8 @@ fn root(ordinal: u32, table: u32, segment: &str) -> PmDcModelRoot {
 }
 
 fn table(ordinal: u32, context: u32) -> PmDcParameterTable {
-    let payload = with_view(
-        &parameter_table_bytes(context, &[("Thickness", 0x8000_0010)]),
-        |ctx, view| parse_parameter_table(ctx, view, 19).expect("parameter table parses"),
-    );
-    located(payload, PARAMETER_TABLE_TYPE, ordinal)
+    let thickness = 0x8000_0010;
+    parameter_table_with(ordinal, context, &[thickness], &[("Thickness", thickness)])
 }
 
 fn segments() -> Vec<BrepSegmentName> {
@@ -154,31 +151,10 @@ fn parameter_table_with(
     members: &[u32],
     names: &[(&str, u32)],
 ) -> PmDcParameterTable {
-    let mut bytes = Vec::new();
-    push_fields(&mut bytes, "u32:0 u16:1 u32:0 u32:0x100");
-    push_u32(&mut bytes, context);
-    push_fields(&mut bytes, "u16:2 u16:0x3000");
-    push_u32(&mut bytes, u32::try_from(members.len()).expect("len"));
-    if !members.is_empty() {
-        push_u32(&mut bytes, u32::try_from(members.len()).expect("len"));
-        push_u32(&mut bytes, 0);
-        for &member in members {
-            push_u32(&mut bytes, member);
-        }
-    }
-    push_fields(&mut bytes, "u16:6 u16:0x3000");
-    push_u32(&mut bytes, u32::try_from(names.len()).expect("len"));
-    if !names.is_empty() {
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        for &(name, reference) in names {
-            push_utf16(&mut bytes, name);
-            push_u32(&mut bytes, reference);
-        }
-    }
-    let payload = with_view(&bytes, |ctx, view| {
-        parse_parameter_table(ctx, view, 25).expect("parameter table parses")
-    });
+    let payload = with_view(
+        &parameter_table_bytes(context, members, names),
+        |ctx, view| parse_parameter_table(ctx, view, 19).expect("parameter table parses"),
+    );
     located(payload, PARAMETER_TABLE_TYPE, ordinal)
 }
 

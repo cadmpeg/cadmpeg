@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::pmdc::{flags_extension, inventor_id, reference_list, PmDcReference, PmDcReferenceList};
 use crate::reader::Cursor;
-use crate::record_identity::{Located, RecordIdentity, RecordPayload};
+use crate::record_identity::{record_index, Located, RecordIdentity, RecordPayload};
 
 pub(crate) const MODEL_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d16);
 pub(crate) const PARAMETER_TABLE_TYPE: [u8; 16] = inventor_id(0x9087_4d63);
@@ -378,6 +378,12 @@ pub(crate) fn model_feature_id(root: &PmDcModelRoot) -> Result<FeatureId, CodecE
     ))
 }
 
+fn member_ordinals(table: &PmDcParameterTable) -> HashSet<u32> {
+    (table.members.references().iter())
+        .filter_map(|member| member.record_ordinal())
+        .collect()
+}
+
 pub(crate) fn resolve_scopes(
     roots: &[PmDcModelRoot],
     tables: &[PmDcParameterTable],
@@ -395,18 +401,7 @@ pub(crate) fn resolve_scopes(
         }
         by_root.insert((token, root.identity.record_ordinal), (role, root));
     }
-    let tables_by_key: HashMap<(&str, u32), &PmDcParameterTable> = tables
-        .iter()
-        .map(|table| {
-            (
-                (
-                    table.identity.segment_token.as_str(),
-                    table.identity.record_ordinal,
-                ),
-                table,
-            )
-        })
-        .collect();
+    let tables_by_key = record_index(tables);
     let mut secondary_claims = HashMap::<(&str, u32, u32), usize>::new();
     for table in tables {
         let token = table.identity.segment_token.as_str();
@@ -422,14 +417,7 @@ pub(crate) fn resolve_scopes(
         if root.parameter_table.record_ordinal() == Some(table.identity.record_ordinal) {
             continue;
         }
-        let unique_members: HashSet<u32> = table
-            .members
-            .references()
-            .iter()
-            .copied()
-            .filter_map(PmDcReference::record_ordinal)
-            .collect();
-        for ordinal in unique_members {
+        for ordinal in member_ordinals(table) {
             *secondary_claims
                 .entry((token, root_ordinal, ordinal))
                 .or_default() += 1;
@@ -461,23 +449,11 @@ pub(crate) fn resolve_scopes(
                 } else if let Some(primary) = root
                     .parameter_table
                     .record_ordinal()
-                    .and_then(|ordinal| tables_by_key.get(&(token, ordinal)).copied())
+                    .and_then(|ordinal| tables_by_key.get(&(token, ordinal)).copied().flatten())
                     .filter(|primary| primary.context.record_ordinal() == Some(root_ordinal))
                 {
-                    let primary_members: HashSet<u32> = primary
-                        .members
-                        .references()
-                        .iter()
-                        .copied()
-                        .filter_map(PmDcReference::record_ordinal)
-                        .collect();
-                    let secondary_members: HashSet<u32> = table
-                        .members
-                        .references()
-                        .iter()
-                        .copied()
-                        .filter_map(PmDcReference::record_ordinal)
-                        .collect();
+                    let primary_members = member_ordinals(primary);
+                    let secondary_members = member_ordinals(table);
                     let mut name_counts = HashMap::<u32, usize>::new();
                     for entry in &primary.names {
                         if let Some(ordinal) = entry.reference.record_ordinal() {
