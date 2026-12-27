@@ -2864,7 +2864,7 @@ fn quad_nonplanarity(a: Point3, b: Point3, c: Point3, d: Point3) -> f64 {
 mod tests {
     use super::*;
     use crate::curves::ShapeSegment;
-    use cadmpeg_ir::validate::validate_neutral;
+    use cadmpeg_check::validate::validate_neutral;
     use cadmpeg_ir::CadIr;
 
     fn rect_shape(x0: f64, y0: f64, x1: f64, y1: f64) -> Shape2d {

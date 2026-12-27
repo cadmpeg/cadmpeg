@@ -4,6 +4,7 @@
 use super::identity::RecordedValue;
 use super::mesh::DesignRelaxedGuidText;
 use cadmpeg_ir::attributes::AttributeTarget;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 use serde::{Deserialize, Serialize};
@@ -293,9 +294,15 @@ impl DesignAxis {
     pub fn from_parts(origin: FinitePoint3, direction: FiniteVector3) -> Option<Self> {
         Some(Self {
             origin,
-            direction: UnitVector3::normalized(direction.get())?,
+            direction: stated_direction(direction.get())?,
         })
     }
+}
+
+/// The direction that a stored vector of any length states. A vector that is
+/// already a unit vector keeps its components bit by bit.
+pub(super) fn stated_direction(value: Vector3) -> Option<UnitVector3> {
+    UnitVector3::new(value).or_else(|| UnitVector3::normalized(value))
 }
 
 rewrite_attached_record!(CreationTimestamp);

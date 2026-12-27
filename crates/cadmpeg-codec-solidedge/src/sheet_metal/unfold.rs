@@ -2,9 +2,8 @@
 //! Unfold and refold (`docs/formats/solidedge.md` §15.6): a
 //! `JMUnfoldFunction` feature states an unfold and a `JMRefoldFunction`
 //! feature a refold. The bends and the fixed face are `CLSID_JMTopologyProxy`
-//! face selections whose roles §15.6 states by function name. The decoder does
-//! not resolve them to faces, so the operands are unstated and each
-//! feature adds `sheet-metal.bend-operand-unread`.
+//! face selections whose roles §15.6 states by function name. A selection that
+//! does not read in full adds `sheet-metal.bend-operand-unread`.
 //!
 //! The bends proxy of an unfold states the width, the two layer radii, the
 //! angle and the number of the bend it selects; they are native options of the
@@ -13,41 +12,27 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{BendSet, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{Picks, SetSelection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
 use self::bends::bend_faces;
 use super::{millimetres, option_key};
-use crate::extents::slot;
+use crate::extents::{named_of_class, slot};
 use crate::feature_list::{project_part_functions, Listed};
-use crate::layout::unfold_slots;
+use crate::layout::{refold_slots, unfold_slots};
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::PROXY_CLASS;
+use crate::proxy::{face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::slots::named;
 
 const UNFOLD_FUNCTION: &str = "JMUnfoldFunction";
 const REFOLD_FUNCTION: &str = "JMRefoldFunction";
 
-fn bend_options(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-) -> NativeOptions {
+fn bend_options(proxy: &Object<'_>) -> NativeOptions {
     let mut options = NativeOptions::new();
-    let Ok(id) = slot(object, end, unfold_slots::BENDS) else {
-        return options;
-    };
-    let Ok((proxy, class)) = named(cluster, types, id, "bends") else {
-        return options;
-    };
-    if class != PROXY_CLASS {
-        return options;
-    }
     let Some(faces) = bend_faces(proxy.bytes) else {
         return options;
     };
@@ -88,28 +73,57 @@ pub(crate) fn project(
             ir,
             losses,
             |_, _, object, end, _, losses| {
-                losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
-                    "the {name} of feature object {:#x} selects its bends by topology proxies \
-                     that are not read; its operands are not stated",
-                    object.id
-                )));
+                let mut unread = Vec::new();
+                let mut operand = |after: usize, what: &'static str| {
+                    let read = slot(object, end, after)
+                        .and_then(|id| named_of_class(cluster, types, id, what, PROXY_CLASS));
+                    match read {
+                        Ok(proxy) => {
+                            let (faces, stated): (SetSelection, bool) = face_selection(&proxy);
+                            if !stated {
+                                unread.push(format!("the {what} selection is not read in full"));
+                            }
+                            let faces = (faces.picks != Picks::Unread).then_some(faces);
+                            (Some(proxy), faces)
+                        }
+                        Err(reason) => {
+                            unread.push(reason);
+                            (None, None)
+                        }
+                    }
+                };
                 let (kind, native_options) = if function == UNFOLD_FUNCTION {
+                    let (_, fixed) = operand(unfold_slots::FIXED, "stationary face");
+                    let (proxy, bends) = operand(unfold_slots::BENDS, "bends");
                     (
                         SheetMetalKind::Unfold {
-                            fixed: None,
-                            bends: None,
+                            fixed,
+                            bends: bends.map(BendSet::Selected),
                         },
-                        bend_options(cluster, types, object, end),
+                        proxy.as_ref().map(bend_options).unwrap_or_default(),
                     )
                 } else {
-                    (SheetMetalKind::Refold { bends: None }, NativeOptions::new())
+                    let (_, bends) = operand(refold_slots::BENDS, "bends");
+                    (
+                        SheetMetalKind::Refold {
+                            bends: bends.map(BendSet::Selected),
+                        },
+                        NativeOptions::new(),
+                    )
                 };
+                if !unread.is_empty() {
+                    losses.push(SolidEdgeLossCode::SheetMetalBendOperandUnread.note(format!(
+                        "the {name} of feature object {:#x} does not state an operand: {}",
+                        object.id,
+                        unread.join("; ")
+                    )));
+                }
                 Ok((
                     FeatureOperation::SheetMetal(Box::new(SheetMetal {
                         native_options,
                         ..SheetMetal::new(kind)
                     })),
-                    true,
+                    !unread.is_empty(),
                 ))
             },
         );

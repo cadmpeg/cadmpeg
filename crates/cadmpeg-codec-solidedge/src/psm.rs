@@ -293,7 +293,7 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
         if name_len % 2 != 0 || name_raw.get(name_len.checked_sub(2)?..) != Some(&[0, 0]) {
             return None;
         }
-        let name = crate::utf16le(&name_raw[..name_len - 2])?;
+        let name = cadmpeg_core::decode::utf16le(&name_raw[..name_len - 2])?;
         if name.contains('\0') {
             return None;
         }

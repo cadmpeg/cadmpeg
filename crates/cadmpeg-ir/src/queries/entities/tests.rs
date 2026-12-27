@@ -381,11 +381,8 @@ fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
     });
 
     let current_all = CurrentState {
-        at: Position::Start(cid.clone()),
         bodies: all_bodies.clone(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(Position::Start(cid.clone()), EvaluationStatus::Current)
     };
     let full_reach = reach_in_blocks(&ir.geometry, &all_bodies, 2).unwrap();
     assert!(full_reach.whole);
@@ -419,11 +416,8 @@ fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
 
     ir.geometry = with_orphans;
     let partial = CurrentState {
-        at: Position::Start(cid),
         bodies: vec![orphan_bodies[0].clone()],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(Position::Start(cid), EvaluationStatus::Current)
     };
     let (subset_records, _) = ir.extent_parts(&def, &partial).unwrap();
     assert!(matches!(subset_records, std::borrow::Cow::Owned(_)));
@@ -443,13 +437,7 @@ fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
             .collect::<Vec<_>>()
     );
 
-    let empty_current = CurrentState {
-        at: partial.at.clone(),
-        bodies: Vec::new(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    };
+    let empty_current = CurrentState::new(partial.at.clone(), EvaluationStatus::Current);
     let (empty_records, _) = ir.extent_parts(&def, &empty_current).unwrap();
     assert!(ids(&empty_records).is_empty());
 }
@@ -532,26 +520,14 @@ fn local_to_global_projects_whole_and_partial_extents_after_view_drops() {
         occurrences: BTreeMap::new(),
         current: vec![
             CurrentState {
-                at: pos_whole.clone(),
                 bodies: vec![body_a.clone(), body_b.clone()],
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(pos_whole.clone(), EvaluationStatus::Current)
             },
             CurrentState {
-                at: pos_partial_b.clone(),
                 bodies: vec![body_b.clone()],
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(pos_partial_b.clone(), EvaluationStatus::Current)
             },
-            CurrentState {
-                at: pos_empty.clone(),
-                bodies: Vec::new(),
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
-            },
+            CurrentState::new(pos_empty.clone(), EvaluationStatus::Current),
         ],
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -683,16 +659,16 @@ fn local_to_global_projects_whole_and_partial_extents_after_view_drops() {
     //    the identical current state.
     let eval_id = EvaluationId::mint("test:edit:evaluation#1").unwrap();
     ir.design.evaluations.push(Evaluation {
-        id: eval_id.clone(),
-        scope: def.clone(),
-        configuration: None,
-        of: Evaluated::State(pos_partial_b.clone()),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(pos_partial_b.clone()),
             delta: StateDelta::default(),
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            eval_id.clone(),
+            def.clone(),
+            Evaluated::State(pos_partial_b.clone()),
+            EvaluationStatus::Current,
+        )
     });
     let current_owned = ir.resolved_current_state(&def, &pos_partial_b).unwrap();
     let eval_state = ir

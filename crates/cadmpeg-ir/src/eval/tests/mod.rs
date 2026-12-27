@@ -102,20 +102,6 @@ thread_local! {
 
 const EPS_DEGREE_ZERO_SURFACE_BOUND: f64 = 1.0e-12;
 
-fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
-    let finite = |vector| crate::units::FiniteVector3::new(vector).unwrap();
-    crate::eval::ContactTrack {
-        support: crate::eval::SurfaceFirstOrder {
-            point: crate::units::FinitePoint3::new(point).unwrap(),
-            first: Ok([finite(tangent), finite(Vector3::new(0.0, 0.0, 0.0))]),
-        },
-        uv_tangent: Ok(
-            crate::units::FinitePoint2::new(crate::math::Point2::new(1.0, 0.0)).unwrap(),
-        ),
-        normal_derivative: Err(crate::eval::EvaluationFailure::NoValue),
-    }
-}
-
 fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSweepDifferential {
     crate::eval::sweep_law::ScalarSweepDifferential {
         value: crate::scalar::FiniteReal::new(value).unwrap(),
@@ -1785,26 +1771,19 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex_id.clone(),
-            point: start_point_id,
-            tolerance: None,
-        },
-        Vertex {
-            id: end_vertex_id.clone(),
-            point: end_point_id,
-            tolerance: None,
-        },
+        Vertex::new(start_vertex_id.clone(), start_point_id),
+        Vertex::new(end_vertex_id.clone(), end_point_id),
     ]);
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:entity#normalized-profile-edge").expect("valid identity"),
-        carrier: crate::topology::EdgeCarrier::new(Some(directrix_id.clone()), Some([0.0, 10.0]))
-            .unwrap(),
         ends: Some(crate::topology::EdgeEnds::new(
             start_vertex_id,
             end_vertex_id,
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:entity#normalized-profile-edge").expect("valid identity"),
+            crate::topology::EdgeCarrier::new(Some(directrix_id.clone()), Some([0.0, 10.0]))
+                .unwrap(),
+        )
     });
     ir.geometry.surfaces.push(bare_surface(
         surface_id.clone(),
@@ -1952,21 +1931,12 @@ fn bare_surface(
     id: crate::ids::SurfaceId,
     geometry: crate::geometry::SurfaceGeometry,
 ) -> crate::geometry::Surface {
-    crate::geometry::Surface {
-        id,
-        geometry,
-        source_object: None,
-    }
+    crate::geometry::Surface::new(id, geometry)
 }
 
 fn bare_curve(
     id: crate::ids::CurveId,
     geometry: crate::geometry::CurveGeometry,
 ) -> crate::geometry::Curve {
-    crate::geometry::Curve {
-        parameter_range: None,
-        id,
-        geometry,
-        source_object: None,
-    }
+    crate::geometry::Curve::new(id, geometry)
 }

@@ -646,6 +646,43 @@ fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
     }
 }
 
+/// A reference whose line was not evaluated stores one metre along x from the origin, wherever its
+/// sketch lies. The position of the line still names it.
+#[test]
+fn the_named_line_is_the_axis_where_the_stored_one_was_not_set() {
+    let unset = || about([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    let end = |x| [x, 0.0, 0.0];
+    for (turn, z, line) in [
+        (ending(naming(unset(), 4), end(1000.0)), 10.0, Some("axis")),
+        // The sketch has no such line.
+        (ending(naming(unset(), 9), end(1000.0)), 10.0, None),
+        // Another segment is a stored axis, which lies outside the plane.
+        (ending(naming(unset(), 4), end(500.0)), 10.0, None),
+    ] {
+        let mut part = stored_in_order(part(FULL, &with_centreline(), vec![turn]));
+        part.read.sketches[0].placement =
+            crate::design_read::sketches::SketchPlacement::try_resolved(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap();
+        let (revolve, unread) = part.revolve("Revolve1");
+        let read = !unread
+            .iter()
+            .any(|note| note.contains("the axis of a revolve"));
+        assert_eq!(read, line.is_some());
+        let off_plane = part.note(SldprtLossCode::FeatureRevolveAxisOffProfilePlane);
+        assert_eq!(off_plane.is_some(), line.is_none());
+        let disagrees = part.note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees);
+        assert_eq!(disagrees.is_some(), line.is_some());
+        if let Some(line) = line {
+            assert_eq!(axis_pick(&revolve), (Some(entity(line)), None));
+            assert_eq!(revolve.axis.unwrap().resolved, None);
+        }
+    }
+}
+
 fn ending(turn: Turn, end: [f64; 3]) -> Turn {
     Turn {
         end: Some(end),

@@ -261,15 +261,25 @@ impl CarrierEquation {
         }
         let form = self.revolved_form()?;
         let radius = match form.profile {
-            RevolvedProfile::Ruled { radius, .. } => {
+            RevolvedProfile::Ruled { radius, slope, .. } => {
                 let height = point.vector_from(form.origin).dot(form.z);
-                form.radius_at(height).abs().max(radius)
+                let radius = form.radius_at(height).abs().max(radius);
+                if slope == 0.0 {
+                    radius
+                } else {
+                    let extent = point.x.abs().max(point.y.abs()).max(point.z.abs());
+                    radius.max(CONE_APEX_RADIUS_SHARE * extent)
+                }
             }
             RevolvedProfile::Circular { offset, radius } => radius.max(offset),
         };
         Some((form.signed_distance(point)?, Some(radius)))
     }
 }
+
+/// The share of its coordinates that a point at the apex of a cone has for a radius, so that a
+/// tolerance on the radius leaves room for the rounding of the point.
+const CONE_APEX_RADIUS_SHARE: f64 = 1.0e-2;
 
 #[derive(Clone, Copy)]
 struct QuadricEquation {
@@ -661,7 +671,9 @@ const POLYNOMIAL_ERROR_FACTOR: f64 = 5.0;
 struct PolynomialRoot {
     value: f64,
     error: f64,
-    certified: bool,
+    /// The error of `value` as the point of the bisection or division that gave
+    /// it. It differs from `error` for a station that is not certified as a root.
+    position_error: f64,
     stationary: bool,
     multiple: bool,
 }
@@ -726,7 +738,7 @@ fn real_polynomial_roots(
         let roots = vec![PolynomialRoot {
             value,
             error,
-            certified: true,
+            position_error: error,
             stationary: false,
             multiple: false,
         }];
@@ -797,7 +809,6 @@ fn real_polynomial_roots(
             && polynomial_is_exactly_zero(&derivative, station.value);
         if certified_crossing || certified_touch || certified_multiple {
             roots.push(PolynomialRoot {
-                certified: true,
                 multiple: certified_multiple,
                 ..station
             });
@@ -809,7 +820,6 @@ fn real_polynomial_roots(
                 error: (station.value + bound)
                     .abs()
                     .max((bound - station.value).abs()),
-                certified: false,
                 multiple: false,
                 ..station
             });
@@ -851,12 +861,13 @@ fn real_polynomial_roots(
         } else {
             (value - complete_lower).max(complete_upper - value)
         };
+        let error = (0.5 * (upper - lower).abs())
+            .max(coefficient_error)
+            .max(cancellation_bound(value));
         roots.push(PolynomialRoot {
             value,
-            error: (0.5 * (upper - lower).abs())
-                .max(coefficient_error)
-                .max(cancellation_bound(value)),
-            certified: true,
+            error,
+            position_error: error,
             stationary: false,
             multiple: false,
         });
@@ -1428,9 +1439,9 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
         let point = std::array::from_fn(|index| {
             let offset = root.value * direction[index];
             let coordinate = line_origin[index] + offset;
-            let coordinate_bound = direction[index].abs() * root.error
+            let coordinate_bound = direction[index].abs() * root.position_error
                 + cancellation_bound(line_origin[index].abs() + offset.abs());
-            if (root.certified || root.stationary) && coordinate.abs() <= coordinate_bound {
+            if coordinate.abs() <= coordinate_bound {
                 return 0.0;
             }
             coordinate
@@ -1643,7 +1654,7 @@ mod tests {
         ]);
 
         assert_eq!(roots.len(), 1);
-        assert!(!roots[0].certified);
+        assert!(roots[0].error > roots[0].position_error);
         assert!(!roots[0].multiple);
         assert!(
             (roots[0].value - roots[0].error..=roots[0].value + roots[0].error).contains(&-1.0)

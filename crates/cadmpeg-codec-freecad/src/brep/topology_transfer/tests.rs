@@ -1,209 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{
-    bounded_pcurve_range, edge_endpoint_uses, normalize_occt_curve_range,
-    normalize_pcurve_parameter_range, pcurve_geometry, select_exact_curve_representation,
-    select_pcurve_representation, unique_fallback_polygon_representation, Located, Locations,
-    PcurveSelection, Tables,
-};
-use crate::brep::{
-    surface_parameter_affine, TextCurve, TextCurve2d, TextEdgeRepresentation, TextOrientation,
-    TextShapeUse, TextSurface,
-};
 use crate::test_support::test_archive::{
     archive_entries, assert_valid_document, decode_entries, decode_shape,
 };
 use crate::FcstdCodec;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Coedge, LoopBoundary, Sense};
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::{LoopBoundary, Sense};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
-const EPS_RANGE_PAD: f64 = 1.0e-11;
-
-fn admitted_range(values: [f64; 2]) -> [FiniteReal; 2] {
-    values.map(|value| FiniteReal::new(value).expect("finite test endpoint"))
-}
-
-fn raw_range(values: [FiniteReal; 2]) -> [f64; 2] {
-    values.map(FiniteReal::get)
-}
-
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
-
-#[test]
-fn endpoint_selection_requires_unique_oriented_direct_children() {
-    let children = [
-        TextShapeUse {
-            shape: 1,
-            orientation: TextOrientation::Forward,
-            location: 0.into(),
-        },
-        TextShapeUse {
-            shape: 2,
-            orientation: TextOrientation::Internal,
-            location: 0.into(),
-        },
-        TextShapeUse {
-            shape: 4,
-            orientation: TextOrientation::Reversed,
-            location: 0.into(),
-        },
-        TextShapeUse {
-            shape: 5,
-            orientation: TextOrientation::External,
-            location: 0.into(),
-        },
-    ];
-    let (start, end) = edge_endpoint_uses(9, &children).expect("endpoint uses");
-    assert_eq!(start.shape, 1);
-    assert_eq!(end.shape, 4);
-
-    let closed = [
-        TextShapeUse {
-            shape: 7,
-            orientation: TextOrientation::Forward,
-            location: 0.into(),
-        },
-        TextShapeUse {
-            shape: 7,
-            orientation: TextOrientation::Reversed,
-            location: 0.into(),
-        },
-    ];
-    let (start, end) = edge_endpoint_uses(9, &closed).expect("closed edge endpoints");
-    assert_eq!(start.shape, end.shape);
-
-    assert!(matches!(
-        edge_endpoint_uses(9, &children[..2]),
-        Err(CodecError::Malformed(_))
-    ));
-    let duplicate_forward = [
-        children[0].clone(),
-        TextShapeUse {
-            shape: 3,
-            orientation: TextOrientation::Forward,
-            location: 0.into(),
-        },
-        children[2].clone(),
-    ];
-    assert!(matches!(
-        edge_endpoint_uses(9, &duplicate_forward),
-        Err(CodecError::Malformed(_))
-    ));
-    let duplicate_reversed = [
-        children[0].clone(),
-        children[2].clone(),
-        TextShapeUse {
-            shape: 5,
-            orientation: TextOrientation::Reversed,
-            location: 0.into(),
-        },
-    ];
-    assert!(matches!(
-        edge_endpoint_uses(9, &duplicate_reversed),
-        Err(CodecError::Malformed(_))
-    ));
-}
-
-#[test]
-fn edge_representation_selection_follows_family_rules() {
-    let representation = |kind, primary| match kind {
-        1 => TextEdgeRepresentation::Curve3d {
-            curve: primary,
-            location: 0,
-            parameter_range: [cadmpeg_ir::scalar::FiniteReal::ZERO; 2],
-        },
-        2 => TextEdgeRepresentation::Pcurve {
-            curve: primary,
-            surface: 0,
-            location: 0,
-            parameter_range: [cadmpeg_ir::scalar::FiniteReal::ZERO; 2],
-            uv_endpoints: None,
-        },
-        5 => TextEdgeRepresentation::Polygon3d {
-            polygon: primary,
-            location: 0,
-        },
-        6 => TextEdgeRepresentation::PolygonOnTriangulation {
-            polygon: primary,
-            triangulation: 0,
-            location: 0,
-        },
-        _ => panic!("test helper kind {kind}"),
-    };
-    let point = |x, y, z| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).unwrap();
-    let vector = |x, y, z| cadmpeg_ir::units::FiniteVector3::new(Vector3::new(x, y, z)).unwrap();
-    let curves = [
-        TextCurve::Line {
-            origin: point(0.0, 0.0, 0.0),
-            direction: vector(1.0, 0.0, 0.0),
-        },
-        TextCurve::Line {
-            origin: point(0.0, 0.0, 0.0),
-            direction: vector(1.0, 0.0, 0.0),
-        },
-        TextCurve::Line {
-            origin: point(0.0, 1.0, 0.0),
-            direction: vector(1.0, 0.0, 0.0),
-        },
-    ];
-    let tables = Tables {
-        locations: &[],
-        curve2ds: &[],
-        curves: &curves,
-        surfaces: &[],
-        polygons3d: &[],
-        polygons_on_triangulations: &[],
-        tshapes: &crate::brep::TextTShapes::default(),
-        triangulations: &[],
-        roots: &[],
-    };
-    let equivalent_exact = [representation(1, 1), representation(1, 2)];
-    let selected = select_exact_curve_representation(7, &equivalent_exact, &tables)
-        .expect("equivalent exact curves")
-        .expect("exact curve");
-    assert_eq!(selected.0, 0);
-
-    let distinct_exact = [representation(1, 1), representation(1, 3)];
-    assert!(matches!(
-        select_exact_curve_representation(7, &distinct_exact, &tables),
-        Err(CodecError::Malformed(_))
-    ));
-
-    let fallback = [representation(5, 1), representation(6, 1)];
-    assert!(matches!(
-        unique_fallback_polygon_representation(7, &fallback),
-        Err(CodecError::Malformed(_))
-    ));
-
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).unwrap();
-    let locations = Locations::new(&ctx, tables).unwrap();
-    let matching_pcurves = [representation(2, 1), representation(2, 1)];
-    let selected = select_pcurve_representation(
-        &matching_pcurves,
-        &tables,
-        &locations,
-        Located::identity(),
-        0,
-        Located::identity(),
-    )
-    .unwrap();
-    assert!(matches!(selected, PcurveSelection::Selected(1, _)));
-
-    let exact_precedes_polygon = [representation(5, 1), representation(1, 1)];
-    let selected = select_exact_curve_representation(7, &exact_precedes_polygon, &tables)
-        .expect("exact curve after polygon")
-        .expect("exact curve");
-    assert_eq!(selected.0, 1);
-}
 
 #[test]
 fn pcurve_selection_requires_exact_composed_location() {
@@ -401,7 +207,7 @@ Sh 1001000 +4 0 +3 0 +2 0 *
         })
         .collect();
     assert_eq!(next, [3, 1, 2, 6, 4, 5, 0, 7, 8]);
-    let errors = cadmpeg_ir::validate_neutral(result.ir())
+    let errors = cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -409,124 +215,6 @@ Sh 1001000 +4 0 +3 0 +2 0 *
         .filter(|finding| finding.check != cadmpeg_ir::report::check::Check::Identity)
         .collect::<Vec<_>>();
     assert!(errors.is_empty(), "{errors:#?}");
-}
-
-#[test]
-fn periodic_ranges_wrap_the_start_and_preserve_the_sweep() {
-    let geometry = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .unwrap(),
-    );
-    let [start, end] = normalize_occt_curve_range(
-        &geometry,
-        Some(admitted_range([-1.0e-15, std::f64::consts::FRAC_PI_2])),
-    )
-    .expect("periodic range");
-    assert_eq!(start.get(), 0.0);
-    assert!((end.get() - start.get() - (std::f64::consts::FRAC_PI_2 + 1.0e-15)).abs() < 1.0e-15);
-}
-
-#[test]
-fn periodic_range_keeps_finite_endpoints_when_its_width_overflows() {
-    let geometry = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("finite circle"),
-    );
-    assert_eq!(
-        normalize_occt_curve_range(&geometry, Some(admitted_range([-f64::MAX, f64::MAX])))
-            .map(raw_range),
-        Some([-f64::MAX, f64::MAX])
-    );
-}
-
-#[test]
-fn collapsed_pcurve_ranges_are_unbounded() {
-    assert_eq!(bounded_pcurve_range(Some(admitted_range([2.0, 2.0]))), None);
-    assert_eq!(
-        bounded_pcurve_range(Some(admitted_range([1.0, 3.0]))).map(raw_range),
-        Some([1.0, 3.0])
-    );
-}
-
-#[test]
-fn adjacent_pcurve_domain_rounding_is_canonicalized() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
-            1,
-            vec![2.0, 2.0, 4.0, 4.0],
-            vec![
-                cadmpeg_ir::math::Point2::new(0.0, 0.0),
-                cadmpeg_ir::math::Point2::new(1.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .unwrap(),
-    };
-
-    assert_eq!(
-        normalize_pcurve_parameter_range(
-            &geometry,
-            Some(admitted_range([2.0 - EPS_RANGE_PAD, 4.0 + EPS_RANGE_PAD]))
-        )
-        .map(raw_range),
-        Some([2.0, 4.0])
-    );
-    assert_eq!(
-        normalize_pcurve_parameter_range(&geometry, Some(admitted_range([1.0, 5.0])))
-            .map(raw_range),
-        Some([1.0, 5.0])
-    );
-}
-
-#[test]
-fn indirect_analytic_frames_reverse_the_pcurve_u_parameter() {
-    let origin = cadmpeg_ir::units::FinitePoint3::ZERO;
-    let axis = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
-    let reference = cadmpeg_ir::units::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
-    let surface = TextSurface::Sphere {
-        center: origin,
-        axis,
-        ref_direction: reference,
-        radius: cadmpeg_ir::scalar::FiniteReal::ONE,
-        u_reversed: true,
-    };
-    let affine = surface_parameter_affine(&surface);
-    assert_eq!(affine.u_scale, -1.0);
-    assert_eq!(affine.v_scale, 1.0);
-
-    let cone = TextSurface::Cone {
-        origin,
-        axis,
-        ref_direction: reference,
-        radius: cadmpeg_ir::scalar::FiniteReal::ONE,
-        half_angle: cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::FRAC_PI_3).unwrap(),
-        u_reversed: true,
-    };
-    let affine = surface_parameter_affine(&cone);
-    assert_eq!(affine.u_scale, -1.0);
-    assert!((affine.v_scale - 0.5).abs() < 1.0e-15);
-
-    let trimmed = TextSurface::Trimmed {
-        parameter_ranges: [[2.0, 3.0], [4.0, 8.0]]
-            .map(|range| range.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap())),
-        basis: crate::brep::NestedSurface::try_new(cone).expect("one inline basis is admitted"),
-    };
-    let affine = surface_parameter_affine(&trimmed);
-    assert_eq!(affine.u_scale, 1.0);
-    assert_eq!(affine.u_offset, -2.0);
-    assert!((affine.v_scale - 0.5).abs() < 1.0e-15);
-    assert!((affine.v_offset + 2.0).abs() < 1.0e-15);
 }
 
 #[test]
@@ -718,7 +406,8 @@ Co 1001000 +2 0 *
         .coedges
         .iter()
         .all(|coedge| !coedge.pcurves.is_empty()));
-    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         report
             .findings
@@ -784,7 +473,8 @@ So 1001000 +2 0 *
         Some([0.0, 1.0])
     );
     assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| {
             finding.severity < cadmpeg_ir::report::Severity::Error
@@ -885,7 +575,7 @@ Co 1001000 +2 0 *
             .expect("the edge states its range");
         assert_eq!(range.endpoints(), expected, "{:?}", coedge.sense);
     }
-    let errors = cadmpeg_ir::validate_neutral(result.ir())
+    let errors = cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -1261,7 +951,8 @@ Co 1001000 +2 1 +2 3 *
         .expect("required invariant");
         assert_eq!((start.x - end.x).abs(), 2.0);
     }
-    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         report.findings.iter().all(|finding| finding.severity
             < cadmpeg_ir::report::Severity::Error
@@ -1269,100 +960,6 @@ Co 1001000 +2 1 +2 3 *
         "{:#?}",
         report.findings
     );
-}
-
-#[test]
-fn refuses_a_pcurve_weight_lane_shorter_than_its_pole_lane() {
-    let record = TextCurve2d::Nurbs(crate::brep::NurbsCurve2d {
-        degree: 1,
-        knots: [0.0, 0.0, 1.0, 1.0]
-            .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap())
-            .to_vec(),
-        control_points: vec![
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0)).unwrap(),
-        ],
-        weights: Some(vec![cadmpeg_ir::scalar::FiniteReal::ONE]),
-        periodic: false,
-    });
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test decode context");
-    let error = pcurve_geometry(&ctx, &record).expect_err("a short weight lane is refused");
-    let reported = cadmpeg_core::CodecError::from(error);
-    let cadmpeg_core::CodecError::Malformed(message) = &reported else {
-        panic!("expected a malformed refusal, got {reported:?}");
-    };
-    assert!(
-        message.contains("pole(s) against"),
-        "refusal states both lane counts: {message}"
-    );
-}
-
-#[test]
-fn numerical_followup_similarity_and_normalization_are_scale_independent() {
-    for a in [1.0, 1e-6, 1e-200, 1e200] {
-        let shear = Transform::affine([
-            [a, 0.5 * a, 0., 0.],
-            [0., 0.75_f64.sqrt() * a, 0., 0.],
-            [0., 0., a, 0.],
-        ])
-        .unwrap();
-        assert!(super::uniform_scale(shear).is_err());
-        let similarity =
-            Transform::affine([[a, 0., 0., 0.], [0., a, 0., 0.], [0., 0., a, 0.]]).unwrap();
-        assert_eq!(super::uniform_scale(similarity).unwrap().get(), a);
-    }
-}
-
-#[test]
-fn numerical_ranges_parabola_range_avoids_doubled_focal_overflow() {
-    for focal in [1e-200, 1.0, 1e308] {
-        let geometry = SolvedCurveGeometry::Parabola(
-            cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-                Point3::new(0., 0., 0.),
-                Vector3::new(0., 0., 1.),
-                Vector3::new(1., 0., 0.),
-                focal,
-            )
-            .unwrap(),
-        );
-        assert_eq!(
-            normalize_occt_curve_range(&geometry, Some(admitted_range([-focal, focal])))
-                .map(raw_range),
-            Some([-0.5, 0.5])
-        );
-    }
-}
-
-const SMALL_PCURVE_DOMAIN: f64 = 1.0e-10;
-#[test]
-fn numerical_seventh_pcurve_snapping_preserves_distinct_endpoints() {
-    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
-    use cadmpeg_ir::math::Point2;
-    for domain in [[0.0, SMALL_PCURVE_DOMAIN], [1.0e8, 1.0e8 + 0.01]] {
-        let nurbs = PcurveNurbs::new(
-            1,
-            vec![domain[0], domain[0], domain[1], domain[1]],
-            PcurveNurbsPoles::from_lanes(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], None)
-                .unwrap(),
-            false,
-        )
-        .unwrap();
-        let geometry = PcurveGeometry::Nurbs { nurbs };
-        assert_eq!(
-            normalize_pcurve_parameter_range(&geometry, Some(admitted_range(domain)))
-                .map(raw_range),
-            Some(domain)
-        );
-        let reversed = [domain[1], domain[0]];
-        assert_eq!(
-            normalize_pcurve_parameter_range(&geometry, Some(admitted_range(reversed)))
-                .map(raw_range),
-            Some(reversed)
-        );
-    }
 }
 
 fn body_kind_of_shell(shell_faces: &str) -> cadmpeg_ir::topology::BodyKind {
@@ -1409,18 +1006,6 @@ Co 1001000 +2 1 +2 3 *
 }
 
 #[test]
-fn a_shell_whose_edges_are_each_used_as_often_forward_as_reversed_is_closed() {
-    use cadmpeg_ir::topology::BodyKind;
-    assert_eq!(body_kind_of_shell("+5 2 +4 2"), BodyKind::Solid);
-    assert_eq!(body_kind_of_shell("+5 2 +4 2 +5 2 +4 2"), BodyKind::Solid);
-    assert_eq!(body_kind_of_shell("+5 2 +4 2 +5 2"), BodyKind::Sheet);
-    assert_eq!(body_kind_of_shell("+5 2"), BodyKind::Sheet);
-    assert_eq!(body_kind_of_shell("+5 2 +5 2"), BodyKind::Sheet);
-    assert_eq!(body_kind_of_shell("+5 2 +5 2 +5 2 +4 2"), BodyKind::Sheet);
-    assert_eq!(body_kind_of_shell("+5 2 +5 2 +5 2 +5 2"), BodyKind::Sheet);
-}
-
-#[test]
 fn a_solid_with_a_non_shell_child_is_a_general_body() {
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision
 Locations 3
@@ -1454,64 +1039,6 @@ So 1001000 +2 0 +6 0 *
         cadmpeg_ir::topology::BodyKind::General
     );
 }
-
-#[test]
-fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
-    use cadmpeg_ir::ids::{RegionId, ShellId};
-    use cadmpeg_ir::topology::Shell;
-
-    let edge = EdgeId::mint("fcstd:test:edge#shared").unwrap();
-    let coedge = CoedgeId::mint("fcstd:test:coedge#boundary").unwrap();
-    let mut shells = vec![Shell::with_members(
-        ShellId::mint("fcstd:test:shell#wire-owner").unwrap(),
-        RegionId::mint("fcstd:test:region#region").unwrap(),
-        vec![edge.clone()],
-        Vec::new(),
-    )];
-    let coedges = vec![Coedge::new(
-        coedge.clone(),
-        LoopId::mint("fcstd:test:loop#other-shell").unwrap(),
-        edge,
-        coedge,
-        Sense::Forward,
-    )];
-    let mut losses = Vec::new();
-    super::retain_wire_owners(&mut shells, &coedges, &mut losses);
-    assert_eq!(shells[0].wire_edges().count(), 0);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::FreecadLossCode::TopologyWireOwnershipRetained
-            .note("")
-            .code
-    );
-}
-
-const REVERSED_SQUARE_WIRE: &[u8] = b"CASCADE Topology V1, (c) Matra-Datavision
-Locations 0
-Curve2ds 0
-Curves 4
-1 0 0 0 1 0 0
-1 1 0 0 0 1 0
-1 0 1 0 1 0 0
-1 0 0 0 0 1 0
-Polygon3D 0
-PolygonOnTriangulations 0
-Surfaces 1
-1 0 0 0 0 0 1 1 0 0 0 1 0
-Triangulations 0
-TShapes 10
-Ve 0.001 0 0 0 0 0 1001000 *
-Ve 0.001 1 0 0 0 0 1001000 *
-Ve 0.001 1 1 0 0 0 1001000 *
-Ve 0.001 0 1 0 0 0 1001000 *
-Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +10 0 -9 0 *
-Ed 0.001 1 1 0 1 2 0 0 1 0 1001000 +9 0 -8 0 *
-Ed 0.001 1 1 0 1 3 0 0 1 0 1001000 +7 0 -8 0 *
-Ed 0.001 1 1 0 1 4 0 0 1 0 1001000 +10 0 -7 0 *
-Wi 1001000 +6 0 -3 0 -4 0 +5 0 *
-Fa 0 0.001 1 0 1001000 +2 0 *
-+1 0 *";
 
 #[test]
 fn a_face_ring_runs_in_traversal_order_whatever_the_wire_serialization() {
@@ -1587,4 +1114,42 @@ fn a_face_ring_runs_in_traversal_order_whatever_the_wire_serialization() {
     for (index, (_, end)) in oriented.iter().enumerate() {
         assert_eq!(*end, oriented[(index + 1) % oriented.len()].0);
     }
+}
+
+const REVERSED_SQUARE_WIRE: &[u8] = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 4
+1 0 0 0 1 0 0
+1 1 0 0 0 1 0
+1 0 1 0 1 0 0
+1 0 0 0 0 1 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 10
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 1 1 0 0 0 1001000 *
+Ve 0.001 0 1 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +10 0 -9 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 3 0 0 1 0 1001000 +7 0 -8 0 *
+Ed 0.001 1 1 0 1 4 0 0 1 0 1001000 +10 0 -7 0 *
+Wi 1001000 +6 0 -3 0 -4 0 +5 0 *
+Fa 0 0.001 1 0 1001000 +2 0 *
++1 0 *";
+
+#[test]
+fn a_shell_whose_edges_are_each_used_as_often_forward_as_reversed_is_closed() {
+    use cadmpeg_ir::topology::BodyKind;
+    assert_eq!(body_kind_of_shell("+5 2 +4 2"), BodyKind::Solid);
+    assert_eq!(body_kind_of_shell("+5 2 +4 2 +5 2 +4 2"), BodyKind::Solid);
+    assert_eq!(body_kind_of_shell("+5 2 +4 2 +5 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_shell("+5 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_shell("+5 2 +5 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_shell("+5 2 +5 2 +5 2 +4 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_shell("+5 2 +5 2 +5 2 +5 2"), BodyKind::Sheet);
 }

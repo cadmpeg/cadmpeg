@@ -25,8 +25,10 @@ default = [
   # generated: default formats
   "3dxml",
   "alibre",
+  "brep",
   "catia",
   "catiav4",
+  "cgr",
   "creo",
   "dgn",
   "dwg",
@@ -34,6 +36,7 @@ default = [
   "edrawings",
   "f3d",
   "fcstd",
+  "ifc",
   "iges",
   "inventor",
   "ironcad",
@@ -69,8 +72,10 @@ default = [
 # generated: format features
 3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
+brep = ["cadmpeg-registry/brep", "fcstd"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
+cgr = ["cadmpeg-registry/cgr"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwg = ["cadmpeg-registry/dwg"]
@@ -78,6 +83,7 @@ dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
+ifc = ["cadmpeg-registry/ifc"]
 iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
@@ -107,6 +113,7 @@ zw3d = ["cadmpeg-registry/zw3d"]
 # /generated: format features
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true

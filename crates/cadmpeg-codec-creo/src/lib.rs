@@ -73,6 +73,7 @@ mod legacy;
 mod legacy_family;
 mod legacy_feature;
 mod legacy_geometry;
+mod linear_system;
 mod loop_array;
 mod loss;
 mod model_accuracy;
