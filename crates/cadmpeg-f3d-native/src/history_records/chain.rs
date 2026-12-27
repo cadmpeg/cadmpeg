@@ -1176,7 +1176,7 @@ fn apply_slot_repeats_paged(
             return Err(AsmTransitionError::UnsortedFamily);
         }
         check_delta_order(membership)?;
-        check_membership_change(membership, family, updated_records)?;
+        check_entity_membership(membership, family, updated_records)?;
         if !rows.is_empty() {
             check_row_delta_order(rows)?;
         }
@@ -2017,14 +2017,6 @@ pub(super) fn check_entity_membership<M: EntityMembership>(
     }
 }
 
-fn check_membership_change(
-    delta: &AsmHistoricalEntityDelta,
-    family: &crate::history_records::PagedSlots,
-    updated_records: &[i64],
-) -> Result<(), AsmTransitionError> {
-    check_entity_membership(delta, family, updated_records)
-}
-
 #[cfg(test)]
 fn apply_membership(
     delta: &AsmHistoricalEntityDelta,
@@ -2051,7 +2043,7 @@ fn apply_membership_paged(
         if mode == ApplyMode::CheckAll && !family.is_strictly_sorted() {
             return Err(AsmTransitionError::UnsortedFamily);
         }
-        check_membership_change(delta, family, updated_records)?;
+        check_entity_membership(delta, family, updated_records)?;
     }
     replace_key_runs_shared(
         family,

@@ -1694,9 +1694,8 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
     }
 }
 
-#[test]
-fn memberships_apply_rejects_invalid_body_design_links() {
-    let empty_transition = || AsmHistoricalTransition {
+fn empty_transition() -> AsmHistoricalTransition {
+    AsmHistoricalTransition {
         geometry_unchanged: false,
         previous_state_id: None,
         records: AsmHistoricalEntityDelta::default(),
@@ -1716,7 +1715,11 @@ fn memberships_apply_rejects_invalid_body_design_links() {
         },
         record_revisions: Vec::new(),
         rows: AsmHistoricalRowsDelta::default(),
-    };
+    }
+}
+
+#[test]
+fn memberships_apply_rejects_invalid_body_design_links() {
     let mut absent = empty_transition();
     absent.rows.body_design_links.removed.push(42);
     let mut membership = membership::Memberships::default();
@@ -1778,7 +1781,7 @@ fn a_first_state_is_bodiless_only_where_its_bodies_are_read() {
 fn memberships_and_paged_slots_share_error_precedence() {
     let mut seed = empty_transition();
     seed.topology.bodies.inserted = vec![2, 4];
-    let mut membership = super::membership::Memberships::default();
+    let mut membership = membership::Memberships::default();
     membership.apply(&seed).unwrap();
     let mut family = vec![2, 4];
 
