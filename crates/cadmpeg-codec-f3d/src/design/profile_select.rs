@@ -730,7 +730,7 @@ fn sketch_by_id<'a>(
 ) -> Option<&'a crate::design::sketches::Sketch> {
     match fast {
         Some(fast) => fast.sketches_by_id.get(id).copied(),
-        None => sketches.iter().find(|sketch| sketch.id == id),
+        None => sketches.iter().find(|sketch| sketch.id.as_str() == id),
     }
 }
 
@@ -811,20 +811,19 @@ fn spatial_curve_group<'a>(
         return None;
     }
     let stream = native_stream(&group.id)?;
-    let selections = loft_curve_selections(group, stream, resolution.paths.profile_curves)?;
-    let (sketch_scope, _) = selections_name_one_sketch(&selections, false)?;
-    let first = *selections.first()?;
+    let selections = loft_curve_selections(group, resolution.paths.profile_curves)?;
+    let (sketch_scope, owner_text) = selections_name_one_sketch(&selections, false)?;
     let placement = sole(
         selection_placements(
             resolution.paths.placements,
             stream,
-            first.sketch_scope_record_index,
+            sketch_scope,
             &selections,
         )
         .into_iter(),
     )?;
     let owner = u32::try_from(placement.entity_id.suffix()).ok()?;
-    if first.owner_text != owner.to_string() {
+    if owner_text != owner.to_string() {
         return None;
     }
     let id = crate::record_ids::neutral_spatial_sketch_id(placement);
@@ -2101,7 +2100,10 @@ fn bind_one_extrude_profile_selection_indexed(
                                 cut_away.as_ref().is_none_or(|(shown, _)| shown == selected)
                             })
                     {
-                        resolution.profile_work.set_assumed(assumptions);
+                        resolution.profile_work.set_assumed(
+                            crate::design::geometry::profile_notes::ProfileNotes::NONE,
+                        );
+                        resolution.profile_work.assume(assumptions);
                         *profile = ProfileRef::Planar(selected);
                         *inferred = true;
                         transition_loss = None;
@@ -2601,7 +2603,7 @@ fn live_profile_members(
     group: &DesignConstructionOperandGroup,
     profile_curves: &[cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
 ) -> Option<LiveProfileMembers> {
-    let stream = native_stream(&group.id)?;
+    native_stream(&group.id)?;
     let in_group =
         |selection: &cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection| {
             selection_in_group(selection, group)
@@ -2657,7 +2659,6 @@ fn resolve_entity_selection_profile(
     if group.role() != DesignOperandRole::PROFILE {
         return None;
     }
-    let stream = native_stream(&group.id);
     let mut has_selection = false;
     for selection in resolution
         .profile_curves
@@ -6278,8 +6279,6 @@ fn profile_curve_selection_names(
             }
         };
     }
-    let mut sketch_scope = None;
-    let mut owner_text = None;
     let mut selections = Vec::new();
     let mut by_member = HashMap::new();
     for selection in resolution
@@ -6907,9 +6906,6 @@ fn resolved_spatial_sketch_profile_regions(
                 return None;
             }
         }
-        let Ok(profile_index) = u32::try_from(profile_index) else {
-            return None;
-        };
         if resolved.contains(&profile_index) {
             return None;
         }
@@ -7388,8 +7384,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 )
             })
             .flatten();
-        let curve_selections =
-            loft_curve_selections(group, stream, resolution.paths.profile_curves);
+        let curve_selections = loft_curve_selections(group, resolution.paths.profile_curves);
         if profile.is_none() && curve_selections.is_none() {
             continue;
         }
@@ -7781,7 +7776,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
 
 fn loft_curve_selections<'a>(
     group: &DesignConstructionOperandGroup,
-    stream: &str,
     profile_curves: &'a [cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
 ) -> Option<
     Vec<&'a cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,

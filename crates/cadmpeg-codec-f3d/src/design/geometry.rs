@@ -327,7 +327,7 @@ impl ProfileGeometryWork {
     pub(super) fn commit_fork<T>(
         &self,
         ctx: &DecodeContext<'_>,
-        result: Option<cadmpeg_core::decode::ForkResult<(T, SelectionWork)>>,
+        result: Option<cadmpeg_core::decode::Forked<(T, SelectionWork)>>,
     ) -> Option<T> {
         let result = result?;
         if !ctx.commit_fork(&result) {
