@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -560,7 +561,7 @@ fn circle_rings_in_disjoint_boxes_decline_without_containment_work() {
         Ok::<_, CodecError>(())
     })
     .unwrap();
-    assert!(!work.arrangement_skipped.get());
+    assert!(!work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
     assert_eq!(
         work.arrangement.consumed(),
         rings_only.arrangement.consumed()
@@ -954,7 +955,7 @@ fn a_refused_exterior_containment_charge_stays_native() {
     let (rings_only, _) = ring_work(&sketch, &entities, &rings);
     let work = ProfileGeometryWork::with_arrangement_work(rings_only);
     assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
-    assert!(work.arrangement_skipped.get());
+    assert!(work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
 }
 
 fn two_hole_rings(left: Point2, right: Point2) -> (Sketch, Vec<SketchEntity>, Vec<MemberRing>) {
@@ -977,7 +978,7 @@ fn disjoint_hole_rings_are_holes_of_one_region() {
         let (outer, holes) = one_region_curves(&regions);
         assert_eq!(outer, ring_curves(0));
         assert_eq!(holes, [ring_curves(1), ring_curves(2)]);
-        assert!(!work.arrangement_skipped.get());
+        assert!(!work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
     }
 }
 
@@ -992,7 +993,7 @@ fn overlapping_or_nested_hole_rings_stay_native() {
     for (sketch, entities, rings) in [overlapping, nested] {
         let work = ProfileGeometryWork::new();
         assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
-        assert!(!work.arrangement_skipped.get());
+        assert!(!work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
     }
 }
 
@@ -1003,7 +1004,7 @@ fn a_refused_hole_pair_charge_stays_native() {
     let exterior = 2 * lengths[0] * (lengths[1] + lengths[2]);
     let work = ProfileGeometryWork::with_arrangement_work(rings_only + exterior);
     assert!(ring_regions(&sketch, &entities, &rings, &work).is_none());
-    assert!(work.arrangement_skipped.get());
+    assert!(work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED));
 }
 
 #[test]

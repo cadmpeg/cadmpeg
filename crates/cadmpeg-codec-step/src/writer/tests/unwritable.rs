@@ -444,3 +444,31 @@ fn a_sheared_surface_replica_is_left_out() {
 fn a_sheared_curve_replica_is_left_out() {
     assert_replica_is_left_out(CURVE_REPLICA_EXCHANGE, SHEAR);
 }
+
+#[test]
+fn an_edge_on_a_spline_with_a_gap_is_left_out_and_reported() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Point3;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let poles = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|x| Point3::new(x, 0.0, 0.0));
+    let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+    let spline = NurbsCurve::from_lanes(2, knots, poles.to_vec(), None, false);
+    let curve = &mut ir.geometry.curves[0];
+    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        spline.expect("a spline of two pieces"),
+    ));
+    let id = curve.id.clone();
+    let (text, report) = crate::test_support::exchange::written_step(&ir, crate::StepSchema::Ap214);
+    assert!(!text.contains("B_SPLINE_CURVE"), "{text}");
+    assert!(
+        crate::test_support::has_loss(
+            &report.losses,
+            crate::loss::StepLossCode::EdgeCurveUnsupported.kind(),
+            &[id.as_str()]
+        ),
+        "{:?}",
+        report.losses
+    );
+}

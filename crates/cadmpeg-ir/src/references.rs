@@ -52,6 +52,13 @@ impl<E> InstanceTarget<E> {
             state: None,
         }
     }
+
+    /// The entity, where the target names neither a placed instance nor a
+    /// state, and so is the entity as the document holds it.
+    #[must_use]
+    pub fn current(&self) -> Option<&E> {
+        (self.path.is_none() && self.state.is_none()).then_some(&self.entity)
+    }
 }
 
 impl<E> InstanceTarget<E> {
