@@ -962,7 +962,7 @@ fn an_edit_of_a_cache_first_curve_writes_its_stored_layout() {
         )
         .expect("an edit of a cache-first curve");
         assert!(
-            matches!(path, cadmpeg_ir::codec::write::WritePath::Patched { .. }),
+            matches!(path, cadmpeg_ir::report::export::WritePath::Patched { .. }),
             "{path:?} for {expected:?}"
         );
         let regenerated = crate::test_support::native_fixture::decode_full(&written);
