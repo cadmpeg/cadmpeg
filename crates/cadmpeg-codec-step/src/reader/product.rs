@@ -414,9 +414,11 @@ pub(super) fn decode(
                 ctx,
                 document.clone(),
                 &root_ids,
-                max_occurrences,
-                admitted_ir_entities,
-                "step_assembly_occurrence",
+                cadmpeg_ir::products::RootPlacement {
+                    max_occurrences,
+                    admitted: admitted_ir_entities,
+                    label: "step_assembly_occurrence",
+                },
                 |slot| {
                     OccurrenceId::from(ids::product(
                         kind!("occurrence"),

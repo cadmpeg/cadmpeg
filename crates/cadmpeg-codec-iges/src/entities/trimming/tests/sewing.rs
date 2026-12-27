@@ -888,7 +888,7 @@ FACE2 144,13,1,0,23;",
 }
 
 #[test]
-fn two_boxes_sharing_one_edge_form_a_solid() {
+fn two_boxes_touching_along_one_edge_form_two_solids() {
     let mut entities = Vec::new();
     for origin in [[0.0, 0.0, 0.0], [10.0, 10.0, 0.0]] {
         push_box_144(
@@ -905,6 +905,11 @@ fn two_boxes_sharing_one_edge_form_a_solid() {
         );
     }
     let result = decode(owned_test_file(&entities));
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(result.ir().geometry.bodies[0].kind, BodyKind::Solid);
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert!(result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| body.kind == BodyKind::Solid));
 }
