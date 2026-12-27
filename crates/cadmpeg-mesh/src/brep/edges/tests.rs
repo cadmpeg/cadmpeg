@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Curves between two surfaces.
+
+use super::{fit, EdgeCurve, FIT_TOLERANCE_MM};
+use crate::brep::shape::Shape;
+
+const UPRIGHT: Shape = Shape::Cylinder {
+    origin: [0.0; 3],
+    axis: [0.0, 0.0, 1.0],
+    radius: 10.0,
+};
+
+#[test]
+fn crossing_cylinders_meet_in_a_spline_on_both() {
+    let across = Shape::Cylinder {
+        origin: [0.0; 3],
+        axis: [1.0, 0.0, 0.0],
+        radius: 4.0,
+    };
+    let chain: Vec<[f64; 3]> = (0..=12)
+        .map(|k| {
+            let (sin, cos) = (std::f64::consts::PI * f64::from(k) / 12.0).sin_cos();
+            let y = 4.0 * cos;
+            [(100.0 - y * y).sqrt(), y, 4.0 * sin]
+        })
+        .collect();
+    let Some(EdgeCurve::Spline { knots, poles }) = fit(&chain, [&UPRIGHT, &across]) else {
+        panic!("a spline")
+    };
+    assert_eq!(knots.len(), poles.len() + 4);
+    assert_eq!(poles.first(), chain.first());
+    assert_eq!(poles.last(), chain.last());
+}
+
+#[test]
+fn an_edge_that_leaves_a_surface_has_no_curve() {
+    let flat = Shape::Plane {
+        origin: [0.0; 3],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let chain = [[10.0, 0.0, 0.0], [0.0, 9.0, 0.0], [-10.0, 0.0, 0.0]];
+    assert!(UPRIGHT.distance(chain[1]).abs() > FIT_TOLERANCE_MM);
+    assert!(fit(&chain, [&UPRIGHT, &flat]).is_none());
+    let chain = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [-10.0, 0.0, 0.0]];
+    assert!(matches!(
+        fit(&chain, [&UPRIGHT, &flat]),
+        Some(EdgeCurve::Arc { radius, .. }) if (radius - 10.0).abs() < 1.0e-9
+    ));
+}

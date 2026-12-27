@@ -219,3 +219,6 @@ pub(super) fn fit(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
         .find_map(|(origin, axis)| arc(chain, origin, axis, shapes))
         .or_else(|| spline(chain, shapes))
 }
+
+#[cfg(test)]
+mod tests;

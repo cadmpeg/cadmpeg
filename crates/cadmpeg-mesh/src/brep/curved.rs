@@ -540,3 +540,6 @@ fn bucket_of(angle: f64) -> i64 {
     let bucket = (angle.rem_euclid(std::f64::consts::TAU) * 1.0e4).round();
     cadmpeg_core::convert::truncate_f64_to_i64(bucket).unwrap_or(0) % 62_832
 }
+
+#[cfg(test)]
+mod tests;

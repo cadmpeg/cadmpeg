@@ -36,7 +36,7 @@ fn convert(
     Ok((ir, summary))
 }
 
-fn assert_valid(ir: &CadIr) {
+pub(super) fn assert_valid(ir: &CadIr) {
     let mut rooted = ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut rooted);
     let report = validate_neutral(&rooted).unwrap();
