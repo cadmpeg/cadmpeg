@@ -1779,28 +1779,34 @@ fn value_record_id<K: LegacyCode>(offset: usize) -> SerializedOffsetId {
     }
 }
 
-fn serialize_record<S: Serializer, P: Serialize>(
-    serializer: S,
-    struct_name: &'static str,
-    id: &SerializedOffsetId,
-    name: &str,
+struct RecordFields<'a> {
+    id: SerializedOffsetId,
+    name: &'a str,
     attribute_id: u32,
     scope_offset: usize,
     parent: Option<usize>,
     depth: u32,
-    payload: &P,
     offset: usize,
-) -> Result<S::Ok, S::Error> {
-    let mut wire = serializer.serialize_struct(struct_name, 8)?;
-    wire.serialize_field("id", id)?;
-    wire.serialize_field("attribute_id", &attribute_id)?;
-    wire.serialize_field("depth", &depth)?;
-    wire.serialize_field("name", name)?;
-    wire.serialize_field("offset", &offset)?;
-    wire.serialize_field("parent", &parent.map(serialized_object_node_id))?;
-    wire.serialize_field("payload", payload)?;
-    wire.serialize_field("scope_offset", &scope_offset)?;
-    wire.end()
+}
+
+impl RecordFields<'_> {
+    fn serialize_with<S: Serializer, P: Serialize>(
+        &self,
+        serializer: S,
+        struct_name: &'static str,
+        payload: &P,
+    ) -> Result<S::Ok, S::Error> {
+        let mut wire = serializer.serialize_struct(struct_name, 8)?;
+        wire.serialize_field("id", &self.id)?;
+        wire.serialize_field("attribute_id", &self.attribute_id)?;
+        wire.serialize_field("depth", &self.depth)?;
+        wire.serialize_field("name", self.name)?;
+        wire.serialize_field("offset", &self.offset)?;
+        wire.serialize_field("parent", &self.parent.map(serialized_object_node_id))?;
+        wire.serialize_field("payload", payload)?;
+        wire.serialize_field("scope_offset", &self.scope_offset)?;
+        wire.end()
+    }
 }
 
 impl<K: LegacyCode> Serialize for ValueRecord<K>
@@ -1808,18 +1814,16 @@ where
     K::Payload: Serialize,
 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serialize_record(
-            serializer,
-            "ValueRecord",
-            &self.id(),
-            &self.name,
-            self.attribute_id,
-            self.scope_offset,
-            self.parent,
-            self.depth,
-            &self.payload,
-            self.offset,
-        )
+        RecordFields {
+            id: self.id(),
+            name: &self.name,
+            attribute_id: self.attribute_id,
+            scope_offset: self.scope_offset,
+            parent: self.parent,
+            depth: self.depth,
+            offset: self.offset,
+        }
+        .serialize_with(serializer, "ValueRecord", &self.payload)
     }
 }
 
@@ -1831,18 +1835,16 @@ impl ObjectRecord {
 
 impl Serialize for ObjectRecord {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serialize_record(
-            serializer,
-            "ObjectRecord",
-            &self.id(),
-            &self.name,
-            self.attribute_id,
-            self.scope_offset,
-            self.parent,
-            self.depth,
-            &self.payload,
-            self.offset,
-        )
+        RecordFields {
+            id: self.id(),
+            name: &self.name,
+            attribute_id: self.attribute_id,
+            scope_offset: self.scope_offset,
+            parent: self.parent,
+            depth: self.depth,
+            offset: self.offset,
+        }
+        .serialize_with(serializer, "ObjectRecord", &self.payload)
     }
 }
 

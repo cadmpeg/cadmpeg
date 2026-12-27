@@ -1686,10 +1686,9 @@ fn next_nullable_segment_int(payload: &[u8], offset: &mut usize) -> Result<Optio
     next_segment_int(payload, offset).map(Some).ok_or(())
 }
 
-fn array_count_and_entity_ref(
-    payload: &[u8],
-    cursor: usize,
-) -> Option<(u32, Option<(u32, &[u8])>, usize)> {
+type ArrayPrefix<'a> = (u32, Option<(u32, &'a [u8])>, usize);
+
+fn array_count_and_entity_ref(payload: &[u8], cursor: usize) -> Option<ArrayPrefix<'_>> {
     (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
     let (declared_count, mut cursor) = psb::complete_compact_int(payload, cursor + 1)?;
     let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
