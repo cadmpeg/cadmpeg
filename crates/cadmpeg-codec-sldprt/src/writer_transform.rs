@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::{
     sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::tessellation::{MeshPlacementError, Meshed, Tessellation};
 use cadmpeg_ir::topology::body_placement::{placed_records, BodyCopies};
 use cadmpeg_ir::topology::Body;

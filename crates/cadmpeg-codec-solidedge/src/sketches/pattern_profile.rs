@@ -56,10 +56,10 @@ pub(super) fn frame(object: &Object<'_>, members: usize) -> Result<FrameValue, S
 }
 
 pub(super) fn names_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
-    cluster.object(id).is_some_and(|target| {
-        types.class_name(target.form, target.flags) == Some(PROFILE_CLASS)
-            || members(types, &target).is_some()
-    })
+    cluster.object_of_class(types, id, PROFILE_CLASS).is_some()
+        || cluster
+            .object(id)
+            .is_some_and(|target| members(types, &target).is_some())
 }
 
 /// Index mapping each curve member identifier to the profiles whose current

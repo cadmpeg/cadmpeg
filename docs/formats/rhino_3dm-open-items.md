@@ -156,35 +156,6 @@ before typed admission.
 settle future suffix field semantics. Opaque retention and refusal are settled
 CADIR decisions, not evidence that a future suffix has been characterized.
 
-### QA-01. Named construction-plane child CRC admission
-
-**Question.** How does the named-construction-plane owner validate the CRC of
-each counted `TCODE_VIEW_CPLANE` child before admitting its typed fields?
-
-**Known.** Section 4.1 defines a CRC-bearing leaf as covering its direct body,
-and section 20.4 states that the named-construction-plane list CRC excludes
-each complete child while each `TCODE_VIEW_CPLANE` child has its own CRC.
-`views.rs:1248-1260` frames each view-list child and calls
-`direct_view_child_checksum_warning` (`views.rs:1074`) for
-`VIEW_VIEWPORT`, `VIEW_CPLANE`, `VIEW_TARGET`, `VIEW_POSITION`, `VIEW_NAME`,
-and `VIEW_WALLPAPER`. The named-construction-plane parser at
-`views.rs:1660-1680` frames and parses each `TCODE_VIEW_CPLANE` child at
-`views.rs:1674`; that path skips the checksum helper. `container.rs:333-345` validates only the
-parent named-plane, named-view, and view lists over their direct ranges
-(`Table::new` at `container.rs:204-225`; child enumeration for the direct
-ranges at `container.rs:337-344`). OpenNURBS reads each child through
-`EndRead3dmChunk` after `BeginRead3dmBigChunk` at
-`opennurbs_3dm_settings.cpp:5663-5672`.
-
-**Need.** The owner must validate each child CRC and apply the documented
-recoverable integrity-warning or retention policy before transferring the
-construction plane.
-
-**Note.** If a child body changes while its child CRC is stale and the parent
-list CRC is recomputed over its unchanged direct fields, the current parser
-admits the changed `parse_cplane` result into `construction_planes` without an
-integrity finding.
-
 ### QA-02. Nested anonymous CRC admission
 
 **Question.** Which owner validates each CRC-bearing nested anonymous chunk
@@ -192,40 +163,31 @@ before transferring its fields?
 
 **Known.** Section 4.1 gives nested CRC-bearing chunks independent boundaries.
 The generic userdata reader checks its header and wrapper ranges at
-`objects.rs:555-706` but excludes the anonymous payload child. The user-string
-owner at `objects.rs:727` parses the list and each entry without validating
-either anonymous chunk. The layer-extension owner at `settings.rs:1121`
-likewise parses the outer and per-viewport anonymous chunks without validation.
-The shared settings helper (`anonymous_payload`) at `settings.rs:1519` admits
-anonymous plugin, earth-anchor, IO-settings, SubD-display, and
-settings-attributes children without validating the returned chunk; the shared
-presentation helper (`anonymous`) at `presentation.rs:1436` does the same for
-material, texture, linetype, dimension-style, and other class-data children.
-Source readers close these `TCODE_ANONYMOUS_CHUNK` records with
-`EndRead3dmChunk`, including `ON_UserStringList` at
-`opennurbs_userdata.cpp:761-820`, `ON__LayerExtensions` at
-`opennurbs_layer.cpp:1299-1363`, `1368-1446`, and `1593-1668`, plugin
-references at `opennurbs_pluginlist.cpp:50-80` and `117-168`, and settings
-children at `opennurbs_3dm_settings.cpp:4178-4261` and `5110-5135`.
-The same omission is present in the clipping-plane surface and detail-view
-anonymous readers at `surfaces.rs:277-345` and `detail.rs:29-75`, and in the
-SubD proxy reader at `subd.rs:299`; their source writers and readers also use
-the anonymous chunk API and close the chunk.
-By contrast, the rendering-attributes reader now validates each
-mapping-channel anonymous chunk at `settings.rs:1997-2002` and emits
-`container.integrity-failure` on mismatch, as well as validating the parent
-mapping chunk excluding its channels at `settings.rs:2027-2032`.
+`class_wrapper.rs:249`, excluding the anonymous payload child. The individual
+owners now validate the nested anonymous chunks for `ON_UserStringList`
+(entries and list excluding entries), `ON_PerObjectMeshParameters` (inner
+mesh chunk and outer chunk excluding inner), `ON__LayerExtensions`
+(per-viewport entries and outer chunk excluding entries), the shared settings
+helper `anonymous_payload` (plugin references, earth anchor, IO settings,
+SubD display parameters, and settings-attributes page units), `detail.rs` and
+`views.rs::read_detail` (boundary, outer excluding view state and boundary,
+and view state excluding its parsed child chunks), and the SubD mesh proxy
+reader (two SHA-1 chunks and outer excluding embedded SubD and SHA-1 chunks).
+The rendering-attributes reader also validates each mapping channel and the
+parent mapping chunk excluding its channels.
+By contrast, the shared presentation helper (`anonymous`) at
+`presentation.rs:1438` (material, texture, linetype, dimension-style, and
+other class-data children) and the clipping-plane surface reader at
+`surfaces.rs:283-395` still omit anonymous-chunk CRC checks.
 
-**Need.** Each registered nested-chunk reader must validate the CRC-bearing
-anonymous chunks it admits and route a mismatch through that owner's warning,
-drop, or opaque-retention rule.
+**Need.** The remaining nested anonymous-chunk readers (`presentation.rs` and
+`surfaces.rs`) must validate the CRC-bearing anonymous chunks they admit and
+route a mismatch through that owner's warning, drop, or opaque-retention rule.
 
-**Note.** A stale user-string entry CRC can still produce a typed user-string
-record, a stale layer-extension entry CRC can still produce a typed
-per-viewport setting, and a stale plugin-reference, material-texture,
-clipping-plane, detail-view, or SubD-proxy CRC can still produce its typed
-child. The generic userdata and parent record checks do not replace the nested
-checks because their CRC ranges exclude complete children.
+**Note.** A stale material-texture or clipping-plane CRC can still produce its
+typed child without an integrity finding. The generic userdata and parent
+record checks do not replace the nested checks because their CRC ranges exclude
+complete children.
 
 ### QA-05. Archive OpenNURBS version gates that owners do not apply
 

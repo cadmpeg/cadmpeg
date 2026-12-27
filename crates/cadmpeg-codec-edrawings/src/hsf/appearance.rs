@@ -1569,13 +1569,14 @@ fn resolve_segment_textures(
         out.push(ResolvedTexture {
             asset_id: asset_id.clone(),
             texture_ref: TextureRef {
-                asset_guid: TextureAssetId::Asset(asset_id),
-                slot: "generic_diffuse".to_owned(),
-                schema: "UnifiedBitmapSchema".to_owned(),
                 paths: vec![tex_name],
-                urn: None,
-                mapping,
                 bump,
+                ..TextureRef::new(
+                    TextureAssetId::Asset(asset_id),
+                    "generic_diffuse".to_owned(),
+                    "UnifiedBitmapSchema".to_owned(),
+                    mapping,
+                )
             },
         });
     }
@@ -1662,7 +1663,7 @@ fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeMap<String, usize>) ->
         depth: xml
             .bump_strength
             .and_then(|m| Length::new(m * super::shape::MILLIMETRES_PER_METRE)),
-        normal_scale: None,
+        ..BumpMap::new()
     })
 }
 
@@ -1878,9 +1879,9 @@ impl AppearanceContext<'_> {
                     continue;
                 }
                 appearances.push(ArrangementAppearance {
-                    path,
                     appearance: instance_appearance,
                     transparency,
+                    ..ArrangementAppearance::new(path)
                 });
             }
             if appearances.is_empty() {
@@ -1915,10 +1916,9 @@ fn occurrence_path(
     let mut cursor = Some(node_index);
     while let Some(idx) = cursor {
         let occ = occ_by_node.get(&idx)?;
-        steps.push(PathStep {
-            occurrence: StepRef::Occurrence(occ.occurrence_id.clone()),
-            configuration: None,
-        });
+        steps.push(PathStep::new(StepRef::Occurrence(
+            occ.occurrence_id.clone(),
+        )));
         cursor = occ.parent_node;
     }
     if steps.is_empty() {

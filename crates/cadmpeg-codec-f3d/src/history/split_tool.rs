@@ -2,7 +2,7 @@
 //! The faces that a face recipe in the tool group of a `Split` names, where the
 //! bodies of the step show the cut in the plane of these faces.
 
-use super::blend_spine::{edge_ends, edge_points};
+use super::blend_spine::edge_points;
 use super::face_operand_history::FaceOperandTransition;
 use super::face_recipe::own_name::faces_with_every_name;
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
@@ -13,13 +13,13 @@ use super::selection::{
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
+use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, VertexPositions};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
-use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
-};
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -30,13 +30,9 @@ const SPLIT_PIECE_SIDE_TOLERANCE: f64 = 1.0e-6;
 
 struct StateBodies<'a> {
     surfaces: StateRows<'a>,
-    regions: KeyedRows<'a, AsmHistoricalRelation>,
-    shells: KeyedRows<'a, AsmHistoricalRelation>,
-    faces: KeyedRows<'a, AsmHistoricalRelation>,
-    loops: KeyedRows<'a, AsmHistoricalRelation>,
-    coedges: KeyedRows<'a, AsmHistoricalRelation>,
-    edges: KeyedRows<'a, AsmHistoricalCoedge>,
-    ends: FastMap<i64, Option<[Point3; 2]>>,
+    bodies: CompleteBodyIndex<'a>,
+    boundaries: FaceBoundaries<'a>,
+    vertices: VertexPositions,
     interiors: FastMap<i64, Option<Point3>>,
 }
 
@@ -44,37 +40,26 @@ impl<'a> StateBodies<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
         Self {
             surfaces: StateRows::new(topology),
-            regions: KeyedRows::new(&topology.body_regions),
-            shells: KeyedRows::new(&topology.region_shells),
-            faces: KeyedRows::new(&topology.shell_faces),
-            loops: KeyedRows::new(&topology.face_loops),
-            coedges: KeyedRows::new(&topology.loop_coedges),
-            edges: KeyedRows::new(&topology.coedge_topology),
-            ends: edge_ends(topology),
+            bodies: CompleteBodyIndex::new(topology),
+            boundaries: FaceBoundaries::new(topology),
+            vertices: VertexPositions::new(topology),
             interiors: edge_points(topology),
         }
     }
 
     fn faces(&self, body: i64) -> Option<Vec<i64>> {
-        let mut faces = Vec::new();
-        for &region in self.regions.members(body)? {
-            for &shell in self.shells.members(region)? {
-                faces.extend_from_slice(self.faces.members(shell)?);
-            }
-        }
-        Some(faces)
+        self.bodies
+            .relation_faces(AsmHistoricalEntityKind::Body, body)
     }
 
     fn points(&self, body: i64) -> Option<Vec<Point3>> {
         let mut points = Vec::new();
         for face in self.faces(body)? {
-            for &ring in self.loops.members(face)? {
-                for &coedge in self.coedges.members(ring)? {
-                    let edge = self.edges.sole(coedge)?.edge;
-                    points.extend((*self.ends.get(&edge)?)?);
-                    points.extend(self.interiors.get(&edge).copied().flatten());
-                }
-            }
+            self.boundaries.visit_complete_edges(face, |edge| {
+                points.extend(self.vertices.edge_ends(edge)?);
+                points.extend(self.interiors.get(&edge).copied().flatten());
+                Some(())
+            })?;
         }
         Some(points)
     }

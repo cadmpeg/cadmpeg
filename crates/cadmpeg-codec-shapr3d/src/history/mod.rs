@@ -242,10 +242,7 @@ pub(crate) fn decode_into(
             }
             let entry = names_table
                 .entry(EntityRef::Face(face_id))
-                .or_insert(NameEntry {
-                    name: None,
-                    native: None,
-                });
+                .or_insert(NameEntry::new());
             if entry.name.is_none() {
                 entry.name = Some(topo_name);
             }

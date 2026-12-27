@@ -547,6 +547,31 @@ fn unknown_collection_form_is_read_as_form_3_with_a_loss() {
     assert_eq!(count(&result, "assembly.old-list-assumed"), 1);
 }
 
+#[test]
+fn a_relation_entry_can_store_a_flag_or_a_name() {
+    let mut list = relation_list_body(&[]);
+    list[8] = 3;
+    list.push(0b001);
+    list.extend_from_slice(&30_u32.to_le_bytes());
+    list.extend_from_slice(&31_u32.to_le_bytes());
+    list.extend_from_slice(b"\x0cR1\0");
+    list.extend_from_slice(&32_u32.to_le_bytes());
+    list.push(0);
+    let relation = |id| RelationSpec::Ground {
+        id,
+        reference: FIRST,
+        rotation: IDENTITY,
+        translation: [0.0; 3],
+    };
+    let relations = [relation(30), relation(31), relation(32)];
+    let result = decode_list(&occurrences(), Some(list), &relations);
+    let objects: Vec<_> = records(&result)
+        .iter()
+        .map(|record| record["object"].as_u64())
+        .collect();
+    assert_eq!(objects, [Some(30), Some(31), Some(32)]);
+}
+
 fn axis_pick_bytes(high_word: u16, tag: u8, point: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
     use crate::layout::assembly_axis_pick as axis;
     let mut bytes = [0_u8; axis::LEN];

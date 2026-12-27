@@ -825,6 +825,22 @@ fn a_listing_against_a_hidden_ancestor_is_kept_and_charged() {
 }
 
 #[test]
+fn visible_ancestor_does_not_charge_inferred_visibility_for_unhidden_leaf() {
+    let mut model = solidworks_assembly();
+    model.states[0].components.push(("subassem2".into(), true));
+    let result = decode_solidworks(&model);
+    let ir = result.ir();
+    assert_eq!(occurrence_named(ir, "Group A").visible, Some(true));
+    assert_eq!(occurrence_named(ir, "Box-1").visible, Some(true));
+    assert_eq!(occurrence_named(ir, "Pair-2").visible, Some(false));
+    let note = note_of(&result, EdrawingsLossCode::StructureVisibilityInferred);
+    assert!(!note.message.contains("Box-1"), "{}", note.message);
+    assert!(!note.message.contains("Cube-1"), "{}", note.message);
+    assert!(note.message.contains("Pair-2"), "{}", note.message);
+    assert!(note.message.contains("Cube-3"), "{}", note.message);
+}
+
+#[test]
 fn another_default_state_hides_a_whole_sub_assembly() {
     let mut model = solidworks_assembly();
     model.default_state = Some("disp1".into());
