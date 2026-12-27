@@ -3,6 +3,7 @@
 //! visibility, and name of a curve, surface, or point that no topology uses,
 //! and the layer of every object.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -149,10 +150,7 @@ fn presentation_layers(
     layers: &[LayerRecord],
     mut on_layer: BTreeMap<i32, Vec<PresentationItem>>,
 ) -> Result<Vec<PresentationLayer>, CodecError> {
-    let mut index_counts = HashMap::<i32, usize>::new();
-    for layer in layers {
-        *index_counts.entry(layer.index).or_default() += 1;
-    }
+    let unique_indexes = cadmpeg_core::decode::unique_keys(layers.iter().map(|layer| layer.index));
     let keys = crate::presentation::layer_keys(layers);
     let layer_id = |key: &LayerKey| {
         LayerId::from(cadmpeg_ir::ids::Identity::compose(
@@ -167,7 +165,7 @@ fn presentation_layers(
     let mut stated = Vec::new();
     for (layer, key) in layers.iter().zip(&keys) {
         ctx.charge_entities(1, "rhino_object_presentation")?;
-        let items = if index_counts.get(&layer.index).copied() == Some(1) {
+        let items = if unique_indexes.contains(&layer.index) {
             on_layer.remove(&layer.index).unwrap_or_default()
         } else {
             Vec::new()
@@ -207,42 +205,22 @@ fn body_objects<'p>(
 ) -> Vec<(BodyId, &'p ObjectPresentation)> {
     let geometry = &ir.geometry;
     let owners = geometry.body_owners();
-    let surfaces = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
-    let curves = geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
-    let points = geometry
-        .points
-        .iter()
-        .map(|point| (point.id.as_str(), point.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let subds = geometry
         .subds
         .iter()
         .map(|subd| (subd.id.as_str(), subd.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect::<HashMap<_, _>>();
-    let vertices = geometry
-        .vertices
-        .iter()
-        .map(|vertex| (vertex.id.as_str(), vertex))
         .collect::<HashMap<_, _>>();
 
     let mut found: BTreeMap<&BodyId, &'p ObjectPresentation> = BTreeMap::new();
     for face in &geometry.faces {
         if let (Some(body), Some(presentation)) = (
             owners.of_face(face),
-            lookup(surfaces.get(face.surface.as_str()).copied().flatten()),
+            lookup(
+                records
+                    .surfaces(face.surface.as_str())
+                    .and_then(|surface| surface.source_object.as_ref()),
+            ),
         ) {
             found.entry(body).or_insert(presentation);
         }
@@ -253,13 +231,15 @@ fn body_objects<'p>(
         };
         for member in &shell.members {
             let association = match member {
-                ShellMember::WireEdge { id } => edges
-                    .get(id.as_str())
+                ShellMember::WireEdge { id } => records
+                    .edges(id.as_str())
                     .and_then(|edge| edge.curve())
-                    .and_then(|curve| curves.get(curve.as_str()).copied().flatten()),
-                ShellMember::FreeVertex { id } => vertices
-                    .get(id.as_str())
-                    .and_then(|vertex| points.get(vertex.point.as_str()).copied().flatten()),
+                    .and_then(|curve| records.curves(curve.as_str()))
+                    .and_then(|curve| curve.source_object.as_ref()),
+                ShellMember::FreeVertex { id } => records
+                    .vertices(id.as_str())
+                    .and_then(|vertex| records.points(vertex.point.as_str()))
+                    .and_then(|point| point.source_object.as_ref()),
                 ShellMember::Subd { id } => subds.get(id.as_str()).copied().flatten(),
             };
             if let Some(presentation) = lookup(association) {

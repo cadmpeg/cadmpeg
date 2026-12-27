@@ -365,12 +365,7 @@ pub(crate) fn decode(
             &mut body.losses,
         )?;
         untyped_material.charge(&design_bodies, &ir, &mut body.losses);
-        body.losses.extend(GivenUpPart::commit_all(
-            given_up,
-            ctx,
-            &mut ir,
-            &mut fidelity,
-        )?);
+        GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending

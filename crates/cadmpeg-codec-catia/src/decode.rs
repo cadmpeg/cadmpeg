@@ -574,12 +574,21 @@ fn finish_decode(
         &mut annotations,
     )?;
     crate::edge_sections::complete(ctx, &mut ir, &mut annotations, &mut report.losses)?;
-    crate::families::freeform::surface_caches::complete(
+    let cached = crate::families::freeform::surface_caches::complete(
         ctx,
         &mut ir,
         &mut annotations,
         &mut report.losses,
     )?;
+    if !cached.is_empty() {
+        crate::edge_sections::upgrade_sampled(
+            ctx,
+            &mut ir,
+            &mut annotations,
+            &mut report.losses,
+            &cached,
+        )?;
+    }
     crate::assemble::insert_unresolved_carrier_loss(&ir, &mut report.losses);
     report
         .losses
@@ -2872,12 +2881,13 @@ fn decode_result(
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(&scan.data));
     source_fidelity.attach_native_unknown_records(&mut ir, "catia", unknowns, ctx)?;
-    body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,

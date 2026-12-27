@@ -21,6 +21,7 @@ mod cam;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 
 use cadmpeg_ir::annotations::{ProvenanceBatch, StreamHandle};
@@ -652,15 +653,12 @@ fn design_projection_gaps(
         }
     }
 
-    let authored_scopes =
-        match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
+    let authored_scopes = readable(
+        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
             &native.design_feature_timelines,
-        ) {
-            Ok(scopes) => Some(scopes),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => None,
-        };
+        ),
+    )?;
     let unplaced_linked_scopes = authored_scopes
         .as_ref()
         .map(|ordinals| {
@@ -944,7 +942,9 @@ fn push_named(
     }
 }
 
-fn refresh_parameter_unit_loss(
+/// Name in one note the parameters that the design layer leaves without a unit.
+/// The members of an archive charge one note each before that layer exists.
+pub(crate) fn refresh_parameter_unit_loss(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &CadIr,
@@ -989,10 +989,12 @@ fn refresh_parameter_unit_loss(
             untyped.push(&parameter.id);
         }
     }
-    if untyped.is_empty() {
-        losses.remove(at);
-    } else {
-        losses[at] = F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS);
+    losses.retain(|loss| loss.code != F3dLossCode::ParameterUnitUntyped.kind());
+    if !untyped.is_empty() {
+        losses.insert(
+            at,
+            F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS),
+        );
     }
     Ok(())
 }
@@ -3158,6 +3160,7 @@ pub(crate) fn finish_standalone(
         )
     })?;
     drop(histories);
+    drop(history_pool);
     decoded.clear_projection_inputs();
     if ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
@@ -4687,13 +4690,15 @@ fn decode_result(
         scan.given_up.iter().cloned(),
         &mut ir,
         &mut source_fidelity,
+        &mut Vec::new(),
     )?;
-    report.losses.extend(commit_parts(
+    commit_parts(
         ctx,
         retained.given_up,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut report.losses,
+    )?;
     let archive_member = match &report_scope {
         crate::report::ReportScope::ArchiveMember { member, .. } => Some(member.as_str()),
         crate::report::ReportScope::Standalone => None,
@@ -4746,13 +4751,14 @@ pub(crate) fn commit_parts(
     parts: impl IntoIterator<Item = GivenUpPart>,
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
     let owner = file_definition(&ir.model).map(cadmpeg_ir::ids::Identity::from);
     let parts = parts.into_iter().map(|part| match &owner {
         Some(owner) if part.kind() == container::ENTRY_PART => part.contained_in(owner.clone()),
         _ => part,
     });
-    GivenUpPart::commit_all(parts, ctx, ir, fidelity)
+    GivenUpPart::commit_all(parts, ctx, ir, fidelity, losses)
 }
 
 fn file_definition(

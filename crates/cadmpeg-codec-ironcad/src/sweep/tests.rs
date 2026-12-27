@@ -4,9 +4,10 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, CylinderSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, CylinderSurface, LineCurve};
+use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -159,8 +160,10 @@ fn the_walls_of_a_hole_face_into_it() {
     ];
     let boundary = stated(&along(curves, 1.0, 5.0)).expect("a solid");
     let faces = BodyFaces::new(&inner);
-    assert!(boundary.meets(&faces, &bodies(&inner), true));
-    assert!(!boundary.meets(&faces, &bodies(&inner), false));
+    with_context(|ctx| {
+        assert!(boundary.meets(ctx, &faces, &bodies(&inner), true).unwrap());
+        assert!(!boundary.meets(ctx, &faces, &bodies(&inner), false).unwrap());
+    });
 }
 
 #[test]
@@ -268,17 +271,25 @@ fn a_placed_sweep_meets_the_part_faces_that_it_leaves() {
             .expect("a rigid placement")
     };
     let joined = at(shifted(0.0, 0.0, 0.0));
-    assert!(joined.meets(&faces, &ids, false));
-    assert!(!joined.meets(&faces, &ids, true), "its normals agree");
-    // Only the face at x = 10 stays on the part.
-    let beside = at(shifted(6.0, 1.0, 1.0));
-    assert!(
-        !beside.meets(&faces, &ids, false),
-        "one plane fixes one direction"
-    );
-    let apart = at(shifted(20.0, 20.0, 20.0));
-    assert!(!apart.meets(&faces, &ids, false));
-    assert!(!joined.covers(&faces, &ids), "the part is longer");
+    with_context(|ctx| {
+        assert!(joined.meets(ctx, &faces, &ids, false).unwrap());
+        assert!(
+            !joined.meets(ctx, &faces, &ids, true).unwrap(),
+            "its normals agree"
+        );
+        // Only the face at x = 10 stays on the part.
+        let beside = at(shifted(6.0, 1.0, 1.0));
+        assert!(
+            !beside.meets(ctx, &faces, &ids, false).unwrap(),
+            "one plane fixes one direction"
+        );
+        let apart = at(shifted(20.0, 20.0, 20.0));
+        assert!(!apart.meets(ctx, &faces, &ids, false).unwrap());
+        assert!(
+            !joined.covers(ctx, &faces, &ids).unwrap(),
+            "the part is longer"
+        );
+    });
 }
 
 #[test]
@@ -547,12 +558,19 @@ fn the_boundary_of_a_solid_meets_the_part_that_holds_it() {
         .expect("no refusal")
         .expect("one solid");
     let (faces, ids) = (BodyFaces::new(&part), bodies(&part));
-    assert!(boundary.meets(&faces, &ids, false));
-    assert!(!boundary.meets(&faces, &ids, true));
-    assert!(!boundary.covers(&faces, &ids), "the part is longer");
-    assert!(boundary.covers(&BodyFaces::new(&solid), &bodies(&solid)));
-    let away = boundary.placed(shifted(1.0, 1.0, 1.0)).expect("rigid");
-    assert!(!away.meets(&faces, &ids, false));
+    with_context(|ctx| {
+        assert!(boundary.meets(ctx, &faces, &ids, false).unwrap());
+        assert!(!boundary.meets(ctx, &faces, &ids, true).unwrap());
+        assert!(
+            !boundary.covers(ctx, &faces, &ids).unwrap(),
+            "the part is longer"
+        );
+        assert!(boundary
+            .covers(ctx, &BodyFaces::new(&solid), &bodies(&solid))
+            .unwrap());
+        let away = boundary.placed(shifted(1.0, 1.0, 1.0)).expect("rigid");
+        assert!(!away.meets(ctx, &faces, &ids, false).unwrap());
+    });
 }
 
 #[test]
@@ -571,5 +589,270 @@ fn a_reflected_placement_moves_a_boundary_and_keeps_outward_normals() {
     let placed = boundary
         .placed(reflect_x)
         .expect("reflection is orthogonal");
-    assert!(placed.covers(&BodyFaces::new(&target), &bodies(&target)));
+    with_context(|ctx| {
+        assert!(placed
+            .covers(ctx, &BodyFaces::new(&target), &bodies(&target))
+            .unwrap());
+    });
+}
+
+fn nurbs_face_solid(z_twist: f64, normal_reversed: bool, placement: Option<Transform>) -> Topology {
+    let mut solid = block([0.0, 0.0, 0.0], [10.0, 5.0, 4.0]);
+    // Bilinear hyperbolic paraboloid: z(u, v) = 4 + z_twist * u * v.
+    // All four boundary edges are straight lines lying exactly on the surface,
+    // and its normal varies across the face whenever z_twist != 0.
+    let rows = vec![
+        vec![
+            FinitePoint3::new(Point3::new(0.0, 0.0, 4.0)).unwrap(),
+            FinitePoint3::new(Point3::new(0.0, 5.0, 4.0)).unwrap(),
+        ],
+        vec![
+            FinitePoint3::new(Point3::new(10.0, 0.0, 4.0)).unwrap(),
+            FinitePoint3::new(Point3::new(10.0, 5.0, 4.0 + z_twist)).unwrap(),
+        ],
+    ];
+    let surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial { rows },
+        normal_reversed,
+    )
+    .expect("nurbs surface");
+    let solved = match placement {
+        Some(transform) => SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(Box::new(SolvedSurfaceGeometry::Nurbs(surface)), transform)
+                .expect("placed nurbs"),
+        ),
+        None => SolvedSurfaceGeometry::Nurbs(surface),
+    };
+    let top_id = solid
+        .faces
+        .iter()
+        .find(|face| {
+            solid
+                .surfaces
+                .iter()
+                .find(|s| s.id == face.surface)
+                .is_some_and(|s| {
+                    matches!(
+                        &s.geometry,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(p))
+                            if (p.origin().get().z - 4.0).abs() < 1e-9
+                    )
+                })
+        })
+        .expect("top face")
+        .surface
+        .clone();
+    for s in &mut solid.surfaces {
+        if s.id == top_id {
+            s.geometry = SurfaceGeometry::Solved(solved.clone());
+        }
+    }
+    // Move the (10, 5, 4) corner vertex to (10, 5, 4 + z_twist) and rebuild
+    // its incident edge lines so all four edges of the top face lie strictly
+    // on the bilinear surface.
+    for point in &mut solid.points {
+        let p = point.position().get();
+        if (p.x - 10.0).abs() < 1e-9 && (p.y - 5.0).abs() < 1e-9 && (p.z - 4.0).abs() < 1e-9 {
+            let moved = FinitePoint3::new(Point3::new(10.0, 5.0, 4.0 + z_twist)).unwrap();
+            *point = cadmpeg_ir::topology::Point::new(point.id.clone(), moved, None);
+        }
+    }
+    let points = super::vertex_points(&solid);
+    let updates: Vec<_> = solid
+        .edges
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, edge)| {
+            let ends = edge.ends.as_ref()?;
+            let (start, end) = (points[&ends.start], points[&ends.end]);
+            let delta = end.vector_from(start);
+            let length = delta.norm();
+            if length == 0.0 {
+                return None;
+            }
+            let EdgeCarrier::Bounded(curve_id, _) = edge.carrier.clone() else {
+                return None;
+            };
+            Some((idx, curve_id, start, delta.scale(1.0 / length), length))
+        })
+        .collect();
+    for (idx, curve_id, start, direction, length) in updates {
+        if let Some(curve) = solid.curves.iter_mut().find(|c| c.id == curve_id) {
+            curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(start, direction).expect("line"),
+            ));
+        }
+        solid.edges[idx].carrier =
+            EdgeCarrier::new(Some(curve_id), Some([0.0, length])).expect("edge");
+    }
+    solid
+}
+
+#[test]
+fn a_curved_nurbs_face_matches_its_own_surface_and_rejects_mismatches() {
+    let curved = nurbs_face_solid(2.0, false, None);
+    let flipped = nurbs_face_solid(2.0, true, None);
+    let steeper = nurbs_face_solid(3.0, false, None);
+    let top_idx = curved
+        .faces
+        .iter()
+        .position(|face| {
+            curved
+                .surfaces
+                .iter()
+                .find(|s| s.id == face.surface)
+                .is_some_and(|s| {
+                    matches!(
+                        &s.geometry,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                    )
+                })
+        })
+        .expect("top nurbs face");
+    let mut only_curved = curved.clone();
+    only_curved.faces = vec![curved.faces[top_idx].clone()];
+    let mut only_flipped = flipped.clone();
+    only_flipped.faces = vec![flipped.faces[top_idx].clone()];
+    let mut only_steeper = steeper.clone();
+    only_steeper.faces = vec![steeper.faces[top_idx].clone()];
+    with_context(|ctx| {
+        let single_boundary = Boundary::of_solid(ctx, &only_curved)
+            .expect("no refusal")
+            .expect("one solid");
+        // Verify a single curved NURBS face satisfies covers and meets on its own.
+        assert!(single_boundary
+            .covers(ctx, &BodyFaces::new(&only_curved), &bodies(&only_curved))
+            .unwrap());
+        assert!(single_boundary
+            .meets(
+                ctx,
+                &BodyFaces::new(&only_curved),
+                &bodies(&only_curved),
+                false
+            )
+            .unwrap());
+        assert!(!single_boundary
+            .meets(
+                ctx,
+                &BodyFaces::new(&only_curved),
+                &bodies(&only_curved),
+                true
+            )
+            .unwrap());
+        // Opposite normal_reversed flag does not match with the same boolean sense.
+        assert!(!single_boundary
+            .meets(
+                ctx,
+                &BodyFaces::new(&only_flipped),
+                &bodies(&only_flipped),
+                false
+            )
+            .unwrap());
+        assert!(single_boundary
+            .meets(
+                ctx,
+                &BodyFaces::new(&only_flipped),
+                &bodies(&only_flipped),
+                true
+            )
+            .unwrap());
+        // A different twist diverges in corner height and normals.
+        assert!(!single_boundary
+            .meets(
+                ctx,
+                &BodyFaces::new(&only_steeper),
+                &bodies(&only_steeper),
+                false
+            )
+            .unwrap());
+        // A shifted curved face fails the distance check.
+        let away = single_boundary
+            .placed(shifted(0.0, 0.0, 0.5))
+            .expect("rigid");
+        assert!(!away
+            .meets(
+                ctx,
+                &BodyFaces::new(&only_curved),
+                &bodies(&only_curved),
+                false
+            )
+            .unwrap());
+    });
+}
+
+#[test]
+fn a_flat_nurbs_face_does_not_satisfy_meets_alone() {
+    // A bilinear NURBS surface with zero twist is planar and must not
+    // masquerade as a curved face fixing position in two directions.
+    let flat = nurbs_face_solid(0.0, false, None);
+    let top_idx = flat
+        .faces
+        .iter()
+        .position(|face| {
+            flat.surfaces
+                .iter()
+                .find(|s| s.id == face.surface)
+                .is_some_and(|s| {
+                    matches!(
+                        &s.geometry,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                    )
+                })
+        })
+        .expect("top nurbs face");
+    let mut only_flat = flat.clone();
+    only_flat.faces = vec![flat.faces[top_idx].clone()];
+    with_context(|ctx| {
+        let boundary = Boundary::of_solid(ctx, &only_flat)
+            .expect("no refusal")
+            .expect("one solid");
+        assert!(!boundary
+            .meets(ctx, &BodyFaces::new(&only_flat), &bodies(&only_flat), false)
+            .unwrap());
+        // Together with the perpendicular sides of the solid, it still verifies.
+        let full = Boundary::of_solid(ctx, &flat)
+            .expect("no refusal")
+            .expect("one solid");
+        assert!(full
+            .meets(ctx, &BodyFaces::new(&flat), &bodies(&flat), false)
+            .unwrap());
+    });
+}
+
+#[test]
+fn a_transformed_nurbs_face_matches_through_proper_rigid_placement() {
+    let shift = shifted(10.0, 0.0, 0.0);
+    let inverse = shift.try_inverse_affine().unwrap();
+    let base = nurbs_face_solid(2.0, false, None);
+    let wrapped = nurbs_face_solid(2.0, false, Some(inverse));
+    let mut shifted_base = base.clone();
+    shifted_base.bodies[0].transform = Some(inverse);
+    let top_idx = base
+        .faces
+        .iter()
+        .position(|face| {
+            base.surfaces
+                .iter()
+                .find(|s| s.id == face.surface)
+                .is_some_and(|s| {
+                    matches!(
+                        &s.geometry,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+                    )
+                })
+        })
+        .expect("top nurbs face");
+    shifted_base.faces = vec![shifted_base.faces[top_idx].clone()];
+    let mut only_wrapped = wrapped;
+    only_wrapped.faces = vec![only_wrapped.faces[top_idx].clone()];
+    with_context(|ctx| {
+        let boundary = Boundary::of_solid(ctx, &shifted_base)
+            .expect("no refusal")
+            .expect("one solid");
+        assert!(boundary
+            .covers(ctx, &BodyFaces::new(&only_wrapped), &bodies(&only_wrapped))
+            .unwrap());
+    });
 }

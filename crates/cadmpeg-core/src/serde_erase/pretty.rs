@@ -11,9 +11,71 @@ use std::fmt;
 use serde::ser::{self, Error as _, Serialize, Serializer as _};
 
 use super::{SerAdapter, SerAdapterInner, SerError};
-use crate::finite_json::{line_break, line_break_str, JsonFloats};
-
 const RAW_VALUE_TOKEN: &str = "$serde_json::private::RawValue";
+
+/// How a pretty-JSON walk writes floating-point numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonFloats {
+    /// Refuse a non-finite float and write negative zero as zero.
+    Canonical,
+    /// Write every float as `serde_json` writes it, negative zero as zero.
+    SerdeJson,
+    /// Write every float as `serde_json::to_value` stores it, negative zero as
+    /// zero: an `f32` as the `f64` it widens to.
+    Value,
+}
+
+/// Static separator, newline, and indentation string for `line_break_str`.
+const LINE_STR: &str = ",\n                                                                                                                                                                                                                                                                ";
+
+static LINE: [u8; 2 + 2 * 128] = {
+    let mut line = [b' '; 2 + 2 * 128];
+    line[0] = b',';
+    line[1] = b'\n';
+    line
+};
+
+const _: () = assert!(LINE_STR.len() == LINE.len());
+
+/// Emits a line break and the indent of `level` as `&'static str`, after a
+/// comma where `comma`.
+#[inline]
+pub fn line_break_str<E>(
+    level: usize,
+    comma: bool,
+    mut emit: impl FnMut(&'static str) -> Result<(), E>,
+) -> Result<(), E> {
+    let start = usize::from(!comma);
+    let mut spaces = 2 * level;
+    let first = spaces.min(LINE_STR.len() - 2);
+    emit(&LINE_STR[start..2 + first])?;
+    spaces -= first;
+    while spaces > 0 {
+        let part = spaces.min(LINE_STR.len() - 2);
+        emit(&LINE_STR[2..2 + part])?;
+        spaces -= part;
+    }
+    Ok(())
+}
+
+#[inline]
+pub(crate) fn line_break<E>(
+    level: usize,
+    comma: bool,
+    mut emit: impl FnMut(&'static [u8]) -> Result<(), E>,
+) -> Result<(), E> {
+    let start = usize::from(!comma);
+    let mut spaces = 2 * level;
+    let first = spaces.min(LINE.len() - 2);
+    emit(&LINE[start..2 + first])?;
+    spaces -= first;
+    while spaces > 0 {
+        let part = spaces.min(LINE.len() - 2);
+        emit(&LINE[2..2 + part])?;
+        spaces -= part;
+    }
+    Ok(())
+}
 
 #[inline]
 fn write_line(out: &mut Vec<u8>, level: usize, comma: bool) {

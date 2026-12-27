@@ -91,17 +91,14 @@ fn face_uses<'ir>(index: &TopologyIndex<'ir>, face: &'ir Face) -> Vec<(&'ir Coed
     let members = face
         .loops
         .stated()
-        .filter_map(|id| index.loops.get(id.as_str()))
-        .flat_map(|item| item.coedges())
-        .filter_map(|id| index.coedges.get(id.as_str()).copied())
+        .filter_map(|id| index.records.loops(id.as_str()))
+        .flat_map(cadmpeg_ir::topology::Loop::coedges)
+        .filter_map(|id| index.records.coedges(id.as_str()))
         .collect::<Vec<_>>();
-    let mut counts = BTreeMap::new();
-    for coedge in &members {
-        *counts.entry(coedge.edge.as_str()).or_insert(0_usize) += 1;
-    }
+    let once = cadmpeg_core::decode::unique_keys(members.iter().map(|coedge| coedge.edge.as_str()));
     members
         .into_iter()
-        .map(|coedge| (coedge, counts[coedge.edge.as_str()] == 1))
+        .map(|coedge| (coedge, once.contains(coedge.edge.as_str())))
         .collect()
 }
 
@@ -188,7 +185,7 @@ pub(super) fn bound_or_omit_uses<'ir>(
     let mut stated = BTreeMap::new();
     for face in &geometry.faces {
         for (coedge, once) in face_uses(&index, face) {
-            let Some(edge) = index.edges.get(coedge.edge.as_str()).copied() else {
+            let Some(edge) = index.records.edges(coedge.edge.as_str()) else {
                 continue;
             };
             for (position, use_) in coedge.pcurves.iter().enumerate() {

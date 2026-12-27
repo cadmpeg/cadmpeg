@@ -85,9 +85,7 @@ pub(super) fn validate_face_operands<'a>(
         let stream_types = stream_types_by_stream
             .entry(native_stream)
             .or_insert_with(|| {
-                native_stream
-                    .strip_prefix("f3d:")
-                    .and_then(cadmpeg_core::text::percent_decoded)
+                cadmpeg_f3d_native::ids::stream_entry_name(native_stream)
                     .map(|entry| {
                         design::decode::meta::stream_types_by_entity(&native.design_types, &entry)
                     })
@@ -541,13 +539,7 @@ pub(super) fn validate_face_operands<'a>(
                                 records::recipes::ConstructionRecipeKind::Face
                                 | records::recipes::ConstructionRecipeKind::BoundedFace),
                             Some(design::DesignFeatureFamily::Assemble)
-                                if scope.kind()
-                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-                                    && design::assembly::legacy_as_built_421_generation(
-                                        scope.frame_length(),
-                                        scope.class_tag.as_str(),
-                                        scope.paired_class_tag.as_str(),
-                                    )
+                                if design::assembly::LegacyAsBuilt421Generation::for_scope(scope)
                                     .is_some() =>
                             {
                                 matches!(

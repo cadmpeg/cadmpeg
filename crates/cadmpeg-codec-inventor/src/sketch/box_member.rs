@@ -190,19 +190,7 @@ fn group_body(cursor: &mut Cursor<'_>) -> Result<BoxMember, CodecError> {
 
 pub(super) fn check_roles(inventory: &mut SketchInventory) {
     let failures = {
-        let entities = inventory
-            .entities
-            .iter()
-            .map(|entity| {
-                (
-                    (
-                        entity.identity.segment_token.as_str(),
-                        entity.identity.record_ordinal,
-                    ),
-                    entity,
-                )
-            })
-            .collect::<HashMap<_, _>>();
+        let entities = crate::record_identity::record_index(&inventory.entities);
         let mut listing: HashMap<(&str, u32), Vec<u32>> = HashMap::new();
         for sketch in &inventory.sketches {
             for reference in sketch.entities.references() {
@@ -239,7 +227,7 @@ pub(super) fn check_roles(inventory: &mut SketchInventory) {
                         let at = |reference: &PmDcReference| {
                             reference
                                 .record_ordinal()
-                                .and_then(|ordinal| entities.get(&(token, ordinal)).copied())
+                                .and_then(|ordinal| *entities.get(&(token, ordinal))?)
                         };
                         let corner = at(&references[0]);
                         let sketch = listed_by
