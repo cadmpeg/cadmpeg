@@ -706,11 +706,11 @@ fn positional_datum_geometry_table_at(
     cursor: usize,
     entity_class: u32,
 ) -> Option<Result<(u32, Vec<u32>), CodecError>> {
-    (body.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (count, after_count) = psb::compact_int(body, cursor + 1);
-    (after_count > cursor + 1 && body.get(after_count) == Some(&psb::token::ENTITY_REF))
-        .then_some(())?;
-    let (stored_class, mut cursor) = psb::reference_id(body, after_count + 1).ok()?;
+    let (count, Some((stored_class, _)), mut cursor) =
+        psb::array_count_and_entity_ref(body, cursor)?
+    else {
+        return None;
+    };
     (stored_class == entity_class).then_some(())?;
     if body.get(cursor) == Some(&psb::token::ARRAY_CLOSE) {
         cursor += 1;
@@ -1571,19 +1571,11 @@ fn loop_history_roster(
         while slot < logical_fields.len() {
             let start = cursor;
             match body.get(cursor).copied()? {
-                0xe5 if (1..=2).contains(&slot) => {
-                    logical_fields[slot] = Some(0);
-                    logical_fields[slot + 1] = Some(0);
-                    slot += 2;
-                    cursor += 1;
-                }
-                0xe4 if (1..=3).contains(&slot) => {
-                    logical_fields[slot] = Some(1);
-                    slot += 1;
-                    cursor += 1;
-                }
-                0xf6 if (1..=3).contains(&slot) => {
-                    slot += 1;
+                byte @ (0xe4 | 0xe5 | 0xf6) => {
+                    let expanded = psb::expand_compact_slot_code(byte)?;
+                    (slot >= 1 && slot + expanded.len() <= 4).then_some(())?;
+                    logical_fields[slot..slot + expanded.len()].copy_from_slice(expanded);
+                    slot += expanded.len();
                     cursor += 1;
                 }
                 0x00..=0xbf => {
@@ -1641,17 +1633,10 @@ fn loop_history_roster(
 }
 
 fn array_header_at(body: &[u8], cursor: usize) -> bool {
-    if body.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return false;
-    }
-    let Some((_, after_count)) = psb::complete_compact_int(body, cursor + 1) else {
-        return false;
-    };
-    if body.get(after_count) != Some(&psb::token::ENTITY_REF) {
-        return false;
-    }
-    psb::reference_id(body, after_count + 1)
-        .is_ok_and(|(_, after_class)| body.get(after_class) == Some(&psb::token::ARRAY_CLOSE))
+    matches!(
+        psb::array_count_and_entity_ref(body, cursor),
+        Some((_, Some(_), after_class)) if body.get(after_class) == Some(&psb::token::ARRAY_CLOSE)
+    )
 }
 
 struct ParsedLoopHistoryEntry {

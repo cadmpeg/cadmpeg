@@ -368,7 +368,16 @@ fn bind_definition_owners_rejects_already_claimed_owner() {
         offset: 0,
     }];
 
-    let bound = bind_definition_owners(vec![owned, candidate], &geometry);
+    let bound = bind_definition_owners(vec![owned, candidate], &geometry, &BTreeSet::new());
     assert_eq!(bound[0].identity.owner_feature_id(), Some(42));
     assert_eq!(bound[1].identity.owner_feature_id(), None);
+
+    let mut external_candidate = pending_replay(&[]);
+    external_candidate.section_3d = Some(FeatureSection3d {
+        sketch_plane_entity_id: Some(77),
+        ..crate::test_support::blank_section()
+    });
+    let external =
+        bind_definition_owners(vec![external_candidate], &geometry, &BTreeSet::from([42]));
+    assert_eq!(external[0].identity.owner_feature_id(), None);
 }

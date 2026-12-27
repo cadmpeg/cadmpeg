@@ -3320,8 +3320,11 @@ pub(crate) fn scan_bytes<'a>(
         |_| true,
     )?;
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
-    let feature_definitions =
-        feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
+    let feature_definitions = feature::definitions::bind_definition_owners(
+        feature_definitions,
+        &feature_geometry_tables,
+        &BTreeSet::new(),
+    );
     let mut feature_definitions = feature::definitions::bind_trimmed_definition_owners(
         feature_definitions,
         &feature_entity_tables,
@@ -3339,14 +3342,10 @@ pub(crate) fn scan_bytes<'a>(
         &feature_entity_tables,
         &claimed_definition_owners,
     );
-    let unclaimed_geometry_tables: Vec<_> = feature_geometry_tables
-        .iter()
-        .filter(|table| !claimed_definition_owners.contains(&table.feature_id))
-        .cloned()
-        .collect();
     let replay_definitions = feature::definitions::bind_definition_owners(
         replay_definitions,
-        &unclaimed_geometry_tables,
+        &feature_geometry_tables,
+        &claimed_definition_owners,
     );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions

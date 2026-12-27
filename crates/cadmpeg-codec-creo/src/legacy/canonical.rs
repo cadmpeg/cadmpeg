@@ -86,17 +86,6 @@ struct CanonicalSerializer<'a> {
     root: bool,
 }
 
-macro_rules! impl_serialize_ints {
-    ($($method:ident($ty:ty)),* $(,)?) => {
-        $(
-            fn $method(self, value: $ty) -> Result<usize, Unsupported> {
-                write!(self.out, "{value}").map_err(|_| Unsupported)?;
-                Ok(0)
-            }
-        )*
-    };
-}
-
 impl<'a> ser::Serializer for CanonicalSerializer<'a> {
     type Ok = usize;
     type Error = Unsupported;
@@ -114,19 +103,36 @@ impl<'a> ser::Serializer for CanonicalSerializer<'a> {
         Ok(0)
     }
 
-    impl_serialize_ints!(
-        serialize_i8(i8),
-        serialize_i16(i16),
-        serialize_i32(i32),
-        serialize_i64(i64),
-        serialize_u8(u8),
-        serialize_u16(u16),
-        serialize_u32(u32),
-        serialize_u64(u64),
-    );
+    fn serialize_i8(self, _: i8) -> Result<usize, Unsupported> {
+        Err(Unsupported)
+    }
+    fn serialize_i16(self, _: i16) -> Result<usize, Unsupported> {
+        Err(Unsupported)
+    }
+    fn serialize_i32(self, value: i32) -> Result<usize, Unsupported> {
+        write!(self.out, "{value}").map_err(|_| Unsupported)?;
+        Ok(0)
+    }
+    fn serialize_i64(self, _: i64) -> Result<usize, Unsupported> {
+        Err(Unsupported)
+    }
+    fn serialize_u8(self, _: u8) -> Result<usize, Unsupported> {
+        Err(Unsupported)
+    }
+    fn serialize_u16(self, _: u16) -> Result<usize, Unsupported> {
+        Err(Unsupported)
+    }
+    fn serialize_u32(self, value: u32) -> Result<usize, Unsupported> {
+        write!(self.out, "{value}").map_err(|_| Unsupported)?;
+        Ok(0)
+    }
+    fn serialize_u64(self, value: u64) -> Result<usize, Unsupported> {
+        write!(self.out, "{value}").map_err(|_| Unsupported)?;
+        Ok(0)
+    }
 
-    fn serialize_f32(self, value: f32) -> Result<usize, Unsupported> {
-        self.serialize_f64(f64::from(value))
+    fn serialize_f32(self, _: f32) -> Result<usize, Unsupported> {
+        Err(Unsupported)
     }
 
     fn serialize_f64(self, value: f64) -> Result<usize, Unsupported> {
@@ -137,9 +143,8 @@ impl<'a> ser::Serializer for CanonicalSerializer<'a> {
         Ok(0)
     }
 
-    fn serialize_char(self, value: char) -> Result<usize, Unsupported> {
-        let mut buf = [0u8; 4];
-        self.serialize_str(value.encode_utf8(&mut buf))
+    fn serialize_char(self, _: char) -> Result<usize, Unsupported> {
+        Err(Unsupported)
     }
 
     fn serialize_str(self, value: &str) -> Result<usize, Unsupported> {
@@ -161,8 +166,7 @@ impl<'a> ser::Serializer for CanonicalSerializer<'a> {
     }
 
     fn serialize_unit(self) -> Result<usize, Unsupported> {
-        self.out.extend_from_slice(b"null");
-        Ok(0)
+        Err(Unsupported)
     }
 
     fn serialize_unit_struct(self, _: &'static str) -> Result<usize, Unsupported> {
@@ -181,9 +185,9 @@ impl<'a> ser::Serializer for CanonicalSerializer<'a> {
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
         self,
         _: &'static str,
-        value: &T,
+        _: &T,
     ) -> Result<usize, Unsupported> {
-        value.serialize(self)
+        Err(Unsupported)
     }
 
     fn serialize_newtype_variant<T: ?Sized + Serialize>(

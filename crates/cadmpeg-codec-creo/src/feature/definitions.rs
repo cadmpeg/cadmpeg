@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::psb;
+use crate::psb::{self, array_count_and_entity_ref, expand_compact_slot_code};
 use crate::scalar;
 use crate::uniqueness::{all_equal, exactly_one};
 
@@ -1689,42 +1689,13 @@ fn next_nullable_segment_int(payload: &[u8], offset: &mut usize) -> Result<Optio
     next_segment_int(payload, offset).map(Some).ok_or(())
 }
 
-type ArrayPrefix<'a> = (u32, Option<(u32, &'a [u8])>, usize);
-
-fn array_count_and_entity_ref(payload: &[u8], cursor: usize) -> Option<ArrayPrefix<'_>> {
-    (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (declared_count, mut cursor) = psb::complete_compact_int(payload, cursor + 1)?;
-    let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let start = cursor;
-        let (value, next) = psb::reference_id(payload, cursor + 1).ok()?;
-        cursor = next;
-        Some((value, payload.get(start..next)?))
-    } else {
-        None
-    };
-    Some((declared_count, entity_ref, cursor))
-}
-
-fn expand_compact_slot_code(byte: u8) -> Option<(&'static [Option<u32>], usize)> {
-    const ONE: [Option<u32>; 1] = [Some(1)];
-    const TWO_ZERO: [Option<u32>; 2] = [Some(0), Some(0)];
-    const THREE_ZERO: [Option<u32>; 3] = [Some(0), Some(0), Some(0)];
-    const NULL: [Option<u32>; 1] = [None];
-    match byte {
-        0xe4 => Some((&ONE, 1)),
-        0xe5 => Some((&TWO_ZERO, 2)),
-        0xe6 => Some((&THREE_ZERO, 3)),
-        0xf6 => Some((&NULL, 1)),
-        _ => None,
-    }
-}
-
 fn segment_slots(payload: &[u8], offset: &mut usize, count: usize) -> Option<[Option<u32>; 7]> {
     (count <= 7).then_some(())?;
     let mut values = [None; 7];
     let mut filled = 0;
     while filled < count {
-        if let Some((expanded, width)) = expand_compact_slot_code(*payload.get(*offset)?) {
+        if let Some(expanded) = expand_compact_slot_code(*payload.get(*offset)?) {
+            let width = expanded.len();
             (filled + width <= count).then_some(())?;
             values[filled..filled + width].copy_from_slice(expanded);
             filled += width;
@@ -1741,11 +1712,11 @@ fn equation_argument_slots(
     payload: &[u8],
     offset: &mut usize,
 ) -> Option<([Option<u32>; 3], usize)> {
-    if let Some((expanded, width)) = expand_compact_slot_code(*payload.get(*offset)?) {
+    if let Some(expanded) = expand_compact_slot_code(*payload.get(*offset)?) {
         let mut slots = [None; 3];
-        slots[..width].copy_from_slice(expanded);
+        slots[..expanded.len()].copy_from_slice(expanded);
         *offset += 1;
-        Some((slots, width))
+        Some((slots, expanded.len()))
     } else {
         Some(([Some(next_solver_int(payload, offset)?), None, None], 1))
     }
@@ -1994,18 +1965,8 @@ fn segment_table_body(
     prototype_row: PrototypeRow,
 ) -> Option<FeatureSegmentTable> {
     let has_elided_prototype = prototype_row == PrototypeRow::Elided;
-    if payload.get(cursor) != Some(&psb::token::ARRAY_OPEN) {
-        return None;
-    }
-    let (declared_count, after_count) = psb::compact_int(payload, cursor + 1);
-    cursor = after_count;
-    let entity_ref = if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let (value, next) = psb::compact_int(payload, cursor + 1);
-        cursor = next;
-        Some(value)
-    } else {
-        None
-    };
+    let (declared_count, entity_ref, mut cursor) = array_count_and_entity_ref(payload, cursor)?;
+    let entity_ref = entity_ref.map(|(value, _)| value);
     let (close, after_close_ref) = (cursor..end).find_map(|offset| {
         (payload.get(offset..offset + 2) == Some(&[0xf2, psb::token::ENTITY_REF])).then_some(())?;
         let (class, after_reference) = psb::reference_id(payload, offset + 2).ok()?;
@@ -2535,9 +2496,10 @@ fn trim_bucket_array_count(
     opener: usize,
     bucket_class: u32,
 ) -> Option<(u32, usize)> {
-    let (count, after_count) = psb::compact_int(payload, opener + 1);
-    (payload.get(after_count) == Some(&psb::token::ENTITY_REF)).then_some(())?;
-    let (class, after_reference) = psb::reference_id(payload, after_count + 1).ok()?;
+    let (count, Some((class, _)), after_reference) = array_count_and_entity_ref(payload, opener)?
+    else {
+        return None;
+    };
     (class == bucket_class
         && payload.get(after_reference..after_reference + 2) == Some(&[0xfb, 0xe3]))
     .then_some((count, after_reference + 2))
@@ -3292,7 +3254,7 @@ fn trim_vertex_corner_with(
                     .center_id
                     .and_then(|id| finite_point(points.get(&id).copied()?))
                 else {
-                    return true;
+                    return false;
                 };
                 let Some(radius_ref) = segment.radius_ref else {
                     return trim_endpoint_radius(segment, [center.u, center.v], points).is_ok();
@@ -4740,11 +4702,13 @@ fn owned_relation_operand_vectors(
 }
 
 fn relation_operand_vectors(bytes: &[u8]) -> Option<[[Option<u32>; 4]; 3]> {
-    let mut values = [None; 14];
+    let mut values = [None; 12];
     let mut filled = 0;
     let mut cursor = 0;
     while cursor < bytes.len() && filled < 12 {
-        if let Some((expanded, width)) = expand_compact_slot_code(bytes[cursor]) {
+        if let Some(expanded) = expand_compact_slot_code(bytes[cursor]) {
+            let width = expanded.len();
+            (filled + width <= 12).then_some(())?;
             values[filled..filled + width].copy_from_slice(expanded);
             filled += width;
             cursor += 1;
@@ -6781,11 +6745,14 @@ pub(crate) fn depdb_section_definition(
 pub(crate) fn bind_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     geometry_tables: &[FeatureGeometryTable],
+    external_claimed: &BTreeSet<u32>,
 ) -> Vec<FeatureDefinition> {
-    let claimed_owner_ids = definitions
-        .iter()
-        .filter_map(|definition| definition.identity.owner_feature_id())
-        .collect::<BTreeSet<_>>();
+    let mut claimed_owner_ids = external_claimed.clone();
+    claimed_owner_ids.extend(
+        definitions
+            .iter()
+            .filter_map(|definition| definition.identity.owner_feature_id()),
+    );
     let candidates = definitions
         .iter()
         .map(|definition| {

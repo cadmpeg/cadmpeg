@@ -607,17 +607,14 @@ pub(crate) fn entity_tables(
     let spans = row_spans(payload, feature_ids);
     let mut tables = Vec::new();
     for offset in 0..payload.len() {
-        if payload[offset] != psb::token::ARRAY_OPEN {
-            continue;
-        }
-        let (count, after_count) = psb::compact_int(payload, offset + 1);
-        if count == 0 || payload.get(after_count) != Some(&psb::token::ENTITY_REF) {
-            continue;
-        }
-        let Ok((table_class_id, after_table_class)) = psb::reference_id(payload, after_count + 1)
+        let Some((count, Some((table_class_id, _)), after_table_class)) =
+            psb::array_count_and_entity_ref(payload, offset)
         else {
             continue;
         };
+        if count == 0 {
+            continue;
+        }
         if payload.get(after_table_class..after_table_class + 2) != Some(&[0xfb, 0xe3]) {
             continue;
         }

@@ -251,6 +251,53 @@ fn trim_vertex_corner_rejects_shared_point_contradicting_arc_radius() {
 }
 
 #[test]
+fn trim_vertex_corner_rejects_shared_point_with_missing_or_ambiguous_arc_center() {
+    let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
+        kind,
+        directions: [None; 3],
+        center_id,
+        arc_orientation: center_id.map(|_| 0),
+        vertical_horizontal: None,
+        radius_ref,
+        radius2_ref: None,
+        external_id,
+        body: Vec::new(),
+        offset: 0,
+    };
+    let point = |point_id, u, v| FeatureSectionPoint {
+        point_id,
+        u: Some(u),
+        v: Some(v),
+    };
+    let variables = with_points(
+        FeatureVariableTable {
+            rows_end: 0,
+            declared_count: 0,
+            entity_ref: None,
+            rows: Vec::new(),
+            offset: 0,
+        },
+        vec![point(1, 0.0, 0.0), point(2, 1.0, 0.0), point(3, 0.0, 1.0)],
+    );
+    for center_id in [None, Some(99)] {
+        let segments = FeatureSegmentTable {
+            declared_count: 2,
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: [
+                segment(FeatureSegmentKind::Line([1, 2]), None, None, 9),
+                segment(FeatureSegmentKind::Arc([2, 3]), center_id, Some(6), 10),
+            ]
+            .into_iter()
+            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
+            .collect(),
+            offset: 0,
+        };
+        assert!(trim_vertex_corner(&[9, 10], Some(&segments), Some(&variables)).is_none());
+    }
+}
+
+#[test]
 fn segment_table_is_incomplete_when_rows_are_skipped_by_resync() {
     let mut payload = b"segtab_ptr\0\xf8\x02\xf7\x42\xf2\xf7\x42\xe2".to_vec();
     payload.extend_from_slice(&[0xff, 0xe2]);
@@ -259,6 +306,34 @@ fn segment_table_is_incomplete_when_rows_are_skipped_by_resync() {
     let table = crate::feature::definitions::segment_table(&payload, 0, payload.len())
         .expect("segment table");
     assert!(!table.is_complete());
+}
+
+#[test]
+fn segment_table_accepts_single_compound_close_separator_between_rows() {
+    let mut single = b"segtab_ptr\0\xf8\x02\xf7\x42\xf2\xf7\x42\xe2".to_vec();
+    single.extend_from_slice(&[10, 0, 0, 0, 0xf6, 1, 2, 0, 0, 1, 0xf6, 20, 0xe2, 0xe3]);
+    single.extend_from_slice(&[10, 0, 0, 0, 0xf6, 1, 3, 0, 0, 1, 0xf6, 21, 0xe2]);
+    assert!(
+        crate::feature::definitions::segment_table(&single, 0, single.len())
+            .expect("single separator")
+            .is_complete()
+    );
+
+    let mut double = b"segtab_ptr\0\xf8\x02\xf7\x42\xf2\xf7\x42\xe2".to_vec();
+    double.extend_from_slice(&[10, 0, 0, 0, 0xf6, 1, 2, 0, 0, 1, 0xf6, 20, 0xe2, 0xe3, 0xe3]);
+    double.extend_from_slice(&[10, 0, 0, 0, 0xf6, 1, 3, 0, 0, 1, 0xf6, 21, 0xe2]);
+    assert!(
+        !crate::feature::definitions::segment_table(&double, 0, double.len())
+            .expect("double separator")
+            .is_complete()
+    );
+}
+
+#[test]
+fn relation_operand_vectors_rejects_overflowing_repeat_code() {
+    let mut bytes = vec![1; 11];
+    bytes.push(0xe6);
+    assert!(crate::feature::definitions::relation_operand_vectors(&bytes).is_none());
 }
 
 #[test]
