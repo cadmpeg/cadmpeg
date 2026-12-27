@@ -305,7 +305,7 @@ impl DesignMovedBody {
             return None;
         }
         match self.placements {
-            Some(placements) => placements.map().map(|map| map.rows()),
+            Some(placements) => placements.map().map(Transform::rows),
             None => Some(
                 self.transform
                     .map_or(SketchPlacementMatrix::IDENTITY, |map| map.value)

@@ -687,7 +687,10 @@ fn a_moved_body_links_its_result_to_its_source_and_keeps_the_result() {
     else {
         panic!("expected linked bodies")
     };
-    assert_eq!(link.transform, Some(Transform::identity()));
+    assert_eq!(
+        link.transform,
+        Some(cadmpeg_ir::transform::Transform::identity())
+    );
 }
 
 #[test]
