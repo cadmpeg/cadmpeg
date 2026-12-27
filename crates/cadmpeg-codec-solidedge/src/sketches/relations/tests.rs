@@ -669,8 +669,11 @@ fn dimension_constraints_emit_linear_radial_diameter_and_angle() {
     let par_dist = dim_body(1, 144, &[(200, 0), (202, 0)], 0.02, 466);
     let kp_dx = dim_body(1, 144, &[(201, 2), (200, 1)], 0.01, 466);
     let radius = dim_body(2, 140, &[(203, 0)], 0.005, 455);
-    let diam4 = dim_body(4, 140, &[(203, 0)], 0.005, 439);
-    let diam5 = dim_body(5, 144, &[(203, 0)], 0.005, 443);
+    let mut diam4 = dim_body(4, 140, &[(203, 0)], 0.005, 439);
+    let mut diam5 = dim_body(5, 144, &[(203, 0)], 0.005, 443);
+    for diameter in [&mut diam4, &mut diam5] {
+        diameter[15 - 8] = 0x01;
+    }
     let angle = dim_body(3, 144, &[(200, 0), (204, 0)], FRAC_PI_2, 466);
     let mismatch = dim_body(2, 140, &[(203, 0)], 0.099, 455);
 
