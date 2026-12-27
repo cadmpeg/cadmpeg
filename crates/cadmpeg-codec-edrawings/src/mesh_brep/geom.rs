@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 use super::MeshBrepError;
 

@@ -43,7 +43,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;

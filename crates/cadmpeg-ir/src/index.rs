@@ -7,7 +7,7 @@ pub mod records;
 use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;
 
-pub use identities::{FastBuildHasher, IdentityHasher};
+use crate::identity_hash::FastBuildHasher;
 use std::sync::OnceLock;
 
 use crate::appearance::Appearance;

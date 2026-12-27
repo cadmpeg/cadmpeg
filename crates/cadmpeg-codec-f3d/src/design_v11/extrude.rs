@@ -1453,7 +1453,7 @@ pub(super) fn resolve_symmetric_measures(
     use cadmpeg_ir::design::ops::shared::Span;
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::edit::SymmetricStartPolicy;
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::Exactness;
 
     let limits = ResourceLimits::desktop();

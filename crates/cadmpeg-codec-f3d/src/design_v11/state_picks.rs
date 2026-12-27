@@ -5844,7 +5844,7 @@ fn order_loft_edge_picks(
     };
     let mut index_remap = FastMap::with_capacity_and_hasher(
         links.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     let mut old_picks = std::mem::take(picks);
     for (new_idx, link) in links.iter().enumerate() {

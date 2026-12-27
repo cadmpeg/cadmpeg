@@ -2,7 +2,7 @@
 //! Occurrence-aware transfer of exact-shape topology into neutral CADIR.
 
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
