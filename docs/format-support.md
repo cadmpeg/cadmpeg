@@ -849,7 +849,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.occurrence-assumed` | Placement or definition written under an assumption (including a root part naming one body twice). |
 | `xt:writer.pcurve-ends-unreached` | Parameter-space use misses its edge vertices beyond endpoint allowance; pcurve omitted. |
 | `xt:writer.pcurve-fitted` | Polar harmonic or polar NURBS pcurve fitted as a non-rational B-curve (`<= 1e-11` residual). |
-| `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted. |
+| `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted, or pcurve on an edge that states a 3D curve and no tolerance omitted. |
 | `xt:writer.procedural-reduced-to-carrier` | Procedural carrier written as its solved cache. |
 | `xt:writer.unreferenced-carrier-omitted` | Unreferenced carrier lacking an XT record family, or unreferenced cacheless surface curve (`SP_CURVE` on `EDGE`/`FIN` only), omitted. |
 | `xt:writer.edge-interval-dropped` | Edge interval dropped by the solved cache of a reduced non-blend-intersection carrier. |

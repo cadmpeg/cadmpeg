@@ -16,6 +16,7 @@ fn solid() -> SolidOutput {
             op: BooleanOp::Join,
             targets: None,
         }),
+        ..SolidOutput::new()
     }
 }
 
@@ -39,21 +40,11 @@ fn every_adjacent_unit_variant_refuses_a_stated_value() {
 #[test]
 fn a_fixed_direction_parallel_to_the_profile_normal_is_a_reversal() {
     let extrude = |construction, lengths_along_normal| Extrude {
-        profile: selection(1),
-        loops: None,
         direction: Some(ExtrudeDirection::Along {
             direction: Box::new(construction),
             lengths_along_normal,
         }),
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: solid(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(selection(1), solid())
     };
     let fixed = |x, y, z| {
         Construction::new(
@@ -160,9 +151,8 @@ fn extrude_draft_for_span_enforces_span_and_zero_invariants() {
         ),
         Some(ExtrudeDraft {
             end: Some(angle(0.1)),
-            start: None,
             neutral: Some(DraftNeutral::Origin),
-            holes: None,
+            ..ExtrudeDraft::new()
         })
     );
     assert_eq!(
@@ -176,9 +166,7 @@ fn extrude_draft_for_span_enforces_span_and_zero_invariants() {
         ),
         Some(ExtrudeDraft {
             end: Some(angle(0.1)),
-            start: None,
-            neutral: None,
-            holes: None,
+            ..ExtrudeDraft::new()
         })
     );
     assert_eq!(
@@ -195,6 +183,7 @@ fn extrude_draft_for_span_enforces_span_and_zero_invariants() {
             start: Some(angle(0.1)),
             neutral: Some(DraftNeutral::Origin),
             holes: Some(HoleDraft::WithRegion),
+            ..ExtrudeDraft::new()
         })
     );
     assert_eq!(
@@ -209,8 +198,7 @@ fn extrude_draft_for_span_enforces_span_and_zero_invariants() {
         Some(ExtrudeDraft {
             end: Some(angle(0.1)),
             start: Some(angle(0.0)),
-            neutral: None,
-            holes: None,
+            ..ExtrudeDraft::new()
         })
     );
 }

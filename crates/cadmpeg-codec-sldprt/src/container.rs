@@ -22,7 +22,7 @@ use cadmpeg_container::compound::{
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
-    index_from_u32, u64_from_index, ArenaClass, DecodeContext, ExpandSpec, View,
+    index_from_u32, u64_from_index, utf16le_lossy, ArenaClass, DecodeContext, ExpandSpec, View,
 };
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -1824,12 +1824,7 @@ pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
         _ => bytes,
     };
     if bytes.starts_with(&[0xff, 0xfe]) {
-        let mut view = View::over_retained(&bytes[2..]);
-        let mut units = Vec::new();
-        while let Some(unit) = view.u16_le() {
-            units.push(unit);
-        }
-        Some(String::from_utf16_lossy(&units))
+        Some(utf16le_lossy(&bytes[2..]))
     } else {
         std::str::from_utf8(bytes).ok().map(str::to_string)
     }
