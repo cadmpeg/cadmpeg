@@ -123,6 +123,12 @@ fn a_reference_beside_the_stated_joint_claims_no_joint() {
         reference(&mut bytes, JOINT);
     }
     let records = indexed_record_offsets_for_test(&bytes);
-    let claims = joint_claims(&bytes, &records, &types);
+    let claims = joint_claims(&bytes, &records, &types, |scope, _| {
+        Some(if scope == SCOPE {
+            JOINT
+        } else {
+            OTHER_SCOPE - 1
+        })
+    });
     assert_eq!(claims.get(&JOINT), Some(&Some(SCOPE)));
 }
