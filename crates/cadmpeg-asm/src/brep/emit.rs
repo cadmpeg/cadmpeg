@@ -2584,13 +2584,12 @@ fn emit_variable_blend_side(
         format,
         prefix,
         RollingBallSide {
-            support_kind: side.support_kind,
             surface,
             curve: side.curve,
             pcurve: side.pcurve,
-            location: side.location,
             secondary_pcurve: side.secondary_pcurve,
             extension: side.extension,
+            ..RollingBallSide::new(side.support_kind, side.location)
         },
     )
 }
