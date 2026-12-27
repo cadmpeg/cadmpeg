@@ -171,16 +171,29 @@
           "geometry": {
             "kind": "solved",
             "value": {
-              "direction": {
-                "x": 0.0,
-                "y": 0.0,
-                "z": 1.0
-              },
-              "kind": "line",
-              "origin": {
-                "x": 10.0,
-                "y": 20.0,
-                "z": 32.5
+              "degree": 1,
+              "kind": "nurbs",
+              "knots": [
+                4.0,
+                4.0,
+                9.0,
+                9.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": 10.0,
+                    "y": 20.0,
+                    "z": 32.5
+                  },
+                  {
+                    "x": 10.0,
+                    "y": 20.0,
+                    "z": 37.5
+                  }
+                ]
               }
             }
           },
@@ -280,8 +293,8 @@
           "carrier": {
             "curve": "rhino:object:curve#record-000000-offset-177.lateral-0.seam",
             "param_range": [
-              0.0,
-              5.0
+              4.0,
+              9.0
             ]
           },
           "ends": {
