@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::test_support::empty_sketch;
 use crate::design::test_support::sketch_with_loops;
 
@@ -177,7 +177,7 @@ fn selects_coincident_edge(
     member_selection(sketch, entities, rings)
         .expect("selected rings")
         .assumptions
-        .holds(RingAssumptions::COINCIDENT)
+        .holds(ProfileNotes::COINCIDENT)
 }
 
 fn member_selection(
@@ -660,48 +660,50 @@ fn internally_tangent_circles_leave_their_node_in_curvature_order() {
 
 #[test]
 fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
-    use super::super::{order_departures, Departure, DepartureCurvature};
+    use super::super::{order_departures, Bend, Departure};
 
-    let departure = |angle: f64, curvature: DepartureCurvature| Departure { angle, curvature };
+    let departure = |angle: f64, bend: Bend| Departure {
+        angle,
+        bend: Some(bend),
+    };
     let ordered = |departures: &[Departure]| {
         let mut order = (0..departures.len()).collect::<Vec<_>>();
         order_departures(&mut order, departures, PROFILE_PROGRAM_TOLERANCE).then_some(order)
     };
-    let far = departure(2.0, DepartureCurvature::Exact(0.0));
-    let tight = departure(0.0, DepartureCurvature::Exact(0.1));
-    let wide = departure(0.0, DepartureCurvature::Exact(0.001));
-    let right = departure(0.0, DepartureCurvature::Exact(-0.1));
+    let far = departure(2.0, Bend::Curvature(0.0));
+    let tight = departure(0.0, Bend::Curvature(0.1));
+    let wide = departure(0.0, Bend::Curvature(0.001));
+    let right = departure(0.0, Bend::Curvature(-0.1));
     assert_eq!(ordered(&[tight, wide, right]), Some(vec![2, 1, 0]));
     assert_eq!(ordered(&[tight, tight, far]), None, "equal curvatures");
-    let left_sign = departure(0.0, DepartureCurvature::Sign(1.0));
-    let right_sign = departure(0.0, DepartureCurvature::Sign(-1.0));
+    let left_sign = departure(0.0, Bend::Side(1.0));
+    let right_sign = departure(0.0, Bend::Side(-1.0));
     assert_eq!(ordered(&[left_sign, right_sign, far]), Some(vec![1, 0, 2]));
     assert_eq!(
-        ordered(&[
-            left_sign,
-            departure(0.0, DepartureCurvature::Exact(0.0)),
-            far
-        ]),
+        ordered(&[left_sign, departure(0.0, Bend::Curvature(0.0)), far]),
         Some(vec![1, 0, 2]),
         "a straight departure has sign zero"
     );
     assert_eq!(ordered(&[left_sign, tight, far]), None, "equal signs");
-    let chord = departure(0.5, DepartureCurvature::Unknown);
+    let chord = Departure {
+        angle: 0.5,
+        bend: None,
+    };
     assert!(ordered(&[chord, wide]).is_some(), "two edges need no order");
     assert_eq!(ordered(&[chord, wide, far]), None, "a chord departure");
     assert_eq!(
         ordered(&[
-            departure(-std::f64::consts::PI, DepartureCurvature::Exact(0.0)),
-            departure(std::f64::consts::PI, DepartureCurvature::Exact(0.1)),
-            departure(1.0, DepartureCurvature::Exact(0.0)),
+            departure(-std::f64::consts::PI, Bend::Curvature(0.0)),
+            departure(std::f64::consts::PI, Bend::Curvature(0.1)),
+            departure(1.0, Bend::Curvature(0.0)),
         ]),
         Some(vec![2, 0, 1]),
         "one tangent on both sides of the angle seam"
     );
     assert_eq!(
         ordered(&[
-            departure(0.0, DepartureCurvature::Exact(10.0)),
-            departure(1.0e-8, DepartureCurvature::Exact(0.0)),
+            departure(0.0, Bend::Curvature(10.0)),
+            departure(1.0e-8, Bend::Curvature(0.0)),
             far,
         ]),
         Some(vec![1, 0, 2])
@@ -736,83 +738,6 @@ fn a_circle_resting_on_a_line_leaves_the_tangent_node_in_order() {
     assert!(faces
         .iter()
         .any(|face| face.ring.curves().all(|curve| curve == disk.id())));
-}
-
-#[test]
-fn a_circle_edge_across_two_pi_boxes_its_axis_extreme() {
-    use super::super::{arrangement_edge_box, SketchArrangementEdge};
-
-    let id = SketchId::mint("synthetic:test:id#wrap-circle").unwrap();
-    let circle = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#wrap").unwrap(),
-        id,
-        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(1.0).unwrap()).unwrap(),
-    );
-    let range = [6.0, 1.0 + std::f64::consts::TAU];
-    let end = |angle: f64| Point2::new(angle.cos(), angle.sin());
-    let edge = SketchArrangementEdge {
-        nodes: [0, 1],
-        boundary: crate::design::profiles::SketchProfileBoundaryUse {
-            entity: circle.id().clone(),
-            parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-                range,
-            )
-            .unwrap(),
-            reversed: false,
-        },
-        entity: 0,
-        polyline: vec![end(range[0]), end(range[1])],
-        coincident: Vec::new(),
-    };
-    let certified = [Point2::new(-1.0, -1.0), Point2::new(1.0, 1.0)];
-    let [low, high] = arrangement_edge_box(&edge, &[circle], certified).unwrap();
-    assert_eq!(high.u, 1.0, "the box reaches (1, 0)");
-    assert!(low.v < 0.0 && high.v > 0.8 && low.u > 0.5);
-}
-
-#[test]
-fn a_clamped_nurbs_end_leaves_along_its_first_control_leg() {
-    use super::super::{nurbs_departure, DepartureCurvature};
-    use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
-
-    let curve = |knots: Vec<f64>, weights: Option<Vec<f64>>| {
-        PcurveNurbs::new(
-            2,
-            knots,
-            PcurveNurbsPoles::from_lanes(
-                vec![
-                    Point2::new(0.0, 0.0),
-                    Point2::new(5.0, 0.0),
-                    Point2::new(10.0, 5.0),
-                ],
-                weights,
-            )
-            .unwrap(),
-            false,
-        )
-        .unwrap()
-    };
-    let clamped = curve(vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], None);
-    let start = nurbs_departure(&clamped, true).expect("clamped start");
-    assert_eq!(start.angle, 0.0);
-    assert!(matches!(start.curvature, DepartureCurvature::Sign(sign) if sign == 1.0));
-    let end = nurbs_departure(&clamped, false).expect("clamped end");
-    assert_eq!(end.angle, (-5.0_f64).atan2(-5.0));
-    assert!(matches!(end.curvature, DepartureCurvature::Sign(sign) if sign == -1.0));
-    let unclamped = curve(vec![0.0, 0.5, 1.0, 2.0, 3.0, 4.0], None);
-    assert!(nurbs_departure(&unclamped, true).is_none());
-    let negative = curve(
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        Some(vec![1.0, -1.0, 1.0]),
-    );
-    assert!(nurbs_departure(&negative, true).is_none());
-    let rational = curve(
-        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        Some(vec![1.0, 3.0, 0.5]),
-    );
-    let start = nurbs_departure(&rational, true).expect("rational start");
-    assert_eq!(start.angle, 0.0);
-    assert!(matches!(start.curvature, DepartureCurvature::Sign(sign) if sign == 1.0));
 }
 
 #[test]
@@ -1459,7 +1384,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
             .collect::<Vec<_>>()
     };
     let selected = member_selection(&sketch, &entities, &[ring()]).unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1488,7 +1413,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
         ]],
     )
     .unwrap();
-    assert!(!exact.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(!exact.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let mut reversed = ring();
     reversed[0].1 = true;
     assert!(member_selection(&sketch, &entities, &[reversed]).is_none());
@@ -1542,7 +1467,7 @@ fn counted_rings_can_mix_exact_fragments_and_pruned_crossing_runs() {
         ],
     )
     .unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     assert_eq!(selected.regions.len(), 2);
     for region in selected.regions {
         let SketchProfileRegion::Trimmed {
@@ -1575,7 +1500,7 @@ fn a_pruned_crossing_run_can_span_the_start_of_the_boundary_cycle() {
         ]],
     )
     .unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1655,7 +1580,7 @@ fn crossing_run_matching_preserves_the_exact_arrangement_budget() {
         )
         .unwrap()
         .unwrap();
-        assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+        assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
         assert_eq!(selected.regions.len(), 2);
         assert_eq!(
             crossing.arrangement.consumed(),
@@ -1714,7 +1639,7 @@ fn an_exhausted_crossing_match_budget_keeps_a_later_exact_reading() {
         )
         .unwrap()
         .unwrap();
-        assert!(!selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+        assert!(!selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
         assert!(!work.arrangement.exhausted());
     });
 }

@@ -175,19 +175,17 @@ impl Reach<'_> {
         propagation: Option<Propagation>,
     ) -> Result<Selection<O>, CodecError> {
         let (at, seeds) = self.placed(seeds, Field::Geometry)?;
-        Ok(Selection {
+        Ok(Selection::new(
             at,
-            picks: Picks::Rule {
+            Picks::Rule {
                 terms: vec![RuleTerm {
-                    rule,
-                    seeds: Members::new(seeds).map_err(CodecError::malformed)?,
                     propagation,
+                    ..RuleTerm::new(rule, Members::new(seeds).map_err(CodecError::malformed)?)
                 }],
                 excluded: Vec::new(),
                 resolved: None,
             },
-            native: None,
-        })
+        ))
     }
 
     fn entities(self, targets: &[Target]) -> Anchor {
@@ -340,11 +338,7 @@ fn result(target: &Target) -> PickTarget {
 }
 
 pub(super) const fn unread<O: MemberOrder>(at: Anchor) -> Selection<O> {
-    Selection {
-        at,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(at, Picks::Unread)
 }
 
 pub(super) fn named<O: MemberOrder>(
@@ -382,10 +376,8 @@ pub(super) fn construction<K: ConstructionKind>(input: ConstructionInput) -> Con
 
 pub(super) fn construction_on<K: ConstructionKind>(picks: OrderedSelection) -> Construction<K> {
     construction(ConstructionInput {
-        role: None,
         reference: Some(InputReference::Picks(picks)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     })
 }
 

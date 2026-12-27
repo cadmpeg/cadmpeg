@@ -1108,8 +1108,9 @@ one-sided endpoint evidence retains its established admission.
 Complete angular two-chart arrays select one scalar production for every
 sample. Canonical, replayed, and named arrays share the exact slot-count gate;
 complete legacy frames retain their scalar production. Signed angles,
-tiny explicit coordinates, and constant low-byte replacements feed the same
-paired-chart and neutral boundary checks. A terminal counted zero run that begins inside a compact direction matrix
+tiny explicit coordinates, seven-byte zero-padded (`ec`) and repeated-fill
+(`ee` with fill byte `99` or `ff`) scalars, and constant low-byte replacements
+feed the same paired-chart and neutral boundary checks. A terminal counted zero run that begins inside a compact direction matrix
 completes the matrix and its three zero origin slots.
 
 A class-917 envelope-only cylinder or ring-torus replay binds to one preceding

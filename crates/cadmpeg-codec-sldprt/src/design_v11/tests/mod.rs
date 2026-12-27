@@ -116,8 +116,16 @@ fn objects<'a>(
     lanes: &'a [crate::records::FeatureInputLane],
 ) -> super::read::objects::Objects<'a> {
     let ctx = service_decode_context();
-    super::read::objects::Objects::read(&ctx, &[], histories, lanes, None, witnessed(), None)
-        .unwrap()
+    super::read::objects::Objects::read(
+        &ctx,
+        &[],
+        histories,
+        lanes,
+        (None, None),
+        witnessed(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    )
+    .unwrap()
 }
 
 pub(super) fn no_ids() -> super::Persistent<'static> {
@@ -223,8 +231,7 @@ fn feature_tree_is_one_timeline_of_the_root_definition() {
         folders,
         &[Folder {
             name: Some("Group".to_owned()),
-            first: 1,
-            last: 2,
+            ..Folder::new(1, 2)
         }]
     );
 
@@ -501,13 +508,14 @@ fn faces_and_bodies_are_named_by_their_persistent_ids() {
                 index: Some(3),
             }),
             native: Some(native_name(&[72, 7, 0x6523_4178, 0, 3])),
+            ..NameEntry::new()
         })
     );
     assert_eq!(
         entries.get(&EntityRef::Body(body.id.clone())),
         Some(&NameEntry {
-            name: None,
             native: Some(native_name(&[41])),
+            ..NameEntry::new()
         })
     );
     assert!(ir.design.evaluations.is_empty());
@@ -600,13 +608,13 @@ fn assert_face_keeps_only_its_native_name(path: &[u32], keywords: &[u8]) {
             .entries()
             .get(&EntityRef::Face(face.id.clone())),
         Some(&NameEntry {
-            name: None,
             native: Some(native_name(
                 &path
                     .iter()
                     .map(|value| i64::from(*value))
                     .collect::<Vec<_>>()
             )),
+            ..NameEntry::new()
         })
     );
     assert_no_design_findings(&ir);
@@ -1045,7 +1053,7 @@ fn typed_timeline_with<'a>(
     let ctx = service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1577,8 +1585,7 @@ fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
         timeline.folders,
         [Folder {
             name: Some("Group".to_owned()),
-            first: 1,
-            last: 2,
+            ..Folder::new(1, 2)
         }]
     );
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
@@ -1671,13 +1678,11 @@ fn a_folder_states_its_nested_folder_and_absorbed_sketch_as_children() {
         &[
             Folder {
                 name: Some("Inner".into()),
-                first: 3,
-                last: 3
+                ..Folder::new(3, 3)
             },
             Folder {
                 name: Some("Group".into()),
-                first: 1,
-                last: 3
+                ..Folder::new(1, 3)
             }
         ]
     );
@@ -1707,7 +1712,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
     let native = crate::test_support::native::sldprt_native(&ir);
-    let mut stored = crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let mut stored = crate::configuration::read(&native.feature_histories).unwrap();
     stored
         .iter_mut()
         .find(|configuration| configuration.name.as_deref() == Some("First"))

@@ -17,6 +17,7 @@ use super::near;
 
 const DIRECTRIX_FIT_MM: f64 = 0.00015;
 const TANGENT_STEP: f64 = 0.001;
+const TANGENT_DOMAIN_PART: f64 = 0.001;
 const BOUND_AGREEMENT: f64 = 1.0e-9;
 
 pub(super) struct Extrusion {
@@ -126,12 +127,13 @@ impl Extrusion {
             return None;
         }
         let axis = *self.direction.as_raw();
+        let step = TANGENT_STEP.min((domain[1] - domain[0]) * TANGENT_DOMAIN_PART);
         let curve = fit_edge_with_error(
             self.bounds[0],
             |t| {
                 let t = offset.source_parameter(t).clamp(domain[0], domain[1]);
-                let a = point((t - TANGENT_STEP).max(domain[0]))?;
-                let b = point((t + TANGENT_STEP).min(domain[1]))?;
+                let a = point((t - step).max(domain[0]))?;
+                let b = point((t + step).min(domain[1]))?;
                 let unit =
                     UnitVector3::normalized_by_largest_component(b.vector_from(a).cross(axis))?;
                 let p = point(t)?.translated(*unit.as_raw(), offset.distance);

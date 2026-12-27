@@ -15,12 +15,16 @@ use cadmpeg_codec_alibre::AlibreCodec;
 use cadmpeg_codec_3dxml::ThreeDxmlCodec;
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
+#[cfg(feature = "catiav4")]
+use cadmpeg_codec_catiav4::CatiaV4Codec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
 #[cfg(feature = "dgn")]
 use cadmpeg_codec_dgn::DgnCodec;
 #[cfg(feature = "dwg")]
 use cadmpeg_codec_dwg::DwgCodec;
+#[cfg(feature = "dxf")]
+use cadmpeg_codec_dxf::DxfCodec;
 #[cfg(feature = "edrawings")]
 use cadmpeg_codec_edrawings::EdrawingsCodec;
 #[cfg(feature = "f3d")]
@@ -51,6 +55,8 @@ use cadmpeg_codec_rhino::RhinoCodec;
 use cadmpeg_codec_rvt::RvtCodec;
 #[cfg(feature = "sat")]
 use cadmpeg_codec_sat::SatCodec;
+#[cfg(feature = "scdoc")]
+use cadmpeg_codec_scdoc::ScdocCodec;
 #[cfg(feature = "shapr3d")]
 use cadmpeg_codec_shapr3d::Shapr3dCodec;
 #[cfg(feature = "skp")]
@@ -67,6 +73,8 @@ use cadmpeg_codec_step::StepCodec;
 use cadmpeg_codec_usd::UsdCodec;
 #[cfg(feature = "vwx")]
 use cadmpeg_codec_vwx::VwxCodec;
+#[cfg(feature = "wire")]
+use cadmpeg_codec_wire::WireCodec;
 #[cfg(feature = "xt")]
 use cadmpeg_codec_xt::XtCodec;
 #[cfg(feature = "zw3d")]
@@ -169,6 +177,14 @@ fuzz_target!(|data: &[u8]| {
         Box::new(PlasticityCodec),
         #[cfg(feature = "dgn")]
         Box::new(DgnCodec),
+        #[cfg(feature = "catiav4")]
+        Box::new(CatiaV4Codec),
+        #[cfg(feature = "wire")]
+        Box::new(WireCodec),
+        #[cfg(feature = "scdoc")]
+        Box::new(ScdocCodec),
+        #[cfg(feature = "dxf")]
+        Box::new(DxfCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

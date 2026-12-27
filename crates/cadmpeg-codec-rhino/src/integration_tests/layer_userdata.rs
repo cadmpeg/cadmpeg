@@ -176,18 +176,20 @@ fn obsolete_mapping_rendering_with_version(
     )
 }
 
-fn embedded_linetype(archive: ArchiveVersion, segment_tags: [u32; 2]) -> Vec<u8> {
+fn embedded_linetype(archive: ArchiveVersion, minor: i32, segment_tags: [u32; 2]) -> Vec<u8> {
     let model_attributes = crate::test_support::test_dump::crc_chunk(archive, 0x4000_8002, &[]);
     let mut body = Vec::new();
     body.extend(2_i32.to_le_bytes());
-    body.extend(4_i32.to_le_bytes());
+    body.extend(minor.to_le_bytes());
     body.extend(&model_attributes);
     body.extend(2_i32.to_le_bytes());
     for (length, tag) in [1.5_f64, 2.5].into_iter().zip(segment_tags) {
         body.extend(length.to_le_bytes());
         body.extend(tag.to_le_bytes());
     }
-    body.push(0);
+    if minor >= 1 {
+        body.push(0);
+    }
     crate::test_support::test_dump::crc_chunk_excluding(
         archive,
         0x4000_8000,
@@ -342,29 +344,31 @@ fn complete_decode_keeps_nil_layer_uuid_absent_and_source_record() {
 }
 
 #[test]
-fn complete_decode_admits_unset_and_future_embedded_linetype_tags() {
+fn complete_decode_admits_each_embedded_linetype_minor_and_segment_tag() {
     let archive = ArchiveVersion::V8;
     let rendering = crate::test_support::test_dump::crc_chunk(
         archive,
         0x4000_8000,
         &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     );
-    let linetype = embedded_linetype(archive, [u32::MAX, 7]);
-    let extension = [vec![33], linetype, vec![0]].concat();
-    let layer = layer_record_with_rendering_and_extensions(archive, &rendering, &extension);
-    let result = decode(document(archive, layer.clone()));
+    for minor in [0, 1, 4] {
+        let linetype = embedded_linetype(archive, minor, [u32::MAX, 7]);
+        let extension = [vec![33], linetype, vec![0]].concat();
+        let layer = layer_record_with_rendering_and_extensions(archive, &rendering, &extension);
+        let result = decode(document(archive, layer.clone()));
 
-    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
-    assert_eq!(layers.len(), 1);
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message.contains("metadata record 0x20008050") && loss.message.contains("degraded")
-    }));
-    assert!(result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .any(|(_, record)| record.data() == Some(layer.as_slice())));
-    assert_valid(&result);
+        let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
+        assert_eq!(layers.len(), 1, "minor {minor}");
+        assert!(!result.report().losses.iter().any(|loss| {
+            loss.message.contains("metadata record 0x20008050") && loss.message.contains("degraded")
+        }));
+        assert!(result
+            .source_fidelity()
+            .retained_records()
+            .iter()
+            .any(|(_, record)| record.data() == Some(layer.as_slice())));
+        assert_valid(&result);
+    }
 }
 
 #[test]

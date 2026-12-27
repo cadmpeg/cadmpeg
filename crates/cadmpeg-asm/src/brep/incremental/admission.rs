@@ -161,31 +161,18 @@ impl SlotAdmissionTracker {
         changes: &[EntityChange],
         mut resolve_slot: impl FnMut(i64) -> Option<i64>,
     ) {
-        let mut seen = crate::fast_hash::FastSet::default();
-        for change in changes {
-            let resolved = match *change {
-                EntityChange::Insert { new } => resolve_slot(new),
-                EntityChange::Delete { old } => resolve_slot(old),
-                EntityChange::Update { old, new } => {
-                    resolve_slot(new).or_else(|| resolve_slot(old))
-                }
-            };
-            if let Some(slot) = resolved {
-                if !seen.insert(slot) {
-                    self.ambiguous_slots.insert(slot);
-                }
-            }
-        }
+        self.record_bulletin_slots(changes.iter().filter_map(|change| match *change {
+            EntityChange::Insert { new } => resolve_slot(new),
+            EntityChange::Delete { old } => resolve_slot(old),
+            EntityChange::Update { old, new } => resolve_slot(new).or_else(|| resolve_slot(old)),
+        }));
     }
 
     /// Mark any resolved slot ID appearing more than once in a delta bulletin
     /// board as ambiguous.
     pub fn record_bulletin_slots(&mut self, slots: impl IntoIterator<Item = i64>) {
-        let mut seen = crate::fast_hash::FastSet::default();
-        for slot in slots {
-            if !seen.insert(slot) {
-                self.ambiguous_slots.insert(slot);
-            }
+        for slot in cadmpeg_core::decode::repeated_keys(slots) {
+            self.ambiguous_slots.insert(slot);
         }
     }
 

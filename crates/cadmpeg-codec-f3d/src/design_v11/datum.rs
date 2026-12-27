@@ -5,7 +5,6 @@ use crate::design::decode::placement_construction::work_planes::{
     ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
 use cadmpeg_ir::design::construction::Construction;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -43,10 +42,8 @@ mod tests;
 
 fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
         native_options,
-        source_settings: BTreeMap::default(),
+        ..Datum::new(element)
     }))
 }
 
@@ -474,8 +471,7 @@ fn extra_offset_zero(
 
 fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
     cadmpeg_f3d_native::ids::native_stream(&source.scope.id)
-        .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(cadmpeg_core::text::percent_decoded)
+        .and_then(cadmpeg_f3d_native::ids::stream_entry_name)
         .ok_or("its stream is not a Design stream")
 }
 

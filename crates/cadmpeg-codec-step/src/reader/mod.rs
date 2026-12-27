@@ -177,6 +177,9 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
                 crate::parse::ParseDiagnosticKind::RecordOmitted => {
                     (StepLossCode::ParseRecordOmitted, "data_record")
                 }
+                crate::parse::ParseDiagnosticKind::SectionEntryOmitted => {
+                    (StepLossCode::ParseRecordOmitted, "section_entry")
+                }
                 crate::parse::ParseDiagnosticKind::PreambleOmitted => {
                     (StepLossCode::ParsePreambleOmitted, "preamble")
                 }
@@ -1361,12 +1364,10 @@ fn step_source_id(id: u64) -> cadmpeg_core::text::NonBlankString {
 }
 
 fn step_source_association(id: u64) -> SourceObjectAssociation {
-    SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
-        object_id: step_source_id(id),
-        instance_path: Vec::new(),
-    }
+    SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+        step_source_id(id),
+    )
 }
 
 fn retains_carrier(identity: &str, removed_closure: &ClosureIds, protected: &ClosureIds) -> bool {

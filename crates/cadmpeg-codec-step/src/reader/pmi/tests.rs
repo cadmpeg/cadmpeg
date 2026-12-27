@@ -1270,14 +1270,12 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
     let modifiers = references.as_slice()[0].modifiers.clone();
     *references = vec![
         DatumReference {
-            datum: datum_a.id,
-            precedence: std::num::NonZeroU32::MIN,
             modifiers: modifiers.clone(),
+            ..DatumReference::new(datum_a.id, std::num::NonZeroU32::MIN)
         },
         DatumReference {
-            datum: datum_b.id,
-            precedence: std::num::NonZeroU32::MIN,
             modifiers: vec![cadmpeg_ir::pmi::modifiers::DatumModifier::LeastMaterialRequirement],
+            ..DatumReference::new(datum_b.id, std::num::NonZeroU32::MIN)
         },
     ];
     assert_valid(&ir);

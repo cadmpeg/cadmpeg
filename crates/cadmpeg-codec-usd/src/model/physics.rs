@@ -141,17 +141,19 @@ impl super::Builder<'_, '_, '_, '_> {
         if schemas.contains("PhysicsRigidBodyAPI") {
             let data = crate::schema::physics::rigid_body(prim, &mut self.issues);
             self.ir.model.rigid_bodies.push(RigidBody {
-                id: crate::ids::rigid_body(&prim.path),
-                target: occurrence.clone().into(),
-                kinematic: data.kinematic,
-                enabled: data.enabled,
                 linear_velocity: data.velocity.and_then(|[x, y, z]| {
                     FiniteVector3::new(Vector3::new(x * self.scale, y * self.scale, z * self.scale))
                 }),
                 angular_velocity: data.angular_velocity.and_then(|[x, y, z]| {
                     FiniteVector3::new(Vector3::new(x.to_radians(), y.to_radians(), z.to_radians()))
                 }),
-                starts_asleep: data.starts_asleep,
+                ..RigidBody::new(
+                    crate::ids::rigid_body(&prim.path),
+                    occurrence.clone().into(),
+                    data.kinematic,
+                    data.enabled,
+                    data.starts_asleep,
+                )
             });
             self.admit("usd_rigid_body")?;
         }
@@ -178,8 +180,8 @@ impl super::Builder<'_, '_, '_, '_> {
                     .and_then(ProperRigidTransform::from_quaternion)
                     .map(Transform::from);
                 Some(PrincipalInertia {
-                    moments: [moments[0], moments[1], moments[2]],
                     axes,
+                    ..PrincipalInertia::new([moments[0], moments[1], moments[2]])
                 })
             });
             self.ir.model.mass_properties.push(MassProperties {
@@ -275,11 +277,8 @@ impl super::Builder<'_, '_, '_, '_> {
         };
         if self.colliders.insert(id.clone()) {
             self.ir.model.colliders.push(Collider {
-                id: id.clone(),
-                target: target.into(),
-                shape,
-                enabled: data.enabled,
                 material,
+                ..Collider::new(id.clone(), target.into(), shape, data.enabled)
             });
             self.admit("usd_collider")?;
             self.physx(
@@ -327,12 +326,12 @@ impl super::Builder<'_, '_, '_, '_> {
                 .density
                 .map(|value| value * self.kilograms_per_unit / self.scale.powi(3));
             self.ir.model.physical_materials.push(PhysicalMaterial {
-                id: id.clone(),
                 name: Some(material.display_name().to_owned()),
                 density: density.and_then(PositiveReal::new),
                 static_friction: data.static_friction.and_then(NonNegativeReal::new),
                 dynamic_friction: data.dynamic_friction.and_then(NonNegativeReal::new),
                 restitution: data.restitution.and_then(NonNegativeReal::new),
+                ..PhysicalMaterial::new(id.clone())
             });
             self.admit("usd_physical_material")?;
             self.physx(
@@ -372,12 +371,6 @@ impl super::Builder<'_, '_, '_, '_> {
             DriveAxis::Translation { .. } => (self.scale, kilograms, kilograms * millimetres),
         };
         Some(JointDrive {
-            axis,
-            mode: if drive.acceleration {
-                DriveMode::Acceleration
-            } else {
-                DriveMode::Force
-            },
             target_position: drive
                 .target_position
                 .and_then(|value| FiniteReal::new(value * position)),
@@ -393,6 +386,14 @@ impl super::Builder<'_, '_, '_, '_> {
             max_force: drive
                 .max_force
                 .and_then(|value| NonNegativeReal::new(value * limit)),
+            ..JointDrive::new(
+                axis,
+                if drive.acceleration {
+                    DriveMode::Acceleration
+                } else {
+                    DriveMode::Force
+                },
+            )
         })
     }
 
@@ -686,20 +687,13 @@ impl super::Builder<'_, '_, '_, '_> {
             .find(path)
             .map(|prim| prim.display_name().to_owned());
         self.ir.design.features.push(Feature {
-            unstated: None,
-            id: id.clone(),
             name,
             suppressed: Some(Dimension::Literal(!data.enabled)),
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Joint(Box::new(design)),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
             component: Some(component),
-            driven_by: None,
-            native_ref: None,
+            ..Feature::new(
+                id.clone(),
+                FeatureDefinition::new(FeatureOperation::Joint(Box::new(design))),
+            )
         });
         Some(id)
     }

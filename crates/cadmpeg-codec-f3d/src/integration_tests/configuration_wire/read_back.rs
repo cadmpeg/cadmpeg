@@ -571,12 +571,9 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
         height_source,
         ParameterOverride {
             expression: Some(Expression::Neutral(Neutral(Node::Reference(
-                ParameterRef {
-                    target: RefTarget::Parameter(width),
-                    through: None,
-                },
+                ParameterRef::new(RefTarget::Parameter(width)),
             )))),
-            value: None,
+            ..ParameterOverride::new()
         },
     );
 
@@ -905,7 +902,7 @@ fn patch_grows_a_feature_column_for_an_inactive_override() {
         feature.clone(),
         FeatureStateOverride {
             suppressed: Some(suppressed),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let (back, losses) = write_and_decode(&ir, Some(source.source_fidelity()));

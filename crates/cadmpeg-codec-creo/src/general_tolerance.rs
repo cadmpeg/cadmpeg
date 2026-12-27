@@ -353,7 +353,11 @@ impl Record {
         );
         let stated = linear.is_some() || angular.is_some();
         (
-            stated.then_some(GeneralTolerance { linear, angular }),
+            stated.then_some(GeneralTolerance {
+                linear,
+                angular,
+                ..GeneralTolerance::new()
+            }),
             unstated,
         )
     }

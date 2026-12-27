@@ -62,8 +62,8 @@ pub(super) fn state(
         },
         ReadCut::Countersink { diameter, angle } => HoleHead::Countersink(Cone {
             diameter: Some(positive("HoleCutDiameter", diameter)),
-            depth: None,
             angle: Some(interior("HoleCutCountersinkAngle", angle)),
+            ..Cone::new()
         }),
         ReadCut::Counterdrill {
             diameter,
@@ -123,8 +123,7 @@ pub(super) fn state(
                     relation: Relation::Perpendicular,
                 }),
                 reference: Some(InputReference::Picks(points.clone())),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             }],
             after: stating.flips("Reversed", !read.reversed),
             solution: None,
@@ -134,28 +133,25 @@ pub(super) fn state(
         });
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Hole(Box::new(Hole {
-        positions: HolePositions::Points {
-            points,
-            centers: Some(centers),
-        },
-        start: None,
         direction,
-        shape: HoleShape::Bore(Bore {
-            diameter: Some(positive("Diameter", read.diameter)),
-            head: Some(head),
-            taper,
-            bottom: Some(bottom),
-            near_chamfer: None,
-            neck_chamfer: None,
-            far_chamfer: None,
-        }),
         extent: Some(extent),
         standard,
         thread,
         targets: super::targets(&stating.anchor),
-        series: Vec::new(),
         native_options,
-        source_settings: BTreeMap::new(),
+        ..Hole::new(
+            HolePositions::Points {
+                points,
+                centers: Some(centers),
+            },
+            HoleShape::Bore(Bore {
+                diameter: Some(positive("Diameter", read.diameter)),
+                head: Some(head),
+                taper,
+                bottom: Some(bottom),
+                ..Bore::new()
+            }),
+        )
     }));
     (operation, false)
 }
@@ -187,10 +183,9 @@ fn thread(
     .map(Dimension::Literal);
     let modeled = stating.flag("ModelThread", read.modeled);
     let mut standard = |class: &Option<String>, key| StandardSize {
-        standard: read.standard.clone(),
-        kind: None,
         size: size.clone(),
         class: hole_label(class.as_deref(), key, native_options),
+        ..StandardSize::new(read.standard.clone())
     };
     match &read.fit {
         ReadFit::Threaded {
@@ -207,8 +202,6 @@ fn thread(
                         cadmpeg_ir::codec_name!("fcstd:ThreadClass"),
                     )),
                     major_diameter: major_diameter.map(|v| length("ThreadDiameter", v)),
-                    minor_diameter: None,
-                    pitch_diameter: None,
                     pitch: pitch.map(|v| length("ThreadPitch", v)),
                     hand: Some(if read.left_handed {
                         Hand::Left
@@ -223,6 +216,7 @@ fn thread(
                         ReadThreadDepth::Standard => ThreadLength::Standard,
                     }),
                     modeled: Some(modeled),
+                    ..ThreadSpec::new()
                 }),
             )
         }

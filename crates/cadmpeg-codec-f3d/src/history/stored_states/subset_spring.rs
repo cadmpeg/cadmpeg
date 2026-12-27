@@ -2495,16 +2495,14 @@ impl RetentionAdmissionState {
 
         if let Some([lo_bits, hi_bits]) = key.curve_use_hull {
             let hull_edge_id = EdgeId::mint("f3d:brep:edge#hull").map_err(CodecError::malformed)?;
-            minimal.geometry.edges.push(Edge {
-                id: hull_edge_id,
-                carrier: EdgeCarrier::new(
+            minimal.geometry.edges.push(Edge::new(
+                hull_edge_id,
+                EdgeCarrier::new(
                     Some(key.owner.clone()),
                     Some([f64::from_bits(lo_bits), f64::from_bits(hi_bits)]),
                 )
                 .map_err(CodecError::malformed)?,
-                ends: None,
-                tolerance: None,
-            });
+            ));
         }
 
         let index = ModelIndex::new_model_only(&minimal);
@@ -2580,14 +2578,12 @@ mod tests {
     use cadmpeg_ir::units::FinitePoint3;
 
     fn make_line_curve(id: &str, origin: Point3, dir: Vector3) -> Curve {
-        Curve {
-            id: CurveId::mint(id).unwrap(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        Curve::new(
+            CurveId::mint(id).unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 LineCurve::try_new(origin, dir).unwrap(),
             )),
-            parameter_range: None,
-            source_object: None,
-        }
+        )
     }
 
     fn make_point(id: &str, pos: Point3) -> Point {
@@ -2599,22 +2595,22 @@ mod tests {
     }
 
     fn make_vertex(id: &str, point_id: &str) -> Vertex {
-        Vertex {
-            id: VertexId::mint(id).unwrap(),
-            point: PointId::mint(point_id).unwrap(),
-            tolerance: None,
-        }
+        Vertex::new(
+            VertexId::mint(id).unwrap(),
+            PointId::mint(point_id).unwrap(),
+        )
     }
 
     fn make_edge(id: &str, curve_id: &str, range: [f64; 2], v0: &str, v1: &str) -> Edge {
         Edge {
-            id: EdgeId::mint(id).unwrap(),
-            carrier: EdgeCarrier::new(Some(CurveId::mint(curve_id).unwrap()), Some(range)).unwrap(),
             ends: Some(EdgeEnds::new(
                 VertexId::mint(v0).unwrap(),
                 VertexId::mint(v1).unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint(id).unwrap(),
+                EdgeCarrier::new(Some(CurveId::mint(curve_id).unwrap()), Some(range)).unwrap(),
+            )
         }
     }
 
@@ -2631,22 +2627,23 @@ mod tests {
 
         // Solved curve: linear NURBS x(t) = t on [0, 10].
         let curve = Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Procedural {
-                construction: proc_id.clone(),
-                cache: Some(SolvedCurveGeometry::Nurbs(
-                    NurbsCurve::from_lanes(
-                        1,
-                        vec![0.0, 0.0, 10.0, 10.0],
-                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
-                        None,
-                        false,
-                    )
-                    .unwrap(),
-                )),
-            },
             parameter_range: Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap()),
-            source_object: None,
+            ..Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Procedural {
+                    construction: proc_id.clone(),
+                    cache: Some(SolvedCurveGeometry::Nurbs(
+                        NurbsCurve::from_lanes(
+                            1,
+                            vec![0.0, 0.0, 10.0, 10.0],
+                            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0)],
+                            None,
+                            false,
+                        )
+                        .unwrap(),
+                    )),
+                },
+            )
         };
 
         let surface: Surface = json::from_value(cadmpeg_core::json!({
@@ -2846,12 +2843,10 @@ mod tests {
             let e2_id = EdgeId::mint("f3d:brep:edge#2").unwrap();
 
             // Step 1: Edge 1 trim [0, 5] -> endpoints match -> NO spring replacement.
-            state.upsert_edge(Edge {
-                id: e1_id.clone(),
-                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 5.0])).unwrap(),
-                ends: None,
-                tolerance: None,
-            });
+            state.upsert_edge(Edge::new(
+                e1_id.clone(),
+                EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 5.0])).unwrap(),
+            ));
             let usage_before_miss = ctx.usage();
             let out1 = state.admit(ctx).unwrap();
             let usage_after_miss = ctx.usage();
@@ -2878,12 +2873,10 @@ mod tests {
             );
 
             // Step 2: Trim-only edit [0, 5] -> [0, 10] -> endpoint 10 misses -> stripped!
-            state.upsert_edge(Edge {
-                id: e1_id.clone(),
-                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 10.0])).unwrap(),
-                ends: None,
-                tolerance: None,
-            });
+            state.upsert_edge(Edge::new(
+                e1_id.clone(),
+                EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 10.0])).unwrap(),
+            ));
             let out2 = state.admit(ctx).unwrap();
             assert_eq!(out2.replaced_springs, vec![proc_id.clone()]);
             assert_eq!(
@@ -2904,12 +2897,10 @@ mod tests {
             // Step 3: Trim-only edit BACK [0, 10] -> [0, 5]!
             // MUST evaluate from RAW spring definition (whose pcurve is STILL present!) so
             // pcurve is restored and NO spring note is emitted!
-            state.upsert_edge(Edge {
-                id: e1_id.clone(),
-                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 5.0])).unwrap(),
-                ends: None,
-                tolerance: None,
-            });
+            state.upsert_edge(Edge::new(
+                e1_id.clone(),
+                EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 5.0])).unwrap(),
+            ));
             let out3 = state.admit(ctx).unwrap();
             assert!(out3.replaced_springs.is_empty());
             assert!(out3.notes.is_empty());
@@ -2926,12 +2917,10 @@ mod tests {
             );
 
             // Step 4: Second edge joins carrier with range [5, 10] -> hull widens to [0, 10] -> stripped!
-            state.upsert_edge(Edge {
-                id: e2_id.clone(),
-                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([5.0, 10.0])).unwrap(),
-                ends: None,
-                tolerance: None,
-            });
+            state.upsert_edge(Edge::new(
+                e2_id.clone(),
+                EdgeCarrier::new(Some(curve_id.clone()), Some([5.0, 10.0])).unwrap(),
+            ));
             let out4 = state.admit(ctx).unwrap();
             assert_eq!(out4.replaced_springs, vec![proc_id.clone()]);
             assert_eq!(
@@ -2969,13 +2958,10 @@ mod tests {
                 state.upsert_surface(surface);
                 state.upsert_curve(spring_curve.clone());
                 state.upsert_procedural_curve(Some(spring_curve.id.clone()), spring_proc.clone());
-                state.upsert_edge(Edge {
-                    id: EdgeId::mint(format!("f3d:{tag}:edge#spring")).unwrap(),
-                    carrier: EdgeCarrier::new(Some(spring_curve.id.clone()), Some([0.0, 10.0]))
-                        .unwrap(),
-                    ends: None,
-                    tolerance: None,
-                });
+                state.upsert_edge(Edge::new(
+                    EdgeId::mint(format!("f3d:{tag}:edge#spring")).unwrap(),
+                    EdgeCarrier::new(Some(spring_curve.id.clone()), Some([0.0, 10.0])).unwrap(),
+                ));
 
                 // 2. Support-note curve c2 (placed SECOND in procedural_curves!).
                 let c2_ir = cadmpeg_test_support::intersection::unbound_support(false, true);
@@ -3076,19 +3062,20 @@ mod tests {
             let coedge_id = CoedgeId::mint("f3d:brep:coedge#sub").unwrap();
 
             let raw_curve = Curve {
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                    NurbsCurve::from_lanes(
-                        1,
-                        vec![-2.0, -2.0, 0.0, 0.0],
-                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-                        None,
-                        false,
-                    )
-                    .unwrap(),
-                )),
                 parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
-                source_object: None,
+                ..Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                        NurbsCurve::from_lanes(
+                            1,
+                            vec![-2.0, -2.0, 0.0, 0.0],
+                            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+                            None,
+                            false,
+                        )
+                        .unwrap(),
+                    )),
+                )
             };
             let subset_def: ProceduralCurveDefinition = json::from_value(cadmpeg_core::json!({
                 "kind": "subset",
@@ -3100,23 +3087,22 @@ mod tests {
             let proc_curve = ProceduralCurve::new(proc_id.clone(), subset_def);
             assert_eq!(subset_shift(&proc_curve), Some(2.0));
 
-            let raw_edge = Edge {
-                id: edge_id.clone(),
-                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([-2.0, 0.0])).unwrap(),
-                ends: None,
-                tolerance: None,
-            };
+            let raw_edge = Edge::new(
+                edge_id.clone(),
+                EdgeCarrier::new(Some(curve_id.clone()), Some([-2.0, 0.0])).unwrap(),
+            );
             let raw_coedge = Coedge {
-                id: coedge_id.clone(),
-                owner_loop: cadmpeg_ir::ids::LoopId::mint("f3d:brep:loop#1").unwrap(),
-                edge: edge_id.clone(),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                radial_next: coedge_id.clone(),
-                pcurves: Vec::new(),
                 use_curve: Some(CoedgeUseCurve {
                     curve: curve_id.clone(),
                     parameter_range: ParameterInterval::new([-2.0, 0.0]).unwrap(),
                 }),
+                ..Coedge::new(
+                    coedge_id.clone(),
+                    cadmpeg_ir::ids::LoopId::mint("f3d:brep:loop#1").unwrap(),
+                    edge_id.clone(),
+                    coedge_id.clone(),
+                    cadmpeg_ir::topology::Sense::Forward,
+                )
             };
 
             let mut state = RetentionAdmissionState::new(Tolerances::default());
@@ -3222,14 +3208,14 @@ mod tests {
                 },
             )
         };
-        let make_carrier = |cid: &CurveId, pcid: &ProceduralCurveId| Curve {
-            id: cid.clone(),
-            geometry: CurveGeometry::Procedural {
-                construction: pcid.clone(),
-                cache: None,
-            },
-            parameter_range: None,
-            source_object: None,
+        let make_carrier = |cid: &CurveId, pcid: &ProceduralCurveId| {
+            Curve::new(
+                cid.clone(),
+                CurveGeometry::Procedural {
+                    construction: pcid.clone(),
+                    cache: None,
+                },
+            )
         };
 
         let c1 = make_carrier(&c1_id, &pc1_id);
@@ -3285,19 +3271,20 @@ mod tests {
             let sub_curve_id = CurveId::mint("f3d:brep:curve#sub").unwrap();
             let sub_proc_id = ProceduralCurveId::mint("f3d:brep:proc#sub").unwrap();
             let sub_raw_curve = Curve {
-                id: sub_curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                    NurbsCurve::from_lanes(
-                        1,
-                        vec![-2.0, -2.0, 0.0, 0.0],
-                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-                        None,
-                        false,
-                    )
-                    .unwrap(),
-                )),
                 parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
-                source_object: None,
+                ..Curve::new(
+                    sub_curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                        NurbsCurve::from_lanes(
+                            1,
+                            vec![-2.0, -2.0, 0.0, 0.0],
+                            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+                            None,
+                            false,
+                        )
+                        .unwrap(),
+                    )),
+                )
             };
             let sub_proc = ProceduralCurve::new(
                 sub_proc_id.clone(),
@@ -3322,18 +3309,16 @@ mod tests {
                 panic!("spring fixture has solved cache");
             };
             let spring_raw_curve = Curve {
-                id: spring_curve_id.clone(),
-                geometry: CurveGeometry::Solved(solved_spring_geom),
                 parameter_range: attached_spring_curve.parameter_range,
-                source_object: None,
+                ..Curve::new(
+                    spring_curve_id.clone(),
+                    CurveGeometry::Solved(solved_spring_geom),
+                )
             };
-            let spring_edge = Edge {
-                id: EdgeId::mint("f3d:brep:edge#spring").unwrap(),
-                carrier: EdgeCarrier::new(Some(spring_curve_id.clone()), Some([0.0, 10.0]))
-                    .unwrap(),
-                ends: None,
-                tolerance: None,
-            };
+            let spring_edge = Edge::new(
+                EdgeId::mint("f3d:brep:edge#spring").unwrap(),
+                EdgeCarrier::new(Some(spring_curve_id.clone()), Some([0.0, 10.0])).unwrap(),
+            );
 
             let mut state = RetentionAdmissionState::new(Tolerances::default());
             state.upsert_surface(surface.clone());
@@ -3410,15 +3395,13 @@ mod tests {
             let mut direct_fit_state = RetentionAdmissionState::new(Tolerances::default());
             let direct_cid = CurveId::mint("f3d:brep:curve#direct").unwrap();
             let direct_pcid = ProceduralCurveId::mint("f3d:brep:proc#direct").unwrap();
-            let direct_curve = Curve {
-                id: direct_cid.clone(),
-                geometry: CurveGeometry::Procedural {
+            let direct_curve = Curve::new(
+                direct_cid.clone(),
+                CurveGeometry::Procedural {
                     construction: direct_pcid.clone(),
                     cache: None,
                 },
-                parameter_range: None,
-                source_object: None,
-            };
+            );
             let fitted_pc = ProceduralCurve::new(
                 direct_pcid,
                 ProceduralCurveDefinition::Exact {
@@ -3580,19 +3563,20 @@ mod tests {
         let p2_id = ProceduralCurveId::mint("f3d:brep:proc#sub2").unwrap();
 
         let raw_curve = Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                NurbsCurve::from_lanes(
-                    1,
-                    vec![-2.0, -2.0, 0.0, 0.0],
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
-                    None,
-                    false,
-                )
-                .unwrap(),
-            )),
             parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
-            source_object: None,
+            ..Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::from_lanes(
+                        1,
+                        vec![-2.0, -2.0, 0.0, 0.0],
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+                        None,
+                        false,
+                    )
+                    .unwrap(),
+                )),
+            )
         };
         let sub1 = ProceduralCurve::new(
             p1_id,
@@ -3657,13 +3641,14 @@ mod tests {
         )
         .unwrap();
         let attached_curve = Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Procedural {
-                construction: proc_id.clone(),
-                cache: Some(SolvedCurveGeometry::Nurbs(nurbs.clone())),
-            },
             parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
-            source_object: None,
+            ..Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Procedural {
+                    construction: proc_id.clone(),
+                    cache: Some(SolvedCurveGeometry::Nurbs(nurbs.clone())),
+                },
+            )
         };
 
         // Case 1: procedural subset registered BEFORE attached curve is upserted.
@@ -3685,10 +3670,11 @@ mod tests {
         // Case 2: existing Solved curve updated to attached Procedural while subset_shifts holds it.
         let mut state2 = RetentionAdmissionState::new(Tolerances::default());
         let solved_curve = Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             parameter_range: Some(IncreasingParameterInterval::new([-2.0, 0.0]).unwrap()),
-            source_object: None,
+            ..Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+            )
         };
         state2.upsert_curve(solved_curve);
         state2.upsert_procedural_curve(Some(curve_id.clone()), sub_proc);
@@ -3716,12 +3702,10 @@ mod tests {
             state.upsert_surface(surface);
             state.upsert_curve(curve);
             state.upsert_procedural_curve(Some(curve_id.clone()), proc_curve);
-            state.upsert_edge(Edge {
-                id: EdgeId::mint("f3d:brep:edge#support-prefix").unwrap(),
-                carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, 10.0])).unwrap(),
-                ends: None,
-                tolerance: None,
-            });
+            state.upsert_edge(Edge::new(
+                EdgeId::mint("f3d:brep:edge#support-prefix").unwrap(),
+                EdgeCarrier::new(Some(curve_id), Some([0.0, 10.0])).unwrap(),
+            ));
 
             // With the support surface resolved, endpoint t=10 misses by 40mm and strips the pcurve!
             let out = state.admit(ctx).unwrap();
@@ -3754,12 +3738,10 @@ mod tests {
             state.upsert_surface(surface);
             state.upsert_curve(curve);
             state.upsert_procedural_curve(Some(curve_id.clone()), proc_curve.clone());
-            state.upsert_edge(Edge {
-                id: EdgeId::mint("f3d:brep:edge#ownerless").unwrap(),
-                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 5.0])).unwrap(),
-                ends: None,
-                tolerance: None,
-            });
+            state.upsert_edge(Edge::new(
+                EdgeId::mint("f3d:brep:edge#ownerless").unwrap(),
+                EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 5.0])).unwrap(),
+            ));
 
             // Step 1: evaluate live and populate `spring_cache`.
             let _ = state.admit(ctx).unwrap();

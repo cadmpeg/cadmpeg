@@ -420,8 +420,11 @@ fn between(
             return Ok(Some(lifted));
         }
     }
-    if found.is_none() && trace.is_none() {
-        found = border(ir, sides, target)?;
+    if found.is_none() {
+        found = match trace {
+            None => border(ir, sides, target)?,
+            Some(trace) => displayed_border(ir, sides, target, trace)?,
+        };
     }
     Ok(found)
 }
@@ -972,6 +975,22 @@ fn border(
         }))
 }
 
+fn displayed_border(
+    ir: &CadIr,
+    sides: &Sides<'_, '_, '_, '_>,
+    target: &Target<'_>,
+    trace: &Trace,
+) -> Result<Option<Completed>, CodecError> {
+    let points = passed(target, &trace.interior);
+    let found = exact::displayed_border(sides, target.ends, &points)?;
+    Ok(found
+        .and_then(|found| exact_curve(ir, target, found))
+        .map(|found| Completed {
+            assumed: trace.interior.is_empty(),
+            ..found
+        }))
+}
+
 fn meets(
     ctx: &DecodeContext<'_>,
     found: &Completed,
@@ -1080,12 +1099,10 @@ fn mint_curve(
         "section_curve",
         cadmpeg_ir::Exactness::Derived,
     )?;
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
     ir.geometry.edges[edge].carrier = EdgeCarrier::Curve(id);
     Ok(position)
 }

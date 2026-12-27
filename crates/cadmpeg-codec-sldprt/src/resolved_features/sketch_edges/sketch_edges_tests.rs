@@ -42,14 +42,16 @@ impl PlanarEdge {
         let start_vertex = mint::<VertexId>("test:model:vertex#start");
         let end_vertex = mint::<VertexId>("test:model:vertex#end");
         let edge = Edge {
-            id: mint::<EdgeId>("test:model:edge#planar"),
-            carrier: EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start_vertex.clone(),
                 end_vertex.clone(),
             )),
             tolerance: tolerance
                 .map(|value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive")),
+            ..Edge::new(
+                mint::<EdgeId>("test:model:edge#planar"),
+                EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
+            )
         };
         Self {
             edge,
@@ -254,13 +256,14 @@ fn closed_square_edge(
     let vertex = mint::<VertexId>("test:model:vertex#corner");
     let point = mint::<PointId>("test:model:point#corner");
     let edge = Edge {
-        id: mint::<EdgeId>("test:model:edge#square"),
-        carrier: EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             vertex.clone(),
             vertex.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            mint::<EdgeId>("test:model:edge#square"),
+            EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
+        )
     };
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(
@@ -357,13 +360,14 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     let start_point = mint::<PointId>("test:model:point#start");
     let end_point = mint::<PointId>("test:model:point#end");
     let edge = Edge {
-        id: mint::<EdgeId>("test:model:edge#cubic"),
-        carrier: EdgeCarrier::unbounded(Some(curve_id.clone())),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             start_vertex.clone(),
             end_vertex.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            mint::<EdgeId>("test:model:edge#cubic"),
+            EdgeCarrier::unbounded(Some(curve_id.clone())),
+        )
     };
     let vertices = HashMap::from([
         (&start_vertex, (&start_point, None)),
@@ -430,10 +434,11 @@ fn polyline_trim_range(
     let point_ids =
         ["start", "end"].map(|end| PointId::mint(format!("test:model:point#{end}")).expect("id"));
     let edge = Edge {
-        id: EdgeId::mint("test:model:edge#polyline").expect("edge id"),
-        carrier: EdgeCarrier::unbounded(Some(curve_id.clone())),
         ends: Some(EdgeEnds::new(vertex_ids[0].clone(), vertex_ids[1].clone())),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#polyline").expect("edge id"),
+            EdgeCarrier::unbounded(Some(curve_id.clone())),
+        )
     };
     let mut knots = vec![0.0];
     knots.extend((0..poles.len()).map(|knot| f64::from(u32::try_from(knot).expect("few poles"))));

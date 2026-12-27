@@ -52,15 +52,5 @@ pub(super) fn project(
 }
 
 fn state(operation: &mut FeatureOperation) -> bool {
-    super::keep_stored(operation, || {
-        StoredOrigin::Linked(Box::new(Link {
-            source: None,
-            document: None,
-            transform: None,
-            scale: None,
-            associative: None,
-            state: None,
-            native_ref: None,
-        }))
-    })
+    super::keep_stored(operation, || StoredOrigin::Linked(Box::new(Link::new())))
 }

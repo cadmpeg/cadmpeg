@@ -180,10 +180,12 @@ pub(super) fn source_attribute(
         values.push(Some(value));
     }
     Ok(SourceAttribute {
-        id: brep_id!(format, AttributeId, "attribute", record.index),
-        target: target.into(),
-        name: record.name.clone(),
         values,
+        ..SourceAttribute::new(
+            brep_id!(format, AttributeId, "attribute", record.index),
+            target.into(),
+            record.name.clone(),
+        )
     })
 }
 

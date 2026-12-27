@@ -26,24 +26,15 @@ fn chained_shell(heights: &[f64]) -> FeatureOperation {
             ..picked(PickTarget::Native { within: None })
         })
         .collect();
-    FeatureOperation::Shell(Box::new(ShellFeature {
-        bodies: None,
-        removed: SetSelection {
-            at: Anchor::Input,
-            picks: Picks::Rule {
-                terms: Vec::new(),
-                excluded: Vec::new(),
-                resolved: Some(Members::new(faces).unwrap()),
-            },
-            native: None,
+    FeatureOperation::Shell(Box::new(ShellFeature::new(SetSelection {
+        at: Anchor::Input,
+        picks: Picks::Rule {
+            terms: Vec::new(),
+            excluded: Vec::new(),
+            resolved: Some(Members::new(faces).unwrap()),
         },
-        thickness: None,
-        faces: Vec::new(),
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    }))
+        native: None,
+    })))
 }
 
 fn removed(held: [(i64, f64); 2], groups: &[(u32, [u32; 2])]) -> (Vec<Bound>, Vec<LossNote>) {

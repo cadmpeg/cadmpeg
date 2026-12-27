@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::carchive::declaration::declarations;
+use crate::declaration::declarations;
 use crate::layout::cam_box_geometry as box_layout;
 use crate::layout::cam_machine_label as machine_label_layout;
 use crate::layout::cam_tool_crib_prefix as crib_prefix;

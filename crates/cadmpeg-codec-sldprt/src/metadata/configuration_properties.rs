@@ -188,10 +188,12 @@ pub(crate) fn bound(
     };
     let owner = owners.get(&u32::try_from(*index).ok()?)?;
     Some(SourceAttribute {
-        id: attribute.id.clone(),
-        target: AttributeTarget::Configuration(owner.clone()).into(),
-        name: name.clone(),
         values: value.to_vec(),
+        ..SourceAttribute::new(
+            attribute.id.clone(),
+            AttributeTarget::Configuration(owner.clone()).into(),
+            name.clone(),
+        )
     })
 }
 

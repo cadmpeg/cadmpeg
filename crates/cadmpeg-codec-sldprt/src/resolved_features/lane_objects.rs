@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The named objects of a lane in stream order, by their identifiers.
 
+use crate::sole::sole;
 use std::collections::HashMap;
 
 use crate::records::{Feature, FeatureInputLane, ObjectId};
@@ -80,11 +81,9 @@ pub(super) fn declared(
     window: std::ops::Range<usize>,
     class: &str,
 ) -> Option<usize> {
-    let mut ends = lane.classes.iter().filter_map(|declared| {
+    sole(lane.classes.iter().filter_map(|declared| {
         let at = usize::try_from(declared.offset).ok()?;
         (declared.name == class && window.contains(&at))
             .then(|| at.checked_add(DECLARATION_PREFIX + class.len()))?
-    });
-    let end = ends.next()?;
-    ends.next().is_none().then_some(end)
+    }))
 }
