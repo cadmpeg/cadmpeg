@@ -164,6 +164,14 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
             flag: 1,
             ..Frame::default()
         },
+        Frame {
+            holding_companion: None,
+            ..Frame::default()
+        },
+        Frame {
+            payload_shortfall: 1,
+            ..Frame::default()
+        },
     ] {
         let native = frame.native();
         assert_eq!(native.design_dimension_annotation_frames.len(), 1);
@@ -173,4 +181,62 @@ fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
     let mut native = Frame::default().native();
     native.design_dimension_annotation_frames[0].owner_reference = UNDECODED_POINT;
     assert_eq!(frame_findings(native).len(), 1);
+}
+
+#[test]
+fn a_frame_states_the_companion_whose_payload_holds_it() {
+    let another = Some(COMPANION + 1);
+    for (holding_companion, payload_shortfall, stated) in [
+        (Some(COMPANION), 0, Some(COMPANION)),
+        (another, 0, another),
+        (None, 0, None),
+        (Some(COMPANION), 1, None),
+    ] {
+        let frames = Frame {
+            holding_companion,
+            payload_shortfall,
+            ..Frame::default()
+        }
+        .decode();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].governing_companion_record_index, COMPANION);
+        assert_eq!(frames[0].companion_record_index, stated);
+    }
+}
+
+#[test]
+fn a_paired_part_ends_at_or_before_the_parameter_owner() {
+    for (length, read) in [(0, 0), (11, 0), (138, 0), (139, 1)] {
+        let frame = Frame {
+            end_after_paired: Some(length),
+            ..Frame::default()
+        };
+        assert_eq!(frame.decode().len(), read, "{length}");
+    }
+}
+
+#[test]
+fn a_typed_frame_after_its_parameter_owner_fails_native_validation() {
+    let frame = Frame {
+        holding_companion: None,
+        ..Frame::default()
+    };
+    let (_, owner_offset, paired_offset) = frame.stream();
+    let mut native = frame.native();
+    native.design_parameter_owners = vec![owner(
+        OWNER,
+        paired_offset,
+        parameter(owner_offset, Kind::Linear).record_index,
+        COMPANION,
+    )];
+    assert_eq!(frame_findings(native).len(), 1);
+}
+
+#[test]
+fn a_frame_outside_the_record_index_is_not_read() {
+    let frame = Frame {
+        indexed: false,
+        ..Frame::default()
+    };
+    assert!(frame.decode().is_empty());
 }

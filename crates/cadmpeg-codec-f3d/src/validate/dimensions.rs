@@ -264,6 +264,8 @@ pub(super) fn validate_dimension_annotation_frames(ctx: &Ctx, findings: &mut Vec
                                 })
                         })
                 }),
+            None if frame.typed_paired_flag().is_some() => governing_owner
+                .is_some_and(|owner| frame.paired_byte_offset() < owner.byte_offset()),
             None => {
                 governing_owner.is_some_and(|owner| {
                     scopes_by_index
