@@ -252,14 +252,16 @@ fn repro_rejects_input_modified_after_check_report() {
         panic!("check command expected");
     };
     let catalog = InputCatalog::with_builtins();
-    let _ = crate::commands::check_cmd(
+    let check_err = crate::commands::check_cmd(
         &catalog,
         file.path(),
         input_args.input_format,
         &decode,
         json_out,
         report_file.0.as_ref(),
-    );
+    )
+    .unwrap_err();
+    assert_eq!(check_err.exit_code(), 1);
     let validation = cadmpeg_check::validate::validate_neutral(&document).unwrap();
     let index = validation
         .findings

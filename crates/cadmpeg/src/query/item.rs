@@ -407,7 +407,8 @@ fn project(args: &ItemArgs, input: super::load::CadirInput) -> Result<()> {
 }
 
 fn select_from_value(args: &ItemArgs, value: serde_json::Value) -> Result<SelectOutcome> {
-    let document = CadirDocument::from_value(value);
+    let document = CadirDocument::from_value(value)
+        .with_context(|| format!("walking the CADIR document {}", args.file.display()))?;
     let target = document.resolve_target(&args.selection.arena.arena)?;
     let arena = document.require_arena(&target)?;
     let requested = target.dotted();

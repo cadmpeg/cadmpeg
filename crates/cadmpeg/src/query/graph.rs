@@ -303,7 +303,7 @@ mod tests {
     use serde_json::Value;
 
     fn doc(v: &Value) -> CadirDocument {
-        let mut document = CadirDocument::from_value(v.clone());
+        let mut document = CadirDocument::from_value(v.clone()).unwrap();
         document.index_ids();
         document
     }

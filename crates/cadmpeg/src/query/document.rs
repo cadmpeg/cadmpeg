@@ -173,7 +173,8 @@ impl CadirDocument {
                 .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
                 collector
             }
-            super::load::CadirInput::Value(root) => Self::collect_value(root),
+            super::load::CadirInput::Value(root) => Self::collect_value(root)
+                .with_context(|| format!("walking the CADIR document {}", path.display()))?,
         };
         Ok(Self {
             arenas,
@@ -181,18 +182,17 @@ impl CadirDocument {
         })
     }
 
-    pub(super) fn from_value(root: Value) -> Self {
-        Self {
-            arenas: Self::collect_value(root),
+    pub(super) fn from_value(root: Value) -> Result<Self> {
+        Ok(Self {
+            arenas: Self::collect_value(root)?,
             by_id: BTreeMap::new(),
-        }
+        })
     }
 
-    fn collect_value(root: Value) -> Vec<Arena> {
+    fn collect_value(root: Value) -> Result<Vec<Arena>, serde_json::Error> {
         let mut collector = Vec::new();
-        // discarded-value: deserializing an owned `serde_json::Value` through the arena walker cannot fail.
-        let _ = visit_arenas(root, &mut collector);
-        collector
+        visit_arenas(root, &mut collector)?;
+        Ok(collector)
     }
 
     pub(super) fn index_ids(&mut self) {
@@ -525,7 +525,8 @@ mod tests {
                 "a": [{"id": "dup"}],
                 "b": [{"id": "dup"}]
             }
-        }));
+        }))
+        .unwrap();
         doc.index_ids();
         assert_eq!(doc.by_id["dup"].len(), 2);
     }
