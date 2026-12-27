@@ -468,7 +468,7 @@ fn point(mut view: View<'_>) -> Option<View<'_>> {
         let repeats = match head {
             0xe4..=0xe6 if coordinates > 0 => head - 0xe3,
             _ => {
-                crate::assembly::frame_scalar(head, &mut view)?;
+                crate::scalar::frame_scalar(head, &mut view)?;
                 1
             }
         };

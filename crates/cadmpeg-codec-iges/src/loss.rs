@@ -29,6 +29,7 @@ cadmpeg_ir::loss_codes! {
     DirectoryMetadataNoncanonical => "directory.metadata-noncanonical",
     OccurrenceExpansionOutputTruncated => "occurrence.expansion-output-truncated",
     OccurrenceExpansionDepthTruncated => "occurrence.expansion-depth-truncated",
+    OccurrenceExpansionCyclic => "occurrence.expansion-cyclic",
     OccurrenceRootInferenceBlocked => "occurrence.root-inference-blocked",
     OccurrencePlacementMalformed => "occurrence.placement-malformed",
     EntityRetainedUnprojected => "entity.retained-unprojected",
@@ -136,6 +137,10 @@ cadmpeg_ir::loss_codes! {
     /// A face whose outer and inner loops have no Type 142 form was written
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
+    /// A trimmed surface cannot state the vertex uses of its face.
+    WriterVertexLoopOmitted => "writer.vertex-loop-omitted",
+    /// A Type 144 uses an assumed outer loop where Type 143 is undefined.
+    WriterLoopClassificationAssumed => "writer.loop-classification-assumed",
     WriterSplineClaimSampled => "writer.spline-claim-sampled",
     WriterSplineClaimAssumed => "writer.spline-claim-assumed",
     VertexToleranceWidened => "geometry.vertex-tolerance-widened",
@@ -160,6 +165,7 @@ impl IgesLossCode {
             }
             Self::OccurrenceExpansionOutputTruncated
             | Self::OccurrenceExpansionDepthTruncated
+            | Self::OccurrenceExpansionCyclic
             | Self::OccurrenceRootInferenceBlocked
             | Self::OccurrencePlacementMalformed
             | Self::EntityRetainedUnprojected
@@ -242,6 +248,8 @@ impl IgesLossCode {
             | Self::WriterPcurveOmitted
             | Self::WriterPcurveMetadataNotRepresented
             | Self::WriterUnownedTopologyOmitted
+            | Self::WriterVertexLoopOmitted
+            | Self::WriterLoopClassificationAssumed
             | Self::WriterLoopClassificationOmitted
             | Self::WriterSplineClaimSampled
             | Self::WriterSplineClaimAssumed
@@ -267,14 +275,16 @@ impl IgesLossCode {
             | Self::WriterShellSplit
             | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
+            | Self::WriterVertexLoopOmitted
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
-            Self::WriterEdgeRangeAssumed | Self::WriterSplineClaimAssumed => {
-                LossTaxonomy::TopologyGaugeSubstituted
-            }
+            Self::WriterEdgeRangeAssumed
+            | Self::WriterLoopClassificationAssumed
+            | Self::WriterSplineClaimAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
             | Self::OccurrenceExpansionDepthTruncated
+            | Self::OccurrenceExpansionCyclic
             | Self::OccurrenceRootInferenceBlocked
             | Self::OccurrencePlacementMalformed
             | Self::ProjectionInvalid => LossTaxonomy::DecodeDiagnostic,
@@ -423,6 +433,7 @@ mod tests {
                 "directory.metadata-noncanonical",
                 "occurrence.expansion-output-truncated",
                 "occurrence.expansion-depth-truncated",
+                "occurrence.expansion-cyclic",
                 "occurrence.root-inference-blocked",
                 "occurrence.placement-malformed",
                 "entity.retained-unprojected",
@@ -514,6 +525,8 @@ mod tests {
                 "writer.unowned-topology-omitted",
                 "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
+                "writer.vertex-loop-omitted",
+                "writer.loop-classification-assumed",
                 "writer.spline-claim-sampled",
                 "writer.spline-claim-assumed",
                 "geometry.vertex-tolerance-widened",

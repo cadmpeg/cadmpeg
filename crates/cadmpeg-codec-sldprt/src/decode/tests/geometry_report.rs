@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry-report and native-relation design-loss tests.
 
+use crate::classification::FeatureInputRelationFamily;
 use crate::container::ContainerScan;
 use crate::decode::append_design_losses;
 use crate::decode::multiply_projected_sketch_relation_records;
@@ -16,9 +17,8 @@ use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputClass, FeatureInputLane,
-    FeatureInputName, FeatureInputRelationBinding, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind, SketchInputLink,
-    SketchRelationKind,
+    FeatureInputName, FeatureInputRelationBinding, FeatureInputRelationInstance, SketchInputEntity,
+    SketchInputKind, SketchInputLink, SketchRelationKind,
 };
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -560,7 +560,7 @@ fn relation_row_payload() -> (Vec<u8>, usize) {
 #[test]
 fn a_relation_row_without_a_constraint_raises_the_unprojected_count() {
     let (payload, _) = relation_row_payload();
-    let native = SldprtNative {
+    let mut native = SldprtNative {
         feature_input_lanes: vec![FeatureInputLane {
             id: "lane".into(),
             configuration: None,
@@ -582,5 +582,13 @@ fn a_relation_row_without_a_constraint_raises_the_unprojected_count() {
     assert_eq!(
         unprojected_sketch_relation_records(&DesignRead::default(), &native),
         1
+    );
+
+    let mut point = SketchInputEntity::new("point", "lane", 0, 14, SketchInputKind::Point);
+    point.feature_ref = Some("feature".into());
+    native.feature_input_lanes[0].sketch_entities.push(point);
+    assert_eq!(
+        unprojected_sketch_relation_records(&DesignRead::default(), &native),
+        0
     );
 }

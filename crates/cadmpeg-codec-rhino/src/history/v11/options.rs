@@ -16,16 +16,10 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, RightHandedUnitCoordinateFrame};
 
-use crate::curves::DecodedCurve;
-use crate::settings::{MillimeterScale, Xform};
+use crate::decoded_curve::DecodedCurve;
+use crate::settings::{scaled_point, MillimeterScale, Xform};
 use crate::surfaces::{DecodedSurface, TypedSurface};
-use crate::wire::{scaled_point, Uuid};
-
-const UNSET_MAGNITUDE: f64 = 1.234_321_012_343_21e308;
-
-pub(crate) fn is_unset(value: f64) -> bool {
-    value.abs() == UNSET_MAGNITUDE
-}
+use crate::wire::{is_unset, Uuid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Space {
@@ -201,11 +195,7 @@ impl<'c, 'd> Options<'c, 'd> {
             Members::new(vec![pick(carrier.to_owned(), None)?]).map_err(CodecError::malformed)?;
         self.set(
             key,
-            NativeOption::Selection(Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(picks),
-                native: None,
-            }),
+            NativeOption::Selection(Selection::new(Anchor::Current, Picks::Named(picks))),
         )
     }
 

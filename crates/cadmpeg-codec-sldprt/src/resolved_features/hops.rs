@@ -2,6 +2,7 @@
 //! The identity hops of the reference vectors of a lane
 //! (`docs/formats/sldprt.md` §2.3).
 
+use crate::sole::sole;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
@@ -9,6 +10,7 @@ use cadmpeg_core::decode::View;
 
 use super::is_class_token;
 use super::parameter_classes::{has_assignment, only_assignments, DECLARATION_PREFIX};
+use super::selections::component_vector_markers;
 use crate::layout::{identity_hop_body as body, identity_reference_header as header};
 use crate::records::FeatureInputLane;
 
@@ -386,7 +388,9 @@ impl<'a> Vectors<'a> {
 
     fn hops(&self) -> BTreeMap<usize, Hop<'a>> {
         let mut hops = BTreeMap::new();
-        for marker in memchr::memmem::find_iter(&self.lane.native_payload, &header::MARKER_VALUE) {
+        for marker in
+            component_vector_markers(&self.lane.native_payload, 0..self.lane.native_payload.len())
+        {
             let mut next = entries(marker);
             for _ in 0..self.count(marker).unwrap_or(0) {
                 let Some((at, hop)) = next.and_then(|at| Some((at, self.hop(at)?))) else {
@@ -452,11 +456,7 @@ impl<'a> Vectors<'a> {
         let mut contradicted = Vec::new();
         let mut classes = joined
             .iter()
-            .filter_map(|(&tag, names)| {
-                let mut names = names.iter();
-                let name = *names.next()?;
-                names.next().is_none().then_some((tag, name))
-            })
+            .filter_map(|(&tag, names)| sole(names).map(|&name| (tag, name)))
             .collect::<HashMap<_, _>>();
         for ((tag, _), only) in tokens.into_iter().zip(only) {
             if let Some((_, name)) = only.and_then(|declaration| declarations.get(declaration)) {
@@ -558,6 +558,29 @@ impl<'a> Vectors<'a> {
 
 fn entries(marker: usize) -> Option<usize> {
     marker.checked_sub(header::MARKER)?.checked_add(header::LEN)
+}
+
+impl crate::carchive::reader::WalkedFaceHop {
+    pub(crate) fn list(&self) -> Option<Vec<u32>> {
+        match &self.wraps {
+            None => face_id_list(&self.class, self.fid, self.ts, &self.own),
+            Some((inner, words)) => {
+                wrapper_list(&self.class, self.fid, self.ts, words, &inner.list()?)
+            }
+        }
+    }
+
+    pub(crate) fn unlisted(&self) -> bool {
+        let listed = match &self.wraps {
+            None => own_words(&self.class).is_some(),
+            Some(_) => listed_class(&self.class),
+        };
+        !listed
+            || self
+                .wraps
+                .as_ref()
+                .is_some_and(|(inner, _)| inner.unlisted())
+    }
 }
 
 #[cfg(test)]

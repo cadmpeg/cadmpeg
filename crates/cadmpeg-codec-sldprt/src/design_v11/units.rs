@@ -6,12 +6,13 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::units::UnitSymbol;
 
-use crate::carchive::declaration::declaration_at;
-use crate::container::{ContainerScan, Section};
+use crate::container::{is_configuration, ContainerScan, Section};
+use crate::declaration::declaration_at;
 use crate::layout::{
     units_length_unit_block as block, units_length_unit_compound_four_word as four_word,
     units_length_unit_compound_three_word as three_word,
 };
+use crate::sole::sole;
 
 const TABLE_CLASS: &[u8] = b"moUnitsTable_c";
 const LENGTH_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x13\x00moLengthUserUnits_c";
@@ -69,17 +70,6 @@ fn configurations<'a>(
         })
 }
 
-pub(super) fn is_configuration(stream: &str) -> bool {
-    const PREFIX: &str = "contents/config-";
-    let stream = stream.replace('\\', "/");
-    stream.len() > PREFIX.len()
-        && stream.is_char_boundary(PREFIX.len())
-        && stream[..PREFIX.len()].eq_ignore_ascii_case(PREFIX)
-        && stream[PREFIX.len()..]
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
-}
-
 fn length_object<'a>(payload: &'a [u8], bases: &[Base]) -> Option<(&'a [u8], Base)> {
     let table = find(payload, TABLE_CLASS)?.checked_add(TABLE_CLASS.len())?;
     let objects = payload.get(table.checked_add(2)?..)?;
@@ -103,14 +93,12 @@ fn configuration_length_places(payload: &[u8], bases: &[Base]) -> Option<u32> {
 
 fn base(objects: &[u8], bases: &[Base]) -> Option<Base> {
     let fields = find(objects, NUMBER_DECLARATION)?.checked_add(NUMBER_DECLARATION.len())?;
-    let mut lengths = bases.iter().copied().filter(|base| {
+    sole(bases.iter().copied().filter(|base| {
         fields
             .checked_add(base.unit_code)
             .and_then(|next| objects.get(next..))
             .is_some_and(|next| next.starts_with(NEW_CLASS))
-    });
-    let base = lengths.next()?;
-    lengths.next().is_none().then_some(base)
+    }))
 }
 
 fn declares_other_units(objects: &[u8]) -> bool {

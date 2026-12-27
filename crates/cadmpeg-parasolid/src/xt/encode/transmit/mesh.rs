@@ -246,7 +246,7 @@ pub(super) fn write(
     out: &mut Sink,
     profile: &EmitterProfile<'_>,
     xmt: u32,
-    owner: u32,
+    owner: super::Attachment,
     polygonal: &PolygonalSurface,
     plan: &MeshPlan,
 ) -> Result<(), CodecError> {
@@ -285,10 +285,7 @@ pub(super) fn write(
     node(out, MESH, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
+        f.carrier(owner)?;
         f.byte(b'+');
         for bound in &bounds {
             f.real(*bound);

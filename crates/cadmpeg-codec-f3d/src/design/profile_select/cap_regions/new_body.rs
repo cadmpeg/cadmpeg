@@ -61,11 +61,7 @@ pub(in crate::design::profile_select) fn section_regions(
     {
         return Ok(None);
     }
-    let assumed = work.assumed_flags();
-    let before = resolution.profile_work.assumed_flags();
-    resolution
-        .profile_work
-        .set_assumed_flags(std::array::from_fn(|flag| before[flag] || assumed[flag]));
+    resolution.profile_work.note(work.assumed());
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }
 
@@ -99,7 +95,7 @@ fn section_heights(
     Some(heights)
 }
 
-fn states_whole_pieces(
+pub(super) fn states_whole_pieces(
     region: &SketchProfileRegion,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,

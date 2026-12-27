@@ -7,6 +7,7 @@ pub(crate) struct InterpolationGrid {
     v_parameters: Vec<f64>,
     u_derivatives: Vec<[f64; 3]>,
     v_derivatives: Vec<[f64; 3]>,
+    /// Corners in point order: `(u0, v0)`, `(u0, v1)`, `(u1, v0)`, `(u1, v1)`.
     mixed_derivatives: [[f64; 3]; 4],
 }
 

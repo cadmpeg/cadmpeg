@@ -217,18 +217,15 @@ fn an_unreferenced_opaque_carrier_is_omitted_and_named() {
 
     let mut ir = cube();
     let curve = CurveId::mint("test:model:curve#opaque").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
     let surface = SurfaceId::mint("test:model:surface#opaque").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
     let writable = writable_model(&ir).expect("the model is writable");
     assert_eq!(
         writable.ir.geometry.curves.len(),
@@ -329,11 +326,12 @@ fn a_blend_on_an_opaque_support_is_omitted_with_its_face() {
     use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
     let mut ir = cube();
     let opaque = SurfaceId::mint("test:model:surface#opaque").expect("identity grammar");
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: opaque.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            opaque.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
     let construction = ProceduralSurfaceId::mint("test:model:blend#0").expect("identity grammar");
     let blend = cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
         [
@@ -403,11 +401,7 @@ fn cube_with_polar_pcurve() -> (CadIr, cadmpeg_ir::ids::PcurveId) {
         geometry: PcurveGeometry::PolarHarmonic(geometry),
         metadata: PcurveMetadata::default(),
     });
-    ir.geometry.coedges[0].pcurves = vec![PcurveUse {
-        pcurve: id.clone(),
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![PcurveUse::new(id.clone())];
     (ir, id)
 }
 
@@ -501,14 +495,13 @@ fn an_offset_support_stays_while_its_offset_is_written() {
         ));
         let support =
             SurfaceId::mint(format!("test:model:support#{ordinal}")).expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Procedural {
                 construction: sweep,
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         let construction = ProceduralSurfaceId::mint(format!("test:model:offset#{ordinal}"))
             .expect("identity grammar");
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -524,14 +517,13 @@ fn an_offset_support_stays_while_its_offset_is_written() {
         ));
         let surface =
             SurfaceId::mint(format!("test:model:offset-surf#{ordinal}")).expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction,
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         (support, surface)
     };
     let (kept_support, kept) = offset_over(&mut ir, 0);
@@ -715,14 +707,13 @@ fn push_blend(
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     surface
 }
 
@@ -764,15 +755,13 @@ fn an_unreferenced_cacheless_surface_curve_is_omitted_as_a_surface_curve() {
     let construction =
         ProceduralCurveId::mint("test:model:surface-curve#0").expect("identity grammar");
     let curve = CurveId::mint("test:model:surface-curve-carrier#0").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     let pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
             1,
@@ -796,11 +785,9 @@ fn an_unreferenced_cacheless_surface_curve_is_omitted_as_a_surface_curve() {
                                 IntcurveSupportSide {
                                     surface: Some(surface),
                                     pcurve: Some(pcurve.into()),
+                                    ..IntcurveSupportSide::new()
                                 },
-                                IntcurveSupportSide {
-                                    surface: None,
-                                    pcurve: None,
-                                },
+                                IntcurveSupportSide::new(),
                             ],
                             [0.0, 1.0],
                             [Vec::new(), Vec::new(), Vec::new()],

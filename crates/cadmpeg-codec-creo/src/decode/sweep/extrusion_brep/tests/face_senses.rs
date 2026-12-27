@@ -110,3 +110,15 @@ fn the_face_over_a_concave_arc_looks_at_its_axis() {
     assert_volume(&[bitten_square()], area);
     assert_volume(&[backwards(bitten_square())], area);
 }
+
+#[test]
+fn one_circle_extrudes_as_a_closed_cylinder() {
+    let circle = SectionGeometry::circle(
+        Point2::new(1.0, 2.0),
+        cadmpeg_ir::scalar::Length::new(3.0).expect("radius"),
+    )
+    .expect("circle");
+    let area = 9.0 * std::f64::consts::PI;
+    assert_volume(&[vec![(circle.clone(), false)]], area);
+    assert_volume(&[vec![(circle, true)]], area);
+}

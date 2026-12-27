@@ -36,12 +36,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Face};
 
 use crate::body::closure;
+use crate::boundary::EdgeGeometry;
 use crate::boundary::FaceFrame;
 use crate::budget::PassAllowance;
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
-use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
 use crate::failure::{settle, Measure, Outcome};
 use crate::owners::Owners;
@@ -452,16 +452,12 @@ impl<'ir> WitnessInput<'_, 'ir> {
             let Some(shell) = self.owners.shell(shell_id) else {
                 continue;
             };
-            let Some(region) = self.owners.region(shell.region.as_str()) else {
+            let Some(body) = self.owners.body_owners.of_shell(&shell.id) else {
                 continue;
             };
-            let roles = bodies.entry(region.body.as_str()).or_insert_with(|| {
+            let roles = bodies.entry(body.as_str()).or_insert_with(|| {
                 let mut roles = BTreeMap::new();
-                for group in self
-                    .owners
-                    .complete_body_shells(&region.body)
-                    .unwrap_or_default()
-                {
+                for group in self.owners.complete_body_shells(body).unwrap_or_default() {
                     for (i, id) in group.iter().enumerate() {
                         roles.entry(id.as_str()).or_insert(i == 0);
                     }
@@ -471,9 +467,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
             let Some(&outer) = roles.get(shell_id) else {
                 continue;
             };
-            if let Some((face, verdict)) =
-                self.shell_sign(faces, shell, region.body.as_str(), outer)
-            {
+            if let Some((face, verdict)) = self.shell_sign(faces, shell, body.as_str(), outer) {
                 if let Some(result) = faces.get_mut(face) {
                     result.settle_reading(
                         verdict,
@@ -633,7 +627,7 @@ mod tests {
 
     use super::{KnownVote, Vote, WitnessInput};
     use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::Carrier;
     use crate::context::{Eval, Work};
     use crate::edges::measure_edge;

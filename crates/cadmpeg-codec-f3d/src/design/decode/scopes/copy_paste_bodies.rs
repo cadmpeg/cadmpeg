@@ -2,6 +2,7 @@
 //! Exact copy-paste bodies operation scopes.
 
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::zeros_in;
 use crate::layout::copy_paste_bodies_scope_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -91,12 +92,7 @@ pub(super) fn exact_copy_paste_bodies_operation(
         }
         let references_at = count_at.checked_add(5)?;
         let body_reference = |at: usize, trailing_zeros: usize| {
-            if bytes.get(at) != Some(&1)
-                || !bytes
-                    .get(at + 5..at + 5 + trailing_zeros)?
-                    .iter()
-                    .all(|byte| *byte == 0)
-            {
+            if bytes.get(at) != Some(&1) || !zeros_in(bytes, at + 5..at + 5 + trailing_zeros) {
                 return None;
             }
             View::u32_le_at(bytes, at + 1)

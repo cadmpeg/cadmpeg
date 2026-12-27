@@ -14,8 +14,9 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
-use crate::assembly::DEFAULT_CONFIGURATION;
 use crate::part21::{Instance, Part21, Value};
+
+const DEFAULT_CONFIGURATION: &str = "Config<1>";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Configurations {

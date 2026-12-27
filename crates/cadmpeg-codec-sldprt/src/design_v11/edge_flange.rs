@@ -46,10 +46,10 @@ use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::{Datum, EdgeFlange, Position};
 use crate::resolved_features::template_dimensions::TemplateDimensions;
+use crate::stored::NATIVE_TO_IR;
 
 mod sheet;
 
-const MM_PER_M: f64 = 1000.0;
 const ANGLE_CEILING: f64 = std::f64::consts::PI;
 
 const NEUTRAL_KINDS: [&str; 9] = [
@@ -326,7 +326,7 @@ fn picked_edge(
             .and_then(|native| sources.get(native))
             .copied()
     };
-    let metres = |point: [f64; 3]| point.map(|value| value * MM_PER_M);
+    let metres = |point: [f64; 3]| point.map(|value| value * NATIVE_TO_IR);
     let faces = [metres(picks.faces[0]), metres(picks.faces[1])];
     let on_edge = metres(picks.edge);
     let mut found: Option<PickedEdge> = None;
@@ -362,7 +362,7 @@ fn picked_edge(
                     .find(|item| item.feature == template)
             })
             .and_then(|template| template.thickness)
-            .map(|metres| metres * MM_PER_M)
+            .map(|metres| metres * NATIVE_TO_IR)
         else {
             continue;
         };
@@ -475,7 +475,7 @@ fn build(
                     .map(cadmpeg_ir::ids::Identity::as_str)
         })
         .and_then(|item| item.radius)
-        .map(|metres| metres * MM_PER_M);
+        .map(|metres| metres * NATIVE_TO_IR);
     let radius = match own_radius {
         Some(id) => length_of(parameters, id),
         None => template_radius,

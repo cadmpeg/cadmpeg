@@ -10,7 +10,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use super::dressup::part_edges;
 use super::operand::{Links, ReadEdges};
-use super::{property, PropertyRecord};
+use super::PropertyRecord;
+use crate::native::property;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadEdgeSizes {

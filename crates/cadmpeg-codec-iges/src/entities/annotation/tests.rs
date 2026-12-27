@@ -86,7 +86,7 @@ fn malformed_flag_note_width_sum_refuses_without_overflow() {
             values.len(),
             values
                 .into_iter()
-                .map(|value| Token { value, span: 0..0 })
+                .map(|value| Token::from_test(value, 0..0))
                 .collect(),
             Vec::new(),
         )
@@ -318,11 +318,9 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
         let mut ir = CadIr::empty();
         for (sequence, z) in [(1, 0.0), (3, 0.0)] {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(format!("iges:model:curve#D{sequence}"))
-                    .expect("identity grammar"),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            ir.geometry.curves.push(Curve::new(
+                CurveId::mint(format!("iges:model:curve#D{sequence}")).expect("identity grammar"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                     cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                         Point3::new(0.0, 0.0, z),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -331,8 +329,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
         }
         let pattern_plane = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
         assert!(sectioned_area_curves_coplanar(
@@ -413,7 +410,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
             record_values.len(),
             record_values
                 .into_iter()
-                .map(|value| Token { value, span: 0..0 })
+                .map(|value| Token::from_test(value, 0..0))
                 .collect(),
             Vec::new(),
         );

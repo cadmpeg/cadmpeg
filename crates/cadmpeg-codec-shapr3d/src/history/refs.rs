@@ -1401,8 +1401,8 @@ impl<'a> TopologyResolver<'a> {
                     witness: None,
                     resolved: None,
                     resolution: Some(PickResolution::Unresolved(UnresolvedPick {
-                        reason,
                         candidates: (!candidates.is_empty()).then_some(candidates),
+                        ..UnresolvedPick::new(reason)
                     })),
                 },
                 true,
@@ -1419,16 +1419,8 @@ impl<'a> TopologyResolver<'a> {
     ) -> (SetSelection, usize) {
         let (picks, unresolved) = self.build_dedup_picks(names, raw_ids, kind);
         let selection = Members::new(picks).map_or_else(
-            |_| Selection {
-                at: Anchor::Current,
-                picks: Picks::Unread,
-                native: None,
-            },
-            |members| Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(members),
-                native: None,
-            },
+            |_| Selection::new(Anchor::Current, Picks::Unread),
+            |members| Selection::new(Anchor::Current, Picks::Named(members)),
         );
         (selection, unresolved)
     }
@@ -1442,16 +1434,8 @@ impl<'a> TopologyResolver<'a> {
     ) -> (OrderedSelection, usize) {
         let (picks, unresolved) = self.build_dedup_picks(names, raw_ids, kind);
         let selection = Members::new(picks).map_or_else(
-            |_| Selection {
-                at: Anchor::Current,
-                picks: Picks::Unread,
-                native: None,
-            },
-            |members| Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(members),
-                native: None,
-            },
+            |_| Selection::new(Anchor::Current, Picks::Unread),
+            |members| Selection::new(Anchor::Current, Picks::Named(members)),
         );
         (selection, unresolved)
     }
@@ -1483,15 +1467,12 @@ impl<'a> TopologyResolver<'a> {
 pub(crate) fn principal_plane_value(
     normal: [f64; 3],
 ) -> Option<cadmpeg_ir::design::construction::PlaneValue> {
-    let x_hint = if normal[0].abs() > 0.5 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
+    let normal = cadmpeg_ir::units::UnitVector3::normalized(normal.into())?;
     Some(cadmpeg_ir::design::construction::PlaneValue {
-        origin: cadmpeg_ir::units::FinitePoint3::new([0.0, 0.0, 0.0].into())?,
-        normal: cadmpeg_ir::units::UnitVector3::normalized(normal.into())?,
-        x_axis: cadmpeg_ir::units::UnitVector3::normalized(x_hint.into())?,
+        origin: cadmpeg_ir::units::FinitePoint3::ZERO,
+        normal,
+        x_axis: cadmpeg_ir::units::reference::ReferenceRule::SHAPR3D_PRINCIPAL_PLANE
+            .direction(normal),
     })
 }
 

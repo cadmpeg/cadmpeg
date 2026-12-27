@@ -16,6 +16,7 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
 
+use crate::axis::Sign;
 use crate::psb::{self, compact_int, reference_id};
 use crate::scalar;
 
@@ -485,6 +486,39 @@ pub(crate) struct TwoChartPcurveSamples {
     pub(crate) offset: usize,
 }
 
+/// The stored two-chart sample records of each curve, in stored order.
+#[derive(Default)]
+pub(crate) struct ChartPaths<'a>(BTreeMap<u32, Vec<&'a TwoChartPcurveSamples>>);
+
+impl<'a> ChartPaths<'a> {
+    pub(crate) fn new(records: &'a [TwoChartPcurveSamples]) -> Self {
+        let mut paths = BTreeMap::<_, Vec<_>>::new();
+        for record in records {
+            paths.entry(record.curve_id).or_default().push(record);
+        }
+        Self(paths)
+    }
+
+    pub(crate) fn of(&self, curve_id: u32) -> &[&'a TwoChartPcurveSamples] {
+        self.0.get(&curve_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The records of a curve that hold more than its two ends.
+    pub(crate) fn interior(
+        &self,
+        curve_id: u32,
+    ) -> impl Iterator<Item = &'a TwoChartPcurveSamples> + '_ {
+        self.of(curve_id)
+            .iter()
+            .copied()
+            .filter(|record| record.samples.len() > 2)
+    }
+
+    pub(crate) fn curve_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0.keys().copied()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Fc02ShortPcurveEndpoints {
     pub(crate) curve_id: u32,
@@ -544,6 +578,15 @@ impl serde::Serialize for FcCurveOpaqueSpan {
 pub(crate) enum ParameterSense {
     Increasing,
     Decreasing,
+}
+
+impl From<ParameterSense> for Sign {
+    fn from(sense: ParameterSense) -> Self {
+        match sense {
+            ParameterSense::Increasing => Self::Positive,
+            ParameterSense::Decreasing => Self::Negative,
+        }
+    }
 }
 
 impl ParameterSense {
@@ -6886,7 +6929,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                             .or_default() += 1;
                     }
                 }
-                cadmpeg_core::decode::extend_unique(&mut neighbors, [(topology.id, topology)]);
+                cadmpeg_core::decode::insert_unique(&mut neighbors, topology.id, topology);
             }
             for &(start, end, anchored) in &segments {
                 if !anchored || starts.contains(&start) {
@@ -6979,11 +7022,11 @@ fn named_curve_matrix_shape(
     (owner != 0 && kind == 8).then_some(())?;
     let points = unique_find_in(payload, b"\xe0\x02crv_pnt_arr\0", start, topology_label)?
         + b"\xe0\x02crv_pnt_arr\0".len();
-    (payload.get(points) == Some(&0xf9)).then_some(())?;
-    let (count, cursor) = generic_compact_at(payload, points + 1)?;
-    let (columns, cursor) = generic_compact_at(payload, cursor)?;
-    (count >= 2 && columns == 4).then_some(())?;
-    let matrix_end = scalar_matrix_end(payload.get(..topology_label)?, cursor, count)?;
+    let header = scalar::dimensioned_scalar_header(payload.get(points..)?)?;
+    let count = header.dimensions;
+    (count >= 2 && header.count == 4).then_some(())?;
+    let values_start = points + header.values_start;
+    let matrix_end = scalar_matrix_end(payload.get(..topology_label)?, values_start, count)?;
     (payload.get(matrix_end..matrix_end + b"\xe0\x01crv_hdr_geom_ptr[0]\0".len())
         == Some(b"\xe0\x01crv_hdr_geom_ptr[0]\0"))
     .then_some(())?;
@@ -8194,13 +8237,10 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         }
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    let mut counts = BTreeMap::new();
-    for record in &result {
-        *counts.entry(record.curve_id).or_insert(0usize) += 1;
-    }
-    result.retain(|record| counts.get(&record.curve_id) == Some(&1));
-    angular_ids.retain(|id| counts.get(id) == Some(&1));
-    legacy_compatible_ids.retain(|id| counts.get(id) == Some(&1));
+    let unique = cadmpeg_core::decode::unique_keys(result.iter().map(|record| record.curve_id));
+    result.retain(|record| unique.contains(&record.curve_id));
+    angular_ids.retain(|id| unique.contains(id));
+    legacy_compatible_ids.retain(|id| unique.contains(id));
     Ok((result, angular_ids, legacy_compatible_ids))
 }
 

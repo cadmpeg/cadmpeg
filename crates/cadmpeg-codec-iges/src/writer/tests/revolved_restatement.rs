@@ -60,11 +60,10 @@ struct Sheet {
 impl Sheet {
     fn new(surface: SolvedSurfaceGeometry) -> Self {
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", "face"),
-            geometry: SurfaceGeometry::Solved(surface),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", "face"),
+            SurfaceGeometry::Solved(surface),
+        ));
         Self { ir }
     }
 
@@ -75,15 +74,13 @@ impl Sheet {
     fn finished(mut self, ring: &[(&str, Sense)]) -> CadIr {
         let geometry = &mut self.ir.geometry;
         for (edge, sense) in ring {
-            geometry.coedges.push(Coedge {
-                id: id(CoedgeId::mint, "coedge", edge),
-                owner_loop: id(LoopId::mint, "loop", "face"),
-                edge: id(EdgeId::mint, "edge", edge),
-                radial_next: id(CoedgeId::mint, "coedge", edge),
-                sense: *sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            geometry.coedges.push(Coedge::new(
+                id(CoedgeId::mint, "coedge", edge),
+                id(LoopId::mint, "loop", "face"),
+                id(EdgeId::mint, "edge", edge),
+                id(CoedgeId::mint, "coedge", edge),
+                *sense,
+            ));
         }
         geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", "face"),
@@ -106,16 +103,13 @@ impl Sheet {
 
     fn faced(mut self, loops: FaceLoops) -> CadIr {
         let geometry = &mut self.ir.geometry;
-        geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", "face"),
-            shell: id(ShellId::mint, "shell", "sheet"),
-            surface: id(SurfaceId::mint, "surface", "face"),
-            sense: Sense::Forward,
+        geometry.faces.push(Face::new(
+            id(FaceId::mint, "face", "face"),
+            id(ShellId::mint, "shell", "sheet"),
+            id(SurfaceId::mint, "surface", "face"),
+            Sense::Forward,
             loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         geometry.shells.push(Shell::new(
             id(ShellId::mint, "shell", "sheet"),
             id(RegionId::mint, "region", "sheet"),
@@ -125,15 +119,10 @@ impl Sheet {
             id(BodyId::mint, "body", "sheet"),
             vec![id(ShellId::mint, "shell", "sheet")],
         ));
-        geometry.bodies.push(Body {
-            id: id(BodyId::mint, "body", "sheet"),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        geometry.bodies.push(Body::new(
+            id(BodyId::mint, "body", "sheet"),
+            BodyKind::Sheet,
+        ));
         self.ir.finalize();
         self.ir
     }
@@ -639,9 +628,8 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
             .find(|coedge| coedge.id == id(CoedgeId::mint, "coedge", "bottom"))
             .expect("the bottom coedge")
             .pcurves = vec![PcurveUse {
-            pcurve,
             isoparametric: Some(true),
-            parameter_range: None,
+            ..PcurveUse::new(pcurve)
         }];
         ir.finalize();
     }
@@ -942,9 +930,8 @@ fn parameter_line(
         metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, length]), None),
     });
     PcurveUse {
-        pcurve,
         isoparametric: Some(true),
-        parameter_range: None,
+        ..PcurveUse::new(pcurve)
     }
 }
 
@@ -969,14 +956,18 @@ fn sphere_lune_with_pole_uses(sweep: f64) -> CadIr {
     ];
     let vertex_uses = vec![
         AnchoredVertexUse {
-            vertex: id(VertexId::mint, "vertex", "north"),
-            after: id(CoedgeId::mint, "coedge", "end"),
             pcurves: vec![north],
+            ..AnchoredVertexUse::new(
+                id(VertexId::mint, "vertex", "north"),
+                id(CoedgeId::mint, "coedge", "end"),
+            )
         },
         AnchoredVertexUse {
-            vertex: id(VertexId::mint, "vertex", "south"),
-            after: id(CoedgeId::mint, "coedge", "start"),
             pcurves: vec![south],
+            ..AnchoredVertexUse::new(
+                id(VertexId::mint, "vertex", "south"),
+                id(CoedgeId::mint, "coedge", "start"),
+            )
         },
     ];
     ir.geometry.loops[0].boundary =
@@ -997,19 +988,18 @@ fn sphere_lune_with_pole_edges(sweep: f64) -> CadIr {
         .zip([("north", Sense::Forward), ("south", Sense::Reversed)])
     {
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", key),
-            carrier: EdgeCarrier::unbounded(None),
             ends: Some(EdgeEnds::new(use_.vertex.clone(), use_.vertex)),
-            tolerance: None,
+            ..Edge::new(id(EdgeId::mint, "edge", key), EdgeCarrier::unbounded(None))
         });
         ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", key),
-            owner_loop: id(LoopId::mint, "loop", "face"),
-            edge: id(EdgeId::mint, "edge", key),
-            radial_next: id(CoedgeId::mint, "coedge", key),
-            sense,
             pcurves: use_.pcurves,
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, "coedge", key),
+                id(LoopId::mint, "loop", "face"),
+                id(EdgeId::mint, "edge", key),
+                id(CoedgeId::mint, "coedge", key),
+                sense,
+            )
         });
         ring.extend([use_.after, id(CoedgeId::mint, "coedge", key)]);
     }
@@ -1068,10 +1058,11 @@ fn cap_within_an_edge_without_a_curve(latitude: f64) -> CadIr {
     push_vertex(&mut sheet.ir, "rim", Point3::new(radius, 0.0, height));
     let rim = id(VertexId::mint, "vertex", "rim");
     sheet.ir.geometry.edges.push(Edge {
-        id: id(EdgeId::mint, "edge", "rim"),
-        carrier: EdgeCarrier::unbounded(None),
         ends: Some(EdgeEnds::new(rim.clone(), rim)),
-        tolerance: None,
+        ..Edge::new(
+            id(EdgeId::mint, "edge", "rim"),
+            EdgeCarrier::unbounded(None),
+        )
     });
     let mut ir = sheet.finished(&[("rim", Sense::Forward)]);
     let line = parameter_line(&mut ir, "rim", [0.0, latitude], [1.0, 0.0], TAU);
@@ -1217,13 +1208,14 @@ fn torus_band_across_the_seam() -> CadIr {
     ] {
         let geometry = &mut sheet.ir.geometry;
         geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", key),
-            owner_loop: id(LoopId::mint, "loop", key),
-            edge: id(EdgeId::mint, "edge", key),
-            radial_next: id(CoedgeId::mint, "coedge", key),
-            sense,
             pcurves: vec![pcurve],
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, "coedge", key),
+                id(LoopId::mint, "loop", key),
+                id(EdgeId::mint, "edge", key),
+                id(CoedgeId::mint, "coedge", key),
+                sense,
+            )
         });
         geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", key),
@@ -1380,13 +1372,14 @@ fn ring_loop(
 ) -> LoopId {
     let geometry = &mut ir.geometry;
     geometry.coedges.push(Coedge {
-        id: id(CoedgeId::mint, "coedge", key),
-        owner_loop: id(LoopId::mint, "loop", key),
-        edge: id(EdgeId::mint, "edge", edge),
-        radial_next: id(CoedgeId::mint, "coedge", key),
-        sense,
         pcurves: vec![pcurve],
-        use_curve: None,
+        ..Coedge::new(
+            id(CoedgeId::mint, "coedge", key),
+            id(LoopId::mint, "loop", key),
+            id(EdgeId::mint, "edge", edge),
+            id(CoedgeId::mint, "coedge", key),
+            sense,
+        )
     });
     geometry.loops.push(Loop {
         id: id(LoopId::mint, "loop", key),

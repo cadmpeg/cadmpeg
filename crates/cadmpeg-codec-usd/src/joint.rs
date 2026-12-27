@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Maps USD joint records to design joints and their connector frames.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -130,9 +128,6 @@ fn bounds<Q: PartialOrd>(
     values: [Option<f64>; 2],
     value: impl Fn(f64) -> Option<Q>,
 ) -> Option<Bounds<Q>> {
-    if values.iter().flatten().any(|value| !value.is_finite()) {
-        return None;
-    }
     let [min, max] = values.map(|bound| bound.and_then(&value));
     Bounds::literal(min, max).ok().flatten()
 }
@@ -171,12 +166,7 @@ fn motion(motion: JointMotion, limits: Vec<AxisLimits>, drives: Vec<JointDrive>)
     JointKind::Motion {
         motion,
         axes: None,
-        offset: JointOffset {
-            x: None,
-            y: None,
-            z: None,
-            angle: None,
-        },
+        offset: JointOffset::new(),
         limits,
         drives,
     }
@@ -191,12 +181,7 @@ pub(crate) fn from_source(
 ) -> Option<Joint> {
     use crate::schema::physics::JointType;
     let axis = source_axis(data.axis);
-    let limits = |factor: f64| {
-        [
-            data.lower.map(|v| v * factor),
-            data.upper.map(|v| v * factor),
-        ]
-    };
+    let limits = |factor: f64| data.limit.range().map(|end| end.map(|v| v * factor));
     let world = sides.iter().any(|side| side.body.is_none());
     let kind = match data.kind {
         JointType::Fixed => motion(JointMotion::Rigid, Vec::new(), drives),
@@ -215,17 +200,10 @@ pub(crate) fn from_source(
         JointType::Spherical => motion(JointMotion::Ball, Vec::new(), drives),
         JointType::Distance => JointKind::Distance {
             distance: None,
-            limits: {
-                let [min, max] = [data.min_distance, data.max_distance]
-                    .map(|bound| bound.and_then(|bound| Length::new(bound * scale)));
-                Bounds::literal(min, max).ok().flatten()
-            },
+            limits: bounds(data.distance.range(), |bound| Length::new(bound * scale)),
         },
         JointType::Generic => {
-            let stated = |freedom| {
-                let instance = instance(freedom);
-                data.limits.iter().find(|limit| limit.instance == instance)
-            };
+            let stated = |freedom| data.limits.get(instance(freedom));
             let free = |freedom| !stated(freedom).is_some_and(crate::schema::physics::Limit::locks);
             let kind = JointMotion::leaving(free).unwrap_or(JointMotion::Native(
                 cadmpeg_core::nonblank_const!("usd:PhysicsJoint"),
@@ -235,8 +213,7 @@ pub(crate) fn from_source(
                 .into_iter()
                 .filter_map(|freedom| {
                     let range = if free(freedom) {
-                        let limit = stated(freedom)?;
-                        [limit.low, limit.high].map(|bound| bound.filter(|v| v.is_finite()))
+                        stated(freedom)?.range()
                     } else if native {
                         [Some(0.0); 2]
                     } else {
@@ -290,13 +267,7 @@ pub(crate) fn from_source(
         }
     };
     let [first, second] = sides;
-    Some(Joint {
-        connectors: [connector(first), connector(second)],
-        kind,
-        alignment: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })
+    Some(Joint::new([connector(first), connector(second)], kind))
 }
 
 pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, Transform)> {

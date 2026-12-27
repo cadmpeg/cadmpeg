@@ -38,11 +38,10 @@ use crate::places::first_by_id;
 
 mod exact;
 mod fit;
-pub(crate) mod support;
 mod trace;
 
+use crate::support::{Foot, Support};
 use fit::{SectionPoint, Sides};
-use support::{Foot, Support};
 use trace::{Outlines, Trace};
 
 const LARGEST_TOLERANCE_MM: f64 = 0.1;
@@ -251,14 +250,7 @@ fn curves(
     let geometry = &ir.geometry;
     let index = ModelIndex::new_model_only(ir);
     let surfaces = first_by_id(geometry.surfaces.iter().map(|item| (&item.id, item)));
-    let curves = first_by_id(geometry.curves.iter().map(|item| (&item.id, item)));
     let faces = first_by_id(geometry.faces.iter().map(|item| (&item.id, item)));
-    let surface_constructions = first_by_id(
-        geometry
-            .procedural_surfaces
-            .iter()
-            .map(|item| (&item.id, item)),
-    );
     let curve_constructions = first_by_id(
         geometry
             .procedural_curves
@@ -271,16 +263,7 @@ fn curves(
             continue;
         }
         let support = match surfaces.get(*id) {
-            Some(surface) => Support::new(
-                &index,
-                surface,
-                |surface| {
-                    let id = surface.geometry.procedural_construction()?;
-                    surface_constructions.get(id).copied()
-                },
-                |id| surfaces.get(id).copied(),
-                |id| curves.get(id)?.geometry.solved(),
-            ),
+            Some(surface) => Support::new(&index, surface),
             None => None,
         };
         supports.insert((*id).clone(), support);
@@ -437,8 +420,11 @@ fn between(
             return Ok(Some(lifted));
         }
     }
-    if found.is_none() && trace.is_none() {
-        found = border(ir, sides, target)?;
+    if found.is_none() {
+        found = match trace {
+            None => border(ir, sides, target)?,
+            Some(trace) => displayed_border(ir, sides, target, trace)?,
+        };
     }
     Ok(found)
 }
@@ -989,6 +975,22 @@ fn border(
         }))
 }
 
+fn displayed_border(
+    ir: &CadIr,
+    sides: &Sides<'_, '_, '_, '_>,
+    target: &Target<'_>,
+    trace: &Trace,
+) -> Result<Option<Completed>, CodecError> {
+    let points = passed(target, &trace.interior);
+    let found = exact::displayed_border(sides, target.ends, &points)?;
+    Ok(found
+        .and_then(|found| exact_curve(ir, target, found))
+        .map(|found| Completed {
+            assumed: trace.interior.is_empty(),
+            ..found
+        }))
+}
+
 fn meets(
     ctx: &DecodeContext<'_>,
     found: &Completed,
@@ -1097,12 +1099,10 @@ fn mint_curve(
         "section_curve",
         cadmpeg_ir::Exactness::Derived,
     )?;
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
     ir.geometry.edges[edge].carrier = EdgeCarrier::Curve(id);
     Ok(position)
 }

@@ -82,11 +82,27 @@ pub(super) fn synthesize_dropping(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, CodecError> {
-    let mut document = Cow::Borrowed(ir);
-    let mut dropped = Vec::new();
+    let (complete, mut dropped) = super::complete_topology(ctx, ir, version)?;
+    let mut pending = vec![complete];
+    let mut documents = Vec::new();
+    let mut parts = Vec::new();
     let mut split_bodies = BTreeMap::new();
     let mut outside = None;
-    loop {
+    while let Some(mut document) = pending.pop() {
+        if let Some([rest, sheets]) = super::mixed_shells::without_sheets(ctx, &document, version)?
+        {
+            pending.push(Cow::Owned(sheets));
+            document = Cow::Owned(rest);
+        }
+        let unbounded = match super::vertex_loops::without_vertex_uses(&document, version) {
+            Ok(Some((smaller, mut notes))) => {
+                dropped.append(&mut notes);
+                document = Cow::Owned(smaller);
+                None
+            }
+            Ok(None) => None,
+            Err(unwritten) => Some(unwritten),
+        };
         if let Some((unjoined, mut notes, mut sources)) =
             super::unjoined::unjoined_open_shells(&document, version)
         {
@@ -94,12 +110,15 @@ pub(super) fn synthesize_dropping(
             split_bodies.append(&mut sources);
             document = Cow::Owned(unjoined);
         }
-        let unwritten = match super::synthesize(ctx, token, &document, version) {
-            Ok(mut synthesis) => {
-                dropped.append(&mut synthesis.losses);
-                synthesis.losses = dropped;
-                synthesis.split_bodies = split_bodies;
-                return Ok(synthesis);
+        let part = match unbounded {
+            Some(unwritten) => Err(unwritten),
+            None => super::written_part(ctx, token, &document, version),
+        };
+        let unwritten = match part {
+            Ok(part) => {
+                parts.push(part);
+                documents.push(document);
+                continue;
             }
             Err(unwritten) if ends_the_write(&unwritten.error) => return Err(unwritten.error),
             Err(unwritten) => unwritten,
@@ -107,11 +126,15 @@ pub(super) fn synthesize_dropping(
         let mut further = unwritten.also.len();
         let (mut culprits, mut notes) = Culprits::of(&document, &unwritten, further);
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
-            let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) else {
+            if let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) {
+                dropped.append(&mut notes);
+                pending.push(Cow::Owned(smaller));
+                continue;
+            }
+            if parts.is_empty() && pending.is_empty() {
                 return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
-            };
-            dropped.append(&mut notes);
-            document = Cow::Owned(smaller);
+            }
+            dropped.extend(omitted_records(&document, &unwritten.error));
             continue;
         }
         let mut smaller = culprits.dropped_from(ctx, &document, &mut outside)?;
@@ -125,11 +148,31 @@ pub(super) fn synthesize_dropping(
         if smaller.geometry.faces.len() == document.geometry.faces.len()
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
         {
-            return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
+            if parts.is_empty() && pending.is_empty() {
+                return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
+            }
+            dropped.extend(omitted_records(&document, &unwritten.error));
+            continue;
         }
         dropped.append(&mut notes);
-        document = Cow::Owned(smaller);
+        pending.push(Cow::Owned(smaller));
     }
+    let error = match super::joined_parts(ctx, token, ir, parts, version) {
+        Ok(mut synthesis) => {
+            dropped.append(&mut synthesis.losses);
+            synthesis.losses = dropped;
+            synthesis.split_bodies = split_bodies;
+            return Ok(synthesis);
+        }
+        Err(error) if ends_the_write(&error) => return Err(error),
+        Err(error) => error,
+    };
+    let last = documents.pop();
+    for document in &documents {
+        dropped.extend(omitted_records(document, &error));
+    }
+    let last = last.as_deref().unwrap_or(ir);
+    empty_file(ctx, token, last, version, &error, dropped)
 }
 
 fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {
@@ -195,19 +238,26 @@ fn empty_file(
     empty.geometry = cadmpeg_ir::document::Topology::default();
     let mut synthesis =
         super::synthesize(ctx, token, &empty, version).map_err(|unwritten| unwritten.error)?;
-    dropped.extend(ir.geometry.bodies.iter().map(|body| {
+    dropped.extend(omitted_records(ir, error));
+    dropped.append(&mut synthesis.losses);
+    synthesis.losses = dropped;
+    Ok(synthesis)
+}
+
+/// A loss for each body of `ir`, and for each record that no body uses, where
+/// `error` leaves all of them out.
+fn omitted_records(ir: &CadIr, error: &CodecError) -> Vec<LossNote> {
+    let bodies = ir.geometry.bodies.iter().map(|body| {
         IgesLossCode::WriterBodyOmitted.note(format!(
             "body {} was not written, with its topology and the records only it uses: {error}",
             body.id
         ))
-    }));
-    dropped.extend(free_records(ir).into_iter().map(|id| {
+    });
+    let free = free_records(ir).into_iter().map(|id| {
         IgesLossCode::WriterFreeGeometryOmitted
             .note(format!("free record {id} was not written: {error}"))
-    }));
-    dropped.append(&mut synthesis.losses);
-    synthesis.losses = dropped;
-    Ok(synthesis)
+    });
+    bodies.chain(free).collect()
 }
 
 fn free_records(ir: &CadIr) -> BTreeSet<&str> {

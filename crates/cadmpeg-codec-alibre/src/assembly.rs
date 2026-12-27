@@ -22,8 +22,6 @@ use crate::units::{display_units, DisplayUnits};
 
 pub(crate) const MM_PER_UNIT: f64 = 10.0;
 
-pub(crate) const DEFAULT_CONFIGURATION: &str = "Config<1>";
-
 pub(crate) const DEFAULT_UNITS: &str = "cm";
 const DATUM_DEPTH: usize = 6;
 const DATUM_VISITS: usize = 256;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The nodes of the model history, in the form their records state them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -11,7 +11,10 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::history::WorkGeometryHolder;
 use super::operation::{Operation, Operations};
-use super::PmDcFeatureLabel;
+use crate::design::scope::{
+    model_feature_id, root_role, BrepSegmentName, BrepSegmentRole, PmDcModelRoot,
+};
+use crate::label::PmDcFeatureLabel;
 use crate::record_identity::RecordIdentity;
 use crate::sketch::read::SketchReads;
 
@@ -56,7 +59,7 @@ impl Node {
         )
         .then(|| flags & super::history::SHOWN_FLAG != 0);
         Ok(Self {
-            id: super::history_feature_id(identity)?,
+            id: crate::record_identity::history_feature_id(identity)?,
             record,
             ordinal: label.map_or(0, |label| u64::from(label.index)),
             name: label.and_then(|label| label.name()).map(str::to_owned),
@@ -91,7 +94,7 @@ impl Node {
         self.placed && self.suppressed != Some(true) && !self.below_end
     }
 
-    pub(super) fn is_of(&self, class: super::ClassId) -> bool {
+    pub(super) fn is_of(&self, class: crate::label::ClassId) -> bool {
         matches!(&self.kind, NodeKind::Feature(family)
             if *family == super::native_kind(Some(class)))
     }
@@ -165,7 +168,7 @@ pub(crate) fn state_unlisted_sketches(
             Some((sketch.owner.clone(), record, sketch.name.clone()))
         });
     let spatial = spatial.iter().filter_map(|record| {
-        let owner = super::history_feature_id(&record.identity).ok()?;
+        let owner = crate::record_identity::history_feature_id(&record.identity).ok()?;
         Some((owner, record.id(), None))
     });
     for (id, record, name) in planar.chain(spatial) {
@@ -189,4 +192,48 @@ pub(crate) fn state_unlisted_sketches(
         });
     }
     Ok(())
+}
+
+pub(crate) fn project_model_nodes(
+    ctx: &DecodeContext<'_>,
+    roots: &[PmDcModelRoot],
+    segments: &[BrepSegmentName],
+    first_ordinal: u64,
+) -> Result<Vec<Node>, CodecError> {
+    let mut document_roots = HashMap::<&str, usize>::new();
+    for root in roots {
+        if root_role(root, segments) == Some(BrepSegmentRole::Document) {
+            *document_roots
+                .entry(root.identity.segment_token.as_str())
+                .or_default() += 1;
+        }
+    }
+    let mut nodes = Vec::new();
+    let mut ordinal = first_ordinal;
+    for root in roots {
+        if root_role(root, segments) != Some(BrepSegmentRole::FlatPattern)
+            || document_roots.get(root.identity.segment_token.as_str()) != Some(&1)
+        {
+            continue;
+        }
+        ctx.charge_entities(1, "project Inventor flat-pattern feature")?;
+        nodes.push(Node {
+            id: model_feature_id(root)?,
+            record: root.id(),
+            ordinal,
+            name: None,
+            suppressed: None,
+            placed: false,
+            below_end: false,
+            flat_pattern: true,
+            holder: WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
+            kind: NodeKind::FlatPattern,
+        });
+        ordinal = ordinal
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
+    }
+    Ok(nodes)
 }
