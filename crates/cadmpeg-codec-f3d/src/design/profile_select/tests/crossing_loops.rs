@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
@@ -112,7 +113,7 @@ fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
         loss.code,
         F3dLossCode::FeatureProfileCrossingLoopAssumed.kind()
     );
-    assert_eq!(work.counts()[4], 1);
+    assert_eq!(work.count(ProfileNotes::CROSSING_LOOP), 1);
     assert!(loss.message.contains("curve-use counts"));
     assert!(loss
         .message
@@ -194,7 +195,7 @@ fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
         loss.code,
         F3dLossCode::FeatureProfileLoopFlagsAssumed.kind()
     );
-    assert_eq!(work.counts()[5], 1);
+    assert_eq!(work.count(ProfileNotes::LOOP_FLAGS), 1);
     assert!(loss.message.contains("DR-124"));
 }
 

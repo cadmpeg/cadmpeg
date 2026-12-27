@@ -60,10 +60,12 @@ fn attribute(key: u64, target: AttributeTarget, payload: Payload) -> SourceAttri
         Payload::Plain => vec![Some(AttributeValue::Integer(3))],
     };
     SourceAttribute {
-        id: AttributeId::mint(format!("test:brep:attribute#{key}")).unwrap(),
-        target: InstanceTarget::new(target),
-        name: "test".into(),
         values,
+        ..SourceAttribute::new(
+            AttributeId::mint(format!("test:brep:attribute#{key}")).unwrap(),
+            InstanceTarget::new(target),
+            "test".into(),
+        )
     }
 }
 

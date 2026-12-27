@@ -34,10 +34,7 @@ pub(in crate::design_v11) fn place(keys: &[&str], z: f64) -> DesignOccurrencePla
 pub(in crate::design_v11) fn path(keys: &[&str]) -> OccurrencePath {
     OccurrencePath(
         keys.iter()
-            .map(|key| PathStep {
-                occurrence: StepRef::Occurrence(occurrence(key)),
-                configuration: None,
-            })
+            .map(|key| PathStep::new(StepRef::Occurrence(occurrence(key))))
             .collect(),
     )
 }

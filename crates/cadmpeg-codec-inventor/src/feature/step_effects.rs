@@ -236,7 +236,7 @@ pub(crate) fn classify(
             .iter()
             .zip(revs.iter())
             .map(|(change, &after_revision)| {
-                let slot = change.new_ref().or_else(|| change.old_ref()).unwrap_or(-1);
+                let slot = change.slot();
                 let before = match change {
                     EntityChange::Insert { .. } => None,
                     _ => change.old_ref().and_then(|revision| archive.get(&revision)),

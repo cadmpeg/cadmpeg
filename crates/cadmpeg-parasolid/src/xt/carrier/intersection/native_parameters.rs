@@ -1168,8 +1168,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 fn extended_jet(jet: &FootJet<2>, past: f64) -> Option<FootJet<2>> {
     let along = jet.partials?[0].get();
     Some(FootJet {
-        point: FinitePoint3::new(jet.point.get().translated(along, past))?,
         partials: jet.partials,
+        ..FootJet::new(FinitePoint3::new(jet.point.get().translated(along, past))?)
     })
 }
 

@@ -75,13 +75,11 @@ where
 }
 
 pub(crate) fn source_object(object: impl Display) -> Result<SourceObjectAssociation, CodecError> {
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("creo"),
-        object_id: NonBlankString::new(object.to_string())
+    Ok(SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("creo"),
+        NonBlankString::new(object.to_string())
             .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-        instance_path: Vec::new(),
-    })
+    ))
 }
 
 pub(crate) fn uniquely_identified_rows<T>(rows: &[T], id: impl Fn(&T) -> u32) -> Vec<&T> {

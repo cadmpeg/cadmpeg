@@ -7,12 +7,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv};
 use cadmpeg_ir::eval::foot::{bounded_pcurve_foot, stored_curve_foot, Foot, FootAxis, FootSearch};
-use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator, SurfacePartials};
+use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::FinitePoint3;
 use std::borrow::Cow;
 
 use super::EPS_PCURVE_SPAN_COMPARE;
@@ -42,14 +42,6 @@ impl FaceCarrier<'_, '_> {
         [u, v]: [f64; 2],
     ) -> Result<Option<FinitePoint3>, ResourceLimit> {
         finite_or_refusal(self.0.point(EvaluationAdmission::Decode(ctx), u, v))
-    }
-
-    fn partials(
-        &self,
-        ctx: &DecodeContext<'_>,
-        [u, v]: [f64; 2],
-    ) -> Result<Option<SurfacePartials<FinitePoint3, FiniteVector3>>, ResourceLimit> {
-        finite_or_refusal(self.0.partials(EvaluationAdmission::Decode(ctx), u, v))
     }
 
     pub(super) fn lifted(
@@ -96,7 +88,12 @@ impl FaceCarrier<'_, '_> {
             search.target,
             seed,
             |uv| self.point(ctx, [uv.u, uv.v]),
-            |uv| self.partials(ctx, [uv.u, uv.v]),
+            |uv| {
+                finite_or_refusal(
+                    self.0
+                        .partials(EvaluationAdmission::Decode(ctx), uv.u, uv.v),
+                )
+            },
         )?;
         Ok(foot.map(Place::from))
     }

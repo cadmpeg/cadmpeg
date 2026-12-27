@@ -20,7 +20,6 @@ use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::geometry::placement::image::Linear;
-use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AttributeId, BodyId, CurveId, EdgeId, FaceId, OccurrenceId, PmiId,
     PointId, ProductDefinitionId, SurfaceId, VertexId,
@@ -28,11 +27,11 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
-use cadmpeg_ir::queries::carrier_use::reach_named_carriers;
+use cadmpeg_ir::queries::carrier_use::{reach_bodies, BodyPart};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
@@ -284,13 +283,8 @@ impl Splitter<'_> {
 
         // Collect all topology, geometry, and procedural carrier IDs used by proto's bodies.
         let index = BodyIndex::new(&self.source.geometry);
-        let mut reached: ReachedIds<'_> = ReachedIds::default();
-        for body_id in &proto.bodies {
-            index.walk(UsedRecord::Body(body_id), |record| {
-                reached.insert(record.as_str())
-            });
-        }
-        reach_named_carriers(self.ctx, &self.source.geometry, &mut reached)?;
+        let reached = reach_bodies(self.ctx, &index, &self.source.geometry, &proto.bodies)?;
+        let source = self.source.geometry.subset(|id| reached.contains(id));
 
         let mut cloned_body_set: HashSet<String> = HashSet::new();
         for body in &self.source.geometry.bodies {
@@ -304,13 +298,11 @@ impl Splitter<'_> {
         }
         macro_rules! register_arena {
             ($arena:ident, $kind:expr) => {
-                for record in &self.source.geometry.$arena {
-                    if reached.contains(record.id.as_str()) {
-                        id_map.insert(
-                            record.id.as_str().to_owned(),
-                            mint_id($kind, record.id.as_str(), &tag),
-                        );
-                    }
+                for record in &source.$arena {
+                    id_map.insert(
+                        record.id.as_str().to_owned(),
+                        mint_id($kind, record.id.as_str(), &tag),
+                    );
                 }
             };
         }
@@ -395,13 +387,10 @@ impl Splitter<'_> {
             IdentityMap::new(|id| Ok(id_map.get(id).map_or(id, String::as_str).to_owned()));
         macro_rules! clone_arena {
             ($arena:ident) => {
-                let mut clones = Vec::new();
-                for record in &self.source.geometry.$arena {
-                    if reached.contains(record.id.as_str()) {
-                        clones.push(record.clone().rewrite_identities(self.ctx, &mut map)?);
-                    }
+                for record in source.$arena {
+                    let clone = record.rewrite_identities(self.ctx, &mut map)?;
+                    self.out.geometry.$arena.push(clone);
                 }
-                self.out.geometry.$arena.extend(clones);
             };
         }
         clone_arena!(points);
@@ -413,15 +402,11 @@ impl Splitter<'_> {
         clone_arena!(subds);
         clone_arena!(vertices);
         clone_arena!(edges);
-        let new_coedge_start = self.out.geometry.coedges.len();
         clone_arena!(coedges);
         clone_arena!(loops);
         clone_arena!(faces);
         clone_arena!(shells);
         clone_arena!(regions);
-
-        // Close any radial rings on cloned coedges whose radial_next was not cloned.
-        close_cloned_rings(&mut self.out.geometry.coedges[new_coedge_start..]);
 
         // Clone bodies with combined transform `factor * orig_transform`.
         for body in &self.source.geometry.bodies {
@@ -462,8 +447,8 @@ impl Splitter<'_> {
                         .cloned()
                         .unwrap_or_else(|| occ_id.clone());
                     steps.push(cadmpeg_ir::design::selection::PathStep {
-                        occurrence: StepRef::Occurrence(mapped),
                         configuration: step.configuration.clone(),
+                        ..cadmpeg_ir::design::selection::PathStep::new(StepRef::Occurrence(mapped))
                     });
                 }
                 let bodies = ib
@@ -477,8 +462,8 @@ impl Splitter<'_> {
                     })
                     .collect();
                 Some(InstanceBodies {
-                    occurrence: OccurrencePath(steps),
                     bodies,
+                    ..InstanceBodies::new(OccurrencePath(steps))
                 })
             })
             .collect();
@@ -504,10 +489,10 @@ impl Splitter<'_> {
     fn clone_metadata(&mut self, id_map: &HashMap<String, String>, tag: &str, key: SimilarityKey) {
         // Appearance bindings (unqualified by path/state).
         for binding in self.orig_appearances {
-            if binding.target.path.is_some() || binding.target.state.is_some() {
+            let Some(entity) = binding.target.current() else {
                 continue;
-            }
-            let Some(new_entity) = remap_appearance_target(&binding.target.entity, id_map) else {
+            };
+            let Some(new_entity) = remap_appearance_target(entity, id_map) else {
                 continue;
             };
             let suffix = format!("{tag}-{}", self.next_meta);
@@ -541,10 +526,10 @@ impl Splitter<'_> {
 
         // Source attributes (unqualified by path/state).
         for attr in self.orig_attributes {
-            if attr.target.path.is_some() || attr.target.state.is_some() {
+            let Some(entity) = attr.target.current() else {
                 continue;
-            }
-            let Some(new_entity) = remap_attribute_target(&attr.target.entity, id_map) else {
+            };
+            let Some(new_entity) = remap_attribute_target(entity, id_map) else {
                 continue;
             };
             let suffix = format!("{tag}-{}", self.next_meta);
@@ -705,33 +690,6 @@ fn resolve_path<'a>(
         info = variants.get(current)?;
     }
     Some(info)
-}
-
-fn close_cloned_rings(coedges: &mut [cadmpeg_ir::topology::Coedge]) {
-    if coedges.is_empty() {
-        return;
-    }
-    let known: HashMap<&str, usize, FastBuildHasher> = coedges
-        .iter()
-        .enumerate()
-        .map(|(i, c)| (c.id.as_str(), i))
-        .collect();
-    let mut by_edge: HashMap<&str, Vec<usize>, FastBuildHasher> = HashMap::default();
-    for (i, c) in coedges.iter().enumerate() {
-        by_edge.entry(c.edge.as_str()).or_default().push(i);
-    }
-    let mut updates = Vec::new();
-    for (i, c) in coedges.iter().enumerate() {
-        if !known.contains_key(c.radial_next.as_str()) {
-            let ring = &by_edge[c.edge.as_str()];
-            let pos = ring.iter().position(|&idx| idx == i).unwrap_or(0);
-            let next = ring[(pos + 1) % ring.len()];
-            updates.push((i, coedges[next].id.clone()));
-        }
-    }
-    for (i, next_id) in updates {
-        coedges[i].radial_next = next_id;
-    }
 }
 
 macro_rules! remap_id {
@@ -941,58 +899,10 @@ fn prune_orphaned_prototypes(
         .collect();
 
     if !dropped_bodies.is_empty() {
-        let index = BodyIndex::new(&owned.geometry);
-        let mut dropped_reached: ReachedIds<'_> = ReachedIds::default();
-        for body_id in &dropped_bodies {
-            index.walk(UsedRecord::Body(body_id), |record| {
-                dropped_reached.insert(record.as_str())
-            });
-        }
-        reach_named_carriers(ctx, &owned.geometry, &mut dropped_reached)?;
-
-        let mut kept_reached: ReachedIds<'_> = ReachedIds::default();
-        for body in &owned.geometry.bodies {
-            if !dropped_bodies.contains(&body.id) {
-                index.walk(UsedRecord::Body(&body.id), |record| {
-                    kept_reached.insert(record.as_str())
-                });
-            }
-        }
-        reach_named_carriers(ctx, &owned.geometry, &mut kept_reached)?;
-
-        let exclusive: HashSet<String> = dropped_reached
-            .into_iter()
-            .filter(|id| !kept_reached.contains(id))
-            .map(str::to_owned)
-            .collect();
-        dropped_ids.extend(exclusive.iter().cloned());
-
-        owned
-            .geometry
-            .bodies
-            .retain(|body| !dropped_bodies.contains(&body.id));
-        macro_rules! retain_arena {
-            ($arena:ident) => {
-                owned
-                    .geometry
-                    .$arena
-                    .retain(|record| !exclusive.contains(record.id.as_str()));
-            };
-        }
-        retain_arena!(regions);
-        retain_arena!(shells);
-        retain_arena!(faces);
-        retain_arena!(loops);
-        retain_arena!(coedges);
-        retain_arena!(edges);
-        retain_arena!(vertices);
-        retain_arena!(points);
-        retain_arena!(surfaces);
-        retain_arena!(curves);
-        retain_arena!(pcurves);
-        retain_arena!(subds);
-        retain_arena!(procedural_surfaces);
-        retain_arena!(procedural_curves);
+        let part = BodyPart::new(ctx, &owned.geometry, &dropped_bodies)?;
+        let exclusive: HashSet<String> = part.alone.into_iter().map(str::to_owned).collect();
+        owned.geometry.cut_to(|id| !exclusive.contains(id));
+        dropped_ids.extend(exclusive);
     }
 
     owned
@@ -1112,4 +1022,59 @@ fn sort_arenas(ir: &mut CadIr) {
         ir.model.attributes,
         ir.model.pmi,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{prune_orphaned_prototypes, CadIr, HashSet, OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::examples::unit_cube;
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+
+    #[test]
+    fn a_body_that_stays_keeps_a_closed_radial_ring_without_the_dropped_body() {
+        let mut ir = unit_cube().expect("the example builds");
+        let twin = ir
+            .to_canonical_json()
+            .expect("the example has a text")
+            .replace("synthetic:cube:", "synthetic:twin:");
+        let twin = CadIr::from_json(&twin).expect("the text reads").geometry;
+        let own = ir.geometry.coedges.len();
+        let edge = ir.geometry.coedges[0].edge.clone();
+        ir.geometry.append(twin);
+        ir.geometry.coedges[own].edge = edge;
+        let after = ir.geometry.coedges[0].radial_next.clone();
+        let beyond = std::mem::replace(&mut ir.geometry.coedges[own].radial_next, after);
+        ir.geometry.coedges[0].radial_next = ir.geometry.coedges[own].id.clone();
+        let far = ir.geometry.coedges.iter_mut().find(|at| at.id == beyond);
+        let far = far.expect("the ring of the edge has a second use");
+        far.radial_next = far.id.clone();
+
+        let mut original = ir.clone();
+        for (at, body) in ir.geometry.bodies.iter().enumerate() {
+            let id = ProductDefinitionId::mint(format!("test:step:definition#{at}"));
+            let id = id.expect("identity grammar");
+            let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
+            definition.bodies.push(body.id.clone());
+            original.model.product_definitions.push(definition);
+            let occurrence = OccurrenceId::mint(format!("test:step:occurrence#{at}"));
+            let occurrence = occurrence.expect("identity grammar");
+            original
+                .model
+                .occurrences
+                .push(Occurrence::new(occurrence, id, None));
+        }
+        let mut owned = original.clone();
+        owned.model.occurrences.truncate(1);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        prune_orphaned_prototypes(&ctx, &original, &HashSet::new(), &mut owned)
+            .expect("the walk stays within its limits");
+
+        let geometry = &owned.geometry;
+        assert_eq!(geometry.bodies.len(), 1);
+        let held: HashSet<_> = geometry.coedges.iter().map(|at| &at.id).collect();
+        assert_eq!(held.len(), own);
+        for coedge in &geometry.coedges {
+            assert!(held.contains(&coedge.radial_next), "{}", coedge.id);
+        }
+    }
 }

@@ -693,11 +693,8 @@ fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
         } else {
             positions.insert(nested.clone(), occurrence.overrides.len());
             occurrence.overrides.push(NestedOverride {
-                path: nested,
                 transform: Some(*transform),
-                suppressed: None,
-                visible: None,
-                representation: None,
+                ..NestedOverride::new(nested)
             });
         }
     }

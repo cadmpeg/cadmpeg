@@ -1232,13 +1232,28 @@ of a sketch curve:
   111 bytes before the end of the coordinate-system object) projects onto
   `(0, 0)` of the sketch frame.
 - A proxy carrying the five-byte tag `0xC8 0x04 0x93 0x48 0x00` at offset 16
-  with selector `0x20` and equal source object identifiers at offsets 368 and
-  396 naming a `ReferencePlaneObject` perpendicular to the sketch plane whose
-  stored origin projects onto `(0, 0)` of the sketch frame.
+  (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
+  selector `0x20` and equal source object identifiers either at offsets 368
+  and 396 (non-extended header) or in duplicated `0x10 0x80000000` typed
+  slots at 176 and 148 bytes before the end of the proxy, naming a
+  `ReferencePlaneObject` perpendicular to the sketch plane whose stored origin
+  projects onto `(0, 0)` of the sketch frame.
+- A proxy carrying the five-byte tag `0xC8 0x02 0x93 0x43 0x02` at offset 16
+  (or offset 20 when bit `0x80000000` is set in the offset-8 flags word) with
+  selector `0x1` and equal source object identifiers in duplicated
+  `0x10 0x80000000` typed slots at 176 and 148 bytes before the end of the
+  proxy matching the `u32` immediately after the five-byte tag, naming a
+  `CLSID_JMCoordinateSystem`. When the coordinate-system origin projects onto
+  `(0, 0)` of the sketch frame, the proxy projects as
+  `Operand::Frame(PrincipalEntity::Origin)`. When the coordinate system is
+  unlisted and lies at the world origin `(0, 0, 0)`, it projects as
+  `Operand::Model` selecting `PickTarget::Principal` with
+  `PrincipalEntity::Origin`, verified against the projected origin coordinates
+  in the sketch frame.
 
 When the other operand's keypoint satisfies the coincidence or alignment
-relation against `(0, 0)` in sketch coordinates, the proxy projects as
-`Operand::Frame(PrincipalEntity::Origin)`.
+relation against the projected origin in sketch coordinates, the proxy
+projects as that operand.
 
 A `CLSID_JIntersect2d` object has 38 bytes and places a keypoint at the
 intersection of two curves:
@@ -1479,9 +1494,13 @@ The decoder assumes that the extent ends where the profile sweep meets the
 body and charges `feature.limit-body-assumed`. An identifier without a stored
 body charges `feature.selection-unread`. All forms charge
 `feature.limit-planes-assumed` for the limit reading and the native pick, except
-for two limit planes that the final body confirms. The final body confirms them
-when it holds, for each plane, a planar face that lies on that plane and names
-the feature as its producer (§12.1).
+for two limit planes that the final body confirms. The final body confirms a
+limit plane when it holds a planar face that names the feature as its producer
+(§12.1) and either lies on that plane, or also names a later draft feature
+(§7.8) whose cached planar pick witness lies on that limit plane while the
+resulting face contains the hinge line (the intersection of the witness plane
+and the draft neutral plane) and tilts from the witness plane by the draft
+angle.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -2465,7 +2484,9 @@ the navigator lists before the group stays unresolved and reports
 A reference plane stores a `Double Value Object` identifier at offset 438.
 The referenced scalar is the construction selector.
 Object identifiers at offsets 466, 494
-and 522 select construction parents. A parent can be a reference plane or
+and 522 select construction parents. Optional dimension or
+`Double Value Object` parameter, side, and mode scalar slots lie at offsets
+550, 578, and 606. A parent can be a reference plane or
 a topology proxy. Those offsets apply when the slot header `(0x10, 0x80000000)`
 lies at offset 430 (older releases). When the slot header lies at offset 433,
 the selector is at offset 441, the three parent slots are at offsets 469, 497
@@ -2479,7 +2500,7 @@ uses the stored X-axis when it is finite, unit length, and orthogonal to the
 normal within `1e-6`, and records the display width and height in millimetres
 as `solidedge:plane-width` and `solidedge:plane-height` in `source_settings`.
 
-In the offset-441 layout, selector `11` with a first parent, no second parent,
+In both layouts, selector `11` with a first parent, no second parent,
 no third parent, a finite offset parameter, and side `1` or `2` records
 `parallel-offset` in `solidedge:plane-construction-method`; selector `12` with
 a first parent, no third parent, and a finite angle parameter (modulo
@@ -2913,14 +2934,15 @@ when the stored normal opposes the neutral principal normal). A `JAsmRefPlane`
 whose plane geometry does not match this layout charges
 `assembly.ref-plane-pick-assumed`.
 
-For an active planar relation without free-offset flag bit `0x4` where at least
-one operand is a placed occurrence and any zero-reference operand carries a
-readable `JAsmRefPlane`, the transformed planes are parallel with normal sense
-matching flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the
-first plane's normal equals the stored offset; the decoder emits a `Coincident`
-joint with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when
-the offset is non-zero. Planar relations with flag bit `0x4` (free offset)
-remain native records only. For an active 56-byte or 64-byte axial relation
+For an active planar relation where at least one operand is a placed
+occurrence and any zero-reference operand carries a readable `JAsmRefPlane`,
+and the transformed planes are parallel with normal sense matching flag bit
+`0x2`: when free-offset flag bit `0x4` is set, the decoder emits a `Parallel`
+joint with `Alignment::Opposed` or `Alignment::Aligned`; when bit `0x4` is
+clear and their signed distance `(p2 - p1) · n1` along the first plane's
+normal equals the stored offset, the decoder emits a `Coincident` joint with
+`Alignment::Opposed` or `Alignment::Aligned` and `offset` set when the offset
+is non-zero. For an active 56-byte or 64-byte axial relation
 between two placed occurrences, the transformed axes are parallel: a zero
 offset with collinear axes emits a `Concentric` joint without an alignment
 sense, and a positive parallel-axis offset matching the perpendicular distance
@@ -3655,7 +3677,37 @@ polyline can depart from the supports by more than the body's linear
 resolution. Each vertex of an edge lies on that intersection within the
 stated tolerances of the vertex and the edge, and so can lie off the polyline
 by the polyline's departure. The chart may stop short of a vertex or run past
-it. Limit records carry a type character and a counted
+it.
+
+Where a support is a BLEND_SURF or its BLEND_BOUND, the intersection has one of
+two forms. If the other support is a surface on which the ball rolls, the two
+surfaces are tangent along the edge, and the edge is the path of the ball's
+contact with that surface (a rail). Each point of a rail is the point of the
+support closest to a ball centre, and that centre is one blend radius from both
+supports of the blend. If the other support is another surface, the edge is the
+section of the ball's envelope with it. The other support of a rail can be a
+surface node that is not the support node of the blend but states the same
+surface. Thus the decoder finds a rail from the geometry: the contact lies on
+the other support and the two normals are parallel.
+
+The decoder moves a chart onto its supports and adds points to its chords. The
+supports are analytic surfaces, B-surfaces, swept surfaces, offsets of swept
+surfaces, and constant-radius blends. Where a support is a swept surface, an
+offset of one, or a blend, these rules apply:
+
+- The end points of the chart stay as stored. With a blend, all stored points
+  stay. The stated departure includes the distance of these points from the
+  intersection.
+- A chart that stops short of an edge vertex continues to that vertex. If the
+  vertex is further from the intersection than both the stated fit bound and the
+  departure of the stored chart, the chart ends on the intersection beside it.
+- The chart stays as stored if one of its points does not reach both supports,
+  if a moved chord advances by less than a tenth of the stored chord, or if the
+  result departs further from the intersection than the stored chart.
+- A blend that rolls on another blend of nonzero radius, or between parallel
+  supports, has no refined chart.
+
+Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 

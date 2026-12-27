@@ -16,8 +16,9 @@ use cadmpeg_core::CodecError;
 use crate::pointer::{self, read_at as read_xmt};
 use crate::records::node_type;
 use crate::records::PrimaryRecords;
+use crate::stream;
+use crate::stream::{DescriptionKind, TransmitForm, NODE_SEQUENCE_TERMINATOR};
 use crate::xmt::{NonNullXmt, XmtTarget};
-use crate::xt::stream::{self, DescriptionKind, TransmitForm, NODE_SEQUENCE_TERMINATOR};
 
 use super::attribute_action::AttributeAction;
 use super::attribute_nodes;

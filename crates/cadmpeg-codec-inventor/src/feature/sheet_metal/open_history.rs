@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 use crate::feature::edge_selection::historical;
@@ -81,10 +82,10 @@ fn selectors_by_token<'a>(
             if record.type_id != crate::sketch::projection::SELECTOR_TYPE {
                 continue;
             }
-            let selector = match historical::parse(ctx, record.payload, version) {
-                Ok(Some(selector)) => selector,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Ok(None) | Err(_) => continue,
+            let Some(selector) =
+                readable(historical::parse(ctx, record.payload, version))?.flatten()
+            else {
+                continue;
             };
             if historical::links(
                 &selector,

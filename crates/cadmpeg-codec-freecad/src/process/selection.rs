@@ -73,7 +73,7 @@ pub(super) fn source(entries: Vec<(Option<u32>, Picked)>) -> Option<GeometrySour
         .map(|(workpiece, picks)| {
             Some(WorkpieceSelection {
                 workpiece,
-                selection: ordered_selection(picks)?,
+                ..WorkpieceSelection::new(ordered_selection(picks)?)
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -84,16 +84,15 @@ pub(super) fn points(points: Vec<FinitePoint3>) -> GeometrySource {
     GeometrySource::Points(
         points
             .into_iter()
-            .map(|point| ProcessConstruction {
-                workpiece: None,
-                construction: Construction::<kinds::Point> {
+            .map(|point| {
+                ProcessConstruction::new(Construction::<kinds::Point> {
                     inputs: Vec::new(),
                     after: Vec::new(),
                     solution: None,
                     mode: None,
                     resolved: Some(point),
                     resolved_in: BTreeMap::new(),
-                },
+                })
             })
             .collect(),
     )

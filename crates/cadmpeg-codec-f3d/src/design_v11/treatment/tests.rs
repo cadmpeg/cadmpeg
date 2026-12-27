@@ -93,11 +93,10 @@ fn seeds<O: MemberOrder>(selection: &Selection<O>) -> Vec<i64> {
         panic!("expected a rule")
     };
     let seeds = terms[0].seeds.as_slice().to_vec();
-    names(&Selection::<O> {
-        at: selection.at.clone(),
-        picks: Picks::Named(Members::new(seeds).unwrap()),
-        native: None,
-    })
+    names(&Selection::<O>::new(
+        selection.at.clone(),
+        Picks::Named(Members::new(seeds).unwrap()),
+    ))
 }
 
 fn constant_set(record: u32, group: u32, owner: u32) -> Value {
@@ -1432,10 +1431,9 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
     assert!(resolved.is_none());
     assert_eq!(
         terms[0].seeds.as_slice()[1].resolution,
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound
+        )))
     );
 }
 

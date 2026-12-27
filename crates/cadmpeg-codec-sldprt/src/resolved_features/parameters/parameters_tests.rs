@@ -10,7 +10,8 @@ use crate::records::{
     FeatureContent, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use crate::test_support::records::history_feature;
+use crate::resolved_features::stream_votes::StreamVotes;
+use crate::test_support::records::{boss, dimension_lane, history_feature};
 use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
 
@@ -140,7 +141,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
         archive_class: None,
         archive_object_id: None,
     });
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert_eq!(histories[0].features[0].parameters["D1"], "2");
     assert_eq!(histories[0].features[0].parameters["D2"], "");
 
@@ -159,7 +160,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
         offset: u64::try_from(declaration).unwrap(),
         name: relation.into(),
     });
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert!(!histories[0].features[0].parameters.contains_key("D2"));
 
     let count_relation = "sgLinearPattCntDim";
@@ -170,7 +171,7 @@ fn a_recovered_ambiguous_real_keeps_its_unread_parameter() {
     lane.native_payload[declaration + 6..94].copy_from_slice(count_relation.as_bytes());
     lane.classes[0].offset = u64::try_from(declaration).unwrap();
     lane.classes[0].name = count_relation.into();
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert!(!histories[0].features[0].parameters.contains_key("D2"));
 }
 
@@ -295,7 +296,7 @@ fn explicit_sketch_dimension_scalar_preserves_display_outside_object_range() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    enrich_history_parameters(&mut histories, [&lane], true);
+    enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
     assert_eq!(
         histories[0].features[0].parameters["D1"],
         "<MOD-DIAM>7.1374"
@@ -497,7 +498,7 @@ fn extrude_depths_take_their_stored_metres_over_the_inch_display() {
             configurations: Vec::new(),
             features: vec![extrude(end_condition, end_condition_2)],
         }];
-        enrich_history_parameters(&mut histories, [&lane], true);
+        enrich_history_parameters(&mut histories, [&lane], true, &mut StreamVotes::default());
         histories.remove(0).features.remove(0).parameters
     };
 
@@ -510,4 +511,31 @@ fn extrude_depths_take_their_stored_metres_over_the_inch_display() {
     let one_sided = enriched("Blind", None);
     assert_eq!(one_sided["D1"], "38.1mm");
     assert_eq!(one_sided["D2"], "6");
+}
+
+#[test]
+fn a_dimension_takes_the_value_of_the_active_configuration() {
+    let lanes = [("0", 0.01), ("1", 0.02)].map(|(slot, metres)| dimension_lane(slot, metres));
+    for (active, shown) in [(Some(0), "10mm"), (Some(1), "20mm"), (None, "10mm")] {
+        let mut histories = [boss()];
+        let mut votes = StreamVotes::new(active);
+        enrich_history_parameters(&mut histories, &lanes, false, &mut votes);
+        assert_eq!(histories[0].features[0].parameters["D1"], shown);
+        assert_eq!(votes.loss().is_some(), active.is_none());
+
+        let mut histories = [boss()];
+        let stated = cadmpeg_core::nonblank_literal!("D1");
+        let parameters = &mut histories[0].features[0].parameters;
+        parameters.insert(stated, "15mm".into());
+        enrich_history_parameters(&mut histories, &lanes, true, &mut votes);
+        let shown = if active.is_some() { shown } else { "15mm" };
+        assert_eq!(histories[0].features[0].parameters["D1"], shown);
+    }
+
+    let mut unread = lanes;
+    unread[0].scalars[0].value = None;
+    let mut histories = [boss()];
+    let mut votes = StreamVotes::new(Some(0));
+    enrich_history_parameters(&mut histories, &unread, false, &mut votes);
+    assert_eq!(histories[0].features[0].parameters["D1"], "");
 }

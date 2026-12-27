@@ -244,7 +244,7 @@ fn an_unchanged_enriched_history_writes_its_source_member() {
         b"\x86<Keywords Name=\"Part\"><Feature Name=\"Split1\" id=\"11\"/></Keywords>".to_vec();
     let retained = [(&histories[0], "Keywords".to_owned(), source.clone())];
     let mut losses = Vec::new();
-    let written = crate::history::write::keywords::history_member(
+    let written = crate::writer::history_text::keywords::history_member(
         &histories[0],
         "Keywords",
         &retained,

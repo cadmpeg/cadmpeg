@@ -30,11 +30,11 @@ enum DatumJoin {
 
 fn datum_join(
     label_roster_complete: bool,
-    tag_label_count: usize,
+    unique_tag_label: bool,
     datum_indices: &HashMap<String, Option<usize>>,
     identification: &str,
 ) -> DatumJoin {
-    if !label_roster_complete || tag_label_count != 1 {
+    if !label_roster_complete || !unique_tag_label {
         return DatumJoin::Separate;
     }
     match datum_indices.get(identification) {
@@ -66,15 +66,11 @@ pub(in crate::decode) fn transfer(
     let label_roster_complete = sections
         .iter()
         .all(|(_, outcome)| outcome.label_roster_complete());
-    let mut tag_label_counts = BTreeMap::<String, usize>::new();
+    let mut unique_tag_labels = BTreeMap::new();
     for (_, outcome) in &sections {
-        let DatumTagOutcome::Decoded { tags, .. } = outcome else {
-            continue;
-        };
-        for tag in tags {
-            *tag_label_counts
-                .entry(tag.identification.clone())
-                .or_default() += 1;
+        if let DatumTagOutcome::Decoded { tags, .. } = outcome {
+            let labels = tags.iter().map(|tag| (tag.identification.clone(), ()));
+            cadmpeg_core::decode::extend_unique(&mut unique_tag_labels, labels);
         }
     }
 
@@ -127,10 +123,7 @@ pub(in crate::decode) fn transfer(
                     let target = selected.faces();
                     let join = datum_join(
                         label_roster_complete,
-                        tag_label_counts
-                            .get(&tag.identification)
-                            .copied()
-                            .unwrap_or_default(),
+                        unique_tag_labels.get(&tag.identification) == Some(&Some(())),
                         &datum_indices,
                         &tag.identification,
                     );

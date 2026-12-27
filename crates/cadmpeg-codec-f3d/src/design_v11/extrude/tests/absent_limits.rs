@@ -50,22 +50,9 @@ fn resolved(id: FeatureId, mut stated: Stated, absent: bool) -> Stated {
         withdraw(&mut stated.operation);
     }
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.design.features.push(Feature {
-        unstated: None,
-        id,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: stated.operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
+    ir.design
+        .features
+        .push(Feature::new(id, FeatureDefinition::new(stated.operation)));
     take_absent_limits(
         &mut ir.design,
         &mut stated.absent_limits,
