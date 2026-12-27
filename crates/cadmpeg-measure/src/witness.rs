@@ -35,7 +35,7 @@ use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Face};
 
-use crate::body::closure;
+use crate::body::shell_closed;
 use crate::boundary::EdgeGeometry;
 use crate::boundary::FaceFrame;
 use crate::budget::PassAllowance;
@@ -284,17 +284,22 @@ impl<'ir> WitnessInput<'_, 'ir> {
         faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
         votes: &mut Votes<'ir>,
     ) -> Result<bool, ResourceLimit> {
-        let mut groups: BTreeMap<&'ir str, &'ir str> = faces
+        let members: Vec<&'ir str> = faces
             .iter()
             .filter(|(_, result)| {
                 result.verdict == Verdict::Unconfirmed
                     && matches!(result.chart, Some(Chart::Sphere(_)))
             })
-            .map(|(id, _)| (*id, *id))
+            .map(|(id, _)| *id)
             .collect();
+        let index_of: FastMap<&'ir str, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| (id, index))
+            .collect();
+        let mut parent: Vec<usize> = (0..members.len()).collect();
         let mut witnesses: BTreeMap<&'ir str, &'ir str> = BTreeMap::new();
-        let members: Vec<&'ir str> = groups.keys().copied().collect();
-        for face_id in members {
+        for (face_index, &face_id) in members.iter().enumerate() {
             let Some(face) = self.owners.face(face_id) else {
                 continue;
             };
@@ -312,29 +317,29 @@ impl<'ir> WitnessInput<'_, 'ir> {
                     let Some(other_face) = self.opposite_face(face_id, face, coedge) else {
                         continue;
                     };
+                    let Some(&other_index) = index_of.get(other_face) else {
+                        continue;
+                    };
                     let (Some(first), Some(second)) = (faces.get(face_id), faces.get(other_face))
                     else {
                         continue;
                     };
                     let key = (coedge.edge.as_str(), face_id, other_face);
-                    if !groups.contains_key(other_face)
-                        || !same_sphere(first, second)
+                    if !same_sphere(first, second)
                         || self.linked_vote(votes, key, first, second)? != Some(Vote::Agree)
                     {
                         continue;
                     }
-                    let keep = group_of(&groups, face_id);
-                    let merged = group_of(&groups, other_face);
-                    groups.insert(merged, keep);
+                    cadmpeg_ir::disjoint_set::union(&mut parent, face_index, other_index);
                     witnesses.insert(face_id, coedge.edge.as_str());
                     witnesses.insert(other_face, coedge.edge.as_str());
                 }
             }
         }
-        let mut components: BTreeMap<&'ir str, Vec<&'ir str>> = BTreeMap::new();
-        for face in groups.keys() {
+        let mut components: BTreeMap<usize, Vec<&'ir str>> = BTreeMap::new();
+        for (index, &face) in members.iter().enumerate() {
             components
-                .entry(group_of(&groups, face))
+                .entry(cadmpeg_ir::disjoint_set::root(&mut parent, index))
                 .or_default()
                 .push(face);
         }
@@ -490,7 +495,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
         outer: bool,
     ) -> Option<(&'ir str, Verdict)> {
         let shell_faces = self.owners.stated_shell_faces(&shell.id);
-        if shell_faces.is_empty() || !closure(self.owners, faces, self.edges, shell).closed() {
+        if !shell_closed(self.owners, faces, self.edges, shell) {
             return None;
         }
         let handedness = match self.placements.get(body) {
@@ -506,12 +511,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
                 return None;
             };
             let sigma = handedness * sign(result.row.orientation.declared_normal);
-            let area = result
-                .row
-                .measures
-                .area
-                .measured()
-                .map_or(0.0, |area| area.value().value.get());
+            let area = result.row.measures.area.measured()?.value().value.get();
             error += flux.declared.volume_error() + area * result.tau_b;
             if result.verdict == Verdict::Unconfirmed {
                 if unconfirmed.is_some() {
@@ -536,14 +536,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
             _ => None,
         }
     }
-}
-
-fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir str {
-    let mut current = face;
-    while let Some(parent) = groups.get(current).filter(|parent| **parent != current) {
-        current = parent;
-    }
-    current
 }
 
 fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
@@ -698,5 +690,101 @@ mod tests {
                 "{allowance}"
             );
         }
+    }
+
+    #[test]
+    fn shell_sign_refuses_to_settle_when_a_face_area_is_missing() {
+        use crate::face::{FaceFlux, FaceInput};
+        use crate::reason::UnavailableReason;
+        use crate::value::{Quantity, Unavailable};
+
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let owners = Owners::new(&ir);
+        let ctx = service_context();
+        let pass = PassAllowance::new(1 << 30);
+        let identity = Placement::identity();
+        let mut edges = fast_map();
+        for edge in &ir.geometry.edges {
+            let slice = pass.edge_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            };
+            edges.insert(
+                edge.id.as_str(),
+                measure_edge(&eval, &owners, edge, &Ok(identity), Work::Row).unwrap(),
+            );
+        }
+        let mut faces = fast_map();
+        let body = &ir.geometry.bodies[0];
+        let shell = &ir.geometry.shells[0];
+        for face in &ir.geometry.faces {
+            let slice = pass.face_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            };
+            let input = FaceInput {
+                work: Work::Body,
+                owners: &owners,
+                edges: &edges,
+                fidelity: None,
+                body: Some(body.id.as_str()),
+                placement: Ok(identity),
+                flux_origin: Some(cadmpeg_ir::math::Point3::new(-5.0, -5.0, -5.0)),
+            };
+            let mut result = input
+                .measure(&eval, face, crate::face::FaceNeeds::Report)
+                .unwrap();
+            result.verdict = super::Verdict::Confirmed;
+            faces.insert(face.id.as_str(), result);
+        }
+        let first_id = ir.geometry.faces[0].id.as_str();
+        let second_id = ir.geometry.faces[1].id.as_str();
+        for face in &ir.geometry.faces {
+            let entry = faces.get_mut(face.id.as_str()).unwrap();
+            entry.flux = Some(Ok(FaceFlux {
+                declared: crate::flux::Flux::ZERO,
+                complement: None,
+            }));
+        }
+        let target = faces.get_mut(first_id).unwrap();
+        target.verdict = super::Verdict::Unconfirmed;
+        let sigma = super::sign(target.row.orientation.declared_normal);
+        let mut decl = crate::flux::Flux::ZERO;
+        decl.value[0] = 10.0 * sigma;
+        let mut comp = crate::flux::Flux::ZERO;
+        comp.value[0] = 10.0 * sigma;
+        target.flux = Some(Ok(FaceFlux {
+            declared: decl,
+            complement: Some(comp),
+        }));
+        let established_missing_area = faces.get_mut(second_id).unwrap();
+        established_missing_area.row.measures.area = Quantity::Unavailable(Unavailable::new(
+            UnavailableReason::QuadratureNotConverged,
+            Some(second_id),
+            "missing area",
+        ));
+        established_missing_area.tau_b = 100.0;
+
+        let slice = pass.face_slice();
+        let placements = fast_map();
+        let input = WitnessInput {
+            owners: &owners,
+            edges: &edges,
+            pass: &pass,
+            eval: Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            },
+            placements: &placements,
+        };
+        assert_eq!(
+            input.shell_sign(&faces, shell, body.id.as_str(), true),
+            None
+        );
     }
 }

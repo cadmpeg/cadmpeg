@@ -983,7 +983,7 @@ fn decode_stream(
     let accumulated_geometry = std::mem::take(&mut state.ir.geometry);
     let accumulated_model = std::mem::take(&mut state.ir.model);
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&state.ir.geometry);
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(&state.ir.geometry);
     let mut intersection_index = IntersectionIncidenceIndex::default();
     let parsed_nurbs = match pass.host.hooks.replay_solves() {
         Some(solves) => {
@@ -1559,7 +1559,7 @@ fn resolve_stream_offsets(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
     saved: &BTreeMap<u32, (SurfaceId, f64)>,
     pending_offsets: &mut Vec<(usize, OffsetSurface)>,
 ) -> Result<(), CodecError> {
@@ -1614,7 +1614,7 @@ fn emit_blend_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,
@@ -2255,7 +2255,7 @@ fn emit_intersections(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
     intersections: StreamIntersections,
 ) -> Result<(), CodecError> {
     let StreamIntersections {
@@ -2893,7 +2893,7 @@ fn emit_swept_and_spun_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,

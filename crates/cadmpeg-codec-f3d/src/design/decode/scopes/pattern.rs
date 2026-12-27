@@ -736,11 +736,7 @@ fn payload_suffix(
         return None;
     }
     let seed_group = named(suffix::SEED_GROUP)?;
-    if !scope
-        .reference_members()
-        .values()
-        .any(|index| *index == seed_group)
-    {
+    if !scope.names_record(seed_group) {
         return None;
     }
     suppressed_keys(bytes, count_at).map(|(keys, _)| keys)
@@ -1585,11 +1581,7 @@ fn exact_legacy_circular_pattern_axis(
         let mut selection_record_index = None;
         for _ in 0..selection_count {
             let selection = marked_record_reference(bytes, view.position())?;
-            if !scope
-                .reference_members()
-                .values()
-                .any(|value| value == &selection)
-            {
+            if !scope.names_record(selection) {
                 return None;
             }
             selection_record_index.get_or_insert(selection);

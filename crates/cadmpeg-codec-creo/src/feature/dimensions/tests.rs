@@ -22,6 +22,19 @@ fn positive(value: f64) -> PositiveReal {
 }
 
 #[test]
+fn basfulldata_depth_uses_the_owned_type_62_value() {
+    let (bytes, _) = dim_array(b"", &[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(LATER)]);
+    let mut payload = b"#BasFullData\n".to_vec();
+    payload.extend(bytes);
+    let read = dimensions(&payload);
+    assert_eq!(super::sweep_depth(&read, 0x64), Some(positive(15.0)));
+    assert_eq!(super::sweep_depth(&read, 0x59), None);
+    let mut duplicate = read.clone();
+    duplicate.extend(read);
+    assert_eq!(super::sweep_depth(&duplicate, 0x64), None);
+}
+
+#[test]
 fn prototype_and_positional_rows_share_field_order() {
     let (bytes, starts) = dim_array(
         b"",

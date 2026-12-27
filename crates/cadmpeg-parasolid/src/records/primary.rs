@@ -486,6 +486,47 @@ impl<'a> PrimaryRecords<'a> {
         }
     }
 
+    /// Report whether `stream` frames at least one node record without
+    /// framing the remainder of an established-base stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an embedded field name is outside printable ASCII.
+    pub fn has_record(stream: &'a [u8]) -> Result<bool, CodecError> {
+        Self::has_sequence_record(stream, Sequence::Transmit)
+    }
+
+    /// Report whether a `MESH FILE` stream frames at least one node record
+    /// without framing the remainder of an established-base stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an embedded field name is outside printable ASCII.
+    pub fn has_mesh_record(stream: &'a [u8]) -> Result<bool, CodecError> {
+        Self::has_sequence_record(stream, Sequence::Mesh)
+    }
+
+    fn has_sequence_record(stream: &'a [u8], sequence: Sequence) -> Result<bool, CodecError> {
+        match header(stream, sequence) {
+            HeaderRead::NotPrimary | HeaderRead::UnestablishedBase { .. } => Ok(false),
+            HeaderRead::Assumed(header, body_offset) => {
+                Ok(Self::frame_body(stream, header, body_offset, true)?
+                    .is_some_and(|records| records.is_complete() && !records.records().is_empty()))
+            }
+            HeaderRead::Framed(header, body_offset) => {
+                let mut view = View::over_retained(stream);
+                if view.seek(body_offset).is_none() {
+                    return Ok(false);
+                }
+                let mut schemas = BTreeMap::<u16, Rc<SchemaPlan>>::new();
+                Ok(matches!(
+                    step(&mut view, header, &mut schemas)?,
+                    Step::Record(_)
+                ))
+            }
+        }
+    }
+
     fn read_sequence(stream: &'a [u8], sequence: Sequence) -> Result<PrimaryRead<'a>, CodecError> {
         let (header, body_offset) = match header(stream, sequence) {
             HeaderRead::NotPrimary => return Ok(PrimaryRead::NotPrimary),
