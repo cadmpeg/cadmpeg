@@ -6247,6 +6247,9 @@ line carrier. A linear pcurve with constant `u` through a cylindrical or
 conical face chart defines an exact generator line. Every positional and
 labeled path for that curve which maps through a placed face chart must produce
 the same ordered model-space endpoint pair and the same analytic carrier.
+When these carriers agree only within the precision of the stored samples, the
+path of a planar face gives the carrier. The stored angle of a curved face has
+an error that grows with the radius.
 A constant-`v` cylindrical path defines a circle. A constant-`v` conical path
 defines a circle for equal radial scales and an ellipse for unequal radial
 scales. Constant-`u` spherical paths define meridian circles and constant-`v`
