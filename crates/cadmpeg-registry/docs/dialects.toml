@@ -818,7 +818,7 @@ witness = "code:crates/cadmpeg-codec-sldprt/src/dialect.rs"
 # `complete = false`: the CATIA V5 storage-family space is not published.
 [format.catia]
 complete = false
-aliases = ["catpart"]
+aliases = ["catpart", "catproduct", "catdrawing"]
 
 [[dialect]]
 # `Variant::StandardNested` (variant.rs:16), selected when
