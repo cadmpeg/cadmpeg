@@ -206,4 +206,4 @@ fn a_reversed_coincident_boundary_curve_uses_the_certified_interval() {
 
 mod lacking_parts;
 mod slits;
-pub(super) mod stale;
+pub(crate) mod stale;

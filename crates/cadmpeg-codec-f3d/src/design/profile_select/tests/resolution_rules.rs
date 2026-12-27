@@ -75,7 +75,7 @@ fn line_entity(sketch_id: &SketchId, name: &str, start: Point2, end: Point2) -> 
     )
 }
 
-pub(super) fn circle_entity(
+pub(crate) fn circle_entity(
     sketch_id: &SketchId,
     name: &str,
     center: Point2,

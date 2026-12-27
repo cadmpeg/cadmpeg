@@ -417,11 +417,11 @@ fn lifted(mut topology: AsmHistoricalTopology, lift: f64) -> AsmHistoricalTopolo
     for row in &mut topology.curve_axes {
         row.origin.z += lift;
     }
-    for row in &mut topology.face_envelopes {
+    for row in &mut *topology.face_envelopes {
         row.low.z += lift;
         row.high.z += lift;
     }
-    for row in &mut topology.edge_envelopes {
+    for row in &mut *topology.edge_envelopes {
         row.low.z += lift;
         row.high.z += lift;
     }
