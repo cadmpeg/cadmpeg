@@ -652,6 +652,8 @@ struct AnalyticScalars {
     axis: [f64; 3],
     reference: [f64; 3],
     sizes: [f64; 2],
+    /// Whether a standard surface states the axis. A sphere does not.
+    keeps_axis: bool,
 }
 
 type AnalyticKey = (
@@ -695,6 +697,7 @@ impl AnalyticScalars {
             axis: (*frame.axis().as_raw()).into(),
             reference: (*frame.reference().as_raw()).into(),
             sizes,
+            keeps_axis: !matches!(solved, SolvedSurfaceGeometry::Sphere(_)),
         })
     }
 
@@ -716,10 +719,9 @@ impl AnalyticScalars {
         })
     }
 
-    /// What a standard surface has in common with its record. A standard sphere
-    /// states no axis.
-    fn key(&self, sphere: bool) -> AnalyticKey {
-        let axis = if sphere { [0.0; 3] } else { self.axis };
+    /// What a standard surface has in common with its record.
+    fn key(&self) -> AnalyticKey {
+        let axis = if self.keeps_axis { self.axis } else { [0.0; 3] };
         (
             self.form,
             [self.position, axis].map(value_bits),
@@ -756,12 +758,6 @@ fn refine_consolidated_analytic_surfaces(
 ) -> HashMap<usize, usize> {
     use crate::families::b2::records as b2;
 
-    let is_sphere = |surface: &SurfaceGeometry| {
-        matches!(
-            surface,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_))
-        )
-    };
     let cylinders = b2::b2_cylinders_from_records(bytes, records)
         .map(|cylinder| (cylinder.surface_geometry(), cylinder.pos));
     let cones = b2::b2_cones_from_records(bytes, records).filter_map(|cone| {
@@ -782,7 +778,7 @@ fn refine_consolidated_analytic_surfaces(
             continue;
         };
         let known = exact
-            .entry(narrowed.key(is_sphere(&surface)))
+            .entry(narrowed.key())
             .or_insert_with(|| Some((stated, surface, pos)));
         if known
             .as_ref()
@@ -797,7 +793,7 @@ fn refine_consolidated_analytic_surfaces(
         let Some(coarse) = AnalyticScalars::of(surface) else {
             continue;
         };
-        if let Some(Some((_, geometry, pos))) = exact.get(&coarse.key(is_sphere(surface))) {
+        if let Some(Some((_, geometry, pos))) = exact.get(&coarse.key()) {
             *surface = geometry.clone();
             refined.insert(index, *pos);
         }
@@ -961,12 +957,12 @@ mod consolidated_analytic_refinement_tests {
     fn two_cylinder_records_that_differ_by_rounding_are_one_cylinder() {
         let height = 204.742_192_348_499_3_f64;
         let turn = std::f64::consts::TAU * 2.0;
-        let record = |height: f64, frame: [f64; 3]| {
+        let record = |height: f64, mask: u8, frame: &[f64]| {
             let mut scalars = frame.to_vec();
             scalars.extend([2.0, 0.0, turn, -4.0, 5.0]);
             crate::test_support::test_b2::b2_cylinder_record(
                 [1.0, height, 3.0],
-                0x19,
+                mask,
                 &scalars,
                 &[0x07],
             )
@@ -980,7 +976,7 @@ mod consolidated_analytic_refinement_tests {
             2.0,
         ));
         let refined = |second: Vec<u8>| {
-            let mut bytes = record(height, [1.0, 0.0, 1.0]);
+            let mut bytes = record(height, 0x19, &[1.0, 0.0, 1.0]);
             bytes.extend(second);
             let records = crate::wire::records::consolidated_records(&bytes);
             assert_eq!(
@@ -990,11 +986,11 @@ mod consolidated_analytic_refinement_tests {
             refine_consolidated_analytic_surfaces(&bytes, &records, &mut [coarse.clone()])
         };
         assert_eq!(
-            refined(record(height.next_down(), [1.0, 0.0, 1.0])),
+            refined(record(height.next_down(), 0x19, &[1.0, 0.0, 1.0])),
             [(0, 0)].into()
         );
         // The same cylinder with another reference direction has another chart.
-        assert!(refined(record(height, [0.6, 0.8, 1.0])).is_empty());
+        assert!(refined(record(height, 0x09, &[0.6, 0.8, -0.8, 0.6])).is_empty());
     }
 
     #[test]
