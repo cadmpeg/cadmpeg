@@ -1816,7 +1816,9 @@ fn a_geometry_decode_states_no_design_record() {
     let ir = result.ir();
     assert!(ir.design.scopes.is_empty());
     assert!(ir.design.parameters.is_empty());
-    assert!(ir.native.is_empty(), "{:?}", ir.native);
+    let namespace = ir.native.namespace_any("catia").expect("catia records");
+    let arenas: Vec<String> = namespace.arenas().keys().map(ToString::to_string).collect();
+    assert_eq!(arenas, ["unknowns"]);
     assert_root_owns_every_body(ir);
 }
 

@@ -937,6 +937,14 @@ pub(super) fn record_arenas(native: &CatiaNative, coverage: &mut Coverage) {
                 .map(|incidence| incidence.allocations.len())
                 .sum(),
         ),
+        (
+            key::DECODED_ZERO_ENTITY_VERTEX_OWNER_BINDING_COUNT,
+            native
+                .zero_entity_vertex_incidences
+                .iter()
+                .filter(|incidence| incidence.vertex_record.is_some())
+                .count(),
+        ),
         (key::DECODED_OBJECT_GRAPH_COUNT, native.object_graphs.len()),
         (
             key::DECODED_LEGACY_ENTITY_RUN_COUNT,

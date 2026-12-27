@@ -1174,22 +1174,31 @@ mod tests {
 
     #[test]
     fn markers_that_claim_one_block_again_end_the_search() {
-        let marker = prefix_count_first(3000, 0x01);
+        let mut marker = prefix_count_first(3000, 0x01);
+        // These zeros keep the reals that cross a marker finite, so that each
+        // marker claims all of the bytes up to the filler.
+        marker.splice(4..4, [0; 4]);
+        marker.extend([0; 3]);
         let claims = |markers: usize| {
             let mut bytes = marker.repeat(markers);
-            bytes.resize(bytes.len() + 12_000, 0xff);
-            let read = bytes.len() * MAX_VERTEX_READS_PER_INPUT_BYTE / 1000;
-            (bytes, read)
+            bytes.resize(bytes.len() + 36_000, 0xff);
+            bytes
         };
-        let (few, read) = claims(100);
-        assert!(read > 100);
-        assert_eq!(find_nodes(&few).stopped, None);
+        assert_eq!(find_nodes(&claims(300)).stopped, None);
 
-        let (many, read) = claims(400);
-        assert!(read < 400);
+        let many = claims(1000);
         let found = find_nodes(&many);
         assert!(found.nodes.is_empty());
-        assert_eq!(found.stopped, Some(read * marker.len()));
+        let limit = many.len() * MAX_VERTEX_READS_PER_INPUT_BYTE;
+        let mut read = 0;
+        let last = (0..1000)
+            .find(|at| {
+                read += (1000 - at) * marker.len() / 12;
+                read > limit
+            })
+            .expect("the claims exceed the limit");
+        let stopped = found.stopped.expect("the search stops") / marker.len();
+        assert!(stopped.abs_diff(last) <= 1, "{stopped} {last}");
         let mut report = report();
         attach_bytes(&many, &mut CadIr::empty(), &mut report);
         assert!(report

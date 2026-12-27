@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Indexed visualization-point tables and the trim chains they declare.
 
-use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
+use cadmpeg_core::decode::{bounded_len, index_from_u32, View, WorkBudget};
 
 use crate::layout::indexed_visualization_point_row as point_row;
 use crate::layout::surfacic_face_mesh_marker as mesh_marker;
@@ -307,6 +307,8 @@ pub(crate) fn raw_rows(
     count: usize,
     budget: &WorkBudget,
 ) -> Option<Vec<[f32; 3]>> {
+    let remaining = source.len().checked_sub(*position)?;
+    bounded_len(u64::try_from(count).ok()?, point_row::LEN, remaining)?;
     let mut rows = Vec::new();
     for _ in 0..count {
         let row = [
@@ -346,6 +348,8 @@ pub(crate) fn compressed_rows(
     *position = position.checked_add(count.checked_add(3)? / 4)?;
     let scalar_count = scalar_count(source, position)?;
     let scalars = *position;
+    let remaining = source.len().checked_sub(scalars)?;
+    bounded_len(u64::try_from(scalar_count).ok()?, 4, remaining)?;
     let mut rows = Vec::new();
     let mut previous = [0.0f32; 3];
     let mut used = 0usize;
