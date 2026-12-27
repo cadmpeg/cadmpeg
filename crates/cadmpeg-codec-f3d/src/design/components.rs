@@ -32,6 +32,7 @@ use cadmpeg_f3d_native::records::feature::{
 };
 use cadmpeg_f3d_native::records::identity::is_chainable;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 
 pub(crate) struct LocalComponentSources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -747,7 +748,7 @@ impl<'a> Projector<'a> {
             let transform = match construction.placement_for(source.reference.target) {
                 Some(placement) if neutral_affine(placement.value()).is_some() => {
                     let value = placement.value();
-                    if !posed && value != carrier_transform {
+                    if !posed && !placements_agree(value, carrier_transform) {
                         self.derived.scope_placements.push(occurrence.as_str());
                     }
                     value

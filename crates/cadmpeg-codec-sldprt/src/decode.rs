@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, Product, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -2041,10 +2042,9 @@ fn merge_virtual_component_bodies(
             continue;
         }
         let _depth = ctx.enter_nested("decode SolidWorks virtual component document")?;
-        let nested = match container::scan(ctx, View::over_retained(section.payload())) {
-            Ok(nested) => nested,
-            Err(limit @ CodecError::ResourceLimit(_)) => return Err(limit),
-            Err(_) => continue,
+        let Some(nested) = readable(container::scan(ctx, View::over_retained(section.payload())))?
+        else {
+            continue;
         };
         for part in &nested.given_up {
             given_up.push(part.clone().nested_in(ctx, section.source_stream())?);
@@ -2082,14 +2082,10 @@ fn merge_virtual_component_bodies(
                 .with_mesh_file(stream.mesh_file())
             })
             .collect::<Vec<_>>();
-        match decode_bodies(ctx, &bodies, section.source_stream()) {
-            Ok(mut brep) => {
-                brep.qualify_ids(ctx, &section.site_key())?;
-                bind_opaque_geometry(&mut brep, &section.native_id());
-                merge_brep(decoded, brep)?;
-            }
-            Err(limit @ CodecError::ResourceLimit(_)) => return Err(limit),
-            Err(_) => {}
+        if let Some(mut brep) = readable(decode_bodies(ctx, &bodies, section.source_stream()))? {
+            brep.qualify_ids(ctx, &section.site_key())?;
+            bind_opaque_geometry(&mut brep, &section.native_id());
+            merge_brep(decoded, brep)?;
         }
     }
     Ok(())
@@ -4491,13 +4487,8 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
     let mut taken = decoded.take_losses();
     let s = &decoded.stats;
     let mut losses = Vec::new();
-    let faces: std::collections::BTreeMap<_, _> = decoded
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.shell))
-        .collect();
-    let loops: std::collections::BTreeMap<_, _> =
-        decoded.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+    let face_shells = (decoded.faces.iter().map(|face| (&face.id, &face.shell))).collect();
+    let loop_shells = cadmpeg_ir::topology::owners::loops_from_faces(&face_shells, &decoded.loops);
     // An edge on a point, as at the pole of a sphere, bounds one face only.
     let points: HashSet<_> = decoded
         .curves
@@ -4519,10 +4510,7 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
         if point_edges.contains(&coedge.edge) {
             continue;
         }
-        if let Some(shell) = loops
-            .get(&coedge.owner_loop)
-            .and_then(|face| faces.get(face))
-        {
+        if let Some(shell) = loop_shells.get(&coedge.owner_loop) {
             *uses.entry((*shell, &coedge.edge)).or_insert(0usize) += 1;
         }
     }

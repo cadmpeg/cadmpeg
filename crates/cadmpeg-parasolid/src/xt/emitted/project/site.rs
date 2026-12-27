@@ -19,6 +19,7 @@ use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::eval::foot::{self, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::periods::{lifted, LoopWalk};
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 
 fn ordered_fits<I: Sync, T: Send>(
     ctx: &DecodeContext<'_>,
@@ -995,12 +996,12 @@ fn restate_refined_chart_pcurves(
         Option<(cadmpeg_ir::geometry::pcurve::PcurveGeometry, f64)>,
     );
     let edges: HashMap<_, _> = brep.edges.iter().map(|edge| (&edge.id, edge)).collect();
-    let loop_faces: HashMap<_, _> = brep.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
     let face_surfaces: HashMap<_, _> = brep
         .faces
         .iter()
         .map(|face| (&face.id, &face.surface))
         .collect();
+    let loop_surfaces = loops_from_faces(&face_surfaces, &brep.loops);
     let surfaces: HashMap<_, _> = brep
         .surfaces
         .iter()
@@ -1042,9 +1043,8 @@ fn restate_refined_chart_pcurves(
         else {
             continue;
         };
-        let Some(&surface) = loop_faces
+        let Some(&surface) = loop_surfaces
             .get(&coedge.owner_loop)
-            .and_then(|face| face_surfaces.get(*face))
             .and_then(|surface| surfaces.get(*surface))
         else {
             continue;
@@ -3042,11 +3042,7 @@ fn coedge_pcurves_on_caches(
         .iter()
         .map(|face| (&face.id, &face.surface))
         .collect();
-    let loop_surfaces: HashMap<_, _> = brep
-        .loops
-        .iter()
-        .filter_map(|lp| Some((&lp.id, *faces.get(&lp.face)?)))
-        .collect();
+    let loop_surfaces = loops_from_faces(&faces, &brep.loops);
     let blend_loops: std::collections::HashSet<_> = brep
         .faces
         .iter()

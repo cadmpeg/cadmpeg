@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
@@ -30,12 +31,10 @@ pub(in crate::f3z) fn resolve(
     if ctx.depth() != DecodeDepth::Design || !ctx.wants(Product::ModelingHistory) {
         return Ok(Followed::default());
     }
-    let derives = match decode_external_derives(scan) {
-        Ok(derives) if derives.is_empty() => return Ok(Followed::default()),
-        Ok(derives) => derives,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Followed::default()),
-    };
+    let derives = readable(decode_external_derives(scan))?.unwrap_or_default();
+    if derives.is_empty() {
+        return Ok(Followed::default());
+    }
     let table = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
         Ok(Some(table)) => table,
         Ok(None) => return Ok(Followed::default()),

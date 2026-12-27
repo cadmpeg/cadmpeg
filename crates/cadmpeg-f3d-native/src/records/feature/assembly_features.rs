@@ -10,7 +10,7 @@ use crate::layout::local_component_occurrence_sourced_prefix as sourced_prefix;
 use crate::records::identity::{Located, IDENTITY_MATRIX};
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::ids::OccurrenceId;
 use serde::{Deserialize, Serialize};
@@ -605,7 +605,7 @@ impl DesignDerivedInstanceConstruction {
             .map(|entry| entry.placement);
         let first = placements.next()?;
         placements
-            .all(|placement| placement.value() == first.value())
+            .all(|placement| placements_agree(placement.value(), first.value()))
             .then_some(first)
     }
 }
@@ -946,11 +946,21 @@ impl DesignComponentOccurrence {
     /// Whether another frame places the same component at the same pose under
     /// the same owner.
     pub fn states_as(&self, other: &Self) -> bool {
-        let pose = |occurrence: &Self| occurrence.transform().map(|matrix| matrix.value);
         self.component_record_index == other.component_record_index
             && self.owner_entity == other.owner_entity
             && self.occurrence_ordinal() == other.occurrence_ordinal()
-            && pose(self) == pose(other)
+            && self.stands_at(other.pose())
+    }
+
+    /// Whether this occurrence stands at `placement`. An occurrence that
+    /// stores no matrix stands at the identity.
+    pub fn stands_at(&self, placement: SketchPlacementMatrix) -> bool {
+        self.pose().agrees_with(placement)
+    }
+
+    fn pose(&self) -> SketchPlacementMatrix {
+        self.transform()
+            .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value)
     }
 
     pub fn is_class_256_first_matrix(&self) -> bool {

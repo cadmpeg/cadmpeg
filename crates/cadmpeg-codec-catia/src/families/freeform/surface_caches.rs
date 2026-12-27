@@ -21,10 +21,12 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{FaceId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 
@@ -79,10 +81,10 @@ pub(crate) fn complete(
     ir: &mut CadIr,
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<HashSet<SurfaceId>, CodecError> {
     let open = open_surfaces(ir);
     if open.is_empty() {
-        return Ok(());
+        return Ok(HashSet::new());
     }
     let points = boundary_points(ctx, ir, &open)?;
     let mut cached = HashSet::new();
@@ -177,7 +179,7 @@ pub(crate) fn complete(
                 .with_count(u64_from_index(left.len())),
         );
     }
-    Ok(())
+    Ok(cached)
 }
 
 fn is_open(surface: &Surface) -> bool {
@@ -251,12 +253,8 @@ fn boundary_points(
     let faces = open
         .iter()
         .flat_map(|(surface, faces)| faces.iter().map(move |face| (face, surface)))
-        .collect::<BTreeMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .filter_map(|item| Some((&item.id, *faces.get(&item.face)?)))
-        .collect::<BTreeMap<_, _>>();
+        .collect::<HashMap<_, _, FastBuildHasher>>();
+    let loops = loops_from_faces(&faces, &geometry.loops);
     let mut users = BTreeMap::<_, BTreeSet<&SurfaceId>>::new();
     for coedge in &geometry.coedges {
         if let Some(surface) = loops.get(&coedge.owner_loop) {

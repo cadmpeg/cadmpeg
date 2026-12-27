@@ -1880,14 +1880,6 @@ pub(crate) mod paramesh_collection_owner_v17 {
 /// Offsets are relative to the primary indexed header. The paired class-261 header starts at offset 671; the frame carries two standard operand transforms and a two-locator path run.
 /// ```
 pub(crate) mod assembly_class_406_261_scope_671 {
-    /// Offset of `first_operand_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const FIRST_OPERAND_REFERENCE: usize = 28;
-    /// Offset of `first_operand_transform` (`f64[16]`, little-endian). Spec §Assembly operands.
-    pub(crate) const FIRST_OPERAND_TRANSFORM: usize = 40;
-    /// Offset of `second_operand_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const SECOND_OPERAND_REFERENCE: usize = 168;
-    /// Offset of `second_operand_transform` (`f64[16]`, little-endian). Spec §Assembly operands.
-    pub(crate) const SECOND_OPERAND_TRANSFORM: usize = 180;
     /// Offset of `first_locator_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const FIRST_LOCATOR_REFERENCE: usize = 388;
     /// Offset of `second_locator_reference` (`bytes[11]`). Spec §Assembly operands.
@@ -1906,14 +1898,8 @@ pub(crate) mod assembly_class_383_258_scope_1011 {
     pub(crate) const LEN: usize = 1011;
     /// Offset of `first_operand_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const FIRST_OPERAND_REFERENCE: usize = 28;
-    /// Offset of `first_operand_transform` (`f64[16]`, little-endian). Spec §Assembly operands.
-    pub(crate) const FIRST_OPERAND_TRANSFORM: usize = 40;
     /// Offset of `second_operand_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const SECOND_OPERAND_REFERENCE: usize = 168;
-    /// Offset of `second_operand_transform` (`f64[16]`, little-endian). Spec §Assembly operands.
-    pub(crate) const SECOND_OPERAND_TRANSFORM: usize = 180;
-    /// Offset of `standard_tail_marker` (`bytes[4]`). Spec §Assembly operands.
-    pub(crate) const STANDARD_TAIL_MARKER: usize = 308;
 }
 
 /// Byte offsets for the `assembly_class_388_266_scope_968` record.
@@ -1932,10 +1918,6 @@ pub(crate) mod assembly_class_388_266_scope_968 {
     pub(crate) const SCOPE_FLAGS_VALUE: [u8; 6] = [0x01, 0x00, 0x00, 0x00, 0x00, 0x01];
     /// Offset of `first_operand_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const FIRST_OPERAND_REFERENCE: usize = 28;
-    /// Offset of `first_operand_transform` (`f64[16]`, little-endian). Spec §Assembly operands.
-    pub(crate) const FIRST_OPERAND_TRANSFORM: usize = 40;
-    /// Offset of `second_operand_reference` (`bytes[11]`). Spec §Assembly operands.
-    pub(crate) const SECOND_OPERAND_REFERENCE: usize = 168;
     /// Offset of `second_operand_transform` (`f64[16]`, little-endian). Spec §Assembly operands.
     pub(crate) const SECOND_OPERAND_TRANSFORM: usize = 180;
     /// Offset of `operand_path_locator_count` (`u32`, little-endian). Spec §Assembly operands.
@@ -3468,8 +3450,6 @@ pub(crate) mod base_feature_class_377_prefix {
     pub(crate) const REFERENCE_COUNT_VALUE: u32 = 0x0000_0001;
     /// Offset of `generic_scope_reference_marker` (`u8`). Spec §3.1.
     pub(crate) const GENERIC_SCOPE_REFERENCE_MARKER: usize = 243;
-    /// Stated value of `generic_scope_reference_marker` (`u8`). Spec §3.1.
-    pub(crate) const GENERIC_SCOPE_REFERENCE_MARKER_VALUE: u8 = 1;
     /// Offset of `generic_scope_reference_record` (`u32`, little-endian). Spec §3.1.
     pub(crate) const GENERIC_SCOPE_REFERENCE_RECORD: usize = 244;
     /// Offset of `history_state_id` (`u32`, little-endian). Spec §3.1.
@@ -3728,8 +3708,12 @@ pub(crate) mod base_feature_wide_shifted_zero_body {
     pub(crate) const ZERO_RUN_9: usize = 11;
     /// Offset of `zero_body_marker` (`u8`). Spec §3.1.
     pub(crate) const ZERO_BODY_MARKER: usize = 20;
-    /// Offset of `zero_run_15` (`bytes[15]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_15: usize = 21;
+    /// Offset of `prologue_zero_run_8` (`bytes[8]`). Spec §3.1.
+    pub(crate) const PROLOGUE_ZERO_RUN_8: usize = 21;
+    /// Offset of `prologue_flag` (`u8`). Spec §3.1.
+    pub(crate) const PROLOGUE_FLAG: usize = 29;
+    /// Offset of `prologue_zero_run_6` (`bytes[6]`). Spec §3.1.
+    pub(crate) const PROLOGUE_ZERO_RUN_6: usize = 30;
     /// Offset of `shared_metadata_marker` (`u8`). Spec §3.1.
     pub(crate) const SHARED_METADATA_MARKER: usize = 36;
     /// Offset of `shared_metadata_record` (`u64`, little-endian). Spec §3.1.
@@ -6437,8 +6421,6 @@ pub(crate) mod component_insert_scope_283_262_257 {
     pub(crate) const REFERENCE_COUNT: usize = 125;
     /// Offset of `reference_marker` (`u8`). Spec §3.1.
     pub(crate) const REFERENCE_MARKER: usize = 129;
-    /// Offset of `reference_record_index` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const REFERENCE_RECORD_INDEX: usize = 130;
     /// Offset of `feature_ordinal` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FEATURE_ORDINAL: usize = 180;
     /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §3.1.
@@ -6469,14 +6451,6 @@ pub(crate) mod component_insert_scope_283_262_385 {
     pub(crate) const ZERO_AFTER_NULL_GUID: usize = 250;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REFERENCE_COUNT: usize = 253;
-    /// Offset of `reference_marker` (`u8`). Spec §3.1.
-    pub(crate) const REFERENCE_MARKER: usize = 257;
-    /// Offset of `reference_record_index` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const REFERENCE_RECORD_INDEX: usize = 258;
-    /// Offset of `feature_ordinal` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const FEATURE_ORDINAL: usize = 308;
-    /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const PREVIOUS_HISTORY_STATE_ID: usize = 339;
 }
 
 /// Byte offsets for the `component_insert_carrier_334_prefix` record.
@@ -11691,18 +11665,6 @@ pub(crate) mod captured_position_prefix {
 pub(crate) mod captured_position_row {
     /// Record length in bytes. Spec §Captured component positions.
     pub(crate) const LEN: usize = 13;
-}
-
-/// Byte offsets for the `captured_position_matrix` record.
-///
-/// Spec §Captured component positions. Record length 128 B.
-///
-/// ```text
-/// Offsets are relative to the first coefficient after matrix marker 0.
-/// ```
-pub(crate) mod captured_position_matrix {
-    /// Record length in bytes. Spec §Captured component positions.
-    pub(crate) const LEN: usize = 128;
 }
 
 /// Byte offsets for the `captured_position_suffix` record.

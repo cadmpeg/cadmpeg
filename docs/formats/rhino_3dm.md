@@ -2601,7 +2601,10 @@ minor >= 2:  linetype referenced index i32
 minor >= 3:  plot color, plot weight f64
 minor >= 4:  bool locked
 minor >= 5:  layer UUID
-minor >= 6:  parent UUID, bool expanded
+minor >= 6:  parent UUID, bool expanded (only when writer version > 200505110;
+             opennurbs_layer.cpp:779 notes that files written at 200505110 may
+             carry invalid parent/expanded fields, so minor version alone cannot
+             establish presence without the writer-version stamp)
 minor >= 7:  [rendering attributes](#84-rendering-attributes)
 minor >= 8:  display-material UUID
 minor == 9:   two obsolete u8 style fields
@@ -2905,10 +2908,16 @@ selected via `MaterialSource`; `opennurbs_3dm_attributes.h:146-148`), and 3
 parent color for an instance-definition member (resolved from the parent
 reference's attributes, or the parent's layer per-viewport color when the
 parent also uses `color_from_layer`; `opennurbs_3dm_attributes.cpp:2508-2523`)
-or layer color for another object. When the decoder lacks the material or
-parent attributes at object-attribute resolution time, those two sources remain
-unresolved with a scan diagnostic. Other values retain the raw selector, leave
-neutral color unset, and emit a typed degradation loss.
+or layer color for another object. When an object selects `color_from_material`,
+the decoder reads the material table lazily and resolves the diffuse color of
+the material indexed by `material_source` (`0` layer `render_material_index`,
+`1` object `material_index`, `3` parent for a definition member or layer
+otherwise). A missing or ambiguous material index, or a `color_from_parent` /
+`material_from_parent` reference on a definition member inspected outside an
+instance placement, remains unresolved with a diagnostic; during instance
+expansion, `color_from_parent` inherits the parent reference's effective color.
+Other values retain the raw selector, leave neutral color unset, and emit a
+typed degradation loss.
 
 A nil object UUID means that the record stores no identity. CADIR decision: the
 source order and offset of the record then key the object, without a loss.
@@ -3801,6 +3810,8 @@ the expected channel byte count. Minor gates are:
 minor >= 2: i32 packed texture rotation
 minor >= 3: texture-mapping UUID, compressed surface parameters (2×f64/vertex)
 minor >= 4 and writer version >= 200606010:
+  (opennurbs_mesh.cpp:2694 requires the writer-version stamp; minor version
+  alone cannot distinguish pre-cutoff from post-cutoff tail layouts)
   anonymous mapping tag
   minor >= 5: manifold, oriented, solid bytes
   minor >= 6: ngon-present byte and optional ngon chunk
@@ -4188,8 +4199,16 @@ i32 face material channel
 ```
 
 An explicit neutral outer or inner boundary role selects loop type 1 or 2.
-When the role is unspecified, the first loop of a face is outer and the other
-loops are inner.
+When a face states a single loop with an unspecified role, that sole boundary
+is outer (type 1). When a face states multiple loops and any role is unspecified, the writer
+determines the unique outer loop from parameter-space strict containment (area,
+bounding box, point-in-polygon, and non-intersecting boundary checks), or for
+a non-planar two-loop tube band whose two single-coedge loops span the full
+surface `u` domain at distinct constant `v` values places the lower-`v` ring
+first. It orders that outer loop first in `face.m_li`, writes the other loops
+as inner (type 2), and never falls back to neutral list order. A multi-loop
+face whose outer loop cannot be uniquely determined from parameter-space
+containment is refused.
 
 A band is a face on a cylinder or a cone whose coedges carry no pcurve. Its
 two loops are stated in full. Each loop is one closed edge on a circle about

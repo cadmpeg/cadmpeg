@@ -163,3 +163,104 @@ fn vertex_color_and_uniform_opacity_expand_to_corners() {
         assert_eq!(values, [[1., 0., 0., 0.25], [0., 1., 0., 0.25], [0., 0., 1., 0.25], [1., 0., 0., 0.75], [0., 0., 1., 0.75], [1., 1., 0., 0.75]]);
     });
 }
+
+#[test]
+fn a_primvar_with_a_wrong_element_size_or_count_is_dropped() {
+    let faces = "int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]";
+    for (values, metadata) in [
+        (
+            "(0, 0), (1, 1)",
+            "interpolation = \"constant\"\nelementSize = 2",
+        ),
+        ("(0, 0), (1, 1)", "interpolation = \"constant\""),
+        (
+            "(0, 0), (1, 1), (0, 1), (1, 0)",
+            "interpolation = \"faceVarying\"",
+        ),
+        (
+            "(0, 0), (1, 1), (0, 1)",
+            "interpolation = \"faceVarying\"\nelementSize = 3",
+        ),
+        ("(0, 0)", "interpolation = 42"),
+    ] {
+        with_mesh(
+            &format!("{faces}\ntexCoord2f[] primvars:st = [{values}] (\n{metadata}\n)"),
+            |mesh| {
+                assert_eq!(mesh.texture_coordinates, [], "{values} {metadata}");
+                assert_eq!(mesh.dropped_texture_coordinates, ["st"]);
+            },
+        );
+    }
+    with_mesh(
+        &format!("{faces}\nnormal3f[] primvars:normals = [(0, 0, 1), (1, 0, 0), (0, 1, 0), (0, 0, 1)] (\ninterpolation = \"faceVarying\"\n)"),
+        |mesh| assert_eq!((mesh.normals, mesh.dropped_normals), (Normals::None, true)),
+    );
+}
+
+#[test]
+fn face_varying_values_follow_the_stored_indices_of_a_mesh_whose_last_face_is_cut_off() {
+    let normals = "normal3f[] primvars:normals = [(0, 0, 1), (1, 0, 0), (0, 1, 0), (0, 0, 1)] (\ninterpolation = \"faceVarying\"\n)";
+    with_mesh(
+        &format!(
+            "int[] faceVertexCounts = [3, 3]\nint[] faceVertexIndices = [0, 1, 2, 0]\n{normals}"
+        ),
+        |mesh| {
+            assert_eq!(mesh.rejected_faces, 1);
+            assert!(!mesh.dropped_normals);
+            assert_eq!(
+                mesh.normals,
+                Normals::Corner(vec![[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+            );
+        },
+    );
+}
+
+#[test]
+fn the_display_color_of_a_prim_that_is_no_mesh_follows_its_indices() {
+    let colors = "color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)]";
+    let green = Some([0.0, 1.0, 0.0, 1.0]);
+    for (body, expected) in [
+        (
+            format!("{colors}\nint[] primvars:displayColor:indices = [1]"),
+            (green, false),
+        ),
+        (colors.to_owned(), (None, true)),
+        (
+            "color3f[] primvars:displayColor = []".to_owned(),
+            (None, false),
+        ),
+        (format!("{colors} (\nelementSize = 2\n)"), (None, true)),
+        (
+            "color3f[] primvars:displayColor = [(0, 1, 0)] (\ninterpolation = \"vertex\"\n)"
+                .to_owned(),
+            (green, false),
+        ),
+    ] {
+        crate::schema::tests::with_prim(&body, |prim, issues| {
+            assert_eq!(super::display_color(prim, issues), expected, "{body}");
+        });
+    }
+}
+
+#[test]
+fn a_face_subset_index_that_names_no_face_is_reported() {
+    let faces = "int[] faceVertexCounts = [3, 3, 2, 9]\nint[] faceVertexIndices = [0, 1, 2, 0, 2, 3, 0, 1]\nint[] holeIndices = [1]";
+    for (indices, reported) in [
+        ("[0, -1]", true),
+        ("[0, 999]", true),
+        ("[0, 1, 2, 3]", false),
+    ] {
+        let subset =
+            format!("{faces}\ndef GeomSubset \"S\"\n{{\n    int[] indices = {indices}\n}}");
+        with_layer(&mesh_layer(&subset), |stage, issues| {
+            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+            assert_eq!(mesh.subsets[0].triangles, [0]);
+            assert!(mesh.dropped_subsets.is_empty());
+            let malformed = issues
+                .malformed
+                .iter()
+                .any(|(path, _)| path == "/M/S.indices");
+            assert_eq!(malformed, reported, "{indices}");
+        });
+    }
+}
