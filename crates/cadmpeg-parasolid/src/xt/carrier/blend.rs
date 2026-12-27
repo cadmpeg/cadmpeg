@@ -2468,8 +2468,9 @@ fn section_contact_direction_with_index_and_budget(
         contact_seeds,
         geometry_budget,
     )?;
+    let linear = index.ir().tolerances.linear.get();
     if let Some(point) = spine_lane {
-        if touches_ball(index, query.spine, (query.center, query.radius), point) {
+        if touches_ball((query.center, query.radius), point, linear) {
             return Ok(unit(point));
         }
     }
@@ -2478,20 +2479,9 @@ fn section_contact_direction_with_index_and_budget(
     Ok(solved.or_else(|| spine_lane.and_then(unit)))
 }
 
-/// Whether `contact` lies one radius from the ball centre, within the tolerance
-/// of the spine. A row of a coarse spine can name another point of the support.
-fn touches_ball(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    spine: &CurveId,
-    (center, radius): (Point3, f64),
-    contact: Point3,
-) -> bool {
-    let tolerance = index
-        .ir()
-        .tolerances
-        .linear
-        .get()
-        .max(curve_fit_tolerance_with_index(index, spine));
+/// Whether `contact` lies one radius from the ball centre. A row of a coarse
+/// spine can name another point of the support.
+fn touches_ball((center, radius): (Point3, f64), contact: Point3, tolerance: f64) -> bool {
     (Point3::distance(contact, center) - radius).abs() <= tolerance
 }
 
@@ -2782,8 +2772,33 @@ fn blend_boundary_point_with_index_and_budget(
         return Ok(None);
     };
     let center = model_curve_point_with_index_and_budget(index, spine, parameter, geometry_budget)?;
-    if center.is_some_and(|center| !touches_ball(index, spine, (center, radius), point)) {
-        return Ok(None);
+    if let Some(center) = center {
+        let linear = index.ir().tolerances.linear.get();
+        if !touches_ball((center, radius), point, linear) {
+            let near = touches_ball(
+                (center, radius),
+                point,
+                linear.max(curve_fit_tolerance_with_index(index, spine)),
+            );
+            let query = BallContactQuery {
+                support,
+                spine,
+                parameter,
+                center,
+                radius,
+            };
+            if !near
+                || solved_contact_direction_with_index_and_budget(
+                    index,
+                    &query,
+                    depth + 1,
+                    geometry_budget,
+                )?
+                .is_some()
+            {
+                return Ok(None);
+            }
+        }
     }
     geometry_budget
         .blend_frame_cache()
@@ -5261,7 +5276,52 @@ fn blend_rail_start_at_points(
             stations.push(station);
         }
     }
+    let nodes = coarse_spine_nodes_between(index, spine, &stations);
+    if !nodes.is_empty() {
+        let start = blend_rail_start_with_index_and_budget(
+            index,
+            surface,
+            &nodes,
+            depth,
+            &geometry_budget,
+        )?;
+        if start.is_some() {
+            return Ok(start);
+        }
+    }
     blend_rail_start_with_index_and_budget(index, surface, &stations, depth, &geometry_budget)
+}
+
+/// The nodes of a spine between the outermost of `stations`, where the spine
+/// states a fit tolerance above the linear tolerance. Such a spine runs through
+/// the ball centres at its nodes only, and a section between them can place a
+/// contact beyond the other one.
+fn coarse_spine_nodes_between(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    spine: &CurveId,
+    stations: &[f64],
+) -> Vec<f64> {
+    if curve_fit_tolerance_with_index(index, spine) <= index.ir().tolerances.linear.get() {
+        return Vec::new();
+    }
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = index
+        .curves(spine.as_str(), cadmpeg_ir::index::StandardIndex)
+        .and_then(|curve| curve.geometry.solved())
+    else {
+        return Vec::new();
+    };
+    let first = stations.iter().copied().fold(f64::INFINITY, f64::min);
+    let last = stations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut nodes: Vec<_> = nurbs
+        .knots()
+        .as_slice()
+        .iter()
+        .copied()
+        .filter(|knot| (first..=last).contains(knot))
+        .collect();
+    nodes.dedup();
+    let stride = nodes.len().div_ceil(RAIL_ORDER_STATIONS).max(1);
+    nodes.into_iter().step_by(stride).collect()
 }
 
 fn settled_blend_rail_start(
