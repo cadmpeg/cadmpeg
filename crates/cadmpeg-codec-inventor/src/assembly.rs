@@ -501,23 +501,19 @@ pub(crate) fn project_component_instances(
             .iter()
             .filter_map(|state| state.placement_key.map(|key| (key, state))),
     );
-    let mut linked_states = std::collections::HashMap::new();
-    for (key, state) in grounding_keys {
-        if let Some(state) = state {
-            linked_states.insert(
-                cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes()),
-                (state.flags, 0usize),
-            );
-        }
-    }
-    for placement in placements.values().flatten() {
-        if let Some((_, count)) = placement
-            .component_digest()
-            .and_then(|d| linked_states.get_mut(d))
-        {
-            *count += 1;
-        }
-    }
+    let linked_flags = grounding_keys
+        .into_iter()
+        .filter_map(|(key, state)| {
+            let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes());
+            Some((digest, state?.flags))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let placed_once = cadmpeg_core::decode::unique_keys(
+        placements
+            .values()
+            .flatten()
+            .filter_map(|placement| placement.component_digest()),
+    );
     let mut suppressed_flagged = 0;
     let mut projection = OccurrenceBuilder::default();
     for source in instances {
@@ -538,9 +534,10 @@ pub(crate) fn project_component_instances(
             .copied()
             .flatten()
             .and_then(AssemblyPlacementRecord::component_digest)
-            .and_then(|digest| linked_states.get(digest))
-            .filter(|(_, placements)| *placements == 1)
-            .map_or(0, |(flags, _)| *flags);
+            .filter(|digest| placed_once.contains(digest))
+            .and_then(|digest| linked_flags.get(digest))
+            .copied()
+            .unwrap_or(0);
         let suppressed = flags & SUPPRESSED_OCCURRENCE_FLAG != 0;
         if suppressed {
             suppressed_flagged += 1;

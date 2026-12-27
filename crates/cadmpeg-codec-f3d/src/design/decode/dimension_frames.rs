@@ -1294,10 +1294,8 @@ impl<'a> DimensionOwners<'a> {
         let mut dimensions = FastMap::default();
         for parameter in parameters {
             if let Some(stream) = native_stream(&parameter.id) {
-                dimensions
-                    .entry((stream, parameter.record_index))
-                    .and_modify(|unique| *unique = false)
-                    .or_insert(parameter.kind() == DesignParameterKind::Dimension);
+                let key = (stream, parameter.record_index);
+                cadmpeg_core::decode::insert_unique(&mut dimensions, key, parameter.kind());
             }
         }
         let mut index = FastMap::default();
@@ -1305,7 +1303,9 @@ impl<'a> DimensionOwners<'a> {
             let Some(stream) = native_stream(owner.id()) else {
                 continue;
             };
-            if dimensions.get(&(stream, owner.parameter_record_index())) == Some(&true) {
+            if dimensions.get(&(stream, owner.parameter_record_index()))
+                == Some(&Some(DesignParameterKind::Dimension))
+            {
                 cadmpeg_core::decode::insert_unique(
                     &mut index,
                     (stream, owner.byte_offset()),

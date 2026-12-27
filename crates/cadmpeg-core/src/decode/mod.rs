@@ -55,8 +55,8 @@ pub use scratch::ScratchContext;
 pub use spool::Spool;
 pub use transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace, Rollback};
 pub use unique::{
-    extend_unique, insert_unique, insert_unique_with, unique_btree_index, unique_entries,
-    unique_index, unique_keys, UniqueTable,
+    extend_unique, insert_unique, insert_unique_with, repeated_keys, unique_btree_index,
+    unique_entries, unique_index, unique_keys, UniqueTable,
 };
 pub use view::{
     bounded_count, bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index,

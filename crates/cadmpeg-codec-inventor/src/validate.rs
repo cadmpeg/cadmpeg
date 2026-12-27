@@ -2334,13 +2334,12 @@ fn validate_assembly(
 const META_HEADER_REGISTRY_MAJOR: usize = 5;
 
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
-    let mut entries = HashMap::<&str, usize>::new();
-    for entry in &data.registry {
-        *entries.entry(entry.segment_id.as_str()).or_default() += 1;
-    }
+    let unique_segments = cadmpeg_core::decode::unique_keys(
+        data.registry.iter().map(|entry| entry.segment_id.as_str()),
+    );
     data.metadata
         .iter()
-        .filter(|meta| entries.get(meta.segment_id.as_str()) == Some(&1))
+        .filter(|meta| unique_segments.contains(meta.segment_id.as_str()))
         .map(|meta| {
             let [major, _] = meta.header_values[META_HEADER_REGISTRY_MAJOR].to_le_bytes();
             (meta.token.as_str(), major)

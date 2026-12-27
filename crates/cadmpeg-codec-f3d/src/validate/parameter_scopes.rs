@@ -23,6 +23,7 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
+use crate::validate::type_table;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -253,9 +254,7 @@ pub(super) fn validate_parameter_scopes(
         let stream_types = stream_types_by_stream
             .entry(native_stream)
             .or_insert_with(|| {
-                native_stream
-                    .strip_prefix("f3d:")
-                    .and_then(cadmpeg_core::text::percent_decoded)
+                cadmpeg_f3d_native::ids::stream_entry_name(native_stream)
                     .map(|entry| {
                         design::decode::meta::stream_types_by_entity(&native.design_types, &entry)
                     })
@@ -337,11 +336,7 @@ pub(super) fn validate_parameter_scopes(
                             && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
                                 guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
                             })
-                            && native_stream.strip_suffix("BulkStream.dat").is_some_and(|prefix| {
-                                native.design_types.iter().filter(|row| {
-                                    ids::native_stream(row.id()).and_then(|stream| stream.strip_suffix("MetaStream.dat")) == Some(prefix)
-                                }).flat_map(|row| row.entities.values()).filter(|id| **id == u64::from(record_index)).count() == 1
-                            })
+                            && type_table(native, native_stream).iter().flat_map(|row| row.entities.values()).filter(|id| **id == u64::from(record_index)).count() == 1
                             && native.design_record_headers.iter().filter(|header| design_stream(&header.id) == native_stream && header.byte_offset > frame.primary_offset).map(|header| header.byte_offset).min().is_none_or(|next| frame.end_offset <= next)
                     })
                 })

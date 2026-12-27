@@ -155,7 +155,7 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
         .map(|body| (body.id.as_str(), body))
         .collect::<HashMap<_, _>>();
     let mut owners = HashMap::new();
-    let mut cages_by_body = HashMap::<&str, usize>::new();
+    let mut cages_by_body = HashMap::<&str, Option<()>>::new();
     let mut mixed_bodies = HashSet::new();
     for region in &geometry.regions {
         let Some(body) = bodies.get(region.body.as_str()).copied() else {
@@ -184,7 +184,7 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
                 if owners.contains_key(cage) {
                     continue;
                 }
-                *cages_by_body.entry(body.id.as_str()).or_default() += 1;
+                cadmpeg_core::decode::insert_unique(&mut cages_by_body, body.id.as_str(), ());
                 owners.insert(
                     cage,
                     CageOwner {
@@ -199,7 +199,7 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
     }
     for owner in owners.values_mut() {
         let body = owner.body.id.as_str();
-        owner.shared = cages_by_body.get(body) > Some(&1) || mixed_bodies.contains(body);
+        owner.shared = cages_by_body.get(body) == Some(&None) || mixed_bodies.contains(body);
     }
     owners
 }

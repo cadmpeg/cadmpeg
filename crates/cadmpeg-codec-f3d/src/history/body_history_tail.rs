@@ -148,13 +148,11 @@ pub(crate) fn collect(
 }
 
 fn unique_history_ids(histories: &[AsmHistory]) -> Vec<bool> {
-    let mut counts: FastMap<&str, usize> = FastMap::default();
-    for history in histories {
-        *counts.entry(history.id.as_str()).or_default() += 1;
-    }
+    let unique_ids =
+        cadmpeg_core::decode::unique_keys(histories.iter().map(|history| history.id.as_str()));
     histories
         .iter()
-        .map(|history| counts.get(history.id.as_str()).copied() == Some(1))
+        .map(|history| unique_ids.contains(history.id.as_str()))
         .collect()
 }
 

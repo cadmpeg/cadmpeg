@@ -80,9 +80,7 @@ pub(crate) fn decode_component_occurrences(
         let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let (frames, typed_frames, poses, path_carriers, source_entities, unadmitted_paths) =
             if let Some(meta) = super::meta::metadata_for_bulk_stream(scan, &entry.name)? {
-                let meta_name = meta_stream_name(&entry.name);
-                let magic =
-                    crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
+                let magic = scan.serializer_magic(&entry.name)?;
                 let index = RecordIndex::new(bytes, &meta)?;
                 (
                     index.frames().to_vec(),
@@ -217,15 +215,6 @@ pub(crate) fn decode_component_occurrences(
         ambiguous_current_poses,
         paths,
     })
-}
-
-pub(super) fn meta_stream_name(bulk_stream: &str) -> String {
-    format!(
-        "{}MetaStream.dat",
-        bulk_stream
-            .strip_suffix("BulkStream.dat")
-            .unwrap_or_default()
-    )
 }
 
 struct AdmittedOccurrences {
@@ -2037,8 +2026,7 @@ pub(crate) fn decode_local_components(
                 && frame.design_type.is_type(OCCURRENCE_PLACEMENT_TYPE_GUID)
         });
         components.bind_roots(bytes, root_frames.map(|frame| (frame.start, frame.end)));
-        let meta_name = meta_stream_name(&entry.name);
-        let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
+        let magic = scan.serializer_magic(&entry.name)?;
         let index = RecordIndex::new(bytes, &meta)?;
         components.unadmitted_paths = crate::xref::unread_component_paths(&index, Some(magic));
         components.stored_paths = crate::xref::stored_component_paths(&index);

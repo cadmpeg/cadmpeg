@@ -212,15 +212,13 @@ impl RowUses {
                 let path = self.runs[run].path;
                 runs_through.entry(path).or_default().push(run);
             }
-            let mut rows_through = HashMap::<usize, usize>::new();
-            for &row in &rows {
-                *rows_through.entry(self.paths[row]).or_default() += 1;
-            }
+            let unique_rows =
+                cadmpeg_core::decode::unique_keys(rows.iter().map(|&row| self.paths[row]));
             let mut unmatched = Vec::new();
             for &row in &rows {
                 let path = self.paths[row];
                 let matching = runs_through.get(&path).map_or(&[][..], Vec::as_slice);
-                let has_twin = rows_through[&path] > 1;
+                let has_twin = !unique_rows.contains(&path);
                 match *matching {
                     [] => unmatched.push(row),
                     [run] if !has_twin => self.place(run, row),
