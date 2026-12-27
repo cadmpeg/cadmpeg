@@ -5744,11 +5744,11 @@ fn resolve_profile_curve_arrangement_regions(
     scoped: ScopedExtrudeProfileResolution<'_>,
     reading: ArrangementReading,
 ) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     let ArrangementReading {
         allow_assumptions,
         unions: resolve_unions,
     } = reading;
-    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
     };

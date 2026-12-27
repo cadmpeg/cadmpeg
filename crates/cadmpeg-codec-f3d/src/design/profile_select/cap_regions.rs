@@ -1190,7 +1190,7 @@ pub(super) fn removed_regions(
                     .region
                     .boundary
                     .iter()
-                    .map(|use_| use_.interval_key()),
+                    .map(SketchProfileBoundaryUse::interval_key),
             );
             continue;
         };
