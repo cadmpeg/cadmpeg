@@ -2,8 +2,8 @@
 //! The property block that states a display colour in the prologue of an
 //! Extrude scope.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use crate::layout::extrude_specified_color_property_block as block;
 use crate::layout::shifted_typed_reference_extrude_prologue as head;
