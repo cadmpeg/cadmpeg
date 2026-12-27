@@ -992,16 +992,14 @@ fn outline_curves<'a>(
     regions: &'a [SketchProfileRegion],
     sketch: &'a Sketch,
 ) -> Option<Vec<&'a SketchEntityId>> {
-    let mut counts = FastMap::<_, usize>::default();
+    let mut uses = FastMap::<_, Option<()>>::default();
     for region in regions {
-        for curve in region_curves(region, sketch)? {
-            *counts.entry(curve).or_default() += 1;
-        }
+        let curves = region_curves(region, sketch)?.into_iter();
+        cadmpeg_core::decode::extend_unique(&mut uses, curves.map(|curve| (curve, ())));
     }
     Some(
-        counts
-            .into_iter()
-            .filter_map(|(curve, count)| (count == 1).then_some(curve))
+        uses.into_iter()
+            .filter_map(|(curve, once)| once.map(|()| curve))
             .collect(),
     )
 }

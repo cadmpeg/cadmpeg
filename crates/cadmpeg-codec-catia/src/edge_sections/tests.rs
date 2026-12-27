@@ -1618,3 +1618,55 @@ fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
         );
     });
 }
+
+#[test]
+fn upgrade_sampled_replaces_polyline_when_adjacent_surface_gains_a_cache() {
+    let row = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 4.0, z)];
+    let swept = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(vec![row(0.0, 0.0), row(1.0, 2.0), row(2.0, 0.0)], None),
+        false,
+    )
+    .expect("surface");
+    let samples = [0.0_f64, 0.5, 1.0, 1.5, 2.0].map(|x| Point3::new(x, 1.0, x * (2.0 - x)));
+    let cut = plane(Point3::new(0.0, 1.0, 0.0), Y, X);
+    let mut ir = edge_between([SolvedSurfaceGeometry::Nurbs(swept), cut], &samples, true);
+    let poly_samples = cadmpeg_ir::geometry::sampled::PolylineSamples::Unparameterized {
+        points: samples
+            .iter()
+            .copied()
+            .map(|p| FinitePoint3::new(p).expect("finite"))
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("samples"),
+    };
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Polyline(
+        cadmpeg_ir::geometry::sampled::PolylineCurve::from_checked_samples(poly_samples, None)
+            .expect("polyline"),
+    ));
+    let mut annotations = Annotations::default();
+    let mut losses = vec![super::sampled_loss_note(1)];
+    let other_surface = SurfaceId::mint("catia:test:surface#other").expect("other surface");
+    let unrelated = std::collections::HashSet::from([other_surface]);
+    crate::test_support::with_service_context(|ctx| {
+        super::upgrade_sampled(ctx, &mut ir, &mut annotations, &mut losses, &unrelated)
+            .expect("upgrade with unrelated surface");
+    });
+    assert!(matches!(
+        ir.geometry.curves[0].geometry.solved(),
+        Some(SolvedCurveGeometry::Polyline(_))
+    ));
+    assert_eq!(count(&losses, "geometry.point-run-edge-sampled"), Some(1));
+
+    let cached = std::collections::HashSet::from([ir.geometry.surfaces[0].id.clone()]);
+    crate::test_support::with_service_context(|ctx| {
+        super::upgrade_sampled(ctx, &mut ir, &mut annotations, &mut losses, &cached)
+            .expect("upgrade with cached surface");
+    });
+    let SolvedCurveGeometry::Nurbs(nurbs) = curve(&ir).0 else {
+        panic!("expected upgraded NURBS isoline");
+    };
+    assert_eq!((nurbs.degree(), nurbs.control_points().len()), (2, 3));
+    assert_eq!(count(&losses, "geometry.point-run-edge-sampled"), None);
+}

@@ -63,9 +63,8 @@ fn with_vertex_uses(
     for id in tail.iter().chain(head) {
         if let Some((vertex, pcurves)) = poles.get(id) {
             vertex_uses.push(AnchoredVertexUse {
-                vertex: (*vertex).clone(),
-                after: after.clone(),
                 pcurves: pcurves.clone(),
+                ..AnchoredVertexUse::new((*vertex).clone(), after.clone())
             });
         } else {
             after = id;

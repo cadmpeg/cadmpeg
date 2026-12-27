@@ -2,6 +2,7 @@
 //! Retain source CAM definitions and derived native values.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
 
@@ -218,10 +219,9 @@ fn expression(
     ctx: &DecodeContext<'_>,
     parameter: &ManufacturingParameter,
 ) -> Result<String, CodecError> {
-    let document = match ctx.parse_xml(&parameter.native_xml, "parse CAM parameter XML") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(parameter.value.clone()),
+    let Some(document) = readable(ctx.parse_xml(&parameter.native_xml, "parse CAM parameter XML"))?
+    else {
+        return Ok(parameter.value.clone());
     };
     Ok(document
         .root_element()

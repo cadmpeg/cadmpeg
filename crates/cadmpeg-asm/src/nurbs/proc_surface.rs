@@ -1942,9 +1942,9 @@ fn loft_subdata_form(
             None
         };
         rows.push(LoftSubdataRow {
-            parameters,
             columns,
             extra,
+            ..LoftSubdataRow::new(parameters)
         });
     }
     if type_code == 211 {

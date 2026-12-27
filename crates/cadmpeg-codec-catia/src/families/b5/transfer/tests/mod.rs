@@ -25,7 +25,7 @@ fn b5_topology_entity_limit_refuses_before_first_model_append() {
     crate::test_support::with_entity_limit(0, |ctx| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         let error = super::transfer(
             &mut ir,
             &mut annotations,
@@ -58,7 +58,7 @@ fn b5_unsupported_face_carrier_reports_the_withheld_face() {
     *direction_v = crate::checked::ExactUnitVector3::new([-x, -y, -z]).expect("unit vector");
     let mut refusal = crate::nurbs::LaneRefusals::new();
     let transferred = crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         super::transfer(
             &mut cadmpeg_ir::CadIr::empty(),
             &mut cadmpeg_ir::AnnotationBuilder::new(),

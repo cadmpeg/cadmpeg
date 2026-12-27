@@ -35,27 +35,18 @@ fn face_curve_fixture(
     let coedge_id = CoedgeId::mint("test:revolved:coedge#1").expect("identity grammar");
     let edge_id = EdgeId::mint("test:revolved:edge#1").expect("identity grammar");
     ProjectedBrep {
-        surfaces: vec![Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(surface),
-            source_object: None,
-        }],
-        curves: vec![Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(curve),
-            source_object: None,
-        }],
-        faces: vec![Face {
-            id: face_id.clone(),
-            shell: shell_id,
-            surface: surface_id,
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        }],
+        surfaces: vec![Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(surface),
+        )],
+        curves: vec![Curve::new(curve_id.clone(), CurveGeometry::Solved(curve))],
+        faces: vec![Face::new(
+            face_id.clone(),
+            shell_id,
+            surface_id,
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
+        )],
         loops: vec![Loop {
             id: loop_id.clone(),
             face: face_id,
@@ -64,22 +55,18 @@ fn face_curve_fixture(
                     .expect("valid loop ring"),
             ),
         }],
-        coedges: vec![Coedge {
-            id: coedge_id,
-            owner_loop: loop_id,
-            edge: edge_id.clone(),
-            radial_next: CoedgeId::mint("test:revolved:coedge#2").expect("identity grammar"),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        }],
-        edges: vec![Edge {
-            id: edge_id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), range)
+        coedges: vec![Coedge::new(
+            coedge_id,
+            loop_id,
+            edge_id.clone(),
+            CoedgeId::mint("test:revolved:coedge#2").expect("identity grammar"),
+            Sense::Forward,
+        )],
+        edges: vec![Edge::new(
+            edge_id,
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), range)
                 .expect("valid edge range"),
-            ends: None,
-            tolerance: None,
-        }],
+        )],
         ..Default::default()
     }
 }

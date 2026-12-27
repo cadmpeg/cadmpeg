@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, PointId, ShellId, SurfaceId, VertexId};
-use cadmpeg_ir::topology::owners::loop_bodies;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{BodyKind, Coedge, LoopBoundary, Region, Sense};
 
 use super::{
@@ -330,7 +330,7 @@ fn link_shell_faces(sources: &Sources<'_>, links: &mut Links) -> Result<(), Code
 fn link_body_members(sources: &Sources<'_>, links: &mut Links) -> Result<(), CodecError> {
     let geometry = &sources.ir.geometry;
     let owners = geometry.body_owners();
-    let bodies = loop_bodies(&owners.of_faces(&geometry.faces), &geometry.loops);
+    let bodies = loops_from_faces(&owners.of_faces(&geometry.faces), &geometry.loops);
     let points = sources
         .owners
         .points

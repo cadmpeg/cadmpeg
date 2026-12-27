@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
@@ -1424,20 +1424,13 @@ fn complete_faces<'a, 'ir>(
     body: &Body,
 ) -> Option<Vec<Vec<&'a [&'ir cadmpeg_ir::topology::Face]>>> {
     let lists = index.child_lists();
-    let regions = lists.complete_body_regions(&body.id)?;
-    regions
-        .iter()
-        .map(|region| {
-            lists.complete_shells(region).map(|shells| {
-                shells
-                    .iter()
-                    .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
-                    .map(|shell| lists.stated_shell_faces(&shell.id))
-                    .filter(|faces| !faces.is_empty())
-                    .collect()
-            })
-        })
-        .collect()
+    let faces = |shells: &[ShellId]| {
+        (shells.iter().map(|shell| lists.stated_shell_faces(shell)))
+            .filter(|faces| !faces.is_empty())
+            .collect()
+    };
+    let regions = lists.complete_body_shells(&body.id)?;
+    Some(regions.into_iter().map(faces).collect())
 }
 
 /// Whether the order of the loops of `face` does not state its outer loop.

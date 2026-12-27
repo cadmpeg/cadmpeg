@@ -16,6 +16,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::decode::E5Carriers;
 use super::graph::{E5Body, E5Face, E5Graph, E5Rosters, E5Topology};
+use crate::families::StoredNodePositions;
 
 const RESULT_VERTEX_TOLERANCE: f64 = 2.0e-3;
 
@@ -197,6 +198,7 @@ pub(super) fn select(
     stream: &[u8],
     file: &[u8],
     carriers: &E5Carriers,
+    stored_node_positions: StoredNodePositions,
     refusal: &crate::nurbs::LaneRefusals,
 ) -> Result<E5Selection, CodecError> {
     let Some(graph) = E5Graph::read(stream) else {
@@ -212,7 +214,7 @@ pub(super) fn select(
         carriers,
         refusal: refusal.clone(),
     };
-    let Some(stored) = StoredResults::read(file, decided.is_none()) else {
+    let Some(stored) = StoredResults::read(file, decided.is_none(), stored_node_positions) else {
         return without_coordinates(&graph, &rosters, &mut lifter);
     };
     if rosters.all.len() == 1 && decided.is_some() {
@@ -353,13 +355,13 @@ struct Group<'a> {
 }
 
 impl StoredResults {
-    fn read(file: &[u8], meshes: bool) -> Option<Self> {
+    fn read(file: &[u8], meshes: bool, stored_node_positions: StoredNodePositions) -> Option<Self> {
         let tables = crate::container::counted_vertex_tables(file);
         if !tables.is_empty() {
             return Some(Self::new(&tables, true));
         }
         let meshes = if meshes {
-            crate::compact_mesh::stored_positions(file)
+            stored_node_positions(file)
         } else {
             Vec::new()
         };
