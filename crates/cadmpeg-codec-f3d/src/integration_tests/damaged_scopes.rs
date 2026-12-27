@@ -107,28 +107,47 @@ fn a_sketch_scope_that_names_no_entity_is_reported() {
     let archive = include_bytes!("../../../../corpus/f3d/sketch_origins.f3d");
     let (native, _) = read(archive);
     let count = native.design_sketch_placements.len();
-    let entity = native
+    let (entity_at, matrix_at) = native
         .design_parameter_scopes
         .iter()
-        .find_map(DesignParameterScope::sketch_entity)
-        .expect("a sketch scope");
-    let (native, losses) = damaged(
+        .find_map(|scope| {
+            let entity = scope.sketch_entity()?;
+            let placement = native
+                .design_sketch_placements
+                .iter()
+                .find(|placement| placement.entity_id == entity.entity_id)?;
+            Some((
+                entity.entity_reference_offset,
+                placement.transform_offset()?,
+            ))
+        })
+        .expect("a sketch scope with a stored matrix");
+    let (native, losses) = read(&crate::test_support::zip_fixture::with_member(
         archive,
-        entity.entity_reference_offset,
-        &0x00fe_dcba_u32.to_le_bytes(),
-    );
+        DESIGN,
+        |payload| {
+            let mut edited = payload.to_vec();
+            let entity_at = usize::try_from(entity_at).unwrap();
+            let matrix_at = usize::try_from(matrix_at).unwrap();
+            edited[entity_at..entity_at + 4].copy_from_slice(&0x00fe_dcba_u32.to_le_bytes());
+            edited[matrix_at..matrix_at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+            edited
+        },
+    ));
     assert_eq!(native.design_sketch_placements.len() + 1, count);
     let code = F3dLossCode::SketchPlacementUnprojected;
     assert!(reports(&losses, code), "{losses:#?}");
 }
 
 /// The native records of `archive` with a second frame of `record` at the end
-/// of the design stream.
+/// of the design stream. A header of the last record index stands before it,
+/// because a stream ends where its record indices start again.
 fn with_repeated_record(archive: &[u8], record: u32) -> F3dNative {
     let edited = crate::test_support::zip_fixture::with_member(archive, DESIGN, |payload| {
         let records = crate::design::test_support::indexed_record_offsets_for_test(payload);
         let (start, end) = records.frames(record).next().expect("a frame");
-        [payload, &payload[start..end + 11]].concat()
+        let last = [&[3, 0, 0, 0][..], b"999", &u32::MAX.to_le_bytes()].concat();
+        [payload, &last, &payload[start..end + 11]].concat()
     });
     read(&edited).0
 }
