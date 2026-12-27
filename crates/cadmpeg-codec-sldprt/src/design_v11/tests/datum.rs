@@ -601,6 +601,7 @@ fn a_plane_that_constraints_place_states_its_references() {
         };
         let plane = WalkedPlane {
             name: "Plane5".to_owned(),
+            number: None,
             references: vec![
                 reference(PlaneRelation::Angle(angle), 30),
                 reference(PlaneRelation::Coincident, second),
@@ -777,6 +778,7 @@ fn a_plane_through_a_sketch_point_names_the_point() {
     let placed = |sketch, held| {
         let plane = WalkedPlane {
             name: "Plane1".to_owned(),
+            number: None,
             references: vec![WalkedPlaneReference {
                 relation: Some(PlaneRelation::Coincident),
                 entity: Some(WalkedEntity::SketchPoint {
