@@ -1847,7 +1847,6 @@ pub(crate) mod part_copy {
     /// Offset of `double_3` (`u32`, little-endian). Spec §6.6.
     pub(crate) const DOUBLE_3: usize = 152;
     /// Offset of `optional_plane` (`u32`, little-endian). Spec §6.6.
-    #[cfg(test)]
     pub(crate) const OPTIONAL_PLANE: usize = 180;
     /// Offset of `double_4` (`u32`, little-endian). Spec §6.6.
     pub(crate) const DOUBLE_4: usize = 208;
@@ -3530,4 +3529,43 @@ pub(crate) mod point_set {
     pub(crate) const LEN: usize = 412;
     /// Offset of `count` (`u32`, little-endian). Spec §12.1.
     pub(crate) const COUNT: usize = 408;
+}
+
+/// Byte offsets for the `older_body_box_long` record.
+///
+/// Spec §6.7. Record length 84 B.
+pub(crate) mod older_body_box_long {
+    /// Record length in bytes. Spec §6.7.
+    pub(crate) const LEN: usize = 84;
+    /// Stated value of `prefix` (`bytes[12]`). Spec §6.7.
+    pub(crate) const PREFIX_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x88, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `low` (`f64[3]`, little-endian). Spec §6.7.
+    pub(crate) const LOW: usize = 12;
+    /// Offset of `high` (`f64[3]`, little-endian). Spec §6.7.
+    pub(crate) const HIGH: usize = 36;
+    /// Stated value of `suffix` (`bytes[24]`). Spec §6.7.
+    pub(crate) const SUFFIX_VALUE: [u8; 24] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+}
+
+/// Byte offsets for the `older_body_box_short` record.
+///
+/// Spec §6.7. Record length 64 B.
+pub(crate) mod older_body_box_short {
+    /// Record length in bytes. Spec §6.7.
+    pub(crate) const LEN: usize = 64;
+    /// Stated value of `prefix` (`bytes[12]`). Spec §6.7.
+    pub(crate) const PREFIX_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `low` (`f64[3]`, little-endian). Spec §6.7.
+    pub(crate) const LOW: usize = 12;
+    /// Offset of `high` (`f64[3]`, little-endian). Spec §6.7.
+    pub(crate) const HIGH: usize = 36;
+    /// Stated value of `suffix` (`bytes[4]`). Spec §6.7.
+    pub(crate) const SUFFIX_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
 }

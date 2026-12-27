@@ -4,11 +4,11 @@
 use std::borrow::Cow;
 
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::shell_volume::{turn_about, ShellVolume};
+use cadmpeg_ir::topology::shell_volume::{
+    largest_triangle_center, point_containment, ShellContainment, ShellVolume,
+};
 
 pub(crate) type Triangle = [[f64; 3]; 3];
-
-const INSIDE_TURN: f64 = 0.5;
 
 /// A closed shell that encloses space, as the triangles of its faces.
 #[derive(Debug)]
@@ -51,16 +51,17 @@ impl<'a> ClosedShell<'a> {
             self.bounds[0][axis] <= inner.bounds[0][axis]
                 && self.bounds[1][axis] >= inner.bounds[1][axis]
         });
-        let turns = |point| {
-            self.triangles()
-                .map(|triangle| turn_about(triangle.map(Point3::from), point))
-                .sum::<f64>()
-        };
         self.volume.abs() > inner.volume.abs()
             && boxed
-            && inner
-                .point()
-                .is_some_and(|point| turns(point).abs() > INSIDE_TURN)
+            && inner.point().is_some_and(|point| {
+                matches!(
+                    point_containment(
+                        self.triangles().map(|triangle| triangle.map(Point3::from)),
+                        point
+                    ),
+                    ShellContainment::Inside
+                )
+            })
     }
 
     /// Those of `shells` that enclose this one, the smallest first.
@@ -81,16 +82,6 @@ impl<'a> ClosedShell<'a> {
 
     /// The middle of the largest triangle.
     fn point(&self) -> Option<Point3> {
-        self.triangles()
-            .map(|triangle| {
-                let [a, b, c] = triangle.map(Point3::from);
-                let area = b.vector_from(a).cross(c.vector_from(a)).norm();
-                (area, triangle)
-            })
-            .max_by(|left, right| left.0.total_cmp(&right.0))
-            .map(|(_, [a, b, c])| {
-                let [x, y, z] = [0, 1, 2].map(|axis| (a[axis] + b[axis] + c[axis]) / 3.0);
-                Point3::new(x, y, z)
-            })
+        largest_triangle_center(self.triangles().map(|triangle| triangle.map(Point3::from)))
     }
 }

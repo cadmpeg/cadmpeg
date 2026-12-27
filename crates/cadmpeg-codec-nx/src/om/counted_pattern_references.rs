@@ -3,7 +3,7 @@
 
 use super::branch_items::BranchItems;
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{checked_token_frame_end, token_offsets, PayloadIndexToken};
 use cadmpeg_core::decode::u64_from_index;
 
 const TRAILER: [u8; 19] = [
@@ -21,14 +21,12 @@ impl<B> CountedPatternReferences<B> {
         offset: u64,
         entries: BranchItems<(PayloadIndexToken, B)>,
     ) -> Result<Self, &'static str> {
-        let width = entries
-            .as_slice()
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>();
-        offset
-            .checked_add(2 + width + cadmpeg_core::decode::u64_from_index(TRAILER.len()))
-            .ok_or("source_offset: counted reference frame overflows")?;
+        checked_token_frame_end(
+            offset,
+            2 + cadmpeg_core::decode::u64_from_index(TRAILER.len()),
+            entries.as_slice().iter().map(|(token, _)| Some(token)),
+            "source_offset: counted reference frame overflows",
+        )?;
         Ok(Self { offset, entries })
     }
 
@@ -41,12 +39,11 @@ impl<B> CountedPatternReferences<B> {
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, PayloadIndexToken, &B)> + Clone {
-        let mut at = self.offset + 2;
-        self.entries.as_slice().iter().map(move |(token, target)| {
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            (offset, *token, target)
+        token_offsets(self.entries.as_slice(), self.offset + 2, |(token, _)| {
+            token.raw().len()
         })
+        .zip(self.entries.as_slice())
+        .map(|(offset, (token, target))| (offset, *token, target))
     }
 }
 

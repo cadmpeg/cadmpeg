@@ -52,6 +52,47 @@ pub(crate) fn vector(row: &Value, factor: f64) -> Mapping<[f64; 3]> {
     }
 }
 
+fn dot(u: [f64; 3], v: [f64; 3]) -> f64 {
+    u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+}
+
+fn conic_forward(
+    kind: &str,
+    geometry: &Value,
+    [start, mid, end, center]: [[f64; 3]; 4],
+    require_start_vector: bool,
+    start_derivative: impl FnOnce() -> Mapping<[f64; 3]>,
+    open_angles: impl FnOnce() -> Mapping<(f64, f64, f64)>,
+) -> Mapping<bool> {
+    let scale = super::intersection::extent([start, mid, end, center].into_iter().flatten());
+    let gap = sub(end, start);
+    let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
+    if closed {
+        let Some(stated) = geometry.get("startVector") else {
+            return if require_start_vector {
+                Err(format!(
+                    "a closed {kind} edge does not state its traversal direction"
+                ))
+            } else {
+                Ok(true)
+            };
+        };
+        let stated = unit(vector(stated, 1.0)?)?;
+        let derivative = start_derivative()?;
+        let alignment = dot(stated, derivative);
+        if alignment.abs() < 1.0 - ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE {
+            return Err(format!(
+                "closed {kind} startVector is not tangent to its carrier"
+            ));
+        }
+        Ok(alignment > 0.0)
+    } else {
+        let (from, mid_angle, to) = open_angles()?;
+        let turn = |target: f64| (target - from).rem_euclid(std::f64::consts::TAU);
+        Ok(turn(mid_angle) < turn(to))
+    }
+}
+
 pub(crate) fn point([x, y, z]: [f64; 3]) -> Value {
     json!({"x": x, "y": y, "z": z})
 }
@@ -130,6 +171,8 @@ pub(crate) struct State {
     vertices: BTreeMap<String, Option<[f64; 3]>>,
     owners: BTreeMap<String, String>,
 }
+type EdgeIndex = (BTreeMap<String, Vec<usize>>, BTreeSet<String>);
+
 pub(crate) struct Inputs<'a> {
     bundle: &'a Bundle<'a>,
     prefix: &'a str,
@@ -137,6 +180,7 @@ pub(crate) struct Inputs<'a> {
     sketch_planes: Mapping<BTreeMap<&'a str, Option<&'a Value>>>,
     snapshot: Option<Value>,
     creators: std::cell::OnceCell<BTreeMap<String, Vec<(usize, &'a str)>>>,
+    edge_index: std::cell::OnceCell<EdgeIndex>,
     final_topology: Option<Value>,
     indices: BTreeSet<usize>,
     features: &'a [Value],
@@ -260,6 +304,7 @@ impl<'a> Inputs<'a> {
             indices,
             snapshot,
             creators: std::cell::OnceCell::new(),
+            edge_index: std::cell::OnceCell::new(),
             final_topology,
             sketch_planes: sketch_planes(bundle, prefix),
             features,
@@ -434,66 +479,78 @@ impl<'a> Inputs<'a> {
             feature,
             &mut report,
         )?;
+        let mut missing = BTreeSet::new();
         for parameter in optional_rows(feature, "parameters").unwrap_or_default() {
             for query in optional_rows(parameter, "queries").unwrap_or_default() {
                 for native in optional_rows(query, "deterministicIds").unwrap_or_default() {
                     let Some(native) = native.as_str() else {
                         continue;
                     };
-                    if state.edges.contains_key(native) {
+                    if state.edges.contains_key(native)
+                        || state.faces.contains_key(native)
+                        || state.vertices.contains_key(native)
+                        || state.input.bodies.iter().any(|body| body == native)
+                    {
                         continue;
                     }
-                    let mut found = Vec::new();
-                    for &at in &self.indices {
-                        let Ok(response) = self
-                            .bundle
-                            .json(&format!("{}/bodydetails/{at}.json", self.prefix))
-                        else {
-                            continue;
-                        };
-                        if crate::archive::microversion(response, "microversionId", self.mid)
-                            .is_err()
+                    missing.insert(native);
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let (by_edge, sketch_entities) = self.edge_index.get_or_init(|| {
+                let mut by_edge = BTreeMap::<String, Vec<usize>>::new();
+                for &at in &self.indices {
+                    let Ok(response) = self
+                        .bundle
+                        .json(&format!("{}/bodydetails/{at}.json", self.prefix))
+                    else {
+                        continue;
+                    };
+                    if crate::archive::microversion(response, "microversionId", self.mid).is_err() {
+                        continue;
+                    }
+                    for body in optional_rows(response, "bodies").unwrap_or_default() {
+                        for edge in body
+                            .get("edges")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
                         {
-                            continue;
-                        }
-                        if optional_rows(response, "bodies")
-                            .unwrap_or_default()
-                            .iter()
-                            .any(|body| {
-                                body.get("edges")
-                                    .and_then(Value::as_array)
-                                    .is_some_and(|edges| {
-                                        edges.iter().any(|edge| {
-                                            edge.get("id").and_then(Value::as_str) == Some(native)
-                                        })
-                                    })
-                            })
-                        {
-                            found.push(at);
+                            if let Some(id) = edge.get("id").and_then(Value::as_str) {
+                                let states = by_edge.entry(id.to_owned()).or_default();
+                                if states.last() != Some(&at) {
+                                    states.push(at);
+                                }
+                            }
                         }
                     }
-                    let sketch = self
-                        .features
-                        .iter()
-                        .filter(|feature| {
-                            feature.get("featureType").and_then(Value::as_str) == Some("newSketch")
-                        })
-                        .any(|feature| {
-                            feature
-                                .get("entities")
-                                .and_then(Value::as_array)
-                                .is_some_and(|entities| {
-                                    entities.iter().any(|entity| {
-                                        entity.get("entityId").and_then(Value::as_str)
-                                            == Some(native)
-                                    })
-                                })
-                        });
-                    state.absent_edges.insert(
-                        native.to_owned(),
-                        absent_edge_case(ordinal, &found, sketch).to_owned(),
-                    );
                 }
+                let sketch_entities = self
+                    .features
+                    .iter()
+                    .filter(|feature| {
+                        feature.get("featureType").and_then(Value::as_str) == Some("newSketch")
+                    })
+                    .flat_map(|feature| {
+                        feature
+                            .get("entities")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                    })
+                    .filter_map(|entity| entity.get("entityId").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect();
+                (by_edge, sketch_entities)
+            });
+            for native in missing {
+                let found = by_edge.get(native).map_or(&[][..], Vec::as_slice);
+                let sketch = sketch_entities.contains(native);
+                state.absent_edges.insert(
+                    native.to_owned(),
+                    absent_edge_case(ordinal, found, sketch).to_owned(),
+                );
             }
         }
         if matches!(
@@ -1063,6 +1120,7 @@ fn load_response(
             return Err("bodydetails exceeds the topology limit".into());
         }
     }
+    let mut edge_faces: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
     for face in faces.values() {
         for lp in rows(face, "loops")? {
             for coedge in rows(lp, "coedges")? {
@@ -1070,11 +1128,21 @@ fn load_response(
                 if !edges.contains_key(edge) {
                     return Err("a face loop refers to a missing input edge".into());
                 }
+                let adjacent = edge_faces.entry(edge).or_default();
+                if adjacent
+                    .last()
+                    .is_none_or(|prev| !std::ptr::eq(*prev, face))
+                {
+                    adjacent.push(face);
+                }
             }
         }
     }
     for (edge_id, edge) in &edges {
-        match sample_with_faces(edge, &faces) {
+        let adjacent = edge_faces
+            .get(edge_id.as_str())
+            .map_or(&[][..], Vec::as_slice);
+        match sample_with_adjacent(edge, adjacent) {
             Ok(sample) => samples.push(sample),
             Err(reason) => report.push_coded(
                 edge_id,
@@ -1126,49 +1194,79 @@ fn load_response(
     })
 }
 
+pub(super) fn cylinder_axis_frame(surface: &Value) -> Mapping<([f64; 3], [f64; 3])> {
+    if text(surface, "type")? != "CYLINDER" {
+        return Err("the selected axis face is not cylindrical".into());
+    }
+    Ok((
+        vector(
+            surface
+                .get("origin")
+                .ok_or("the cylinder origin is missing")?,
+            1000.0,
+        )?,
+        unit(vector(
+            surface.get("axis").ok_or("the cylinder axis is missing")?,
+            1.0,
+        )?)?,
+    ))
+}
+
 fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
     let surface = face.get("surface")?;
-    let origin = vector(surface.get("origin")?, 1000.0).ok()?;
-    let direction = match text(surface, "type").ok()? {
-        "PLANE" => surface.get("normal")?,
-        "CYLINDER" => surface.get("axis")?,
+    let (origin, direction) = match text(surface, "type").ok()? {
+        "PLANE" => (
+            vector(surface.get("origin")?, 1000.0).ok()?,
+            unit(vector(surface.get("normal")?, 1.0).ok()?).ok()?,
+        ),
+        "CYLINDER" => cylinder_axis_frame(surface).ok()?,
         _ => return None,
     };
     Some(FaceSample {
         face: id.to_owned(),
         origin,
-        direction: unit(vector(direction, 1.0).ok()?).ok()?,
+        direction,
     })
 }
 
 fn sample_with_faces(edge: &Value, faces: &BTreeMap<String, Value>) -> Mapping<EdgeSample> {
-    sample(edge).or_else(|reason| intersection_sample(edge, faces).ok_or(reason))
+    sample(edge).or_else(|reason| {
+        if edge.pointer("/curve/type").and_then(Value::as_str) != Some("ICURVE") {
+            return Err(reason);
+        }
+        let edge_id = text(edge, "id").map_err(|_| reason.clone())?;
+        let adjacent: Vec<_> = faces
+            .values()
+            .filter(|face| {
+                face.get("loops")
+                    .and_then(Value::as_array)
+                    .is_some_and(|loops| {
+                        loops.iter().any(|lp| {
+                            lp.get("coedges")
+                                .and_then(Value::as_array)
+                                .is_some_and(|coedges| {
+                                    coedges.iter().any(|coedge| {
+                                        coedge.get("edgeId").and_then(Value::as_str)
+                                            == Some(edge_id)
+                                    })
+                                })
+                        })
+                    })
+            })
+            .collect();
+        intersection_sample_with_adjacent(edge, &adjacent).ok_or(reason)
+    })
 }
 
-fn intersection_sample(edge: &Value, faces: &BTreeMap<String, Value>) -> Option<EdgeSample> {
+fn sample_with_adjacent(edge: &Value, adjacent: &[&Value]) -> Mapping<EdgeSample> {
+    sample(edge).or_else(|reason| intersection_sample_with_adjacent(edge, adjacent).ok_or(reason))
+}
+
+fn intersection_sample_with_adjacent(edge: &Value, adjacent: &[&Value]) -> Option<EdgeSample> {
     if edge.pointer("/curve/type")?.as_str()? != "ICURVE" {
         return None;
     }
-    let edge_id = text(edge, "id").ok()?;
-    let adjacent: Vec<_> = faces
-        .values()
-        .filter(|face| {
-            face.get("loops")
-                .and_then(Value::as_array)
-                .is_some_and(|loops| {
-                    loops.iter().any(|lp| {
-                        lp.get("coedges")
-                            .and_then(Value::as_array)
-                            .is_some_and(|coedges| {
-                                coedges.iter().any(|coedge| {
-                                    coedge.get("edgeId").and_then(Value::as_str) == Some(edge_id)
-                                })
-                            })
-                    })
-                })
-        })
-        .collect();
-    let [first, second] = adjacent.as_slice() else {
+    let [first, second] = adjacent else {
         return None;
     };
     let normal = |face: &Value, point: [f64; 3]| -> Option<[f64; 3]> {
@@ -1176,8 +1274,8 @@ fn intersection_sample(edge: &Value, faces: &BTreeMap<String, Value>) -> Option<
         match text(surface, "type").ok()? {
             "PLANE" => unit(vector(surface.get("normal")?, 1.0).ok()?).ok(),
             "CYLINDER" => {
-                let axis = unit(vector(surface.get("axis")?, 1.0).ok()?).ok()?;
-                let offset = sub(point, vector(surface.get("origin")?, 1000.0).ok()?);
+                let (origin, axis) = cylinder_axis_frame(surface).ok()?;
+                let offset = sub(point, origin);
                 let along = (0..3).map(|i| offset[i] * axis[i]).sum::<f64>();
                 unit([0, 1, 2].map(|i| offset[i] - along * axis[i])).ok()
             }
@@ -1230,14 +1328,35 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 curve.get("origin").ok_or("circle center is missing")?,
                 1000.0,
             )?;
-            let axis = vector(
+            let axis = unit(vector(
                 curve
                     .get("normal")
                     .or_else(|| curve.get("direction"))
                     .ok_or("circle axis is missing")?,
                 1.0,
+            )?)?;
+            let ccw = unit(cross(axis, sub(mid, center)))?;
+            let forward = conic_forward(
+                "circle",
+                geometry,
+                [start, mid, end, center],
+                false,
+                || unit(cross(axis, sub(start, center))),
+                || {
+                    let u = unit(sub(start, center))?;
+                    let v = cross(axis, u);
+                    let angle = |point: [f64; 3]| {
+                        let offset = sub(point, center);
+                        dot(offset, v).atan2(dot(offset, u))
+                    };
+                    Ok((0.0, angle(mid), angle(end)))
+                },
             )?;
-            unit(cross(axis, sub(mid, center)))?
+            if forward {
+                ccw
+            } else {
+                ccw.map(|v| -v)
+            }
         }
         "ELLIPSE" => {
             let center = vector(
@@ -1263,35 +1382,25 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
             };
             let (a, b) = (radius("majorRadius")?, radius("minorRadius")?);
             let minor = cross(normal, major);
-            let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
             let local = |point: [f64; 3]| {
                 let offset = sub(point, center);
                 (dot(offset, major), dot(offset, minor))
             };
-            let scale =
-                super::intersection::extent([start, mid, end, center].into_iter().flatten());
-            let gap = sub(end, start);
-            let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
-            let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
-            let turn = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
-            let (from, to) = (angle(local(start)), angle(local(end)));
             let (x, y) = local(mid);
-            let forward = if closed {
-                let stated = geometry
-                    .get("startVector")
-                    .ok_or("a closed ellipse edge does not state its traversal direction")?;
-                let stated = unit(vector(stated, 1.0)?)?;
-                let (sx, sy) = local(start);
-                let derivative =
-                    unit([0, 1, 2].map(|i| -a * sy / b * major[i] + b * sx / a * minor[i]))?;
-                let alignment = dot(stated, derivative);
-                if alignment.abs() < 1.0 - ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE {
-                    return Err("closed ellipse startVector is not tangent to its carrier".into());
-                }
-                alignment > 0.0
-            } else {
-                turn(from, angle((x, y))) < turn(from, to)
-            };
+            let forward = conic_forward(
+                "ellipse",
+                geometry,
+                [start, mid, end, center],
+                true,
+                || {
+                    let (sx, sy) = local(start);
+                    unit([0, 1, 2].map(|i| -a * sy / b * major[i] + b * sx / a * minor[i]))
+                },
+                || {
+                    let angle = |(px, py): (f64, f64)| (py / b).atan2(px / a);
+                    Ok((angle(local(start)), angle((x, y)), angle(local(end))))
+                },
+            )?;
             let sense = if forward { 1.0 } else { -1.0 };
             let (along_major, along_minor) = (-sense * a * y / b, sense * b * x / a);
             unit([0, 1, 2].map(|i| along_major * major[i] + along_minor * minor[i]))?
@@ -1443,13 +1552,7 @@ impl State {
                     .map(|(_, t)| *t)
                     .ok_or(reason)?;
                 for (other, other_tangent) in neighbours {
-                    let dot = tangent
-                        .iter()
-                        .zip(other_tangent)
-                        .map(|(a, b)| a * b)
-                        .sum::<f64>()
-                        .abs();
-                    if dot >= 1.0 - super::intersection::ROUNDOFF
+                    if dot(tangent, *other_tangent).abs() >= 1.0 - PROFILE_NORMAL_PARALLEL_TOLERANCE
                         && selected.insert((*other).to_owned())
                     {
                         pending.push((*other).to_owned());
@@ -1712,18 +1815,10 @@ impl State {
         let surface = face
             .get("surface")
             .ok_or("the axis face surface is missing")?;
-        if text(surface, "type")? != "CYLINDER" {
-            return Err("the selected axis face is not cylindrical".into());
-        }
+        let (origin, direction) = cylinder_axis_frame(surface)?;
         let axis = Axis {
-            origin: vector(
-                surface.get("origin").ok_or("axis origin is missing")?,
-                1000.0,
-            )?,
-            direction: unit(vector(
-                surface.get("axis").ok_or("axis direction is missing")?,
-                1.0,
-            )?)?,
+            origin,
+            direction,
             line: None,
         };
         Ok((face, axis))

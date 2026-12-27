@@ -57,6 +57,12 @@ pub(crate) enum TrimSide {
     Reverse,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PatchRead {
+    Profile(ProfileRead),
+    Loop(Vec<SketchEntityId>),
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum PlaneSource {
     WorkPlane,
@@ -273,7 +279,7 @@ pub(crate) enum Operation {
         gap: Option<PositiveLength>,
     },
     Patch {
-        profile: ProfileRead,
+        bounds: PatchRead,
     },
     Extrude {
         profile_normal: Option<bool>,
@@ -697,7 +703,13 @@ impl Operation {
     pub(crate) fn has_native_section(&self) -> bool {
         let native = |profile: &ProfileRead| matches!(profile, ProfileRead::Native(_));
         match self {
-            Self::Extrude { profile, .. } | Self::Patch { profile } => native(profile),
+            Self::Extrude { profile, .. } => native(profile),
+            Self::Patch {
+                bounds: PatchRead::Profile(profile),
+            } => native(profile),
+            Self::Patch {
+                bounds: PatchRead::Loop(_),
+            } => false,
             Self::Loft {
                 sections,
                 solid: false,
