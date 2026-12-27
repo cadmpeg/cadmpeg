@@ -172,12 +172,11 @@ pub(crate) struct ConeNetExtent {
     pub(crate) start: f64,
 }
 
-/// The section angles that a trim keeps, run in its direction.
+/// The section angles that a trim keeps.
 #[derive(Clone, Copy)]
 pub(crate) struct SectionArc {
     low: f64,
     width: f64,
-    forward: bool,
 }
 
 impl SectionArc {
@@ -196,11 +195,7 @@ impl SectionArc {
         } else {
             (high - low).rem_euclid(TAU)
         };
-        Self {
-            low,
-            width,
-            forward,
-        }
+        Self { low, width }
     }
 
     /// The angle in the middle of what the arc leaves of the turn.
@@ -210,7 +205,7 @@ impl SectionArc {
 
     /// The angles from `start`, in the turn after it, to the ends of the arc.
     /// `None` where `start` lies inside the arc.
-    fn from_start(&self, start: f64) -> Option<[f64; 2]> {
+    fn ends_after(&self, start: f64) -> Option<[f64; 2]> {
         if self.width == TAU {
             return Some([0.0, TAU]);
         }
@@ -220,7 +215,7 @@ impl SectionArc {
     }
 
     pub(crate) fn admits_start(&self, start: f64) -> bool {
-        self.from_start(start).is_some()
+        self.ends_after(start).is_some()
     }
 }
 
@@ -238,7 +233,7 @@ impl ConeNetExtent {
         if heights[0] == heights[1] {
             return None;
         }
-        let ends = SectionArc::between(angles, forward).from_start(self.start)?;
+        let ends = SectionArc::between(angles, forward).ends_after(self.start)?;
         let mut angles = ends.map(|angle| {
             let quarters = angle / FRAC_PI_2;
             let arc = quarters.floor().min(3.0);

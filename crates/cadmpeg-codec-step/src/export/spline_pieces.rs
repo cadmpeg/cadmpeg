@@ -47,10 +47,13 @@ fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> FastMap<&'a 
     records.iter().map(|record| (id(record), record)).collect()
 }
 
+/// The parameters of the pieces in one direction.
+type Pieces = Vec<[f64; 2]>;
+
 struct Broken<'a> {
-    curves: FastMap<&'a str, (&'a Curve, Vec<[f64; 2]>)>,
-    pcurves: FastMap<&'a str, (&'a Pcurve, Vec<[f64; 2]>)>,
-    surfaces: FastMap<&'a str, (&'a NurbsSurface, [Vec<[f64; 2]>; 2])>,
+    curves: FastMap<&'a str, (&'a Curve, Pieces)>,
+    pcurves: FastMap<&'a str, (&'a Pcurve, Pieces)>,
+    surfaces: FastMap<&'a str, (&'a NurbsSurface, [Pieces; 2])>,
 }
 
 impl<'a> Broken<'a> {
@@ -143,6 +146,9 @@ pub(crate) fn uses_on_pieces<'ir>(
     geometry.surfaces.extend(surfaces);
     Ok(Cow::Owned(result))
 }
+
+/// The slot of a face, the broken spline under it, and the patch it lies on.
+type FacePatch<'a> = (usize, &'a str, [usize; 2]);
 
 type Made<'a, P, T> = BTreeMap<(&'a str, P), T>;
 
@@ -327,7 +333,7 @@ impl<'a, 'c> Boundaries<'a, 'c> {
         }
     }
 
-    fn face_pieces(&self) -> Result<Vec<(usize, &'a str, [usize; 2])>, ResourceLimit> {
+    fn face_pieces(&self) -> Result<Vec<FacePatch<'a>>, ResourceLimit> {
         let mut found = Vec::new();
         for (slot, face) in self.ir.geometry.faces.iter().enumerate() {
             let Some(surface) = self.broken_basis(face.surface.as_str()) else {
