@@ -11806,6 +11806,26 @@ Unstated regions:
 
 - `0..11` (11 B): The indexed header precedes the placement fields.
 
+## `sketch_short_explicit_member_head`
+
+Spec §3.1 · layout: byte offsets · size: 161 B
+
+Offsets are relative to the indexed head-placement header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | ten zero bytes, the matrix at offset 21 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 21 | 128 | `transform` | `f64[16]` | little | spec | ten zero bytes, the matrix at offset 21 |
+| 149 | 1 | `padding` | `u8` | little | spec | `00`, and the marked closing reference at offset 150 · value `0` |
+| 150 | 11 | `closing_reference` | `bytes[11]` | little | spec | `00`, and the marked closing reference at offset 150 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed header precedes the placement fields.
+
 ## `sketch_explicit_member_head`
 
 Spec §3.1 · layout: byte offsets · size: 162 B
