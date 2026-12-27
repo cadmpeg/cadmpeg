@@ -7,11 +7,10 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
-use cadmpeg_ir::math::planar::segment::angle_in_sweep;
+use cadmpeg_ir::math::planar::segment::sweeps_share_an_angle;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 use std::collections::HashSet;
-use std::f64::consts::FRAC_PI_2;
 
 use super::dimensions::measure::separation;
 
@@ -25,7 +24,6 @@ const EPS_ONE_DISTANCE: f64 = 1.0e-9;
 const EPS_ONE_CENTER: f64 = 1.0e-9;
 /// Slack in radians at the ends of two arcs that share an angle.
 const EPS_SHARED_ANGLE: f64 = 1.0e-9;
-const EPS_SWEEP: f64 = 1.0e-12;
 const EPS_PARALLEL_LINE: f64 = 1.0e-9;
 /// Sine of the widest angle by which quantized poles turn an end tangent.
 const WIDEST_TANGENT_SINE: f64 = 1.0e-6;
@@ -80,35 +78,15 @@ pub(super) fn curve_offset(
     let SketchGeometry::Curve(PlanarCurve::Nurbs(spline)) = result else {
         return line_or_arc_offset(source, result);
     };
-    end_frames(source)?
+    source
+        .curve()?
+        .end_frames()?
         .offset_to(
             &EndFrames::of_clamped(spline)?,
             linear_tolerance,
             WIDEST_TANGENT_SINE,
         )
         .map(FiniteReal::get)
-}
-
-fn end_frames(geometry: &SketchGeometry) -> Option<EndFrames> {
-    match geometry.curve()? {
-        PlanarCurve::Nurbs(spline) => EndFrames::of_clamped(spline),
-        ellipse @ PlanarCurve::Ellipse {
-            center,
-            range: Some(range),
-            ..
-        } => {
-            let center = center.get();
-            let frame = |angle: Angle| {
-                let point = ellipse.conic_point(angle.get())?.get();
-                let conjugate = ellipse.conic_point(angle.get() + FRAC_PI_2)?.get();
-                let tangent = Point2::new(conjugate.u - center.u, conjugate.v - center.v);
-                Some([point, tangent])
-            };
-            let [start, end] = *range;
-            EndFrames::new([frame(start)?, frame(end)?])
-        }
-        _ => None,
-    }
 }
 
 /// A circle, or an arc of it between two angles.
@@ -143,18 +121,7 @@ impl Round {
 
     /// Whether the two curves have a common angle.
     pub(super) fn shares_an_angle(self, other: Self) -> bool {
-        let has_sweep = |ends: Option<[f64; 2]>| {
-            ends.is_none_or(|[start, end]| (end - start).abs() > EPS_SWEEP)
-        };
-        let has_end_of = |ends: Option<[f64; 2]>, other: Option<[f64; 2]>| match (ends, other) {
-            (Some([start, end]), Some(other)) => other
-                .into_iter()
-                .any(|angle| angle_in_sweep(angle, start, end, EPS_SHARED_ANGLE)),
-            _ => true,
-        };
-        has_sweep(self.ends)
-            && has_sweep(other.ends)
-            && (has_end_of(self.ends, other.ends) || has_end_of(other.ends, self.ends))
+        sweeps_share_an_angle(self.ends, other.ends, EPS_SHARED_ANGLE)
     }
 
     /// `-1` for an arc that runs clockwise, else `1`.
