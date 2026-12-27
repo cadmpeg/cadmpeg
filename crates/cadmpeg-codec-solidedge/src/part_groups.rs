@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
-use crate::feature_list::PLANE_CLASS;
-use crate::feature_list::{counted_names, group_carrier, GROUP_CLASS};
+use crate::feature_list::{counted_names, group_carrier, GROUP_CLASS, PLANE_CLASS};
 use crate::layout::{feature_predecessor, group_member_slots, group_mirror_slots};
 use crate::psm::{Cluster, Object, TypeTable};
 

@@ -57,7 +57,7 @@ pub(crate) fn own_pose(
         if !reaches(path) {
             continue;
         }
-        let Some(stored) = neutral_affine(super::pose_rows(path.transform)) else {
+        let Some(stored) = neutral_affine(crate::xref::pose_rows(path.transform)) else {
             continue;
         };
         let world = source

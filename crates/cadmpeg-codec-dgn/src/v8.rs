@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_container::compound::{
     CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
-use cadmpeg_container::compression::inflate_zlib_exact_owned;
+use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16};
 use cadmpeg_container::property_set::{
@@ -222,8 +222,13 @@ fn inflate_dgn_stream(
             }
             Ok(Ok(buf))
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => Ok(Err(format!("zlib decompression failed: {error}"))),
+        Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => Err(error),
+        Err(ExactZlibError::Member(error)) => {
+            Ok(Err(format!("zlib decompression failed: {error}")))
+        }
+        Err(ExactZlibError::Trailing { declared, actual }) => Ok(Err(format!(
+            "zlib decompression failed: {actual} of {declared} bytes consumed"
+        ))),
     }
 }
 

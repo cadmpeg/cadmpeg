@@ -9,7 +9,6 @@
 use std::cell::OnceCell;
 
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
-use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
@@ -22,6 +21,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::queries::state_view::CurrentResult;
 
 use super::extrude::profile::{profile, ProfileRegion};
 use super::extrude::{self, ExtrudePlan};

@@ -32,12 +32,7 @@ pub const RECIPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 pub const POINT_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 
 fn has_type(data: &SegmentTypeData, guid: &str, base: &str, versions: &[u32]) -> bool {
-    data.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && data
-            .base_type_guid
-            .value()
-            .is_some_and(|value| value.as_str().eq_ignore_ascii_case(base))
-        && versions.contains(&data.version)
+    data.is_type(guid) && data.has_base(base) && versions.contains(&data.version)
 }
 
 /// Byte lengths of a reference without and with an inline type GUID.

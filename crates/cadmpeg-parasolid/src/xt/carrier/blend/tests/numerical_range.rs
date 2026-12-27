@@ -453,3 +453,87 @@ fn closest_pcurve_helpers_preserve_session_depth_refusal() {
         );
     }
 }
+
+#[test]
+fn closest_contact_pcurve_damps_overshooting_newton_step() {
+    crate::test_support::with_decode_context(|geometry_ctx| {
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let id = SurfaceId::mint("nx:test:surface#plane-damped").unwrap();
+        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+            id: id.clone(),
+            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                ),
+            ),
+            source_object: None,
+        });
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        // Exact parabola C(u) = (u, u^2) for u in [-1.0, 1.1].
+        let parabola = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                2,
+                vec![-1.0, -1.0, -1.0, 1.1, 1.1, 1.1],
+                vec![
+                    Point2::new(-1.0, 1.0),
+                    Point2::new(0.05, -1.1),
+                    Point2::new(1.1, 1.21),
+                ],
+                None,
+                false,
+            )
+            .unwrap(),
+        };
+        let t = closest_contact_pcurve_parameter_with_geometry_and_budget(
+            &index,
+            &id,
+            &parabola,
+            Point3::new(0.0, -5.0, 0.0),
+            Some(0.05),
+            &GeometryWorkBudget::from_context(geometry_ctx, 100_000),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(
+            t.abs() < 1.0e-9,
+            "expected damped convergence to 0, got {t}"
+        );
+    });
+}
+
+#[test]
+fn closest_pcurve_from_seed_damps_overshooting_step_and_converges() {
+    // Exact parabola C(u) = (u, u^2) for u in [-1.0, 1.0]; target (0, -5) is on
+    // the convex side so undamped Gauss-Newton diverges away from u = 0.
+    let parabola = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            vec![-1.0, -1.0, -1.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(-1.0, 1.0),
+                Point2::new(0.0, -1.0),
+                Point2::new(1.0, 1.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let t = closest_pcurve_parameter_from_seed(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &parabola,
+        Point2::new(0.0, -5.0),
+        0.1,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        t.abs() < 1.0e-9,
+        "expected damped convergence to 0, got {t}"
+    );
+}
