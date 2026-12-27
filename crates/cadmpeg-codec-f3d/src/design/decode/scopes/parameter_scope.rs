@@ -109,7 +109,7 @@ use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope_layout::{
-    fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
+    common_scope_tail_length, fixed_tail_previous_history_offset, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
     RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
 };
@@ -1453,17 +1453,18 @@ fn decode_header_chunk(
                 *slot = construction;
             }
         }
-        let legacy_form = scope
+        let legacy_carriers = scope
             .assembly_alignment()
             .and_then(|alignment| {
-                let assembly::DesignAssemblyAlignmentForm::SolvedOnly {
+                let assembly::DesignAssemblyAlignmentForm::Solved {
                     solved_frame,
-                    limits,
+                    carriers: None,
+                    ..
                 } = alignment.form.as_ref()?
                 else {
                     return None;
                 };
-                let carriers = match exact_legacy_as_built_421_operands(
+                let operands = match exact_legacy_as_built_421_operands(
                     ctx,
                     bytes,
                     records,
@@ -1472,24 +1473,27 @@ fn decode_header_chunk(
                     recipes,
                     solved_frame,
                 ) {
-                    Ok((carriers, input_loss)) => {
+                    Ok((operands, input_loss)) => {
                         losses.extend(input_loss);
-                        carriers?
+                        operands?
                     }
                     Err(error) => return Some(Err(error)),
                 };
-                Some(Ok(
-                    assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
-                        carriers,
-                        solved_frame: solved_frame.clone(),
-                        limits: limits.clone(),
-                        frames_field_present: true,
-                    },
-                ))
+                Some(Ok(assembly::DesignAssemblyLegacyCarriers {
+                    operands,
+                    frames_field_present: true,
+                }))
             })
             .transpose()?;
-        if let (Some(alignment), Some(form)) = (scope.assembly_alignment_mut(), legacy_form) {
-            alignment.form = Some(form);
+        if let (
+            Some(assembly::DesignAssemblyAlignment {
+                form: Some(assembly::DesignAssemblyAlignmentForm::Solved { carriers, .. }),
+                ..
+            }),
+            Some(legacy),
+        ) = (scope.assembly_alignment_mut(), legacy_carriers)
+        {
+            *carriers = Some(legacy);
         }
         {
             let construction = component_insert_construction(bytes, records, &scope, losses)?;
@@ -2615,7 +2619,7 @@ fn parse_registered_parameter_scope(
             {
                 continue;
             }
-            let fixed_tail = matches!(tail_length, 72 | 76 | 77 | 78 | 82 | 87 | 88 | 104 | 110)
+            let fixed_tail = common_scope_tail_length(tail_length)
                 || (kind == "Canvas"
                     && (exact_canvas_scope_tail(bytes.get(kind_end..paired_at)?, record_index)
                         || exact_typed_canvas_scope_tail(bytes.get(kind_end..paired_at)?)));
@@ -2624,7 +2628,6 @@ fn parse_registered_parameter_scope(
                     && reciprocal_hole_tail(bytes.get(kind_end..paired_at)?, record_index)
                         .is_some());
             if fixed_tail
-                && parameter_scope_tail_length_is_valid(kind, tail_length)
                 && fixed_candidate
                     .replace((at, kind_end, tail_length, ScopeTailForm::Fixed, 0))
                     .is_some()

@@ -463,12 +463,7 @@ pub(super) fn validate_parameter_scopes(
                     && edge_count > 0
                     && claimed.len() == scope.reference_members().len()
                     && unique_claimed.len() == claimed.len()
-                    && claimed.iter().all(|index| {
-                        scope
-                            .reference_members()
-                            .values()
-                            .any(|value| value == index)
-                    })
+                    && claimed.iter().all(|index| scope.names_record(*index))
                     && operation.thickness_copy_offset > scope.byte_offset()
                     && operation.thickness_copy_offset < scope.paired_byte_offset()
             }
@@ -487,12 +482,7 @@ pub(super) fn validate_parameter_scopes(
                 claimed.extend(operation.parameter_owners.slots().into_iter().flatten());
                 claimed.iter().copied().collect::<HashSet<_>>().len() == claimed.len()
                     && claimed.len() == scope.reference_members().len()
-                    && claimed.iter().all(|index| {
-                        scope
-                            .reference_members()
-                            .values()
-                            .any(|value| value == index)
-                    })
+                    && claimed.iter().all(|index| scope.names_record(*index))
                     && operation.thickness_copy_offset > scope.byte_offset()
                     && operation.thickness_copy_offset < scope.paired_byte_offset()
             }
@@ -646,10 +636,7 @@ pub(super) fn validate_parameter_scopes(
                         .owner_record_indices
                         .iter()
                         .all(|record_index| {
-                            scope
-                                .reference_members()
-                                .values()
-                                .any(|value| value == record_index)
+                            scope.names_record(*record_index)
                                 && records_by_index.contains_key(&(native_stream, *record_index))
                         })
                     && construction
@@ -804,68 +791,66 @@ pub(super) fn validate_parameter_scopes(
                     })
                     .count();
                 let alignment_lane_bounds = generation.alignment_lane_bounds(assembly_owner_count);
-                let operand_frames_link = if let Some(
-                    records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
-                        carriers,
+                let operand_frames_link =
+                    if let Some(records::feature::assembly::DesignAssemblyAlignmentForm::Solved {
+                        carriers: Some(carriers),
                         ..
-                    },
-                ) = &alignment.form
-                {
-                    carriers
-                        .references()
-                        .into_iter()
-                        .enumerate()
-                        .all(|(ordinal, reference)| {
-                            let reference_ordinal = ordinal * 2;
-                            scope
-                                .reference_members()
-                                .values()
-                                .nth(reference_ordinal)
-                                .copied()
-                                == Some(reference.value)
-                                && scope
+                    }) = &alignment.form
+                    {
+                        carriers.operands.references().into_iter().enumerate().all(
+                            |(ordinal, reference)| {
+                                let reference_ordinal = ordinal * 2;
+                                scope
                                     .reference_members()
-                                    .offsets()
+                                    .values()
                                     .nth(reference_ordinal)
                                     .copied()
-                                    == Some(reference.offset)
-                                && records_by_index.contains_key(&(native_stream, reference.value))
-                        })
-                } else {
-                    alignment.operand_frames().is_none_or(|frames| {
-                        frames[0].reference_record_index != frames[1].reference_record_index
-                            && frames.iter().enumerate().all(|(ordinal, frame)| {
-                                let offsets_match = if as_built_frames {
-                                    operand_paths.as_ref().is_some_and(|paths| {
-                                        as_built_operand_frame_link(
-                                            scope,
-                                            paths[ordinal],
-                                            frame,
-                                            stream_types,
-                                        )
-                                    })
-                                } else {
-                                    Some(frame.reference_offset)
-                                        == scope
-                                            .byte_offset()
-                                            .checked_add(frame_reference_offsets[ordinal])
-                                        && Some(frame.transform_offset)
+                                    == Some(reference.value)
+                                    && scope
+                                        .reference_members()
+                                        .offsets()
+                                        .nth(reference_ordinal)
+                                        .copied()
+                                        == Some(reference.offset)
+                                    && records_by_index
+                                        .contains_key(&(native_stream, reference.value))
+                            },
+                        )
+                    } else {
+                        alignment.operand_frames().is_none_or(|frames| {
+                            frames[0].reference_record_index != frames[1].reference_record_index
+                                && frames.iter().enumerate().all(|(ordinal, frame)| {
+                                    let offsets_match = if as_built_frames {
+                                        operand_paths.as_ref().is_some_and(|paths| {
+                                            as_built_operand_frame_link(
+                                                scope,
+                                                paths[ordinal],
+                                                frame,
+                                                stream_types,
+                                            )
+                                        })
+                                    } else {
+                                        Some(frame.reference_offset)
                                             == scope
                                                 .byte_offset()
-                                                .checked_add(frame_transform_offsets[ordinal])
-                                };
-                                let reference_exists = if as_built_frames {
-                                    frame.reference_record_index != 0
-                                } else {
-                                    records_by_index.contains_key(&(
-                                        native_stream,
-                                        frame.reference_record_index,
-                                    ))
-                                };
-                                offsets_match && reference_exists
-                            })
-                    })
-                };
+                                                .checked_add(frame_reference_offsets[ordinal])
+                                            && Some(frame.transform_offset)
+                                                == scope
+                                                    .byte_offset()
+                                                    .checked_add(frame_transform_offsets[ordinal])
+                                    };
+                                    let reference_exists = if as_built_frames {
+                                        frame.reference_record_index != 0
+                                    } else {
+                                        records_by_index.contains_key(&(
+                                            native_stream,
+                                            frame.reference_record_index,
+                                        ))
+                                    };
+                                    offsets_match && reference_exists
+                                })
+                        })
+                    };
                 let solved_frame_link = alignment.solved_frame().is_none_or(|frame| {
                     let Some(generation) = as_built_421_generation else {
                         return false;
@@ -1007,12 +992,7 @@ pub(super) fn validate_parameter_scopes(
                         records::feature::assembly::DesignAssemblyAlignmentForm::DatumEnvelope {
                             ..
                         }
-                        | records::feature::assembly::DesignAssemblyAlignmentForm::SolvedOnly {
-                            ..
-                        }
-                        | records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
-                            ..
-                        },
+                        | records::feature::assembly::DesignAssemblyAlignmentForm::Solved { .. },
                     ) => true,
                 };
                 let joint_origin_envelope_link = alignment
@@ -1456,14 +1436,8 @@ pub(super) fn validate_parameter_scopes(
             None => true,
             Some(operation) => {
                 scope.reference_members().len() >= 6
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|value| value == &operation.angle_record_index)
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|value| value == &operation.opposite_angle_record_index)
+                    && scope.names_record(operation.angle_record_index)
+                    && scope.names_record(operation.opposite_angle_record_index)
                     && operation.angle_record_index != operation.opposite_angle_record_index
                     && operation.angle_offset > scope.paired_byte_offset()
                     && operation.opposite_angle_offset > operation.angle_offset
@@ -1489,10 +1463,7 @@ pub(super) fn validate_parameter_scopes(
                                         .offset
                                         .checked_add(11)
                                         .is_some_and(|end| end <= scope.reference_count_offset())
-                                    && scope
-                                        .reference_members()
-                                        .values()
-                                        .any(|value| *value == reference.value)
+                                    && scope.names_record(reference.value)
                                     && records_by_index
                                         .contains_key(&(native_stream, reference.value))
                             })
@@ -1738,9 +1709,7 @@ pub(super) fn validate_parameter_scopes(
                         && assembly.frame_length() == 604
                         && Some(transform_offset) == assembly.byte_offset().checked_add(36)
                         && assembly
-                            .reference_members()
-                            .values()
-                            .any(|value| value == &reference.joint_origin_reference)
+                            .names_record(reference.joint_origin_reference)
                         && Some(reference.joint_origin_reference_offset)
                             == assembly.byte_offset().checked_add(25)
                 })
@@ -1955,10 +1924,7 @@ pub(super) fn deleted_members_hold(
                 })
             && deleted.members.iter().all(|member| {
                 !records_by_index.contains_key(&(native_stream, *member))
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|record_index| record_index == member)
+                    && scope.names_record(*member)
             })
     })
 }

@@ -347,11 +347,7 @@ fn revolve_result_body_nodes(bytes: &[u8], scope: &DesignParameterScope) -> Opti
     }
     let ordered = |at: usize| {
         let target = marked_record_reference(bytes, at)?;
-        scope
-            .reference_members()
-            .values()
-            .any(|&member| member == target)
-            .then_some(())
+        scope.names_record(target).then_some(())
     };
     let word = |at: usize, value: u32| (View::u32_le_at(bytes, at)? == value).then_some(());
     let slot = |at: usize| {
@@ -588,11 +584,7 @@ fn typed_unmarked_u32_one_revolve_construction(
         bytes,
         start + typed_unmarked_u32_one::ANGLE_REFERENCE,
     )?;
-    if !scope
-        .reference_members()
-        .values()
-        .any(|&member| member == angle_record_index)
-    {
+    if !scope.names_record(angle_record_index) {
         return None;
     }
     let angle = revolve_angle_owner(

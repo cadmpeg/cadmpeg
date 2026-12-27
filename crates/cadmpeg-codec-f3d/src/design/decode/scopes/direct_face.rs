@@ -989,9 +989,7 @@ pub(crate) fn move_operation_links_hold(
                     face && face_offsets.is_some_and(|(_, expected)| group.offset == expected)
                 })
                 && (scope
-                    .reference_members()
-                    .values()
-                    .any(|index| *index == operation.transform_record_index)
+                    .names_record(operation.transform_record_index)
                     || marked_face_link)
                 && header.record_index == operation.transform_record_index
                 && (operation.form != direct_face::DesignMoveForm::Form4

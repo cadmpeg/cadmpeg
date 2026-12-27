@@ -259,12 +259,7 @@ fn neutral_flags(
     let one_at = anchor_at + width + after_anchor;
     let anchor = reference(anchor_at)?;
     let faces = reference(one_at + size_of::<u32>())?;
-    let owned = |record: u32| {
-        scope
-            .reference_members()
-            .values()
-            .any(|member| *member == record)
-    };
+    let owned = |record: u32| scope.names_record(record);
     (lanes.map(Some) == [reference(lanes_at), reference(lanes_at + width)]
         && zeros(zeros_at, before_anchor)
         && zeros(anchor_at + width, after_anchor)
@@ -322,12 +317,7 @@ fn parting_groups(
     };
     let reference = |offset| {
         let value = marked_record_reference(bytes, offset)?;
-        (value != 0
-            && scope
-                .reference_members()
-                .values()
-                .any(|member| *member == value))
-        .then_some(Located {
+        (value != 0 && scope.names_record(value)).then_some(Located {
             value,
             offset: scope
                 .byte_offset()

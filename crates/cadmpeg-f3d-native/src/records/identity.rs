@@ -356,7 +356,7 @@ pub fn is_chainable(rows: &[[f64; 4]; 4]) -> bool {
         .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
 }
 
-/// A finite row-major affine placement.
+/// A finite, invertible row-major affine placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
 pub(super) struct DesignAffineTransform([[f64; 4]; 4]);
@@ -367,6 +367,14 @@ impl DesignAffineTransform {
         self.0
     }
 
+    /// The placement that `rows` state, and its map.
+    pub(super) fn with_map(rows: [[f64; 4]; 4]) -> Result<(Self, Transform), String> {
+        Transform::from_matrix(rows)
+            .filter(|map| map.orientation().is_some())
+            .map(|map| (Self(rows), map))
+            .ok_or_else(|| "transform must be finite, affine and invertible".into())
+    }
+
     pub(super) fn chained(self) -> Result<Self, String> {
         is_chainable(&self.0)
             .then_some(self)
@@ -374,12 +382,21 @@ impl DesignAffineTransform {
     }
 }
 
+/// Refuses a transform that has no stored matrix and is not the identity, bit
+/// by bit.
+pub(super) fn require_identity_rows(rows: &[[f64; 4]; 4]) -> Result<(), String> {
+    rows.iter()
+        .flatten()
+        .zip(IDENTITY_MATRIX.iter().flatten())
+        .all(|(value, identity)| value.to_bits() == identity.to_bits())
+        .then_some(())
+        .ok_or_else(|| "transform must be identity when transform_offset is absent".into())
+}
+
 impl TryFrom<[[f64; 4]; 4]> for DesignAffineTransform {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        Transform::from_matrix(rows)
-            .map(|_| Self(rows))
-            .ok_or_else(|| "transform must be finite and affine".into())
+        Self::with_map(rows).map(|(placement, _)| placement)
     }
 }
 

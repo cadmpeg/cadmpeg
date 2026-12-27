@@ -39,10 +39,7 @@ pub(super) fn slot(
         return Some(Slot(None));
     }
     let reference = local(view, types, Some(guid))?;
-    let named = scope
-        .reference_members()
-        .values()
-        .any(|member| *member == reference.value);
+    let named = scope.names_record(reference.value);
     named.then_some(Slot(Some(reference)))
 }
 

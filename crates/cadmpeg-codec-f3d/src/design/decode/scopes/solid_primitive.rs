@@ -173,8 +173,7 @@ pub(super) fn exact_solid_primitive(
                     offset_y: offset_y.evaluated_value(),
                     offset_y_record_index: offset_y.record_index(),
                     offset_y_offset: offset_y.evaluated_value_offset(),
-                    transform: frame_transform.map(|frame| frame.value),
-                    transform_offset: frame_transform.map(|frame| frame.offset),
+                    transform: frame_transform,
                     operation,
                     operation_offset: u64_from_index(operation_offset),
                 },
@@ -730,10 +729,7 @@ fn scope_owners<'a>(
         .filter(|owner| {
             owner.scope_record_index() == scope.record_index
                 && native_stream(owner.id()) == Some(stream)
-                && scope
-                    .reference_members()
-                    .values()
-                    .any(|value| value == &owner.record_index())
+                && scope.names_record(owner.record_index())
         })
         .collect()
 }

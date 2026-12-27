@@ -8,8 +8,52 @@ use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use serde::{Deserialize, Serialize};
 
-cadmpeg_core::named_optional_field!(deserialize_transform, SketchPlacementMatrix, "transform");
 cadmpeg_core::named_optional_field!(deserialize_transform_offset, u64, "transform_offset");
+
+/// The `transform` and `transform_offset` columns of a frame that a primitive
+/// may state.
+mod transform_columns {
+    use super::{deserialize_transform_offset, Located, SketchPlacementMatrix};
+    use serde::{Deserialize, Serialize};
+
+    cadmpeg_core::named_optional_field!(deserialize_transform, SketchPlacementMatrix, "transform");
+
+    #[derive(Serialize, Deserialize)]
+    struct Wire {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_transform"
+        )]
+        transform: Option<SketchPlacementMatrix>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_transform_offset"
+        )]
+        transform_offset: Option<u64>,
+    }
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        frame: &Option<Located<SketchPlacementMatrix>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        Wire {
+            transform: frame.map(|frame| frame.value),
+            transform_offset: frame.map(|frame| frame.offset),
+        }
+        .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Located<SketchPlacementMatrix>>, D::Error> {
+        let wire = Wire::deserialize(deserializer)?;
+        Located::from_wire(wire.transform, wire.transform_offset, "transform")
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 cadmpeg_core::named_optional_field!(
     deserialize_placement_record_index,
     u32,
@@ -86,19 +130,8 @@ pub struct DesignBoxPrimitive {
     pub offset_y_offset: u64,
     /// Local-to-model frame stored by the typed-reference form, in source
     /// centimetres. The named form stores no frame.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform"
-    )]
-    pub transform: Option<SketchPlacementMatrix>,
-    /// Byte offset of the typed-reference form frame.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offset"
-    )]
-    pub transform_offset: Option<u64>,
+    #[serde(flatten, with = "transform_columns")]
+    pub transform: Option<Located<SketchPlacementMatrix>>,
     /// Result Boolean operation.
     pub operation: DesignExtrudeOperation,
     /// Byte offset of the operation enum.
@@ -107,10 +140,6 @@ pub struct DesignBoxPrimitive {
 
 /// Exact `Cylinder` primitive construction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    try_from = "DesignCylinderPrimitiveWire",
-    into = "DesignCylinderPrimitiveWire"
-)]
 pub struct DesignCylinderPrimitive {
     /// Signed axial extent in source centimetres.
     pub height: NonZeroReal,
@@ -124,9 +153,14 @@ pub struct DesignCylinderPrimitive {
     pub diameter_record_index: u32,
     /// Byte offset of the evaluated diameter.
     pub diameter_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cylinder_construction"
+    )]
     pub construction: Option<DesignCylinderConstruction>,
     /// Local-to-model cylinder placement frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(flatten, with = "transform_columns")]
     pub transform: Option<Located<SketchPlacementMatrix>>,
     /// Result Boolean operation.
     pub operation: DesignExtrudeOperation,
@@ -170,82 +204,6 @@ pub struct DesignCylinderBodies {
         deserialize_with = "deserialize_cylinder_target_group"
     )]
     pub target_group: Option<u32>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct DesignCylinderPrimitiveWire {
-    /// Signed axial extent in source centimetres.
-    height: NonZeroReal,
-    /// Referenced height owner.
-    height_record_index: u32,
-    /// Byte offset of the evaluated height.
-    height_offset: u64,
-    /// Circular diameter in source centimetres.
-    diameter: PositiveReal,
-    /// Referenced diameter owner.
-    diameter_record_index: u32,
-    /// Byte offset of the evaluated diameter.
-    diameter_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_cylinder_construction"
-    )]
-    construction: Option<DesignCylinderConstruction>,
-    /// Local-to-model cylinder placement frame.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform"
-    )]
-    transform: Option<SketchPlacementMatrix>,
-    /// Byte offset of the cylinder placement frame.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offset"
-    )]
-    transform_offset: Option<u64>,
-    /// Result Boolean operation.
-    operation: DesignExtrudeOperation,
-    /// Byte offset of the operation enum.
-    operation_offset: u64,
-}
-
-impl From<DesignCylinderPrimitive> for DesignCylinderPrimitiveWire {
-    fn from(value: DesignCylinderPrimitive) -> Self {
-        Self {
-            height: value.height,
-            height_record_index: value.height_record_index,
-            height_offset: value.height_offset,
-            diameter: value.diameter,
-            diameter_record_index: value.diameter_record_index,
-            diameter_offset: value.diameter_offset,
-            construction: value.construction,
-            transform: value.transform.map(|located| located.value),
-            transform_offset: value.transform.map(|located| located.offset),
-            operation: value.operation,
-            operation_offset: value.operation_offset,
-        }
-    }
-}
-
-impl TryFrom<DesignCylinderPrimitiveWire> for DesignCylinderPrimitive {
-    type Error = String;
-    fn try_from(value: DesignCylinderPrimitiveWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            height: value.height,
-            height_record_index: value.height_record_index,
-            height_offset: value.height_offset,
-            diameter: value.diameter,
-            diameter_record_index: value.diameter_record_index,
-            diameter_offset: value.diameter_offset,
-            construction: value.construction,
-            transform: Located::from_wire(value.transform, value.transform_offset, "transform")?,
-            operation: value.operation,
-            operation_offset: value.operation_offset,
-        })
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -60,10 +60,7 @@ pub(in crate::design::decode::scopes) fn bind_hem_operation_from_parameters(
                 native_stream(owner.id()) == Some(stream)
                     && owner.scope_record_index() == scope.record_index
                     && owner.record_index() == record_index
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|value| value == &owner.record_index())
+                    && scope.names_record(owner.record_index())
             })
             .flat_map(|owner| {
                 parameters

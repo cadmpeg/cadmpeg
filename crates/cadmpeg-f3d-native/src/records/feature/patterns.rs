@@ -3,7 +3,8 @@
 
 use crate::records::identity::Located;
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
-use crate::records::recipes::DesignAxis;
+use crate::records::recipes::{stated_direction, DesignAxis};
+use crate::records::serde_column::SliceColumn;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -221,21 +222,6 @@ pub enum DesignCircularPatternAxis {
     },
 }
 
-struct PatternAxisWrapperIndices<'a>(&'a [DesignPatternAxisWrapper]);
-struct PatternAxisIdentityOffsets<'a>(&'a [DesignPatternAxisWrapper]);
-
-impl Serialize for PatternAxisWrapperIndices<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|wrapper| wrapper.record_index))
-    }
-}
-
-impl Serialize for PatternAxisIdentityOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|wrapper| wrapper.identity_offset))
-    }
-}
-
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum DesignCircularPatternAxisRef<'a> {
@@ -250,9 +236,9 @@ enum DesignCircularPatternAxisRef<'a> {
         record_length: Option<u32>,
     },
     HistoricalEdge {
-        wrapper_record_indices: PatternAxisWrapperIndices<'a>,
+        wrapper_record_indices: SliceColumn<'a, DesignPatternAxisWrapper, u32>,
         persistent_identities: [u64; 1],
-        identity_offsets: PatternAxisIdentityOffsets<'a>,
+        identity_offsets: SliceColumn<'a, DesignPatternAxisWrapper, u64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         resolved_origin: Option<FinitePoint3>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -287,9 +273,9 @@ impl Serialize for DesignCircularPatternAxis {
                 persistent_identity,
                 resolved,
             } => DesignCircularPatternAxisRef::HistoricalEdge {
-                wrapper_record_indices: PatternAxisWrapperIndices(wrappers),
+                wrapper_record_indices: SliceColumn::new(wrappers, |wrapper| wrapper.record_index),
                 persistent_identities: [*persistent_identity],
-                identity_offsets: PatternAxisIdentityOffsets(wrappers),
+                identity_offsets: SliceColumn::new(wrappers, |wrapper| wrapper.identity_offset),
                 resolved_origin: resolved.map(|axis| axis.origin),
                 resolved_direction: resolved.map(|axis| FiniteVector3::from(axis.direction)),
             },
@@ -342,8 +328,6 @@ enum DesignCircularPatternAxisWire {
     },
 }
 
-const EPS_CIRCULAR_PATTERN_AXIS_UNIT: f64 = 1.0e-12;
-
 impl DesignCircularPatternAxis {
     pub fn inline(
         origin: [FiniteReal; 3],
@@ -358,11 +342,7 @@ impl DesignCircularPatternAxis {
         if !length.is_finite() || length <= f64::EPSILON {
             return None;
         }
-        let direction = if (length - 1.0).abs() <= EPS_CIRCULAR_PATTERN_AXIS_UNIT {
-            UnitVector3::new(raw)?
-        } else {
-            UnitVector3::normalized(raw)?
-        };
+        let direction = stated_direction(raw)?;
         Some(Self::Inline {
             origin,
             origin_offset,
@@ -985,7 +965,6 @@ pub enum DesignRectangularPatternInstances {
 struct PatternRecordIndices<'a>(&'a DesignRectangularPatternInstances);
 struct PatternTransforms<'a>(&'a DesignRectangularPatternInstances);
 struct PatternTransformOffsets<'a>(&'a DesignRectangularPatternInstances);
-struct PatternGeneratedGuids<'a>(&'a [DesignPatternComponentInstance]);
 
 impl Serialize for PatternRecordIndices<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -1005,17 +984,12 @@ impl Serialize for PatternTransformOffsets<'_> {
     }
 }
 
-impl Serialize for PatternGeneratedGuids<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|instance| &instance.occurrence_guid))
-    }
-}
-
 #[derive(Serialize)]
 struct DesignComponentPatternOccurrencesRef<'a> {
     component_guid: &'a DesignRelaxedGuidText,
     seed_occurrence_guid: &'a DesignOccurrenceKey,
-    generated_occurrence_guids: PatternGeneratedGuids<'a>,
+    generated_occurrence_guids:
+        SliceColumn<'a, DesignPatternComponentInstance, &'a DesignOccurrenceKey>,
 }
 
 #[derive(Serialize)]
@@ -1038,7 +1012,7 @@ impl Serialize for DesignRectangularPatternInstances {
             } => Some(DesignComponentPatternOccurrencesRef {
                 component_guid,
                 seed_occurrence_guid: &seed.occurrence_guid,
-                generated_occurrence_guids: PatternGeneratedGuids(generated),
+                generated_occurrence_guids: SliceColumn::new(generated, |row| &row.occurrence_guid),
             }),
         };
         DesignRectangularPatternInstancesRef {

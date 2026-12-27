@@ -347,9 +347,10 @@ fn legacy_assembly_alignment(
         if as_built_421 {
             let exact = exact_legacy_as_built_421_alignment(bytes, scope, &lanes)?;
             let form = match exact_legacy_as_built_421_solved_frame(bytes, records, scope) {
-                Some(solved_frame) => DesignAssemblyAlignmentForm::SolvedOnly {
+                Some(solved_frame) => DesignAssemblyAlignmentForm::Solved {
                     solved_frame,
                     limits: Some(exact.limits),
+                    carriers: None,
                 },
                 None => DesignAssemblyAlignmentForm::LimitsOnly {
                     limits: exact.limits,

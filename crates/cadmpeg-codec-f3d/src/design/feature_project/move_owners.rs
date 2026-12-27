@@ -19,10 +19,7 @@ pub(crate) fn move_parameter_owners<'a>(
         .filter(|owner| {
             native_stream(owner.id()) == Some(stream)
                 && owner.scope_record_index() == scope.record_index
-                && scope
-                    .reference_members()
-                    .values()
-                    .any(|index| *index == owner.record_index())
+                && scope.names_record(owner.record_index())
         })
         .map(|owner| {
             (

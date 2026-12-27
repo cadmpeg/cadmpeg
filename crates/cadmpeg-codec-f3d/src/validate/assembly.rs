@@ -485,62 +485,18 @@ pub(super) fn valid_axial_selector_identity(
     selector: &records::feature::assembly::DesignAssemblyAxialSelectorIdentity,
     limit: u64,
 ) -> bool {
-    let utf16_len = |value: &str| u64::try_from(value.encode_utf16().count()).ok();
-    let utf16_end =
-        |offset: u64, value: &str| utf16_len(value)?.checked_mul(2)?.checked_add(offset);
-    let Some(selector_asset_end) = utf16_end(
-        selector.selector_asset_id_offset,
-        selector.selector_asset_id.as_str(),
-    ) else {
+    let Ok(external_end) = selector.reference_end() else {
         return false;
     };
-    let Some(selector_context_end) = utf16_end(
-        selector.selector_context_id_offset,
-        selector.selector_context_id.as_str(),
-    ) else {
-        return false;
-    };
-    let Some(external_asset_end) = utf16_end(
-        selector.external_asset_id_offset,
-        selector.external_asset_id.as_str(),
-    ) else {
-        return false;
-    };
-    let Some(external_link_end) = utf16_end(
-        selector.external_link_name_offset,
-        &selector.external_link_name,
-    ) else {
-        return false;
-    };
-    let Some(external_link_len) = utf16_len(&selector.external_link_name) else {
-        return false;
-    };
-    let external_end = match &selector.external_version {
-        None => external_link_end.checked_add(1),
-        Some(version) => {
-            let property_key = version.property_key.value.as_str();
-            let property_key_offset = version.property_key.offset;
-            let version_urn = version.version_urn.value.as_str();
-            let version_urn_offset = version.version_urn.offset;
-            let version_len = utf16_len(version_urn);
-            if external_link_end.checked_add(5) != Some(property_key_offset)
-                || !version_len.is_some_and(|length| (1..=256).contains(&length))
-                || utf16_end(property_key_offset, property_key).and_then(|end| end.checked_add(4))
-                    != Some(version_urn_offset)
-            {
-                None
-            } else {
-                utf16_end(version_urn_offset, version_urn)
-            }
-        }
-    };
-    let Some(external_end) = external_end else {
-        return false;
-    };
-    let Some(occurrence_role_end) = utf16_end(
-        selector.occurrence_role_offset,
-        selector.occurrence_role.as_str(),
-    ) else {
+    let Some(occurrence_role_end) =
+        u64::try_from(selector.occurrence_role.as_str().encode_utf16().count())
+            .ok()
+            .and_then(|units| {
+                units
+                    .checked_mul(2)?
+                    .checked_add(selector.occurrence_role_offset)
+            })
+    else {
         return false;
     };
     let selector_pair_is_referenced = scope
@@ -586,24 +542,9 @@ pub(super) fn valid_axial_selector_identity(
         && occurrence_role_end <= limit
         && selector.selector_byte_offset.checked_add(23)
             == Some(selector.nested_record_index_offset)
-        && selector.selector_byte_offset.checked_add(41) == Some(selector.selector_asset_id_offset)
-        && selector_asset_end.checked_add(4) == Some(selector.selector_context_id_offset)
-        && selector_context_end.checked_add(13) == Some(selector.occurrence_reference_offset)
-        && selector.occurrence_reference_offset.checked_add(15)
-            == Some(selector.external_object_reference_offset)
-        && selector.external_object_reference_offset.checked_add(9)
-            == Some(selector.external_segment_offset)
-        && selector.external_segment_offset.checked_add(8)
-            == Some(selector.external_asset_id_offset)
-        && external_asset_end.checked_add(5) == Some(selector.external_link_name_offset)
+        && selector.selector_byte_offset.checked_add(41)
+            == Some(selector.selector.selector_asset_id_offset)
         && selector.role_byte_offset.checked_add(29) == Some(selector.occurrence_role_offset)
-        && selector
-            .external_asset_id
-            .as_str()
-            .eq_ignore_ascii_case(selector.selector_asset_id.as_str())
-        && selector.occurrence_reference != 0
-        && selector.external_object_reference != 0
-        && (1..=256).contains(&external_link_len)
         && selector_pair_is_referenced
         && selector_records_are_unique
 }

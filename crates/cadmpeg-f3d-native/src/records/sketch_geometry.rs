@@ -13,6 +13,7 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 cadmpeg_core::named_optional_field!(deserialize_anchor, Point2, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_planar_z_noise, [f64; 3], "planar_z_noise");
@@ -1022,8 +1023,21 @@ impl SketchPoint {
     }
 }
 
+/// The curves of a document by record index.
+pub fn curves_by_record(curves: &[SketchCurveIdentity]) -> HashMap<u32, Vec<&SketchCurveIdentity>> {
+    let mut by_record = HashMap::<_, Vec<_>>::new();
+    for curve in curves {
+        by_record.entry(curve.record_index).or_default().push(curve);
+    }
+    by_record
+}
+
 impl SketchPoint {
-    pub fn validate_for_write(&self, curves: &[SketchCurveIdentity]) -> Result<(), String> {
+    /// `curves` comes from [`curves_by_record`].
+    pub fn validate_for_write(
+        &self,
+        curves: &HashMap<u32, Vec<&SketchCurveIdentity>>,
+    ) -> Result<(), String> {
         const CENTER_RELATIVE_TOLERANCE: f64 = 1e-7;
         let flags = self.flags();
         if self.record_form.class_version() == 0 {
@@ -1047,10 +1061,11 @@ impl SketchPoint {
             return Err("sketch point flag lane 7 requires version 11, closure (0,1), and one incident curve".into());
         }
         let stream = self.id.rsplit_once(':').map(|(prefix, _)| prefix);
-        let mut incident = curves.iter().filter(|curve| {
-            curve.record_index == self.companion.incident_curves[0]
-                && curve.id.rsplit_once(':').map(|(prefix, _)| prefix) == stream
-        });
+        let mut incident = curves
+            .get(&self.companion.incident_curves[0])
+            .into_iter()
+            .flatten()
+            .filter(|curve| curve.id.rsplit_once(':').map(|(prefix, _)| prefix) == stream);
         let curve = incident.next().ok_or_else(|| {
             "sketch point flag lane 7 has no matching incident circular curve".to_owned()
         })?;
@@ -1689,22 +1704,6 @@ pub struct SketchSurface {
     pub geometry: SketchSurfaceGeometry,
 }
 
-struct SurfaceControlRow<'a>(&'a [FinitePoint3]);
-
-impl Serialize for SurfaceControlRow<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|point| point.get()))
-    }
-}
-
-struct SurfaceControlGrid<'a>(&'a [Vec<FinitePoint3>]);
-
-impl Serialize for SurfaceControlGrid<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|row| SurfaceControlRow(row)))
-    }
-}
-
 impl Serialize for SketchSurface {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -1722,7 +1721,8 @@ impl Serialize for SketchSurface {
             v_degree: u32,
             u_knots: SliceColumn<'a, FiniteReal, f64>,
             v_knots: SliceColumn<'a, FiniteReal, f64>,
-            control_points: SurfaceControlGrid<'a>,
+            control_points:
+                SliceColumn<'a, Vec<FinitePoint3>, SliceColumn<'a, FinitePoint3, Point3>>,
         }
         WireRef {
             id: &self.id,
@@ -1736,7 +1736,9 @@ impl Serialize for SketchSurface {
             v_degree: self.geometry.v_degree.get(),
             u_knots: SliceColumn::new(&self.geometry.u_knots, |knot| knot.get()),
             v_knots: SliceColumn::new(&self.geometry.v_knots, |knot| knot.get()),
-            control_points: SurfaceControlGrid(&self.geometry.control_points),
+            control_points: SliceColumn::new(&self.geometry.control_points, |row| {
+                SliceColumn::new(row, |point| point.get())
+            }),
         }
         .serialize(serializer)
     }
@@ -2135,10 +2137,15 @@ impl Serialize for SketchCurveGeometry {
 
 const EPS_SKETCH_LINE_FRAME: f64 = 1.0e-9;
 const EPS_SKETCH_ARC_FRAME: f64 = 1.0e-9;
-const EPS_SKETCH_ARC_SWEEP: f64 = 1.0e-12;
 const EPS_SKETCH_ELLIPSE_AXES: f64 = 1.0e-9;
-const EPS_SKETCH_ELLIPSE_TURN: f64 = 1.0e-9;
-const EPS_SKETCH_ELLIPSE_SWEEP: f64 = 1.0e-12;
+const EPS_SKETCH_TURN: f64 = 1.0e-9;
+const EPS_SKETCH_SWEEP: f64 = 1.0e-12;
+
+/// Whether a circular or elliptic arc sweeps some part of one turn, or all of it.
+fn sweeps_one_turn(start: Angle, end: Angle) -> bool {
+    (EPS_SKETCH_SWEEP..=std::f64::consts::TAU + EPS_SKETCH_TURN)
+        .contains(&(end.get() - start.get()).abs())
+}
 
 impl SketchCurveGeometry {
     pub fn line_from_parts(
@@ -2211,7 +2218,7 @@ impl SketchCurveGeometry {
         }
         if start_angle.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ARC_FRAME
             || end_angle.get().abs() > std::f64::consts::TAU + EPS_SKETCH_ARC_FRAME
-            || (end_angle.get() - start_angle.get()).abs() < EPS_SKETCH_ARC_SWEEP
+            || !sweeps_one_turn(start_angle, end_angle)
         {
             return Err("arc sweep is outside the source domain".into());
         }
@@ -2260,11 +2267,9 @@ impl SketchCurveGeometry {
         if minor_radius.get() > major_radius.get() {
             return Err("ellipse minor radius exceeds its major radius".into());
         }
-        let sweep = (end_parameter.get() - start_parameter.get()).abs();
-        if start_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
-            || end_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN
-            || !(EPS_SKETCH_ELLIPSE_SWEEP..=std::f64::consts::TAU + EPS_SKETCH_ELLIPSE_TURN)
-                .contains(&sweep)
+        if start_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_TURN
+            || end_parameter.get().abs() > 2.0 * std::f64::consts::TAU + EPS_SKETCH_TURN
+            || !sweeps_one_turn(start_parameter, end_parameter)
         {
             return Err("ellipse parameter range is outside the source domain".into());
         }
@@ -2368,6 +2373,9 @@ impl SketchNurbsGeometry {
         if knots.len() > 100_000 || poles.point_count() > 100_000 || poles.weights().len() > 100_000
         {
             return Err("sketch NURBS lane count exceeds source limit");
+        }
+        if degree == 0 {
+            return Err("sketch NURBS degree is zero");
         }
         let expected_knots = poles
             .point_count()
@@ -2811,23 +2819,22 @@ mod tests {
                 "radius": 1.0, "start_angle": 0.0, "end_angle": 1.0}
         }))
         .unwrap();
-        assert!(point
-            .validate_for_write(std::slice::from_ref(&curve))
-            .is_ok());
-        assert!(point.validate_for_write(&[]).is_err());
+        let by_record = super::curves_by_record(std::slice::from_ref(&curve));
+        assert!(point.validate_for_write(&by_record).is_ok());
+        assert!(point.validate_for_write(&Default::default()).is_err());
         let mut wrong_stream = curve.clone();
         wrong_stream.id = "f3d:other:sketch-curve#7".into();
-        assert!(point.validate_for_write(&[wrong_stream]).is_err());
+        assert!(point
+            .validate_for_write(&super::curves_by_record(&[wrong_stream]))
+            .is_err());
         let mut moved = point.clone();
         moved
             .try_set_coordinates(cadmpeg_ir::math::Point2 { u: 2.5, v: 3.0 })
             .unwrap();
-        assert!(moved
-            .validate_for_write(std::slice::from_ref(&curve))
-            .is_err());
+        assert!(moved.validate_for_write(&by_record).is_err());
         wire["closure"] = json!({"selector": 4, "state": 0});
         let wrong_closure: SketchPoint = json::from_value(wire).unwrap();
-        assert!(wrong_closure.validate_for_write(&[curve]).is_err());
+        assert!(wrong_closure.validate_for_write(&by_record).is_err());
     }
 
     #[test]

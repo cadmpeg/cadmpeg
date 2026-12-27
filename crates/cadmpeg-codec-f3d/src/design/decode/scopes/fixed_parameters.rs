@@ -640,10 +640,7 @@ pub(super) fn revolve_angle_owner<'a>(
     let mut candidates = parameter_owners.iter().filter(|owner| {
         native_stream(owner.id()) == native_stream(&scope.id)
             && owner.scope_record_index() == scope.record_index
-            && scope
-                .reference_members()
-                .values()
-                .any(|value| value == &owner.record_index())
+            && scope.names_record(owner.record_index())
             && record_index.is_none_or(|index| owner.record_index() == index)
             && owner.local_ordinal() == local_ordinal
             && rule.admits(owner.evaluated_value().get())

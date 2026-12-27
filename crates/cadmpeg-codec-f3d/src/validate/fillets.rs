@@ -246,10 +246,7 @@ pub(super) fn validate_fillet_sets<'a>(
                                 .map(|owner| (owner, "TangencyWeight")),
                         )
                         .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|member| *member == set.group_record_index)
+                    && scope.names_record(set.group_record_index)
             })
             && design::design_feature_family(&scope.kind())
                 == Some(design::DesignFeatureFamily::Fillet);
