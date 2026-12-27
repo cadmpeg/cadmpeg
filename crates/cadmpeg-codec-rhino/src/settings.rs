@@ -14,8 +14,8 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_note, chunk_at, direct_checksum_note, ArchiveVersion,
-    BoundedReader, FramingError,
+    checked_count_bytes, checksum_note, chunk_at, direct_checksum_note, warn_checksum,
+    warn_direct_checksum, ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::{parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor};
 use crate::records::{OpaqueRecord, Record, Table};
@@ -932,6 +932,7 @@ fn parse_layer_extensions(
     descriptor: &ClassUserdata,
     archive: ArchiveVersion,
     parent_id: Option<Uuid>,
+    warnings: &mut Diagnostics,
 ) -> Result<Vec<LayerPerViewportSettings>, FramingError> {
     let outer = chunk_at(
         data,
@@ -966,6 +967,7 @@ fn parse_layer_extensions(
     let parent_is_nil = parent_id.is_none_or(Uuid::is_nil);
 
     let mut values = Vec::new();
+    let mut entry_ranges = Vec::new();
 
     for _ in 0..count {
         let entry = chunk_at(
@@ -981,6 +983,8 @@ fn parse_layer_extensions(
                 "layer extensions entry is not a long anonymous chunk",
             ));
         }
+        warn_checksum(data, &entry, "layer extensions entry", warnings)?;
+        entry_ranges.push(entry.range());
         let mut entry_reader = BoundedReader::new(data, entry.body().start, entry.body().end)?;
         let entry_major = entry_reader.i32()?;
         let entry_minor = entry_reader.i32()?;
@@ -1080,6 +1084,7 @@ fn parse_layer_extensions(
         outer_reader.skip(entry.next_offset() - outer_reader.position())?;
     }
     outer_reader.skip_remaining()?;
+    warn_direct_checksum(data, &outer, &entry_ranges, "layer extensions", warnings)?;
     values.sort_by(|a, b| {
         a.viewport_id
             .cmp(&b.viewport_id)
@@ -1328,6 +1333,7 @@ fn anonymous_payload<'a>(
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     label: &str,
+    warnings: &mut Diagnostics,
 ) -> Result<(BoundedReader<'a>, Range<usize>), FramingError> {
     let start = reader.position();
     let chunk = chunk_at(data, start, reader.end(), archive, false)?;
@@ -1337,6 +1343,7 @@ fn anonymous_payload<'a>(
             format!("{label} must be a long anonymous chunk"),
         ));
     }
+    warn_checksum(data, &chunk, label, warnings)?;
     let payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     reader.skip(chunk.next_offset() - start)?;
     Ok((payload, chunk.range()))
@@ -1360,8 +1367,9 @@ fn parse_plugin_reference<'a>(
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<(), FramingError> {
-    let (mut payload, _) = anonymous_payload(data, reader, archive, "plugin reference")?;
+    let (mut payload, _) = anonymous_payload(data, reader, archive, "plugin reference", warnings)?;
     let version = anonymous_version(&mut payload, "plugin reference")?;
     uuid(&mut payload)?;
     payload.i32()?;
@@ -1386,6 +1394,7 @@ fn parse_plugin_list(
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<(), FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let version = packed(&mut reader)?;
@@ -1405,7 +1414,7 @@ fn parse_plugin_list(
         count_offset,
     )?;
     for _ in 0..count {
-        parse_plugin_reference(data, &mut reader, archive)?;
+        parse_plugin_reference(data, &mut reader, archive, warnings)?;
     }
     reader.skip_remaining()?;
     Ok(())
@@ -1415,8 +1424,9 @@ fn parse_earth_anchor<'a>(
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<(), FramingError> {
-    let (mut payload, _) = anonymous_payload(data, reader, archive, "earth anchor")?;
+    let (mut payload, _) = anonymous_payload(data, reader, archive, "earth anchor", warnings)?;
     let version = anonymous_version(&mut payload, "earth anchor")?;
     for _ in 0..3 {
         payload.f64()?;
@@ -1442,8 +1452,9 @@ fn parse_io_settings<'a>(
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<(), FramingError> {
-    let (mut payload, _) = anonymous_payload(data, reader, archive, "IO settings")?;
+    let (mut payload, _) = anonymous_payload(data, reader, archive, "IO settings", warnings)?;
     anonymous_version(&mut payload, "IO settings")?;
     payload.bool()?;
     payload.i32()?;
@@ -1455,8 +1466,10 @@ fn parse_subd_display_parameters<'a>(
     data: &'a [u8],
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<SubDDisplayParameters, FramingError> {
-    let (mut payload, _) = anonymous_payload(data, reader, archive, "SubD display parameters")?;
+    let (mut payload, _) =
+        anonymous_payload(data, reader, archive, "SubD display parameters", warnings)?;
     let version = anonymous_version(&mut payload, "SubD display parameters")?.1;
     let display_density = payload.i32()?.cast_unsigned();
     let mesh_location = payload.i32()?.cast_unsigned();
@@ -1485,7 +1498,8 @@ pub(crate) fn parse_mesh_parameters<'a>(
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     allow_future_minor: bool,
-) -> Result<MeshParameters, FramingError> {
+    warnings: &mut Diagnostics,
+) -> Result<(MeshParameters, Option<Range<usize>>), FramingError> {
     let version = packed(reader)?;
     if version.0 != 1 || (!allow_future_minor && version.1 > 5) {
         return Err(FramingError::unsupported(
@@ -1532,40 +1546,45 @@ pub(crate) fn parse_mesh_parameters<'a>(
     } else {
         None
     };
-    let subd = if version.1 >= 5 {
-        Some(parse_subd_display_parameters(data, reader, archive)?)
+    let subd_start = reader.position();
+    let (subd, subd_range) = if version.1 >= 5 {
+        let value = parse_subd_display_parameters(data, reader, archive, warnings)?;
+        (Some(value), Some(subd_start..reader.position()))
     } else {
-        None
+        (None, None)
     };
-    Ok(MeshParameters {
-        version,
-        generation: MeshGenerationFlags {
-            compute_curvature,
-            simple_planes,
+    Ok((
+        MeshParameters {
+            version,
+            generation: MeshGenerationFlags {
+                compute_curvature,
+                simple_planes,
+            },
+            refinement: MeshRefinementFlags {
+                refine,
+                jagged_seams,
+            },
+            obsolete_weld,
+            tolerance,
+            min_edge_length,
+            max_edge_length,
+            grid_aspect_ratio,
+            grid_min_count,
+            grid_max_count,
+            grid_angle_radians,
+            grid_amplification,
+            refine_angle_radians,
+            obsolete_combine_angle,
+            face_type,
+            texture_range,
+            custom_settings,
+            relative_tolerance,
+            mesher,
+            custom_settings_enabled,
+            subd,
         },
-        refinement: MeshRefinementFlags {
-            refine,
-            jagged_seams,
-        },
-        obsolete_weld,
-        tolerance,
-        min_edge_length,
-        max_edge_length,
-        grid_aspect_ratio,
-        grid_min_count,
-        grid_max_count,
-        grid_angle_radians,
-        grid_amplification,
-        refine_angle_radians,
-        obsolete_combine_angle,
-        face_type,
-        texture_range,
-        custom_settings,
-        relative_tolerance,
-        mesher,
-        custom_settings_enabled,
-        subd,
-    })
+        subd_range,
+    ))
 }
 
 fn parse_settings_attributes(
@@ -1573,6 +1592,7 @@ fn parse_settings_attributes(
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<Option<UnitSystem>, FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let version = packed(&mut reader)?;
@@ -1589,8 +1609,13 @@ fn parse_settings_attributes(
         reader.i32()?;
     }
     if version.1 >= 1 {
-        let (mut payload, _) =
-            anonymous_payload(data, &mut reader, archive, "settings-attributes page units")?;
+        let (mut payload, _) = anonymous_payload(
+            data,
+            &mut reader,
+            archive,
+            "settings-attributes page units",
+            warnings,
+        )?;
         anonymous_version(&mut payload, "settings-attributes page-units wrapper")?;
         page_units = Some(parse_units_reader(ctx, &mut payload, false)?.unit);
     }
@@ -1599,16 +1624,16 @@ fn parse_settings_attributes(
     }
     if version.1 >= 3 {
         point(&mut reader)?;
-        parse_earth_anchor(data, &mut reader, archive)?;
+        parse_earth_anchor(data, &mut reader, archive, warnings)?;
     }
     if version.1 >= 4 {
         reader.bool()?;
     }
     if version.1 >= 5 {
-        parse_io_settings(data, &mut reader, archive)?;
+        parse_io_settings(data, &mut reader, archive, warnings)?;
     }
     if version.1 >= 6 {
-        parse_mesh_parameters(data, &mut reader, archive, false)?;
+        parse_mesh_parameters(data, &mut reader, archive, false, warnings)?;
     }
     if version.1 >= 7 {
         for _ in 0..6 {
@@ -1623,9 +1648,10 @@ fn parse_mesh_record(
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<(), FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
-    parse_mesh_parameters(data, &mut reader, archive, true)?;
+    parse_mesh_parameters(data, &mut reader, archive, true, warnings)?;
     reader.skip_remaining()?;
     Ok(())
 }
@@ -2313,13 +2339,22 @@ fn parse_layer(
                     && descriptor.item_uuid == LAYER_EXTENSIONS
             })
     {
+        let warnings_before = warnings.len();
         match parse_layer_extensions(
             data,
             descriptor,
             archive,
             layer.hierarchy.map(|hierarchy| hierarchy.parent_id),
+            warnings,
         ) {
-            Ok(settings) => layer.per_viewport_settings = settings,
+            Ok(settings) => {
+                layer.per_viewport_settings = settings;
+                if warnings[warnings_before..].iter().any(|warning| {
+                    warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)
+                }) {
+                    source_requires_opaque = true;
+                }
+            }
             Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
             Err(error) => {
                 source_requires_opaque = true;
@@ -2504,7 +2539,7 @@ pub(crate) fn parse_metadata(
                     _ => Ok(()),
                 }
             } else if table_type == SETTINGS {
-                parse_setting(ctx, data, record, &mut metadata.settings, archive)
+                parse_setting(ctx, data, record, &mut metadata.settings, archive, warnings)
             } else if table_type == LAYER && record.typecode == LAYER_RECORD {
                 let writer_version = metadata.properties.writer_version;
                 match parse_layer(
@@ -2651,12 +2686,13 @@ fn parse_setting(
     record: &Record,
     settings: &mut DocumentSettings,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<(), FramingError> {
     match record.typecode {
-        PLUGIN_LIST => parse_plugin_list(data, record, archive),
+        PLUGIN_LIST => parse_plugin_list(data, record, archive, warnings),
         UNITS => parse_units(ctx, data, record).map(|value| settings.units = Some(value)),
-        RENDER_MESH | ANALYSIS_MESH => parse_mesh_record(data, record, archive),
-        ATTRIBUTES => parse_settings_attributes(ctx, data, record, archive)
+        RENDER_MESH | ANALYSIS_MESH => parse_mesh_record(data, record, archive, warnings),
+        ATTRIBUTES => parse_settings_attributes(ctx, data, record, archive, warnings)
             .map(|page_units| settings.page_units = page_units),
         CURRENT_LAYER => {
             settings.current_layer = Some(short_index(record, "current layer")?);

@@ -2,8 +2,8 @@
 //! Rhino object-record identity and framing.
 
 use crate::chunks::{
-    bounded_count, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, Chunk,
-    FramingError,
+    bounded_count, chunk_at, direct_checksum_note, warn_checksum, warn_direct_checksum,
+    ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, parse_userdata, require_long, require_short_zero,
@@ -260,6 +260,7 @@ pub(crate) fn parse_user_string_list(
     bytes: &[u8],
     payload_range: Range<usize>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<Vec<(String, String)>, FramingError> {
     let list = chunk_at(
         bytes,
@@ -281,9 +282,12 @@ pub(crate) fn parse_user_string_list(
     let count = reader.i32()?;
     let count_bytes = bounded_count(&reader, count, 1)?;
     let mut values = Vec::new();
+    let mut entry_ranges = Vec::new();
     for _ in 0..count_bytes {
         let entry = chunk_at(bytes, reader.position(), list.body().end, archive, false)?;
         require_long(&entry, ANONYMOUS)?;
+        warn_checksum(bytes, &entry, "user-string entry", warnings)?;
+        entry_ranges.push(entry.range());
         let mut entry_reader = BoundedReader::new(bytes, entry.body().start, entry.body().end)?;
         let entry_major = entry_reader.i32()?;
         let entry_minor = entry_reader.i32()?;
@@ -300,6 +304,7 @@ pub(crate) fn parse_user_string_list(
         reader.skip(entry.next_offset() - reader.position())?;
     }
     reader.skip_remaining()?;
+    warn_direct_checksum(bytes, &list, &entry_ranges, "user-string list", warnings)?;
     Ok(values)
 }
 
@@ -996,11 +1001,13 @@ fn parse_obsolete_custom_mesh_userdata(
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
+    let mut crc_warnings = Diagnostics::new();
     let parsed = (|| {
         let mut reader = BoundedReader::new(bytes, payload_range.start, payload_range.end)?;
         let _legacy_value = reader.i32()?;
         let in_use = reader.bool_with_writer_version(descriptor.writer_version)?;
-        let mut mesh = settings::parse_mesh_parameters(bytes, &mut reader, archive, true)?;
+        let (mut mesh, _) =
+            settings::parse_mesh_parameters(bytes, &mut reader, archive, true, &mut crc_warnings)?;
         reader.skip_remaining()?;
 
         // Read3dmObject converts this carrier into the modern per-object
@@ -1011,7 +1018,10 @@ fn parse_obsolete_custom_mesh_userdata(
         Ok::<_, FramingError>(mesh)
     })();
     match parsed {
-        Ok(mesh) => Ok(Some(mesh)),
+        Ok(mesh) => {
+            warnings.append(&mut crc_warnings);
+            Ok(Some(mesh))
+        }
         Err(error @ FramingError::Resource(_)) => Err(error),
         Err(error) => {
             warnings.push(format_args!(
@@ -1040,6 +1050,7 @@ fn parse_per_object_mesh_userdata(
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
+    let mut crc_warnings = Diagnostics::new();
     let parsed = (|| {
         let outer = chunk_at(
             bytes,
@@ -1073,9 +1084,29 @@ fn parse_per_object_mesh_userdata(
             ));
         }
         let mut mesh_reader = BoundedReader::new(bytes, inner.body().start, inner.body().end)?;
-        let mut mesh = settings::parse_mesh_parameters(bytes, &mut mesh_reader, archive, true)?;
+        let (mut mesh, subd_range) = settings::parse_mesh_parameters(
+            bytes,
+            &mut mesh_reader,
+            archive,
+            true,
+            &mut crc_warnings,
+        )?;
         mesh_reader.skip_remaining()?;
         outer_reader.skip_remaining()?;
+        warn_direct_checksum(
+            bytes,
+            &inner,
+            subd_range.as_slice(),
+            "per-object mesh userdata mesh child",
+            &mut crc_warnings,
+        )?;
+        warn_direct_checksum(
+            bytes,
+            &outer,
+            &[inner.range()],
+            "per-object mesh userdata",
+            &mut crc_warnings,
+        )?;
 
         // ON_PerObjectMeshParameters::Read applies these class invariants after
         // reading the nested mesh body.
@@ -1084,7 +1115,10 @@ fn parse_per_object_mesh_userdata(
         Ok::<_, FramingError>(mesh)
     })();
     match parsed {
-        Ok(mesh) => Ok(Some(mesh)),
+        Ok(mesh) => {
+            warnings.append(&mut crc_warnings);
+            Ok(Some(mesh))
+        }
         Err(error @ FramingError::Resource(_)) => Err(error),
         Err(error) => {
             warnings.push(format_args!(

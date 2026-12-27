@@ -214,10 +214,9 @@ pub(super) fn make_curve(
     source: Option<CurveSource>,
 ) -> DrawingCurve {
     DrawingCurve {
-        geometry,
         visibility,
-        displayed: None,
         source,
+        ..DrawingCurve::new(geometry)
     }
 }
 

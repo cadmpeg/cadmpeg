@@ -35,11 +35,7 @@ impl ExternalDeriveVersion {
     }
 
     pub(super) fn of(row: &SegmentTypeData) -> Option<Self> {
-        let derive = row.module == DESIGN_MODULE_FUSION
-            && row
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE);
+        let derive = row.module == DESIGN_MODULE_FUSION && row.is_type(EXTERNAL_DERIVE_TYPE);
         derive.then(|| Self::new(row.version))?
     }
 }
