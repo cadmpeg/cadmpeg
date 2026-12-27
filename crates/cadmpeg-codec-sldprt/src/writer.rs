@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic SLDPRT writer for analytic B-reps.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::ops::ControlFlow;
@@ -10,6 +9,7 @@ mod accounting;
 mod body_drop;
 mod body_records;
 mod default_properties;
+pub(crate) mod digests;
 mod envelope;
 pub(crate) mod keywords_text;
 mod materials;
@@ -64,6 +64,7 @@ use cadmpeg_parasolid::xt::encode::{
 };
 
 use self::body_records::BodyRecords;
+use self::digests::LocalDigest;
 use crate::container::MARKER;
 
 const TYPED_BODY_RESOLUTION_SIZE: f64 = 1000.0;
@@ -109,15 +110,6 @@ fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
     }
 }
 
-pub(crate) const SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_swobjects_local_sha256";
-pub(crate) const SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_swobjects_material_local_sha256";
-pub(crate) const SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_swobjects_metadata_identity_local_sha256";
-pub(crate) const PMI_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_pmi_local_sha256";
-pub(crate) const LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_linear_tolerance_local_sha256";
-
 pub(crate) fn requires_native_partition(ir: &CadIr) -> bool {
     ir.geometry.curves.iter().any(|curve| {
         matches!(
@@ -135,6 +127,7 @@ pub(crate) fn requires_native_partition(ir: &CadIr) -> bool {
 pub(crate) struct SemanticOutput {
     pub(crate) dialect: cadmpeg_core::dialect::DialectId,
     pub(crate) coverage: ArenaDispositions,
+    pub(crate) regenerated_brep: bool,
     pub(crate) unwritten: UnwrittenAttributes,
     pub(crate) expected: Option<patch::Expected>,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -328,6 +321,7 @@ pub(crate) fn write_semantic_with_records(
             digests,
             histories,
         },
+        ctx,
     )?;
     content_losses.extend(reduce::active_configuration(&mut configurations));
     content_losses.extend(reduce::unwritable_carriers(&mut normalized, false)?);
@@ -397,8 +391,7 @@ pub(crate) fn write_semantic_with_records(
     let linear_resolution = precision::written_linear_resolution(normalized.tolerances.linear);
     let length_scale = 0.001;
     let patched_partition = if retained_partition.is_none()
-        && crate::codec_digests::baseline(digests, LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE)
-            == Some(linear_tolerance_local_sha256(&normalized)?.as_str())
+        && LocalDigest::LinearTolerance.matches(ctx, digests, &normalized)?
     {
         crate::writer_patch::patch_partition(
             &normalized,
@@ -508,13 +501,8 @@ pub(crate) fn write_semantic_with_records(
         written: BTreeMap::new(),
     };
     let replay_swobjects = if owners.replay() {
-        let baseline = crate::codec_digests::baseline(digests, SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE);
-        let current = swobjects_local_sha256(ctx, ir)?;
-        if baseline != Some(current.as_str()) {
-            let material_baseline =
-                crate::codec_digests::baseline(digests, SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE);
-            let material = swobjects_material_local_sha256(ctx, ir)?;
-            if material_baseline != Some(material.as_str()) {
+        if !LocalDigest::Swobjects.matches(ctx, digests, ir)? {
+            if !LocalDigest::SwobjectsMaterial.matches(ctx, digests, ir)? {
                 losses.extend(materials::retained_materials_kept(
                     ir,
                     source.map(|source| &source.decoded.ir),
@@ -873,6 +861,7 @@ pub(crate) fn write_semantic_with_records(
     Ok(SemanticOutput {
         dialect: written_dialect,
         coverage,
+        regenerated_brep: regenerated,
         unwritten,
         expected,
         losses,
@@ -1281,10 +1270,7 @@ fn retained_partition(
     native: Option<&SldprtNative>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(String, Vec<u8>)>, CodecError> {
-    let Some(expected) = crate::codec_digests::baseline(digests, "brep_local_sha256") else {
-        return Ok(None);
-    };
-    if crate::decode::brep_local_sha256(ctx, ir)? != expected {
+    if !LocalDigest::Brep.matches(ctx, digests, ir)? {
         return Ok(None);
     }
     let Some(scan) = source_scan else {
@@ -1339,27 +1325,6 @@ fn section_type_ids(
         .iter()
         .map(|(section, _)| source_ids.get_mut(section).and_then(VecDeque::pop_front))
         .collect()
-}
-
-/// The digest of the linear tolerance of `ir`, which the BODY records of a
-/// patched partition keep (`parasolid.md` §4).
-pub(crate) fn linear_tolerance_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
-    let bytes = json::to_vec(&ir.tolerances.linear).map_err(|error| {
-        CodecError::malformed(format_args!("cannot hash SLDPRT linear tolerance: {error}"))
-    })?;
-    Ok(cadmpeg_ir::hash::sha256_hex(&bytes))
-}
-
-pub(crate) fn pmi_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
-    let supplied = ir
-        .model
-        .pmi
-        .iter()
-        .filter(|pmi| crate::swift::supplies(pmi))
-        .collect::<Vec<_>>();
-    let bytes = json::to_vec(&supplied)
-        .map_err(|error| CodecError::malformed(format_args!("cannot hash SLDPRT PMI: {error}")))?;
-    Ok(cadmpeg_ir::hash::sha256_hex(&bytes))
 }
 
 type Sections = Vec<(String, Vec<u8>)>;
@@ -1832,11 +1797,9 @@ fn opaque_blocks(
             )?);
         }
         if let Some(active_name) = active_name {
-            if let Ok(Some(patched)) =
-                patch_active_configuration_xml(patches.ctx, &payload, active_name)?
-            {
-                payload = patched;
-            }
+            let patched = patch_active_configuration_xml(patches.ctx, &payload, active_name)?;
+            let patched = patched.map_err(|why| CodecError::NotImplemented(why.into()))?;
+            payload = patched.unwrap_or(payload);
         }
         if !patches.stale.is_empty() {
             if let Some((patched, names)) = stale::mark(patches.ctx, &payload, patches.stale)? {
@@ -2313,9 +2276,10 @@ fn resolved_feature_payload(
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
 ) -> Result<Vec<u8>, CodecError> {
+    use crate::layout::current_geometry_locus_arc_handle_point as marker;
     use crate::native::lanes::{self, Difference};
+    use crate::resolved_features::SKETCH_MARKER;
 
-    const MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
     let edited = |difference: Difference| {
         let records = match difference {
             // An object-name record states the payload bytes at its offset, the
@@ -2404,23 +2368,13 @@ fn resolved_feature_payload(
         let offset = usize::try_from(entity.offset()).map_err(|_| {
             CodecError::Malformed("feature-input offset exceeds address space".into())
         })?;
-        let marker_end = offset
-            .checked_add(MARKER.len())
-            .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-        if payload.get(offset..marker_end) != Some(MARKER) {
+        let head = payload.get(offset..);
+        if !head.is_some_and(|head| head.starts_with(SKETCH_MARKER)) {
             return Err(CodecError::NotImplemented(
                 "editing this feature-input marker layout is not implemented".into(),
             ));
         }
-        let field_start = offset
-            .checked_add(17)
-            .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-        let field_end = offset
-            .checked_add(21)
-            .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-        let field = payload.get_mut(field_start..field_end).ok_or_else(|| {
-            CodecError::Malformed("feature-input type field exceeds retained payload".into())
-        })?;
+        let field = marker_field(&mut payload, offset + marker::NATIVE_KIND, 4)?;
         let code = entity.kind().native_code().to_le_bytes();
         if field != code {
             let scanned = match &mut scanned {
@@ -2443,15 +2397,7 @@ fn resolved_feature_payload(
             }
         }
         if let Some(value) = entity.state_value {
-            let state_start = offset
-                .checked_add(48)
-                .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-            let state_end = state_start
-                .checked_add(8)
-                .ok_or_else(|| CodecError::Malformed("feature-input offset overflow".into()))?;
-            let state = payload.get_mut(state_start..state_end).ok_or_else(|| {
-                CodecError::Malformed("feature-input state field exceeds retained payload".into())
-            })?;
+            let state = marker_field(&mut payload, offset + marker::STATE_VALUE, 8)?;
             state.copy_from_slice(&value.get().to_le_bytes());
         }
         if let Some(coordinates) = entity.coordinates_m {
@@ -2463,43 +2409,35 @@ fn resolved_feature_payload(
                 ));
             };
             // Unchanged coordinates stay as stored, wherever the layout keeps
-            // them. A change is written at +66 and +74, and only to a layout
-            // that keeps its pair there.
+            // them. A change is written only to a layout that keeps its pair
+            // at the fields of the table.
             if stored == coordinates {
                 continue;
             }
-            let at_66 = (
-                cadmpeg_core::decode::View::f64_le_at(&lane.native_payload, offset + 66),
-                cadmpeg_core::decode::View::f64_le_at(&lane.native_payload, offset + 74),
-            );
-            if at_66 != (Some(stored[0]), Some(stored[1])) {
+            let pair = offset + marker::COORDINATE_FIRST;
+            let held = [pair, pair + 8]
+                .map(|at| cadmpeg_core::decode::View::f64_le_at(&lane.native_payload, at));
+            if held != stored.get().map(Some) {
                 return Err(CodecError::NotImplemented(format!(
                     "feature-input lane {} edits the coordinates of sketch marker {}, whose layout keeps them elsewhere",
                     lane.id,
                     entity.id()
                 )));
             }
-            for (relative, value) in [(66usize, coordinates[0]), (74, coordinates[1])] {
-                let start = offset.checked_add(relative).ok_or_else(|| {
-                    CodecError::Malformed("feature-input coordinate offset overflow".into())
-                })?;
-                let end = start.checked_add(8).ok_or_else(|| {
-                    CodecError::Malformed("feature-input coordinate offset overflow".into())
-                })?;
-                payload
-                    .get_mut(start..end)
-                    .ok_or_else(|| {
-                        CodecError::Malformed(
-                            "feature-input coordinate field exceeds retained payload".into(),
-                        )
-                    })?
-                    .copy_from_slice(&value.to_le_bytes());
+            for (at, value) in [pair, pair + 8].into_iter().zip(coordinates.get()) {
+                marker_field(&mut payload, at, 8)?.copy_from_slice(&value.to_le_bytes());
             }
         }
     }
     let mut payload = payload.into_inner();
     splice_renamed_names(lane, &mut payload, renames)?;
     Ok(payload)
+}
+
+fn marker_field(payload: &mut [u8], at: usize, length: usize) -> Result<&mut [u8], CodecError> {
+    payload.get_mut(at..at + length).ok_or_else(|| {
+        CodecError::Malformed("feature-input marker field exceeds retained payload".into())
+    })
 }
 
 fn splice_renamed_names(
@@ -2767,36 +2705,6 @@ fn metadata_payloads(
     (objects, units)
 }
 
-pub(crate) fn swobjects_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let mut attributes = metadata_attributes(ir);
-    attributes.retain(|attribute| attribute.name != "source_linear_unit_code");
-    let views = (attributes, materials::swobjects_materials(ir).digest_view());
-    Ok(cadmpeg_ir::hash::canonical_json_sha256(ctx, &views)?)
-}
-
-pub(crate) fn swobjects_material_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let materials = materials::swobjects_materials(ir).digest_view();
-    Ok(cadmpeg_ir::hash::canonical_json_sha256(ctx, &materials)?)
-}
-
-pub(crate) fn swobjects_metadata_identity_local_sha256(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-) -> Result<String, CodecError> {
-    let identities = metadata_attributes(ir)
-        .into_iter()
-        .filter(|attribute| attribute.name != "source_linear_unit_code")
-        .map(|attribute| (&attribute.id, attribute.name.as_str()))
-        .collect::<Vec<_>>();
-    Ok(cadmpeg_ir::hash::canonical_json_sha256(ctx, &identities)?)
-}
-
 const DISPLAY_LISTS: &str = "Contents/DisplayLists";
 
 type RetainedDisplaySections = Vec<(String, Vec<u8>)>;
@@ -2966,6 +2874,11 @@ fn tessellation_payload(ir: &CadIr, length_scale: f64) -> Result<DisplayLists, C
     {
         let written = lists.payload.len();
         let channels_written = sequential_tessellation(mesh).and_then(|mesh| {
+            if mesh.triangle_count() == 0 {
+                return Err(CodecError::NotImplemented(
+                    "a tessellation without triangles ends the table".into(),
+                ));
+            }
             if written == 0 {
                 display_list_header(&mut lists.payload, &mesh)?;
             }
@@ -3285,7 +3198,8 @@ pub(crate) fn block(payload: &[u8], section: &str, type_id: u32) -> Result<Vec<u
 
 #[cfg(test)]
 mod nurbs_write_tests {
-    use super::{pmi_local_sha256, PMI_LOCAL_DIGEST_ATTRIBUTE};
+    use super::digests::LocalDigest;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::hash::digest::Sha256Digest;
     use cadmpeg_ir::source_fidelity::CodecDigests;
@@ -3301,6 +3215,9 @@ mod nurbs_write_tests {
 
     #[test]
     fn pmi_without_its_baseline_is_dropped_and_named_and_an_edit_of_it_is_named() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut ir = CadIr::empty();
         ir.model.pmi.push(cadmpeg_ir::PmiAnnotation {
             unstated: None,
@@ -3319,13 +3236,13 @@ mod nurbs_write_tests {
             native_options: cadmpeg_ir::design::options::NativeOptions::new(),
             source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
         });
-        let hash = pmi_local_sha256(&ir).expect("PMI baseline hash");
+        let hash = LocalDigest::Pmi.of(&ctx, &ir).expect("PMI baseline hash");
         let digests = CodecDigests::from([(
-            cadmpeg_core::nonblank_const!(PMI_LOCAL_DIGEST_ATTRIBUTE),
+            LocalDigest::Pmi.key(),
             Sha256Digest::try_from(hash).expect("SHA-256 digest"),
         )]);
         assert!(
-            super::reduce::unwritable_content(&mut ir, held(true, &digests))
+            super::reduce::unwritable_content(&mut ir, held(true, &digests), &ctx)
                 .expect("PMI digest")
                 .is_empty()
         );
@@ -3337,23 +3254,25 @@ mod nurbs_write_tests {
             panic!("datum definition");
         };
         *identification = cadmpeg_core::text::NonBlankString::new("B");
-        let losses =
-            super::reduce::unwritable_content(&mut ir, held(true, &digests)).expect("PMI digest");
+        let losses = super::reduce::unwritable_content(&mut ir, held(true, &digests), &ctx)
+            .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "edit.dropped");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
         assert_eq!(ir.model.pmi.len(), 1);
 
         let mut unretained = ir.clone();
-        let losses = super::reduce::unwritable_content(&mut unretained, held(false, &digests))
-            .expect("PMI digest");
+        let losses =
+            super::reduce::unwritable_content(&mut unretained, held(false, &digests), &ctx)
+                .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "writer.pmi-omitted");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));
         assert!(unretained.model.pmi.is_empty());
 
-        let losses = super::reduce::unwritable_content(&mut ir, held(true, &CodecDigests::new()))
-            .expect("PMI digest");
+        let losses =
+            super::reduce::unwritable_content(&mut ir, held(true, &CodecDigests::new()), &ctx)
+                .expect("PMI digest");
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].code.local_code(), "writer.pmi-omitted");
         assert!(losses[0].message.contains("sldprt:model:pmi#A1"));

@@ -227,7 +227,7 @@ fn finish(
         ));
     }
     if let Written::Semantic {
-        coverage,
+        regenerated_brep,
         unwritten,
         losses: written_losses,
         lowering: written_lowering,
@@ -236,10 +236,7 @@ fn finish(
     {
         lowering.clone_from(written_lowering);
         losses.extend(written_losses.iter().cloned());
-        let regenerated_brep = coverage.pcurves
-            != cadmpeg_ir::codec::write::ArenaDisposition::Written
-            && !super::requires_native_partition(input.ir);
-        losses.extend(super::accounting::losses(input.ir, regenerated_brep));
+        losses.extend(super::accounting::losses(input.ir, *regenerated_brep));
         losses.extend(unwritten.notes());
     }
     if let Written::Stored { losses: stored } = written {

@@ -57,6 +57,7 @@ use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
 use crate::records::ObjectId;
 use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::writer::digests::LocalDigest;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
@@ -5171,18 +5172,10 @@ pub(crate) fn stamp_local_digests(
     ir: &mut CadIr,
 ) -> Result<(), CodecError> {
     ir.finalize();
-    let brep_hash = brep_digest(ctx, ir.tolerances, &mut ir.geometry, &ir.model)?;
-    let tolerance_hash = crate::writer::linear_tolerance_local_sha256(ir)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("brep_local_sha256"),
-            brep_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_const!(crate::writer::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE),
-            tolerance_hash,
-        );
-    }
+    let mut stamped = vec![(
+        LocalDigest::Brep,
+        brep_digest(ctx, ir.tolerances, &mut ir.geometry, &ir.model)?,
+    )];
     let has_swobjects_semantics = ir.model.attributes.iter().any(|attribute| {
         attribute.id.as_str().starts_with("sldprt:metadata:")
             && !crate::metadata::is_saved_property_attribute(attribute)
@@ -5191,49 +5184,29 @@ pub(crate) fn stamp_local_digests(
         .appearances
         .iter()
         .any(|appearance| appearance.schema.as_deref() == Some("moVisualProperties_c"));
-    if has_swobjects_semantics {
-        match (
-            crate::writer::swobjects_local_sha256(ctx, ir),
-            crate::writer::swobjects_material_local_sha256(ctx, ir),
-        ) {
-            (Ok(swobjects_hash), Ok(material_hash)) => {
-                let identity_hash =
-                    crate::writer::swobjects_metadata_identity_local_sha256(ctx, ir)?;
-                if let Some(source) = &mut ir.source {
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::writer::SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        swobjects_hash,
-                    );
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::writer::SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        material_hash,
-                    );
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::writer::SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        identity_hash,
-                    );
-                }
+    for digest in LocalDigest::ALL {
+        let states = match digest {
+            LocalDigest::Brep => false,
+            LocalDigest::LinearTolerance => true,
+            LocalDigest::Pmi => ir.model.pmi.iter().any(crate::swift::supplies),
+            LocalDigest::Swobjects
+            | LocalDigest::SwobjectsMaterial
+            | LocalDigest::SwobjectsMetadataIdentity => has_swobjects_semantics,
+        };
+        if states {
+            match digest.of(ctx, ir) {
+                Ok(hash) => stamped.push((digest, hash)),
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                // A record without a canonical form is one no patch can compare.
+                Err(_) => {}
             }
-            (Err(error @ CodecError::ResourceLimit(_)), _)
-            | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-            _ => {}
         }
     }
-    if ir.model.pmi.iter().any(crate::swift::supplies) {
-        if let Ok(hash) = crate::writer::pmi_local_sha256(ir) {
-            if let Some(source) = &mut ir.source {
-                source.attributes.insert(
-                    cadmpeg_core::nonblank_const!(crate::writer::PMI_LOCAL_DIGEST_ATTRIBUTE),
-                    hash,
-                );
-            }
-        }
+    if let Some(source) = &mut ir.source {
+        let stamped = stamped.into_iter();
+        source
+            .attributes
+            .extend(stamped.map(|(digest, hash)| (digest.key(), hash)));
     }
     Ok(())
 }

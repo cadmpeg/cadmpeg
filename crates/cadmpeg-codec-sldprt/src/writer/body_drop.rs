@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies the B-rep encoder cannot write (§3.4, "Content the target cannot
-//! hold"). The generated partitions are encoded again without each body that
-//! owns the record an encode failure names (§3.2), until they encode.
+//! hold"). Where the bodies do not encode together, they are added one group
+//! at a time, and a group that fails is halved until one body is left, which
+//! is not written.
 
 use std::collections::HashSet;
 
@@ -11,7 +12,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::body_records::BodyRecords;
 use crate::loss::SldprtLossCode;
 
 pub(super) struct Encoded<T> {
@@ -25,71 +25,93 @@ pub(super) fn encode_without_unwritable_bodies<T>(
     state: Option<&ConfigurationId>,
     encode: impl Fn(&CadIr) -> Result<T, CodecError>,
 ) -> Result<Encoded<T>, CodecError> {
-    let mut reduced: Option<CadIr> = None;
+    let mut error = match encode(ir) {
+        Ok(partitions) => {
+            return Ok(Encoded {
+                partitions,
+                reduced: None,
+                losses: Vec::new(),
+            })
+        }
+        Err(error) => bounded(error)?,
+    };
+    let bodies = ir.geometry.bodies.iter().map(|body| body.id.clone());
+    let bodies = bodies.collect::<Vec<_>>();
     let mut entries = Vec::new();
-    loop {
-        let current = reduced.as_ref().unwrap_or(ir);
-        let error = match encode(current) {
-            Ok(partitions) => {
-                let mut losses = Vec::new();
-                if !entries.is_empty() {
-                    let of = state.map_or_else(String::new, |configuration| {
-                        format!(" of the state configuration {configuration} stores")
-                    });
-                    losses.push(SldprtLossCode::WriterBodiesOmitted.note(format!(
-                        "{} body or bodies{of}, or geometry no body owns, cannot be encoded as \
-                         SLDPRT B-rep records and are not written: {}",
-                        entries.len(),
-                        entries.join("; ")
-                    )));
-                }
-                return Ok(Encoded {
-                    partitions,
-                    reduced,
-                    losses,
-                });
-            }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(error) => error,
-        };
-        let reason = error.to_string();
-        let named = BodyRecords::new(&current.geometry).named_in(&reason);
-        let kept = if named.is_empty() {
-            let all = current
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>();
-            let stripped = super::body_subset(current, &all)?;
-            if record_count(&stripped) < record_count(current) {
-                entries.push(format!("geometry no body owns ({reason})"));
-                reduced = Some(stripped);
+    let mut encoded = None;
+    let owned = subset(ir, &bodies)?;
+    if record_count(&owned) < record_count(ir) {
+        entries.push(format!("geometry no body owns ({error})"));
+        match encode(&owned) {
+            Ok(partitions) => encoded = Some((partitions, owned)),
+            Err(left) => error = bounded(left)?,
+        }
+    }
+    if encoded.is_none() {
+        if bodies.is_empty() {
+            return Err(error);
+        }
+        let mut kept = Vec::new();
+        let mut failed = vec![(bodies, error)];
+        while let Some((mut group, error)) = failed.pop() {
+            if let [body] = group.as_slice() {
+                entries.push(entry(ir, body, &error.to_string()));
                 continue;
             }
-            if all.is_empty() {
-                return Err(error);
+            let second = group.split_off(group.len().div_ceil(2));
+            let mut halves = Vec::new();
+            for half in [group, second] {
+                let trial = subset(ir, &[kept.as_slice(), half.as_slice()].concat())?;
+                match encode(&trial) {
+                    Ok(partitions) => {
+                        kept.extend(half);
+                        encoded = Some((partitions, trial));
+                    }
+                    Err(error) => halves.push((half, bounded(error)?)),
+                }
             }
-            entries.extend(all.iter().map(|body| entry(current, body, &reason)));
-            Vec::new()
-        } else {
-            entries.extend(named.iter().map(|body| entry(current, body, &reason)));
-            current
-                .geometry
-                .bodies
-                .iter()
-                .filter(|body| !named.contains(&body.id))
-                .map(|body| body.id.clone())
-                .collect()
-        };
-        let mut subset = super::body_subset(current, &kept)?;
-        let kept = kept.iter().collect::<HashSet<_>>();
-        subset
-            .model
-            .tessellations
-            .retain(|mesh| mesh.of.body().is_none_or(|body| kept.contains(body)));
-        reduced = Some(subset);
+            failed.extend(halves.into_iter().rev());
+        }
     }
+    let (partitions, reduced) = match encoded {
+        Some(encoded) => encoded,
+        None => {
+            let empty = subset(ir, &[])?;
+            (encode(&empty)?, empty)
+        }
+    };
+    let of = state.map_or_else(String::new, |configuration| {
+        format!(" of the state configuration {configuration} stores")
+    });
+    let losses = vec![SldprtLossCode::WriterBodiesOmitted.note(format!(
+        "{} body or bodies{of}, or geometry no body owns, cannot be encoded as SLDPRT B-rep \
+         records and are not written: {}",
+        entries.len(),
+        entries.join("; ")
+    ))];
+    Ok(Encoded {
+        partitions,
+        reduced: Some(reduced),
+        losses,
+    })
+}
+
+/// The error of one trial; a resource limit ends the write.
+fn bounded(error: CodecError) -> Result<CodecError, CodecError> {
+    match error {
+        CodecError::ResourceLimit(_) => Err(error),
+        error => Ok(error),
+    }
+}
+
+fn subset(ir: &CadIr, kept: &[BodyId]) -> Result<CadIr, CodecError> {
+    let mut subset = super::body_subset(ir, kept)?;
+    let kept = kept.iter().collect::<HashSet<_>>();
+    subset
+        .model
+        .tessellations
+        .retain(|mesh| mesh.of.body().is_none_or(|body| kept.contains(body)));
+    Ok(subset)
 }
 
 fn entry(ir: &CadIr, body: &BodyId, reason: &str) -> String {
@@ -112,16 +134,12 @@ fn entry(ir: &CadIr, body: &BodyId, reason: &str) -> String {
 }
 
 fn record_count(ir: &CadIr) -> usize {
-    let geometry = &ir.geometry;
-    geometry.surfaces.len()
-        + geometry.curves.len()
-        + geometry.points.len()
-        + geometry.vertices.len()
-        + geometry.edges.len()
-        + geometry.coedges.len()
-        + geometry.loops.len()
-        + geometry.faces.len()
-        + geometry.shells.len()
-        + geometry.regions.len()
-        + geometry.pcurves.len()
+    let mut count = 0;
+    macro_rules! add {
+        ($($field:ident $arm:ident),*) => {
+            $(count += ir.geometry.$field.len();)*
+        };
+    }
+    cadmpeg_ir::topology_arenas!(add);
+    count
 }
