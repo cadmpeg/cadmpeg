@@ -1039,22 +1039,6 @@ impl XtLoss {
             | Self::BodyResolutionUnread { .. } => None,
         }
     }
-
-    /// Whether the fact names content that the decode does not transfer or
-    /// transfers by assumption. A wire-topology fact with zero counts names
-    /// none.
-    #[must_use]
-    pub fn states_loss(&self) -> bool {
-        !matches!(
-            self,
-            Self::WireTopologyNotTransferred {
-                bodies: 0,
-                edges: 0,
-                vertices: 0,
-                ..
-            }
-        )
-    }
 }
 
 /// The host-neutral loss text of one fact.
@@ -1447,9 +1431,24 @@ pub fn completion_losses(ir: &CadIr, stats: &XtStats) -> impl Iterator<Item = Xt
             .unresolved_message()
             .map(XtCompletionLoss::LanesUnresolved),
         rejected.map(XtCompletionLoss::IntersectionsRejected),
+        unconfirmed_pcurves_message(stats).map(XtCompletionLoss::PhasesBounded),
     ]
     .into_iter()
     .flatten()
+}
+
+/// The loss text of the pcurves on reordered blends that no measurement places
+/// within the bound of their completion, when there are any.
+#[must_use]
+pub fn unconfirmed_pcurves_message(stats: &XtStats) -> Option<String> {
+    let count = stats.unconfirmed_pcurves;
+    (count > 0).then(|| {
+        format!(
+            "{count} pcurve(s) on blends whose supports changed their order have no measured \
+             distance from their edge within the bound of their completion; each states its \
+             measured distance, or that bound if there is none"
+        )
+    })
 }
 
 /// The loss text of the surface-intersection constructions that did not
