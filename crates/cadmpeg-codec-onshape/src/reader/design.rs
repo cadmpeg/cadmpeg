@@ -1051,13 +1051,9 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
         entries.insert(
             cadmpeg_ir::design::refs::EntityRef::Body(body),
             cadmpeg_ir::design::names::NameEntry {
-                name: Some(cadmpeg_ir::design::names::TopoName::Generated {
-                    kind: cadmpeg_ir::design::names::NameKind::Body,
-                    feature,
-                    role: Some(cadmpeg_ir::design::names::GenerationRole::Body),
-                    generator: None,
-                    index: None,
-                }),
+                name: Some(cadmpeg_ir::design::names::TopoName::made_body(
+                    feature, None,
+                )),
                 ..cadmpeg_ir::design::names::NameEntry::new()
             },
         );

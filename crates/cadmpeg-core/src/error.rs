@@ -100,6 +100,20 @@ impl CodecError {
     }
 }
 
+/// The value that `read` gives. `None` where the source is damaged. A resource
+/// limit is no damage and stays an error.
+///
+/// # Errors
+///
+/// Returns the [`CodecError::ResourceLimit`] of `read`.
+pub fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
 impl From<TargetRefusal> for CodecError {
     fn from(refusal: TargetRefusal) -> Self {
         Self::UnsupportedTarget(Box::new(refusal))

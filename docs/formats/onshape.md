@@ -1717,6 +1717,13 @@ decoder does not map a single id to a face.
 A revolve axis can be any solved sketch line, including a line a sketch mirror
 produced; a construction flag is not required.
 
+A revolve ends at `angle` from the profile. With `hasStartBound` and a `BLIND`
+`startBound`, it starts at `angleBack`. The decoder measures both angles in the
+direction of the turn, as the public `opRevolve` documentation does for its two
+angles. A start at or past the end lies one turn earlier: `angle` 90 degrees with
+`angleBack` 330 degrees turns 120 degrees. The reading charges
+`history.parameter-not-projected` (ONSHAPE-4441).
+
 ### Captured variable tables and references
 
 Captured `variables.json` tables and `variableStudioReference` timeline features
