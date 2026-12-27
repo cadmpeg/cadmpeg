@@ -79,7 +79,15 @@ const HANDLE_CLASS: &str = "moFavoriteHandle_c";
 const SHELL_ZEROS: usize = 48;
 /// The classes whose objects are read up to their ends.
 /// The classes whose objects are read up to their ends.
-pub(super) const CLOSED_CLASSES: &[&str] = &[KNIT_CLASS, DELETION_CLASS, OFFSET_CLASS, THICKEN_CLASS, FACE_MOVE_CLASS, SHELL_CLASS, SURFACE_CUT_CLASS];
+pub(super) const CLOSED_CLASSES: &[&str] = &[
+    KNIT_CLASS,
+    DELETION_CLASS,
+    OFFSET_CLASS,
+    THICKEN_CLASS,
+    FACE_MOVE_CLASS,
+    SHELL_CLASS,
+    SURFACE_CUT_CLASS,
+];
 /// The class of the arrays after the words of a face deletion.
 const ARRAY_CLASS: &str = "su_CDWordArray";
 /// The words of a knit before its three f64.

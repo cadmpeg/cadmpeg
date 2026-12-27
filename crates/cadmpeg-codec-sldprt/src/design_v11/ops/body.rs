@@ -316,14 +316,24 @@ fn mutual_trim(reader: &mut Reader<'_>) -> SplitMode {
         [list] => list.items.as_deref().and_then(|items| reader.listed(items)),
         _ => None,
     };
+    let distinct = elements.as_ref().and_then(|elements| {
+        let picks = named(elements.iter().cloned().map(Some))?;
+        let count = match &picks {
+            Picks::Named(picks) => picks.as_slice().len(),
+            _ => 0,
+        };
+        // Fewer than two bodies trim no other.
+        (count >= 2).then_some((picks, count == elements.len()))
+    });
     let joined = PieceNumbers::OfTheJoinedBody;
+    let once = matches!(&distinct, Some((_, true)));
     let kept = elements
-        .as_deref()
-        .and_then(|elements| reader.piece_boxes(elements, joined));
+        .filter(|_| once)
+        .and_then(|elements| reader.piece_boxes(&elements, joined));
     if kept.is_none() {
         reader.unread("the kept side of a trim or a cut");
     }
-    let elements = elements.and_then(|elements| named(elements.into_iter().map(Some)));
+    let elements = distinct.map(|(elements, _)| elements);
     SplitMode::Mutual {
         elements: match elements {
             Some(elements) => reader.selection(elements),

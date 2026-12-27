@@ -301,6 +301,37 @@ fn a_knit_states_its_elements_and_its_closing_words() {
     }
 }
 
+/// A knit joins two bodies or more. One body, also one that its list names twice, is the operand
+/// only of a knit that closes it into a solid.
+#[test]
+fn a_knit_of_one_body_that_makes_no_solid_has_unread_elements() {
+    for (solid, items) in [
+        (false, vec![body(5)]),
+        (false, vec![body(5), body(5)]),
+        (true, vec![body(5)]),
+    ] {
+        let words = SurfaceWords::Knit {
+            solid,
+            merge: false,
+            tolerance_m: 2.5e-6,
+        };
+        surface(
+            "moSewRefSurface_c",
+            vec![items],
+            Some(words),
+            &[],
+            |operation, _, unread| {
+                let Operation::Knit(knit) = operation else {
+                    panic!("expected knit")
+                };
+                let named = matches!(knit.elements.picks, Picks::Named(_));
+                assert_eq!(named, solid);
+                assert_eq!(unread.contains("the elements of a knit"), !solid);
+            },
+        );
+    }
+}
+
 #[test]
 fn a_reversed_surface_offset_negates_its_distance() {
     for reversed in [true, false] {
@@ -598,6 +629,39 @@ fn a_shell_with_zero_closing_bytes_has_its_wall_inside() {
                     words.is_some()
                 );
                 assert_eq!(unread.contains("the side of a shell"), words.is_none());
+            },
+        );
+    }
+}
+
+#[test]
+fn a_mutual_trim_needs_two_bodies() {
+    let boxes = [([0.0; 3], 1)];
+    for (items, elements) in [
+        (vec![body(5)], 0),
+        (vec![body(5), body(5)], 0),
+        (vec![body(5), body(7), body(5)], 2),
+    ] {
+        surface(
+            "moTrimRefSurface_c",
+            vec![items],
+            None,
+            &boxes,
+            |operation, _, unread| {
+                let Operation::Split(split) = operation else {
+                    panic!("expected a split")
+                };
+                let SplitMode::Mutual {
+                    elements: read,
+                    kept: None,
+                } = &split.mode
+                else {
+                    panic!("expected a mutual trim without its pieces")
+                };
+                assert_eq!(count(&read.picks), elements);
+                assert!(unread.contains("the kept side of a trim"));
+                let named = !unread.contains("the elements of a mutual trim");
+                assert_eq!(named, elements > 0);
             },
         );
     }
