@@ -75,6 +75,13 @@ const PLANE_DATA: &[&str] = &[
     "moFixedRefPlnData_c",
 ];
 
+/// Whether `class` is that of the data object of a reference plane.
+pub(crate) fn is_plane_data(class: &str) -> bool {
+    [PLANE_DATA, CONSTRAINTPLN, REFPLN]
+        .iter()
+        .any(|names| names.contains(&class))
+}
+
 pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
     for names in [PLANE_DATA, CONSTRAINTPLN, REFPLN] {
         if isclass(reader, at, names)? {
