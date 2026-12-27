@@ -1440,8 +1440,8 @@ is opposite to the first. Each finite depth counts from the profile plane.
 The decoder reads a second kind `13`, `14` or `16` as the start limit of the
 span, against the first direction. A protrusion uses this reading with
 `feature.second-extent-assumed` (DR-TODO). A recognized second kind `15` or
-`72`, an invalid opposite side, or an unread finite depth leaves the feature
-unresolved with `feature.extent-unread`. A missing slot or an object other
+`72`, an invalid opposite side, or an unread finite depth keeps the first
+extent, marks the feature members unstated and charges `feature.extent-unread`. A missing slot or an object other
 than a double with a recognized extent kind supplies no second extent.
 A sheet-metal cutout uses +352 as its cut option (§6.1).
 

@@ -579,6 +579,7 @@ struct ProfileRun<'a> {
 struct ReadExtrude {
     operation: FeatureOperation,
     profile_side_unread: bool,
+    second_unread: Option<String>,
     limit_note: Option<LossNote>,
     draft_note: Option<LossNote>,
 }
@@ -677,6 +678,7 @@ fn extrude(
         return Ok(ReadExtrude {
             operation: extrusion(selection, span, false, output(cut)),
             profile_side_unread,
+            second_unread: None,
             limit_note,
             draft_note,
         });
@@ -708,10 +710,13 @@ fn extrude(
             (limit, false) => Span::one_side(limit),
         }
     };
-    let second = if read_second && !both {
-        second_limit(cluster, types, object, end, against)?
+    let (second, second_unread) = if read_second && !both {
+        match second_limit(cluster, types, object, end, against) {
+            Ok(second) => (second, None),
+            Err(reason) => (None, Some(reason)),
+        }
     } else {
-        None
+        (None, None)
     };
     let limit_note = (second.is_some() && !cut).then(|| {
         SolidEdgeLossCode::FeatureSecondExtentAssumed.note(format!(
@@ -724,6 +729,7 @@ fn extrude(
     Ok(ReadExtrude {
         operation: extrusion(selection, span, against, output(cut)),
         profile_side_unread,
+        second_unread,
         limit_note,
         draft_note,
     })
@@ -1158,6 +1164,7 @@ pub(crate) fn project(
                 let ReadExtrude {
                     mut operation,
                     profile_side_unread,
+                    second_unread,
                     limit_note,
                     draft_note,
                 } = extrude(
@@ -1170,6 +1177,12 @@ pub(crate) fn project(
                     function != crate::feature_list::SHEET_CUTOUT_FUNCTION,
                 )?;
                 let has_draft = draft_note.is_some();
+                let has_unread_second = second_unread.is_some();
+                losses.extend(second_unread.map(|reason| {
+                    SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "feature object {object_id:#x}: {reason}; the feature states its first extent only and leaves its members unstated"
+                    ))
+                }));
                 losses.extend(limit_note);
                 losses.extend(draft_note);
                 if function == crate::feature_list::SHEET_CUTOUT_FUNCTION {
@@ -1261,7 +1274,10 @@ pub(crate) fn project(
                         )),
                     );
                 }
-                Ok((operation, unread > 0 || profile_side_unread || has_draft))
+                Ok((
+                    operation,
+                    unread > 0 || profile_side_unread || has_draft || has_unread_second,
+                ))
             };
             let revolved = |losses: &mut Vec<LossNote>| {
                 let stored = end

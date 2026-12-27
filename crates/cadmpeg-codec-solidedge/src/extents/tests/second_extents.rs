@@ -59,7 +59,7 @@ fn two_extents_keep_each_limit_depth_and_direction_with_profile_shifts() {
 }
 
 #[test]
-fn recognized_second_extent_refuses_wrong_side_unread_depth_and_unsupported_kind() {
+fn an_unread_second_extent_keeps_the_first_and_leaves_members_unstated() {
     let cases = [
         (Slot::Double(13.0), Slot::Double(2.0), Slot::Dim(0.003)),
         (Slot::Double(13.0), Slot::Empty, Slot::Dim(0.003)),
@@ -88,10 +88,11 @@ fn recognized_second_extent_refuses_wrong_side_unread_depth_and_unsupported_kind
                 &[(Slot::Double(14.0), Slot::Double(2.0), Slot::Empty), second],
                 1,
             ));
-            assert!(matches!(
-                result.ir().design.features[0].definition.operation,
-                FeatureOperation::Unresolved { .. }
-            ));
+            assert_eq!(one_sided(extrude_of(&result)), &Limit::Next);
+            assert_eq!(
+                result.ir().design.features[0].unstated,
+                Some(cadmpeg_ir::topology::Unstated::Members)
+            );
             assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
         }
     }
