@@ -21708,7 +21708,7 @@ name = "version"
 offset = 32
 type = "u32"
 source = "spec"
-anchor = "when its version word is a multiple of 100 from 4400"
+anchor = "when its version word is a multiple of 100 from 3000"
 
 [[record.field]]
 name = "tail"
@@ -21839,7 +21839,7 @@ name = "version"
 offset = 32
 type = "u32"
 source = "spec"
-anchor = "its version word can be a multiple of 100 from 4400"
+anchor = "its version word can be a multiple of 100 from 3000"
 
 [[record]]
 name = "up_to_surface_short_tail"

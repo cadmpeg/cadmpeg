@@ -6544,7 +6544,7 @@ Parsed by:
 | 20 | 4 | `first_word` | `u32` | little | spec | Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block |
 | 24 | 4 | `second_word` | `u32` | little | spec | Two other little-endian u32 can stand in place of the two i32 `-12345` of a named block |
 | 28 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes · value `0` |
-| 32 | 4 | `version` | `u32` | little | spec | when its version word is a multiple of 100 from 4400 |
+| 32 | 4 | `version` | `u32` | little | spec | when its version word is a multiple of 100 from 3000 |
 | 36 | 18 | `tail` | `bytes[18]` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word and eighteen zero bytes |
 
 Unstated regions:
@@ -6587,7 +6587,7 @@ Parsed by:
 | 20 | 4 | `first_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
 | 24 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `-12345` |
 | 28 | 4 | `reserved` | `u32` | little | spec | the two i32 `-12345`, four zero bytes, the version word and eight or twelve zero bytes · value `0` |
-| 32 | 4 | `version` | `u32` | little | spec | its version word can be a multiple of 100 from 4400 |
+| 32 | 4 | `version` | `u32` | little | spec | its version word can be a multiple of 100 from 3000 |
 
 ## `up_to_surface_short_tail`
 
