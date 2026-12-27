@@ -603,7 +603,7 @@ fn changed_material_profile(
     let names = ring_names::RingNames::of_extrude(scope, sketch, selection, scoped);
     let shown =
         cap_regions::material::changed_regions(sketch, scoped, states, travel, names.as_ref())?;
-    if let Some(shown) = shown {
+    if let Some(mut shown) = shown {
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
@@ -618,7 +618,15 @@ fn changed_material_profile(
         match checked {
             Checked::Agrees => return Ok(Some(shown)),
             Checked::Assumed(assumed) if assumed == shown.profile => return Ok(Some(shown)),
-            Checked::Assumed(_) | Checked::Stored(_) | Checked::Refused | Checked::Unread => {}
+            Checked::Rejoined(assumed) if assumed == shown.profile => {
+                shown.rejoined = true;
+                return Ok(Some(shown));
+            }
+            Checked::Assumed(_)
+            | Checked::Rejoined(_)
+            | Checked::Stored(_)
+            | Checked::Refused
+            | Checked::Unread => {}
         }
     }
     Ok(None)
@@ -1792,7 +1800,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(stored);
                                 break 'feature_edit;
                             }
-                            Checked::Refused => {
+                            Checked::Refused | Checked::Rejoined(_) => {
                                 transition_refused = use_merged;
                                 None
                             }
@@ -2062,7 +2070,8 @@ fn bind_one_extrude_profile_selection_indexed(
         };
         // The faces that a Cut leaves beside the picked area can name the same
         // curves, so a cap of the state after it does not outrank the material.
-        // Material that decides with the names of the rings bars no cap.
+        // Material that decides with the names of the rings, or against them,
+        // bars no cap.
         let cut_away = if cut && stays_native(profile) {
             material()?
         } else {
@@ -2118,7 +2127,9 @@ fn bind_one_extrude_profile_selection_indexed(
                             .ok()
                             .filter(|selected| {
                                 cut_away.as_ref().is_none_or(|(shown, _)| {
-                                    shown.ruled_out > 0 || shown.profile == *selected
+                                    shown.ruled_out > 0
+                                        || shown.rejoined
+                                        || shown.profile == *selected
                                 })
                             })
                     {
@@ -2189,11 +2200,11 @@ fn bind_one_extrude_profile_selection_indexed(
             let shown = shown.map(|(shown, assumptions)| {
                 (
                     ProfileRef::Planar(shown.profile),
-                    shown.ruled_out,
+                    (shown.ruled_out, shown.rejoined),
                     assumptions,
                 )
             });
-            if let Some((selected, ruled_out, assumptions)) =
+            if let Some((selected, (ruled_out, rejoined), assumptions)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
@@ -2204,8 +2215,13 @@ fn bind_one_extrude_profile_selection_indexed(
                 } else {
                     format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
                 };
+                let rings = if rejoined {
+                    "the outline runs along curves that no stored ring names only between curves of one ring that no longer meet"
+                } else {
+                    "no stored ring contradicts them"
+                };
                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}, and no stored ring contradicts them (DR-4294).")
+                    format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}, and {rings} (DR-4294).")
                 ));
             }
         }

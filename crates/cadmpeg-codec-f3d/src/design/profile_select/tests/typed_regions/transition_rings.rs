@@ -1002,3 +1002,58 @@ fn a_new_body_at_its_stored_place_is_read_after_the_shown_regions_are_refused() 
     assert_eq!(region.trimmed_uses().count(), RECTANGLE.len());
     assert!(bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed));
 }
+
+fn is_native(bound: &Bound) -> bool {
+    !matches!(
+        &bound.profile,
+        ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+    )
+}
+
+/// The Cut takes the middle part. Its dividers met in a ring with the bottom
+/// side when the ring was stored, and end at the top side now.
+#[test]
+fn an_unnamed_curve_joins_two_curves_of_a_ring_that_no_longer_meet() {
+    let ring = [(BOTTOM, [2, 3]), (UNLISTED, [1, 1]), (DIVIDER, [1, 1])];
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_away(form, &ring);
+        let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = bound.regions() else {
+            panic!("one trimmed region: {:?}", bound.profile);
+        };
+        let top = neutral_sketch_curve_id(&neutral_sketch_id(&placement()), TOP, 0);
+        assert!(outer_boundary.iter().any(|use_| use_.entity == top));
+        let loss = bound
+            .losses
+            .iter()
+            .find(|loss| loss.code == F3dLossCode::FeatureProfileTransitionRegionAssumed.kind())
+            .unwrap();
+        assert!(loss.message.contains("no longer meet"), "{loss:?}");
+    }
+}
+
+#[test]
+fn an_unnamed_curve_between_curves_that_meet_keeps_the_native_pick() {
+    let ring = [(BOTTOM, [2, 3]), (DIVIDER, [1, 1])];
+    for form in [Form::Counted, Form::Group] {
+        assert!(is_native(&cut_away(form, &ring)));
+    }
+}
+
+#[test]
+fn an_unnamed_curve_between_curves_of_two_rings_keeps_the_native_pick() {
+    let left = [(BOTTOM, [2, 3]), (DIVIDER, [1, 1])];
+    let right = [(BOTTOM, [2, 3]), (UNLISTED, [1, 1])];
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([DIVIDED, SECOND]);
+    for form in [Form::Counted, Form::Group] {
+        let bound = bind_with_work(
+            &ProfileGeometryWork::new(),
+            form,
+            &segments,
+            &[&RECTANGLE],
+            &[(0, false, &left), (1, false, &right)],
+            (None, After::CutAway),
+        );
+        assert!(is_native(&bound));
+    }
+}
