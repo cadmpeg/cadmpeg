@@ -103,6 +103,8 @@ type NurbsSeedEntry = (
     Option<[usize; 2]>,
 );
 
+type SavedNurbsSeed = (usize, usize, cadmpeg_ir::math::Point2, Option<[usize; 2]>);
+
 pub(crate) struct BlendGeometry<'a, 'ctx> {
     ctx: &'a DecodeContext<'ctx>,
     spine: &'a CurveGeometry,
@@ -341,6 +343,7 @@ struct SolvedSpine {
     trace: DecodeTrace,
     center_solves: usize,
     foot_miss: Option<usize>,
+    member_nurbs_seeds: [Option<(cadmpeg_ir::math::Point2, Option<[usize; 2]>)>; 2],
     side_blends: Vec<BlendState>,
 }
 
@@ -357,12 +360,27 @@ impl SolvedSpine {
         for state in &self.side_blends {
             bytes = bytes.checked_add(u64_from_index(
                 state
+                    .nurbs_seeds
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<SavedNurbsSeed>())?,
+            ))?;
+            bytes = bytes.checked_add(u64_from_index(
+                state
                     .exact_spines
                     .capacity()
                     .checked_mul(std::mem::size_of::<ExactSpineEntry>())?,
             ))?;
             for (_, spine) in &state.exact_spines {
                 bytes = bytes.checked_add(exact_spine_bytes(spine.as_deref())?)?;
+            }
+            bytes = bytes.checked_add(u64_from_index(
+                state
+                    .exact_tracks
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<ExactTrackEntry>())?,
+            ))?;
+            for (_, track) in &state.exact_tracks {
+                bytes = bytes.checked_add(exact_spine_bytes(track.as_deref())?)?;
             }
         }
         Some(bytes)
@@ -397,32 +415,81 @@ fn exact_spine_bytes(spine: Option<&ExactSpine>) -> Option<u64> {
 
 struct BlendState {
     center_solves: usize,
+    fallback_solves: usize,
     last_parameter: Option<f64>,
+    nurbs_seeds: Vec<SavedNurbsSeed>,
     exact_spines: Vec<ExactSpineEntry>,
+    exact_tracks: Vec<ExactTrackEntry>,
     failure: Option<FitFailure>,
     foot_miss: Option<usize>,
 }
 
 impl BlendState {
     fn of(blend: &BlendGeometry<'_, '_>) -> Option<Self> {
-        blend.refusal.borrow().is_none().then(|| Self {
+        if blend.refusal.borrow().is_some() {
+            return None;
+        }
+        let nurbs_seeds = blend
+            .nurbs_seeds
+            .borrow()
+            .iter()
+            .map(|&(ptr, uv, hint)| {
+                let (side_idx, cand_idx) = blend.nurbs_side_slot(ptr)?;
+                Some((side_idx, cand_idx, uv, hint))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
             center_solves: blend.center_solves.get(),
+            fallback_solves: blend.fallback_solves.get(),
             last_parameter: *blend.last_parameter.borrow(),
+            nurbs_seeds,
             exact_spines: blend.exact_spines.borrow().clone(),
+            exact_tracks: blend.exact_tracks.borrow().clone(),
             failure: blend.failure.get(),
             foot_miss: blend.foot_miss.get(),
         })
     }
 
-    fn restore(&self, blend: &BlendGeometry<'_, '_>) {
+    fn resolve_seeds(&self, blend: &BlendGeometry<'_, '_>) -> Option<Vec<NurbsSeedEntry>> {
+        self.nurbs_seeds
+            .iter()
+            .map(|&(side_idx, cand_idx, uv, hint)| {
+                let ptr = blend.nurbs_side_ptr(side_idx, cand_idx)?;
+                Some((ptr, uv, hint))
+            })
+            .collect()
+    }
+
+    fn restore(&self, blend: &BlendGeometry<'_, '_>, nurbs_seeds: Vec<NurbsSeedEntry>) {
         blend.center_solves.set(self.center_solves);
+        blend.fallback_solves.set(self.fallback_solves);
         *blend.last_parameter.borrow_mut() = self.last_parameter;
+        *blend.nurbs_seeds.borrow_mut() = nurbs_seeds;
         blend
             .exact_spines
             .borrow_mut()
             .clone_from(&self.exact_spines);
+        blend
+            .exact_tracks
+            .borrow_mut()
+            .clone_from(&self.exact_tracks);
         blend.failure.set(self.failure);
         blend.foot_miss.set(self.foot_miss);
+    }
+}
+
+fn member_nurbs_ptr(
+    member: &Side<'_, '_>,
+) -> Option<*const cadmpeg_ir::geometry::nurbs::NurbsSurface> {
+    let surface = match member {
+        Side::Surface(surface) | Side::Offset { base: surface, .. } => surface,
+        Side::Blend(_) | Side::Wedge(_) => return None,
+    };
+    match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+            Some(std::ptr::from_ref(nurbs))
+        }
+        _ => None,
     }
 }
 
@@ -725,7 +792,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             radius,
             refusal,
             center_solves,
-            fallback_solves: _,
+            fallback_solves,
             last_parameter,
             nurbs_seeds,
             exact_spines,
@@ -738,6 +805,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             foot_miss,
         } = self;
         if center_solves.get() != 0
+            || fallback_solves.get() != 0
             || last_parameter.borrow().is_some()
             || !nurbs_seeds.borrow().is_empty()
             || !exact_spines.borrow().is_empty()
@@ -1324,6 +1392,28 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         })
     }
 
+    fn nurbs_side_slot(
+        &self,
+        ptr: *const cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    ) -> Option<(usize, usize)> {
+        for (side_idx, candidates) in self.sides.iter().enumerate() {
+            for (cand_idx, candidate) in candidates.iter().enumerate() {
+                if member_nurbs_ptr(candidate).is_some_and(|known| std::ptr::eq(known, ptr)) {
+                    return Some((side_idx, cand_idx));
+                }
+            }
+        }
+        None
+    }
+
+    fn nurbs_side_ptr(
+        &self,
+        side_idx: usize,
+        cand_idx: usize,
+    ) -> Option<*const cadmpeg_ir::geometry::nurbs::NurbsSurface> {
+        member_nurbs_ptr(self.sides.get(side_idx)?.get(cand_idx)?)
+    }
+
     fn nurbs_foot(
         &self,
         surface: &SurfaceGeometry,
@@ -1729,11 +1819,22 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         solved
     }
 
+    fn has_member_nurbs_seed(&self, members: [&Side<'a, 'ctx>; 2]) -> bool {
+        let seeds = self.nurbs_seeds.borrow();
+        members.into_iter().any(|member| {
+            member_nurbs_ptr(member)
+                .is_some_and(|ptr| seeds.iter().any(|(known, _, _)| std::ptr::eq(*known, ptr)))
+        })
+    }
+
     fn shared_spine(
         &self,
         nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
         members: [&Side<'a, 'ctx>; 2],
     ) -> Option<Arc<ExactSpine>> {
+        if self.has_member_nurbs_seed(members) {
+            return self.solve_spine(nurbs, members).map(Arc::new);
+        }
         let Some(key) = self.spine_key(members) else {
             return self.solve_spine(nurbs, members).map(Arc::new);
         };
@@ -1771,11 +1872,24 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 .map(|blend| BlendState::of(blend))
                 .collect::<Option<Vec<_>>>();
             if let (Some(center_solves), Some(side_blends)) = (center_solves, side_blends) {
+                let mut member_nurbs_seeds = [None; 2];
+                let seeds = self.nurbs_seeds.borrow();
+                for (slot, member) in members.into_iter().enumerate() {
+                    let Some(ptr) = member_nurbs_ptr(member) else {
+                        continue;
+                    };
+                    member_nurbs_seeds[slot] = seeds
+                        .iter()
+                        .find(|(known, _, _)| std::ptr::eq(*known, ptr))
+                        .map(|&(_, uv, hint)| (uv, hint));
+                }
+                drop(seeds);
                 let solved = Arc::new(SolvedSpine {
                     spine: spine.clone(),
                     trace,
                     center_solves,
                     foot_miss: self.foot_miss.get(),
+                    member_nurbs_seeds,
                     side_blends,
                 });
                 self.solved_spines.insert(key, &solved);
@@ -1786,11 +1900,31 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
     }
 
     fn take_over(&self, solved: &SolvedSpine, members: [&Side<'a, 'ctx>; 2]) -> bool {
+        if self.has_member_nurbs_seed(members) {
+            return false;
+        }
+        for (slot, seed) in solved.member_nurbs_seeds.iter().enumerate() {
+            if seed.is_some() && member_nurbs_ptr(members[slot]).is_none() {
+                return false;
+            }
+        }
         let Some(center_solves) = self
             .center_solves
             .get()
             .checked_add(solved.center_solves)
             .filter(|spent| *spent <= MAX_CENTER_SOLVES)
+        else {
+            return false;
+        };
+        let blends = side_blends(members);
+        if blends.len() != solved.side_blends.len() {
+            return false;
+        }
+        let Some(resolved_seeds) = blends
+            .iter()
+            .zip(&solved.side_blends)
+            .map(|(blend, state)| state.resolve_seeds(blend))
+            .collect::<Option<Vec<_>>>()
         else {
             return false;
         };
@@ -1801,8 +1935,27 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if solved.center_solves > 0 {
             self.foot_miss.set(solved.foot_miss);
         }
-        for (blend, state) in side_blends(members).iter().zip(&solved.side_blends) {
-            state.restore(blend);
+        let mut seeds = self.nurbs_seeds.borrow_mut();
+        for (slot, seed) in solved.member_nurbs_seeds.iter().enumerate() {
+            let Some((uv, hint)) = *seed else {
+                continue;
+            };
+            let Some(ptr) = member_nurbs_ptr(members[slot]) else {
+                continue;
+            };
+            if let Some((_, uv_slot, hint_slot)) = seeds
+                .iter_mut()
+                .find(|(known, _, _)| std::ptr::eq(*known, ptr))
+            {
+                *uv_slot = uv;
+                *hint_slot = hint;
+            } else {
+                seeds.push((ptr, uv, hint));
+            }
+        }
+        drop(seeds);
+        for ((blend, state), seeds) in blends.iter().zip(&solved.side_blends).zip(resolved_seeds) {
+            state.restore(blend, seeds);
         }
         true
     }
@@ -3598,6 +3751,333 @@ mod tests {
                 assert!(nearest.is_some(), "{sweep}");
             }
         }
+    }
+
+    #[test]
+    fn shared_spine_restores_nested_nurbs_seeds_tracks_and_fallbacks_on_hit() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+        let make_nurbs_plane = |z: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                NurbsSurface::from_lanes(
+                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                    NurbsSurfaceLanes::new(
+                        vec![
+                            vec![Point3::new(-10.0, -10.0, z), Point3::new(-10.0, 20.0, z)],
+                            vec![Point3::new(20.0, -10.0, z), Point3::new(20.0, 20.0, z)],
+                        ],
+                        None,
+                    ),
+                    false,
+                )
+                .unwrap(),
+            ))
+        };
+        let wall = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let inner_spine = polyline(
+            &[0.0, 10.0],
+            &[Point3::new(0.0, 1.0, 1.0), Point3::new(10.0, 1.0, 1.0)],
+        );
+        let outer_z = 1.0 + 3.0_f64.sqrt();
+        let outer_spine = polyline(
+            &[0.0, 10.0],
+            &[
+                Point3::new(0.0, 1.0, outer_z),
+                Point3::new(10.0, 1.0, outer_z),
+            ],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+
+        let floor_miss = make_nurbs_plane(0.0);
+        let floor_hit = make_nurbs_plane(0.0);
+        let nested_miss = std::rc::Rc::new(super::BlendGeometry::with_sides(
+            &ctx,
+            &inner_spine,
+            [vec![Side::Surface(&floor_miss)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        ));
+        let outer_miss = super::BlendGeometry::with_sides(
+            &ctx,
+            &outer_spine,
+            [
+                vec![Side::Blend(std::rc::Rc::clone(&nested_miss))],
+                vec![Side::Surface(&wall)],
+            ],
+            1.0,
+            &solved_spines,
+        );
+        let nested_hit = std::rc::Rc::new(super::BlendGeometry::with_sides(
+            &ctx,
+            &inner_spine,
+            [vec![Side::Surface(&floor_hit)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        ));
+        let outer_hit = super::BlendGeometry::with_sides(
+            &ctx,
+            &outer_spine,
+            [
+                vec![Side::Blend(std::rc::Rc::clone(&nested_hit))],
+                vec![Side::Surface(&wall)],
+            ],
+            1.0,
+            &solved_spines,
+        );
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_miss)) = &floor_miss else {
+            panic!("expected nurbs surface");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_hit)) = &floor_hit else {
+            panic!("expected nurbs surface");
+        };
+
+        // Guard: fallback_solves > 0 must block caching via write_key.
+        nested_miss.fallback_solves.set(1);
+        let mut guard_key = super::CompactInputKey::default();
+        let mut guard_aliases = super::KeyAliases::new();
+        assert!(nested_miss
+            .write_key(&mut guard_key, &mut guard_aliases)
+            .is_none());
+        nested_miss.fallback_solves.set(0);
+
+        // Cold miss: solves spine and populates nested mutable state including nurbs_seeds.
+        let members_miss = outer_miss.candidates([0, 0]).unwrap();
+        let curve_miss = match outer_miss.spine {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs,
+            _ => panic!("expected polyline spine"),
+        };
+        let _ = outer_miss.shared_spine(curve_miss, members_miss);
+        assert!(
+            !nested_miss.nurbs_seeds.borrow().is_empty(),
+            "expected nested nurbs_seeds to be populated on cold miss"
+        );
+        // Also verify BlendState round-trips fallback_solves and exact_tracks explicitly.
+        nested_miss.fallback_solves.set(3);
+        nested_miss
+            .exact_tracks
+            .borrow_mut()
+            .push(((0, 0, 0), None));
+        let snap = super::BlendState::of(&nested_miss).unwrap();
+        nested_miss.fallback_solves.set(0);
+        nested_miss.exact_tracks.borrow_mut().clear();
+        let seeds = snap.resolve_seeds(&nested_hit).unwrap();
+        snap.restore(&nested_hit, seeds);
+        assert_eq!(nested_hit.fallback_solves.get(), 3);
+        assert_eq!(nested_hit.exact_tracks.borrow().len(), 1);
+        assert_eq!(nested_hit.nurbs_seeds.borrow().len(), 1);
+        assert!(std::ptr::eq(
+            nested_hit.nurbs_seeds.borrow()[0].0,
+            std::ptr::from_ref(nurbs_hit)
+        ));
+        nested_hit.fallback_solves.set(0);
+        nested_hit.exact_tracks.borrow_mut().clear();
+        nested_hit.nurbs_seeds.borrow_mut().clear();
+        nested_hit.center_solves.set(0);
+        *nested_hit.last_parameter.borrow_mut() = None;
+        nested_hit.exact_spines.borrow_mut().clear();
+        nested_hit.failure.set(None);
+        nested_hit.foot_miss.set(None);
+
+        // Fresh outer/nested pair hits SolvedSpines and must inherit identical remapped seeds.
+        let members_hit = outer_hit.candidates([0, 0]).unwrap();
+        let curve_hit = match outer_hit.spine {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs,
+            _ => panic!("expected polyline spine"),
+        };
+        let _ = outer_hit.shared_spine(curve_hit, members_hit);
+        assert_eq!(
+            nested_hit.center_solves.get(),
+            nested_miss.center_solves.get()
+        );
+        assert_eq!(nested_hit.foot_miss.get(), nested_miss.foot_miss.get());
+        assert_eq!(
+            format!("{:?}", nested_hit.failure.get()),
+            format!("{:?}", nested_miss.failure.get())
+        );
+        assert_eq!(
+            nested_hit.last_parameter.borrow().map(f64::to_bits),
+            nested_miss.last_parameter.borrow().map(f64::to_bits)
+        );
+        let miss_seeds = nested_miss.nurbs_seeds.borrow();
+        let hit_seeds = nested_hit.nurbs_seeds.borrow();
+        assert_eq!(hit_seeds.len(), miss_seeds.len());
+        assert!(std::ptr::eq(
+            miss_seeds[0].0,
+            std::ptr::from_ref(nurbs_miss)
+        ));
+        assert!(std::ptr::eq(hit_seeds[0].0, std::ptr::from_ref(nurbs_hit)));
+        assert_eq!(
+            [hit_seeds[0].1.u.to_bits(), hit_seeds[0].1.v.to_bits()],
+            [miss_seeds[0].1.u.to_bits(), miss_seeds[0].1.v.to_bits()]
+        );
+        assert_eq!(hit_seeds[0].2, miss_seeds[0].2);
+    }
+
+    #[test]
+    fn shared_spine_restores_self_nurbs_seeds_and_preserves_other_members() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+        let make_nurbs_plane = |z: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                NurbsSurface::from_lanes(
+                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                    NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                    NurbsSurfaceLanes::new(
+                        vec![
+                            vec![Point3::new(-10.0, -10.0, z), Point3::new(-10.0, 20.0, z)],
+                            vec![Point3::new(20.0, -10.0, z), Point3::new(20.0, 20.0, z)],
+                        ],
+                        None,
+                    ),
+                    false,
+                )
+                .unwrap(),
+            ))
+        };
+        let wall = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let spine = polyline(
+            &[0.0, 10.0],
+            &[Point3::new(0.0, 1.0, 1.0), Point3::new(10.0, 1.0, 1.0)],
+        );
+        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine_nurbs)) = &spine else {
+            panic!("expected polyline spine");
+        };
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+
+        let floor_miss = make_nurbs_plane(0.0);
+        let floor_hit = make_nurbs_plane(0.0);
+        let other_surface = make_nurbs_plane(5.0);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_miss)) = &floor_miss else {
+            panic!("expected nurbs surface");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_hit)) = &floor_hit else {
+            panic!("expected nurbs surface");
+        };
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs_other)) = &other_surface
+        else {
+            panic!("expected nurbs surface");
+        };
+
+        let miss = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor_miss)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        );
+        let _ = miss.shared_spine(spine_nurbs, miss.candidates([0, 0]).unwrap());
+        let miss_seeds = miss.nurbs_seeds.borrow();
+        assert_eq!(miss_seeds.len(), 1);
+        assert!(std::ptr::eq(
+            miss_seeds[0].0,
+            std::ptr::from_ref(nurbs_miss)
+        ));
+
+        let hit = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor_hit)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        );
+        let _ = hit.shared_spine(spine_nurbs, hit.candidates([0, 0]).unwrap());
+        let hit_seeds = hit.nurbs_seeds.borrow();
+        assert_eq!(hit_seeds.len(), 1);
+        assert!(std::ptr::eq(hit_seeds[0].0, std::ptr::from_ref(nurbs_hit)));
+        assert_eq!(
+            [hit_seeds[0].1.u.to_bits(), hit_seeds[0].1.v.to_bits()],
+            [miss_seeds[0].1.u.to_bits(), miss_seeds[0].1.v.to_bits()]
+        );
+        assert_eq!(hit_seeds[0].2, miss_seeds[0].2);
+        assert_eq!(hit.center_solves.get(), miss.center_solves.get());
+        drop(hit_seeds);
+
+        // An unrelated pre-existing seed must still hit the cache and stay intact.
+        let other_uv = cadmpeg_ir::math::Point2::new(0.25, 0.75);
+        let other_hint = Some([0, 0]);
+        let with_other = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [
+                vec![Side::Surface(&floor_hit), Side::Surface(&other_surface)],
+                vec![Side::Surface(&wall)],
+            ],
+            1.0,
+            &solved_spines,
+        );
+        with_other.nurbs_seeds.borrow_mut().push((
+            std::ptr::from_ref(nurbs_other),
+            other_uv,
+            other_hint,
+        ));
+        let _ = with_other.shared_spine(spine_nurbs, with_other.candidates([0, 0]).unwrap());
+        let with_other_seeds = with_other.nurbs_seeds.borrow();
+        assert_eq!(with_other_seeds.len(), 2);
+        assert!(std::ptr::eq(
+            with_other_seeds[0].0,
+            std::ptr::from_ref(nurbs_other)
+        ));
+        assert_eq!(with_other_seeds[0].1, other_uv);
+        assert_eq!(with_other_seeds[0].2, other_hint);
+        assert!(std::ptr::eq(
+            with_other_seeds[1].0,
+            std::ptr::from_ref(nurbs_hit)
+        ));
+        assert_eq!(
+            [
+                with_other_seeds[1].1.u.to_bits(),
+                with_other_seeds[1].1.v.to_bits()
+            ],
+            [miss_seeds[0].1.u.to_bits(), miss_seeds[0].1.v.to_bits()]
+        );
+        assert_eq!(with_other_seeds[1].2, miss_seeds[0].2);
+        drop(with_other_seeds);
+
+        // A pre-existing seed for one of the members must bypass a cached cold-start entry.
+        let sentinel_spines = super::SolvedSpines::default();
+        let preseeded = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor_hit)], vec![Side::Surface(&wall)]],
+            1.0,
+            &sentinel_spines,
+        );
+        let key = preseeded
+            .spine_key(preseeded.candidates([0, 0]).unwrap())
+            .unwrap();
+        let (_, trace) = ctx.record_trace(|| ());
+        let sentinel = std::sync::Arc::new(super::SolvedSpine {
+            spine: None,
+            trace,
+            center_solves: 777,
+            foot_miss: None,
+            member_nurbs_seeds: [None; 2],
+            side_blends: Vec::new(),
+        });
+        sentinel_spines.insert(key, &sentinel);
+        preseeded.nurbs_seeds.borrow_mut().push((
+            std::ptr::from_ref(nurbs_hit),
+            other_uv,
+            other_hint,
+        ));
+        let solved = preseeded.shared_spine(spine_nurbs, preseeded.candidates([0, 0]).unwrap());
+        assert!(solved.is_some());
+        assert_ne!(preseeded.center_solves.get(), 777);
     }
 
     #[test]

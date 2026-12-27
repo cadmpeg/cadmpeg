@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
+use super::chamfer_specification::chamfer_specification;
+use super::fixed_parameters::exact_fixed_chamfer_parameters;
 use super::shared_frames::{
     distinct_marked_references, treatment_scope_prologue, zero_run_end, Members,
 };
@@ -13,10 +15,10 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::chamfer_set::{
-    ChamferSetLayout, DesignChamferCornerType, DesignChamferSet, DesignChamferSetList,
-    DesignChamferSetSpec,
+    ChamferSetLayout, DesignChamferCornerType, DesignChamferScope, DesignChamferSet,
+    DesignChamferSetList, DesignChamferSetSpec,
 };
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::report::loss::LossNote;
@@ -92,7 +94,44 @@ struct ListLayout {
     set: ChamferSetLayout,
 }
 
-pub(super) fn chamfer_set_list(
+/// The statement of a Chamfer scope: its set list, or else the specification
+/// that the forms without a set list store, and its fixed lanes.
+pub(super) fn chamfer_statement(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    versions: ChamferVersions,
+    parameter_owners: &[DesignParameterOwner],
+    losses: &mut Vec<LossNote>,
+) -> DesignChamferScope {
+    let sets = chamfer_set_list(bytes, records, scope, versions, losses);
+    let specification = match sets {
+        Some(_) => None,
+        None => chamfer_specification(bytes, scope, parameter_owners),
+    };
+    let specs = sets
+        .iter()
+        .flat_map(|list| list.sets.iter().map(|set| set.spec))
+        .chain(specification.iter().map(|stated| stated.spec));
+    let fixed = exact_fixed_chamfer_parameters(bytes, records, scope, parameter_owners, specs);
+    if scope.kind() == DesignFeatureKind::Chamfer
+        && sets.is_none()
+        && specification.is_none()
+        && fixed.is_none()
+    {
+        losses.push(crate::loss::F3dLossCode::FeatureChamferSetListUnread.note(format!(
+            "Chamfer {} stores a set list that no known layout reads, or that more than one layout reads; its sets, corner type, and tangent chain are not decoded.",
+            scope.id
+        )));
+    }
+    DesignChamferScope {
+        fixed,
+        sets,
+        specification,
+    }
+}
+
+fn chamfer_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
