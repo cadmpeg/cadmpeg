@@ -88,10 +88,7 @@ fn an_installed_instance_body_is_listed_on_the_owner_of_its_occurrence() {
         .model
         .occurrences
         .push(Occurrence::new(occurrence.clone(), child, None));
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence),
-        configuration: None,
-    }]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence))]);
     let mut stored = with_bodies(&[1]);
     stored.delta.instance_bodies =
         BTreeMap::from([(path.clone(), Some(vec![id::<BodyId>("body", 1)]))]);

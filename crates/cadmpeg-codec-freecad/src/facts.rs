@@ -21,10 +21,12 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
+use crate::enumeration::Enumeration;
 use crate::native::{
-    id_key, model_id, native_id, sole_named_property, LinkTarget, PropertyBody, PropertyRecord,
-    ValueRecord,
+    id_key, model_id, native_id, parse_bool, stored_property, LinkTarget, PropertyBody,
+    PropertyRecord, ValueRecord,
 };
+use crate::property_type::link_form;
 
 pub(crate) struct Facts<'a, 'ctx> {
     pub(crate) ctx: &'a DecodeContext<'ctx>,
@@ -48,7 +50,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
     }
 
     pub(crate) fn consume_links(&mut self, names: &[&'static str]) {
-        self.consume_where(names, is_link_type);
+        self.consume_where(names, |stored| link_form(stored).is_some());
     }
 
     fn consume_where(&mut self, names: &[&'static str], admits: impl Fn(&str) -> bool) {
@@ -59,93 +61,58 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         }
     }
 
-    pub(crate) fn stored(&self, name: &str) -> Result<Option<&'a PropertyRecord>, CodecError> {
-        sole_named_property("object", self.owned, name)
+    pub(crate) fn stored(&self, name: &str) -> Option<&'a PropertyRecord> {
+        stored_property(self.owned, name)
     }
 
-    pub(crate) fn peek(&self, name: &str, tag: &str) -> Result<Option<&'a str>, CodecError> {
-        Ok(self
-            .stored(name)?
-            .and_then(|property| attribute(property, tag)))
+    pub(crate) fn peek(&self, name: &str, tag: &str) -> Option<&'a str> {
+        attribute(self.stored(name)?, tag)
     }
 
-    pub(crate) fn peek_length(&self, name: &str) -> Result<Option<PositiveLength>, CodecError> {
-        Ok(self
-            .peek(name, "Float")?
-            .and_then(|text| text.parse().ok())
-            .and_then(PositiveLength::new))
+    pub(crate) fn peek_length(&self, name: &str) -> Option<PositiveLength> {
+        PositiveLength::new(self.peek(name, "Float")?.parse().ok()?)
     }
 
-    pub(crate) fn length(
-        &mut self,
-        name: &'static str,
-    ) -> Result<Option<PositiveLength>, CodecError> {
-        let length = self.peek_length(name)?;
-        if length.is_some() {
+    pub(crate) fn consume<T>(&mut self, name: &'static str, value: Option<T>) -> Option<T> {
+        if value.is_some() {
             self.consumed.insert(name);
         }
-        Ok(length)
+        value
     }
 
-    pub(crate) fn real(&mut self, name: &'static str) -> Result<Option<FiniteReal>, CodecError> {
-        let real = self
-            .peek(name, "Float")?
-            .and_then(|text| text.parse().ok())
-            .and_then(FiniteReal::new);
-        if real.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(real)
+    pub(crate) fn length(&mut self, name: &'static str) -> Option<PositiveLength> {
+        self.consume(name, self.peek_length(name))
     }
 
-    pub(crate) fn flag(&mut self, name: &'static str) -> Result<Option<bool>, CodecError> {
-        let flag = bool_property(self.ctx, self.owned, name)?;
-        if flag.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(flag)
+    pub(crate) fn real(&mut self, name: &'static str) -> Option<FiniteReal> {
+        let text = self.peek(name, "Float")?;
+        self.consume(name, text.parse().ok().and_then(FiniteReal::new))
+    }
+
+    pub(crate) fn flag(&mut self, name: &'static str) -> Option<bool> {
+        self.consume(name, bool_property(self.owned, name))
     }
 
     pub(crate) fn peek_selection(
         &self,
         name: &str,
         built_in: &[&'static str],
-    ) -> Result<Option<&'static str>, CodecError> {
-        let selected = enumeration_property(self.ctx, self.owned, name)?;
-        let entry = enumeration_entry(selected.as_ref(), built_in);
-        Ok(built_in
-            .iter()
-            .copied()
-            .find(|candidate| entry == Some(*candidate)))
+    ) -> Option<&'static str> {
+        let position = Enumeration::named(self.owned, name)?.position(built_in)?;
+        Some(built_in[position])
     }
 
-    pub(crate) fn text(
-        &mut self,
-        name: &'static str,
-    ) -> Result<Option<NonBlankString>, CodecError> {
-        let Some(text) = self.peek(name, "String")? else {
-            return Ok(None);
-        };
+    pub(crate) fn text(&mut self, name: &'static str) -> Option<NonBlankString> {
+        let text = self.peek(name, "String")?;
         let stated = NonBlankString::new(text.to_owned());
         if stated.is_some() || text.is_empty() {
             self.consumed.insert(name);
         }
-        Ok(stated)
+        stated
     }
 
-    pub(crate) fn vector(
-        &mut self,
-        name: &'static str,
-    ) -> Result<Option<FiniteVector<3>>, CodecError> {
-        let vector = self
-            .stored(name)?
-            .filter(|property| property.type_name == "App::PropertyVector")
-            .and_then(|property| property.values().first())
-            .and_then(vector_value);
-        if vector.is_some() {
-            self.consumed.insert(name);
-        }
-        Ok(vector)
+    pub(crate) fn vector(&mut self, name: &'static str) -> Option<FiniteVector<3>> {
+        self.consume(name, optional_vector_property(self.owned, name))
     }
 
     pub(crate) fn assets(
@@ -197,7 +164,7 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
         stated: &mut BTreeMap<AssetId, Asset>,
     ) -> Result<Option<AssetId>, CodecError> {
         let markup = self
-            .stored("Symbol")?
+            .stored("Symbol")
             .filter(|property| property.type_name == "App::PropertyString")
             .and_then(|property| Some((property, attribute(property, "String")?)))
             .filter(|(_, text)| text.contains('<'));
@@ -241,10 +208,6 @@ impl<'a, 'ctx> Facts<'a, 'ctx> {
             }
         }
     }
-}
-
-fn is_link_type(type_name: &str) -> bool {
-    type_name.starts_with("App::PropertyLink") || type_name.starts_with("App::PropertyXLink")
 }
 
 pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
@@ -329,7 +292,7 @@ pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
 
 pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
-    if is_link_type(kind) {
+    if link_form(kind).is_some() {
         let PropertyBody::Persisted { links, .. } = &property.body else {
             return None;
         };
@@ -429,164 +392,24 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     }
 }
 
-pub(crate) fn enumeration_property(
-    ctx: &DecodeContext<'_>,
+pub(crate) fn optional_vector_property(
     properties: &[&PropertyRecord],
     name: &str,
-) -> Result<Option<(usize, Option<String>)>, CodecError> {
-    let Some(property) = typed_property(properties, name, &["App::PropertyEnumeration"])? else {
-        return Ok(None);
-    };
-    let xml = ctx.parse_xml(property.xml.text(), "enumeration property")?;
-    let root = xml.root_element();
-    let index = root
-        .children()
-        .find(|node| node.has_tag_name("Integer"))
-        .and_then(|node| node.attribute("value"))
-        .and_then(|value| value.parse::<usize>().ok())
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "property {} has no enumeration index",
-                property.id
-            ))
-        })?;
-    let label = root
-        .children()
-        .find(|node| node.has_tag_name("CustomEnumList"))
-        .and_then(|list| {
-            list.children()
-                .filter(|node| node.has_tag_name("Enum"))
-                .nth(index)?
-                .attribute("value")
-                .map(str::to_owned)
-        });
-    Ok(Some((index, label)))
+) -> Option<FiniteVector<3>> {
+    let property = typed_property(properties, name, &["App::PropertyVector"])?;
+    vector_value(property.values().first()?)
+}
+
+pub(crate) fn bool_property(properties: &[&PropertyRecord], name: &str) -> Option<bool> {
+    let property = typed_property(properties, name, &["App::PropertyBool"])?;
+    parse_bool(attribute(property, "Bool")?)
 }
 
 pub(crate) fn typed_property<'a>(
     properties: &[&'a PropertyRecord],
     name: &str,
     type_names: &[&str],
-) -> Result<Option<&'a PropertyRecord>, CodecError> {
-    Ok(sole_named_property("annotation", properties, name)?
-        .filter(|property| type_names.contains(&property.type_name.as_str())))
-}
-
-pub(crate) fn enumeration_entry<'a>(
-    selected: Option<&'a (usize, Option<String>)>,
-    built_in: &[&'a str],
-) -> Option<&'a str> {
-    let (index, label) = selected?;
-    label.as_deref().or_else(|| built_in.get(*index).copied())
-}
-
-pub(crate) fn bool_property(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<bool>, CodecError> {
-    let Some(property) = typed_property(properties, name, &["App::PropertyBool"])? else {
-        return Ok(None);
-    };
-    let attributes = direct_value_attributes(ctx, property, "Bool", &["value"])?;
-    match attributes.get("value").map(String::as_str) {
-        Some("true" | "1") => Ok(Some(true)),
-        Some("false" | "0") => Ok(Some(false)),
-        _ => Err(CodecError::malformed(format_args!(
-            "property {} is not a Boolean",
-            property.id
-        ))),
-    }
-}
-
-pub(crate) fn direct_value_attributes(
-    ctx: &DecodeContext<'_>,
-    property: &PropertyRecord,
-    expected_tag: &str,
-    allowed_attributes: &[&str],
-) -> Result<BTreeMap<String, String>, CodecError> {
-    let document = ctx
-        .parse_xml(property.xml.text(), "FreeCAD XML tree")
-        .map_err(|error| {
-            let CodecError::Malformed(error) = error else {
-                return error;
-            };
-            CodecError::malformed(format_args!(
-                "annotation property {} has invalid XML: {error}",
-                property.id
-            ))
-        })?;
-    let root = document.root_element();
-    if has_non_whitespace_text(root) {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} has unexpected text",
-            property.id
-        )));
-    }
-    let mut values = root.children().filter(roxmltree::Node::is_element);
-    let Some(value) = values.next() else {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} requires one direct {expected_tag} value",
-            property.id
-        )));
-    };
-    if values.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} requires one direct {expected_tag} value",
-            property.id
-        )));
-    }
-    if !value.has_tag_name(expected_tag) {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} has root {}, expected {expected_tag}",
-            property.id,
-            value.tag_name().name()
-        )));
-    }
-    validate_leaf_value(value, property, allowed_attributes)?;
-    let mut attributes = BTreeMap::new();
-    for attribute in value.attributes() {
-        attributes.insert(attribute.name().to_owned(), attribute.value().to_owned());
-    }
-    Ok(attributes)
-}
-
-pub(crate) fn has_non_whitespace_text(value: roxmltree::Node<'_, '_>) -> bool {
-    value
-        .children()
-        .any(|child| child.is_text() && child.text().is_some_and(|text| !text.trim().is_empty()))
-}
-
-pub(crate) fn validate_leaf_value(
-    value: roxmltree::Node<'_, '_>,
-    property: &PropertyRecord,
-    allowed_attributes: &[&str],
-) -> Result<(), CodecError> {
-    validate_attributes(value, property, allowed_attributes)?;
-    if value.children().any(|child| child.is_element()) || has_non_whitespace_text(value) {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} value {} has nested content",
-            property.id,
-            value.tag_name().name()
-        )));
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_attributes(
-    value: roxmltree::Node<'_, '_>,
-    property: &PropertyRecord,
-    allowed_attributes: &[&str],
-) -> Result<(), CodecError> {
-    if value
-        .attributes()
-        .any(|attribute| !allowed_attributes.contains(&attribute.name()))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {} value {} has unsupported attributes",
-            property.id,
-            value.tag_name().name()
-        )));
-    }
-    Ok(())
+) -> Option<&'a PropertyRecord> {
+    stored_property(properties, name)
+        .filter(|property| type_names.contains(&property.type_name.as_str()))
 }
