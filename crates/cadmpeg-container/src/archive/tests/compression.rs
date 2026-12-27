@@ -298,7 +298,7 @@ fn a_declared_encrypted_entry_is_refused() {
             "AE-x with the encrypted bit clear",
             RawEntry::stored("payload.bin", plain)
                 .aes_without_the_encrypted_bit(zip_fixture::STORED),
-            false,
+            true,
             ZipCompression::Unsupported(99),
         ),
         (

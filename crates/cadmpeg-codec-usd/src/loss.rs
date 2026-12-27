@@ -70,6 +70,8 @@ pub(crate) enum UsdLossCode {
     ExportVertexPrecision,
     ExportFaceNotWritten,
     ExportMeshCoarse,
+    ExportMeshFallbackNormals,
+    ExportMeshSenseReversed,
     ExportCurveNotWritten,
     ExportCurveRangeNotWritten,
     ExportChannelNotWritten,
@@ -310,6 +312,16 @@ impl UsdLossCode {
                 T::GeometryNotTransferred,
             ),
             Self::ExportMeshCoarse => ("export.mesh-coarse", Warning, T::GeometryNotTransferred),
+            Self::ExportMeshFallbackNormals => (
+                "export.mesh-fallback-normals",
+                Warning,
+                T::AttributesNotTransferred,
+            ),
+            Self::ExportMeshSenseReversed => (
+                "export.mesh-sense-reversed",
+                Warning,
+                T::SourceTopologyInvalid,
+            ),
             Self::ExportCurveNotWritten => (
                 "export.curve-not-written",
                 Warning,

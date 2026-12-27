@@ -118,15 +118,10 @@ pub(super) struct AttributeIndex<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct SurfaceOwnerStarts {
-    pub(super) face: i64,
-    pub(super) coedge: i64,
-}
-
-#[derive(Clone, Copy)]
 pub(super) struct AttributeOwnerStarts {
     pub(super) body: i64,
-    pub(super) surface: Option<SurfaceOwnerStarts>,
+    pub(super) face: i64,
+    pub(super) coedge: i64,
     pub(super) edge: i64,
     pub(super) vertex: i64,
 }
@@ -878,39 +873,6 @@ pub(super) fn encode_source_less_attributes(
     owners: AttributeOwnerStarts,
 ) -> Result<(), CodecError> {
     let geometry = &target.geometry;
-    let (faces, coedges) = match owners.surface {
-        Some(surface) => (
-            geometry
-                .faces
-                .iter()
-                .enumerate()
-                .map(|(ordinal, face)| (ordinal, face, surface.face))
-                .collect::<Vec<_>>(),
-            geometry
-                .coedges
-                .iter()
-                .enumerate()
-                .map(|(ordinal, coedge)| (ordinal, coedge, surface.coedge))
-                .collect::<Vec<_>>(),
-        ),
-        None => {
-            if geometry.faces.iter().any(|face| {
-                face.color.is_some()
-                    || face.name.is_some()
-                    || !face_persistent_tags(index, face).is_empty()
-                    || creation_timestamp(index, &AttributeTarget::Face(face.id.clone())).is_some()
-            }) || geometry.coedges.iter().any(|coedge| {
-                !sketch_links(index, LinkOwner::Coedge, coedge.id.as_str()).is_empty()
-                    || creation_timestamp(index, &AttributeTarget::Coedge(coedge.id.clone()))
-                        .is_some()
-            }) {
-                return Err(CodecError::NotImplemented(
-                    "source-less F3D attribute target has no native owner section".into(),
-                ));
-            }
-            (Vec::new(), Vec::new())
-        }
-    };
     let mut timestamped = BTreeSet::new();
     for timestamp in index.creation_timestamps {
         if !timestamped.insert(&timestamp.target) {
@@ -949,10 +911,11 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    for (face_ordinal, face, face_start, color) in faces
+    for (face_ordinal, face, color) in geometry
+        .faces
         .iter()
-        .copied()
-        .filter_map(|(ordinal, face, start)| Some((ordinal, face, start, face.color?)))
+        .enumerate()
+        .filter_map(|(ordinal, face)| Some((ordinal, face, face.color?)))
     {
         let owner_target = AttributeTarget::Face(face.id.clone());
         let next = if let Some(reference) = face_name_attribute_ref(index, face, attribute_start)? {
@@ -967,7 +930,7 @@ pub(super) fn encode_source_less_attributes(
             records,
             color,
             next,
-            native_record_index(face_start, face_ordinal)?,
+            native_record_index(owners.face, face_ordinal)?,
         )?;
         records.push(0x11);
     }
@@ -998,10 +961,11 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    for (face_ordinal, face, face_start, name) in faces
+    for (face_ordinal, face, name) in geometry
+        .faces
         .iter()
-        .copied()
-        .filter_map(|(ordinal, face, start)| Some((ordinal, face, start, face.name.as_deref()?)))
+        .enumerate()
+        .filter_map(|(ordinal, face)| Some((ordinal, face, face.name.as_deref()?)))
     {
         let owner_target = AttributeTarget::Face(face.id.clone());
         let next =
@@ -1020,7 +984,7 @@ pub(super) fn encode_source_less_attributes(
             name,
             next,
             previous,
-            native_record_index(face_start, face_ordinal)?,
+            native_record_index(owners.face, face_ordinal)?,
         )?;
         records.push(0x11);
     }
@@ -1052,7 +1016,7 @@ pub(super) fn encode_source_less_attributes(
         )?;
         records.push(0x11);
     }
-    for (face_ordinal, face, face_start) in faces.iter().copied() {
+    for (face_ordinal, face) in geometry.faces.iter().enumerate() {
         let tags = face_persistent_tags(index, face);
         if tags.is_empty() {
             continue;
@@ -1076,7 +1040,7 @@ pub(super) fn encode_source_less_attributes(
             tags,
             next,
             previous,
-            native_record_index(face_start, face_ordinal)?,
+            native_record_index(owners.face, face_ordinal)?,
         )?;
         records.push(0x11);
     }
@@ -1110,11 +1074,11 @@ pub(super) fn encode_source_less_attributes(
                 edge_persistent_attribute_ref(index, edge, ordinal, attribute_start)?.unwrap_or(-1),
             ))
         })
-        .chain(coedges.iter().map(
-            |&(ordinal, coedge, coedge_start)| -> Result<_, CodecError> {
+        .chain(geometry.coedges.iter().enumerate().map(
+            |(ordinal, coedge)| -> Result<_, CodecError> {
                 Ok((
                     AttributeTarget::Coedge(coedge.id.clone()),
-                    native_record_index(coedge_start, ordinal)?,
+                    native_record_index(owners.coedge, ordinal)?,
                     -1,
                 ))
             },
@@ -1158,24 +1122,19 @@ pub(super) fn encode_source_less_attributes(
             .iter()
             .enumerate()
             .map(|(ordinal, item)| (AttributeTarget::Body(item.id.clone()), owners.body, ordinal))
-            .chain(faces.iter().copied().map(|(ordinal, item, face_start)| {
-                (AttributeTarget::Face(item.id.clone()), face_start, ordinal)
+            .chain(geometry.faces.iter().enumerate().map(|(ordinal, item)| {
+                (AttributeTarget::Face(item.id.clone()), owners.face, ordinal)
             }))
             .chain(geometry.edges.iter().enumerate().map(|(ordinal, item)| {
                 (AttributeTarget::Edge(item.id.clone()), owners.edge, ordinal)
             }))
-            .chain(
-                coedges
-                    .iter()
-                    .copied()
-                    .map(|(ordinal, item, coedge_start)| {
-                        (
-                            AttributeTarget::Coedge(item.id.clone()),
-                            coedge_start,
-                            ordinal,
-                        )
-                    }),
-            )
+            .chain(geometry.coedges.iter().enumerate().map(|(ordinal, item)| {
+                (
+                    AttributeTarget::Coedge(item.id.clone()),
+                    owners.coedge,
+                    ordinal,
+                )
+            }))
             .chain(geometry.vertices.iter().enumerate().map(|(ordinal, item)| {
                 (
                     AttributeTarget::Vertex(item.id.clone()),

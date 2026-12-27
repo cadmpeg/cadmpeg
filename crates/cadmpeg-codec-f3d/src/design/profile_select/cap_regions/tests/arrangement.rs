@@ -100,7 +100,7 @@ fn crossing_circles_bound_disc_minus_two_lunes() {
         crate::design::geometry::atomic_sketch_regions(&sketch, &entities, TOLERANCE, &work, &ctx)
             .unwrap()
             .unwrap();
-    let sampled = sample_regions(&regions, TOLERANCE, &work).unwrap();
+    let sampled = sample_regions(&regions, TOLERANCE, &work);
     let central: Vec<_> = sampled
         .iter()
         .filter(|region| {
@@ -186,14 +186,8 @@ fn sampled_cap_matches_a_short_arc_with_an_uncertain_carrier() {
         50.0 * (2.0 * angle - (2.0 * angle).sin()),
         vec![Some(vec![lower, Point2::new(10.0, 0.0), upper]), None],
     );
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert_eq!(
-        outlines_agree(&cap, &samples, &[0], &entities, TOLERANCE, &ctx).unwrap(),
-        Agreement::No
-    );
-    assert!(
-        cap::sampled_cap_outline_agrees(&cap, &samples, &[0], &entities, TOLERANCE, &ctx).unwrap()
-    );
+    assert_eq!(agreement_of(&cap, &samples, &[0], &entities), Agreement::No);
+    assert!(sampled_agrees(&cap, &samples, &[0], &entities));
 }
 
 #[test]

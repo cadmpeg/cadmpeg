@@ -213,7 +213,7 @@ fn each_translated_expression_of_the_corpus_gives_its_stored_value() {
             "{}: {disagreements:?}",
             path.display()
         );
-        let findings = cadmpeg_ir::validate_neutral(decoded.ir())
+        let findings = cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .findings
             .into_iter()

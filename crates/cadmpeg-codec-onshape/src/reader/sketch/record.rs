@@ -85,8 +85,16 @@ impl SketchFrame {
     }
 }
 
+#[cfg(test)]
 fn point_json(point: Point2) -> Value {
     json!({"u": point.u, "v": point.v})
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::reader) struct ConicFrame {
+    pub(in crate::reader) angle: f64,
+    pub(in crate::reader) clockwise: bool,
+    pub(in crate::reader) swapped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +155,7 @@ impl SolvedGeometry {
         matches!(self, Self::Native { .. })
     }
 
+    #[cfg(test)]
     pub(in crate::reader) fn json(&self) -> Value {
         match self {
             Self::Point { position } => json!({"kind": "point", "position": point_json(*position)}),
@@ -317,20 +326,11 @@ pub(in crate::reader) struct SolvedEntity {
     pub(in crate::reader) id: SketchEntityId,
     pub(in crate::reader) construction: bool,
     pub(in crate::reader) endpoint_refs: Vec<String>,
+    pub(in crate::reader) conic: Option<ConicFrame>,
     pub(in crate::reader) geometry: SolvedGeometry,
 }
 
 impl SolvedEntity {
-    pub(in crate::reader) fn wire(&self, sketch: &SketchId) -> Value {
-        json!({
-            "id": self.id.as_str(),
-            "sketch": sketch.as_str(),
-            "endpoint_refs": self.endpoint_refs,
-            "construction": self.construction,
-            "geometry": self.geometry.json(),
-        })
-    }
-
     pub(in crate::reader) fn planar(&self, sketch: &SketchId) -> Mapping<SketchEntity<Planar>> {
         Ok(SketchEntity {
             construction: Some(self.construction),

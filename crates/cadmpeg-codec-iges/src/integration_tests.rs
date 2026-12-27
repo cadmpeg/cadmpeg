@@ -60,10 +60,12 @@ mod shell_groups;
 mod subset_carriers;
 mod truncated_fixed_ascii;
 mod unbounded_lines;
+mod write_assemblies;
 mod write_targets;
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace_any("iges").is_some());
 }
@@ -1002,7 +1004,7 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 result.report().losses
             );
         }
-        let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
             result.ir(),
             result.source_fidelity(),
         )

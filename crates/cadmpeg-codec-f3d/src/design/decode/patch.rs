@@ -2,9 +2,9 @@
 //! Decode the boundary-settings record a `SurfacePatch` scope references once
 //! per boundary component.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignPatchContinuity, DesignSurfacePatchBoundary, DesignSurfacePatchSelection,
 };

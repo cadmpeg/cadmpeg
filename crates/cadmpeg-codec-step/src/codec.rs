@@ -17,8 +17,8 @@ use cadmpeg_ir::ContainerSummary;
 
 use crate::archive::{self, Package};
 use crate::encodings::{
-    is_ap242_bo_model_xml, is_ap242_domain_model_xml, is_part26_hdf5, is_part28_xml,
-    starts_with_step_magic,
+    has_ifc_file_schema, is_ap242_bo_model_xml, is_ap242_domain_model_xml, is_part26_hdf5,
+    is_part28_xml, starts_with_step_magic,
 };
 use crate::options::StepWriteOptions;
 use crate::parse;
@@ -215,13 +215,21 @@ impl CodecBackend for StepCodec {
         let prefix = prefix.window();
 
         if starts_with_step_magic(prefix) {
-            return Ok(Confidence::High);
+            return Ok(if has_ifc_file_schema(prefix) {
+                Confidence::No
+            } else {
+                Confidence::High
+            });
         }
         let gzip_head = compression::gzip_start(prefix);
-        if starts_with_step_magic(&gzip_head)
-            || is_ap242_bo_model_xml(&gzip_head)
-            || is_ap242_domain_model_xml(&gzip_head)
-        {
+        if starts_with_step_magic(&gzip_head) {
+            return Ok(if has_ifc_file_schema(&gzip_head) {
+                Confidence::No
+            } else {
+                Confidence::Medium
+            });
+        }
+        if is_ap242_bo_model_xml(&gzip_head) || is_ap242_domain_model_xml(&gzip_head) {
             return Ok(Confidence::Medium);
         }
         if is_part26_hdf5(prefix) {
@@ -637,5 +645,25 @@ mod tests {
             .classify_dialects(&mut Cursor::new(&zip_bytes), &InspectOptions::default())
             .expect("classify zip");
         assert_eq!(zip_dialects.as_ref(), zip_summary.dialects());
+    }
+
+    #[test]
+    fn yields_detection_for_ifc_schemas() {
+        let codec = StepCodec::default();
+        let comment = "/* ".to_owned() + &"c".repeat(1200) + " */\n";
+        for schema in ["IFC2X3", "IFC4", "IFC4X3_ADD2"] {
+            let source = format!(
+                "ISO-10303-21;\nHEADER;\n{comment}FILE_DESCRIPTION(('View'),'2;1');\nFILE_NAME('','','','','','','');\nFILE_SCHEMA (('{schema}'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+            );
+            assert_eq!(
+                cadmpeg_test_support::detection::confidence(&codec, source.as_bytes()),
+                Confidence::No,
+                "{schema}"
+            );
+            assert!(!crate::archive::is_exchange_member(
+                "model.ifc",
+                Some(source.as_bytes())
+            ));
+        }
     }
 }

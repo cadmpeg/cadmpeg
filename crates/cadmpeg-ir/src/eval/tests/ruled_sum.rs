@@ -29,10 +29,9 @@ fn direct_surface_fixture(
         SurfaceId::mint(format!("test:model:surface#{surface_name}")).expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:entity#first").expect("valid identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        Curve::new(
+            CurveId::mint("test:model:entity#first").expect("valid identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 crate::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -42,12 +41,10 @@ fn direct_surface_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:entity#second").expect("valid identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ),
+        Curve::new(
+            CurveId::mint("test:model:entity#second").expect("valid identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 crate::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -57,17 +54,15 @@ fn direct_surface_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ];
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction_id,
         definition: definition,
