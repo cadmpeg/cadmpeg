@@ -13,12 +13,11 @@ use crate::usdc::write::values::rep;
 const BOOL: u8 = 1;
 const TOKEN: u8 = 11;
 
-/// Reads a layer of the specs `(parent, element, property, type, fields)`.
-/// Path 0 is the root path. A parent is a path index.
-fn read(
-    specs: &[(usize, &str, bool, u32, &[(&str, u64)])],
-    without_spec: &[usize],
-) -> (Layer, BTreeSet<&'static str>) {
+/// A spec: parent path, element, whether a property, spec type, and fields.
+type SpecRow<'t> = (usize, &'t str, bool, u32, &'t [(&'t str, u64)]);
+
+/// Reads a layer of `specs`. Path 0 is the root path. A parent is a path index.
+fn read(specs: &[SpecRow<'_>], without_spec: &[usize]) -> (Layer, BTreeSet<&'static str>) {
     with_root(&[0; 8], |ctx, file| {
         let mut structure = Structure {
             version: [0, 8, 0],

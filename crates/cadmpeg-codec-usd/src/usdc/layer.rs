@@ -133,7 +133,7 @@ fn flag(datum: Datum) -> Option<bool> {
     }
 }
 
-fn varying(datum: Datum) -> Option<bool> {
+fn varying(datum: &Datum) -> Option<bool> {
     match datum {
         Datum::Variability(0) => Some(true),
         Datum::Variability(1) => Some(false),
@@ -141,7 +141,7 @@ fn varying(datum: Datum) -> Option<bool> {
     }
 }
 
-fn specifier(datum: Datum) -> Option<Specifier> {
+fn specifier(datum: &Datum) -> Option<Specifier> {
     match datum {
         Datum::Specifier(0) => Some(Specifier::Def),
         Datum::Specifier(1) => Some(Specifier::Over),
@@ -457,7 +457,7 @@ impl Builder<'_, '_> {
 
     fn prim(&mut self, mut node: Node) -> Result<PrimSpec, CodecError> {
         let specifier = self
-            .field(&mut node, "specifier", specifier)
+            .field(&mut node, "specifier", |datum| specifier(&datum))
             .unwrap_or(Specifier::Over);
         let type_name = self
             .field(&mut node, "typeName", text)
@@ -480,7 +480,7 @@ impl Builder<'_, '_> {
             None => (declared, false),
         };
         let custom = self.field(&mut node, "custom", flag).unwrap_or(false);
-        let variability = match self.field(&mut node, "variability", varying) {
+        let variability = match self.field(&mut node, "variability", |datum| varying(&datum)) {
             Some(false) => Variability::Uniform,
             _ => Variability::Varying,
         };
@@ -566,7 +566,7 @@ impl Builder<'_, '_> {
     fn relationship(&mut self, mut node: Node, out: &mut Vec<PropertySpec>) {
         let custom = self.field(&mut node, "custom", flag).unwrap_or(false);
         let varying = self
-            .field(&mut node, "variability", varying)
+            .field(&mut node, "variability", |datum| varying(&datum))
             .unwrap_or(false);
         let targets = self
             .field(&mut node, "targetPaths", path_lists)
