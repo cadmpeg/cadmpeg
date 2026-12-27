@@ -26,6 +26,7 @@ mod framed_end;
 mod guid_pairs;
 pub(crate) mod helix;
 mod hole_data;
+mod knit;
 mod mark_word_guid;
 mod mirror_faces;
 pub(crate) mod mirror_stock;
@@ -1529,9 +1530,7 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
         if plane && ref_plane::plndata_at(reader, reader.p)? {
-            let datum = reader.closed_datum();
             reader.ptr(None)?;
-            reader.extend_datum(datum);
         }
         while class == "moFoldUpDownSketchFolder_c"
             && cursor + 1 < count
@@ -6823,6 +6822,11 @@ fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     } else {
         feature(r, &class)?
     };
+    if class == "moSewRefSurface_c" {
+        if let Some(at) = r.open.last().map(|(_, at)| *at) {
+            knit::note(r, at);
+        }
+    }
     let mut parts = Vec::new();
     if let Some(q) = FRAMED_IDENTITY_OWNERS
         .contains(&class.as_str())
@@ -7505,7 +7509,7 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
         let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
-    body_move::note(r, data, r.p, reference);
+    body_move::note(r, data, r.p, reference, n);
     let rotation = f64s(r, 9)?;
     let Some(tail) = (r.p..r.p + MOVE_COPY_TAIL_REACH)
         .find(|&q| isclass(r, q, &["moMatrixIndexHelper_c"]).unwrap_or(false))

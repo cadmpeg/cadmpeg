@@ -36,7 +36,7 @@ pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJo
                     yaxis,
                     radius,
                 };
-                arc_nurbs(&circle, arc_over([0.0, TAU], [0.0, TAU], offset)?, offset)?
+                arc_nurbs(&circle, full_turn(offset)?, offset)?
             }
             _ => return Err(error(offset, "curve has no exact NURBS representation")),
         },
@@ -68,6 +68,11 @@ pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJo
         curve,
         warnings: Diagnostics::new(),
     })
+}
+
+/// The arc of the spline that [`exact_nurbs`] makes of a circle.
+pub(crate) fn full_turn(offset: usize) -> Result<RationalArc, GeometryError> {
+    arc_over([0.0, TAU], [0.0, TAU], offset)
 }
 
 pub(crate) fn arc_over(

@@ -408,7 +408,7 @@ fn a_given_up_framed_object_record_is_charged_as_unreadable() {
 }
 
 #[test]
-fn invalid_extrusion_profile_is_one_unknown_surface_and_later_point_recovers() {
+fn invalid_extrusion_profile_is_given_up_and_later_point_recovers() {
     let mut malformed = crate::extrusion::tests::archive_payload(2, [true, false], false, false);
     let profile_count = malformed.len() - 4 - 2 - 4;
     malformed[profile_count..profile_count + 4].copy_from_slice(&2_i32.to_le_bytes());
@@ -424,21 +424,12 @@ fn invalid_extrusion_profile_is_one_unknown_surface_and_later_point_recovers() {
     assert!(result.ir().geometry.procedural_surfaces.is_empty());
     assert!(result.ir().geometry.faces.is_empty());
     assert!(result.ir().geometry.pcurves.is_empty());
-    assert_eq!(
-        result
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .filter(|surface| matches!(
-                surface.geometry,
-                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                    SolvedSurfaceGeometry::Unknown { .. }
-                )
-            ))
-            .count(),
-        1
-    );
+    assert!(result.ir().geometry.surfaces.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()));
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
