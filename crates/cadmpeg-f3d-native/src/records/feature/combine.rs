@@ -231,7 +231,7 @@ impl DesignExternalSelectorHead {
             document.external_link_name_offset,
             &document.external_link_name,
         );
-        let mut chain = vec![
+        let chain = [
             (
                 "selector_context_id_offset",
                 self.selector_context_id_offset,
@@ -275,29 +275,35 @@ impl DesignExternalSelectorHead {
                 ),
             ),
         ];
-        let end = match &document.external_version {
-            None => link_name_end.and_then(|end| end.checked_add(1)),
+        let (version_chain, end) = match &document.external_version {
+            None => (None, link_name_end.and_then(|end| end.checked_add(1))),
             Some(version) => {
                 name_length("external_version_urn", &version.version_urn.value)?;
-                chain.push((
-                    "external_property_key_offset",
-                    version.property_key.offset,
-                    link_name_end.and_then(|end| end.checked_add(5)),
-                ));
-                chain.push((
-                    "external_version_urn_offset",
-                    version.version_urn.offset,
-                    after_text(
+                let version_chain = [
+                    (
+                        "external_property_key_offset",
                         version.property_key.offset,
-                        version.property_key.value.as_str(),
-                        4,
+                        link_name_end.and_then(|end| end.checked_add(5)),
                     ),
-                ));
-                text_end(version.version_urn.offset, &version.version_urn.value)
+                    (
+                        "external_version_urn_offset",
+                        version.version_urn.offset,
+                        after_text(
+                            version.property_key.offset,
+                            version.property_key.value.as_str(),
+                            4,
+                        ),
+                    ),
+                ];
+                (
+                    Some(version_chain),
+                    text_end(version.version_urn.offset, &version.version_urn.value),
+                )
             }
         };
         if let Some((field, ..)) = chain
             .into_iter()
+            .chain(version_chain.into_iter().flatten())
             .find(|(_, actual, expected)| *expected != Some(*actual))
         {
             return Err(format!(

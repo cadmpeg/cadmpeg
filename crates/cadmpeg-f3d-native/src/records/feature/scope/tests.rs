@@ -383,7 +383,15 @@ fn a_scope_refuses_every_payload_of_another_family() {
         "target_group_record_indices": [2],
         "trailing_identity": "11111111-1111-4111-8111-111111111111"
     });
-    assert!(json::from_value::<super::DesignParameterScope>(stored).is_err());
+    let refused = |stored: &serde_json::Value| {
+        json::from_value::<super::DesignParameterScope>(stored.clone())
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(refused(&stored).contains("payload disagrees with kind"));
+    stored["contour_flange_operation"] =
+        cadmpeg_core::json!({"operation": {"value": 4, "offset": 0}});
+    assert!(refused(&stored).contains("contour_flange_operation, replace_face_operation"));
 }
 
 #[test]

@@ -963,7 +963,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         pre_body_bounds,
         given_up_frames,
     ) = pre_sketch_res?;
-    let _ = settled;
+    losses.extend(settled.settle_parameter_roles(&sketch_relations, &sketch_texts));
     let prereqs = &*settled;
     let timelines = prereqs.feature_timelines().unwrap_or_default();
     let (given_up_res, placements_res) = {

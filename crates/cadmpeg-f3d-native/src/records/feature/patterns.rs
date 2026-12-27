@@ -626,7 +626,7 @@ impl DesignRectangularPatternDirection {
         if self.selection_kind == 16 {
             UnitVector3::new(vector)
         } else {
-            UnitVector3::normalized(vector)
+            stated_direction(vector)
         }
     }
 }

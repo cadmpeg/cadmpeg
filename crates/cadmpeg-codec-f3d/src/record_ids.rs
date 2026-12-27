@@ -115,7 +115,6 @@ pub(crate) fn neutral_combine_external_body_id(
     let (selector, document) = (identity.selector(), identity.document());
     let selector_asset = identity_key_component(selector.selector_asset_id.as_str());
     let selector_context = identity_key_component(selector.selector_context_id.as_str());
-    let external_asset = identity_key_component(document.external_asset_id.as_str());
     let link_name = identity_key_component(&document.external_link_name);
     let property_key = document
         .external_version
@@ -131,7 +130,7 @@ pub(crate) fn neutral_combine_external_body_id(
             "f3d:feature-input:body#combine-external:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
             selector_asset.len(), selector_asset, selector_context.len(), selector_context,
             selector.occurrence_reference, identity.external_body_reference(),
-            document.external_segment, external_asset.len(), external_asset,
+            document.external_segment, selector_asset.len(), selector_asset,
             link_name.len(), link_name, u8::from(document.external_version.is_some()),
             property_key.len(), property_key,
             u8::from(document.external_version.is_some()), version_urn.len(), version_urn,
