@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Booleans and compounds stated from the records their properties stored.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
@@ -39,7 +39,6 @@ pub(super) fn combine(
     }
     let operation = FeatureOperation::Combine(Box::new(Combine {
         target,
-        tools,
         op: Some(match read.op {
             ReadCombineOp::Join => BooleanOp::Join,
             ReadCombineOp::Cut => BooleanOp::Cut,
@@ -50,9 +49,7 @@ pub(super) fn combine(
         } else {
             ToolDisposition::Consumed
         }),
-        new_component: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Combine::new(tools)
     }));
     let unstated = reading.skipped || (reading.repeated > 0 && read.op == ReadCombineOp::Cut);
     (operation, unstated)
@@ -72,13 +69,9 @@ pub(super) fn compound(
         )));
     }
     let operation = FeatureOperation::Combine(Box::new(Combine {
-        target: None,
-        tools,
         op: Some(BooleanOp::Compound),
         tools_after: Some(ToolDisposition::Kept),
-        new_component: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Combine::new(tools)
     }));
     (operation, reading.skipped)
 }

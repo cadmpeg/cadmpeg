@@ -165,10 +165,11 @@ fn piece_of_curve<'a>(
     let part = nurbs.restricted(pieces[piece], PARAMETER_ROUNDING).ok()?;
     let new = CurveId::mint(format!("{id}:piece.{piece}")).ok()?;
     let curve = Curve {
-        id: new.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(part)),
-        parameter_range: None,
         source_object: curve.source_object.clone(),
+        ..Curve::new(
+            new.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(part)),
+        )
     };
     made.insert((id, piece), curve);
     Some(new)
@@ -211,11 +212,10 @@ fn patch_of_surface<'a>(
     let [u, v] = patch;
     let new = SurfaceId::mint(format!("{id}:piece.{u}.{v}")).ok()?;
     let part = restricted_to(nurbs, pieces, patch)?;
-    let surface = Surface {
-        id: new.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(part)),
-        source_object: None,
-    };
+    let surface = Surface::new(
+        new.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(part)),
+    );
     made.insert((id, patch), surface);
     Some(new)
 }

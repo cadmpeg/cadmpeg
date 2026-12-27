@@ -19,7 +19,6 @@ use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendSpec, Convert, ConvertBend, ConvertFrom, RadiusSide, SheetMetal, SheetMetalKind,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, RuleTerm, SelectionRule, SetSelection,
 };
@@ -72,12 +71,9 @@ pub(super) fn project(
                 if let Some(radius) = radius {
                     out.bound.push((radius, Quantity::LENGTH));
                 }
-                feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                    kind: SheetMetalKind::Convert(convert),
-                    allowance: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                }));
+                feature.definition.operation = FeatureOperation::SheetMetal(Box::new(
+                    SheetMetal::new(SheetMetalKind::Convert(convert)),
+                ));
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 out.unstated.push(feature.id.clone());
             }
@@ -103,14 +99,12 @@ fn build(
     let body = SetSelection {
         at: Anchor::Input,
         picks: Picks::Rule {
-            terms: vec![RuleTerm {
-                rule: SelectionRule::Of {
+            terms: vec![RuleTerm::new(
+                SelectionRule::Of {
                     kind: NameKind::Body,
                 },
-                seeds: Members::new(vec![fixed.clone()])
-                    .map_err(|_| "the fixed face has no pick")?,
-                propagation: None,
-            }],
+                Members::new(vec![fixed.clone()]).map_err(|_| "the fixed face has no pick")?,
+            )],
             excluded: Vec::new(),
             resolved: None,
         },
@@ -145,18 +139,17 @@ fn build(
         .collect();
     Ok((
         Convert {
-            body,
-            fixed,
             thickness: Some(Dimension::Literal(thickness)),
-            from: ConvertFrom::Faces { side: None, bends },
-            rips: Vec::new(),
-            bend: BendSpec {
-                radius: Some(radius),
-                radius_side: Some(RadiusSide::Inside),
-                relief: None,
-            },
-            keep_solid: None,
-            rule: None,
+            ..Convert::new(
+                body,
+                fixed,
+                ConvertFrom::Faces { side: None, bends },
+                BendSpec {
+                    radius: Some(radius),
+                    radius_side: Some(RadiusSide::Inside),
+                    ..BendSpec::new()
+                },
+            )
         },
         bound,
     ))

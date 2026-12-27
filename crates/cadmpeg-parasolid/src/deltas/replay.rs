@@ -11,12 +11,13 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-use super::pmark_state::PmarkState;
-use super::section::{MapEntry, SectionKind};
 use crate::records::deltas::node::DeltasNode;
+use crate::records::deltas::pmark_state::PmarkState;
+use crate::records::deltas::section::{MapEntry, SectionKind};
 use crate::records::deltas::{DeltasEnd, DeltasRecords, EventContent, Metadata};
 #[cfg(any(test, feature = "test-support"))]
 use crate::records::node_type::{BODY, EDGE, FACE, GROUP, VERTEX};
+use crate::records::primary::node::{FieldLayout, WrittenNode};
 use crate::records::primary::Node;
 use crate::records::{PrimaryRecords, SchemaPlan};
 
@@ -1030,21 +1031,6 @@ pub struct Written {
     bytes: Vec<u8>,
     expected: Vec<WrittenNode>,
     plans: Arc<BTreeMap<u16, SchemaPlan>>,
-}
-
-#[derive(Debug)]
-pub(crate) struct FieldLayout {
-    pub(crate) count: Option<u32>,
-    pub(crate) identity_width: usize,
-    pub(crate) widths: Vec<usize>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct WrittenNode {
-    pub(crate) xmt: u32,
-    pub(crate) kind: u16,
-    pub(crate) end: usize,
-    pub(crate) layout: Arc<OnceLock<FieldLayout>>,
 }
 
 impl Written {

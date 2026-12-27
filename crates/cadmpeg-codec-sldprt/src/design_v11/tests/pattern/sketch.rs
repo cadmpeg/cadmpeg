@@ -11,18 +11,12 @@ fn a_resolved_point_reference_with_unread_origin_passes_the_design_check() {
         br#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/><Feature Name="Pattern1" id="30"/></Keywords>"#,
         &[("moProfileFeature_c", "Sketch1", 8), ("moSketchPattern_c", "Pattern1", 30)],
     );
-    let unread = Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    };
+    let unread = Selection::new(Anchor::Input, Picks::Unread);
     let resolved = point(2.0, 3.0, 4.0);
     let reference = Construction::<kinds::Point> {
         inputs: vec![ConstructionInput {
-            role: None,
             reference: Some(InputReference::Picks(unread.clone())),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         after: Vec::new(),
         solution: None,

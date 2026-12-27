@@ -449,11 +449,9 @@ pub(super) fn project(
                     .push(Point::new(point.clone(), position, None));
 
                 ctx.charge_entities(1, "iges_geometry_copious")?;
-                ir.geometry.vertices.push(Vertex {
-                    id: vertex.clone(),
-                    point,
-                    tolerance: None,
-                });
+                ir.geometry
+                    .vertices
+                    .push(Vertex::new(vertex.clone(), point));
 
                 free_vertices.push(vertex);
             }

@@ -1468,15 +1468,13 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
         vec![edge.clone()],
         Vec::new(),
     )];
-    let coedges = vec![Coedge {
-        id: coedge.clone(),
-        owner_loop: LoopId::mint("fcstd:test:loop#other-shell").unwrap(),
+    let coedges = vec![Coedge::new(
+        coedge.clone(),
+        LoopId::mint("fcstd:test:loop#other-shell").unwrap(),
         edge,
-        radial_next: coedge,
-        sense: Sense::Forward,
-        use_curve: None,
-        pcurves: Vec::new(),
-    }];
+        coedge,
+        Sense::Forward,
+    )];
     let mut losses = Vec::new();
     super::retain_wire_owners(&mut shells, &coedges, &mut losses);
     assert_eq!(shells[0].wire_edges().count(), 0);

@@ -171,10 +171,8 @@ pub(super) fn seam(
         return Ok(None);
     };
     let edge = Edge {
-        id: edge_id,
-        carrier,
         ends: Some(EdgeEnds::new(vertex_a.clone(), vertex_b.clone())),
-        tolerance: None,
+        ..Edge::new(edge_id, carrier)
     };
     let Ok(seam) = BandSeam::new(kept, [&ring_a.id, &ring_b.id], edge, [forward, reversed]) else {
         return Ok(None);
@@ -186,12 +184,7 @@ pub(super) fn seam(
             kept: (*kept).clone(),
             merged: (*merged).clone(),
             moved: ring_b.id.clone(),
-            curve: Curve {
-                id: curve_id,
-                geometry: carried,
-                parameter_range: None,
-                source_object: None,
-            },
+            curve: Curve::new(curve_id, carried),
             seam,
             vertices: [vertex_a, vertex_b],
         },

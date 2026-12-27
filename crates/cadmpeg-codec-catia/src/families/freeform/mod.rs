@@ -59,7 +59,7 @@ use crate::assemble::{
     neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
 };
 use crate::assemble::{cgm_source, cgm_source_key};
-use crate::container::{self, ContainerScan};
+use crate::container;
 use crate::families::b5::graph::body_groups::B5BodyGroup;
 use crate::families::b5::graph::controls::{
     B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl,
@@ -68,6 +68,7 @@ use crate::families::b5::graph::{
     counted_references, parameter_incidence, parse_edge, parse_face_record, parse_loop_record,
     parse_vertex_incidence_link, spline_pcurve, typed_records,
 };
+use crate::families::scan::FamilyScan;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
 
@@ -449,7 +450,7 @@ fn consolidated_face_count(
 
 pub(super) fn try_decode_freeform_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, cadmpeg_core::CodecError> {
     (|| -> Option<Result<FamilyOutput, cadmpeg_core::CodecError>> {
@@ -749,6 +750,7 @@ pub(super) fn try_decode_freeform_surfaces(
             &mut unknowns,
             &mut annotations,
             scan,
+            scan.variant,
             payload_id.clone(),
         ) {
             Ok(index) => index,
@@ -1588,7 +1590,7 @@ pub(super) fn try_decode_freeform_surfaces(
 
 fn give_up_object_stream(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     payload: &UnknownId,
     why: &cadmpeg_ir::report::loss::LossNote,
 ) -> Result<cadmpeg_ir::unknown::part::GivenUpPart, cadmpeg_core::CodecError> {
@@ -5173,8 +5175,8 @@ mod tests {
     fn an_exhausted_object_stream_is_given_up_as_a_part_of_the_retained_payload() {
         let bytes = crate::test_support::test_container::standard_catpart();
         crate::test_support::with_service_context(|ctx| {
-            let scan =
-                crate::container::scan_bytes(ctx, bytes.clone()).expect("complete container");
+            let scan = crate::families::scan::FamilyScan::read(ctx, bytes.clone())
+                .expect("complete container");
             let payload =
                 cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#freeform".to_owned())
                     .expect("payload identity");

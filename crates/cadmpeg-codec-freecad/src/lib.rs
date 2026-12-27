@@ -764,12 +764,13 @@ fn native_findings(
 
 fn finding(check: Check, message: impl Into<String>, entity: Option<String>) -> Finding {
     Finding {
-        related: Vec::new(),
-        check,
-        rule: NATIVE_RECORDS,
-        severity: FindingSeverity::Error,
-        message: message.into(),
         entity,
+        ..Finding::new(
+            check,
+            NATIVE_RECORDS,
+            FindingSeverity::Error,
+            message.into(),
+        )
     }
 }
 

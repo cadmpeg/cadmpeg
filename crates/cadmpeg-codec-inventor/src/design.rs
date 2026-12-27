@@ -524,6 +524,45 @@ pub(crate) fn parameter_scopes(
     Ok(scopes)
 }
 
+/// Parameter flag bit set on independent formula-owning parameters; clear on
+/// dependent parameters and placeholder value records.
+const PARAMETER_FLAG_INDEPENDENT: u32 = 0x10000;
+/// Literal expression `value_type` sentinel marking an untyped value record
+/// whose cached `value` need not track `model_value`.
+const LITERAL_VALUE_TYPE_UNSET: u16 = u16::MAX;
+
+fn is_secondary_placeholder_literal(
+    parameter: &PmDcParameter,
+    scopes: &ParameterScopes,
+    expressions: &HashMap<(&str, u32), Option<&PmDcExpression>>,
+) -> bool {
+    let token = parameter.identity.segment_token.as_str();
+    if parameter.header.flags & PARAMETER_FLAG_INDEPENDENT != 0
+        || !scopes.is_delegated_secondary(
+            token,
+            parameter.header.context,
+            parameter.identity.record_ordinal,
+            &parameter.name,
+        )
+    {
+        return false;
+    }
+    let Some(ordinal) = parameter.formula.index().checked_sub(1) else {
+        return false;
+    };
+    matches!(
+        expressions.get(&(token, ordinal)).and_then(Option::as_ref),
+        Some(expression)
+            if matches!(
+                expression.kind,
+                PmDcExpressionKind::Value {
+                    value_type: LITERAL_VALUE_TYPE_UNSET,
+                    ..
+                }
+            )
+    )
+}
+
 pub(crate) fn project_parameters(
     ctx: &DecodeContext<'_>,
     inventory: &DesignInventory,
@@ -651,19 +690,27 @@ pub(crate) fn project_parameters(
         )?;
         let id = parameter_id(parameter)?;
         let formula = if let ExpressionShape::Text(length) = shape {
-            let (formula, evaluated) = renderer.emit(token, parameter.formula.index(), length)?;
-            if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
-                formula
-            } else {
-                formula_mismatches += 1;
-                DisplayedLiteral::of(parameter.model_value.get(), symbol, scale_to_internal).map_or(
-                    formula,
-                    |literal| Formula {
+            if is_secondary_placeholder_literal(parameter, scopes, &expressions) {
+                DisplayedLiteral::of(parameter.model_value.get(), symbol, scale_to_internal)
+                    .map_or_else(Formula::default, |literal| Formula {
                         text: literal.text(),
                         references: Vec::new(),
                         tree: literal.tree(),
-                    },
-                )
+                    })
+            } else {
+                let (formula, evaluated) =
+                    renderer.emit(token, parameter.formula.index(), length)?;
+                if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
+                    formula
+                } else {
+                    formula_mismatches += 1;
+                    DisplayedLiteral::of(parameter.model_value.get(), symbol, scale_to_internal)
+                        .map_or(formula, |literal| Formula {
+                            text: literal.text(),
+                            references: Vec::new(),
+                            tree: literal.tree(),
+                        })
+                }
             }
         } else {
             if let Some(unit_type) = opaque_unit.filter(|unit| *unit != UNDEFINED_BASE_UNIT_TYPE) {
@@ -2854,6 +2901,123 @@ mod tests {
         let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
         assert_eq!(projection.formula_mismatches, 1);
         assert_eq!(projection.reads[0].formula.text, "2");
+    }
+
+    fn placeholder_projection(
+        delegated_secondary: bool,
+        flags: u32,
+        kinds: Vec<PmDcExpressionKind>,
+        root: PmDcReference,
+        stored: f64,
+    ) -> super::ParameterProjection {
+        let mut inventory = stored_formula_inventory(kinds, root, stored);
+        inventory.parameters[0].edit(|parameter| {
+            parameter.header.flags = flags;
+        });
+        let named = inventory
+            .parameters
+            .iter()
+            .map(|parameter| super::scope::PmDcNamedReference {
+                name: parameter.name.clone(),
+                reference: reference(parameter.identity.record_ordinal + 1, true),
+            })
+            .collect::<Vec<_>>();
+        let scopes = if delegated_secondary {
+            super::ParameterScopes::delegated_secondary_table(
+                "segment",
+                DOCUMENT_TABLE_INDEX - 1,
+                &named,
+            )
+        } else {
+            super::ParameterScopes::document_table("segment", DOCUMENT_TABLE_INDEX - 1, &named)
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("synthetic context");
+        let mut admitted_entities = 0;
+        project_parameters(
+            &ctx,
+            &inventory,
+            &scopes,
+            &inventory.display_units,
+            &Tolerances::default(),
+            &mut admitted_entities,
+        )
+        .expect("projection")
+    }
+
+    #[test]
+    fn secondary_placeholder_literal_uses_model_value_without_mismatch() {
+        for cached in [0.0, 0.75] {
+            let kinds = vec![PmDcExpressionKind::Value {
+                value: real(cached),
+                value_type: u16::MAX,
+                state: 0,
+            }];
+            let projection = placeholder_projection(true, 0x24200, kinds, formula_node(0), 4.0);
+            assert_eq!(projection.formula_mismatches, 0);
+            assert_eq!(projection.reads.len(), 1);
+            assert_eq!(projection.reads[0].formula.text, "4");
+            assert!(projection.reads[0].formula.references.is_empty());
+            assert_eq!(projection.reads[0].number, Some(real(4.0)));
+        }
+    }
+
+    #[test]
+    fn non_placeholder_literals_and_formulas_still_report_mismatch() {
+        let untyped = || {
+            vec![PmDcExpressionKind::Value {
+                value: real(0.0),
+                value_type: u16::MAX,
+                state: 0,
+            }]
+        };
+        let typed = vec![PmDcExpressionKind::Value {
+            value: real(0.0),
+            value_type: 0,
+            state: 0,
+        }];
+        let compound = vec![
+            PmDcExpressionKind::Value {
+                value: real(1.0),
+                value_type: u16::MAX,
+                state: 0,
+            },
+            PmDcExpressionKind::Value {
+                value: real(2.0),
+                value_type: u16::MAX,
+                state: 0,
+            },
+            PmDcExpressionKind::Binary {
+                operation: PmDcBinaryOperation::Add,
+                left: formula_node(0),
+                right: formula_node(1),
+            },
+        ];
+
+        // Primary table with untyped value.
+        assert_eq!(
+            placeholder_projection(false, 0x24200, untyped(), formula_node(0), 4.0)
+                .formula_mismatches,
+            1
+        );
+        // Delegated secondary table with independent flag set.
+        assert_eq!(
+            placeholder_projection(true, 0x34200, untyped(), formula_node(0), 4.0)
+                .formula_mismatches,
+            1
+        );
+        // Delegated secondary table with typed literal.
+        assert_eq!(
+            placeholder_projection(true, 0x24200, typed, formula_node(0), 4.0).formula_mismatches,
+            1
+        );
+        // Delegated secondary table with compound expression.
+        assert_eq!(
+            placeholder_projection(true, 0x24200, compound, formula_node(2), 4.0)
+                .formula_mismatches,
+            1
+        );
     }
 
     mod display_units;
