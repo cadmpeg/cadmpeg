@@ -257,7 +257,7 @@ pub fn with_own_display(ir: &CadIr) -> Option<CadIr> {
     Some(out)
 }
 
-fn records(ir: &CadIr) -> ById<'_, Displayed<'_>> {
+fn records<'a>(ir: &'a CadIr) -> ById<'a, Displayed<'a>> {
     let mut records: ById<'_, Displayed<'_>> = HashMap::default();
     for definition in &ir.model.product_definitions {
         for body in &definition.bodies {
@@ -273,30 +273,29 @@ fn records(ir: &CadIr) -> ById<'_, Displayed<'_>> {
         record.color = body.color;
         record.visible = body.visible;
     }
-    let mut regions: ById<'_, &Identity> = HashMap::default();
-    for region in &ir.geometry.regions {
-        regions
-            .entry(region.id.as_ref())
-            .or_insert(region.body.as_ref());
-    }
-    let mut shells: ById<'_, Displayed<'_>> = HashMap::default();
+    let owners = ir.geometry.body_owners();
+    let inherit = |records: &ById<'a, Displayed<'a>>, body: Option<&'a Identity>| Displayed {
+        body,
+        definition: body
+            .and_then(|body| records.get(body))
+            .and_then(|body| body.definition),
+        ..Displayed::default()
+    };
     for shell in &ir.geometry.shells {
-        let body = regions.get(shell.region.as_ref()).copied();
-        let inherited = Displayed {
-            body,
-            definition: body
-                .and_then(|body| records.get(body))
-                .and_then(|body| body.definition),
-            ..Displayed::default()
-        };
-        shells.entry(shell.id.as_ref()).or_insert(inherited);
+        let inherited = inherit(
+            &records,
+            owners.of_shell(&shell.id).map(AsRef::<Identity>::as_ref),
+        );
         for subd in shell.subds() {
             records.entry(subd.as_ref()).or_insert(inherited);
         }
     }
     records.reserve(ir.geometry.faces.len());
     for face in &ir.geometry.faces {
-        let inherited = shells.get(face.shell.as_ref()).copied().unwrap_or_default();
+        let inherited = inherit(
+            &records,
+            owners.of_face(face).map(AsRef::<Identity>::as_ref),
+        );
         records.entry(face.id.as_ref()).or_insert(Displayed {
             color: face.color,
             ..inherited

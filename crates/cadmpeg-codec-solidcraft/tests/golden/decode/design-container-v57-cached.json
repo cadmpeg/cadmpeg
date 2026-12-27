@@ -9463,6 +9463,18 @@
         },
         "message": "document sections retained without decoding: reserved_body_names",
         "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.selection-unread",
+            "kind": "feature_history_retained",
+            "namespace": "solidcraft"
+          }
+        },
+        "message": "1 selections hold a name that is not read, or no name",
+        "severity": "warning"
       }
     ],
     "notes": [],

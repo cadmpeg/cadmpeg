@@ -54,10 +54,7 @@ impl<'a> OccurrenceGraph<'a> {
 
         let holders = ir.geometry.body_owners();
         let face_bodies = holders.of_faces(&ir.geometry.faces);
-        let mut loop_faces = HashMap::with_capacity(ir.geometry.loops.len());
-        for loop_record in &ir.geometry.loops {
-            loop_faces.insert(&loop_record.id, &loop_record.face);
-        }
+        let loops = cadmpeg_ir::topology::owners::loop_bodies(&face_bodies, &ir.geometry.loops);
         let mut edge_bodies = HashMap::with_capacity(ir.geometry.edges.len());
         for shell in &ir.geometry.shells {
             if let Some(body) = holders.of_shell(&shell.id) {
@@ -67,10 +64,7 @@ impl<'a> OccurrenceGraph<'a> {
             }
         }
         for coedge in &ir.geometry.coedges {
-            if let Some(&body) = loop_faces
-                .get(&coedge.owner_loop)
-                .and_then(|face| face_bodies.get(face))
-            {
+            if let Some(&body) = loops.get(&coedge.owner_loop) {
                 edge_bodies.entry(&coedge.edge).or_insert(body);
             }
         }
