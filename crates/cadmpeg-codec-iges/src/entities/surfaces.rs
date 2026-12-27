@@ -4,7 +4,7 @@
 pub(super) mod offset_side;
 
 use super::composite::{
-    bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
+    bounded_nurbs_for_curve_with_tolerance, bounded_parameter_range_for_curve, curve_carrier_id,
     curve_carrier_sequence, reverse_nurbs, CompositeIndex,
 };
 use super::curve_conversion::turn_arc;
@@ -1854,13 +1854,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 108 && matches!(entry.form, -1..=1))
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let coefficients = [
@@ -1931,21 +1925,11 @@ pub(super) fn project(
             b * d / normal_squared * factor,
             c * d / normal_squared * factor,
         );
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some(u_axis) = transform
             .apply_vector(*local_u.as_raw())
             .and_then(|axis| UnitVector3::normalized_by_reciprocal(axis.get()))
@@ -2015,13 +1999,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 118 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(first_sequence) = super::pointer(record, 1) else {
@@ -2072,13 +2050,26 @@ pub(super) fn project(
             (_, None) => Some(second_sequence),
             _ => None,
         };
+        let rail_tolerance = Some(global.minimum_resolution_mm());
         let rails = (
             match first_curve {
-                Some(curve) => bounded_nurbs_for_curve(ir, &curve.id, ctx, Some(&composite_index)),
+                Some(curve) => bounded_nurbs_for_curve_with_tolerance(
+                    ir,
+                    &curve.id,
+                    rail_tolerance,
+                    ctx,
+                    Some(&composite_index),
+                ),
                 None => Ok(None),
             },
             match second_curve {
-                Some(curve) => bounded_nurbs_for_curve(ir, &curve.id, ctx, Some(&composite_index)),
+                Some(curve) => bounded_nurbs_for_curve_with_tolerance(
+                    ir,
+                    &curve.id,
+                    rail_tolerance,
+                    ctx,
+                    Some(&composite_index),
+                ),
                 None => Ok(None),
             },
         );
@@ -2220,13 +2211,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 122 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(directrix_sequence) = super::pointer(record, 1) else {
@@ -2271,21 +2256,11 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some(directrix_id) = curve_carrier_id(directrix_sequence, &entries, &records) else {
             super::push_geometry_loss(
                 &mut losses,
@@ -2295,20 +2270,25 @@ pub(super) fn project(
             );
             continue;
         };
-        let directrix_carrier =
-            match bounded_nurbs_for_curve(ir, &directrix_id, ctx, Some(&composite_index)) {
-                Ok(carrier) => carrier,
-                Err(error) => {
-                    let error = error.non_resource()?;
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!("the directrix states no NURBS carrier: {error}"),
-                    );
-                    continue;
-                }
-            };
+        let directrix_carrier = match bounded_nurbs_for_curve_with_tolerance(
+            ir,
+            &directrix_id,
+            Some(global.minimum_resolution_mm()),
+            ctx,
+            Some(&composite_index),
+        ) {
+            Ok(carrier) => carrier,
+            Err(error) => {
+                let error = error.non_resource()?;
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("the directrix states no NURBS carrier: {error}"),
+                );
+                continue;
+            }
+        };
         let Some((directrix, cached_interval)) = directrix_carrier else {
             let Some((directrix_geometry, carrier_interval)) = bounded_evaluable_curve(
                 ir,
@@ -2561,13 +2541,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 120 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(axis_sequence) = super::pointer(record, 1) else {
@@ -2606,21 +2580,11 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let axis_id = crate::ids::curve(&crate::ids::Stem::directory(axis_sequence));
         let Some(axis_curve) = composite_index.curve_by_id(ir, &axis_id) else {
             super::push_geometry_loss_needing(
@@ -2653,20 +2617,25 @@ pub(super) fn project(
             );
             continue;
         };
-        let generatrix_carrier =
-            match bounded_nurbs_for_curve(ir, &generatrix_id, ctx, Some(&composite_index)) {
-                Ok(carrier) => carrier,
-                Err(error) => {
-                    let error = error.non_resource()?;
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!("the generatrix states no NURBS carrier: {error}"),
-                    );
-                    continue;
-                }
-            };
+        let generatrix_carrier = match bounded_nurbs_for_curve_with_tolerance(
+            ir,
+            &generatrix_id,
+            Some(global.minimum_resolution_mm()),
+            ctx,
+            Some(&composite_index),
+        ) {
+            Ok(carrier) => carrier,
+            Err(error) => {
+                let error = error.non_resource()?;
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Undecoded,
+                    format_args!("the generatrix states no NURBS carrier: {error}"),
+                );
+                continue;
+            }
+        };
         let Some((generatrix, cached_interval)) = generatrix_carrier else {
             let Some((directrix_geometry, carrier_interval)) = bounded_evaluable_curve(
                 ir,
@@ -2988,13 +2957,7 @@ pub(super) fn project(
         let mut staged = Vec::new();
         for entry in level {
             let factor = global.length_factor_mm();
-            let Some(record) = records.get(&entry.sequence).copied() else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("Parameter Data record is missing"),
-                );
+            let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
                 continue;
             };
             let components = [record.number(1), record.number(2), record.number(3)];
@@ -3029,21 +2992,17 @@ pub(super) fn project(
                 );
                 continue;
             };
-            let transform =
-                match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                    Ok(transform) => transform,
-                    Err(error) => {
-                        let message = error.non_resource()?;
-                        super::push_geometry_loss_needing(
-                            &mut losses,
-                            entry,
-                            message.needs(),
-                            message.cause(),
-                            format_args!("{message}"),
-                        );
-                        continue;
-                    }
-                };
+            let Some(transform) = super::require_geometry_transform(
+                entry,
+                &entries,
+                &records,
+                global,
+                ctx,
+                &mut losses,
+            )?
+            else {
+                continue;
+            };
             let support_id = crate::ids::surface(&crate::ids::Stem::directory(support_sequence));
             let Some(support) =
                 index.surfaces(support_id.as_str(), cadmpeg_ir::index::StandardIndex)

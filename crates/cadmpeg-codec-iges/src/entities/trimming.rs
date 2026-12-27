@@ -740,7 +740,7 @@ fn parameter_curve_carrier_id(
     )))
 }
 
-fn surface_parameter_bound_intervals(
+pub(super) fn surface_parameter_bound_intervals(
     bounds: Option<[Option<f64>; 4]>,
     surface_id: &SurfaceId,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -1283,23 +1283,15 @@ struct NonSimpleRing;
 
 impl SimpleRing {
     fn new(points: Vec<[f64; 2]>) -> Result<Self, NonSimpleRing> {
-        if points.len() < 4 || points.first() != points.last() {
-            return Err(NonSimpleRing);
-        }
-        for point in &points {
-            if point.iter().any(|coordinate| !coordinate.is_finite()) {
-                return Err(NonSimpleRing);
-            }
-        }
-        for segment in points.windows(2) {
-            if segment[0] == segment[1] {
-                return Err(NonSimpleRing);
-            }
-        }
-        if super::geometry::closed_polyline_has_duplicate(&points, |left, right| left == right) {
-            return Err(NonSimpleRing);
-        }
-        if planar_polyline_has_self_intersection(&points) {
+        if points.len() < 4
+            || points
+                .iter()
+                .flatten()
+                .any(|coordinate| !coordinate.is_finite())
+            || !super::geometry::closed_polyline_is_simple(&points, &points, |left, right| {
+                left == right
+            })
+        {
             return Err(NonSimpleRing);
         }
         Ok(Self(points))
@@ -1464,7 +1456,7 @@ fn pcurve_within_declared_bounds(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PcurveBounds {
+pub(super) enum PcurveBounds {
     Within,
     Outside,
     /// Restricting its Bézier spans would exceed [`MAX_BEZIER_BLENDS`].
@@ -1540,7 +1532,7 @@ fn shift_pcurve_axis(
     Some(PcurveGeometry::Nurbs { nurbs: shifted })
 }
 
-fn pcurve_bounds_on_support(
+pub(super) fn pcurve_bounds_on_support(
     index: &ModelIndex<'_>,
     surface_id: &SurfaceId,
     (geometry, range): (&PcurveGeometry, [f64; 2]),
@@ -2026,7 +2018,7 @@ fn pcurve_excess_is_coincident(
     Ok(true)
 }
 
-fn periodic_surface_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
+pub(super) fn periodic_surface_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
             [surface.u_periodic(), surface.v_periodic()]
@@ -2569,7 +2561,10 @@ fn support_evaluation_domain(
 }
 
 /// The knot domain of the NURBS surface `surface_id` on its two axes.
-fn nurbs_support_domain(index: &ModelIndex<'_>, surface_id: &SurfaceId) -> Option<[[f64; 2]; 2]> {
+pub(super) fn nurbs_support_domain(
+    index: &ModelIndex<'_>,
+    surface_id: &SurfaceId,
+) -> Option<[[f64; 2]; 2]> {
     let surface = index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
     let SolvedSurfaceGeometry::Nurbs(nurbs) = surface.geometry.solved()? else {
         return None;
@@ -4567,13 +4562,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 142 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(preference) = record
@@ -4674,13 +4663,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 141 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(boundary_type) = record.integer(1).filter(|value| matches!(value, 0 | 1)) else {

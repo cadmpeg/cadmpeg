@@ -7,11 +7,11 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::codec::DecodeOptions;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::test_support::test_solids_and_structure::{
     nested_brep_boolean_file, procedural_and_boolean_solids_file,
 };
+use crate::test_support::{decode, mentions};
 
 fn assert_csg_refusal(bytes: &[u8], operation: &str, dimension: ResourceDimension) {
     cadmpeg_test_support::decode::resource_refusal_at(
@@ -116,11 +116,7 @@ fn decode_applies_declared_real_significance_to_solid_sweep_axes() {
         ]);
         let result = decode(bytes);
 
-        let sweep_loss = result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("solid sweep axis is invalid"));
+        let sweep_loss = mentions(result.report(), "solid sweep axis is invalid");
         assert_eq!(!sweep_loss, decoded, "{axis}");
     }
 }
@@ -143,10 +139,7 @@ fn decode_brackets_solid_profile_closure_at_the_global_resolution() {
         ]);
         let result = decode(bytes);
 
-        let closure_loss = result.report().losses.iter().any(|loss| {
-            loss.message
-                .contains("sweep form disagrees with profile closure")
-        });
+        let closure_loss = mentions(result.report(), "sweep form disagrees with profile closure");
         assert_eq!(!closure_loss, decoded, "{end}");
     }
 }

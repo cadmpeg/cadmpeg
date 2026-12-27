@@ -1149,6 +1149,18 @@ fn project_native_composite(
     ) else {
         return Ok(None);
     };
+    let (start, end) = match carrier.transform {
+        Some(transform) => {
+            let (Some(start), Some(end)) = (
+                transform.apply_point(start.get()),
+                transform.apply_point(end.get()),
+            ) else {
+                return Ok(None);
+            };
+            (start, end)
+        }
+        None => (start, end),
+    };
     let mut segments = Vec::new();
     for (position, (curve, sense)) in child_curves.iter().zip(senses).enumerate() {
         segments.push(CompositeCurveSegment {
@@ -1169,14 +1181,25 @@ fn project_native_composite(
     else {
         return Ok(None);
     };
+    let base = SolvedCurveGeometry::Composite {
+        segments,
+        self_intersect: None,
+    };
+    let geometry = match carrier.transform {
+        Some(transform) => {
+            let Ok(placed) = cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(base), transform)
+            else {
+                return Ok(None);
+            };
+            SolvedCurveGeometry::Transformed(placed)
+        }
+        None => base,
+    };
     let staged = FreeEdge::stage(
         ctx,
         "iges_geometry_composites",
         entry,
-        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-            segments,
-            self_intersect: None,
-        }),
+        CurveGeometry::Solved(geometry),
         FreeSpan {
             start,
             end: Some(end),
@@ -1199,6 +1222,7 @@ struct CompositeCarrier<'a> {
     child_curves: &'a [CurveId],
     join_tolerance: f64,
     missing_child: Option<u32>,
+    transform: Option<cadmpeg_ir::transform::Transform>,
 }
 
 enum CompositeRefusal {
@@ -1479,13 +1503,7 @@ fn project_with_type_130_policy(
                 entry.sequence,
             )));
         }
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(raw_child_count) = record.integer(1) else {
@@ -1559,20 +1577,18 @@ fn project_with_type_130_policy(
             continue;
         }
         let composite_transform = if entry.transform != 0 {
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => Some(transform),
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            }
+            let Some(transform) = super::require_geometry_transform(
+                entry,
+                &entries,
+                &records,
+                global,
+                ctx,
+                &mut losses,
+            )?
+            else {
+                continue;
+            };
+            Some(transform)
         } else {
             None
         };
@@ -1673,6 +1689,7 @@ fn project_with_type_130_policy(
             child_curves: &curve_ids,
             join_tolerance,
             missing_child: None,
+            transform: composite_transform,
         };
 
         let mut children = Vec::new();
@@ -1703,17 +1720,6 @@ fn project_with_type_130_policy(
             }
         }
         if let Some(reason) = child_refusal {
-            if composite_transform.is_some() {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!(
-                        "placed composite curves require transformed child-carrier projection"
-                    ),
-                );
-                continue;
-            }
             let edge = project_degraded_composite(
                 ir,
                 &mut index,
@@ -1733,17 +1739,6 @@ fn project_with_type_130_policy(
             Ok(Some(concatenated)) => Some(concatenated),
             Ok(None) => None,
             Err(error) => {
-                if composite_transform.is_some() {
-                    super::push_geometry_loss(
-                        &mut losses,
-                        entry,
-                        Cause::Undecoded,
-                        format_args!(
-                            "placed composite curves require transformed child-carrier projection"
-                        ),
-                    );
-                    continue;
-                }
                 let error = error.non_resource()?;
                 let edge = project_degraded_composite(
                     ir,
@@ -1770,17 +1765,6 @@ fn project_with_type_130_policy(
             }
         };
         let Some(ConcatenatedNurbs { nurbs, segments }) = concatenated else {
-            if composite_transform.is_some() {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!(
-                        "placed composite curves require transformed child-carrier projection"
-                    ),
-                );
-                continue;
-            }
             if let Some(edge) = project_reversed_child_composite(
                 ir,
                 &mut index,
