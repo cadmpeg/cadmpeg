@@ -2,6 +2,7 @@
 //! Wire bodies restated as free curves and points. IGES has no entity for a
 //! body without faces, but each of its curves is an entity of its own.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -446,11 +447,7 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .filter(|id| curves.contains(*id) && !on_edges.contains(id))
         .cloned()
         .collect::<BTreeSet<_>>();
-    let by_id = geometry
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let mut pending = geometry
         .curves
         .iter()
@@ -459,7 +456,7 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
         if kept.remove(&id) {
-            pending.extend(by_id.get(&id).copied().map(listed).unwrap_or_default());
+            pending.extend(records.curves(id.as_str()).map(listed).unwrap_or_default());
         }
     }
     let mut renamed = BTreeMap::new();

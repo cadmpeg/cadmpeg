@@ -14,6 +14,7 @@
 //! family. A model shape with no transmit record returns
 //! [`CodecError::NotImplemented`].
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1594,16 +1595,7 @@ fn pcurve_unit_class(surface: &SurfaceGeometry) -> PcurveUnits {
 
 fn unattached_coedge_supports(ir: &CadIr) -> BTreeSet<(&CurveId, &SurfaceId)> {
     let model = &ir.geometry;
-    let face_surfaces: BTreeMap<_, _> = model
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.surface))
-        .collect();
-    let loop_surfaces: BTreeMap<_, _> = model
-        .loops
-        .iter()
-        .filter_map(|loop_| Some((&loop_.id, *face_surfaces.get(&loop_.face)?)))
-        .collect();
+    let records = TopologyRecords::new(model);
     let edge_curves: BTreeMap<_, _> = model
         .edges
         .iter()
@@ -1616,7 +1608,7 @@ fn unattached_coedge_supports(ir: &CadIr) -> BTreeSet<(&CurveId, &SurfaceId)> {
         .filter_map(|coedge| {
             Some((
                 *edge_curves.get(&coedge.edge)?,
-                *loop_surfaces.get(&coedge.owner_loop)?,
+                &records.coedge_surface(coedge)?.id,
             ))
         })
         .collect()

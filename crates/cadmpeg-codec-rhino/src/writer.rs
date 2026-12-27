@@ -4,6 +4,7 @@
 use crate::mesh::{
     FaceIndexWidth, CHANNEL_COLOR, CHANNEL_CURVATURE, CHANNEL_SURFACE_PARAMETERS, CHANNEL_UV,
 };
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
@@ -766,18 +767,17 @@ fn faces_on_ranged_edges(source: &CadIr, ranged: &CadIr) -> BTreeSet<String> {
         .filter(|edge| edge.param_range().is_none() && stated.contains(edge.id.as_str()))
         .map(|edge| edge.id.as_str())
         .collect::<BTreeSet<_>>();
-    let loop_faces = source
-        .geometry
-        .loops
-        .iter()
-        .map(|loop_| (loop_.id.as_str(), loop_.face.as_str()))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(&source.geometry);
     source
         .geometry
         .coedges
         .iter()
         .filter(|coedge| edges.contains(coedge.edge.as_str()))
-        .filter_map(|coedge| loop_faces.get(coedge.owner_loop.as_str()))
+        .filter_map(|coedge| {
+            records
+                .loops(coedge.owner_loop.as_str())
+                .map(|loop_| loop_.face.as_str())
+        })
         .map(|face| (*face).to_owned())
         .collect()
 }
@@ -934,17 +934,13 @@ fn edges_only_of(ir: &CadIr, faces: &BTreeSet<String>) -> BTreeSet<String> {
     if faces.is_empty() {
         return BTreeSet::new();
     }
-    let loop_faces = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|loop_| (loop_.id.as_str(), loop_.face.as_str()))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut only = BTreeMap::<&str, bool>::new();
     for coedge in &ir.geometry.coedges {
-        let on_refused = loop_faces
-            .get(coedge.owner_loop.as_str())
-            .is_some_and(|face| faces.contains(*face));
+        let on_refused = records
+            .loops(coedge.owner_loop.as_str())
+            .map(|loop_| loop_.face.as_str())
+            .is_some_and(|face| faces.contains(face));
         *only.entry(coedge.edge.as_str()).or_insert(true) &= on_refused;
     }
     only.into_iter()
@@ -1147,13 +1143,9 @@ fn reverse_loops(geometry: &mut cadmpeg_ir::document::Topology) {
         .iter()
         .filter_map(|edge| Some((edge.id.as_str(), edge.param_range()?.get())))
         .collect::<HashMap<_, _>>();
-    let pcurves = geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let interval = |use_: &PcurveUse, edge_range: Option<[f64; 2]>| {
-        let pcurve = pcurves.get(use_.pcurve.as_str())?;
+        let pcurve = records.pcurves(use_.pcurve.as_str())?;
         DirectedParameterRange::new(convert::use_interval(use_, pcurve, edge_range).ok()?).ok()
     };
     for coedge in &mut geometry.coedges {

@@ -9,6 +9,7 @@
 //! drafted extrusion or a cap on a face the extrusion ends at is rejected. In the state the file
 //! stores after the extrusion no later feature has changed the caps.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -219,17 +220,16 @@ fn cap_loops(
     let Some(rings) = rings else {
         return Ok(None);
     };
-    let edge_of = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, &coedge.edge))
-        .collect::<HashMap<_, _>>();
+    let topology_records = TopologyRecords::new(geometry);
     let samples = Samples::new(geometry);
     let mut edges = Vec::new();
     for ring in &rings {
         let mut points = Vec::new();
         for coedge in ring {
-            let Some(edge) = edge_of.get(coedge) else {
+            let Some(edge) = topology_records
+                .coedges(coedge.as_str())
+                .map(|coedge| &coedge.edge)
+            else {
                 return Ok(None);
             };
             let Some(sampled) = samples.points(edge)? else {

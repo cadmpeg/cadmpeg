@@ -5,6 +5,7 @@
 //! Each is a function of the written document, so two writes of one
 //! document are equal.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::units::UnitSymbol;
@@ -147,21 +148,7 @@ fn body_boxes(target: &CadIr) -> Vec<Option<BodyBox>> {
     let ordinals = (geometry.bodies.iter().enumerate())
         .map(|(ordinal, body)| (&body.id, ordinal))
         .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let vertices = geometry
-        .vertices
-        .iter()
-        .map(|vertex| (&vertex.id, &vertex.point))
-        .collect::<HashMap<_, _>>();
-    let points = geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let mut boxes: Vec<Option<BodyBox>> = vec![None; geometry.bodies.len()];
     for coedge in &geometry.coedges {
         let Some(&body) = body_of_loop
@@ -170,11 +157,18 @@ fn body_boxes(target: &CadIr) -> Vec<Option<BodyBox>> {
         else {
             continue;
         };
-        let Some(ends) = edges.get(&coedge.edge).and_then(|edge| edge.ends.as_ref()) else {
+        let Some(ends) = records
+            .edges(coedge.edge.as_str())
+            .and_then(|edge| edge.ends.as_ref())
+        else {
             continue;
         };
         for vertex in [&ends.start, &ends.end] {
-            let Some(point) = vertices.get(vertex).and_then(|point| points.get(*point)) else {
+            let Some(point) = records
+                .vertices(vertex.as_str())
+                .and_then(|vertex| records.points(vertex.point.as_str()))
+                .map(|point| point.position().get())
+            else {
                 continue;
             };
             let corner = [point.x, point.y, point.z].map(|value| value / MM_PER_CM);

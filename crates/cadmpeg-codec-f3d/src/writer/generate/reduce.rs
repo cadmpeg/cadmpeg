@@ -18,6 +18,7 @@
 //! records it names and each record that needs them, then the next part of
 //! the design scope's form, then the design scope.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -2191,16 +2192,7 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
             curves.contains(curve).then_some((edge.id.as_str(), curve))
         })
         .collect::<HashMap<_, _>>();
-    let coedge_edges = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge.edge.as_str()))
-        .collect::<HashMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|row| (row.id.as_str(), row))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let owners = geometry.body_owners();
     let mut written = HashSet::new();
     let mut unwritable = BTreeMap::<String, Vec<(String, String)>>::new();
@@ -2213,9 +2205,13 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
         } else {
             face.loops
                 .stated()
-                .filter_map(|id| loops.get(id.as_str()))
+                .filter_map(|id| records.loops(id.as_str()))
                 .flat_map(|row| row.coedges())
-                .filter_map(|coedge| coedge_edges.get(coedge.as_str()))
+                .filter_map(|coedge| {
+                    records
+                        .coedges(coedge.as_str())
+                        .map(|coedge| coedge.edge.as_str())
+                })
                 .find_map(|edge| {
                     edge_curves
                         .get(edge)

@@ -8,6 +8,7 @@
 //! face the plane through it with its outward normal, and a cylindrical face
 //! its axis.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -32,18 +33,7 @@ fn word(geometry: Option<&SolvedSurfaceGeometry>) -> &'static str {
 
 pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
     let split = crate::selections::split_records(ir);
-    let surfaces: BTreeMap<_, _> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
-    let faces: BTreeMap<_, _> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (&face.id, face))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut out = Datums::new();
     let mut refused = NoConnectors::new();
     let mut stated = BTreeSet::new();
@@ -66,7 +56,7 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
         if split.contains(&number) {
             continue;
         }
-        let Some(face) = faces.get(id) else {
+        let Some(face) = records.faces(id.as_str()) else {
             continue;
         };
         let signature = record.signature();
@@ -74,8 +64,9 @@ pub(crate) fn elements(ir: &CadIr, autograph: &Autograph) -> Elements {
             repeated.insert(signature);
             continue;
         }
-        let geometry = surfaces
-            .get(&face.surface)
+        let geometry = records
+            .surfaces(face.surface.as_str())
+            .map(|surface| &surface.geometry)
             .and_then(|surface| surface.solved());
         let datum = match geometry {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {

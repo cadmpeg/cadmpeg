@@ -22,6 +22,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
@@ -527,12 +528,7 @@ impl<'a> DecodeContext<'a> {
 
     fn object_bodies(&self) -> crate::history::v11::ObjectBodies {
         let document = self.session.document();
-        let bodies = document
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| (body.id.as_str(), &body.id))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(&document.geometry);
         let unknowns = self.session.unknowns();
         self.object_candidates
             .iter()
@@ -543,7 +539,7 @@ impl<'a> DecodeContext<'a> {
                 let links = unknowns.get(*order)?.links();
                 let committed = links
                     .iter()
-                    .filter_map(|link| bodies.get(link.as_str()).map(|id| (*id).clone()))
+                    .filter_map(|link| records.bodies(link.as_str()).map(|body| body.id.clone()))
                     .collect::<Vec<_>>();
                 (!committed.is_empty()).then_some((*object, committed))
             })

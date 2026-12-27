@@ -9,6 +9,7 @@
 //! out with the reason; its records go with it.
 
 use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -538,12 +539,12 @@ fn over_range(nurbs: NurbsCurve, range: [f64; 2]) -> Result<NurbsCurve, String> 
 fn face_uses<'a>(
     coedge: &'a Coedge,
     surface: &str,
-    pcurves: &HashMap<&str, &'a Pcurve>,
+    records: &TopologyRecords<'a>,
 ) -> Vec<(&'a PcurveUse, &'a Pcurve)> {
     coedge
         .pcurves
         .iter()
-        .filter_map(|use_| Some((use_, *pcurves.get(use_.pcurve.as_str())?)))
+        .filter_map(|use_| Some((use_, records.pcurves(use_.pcurve.as_str())?)))
         .filter(|(_, pcurve)| match &pcurve.metadata {
             PcurveMetadata::General { form } => form
                 .support_surface
@@ -824,10 +825,10 @@ fn coedge_pcurve(
     coedge: &Coedge,
     surface: &str,
     edge_range: Option<[f64; 2]>,
-    pcurves: &HashMap<&str, &Pcurve>,
+    records: &TopologyRecords<'_>,
     rule: PcurveRule,
 ) -> Result<Option<CoedgePcurve>, String> {
-    let uses = face_uses(coedge, surface, pcurves);
+    let uses = face_uses(coedge, surface, records);
     let directed = uses.iter().any(|(use_, _)| use_.parameter_range.is_some());
     if let [(use_, pcurve)] = uses.as_slice() {
         let as_is = written_as_is(use_, pcurve, edge_range);
@@ -1077,11 +1078,7 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
     let geometry = &mut ir.geometry;
     let key = |id: &str| id.split_once('#').map(|(_, key)| key.to_owned());
     let mut origins = HashMap::new();
-    let sources = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let mut seen = BTreeSet::new();
     let mut surfaces = Vec::new();
     for face in &mut geometry.faces {
@@ -1090,7 +1087,7 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
         }
         let copy = key(face.id.as_str())
             .and_then(|key| SurfaceId::mint(format!("{}.on-{key}", face.surface.as_str())).ok())
-            .zip(sources.get(face.surface.as_str()).copied());
+            .zip(records.surfaces(face.surface.as_str()));
         if let Some((id, source)) = copy {
             let mut copy = source.clone();
             copy.id = id.clone();
@@ -1101,11 +1098,6 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
     }
     geometry.surfaces.extend(surfaces);
     seen.clear();
-    let sources = geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<HashMap<_, _>>();
     let mut curves = Vec::new();
     for edge in &mut geometry.edges {
         let Some(curve) = edge.curve().cloned() else {
@@ -1116,7 +1108,7 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
         }
         let copy = key(edge.id.as_str())
             .and_then(|key| CurveId::mint(format!("{}.on-{key}", curve.as_str())).ok())
-            .zip(sources.get(curve.as_str()).copied());
+            .zip(records.curves(curve.as_str()));
         if let Some((id, source)) = copy {
             let mut copy = source.clone();
             copy.id = id.clone();
@@ -1171,18 +1163,13 @@ fn split_gapped_edges(
     ir: &mut CadIr,
 ) -> Result<Vec<EdgeSplit>, ResourceLimit> {
     let edges = {
-        let curves = ir
-            .geometry
-            .curves
-            .iter()
-            .map(|curve| (curve.id.as_str(), curve))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(&ir.geometry);
         ir.geometry
             .edges
             .iter()
             .filter(|edge| {
                 edge.curve()
-                    .and_then(|curve| curves.get(curve.as_str()))
+                    .and_then(|curve| records.curves(curve.as_str()))
                     .is_some_and(|curve| compounds.joint(curve).is_some())
             })
             .map(|edge| edge.id.as_str().to_owned())
@@ -1668,36 +1655,7 @@ pub(super) fn convert_scope(
     let projected = analytic_pcurves::state(ctx, &mut unshared)?;
     let ir = &unshared;
     let geometry = &ir.geometry;
-    let curves = geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<HashMap<_, _>>();
-    let surfaces = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface))
-        .collect::<HashMap<_, _>>();
-    let pcurves = geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|edge| (edge.id.as_str(), edge))
-        .collect::<HashMap<_, _>>();
-    let coedges = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge))
-        .collect::<HashMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|loop_| (loop_.id.as_str(), loop_))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
 
     let mut curve_users = HashMap::<&str, usize>::new();
     for edge in &geometry.edges {
@@ -1712,7 +1670,7 @@ pub(super) fn convert_scope(
         let converted = match edge.curve() {
             None if super::is_singular_edge(edge) => Ok(None),
             None => Err("the edge has no curve".to_owned()),
-            Some(id) => match curves.get(id.as_str()) {
+            Some(id) => match records.curves(id.as_str()) {
                 None => Err(format!("its curve {} is missing", id.as_str())),
                 Some(curve) => edge_curve(
                     ctx,
@@ -1769,15 +1727,15 @@ pub(super) fn convert_scope(
             let mut face_coedges = Vec::new();
             let mut loop_ranges = Vec::new();
             for id in boundary {
-                let loop_ = loops
-                    .get(id.as_str())
+                let loop_ = records
+                    .loops(id.as_str())
                     .ok_or_else(|| format!("its loop {} is missing", id.as_str()))?;
                 let first = face_coedges.len();
                 loop_ranges.push(first..first + loop_.coedges().len());
                 for id in loop_.coedges() {
                     face_coedges.push(
-                        *coedges
-                            .get(id.as_str())
+                        records
+                            .coedges(id.as_str())
                             .ok_or_else(|| format!("its coedge {} is missing", id.as_str()))?,
                     );
                 }
@@ -1790,8 +1748,8 @@ pub(super) fn convert_scope(
             let origin = origins
                 .get(face.surface.as_str())
                 .map_or(face.surface.as_str(), String::as_str);
-            let surface = surfaces
-                .get(face.surface.as_str())
+            let surface = records
+                .surfaces(face.surface.as_str())
                 .ok_or_else(|| format!("its surface {} is missing", face.surface.as_str()))?;
             let rule = match &surface.geometry {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
@@ -1808,7 +1766,7 @@ pub(super) fn convert_scope(
             };
             let mut face_pcurves = Vec::new();
             for coedge in &face_coedges {
-                let edge = edges.get(coedge.edge.as_str());
+                let edge = records.edges(coedge.edge.as_str());
                 let edge_range = edge
                     .and_then(|edge| edge.param_range())
                     .map(cadmpeg_ir::units::FiniteVector::get);
@@ -1824,7 +1782,7 @@ pub(super) fn convert_scope(
                         form: PcurveForm::Patch(spline.clone()),
                         directed: true,
                     }),
-                    None => coedge_pcurve(coedge, origin, edge_range, &pcurves, rule)?,
+                    None => coedge_pcurve(coedge, origin, edge_range, &records, rule)?,
                 };
                 if singular && pcurve.is_none() {
                     return Err(format!(

@@ -8,6 +8,7 @@
 //! in the parameters of that form. So does a writer that writes an offset, a
 //! replica, or a subset over such a form.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -321,14 +322,12 @@ pub fn redrawn_pcurves(
             loops.extend(face.loops.stated().map(|id| (id, chart)));
         }
     }
-    let edges: HashMap<_, _> = model
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge.param_range()))
-        .collect();
+    let records = TopologyRecords::new(model);
     let on_edges = model.coedges.iter().filter_map(|coedge| {
         let chart = *loops.get(&coedge.owner_loop)?;
-        let edge_range = edges.get(&coedge.edge).copied().flatten();
+        let edge_range = records
+            .edges(coedge.edge.as_str())
+            .and_then(|edge| edge.param_range());
         Some(
             coedge
                 .pcurves

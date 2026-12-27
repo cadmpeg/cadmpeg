@@ -4,6 +4,7 @@
 //! design", and the records of "Records of a sketch-and-extrude design" that
 //! it names). Every reference is a same-segment reference in the plain form.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
@@ -89,11 +90,7 @@ pub(super) fn persistent_id(preceding: usize) -> Result<u64, CodecError> {
 pub(super) fn plan(target: &CadIr, items: usize) -> Result<BaseFeaturePlan<'_>, CodecError> {
     let geometry = &target.geometry;
     let children = geometry.child_lists();
-    let shells = geometry
-        .shells
-        .iter()
-        .map(|shell| (&shell.id, shell))
-        .collect::<HashMap<&ShellId, &Shell>>();
+    let records = TopologyRecords::new(geometry);
     let mut bodies = Vec::new();
     let mut ordinals = HashMap::new();
     for (ordinal, body) in geometry.bodies.iter().enumerate() {
@@ -107,12 +104,17 @@ pub(super) fn plan(target: &CadIr, items: usize) -> Result<BaseFeaturePlan<'_>, 
                         .iter()
                         .map(|face| &face.id),
                 );
-                edges.extend(shells.get(shell).into_iter().flat_map(|shell| {
-                    shell.members.iter().filter_map(|member| match member {
-                        ShellMember::WireEdge { id } => Some(id),
-                        ShellMember::FreeVertex { .. } | ShellMember::Subd { .. } => None,
-                    })
-                }));
+                edges.extend(
+                    records
+                        .shells(shell.as_str())
+                        .into_iter()
+                        .flat_map(|shell| {
+                            shell.members.iter().filter_map(|member| match member {
+                                ShellMember::WireEdge { id } => Some(id),
+                                ShellMember::FreeVertex { .. } | ShellMember::Subd { .. } => None,
+                            })
+                        }),
+                );
             }
         }
         ordinals.insert(&body.id, ordinal);

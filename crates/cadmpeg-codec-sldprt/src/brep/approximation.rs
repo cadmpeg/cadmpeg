@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -509,11 +510,7 @@ impl ApproximationCounts {
                 Some((edge.id.as_str(), tolerance))
             })
             .collect();
-        let pcurves: HashMap<_, _, FastBuildHasher> = model
-            .pcurves
-            .iter()
-            .map(|pcurve| (pcurve.id.as_str(), pcurve))
-            .collect();
+        let records = TopologyRecords::new(model);
         let mut pcurve_tolerances: HashMap<_, (f64, f64), FastBuildHasher> = HashMap::default();
         let mut ordered_ids: Vec<&str> = Vec::new();
         let mut seen_ids: HashSet<&str, FastBuildHasher> = HashSet::default();
@@ -527,7 +524,7 @@ impl ApproximationCounts {
                 if id.contains(":pcurve#cylinder:") || id.contains(":pcurve#nurbs-surface-cache:") {
                     continue;
                 }
-                let Some(pcurve) = pcurves.get(id) else {
+                let Some(pcurve) = records.pcurves(id) else {
                     continue;
                 };
                 let Some(fit) = pcurve

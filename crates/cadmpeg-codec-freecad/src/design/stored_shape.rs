@@ -2,6 +2,7 @@
 //! The vertices and the count of faces of the stored bodies, which a stated
 //! operation is compared with.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::Topology;
@@ -37,20 +38,18 @@ impl<'a> StoredShapes<'a> {
             }
         }
         let loops = loop_bodies(&faces, &geometry.loops);
-        let edges = geometry
-            .edges
-            .iter()
-            .map(|edge| (edge.id.as_str(), edge))
-            .collect::<HashMap<_, _>>();
-        let points = geometry
-            .points
-            .iter()
-            .map(|point| (point.id.as_str(), point.position().get()))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(geometry);
         let positions = geometry
             .vertices
             .iter()
-            .filter_map(|vertex| Some((vertex.id.as_str(), *points.get(vertex.point.as_str())?)))
+            .filter_map(|vertex| {
+                Some((
+                    vertex.id.as_str(),
+                    records
+                        .points(vertex.point.as_str())
+                        .map(|point| point.position().get())?,
+                ))
+            })
             .collect::<HashMap<_, _>>();
         let placements = geometry
             .bodies
@@ -69,8 +68,8 @@ impl<'a> StoredShapes<'a> {
                 .filter_map(move |edge| Some((body?, edge.as_str())))
         });
         let of_edges = of_coedges.chain(of_wires).flat_map(|(body, edge)| {
-            edges
-                .get(edge)
+            records
+                .edges(edge)
                 .into_iter()
                 .flat_map(|edge| edge.vertices())
                 .map(move |vertex| (body, vertex.as_str()))

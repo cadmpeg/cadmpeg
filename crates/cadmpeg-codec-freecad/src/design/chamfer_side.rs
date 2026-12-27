@@ -5,6 +5,7 @@
 //! of the shape. A design chamfer measures it on the face whose loop goes along
 //! the edge in the edge's own direction (CADIR §6.4).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
 use cadmpeg_ir::document::Topology;
@@ -19,17 +20,16 @@ pub(super) struct EdgeUses<'a> {
 
 impl<'a> EdgeUses<'a> {
     pub(super) fn new(geometry: &'a Topology, occurrences: &'a [TopologyOccurrence]) -> Self {
-        let faces = geometry
-            .loops
-            .iter()
-            .map(|ring| (ring.id.as_str(), ring.face.as_str()))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(geometry);
         let mut uses = HashMap::<_, Vec<_>>::new();
         for coedge in &geometry.coedges {
-            if let Some(face) = faces.get(coedge.owner_loop.as_str()) {
+            if let Some(face) = records
+                .loops(coedge.owner_loop.as_str())
+                .map(|ring| ring.face.as_str())
+            {
                 uses.entry(coedge.edge.as_str())
                     .or_default()
-                    .push((*face, coedge.sense));
+                    .push((face, coedge.sense));
             }
         }
         let mut places = HashMap::new();

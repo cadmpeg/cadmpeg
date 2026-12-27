@@ -10,6 +10,7 @@
 //! and names no host format.
 
 use crate::xt::project::RingPartners;
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
@@ -452,12 +453,7 @@ fn classify_shell_roles(
     {
         return Ok(());
     }
-    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::index::FastBuildHasher> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| (body.id.as_str(), body.kind))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut evidence = Vec::new();
     for (si, stream) in streams.iter().enumerate() {
         if stream.kind == XtKind::Preview {
@@ -474,14 +470,14 @@ fn classify_shell_roles(
                 host.profiles.identity.kind(XtIdentityKind::Body),
                 node.xmt(),
             )?;
-            let Some(kind) = body_kinds.get(id.as_str()) else {
+            let Some(kind) = records.bodies(id.as_str()).map(|body| body.kind) else {
                 continue;
             };
             let stored = graph
                 .body_types()
                 .get(&node.xmt())
                 .and_then(|body_type| stored_body_kind(*body_type))
-                .unwrap_or(*kind);
+                .unwrap_or(kind);
             kinds.insert(node.xmt(), stored);
         }
         if !kinds.is_empty() {
@@ -1303,7 +1299,7 @@ pub fn complete_blend_boundaries(
         let geometry = bound
             .surface
             .as_ref()
-            .and_then(|id| surfaces.get(id))
+            .and_then(|id| surfaces.get(id).copied())
             .zip(bound.boundary)
             .and_then(|(geometry, boundary)| blend_boundary_curve(geometry, boundary));
         let Some(geometry) = geometry else {
@@ -4350,17 +4346,13 @@ fn bounded_chart_supports(
     if bounded.is_empty() {
         return BTreeMap::new();
     }
-    let constructions: BTreeMap<&ProceduralCurveId, &ProceduralCurveDefinition> = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     bounded
         .into_iter()
         .filter_map(|(curve, construction, fit_tolerance)| {
-            let ProceduralCurveDefinition::Intersection { context, .. } =
-                constructions.get(&construction)?
+            let ProceduralCurveDefinition::Intersection { context, .. } = records
+                .procedural_curves(construction.as_str())
+                .map(|procedural| procedural.definition())?
             else {
                 return None;
             };

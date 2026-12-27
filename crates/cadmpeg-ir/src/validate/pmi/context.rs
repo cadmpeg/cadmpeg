@@ -9,6 +9,7 @@
 //! `Surface` and `Subd` have none without a path: the specification names no
 //! owner for them. One target with no context means the annotation has none.
 
+use crate::index::records::TopologyRecords;
 use cadmpeg_core::collections::insert_consistent;
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -75,16 +76,12 @@ impl<'a> Context<'a> {
             .into_iter()
             .map(|(face, body)| (face.as_str(), Some(body.as_str())))
             .collect();
-        let coedges: FastMap<&str, &crate::topology::Coedge> = geometry
-            .coedges
-            .iter()
-            .map(|coedge| (coedge.id.as_str(), coedge))
-            .collect();
+        let records = TopologyRecords::new(geometry);
         let mut edge_body = FastMap::default();
         for loop_ in &geometry.loops {
             let body = loop_body(loop_);
             for coedge in loop_.coedges() {
-                let Some(coedge) = coedges.get(coedge.as_str()) else {
+                let Some(coedge) = records.coedges(coedge.as_str()) else {
                     continue;
                 };
                 match body {

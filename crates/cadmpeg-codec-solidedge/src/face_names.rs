@@ -4,6 +4,7 @@
 //! state `TopoName::Bounded` edge picks and face picks (`docs/formats/solidedge.md`
 //! §7.6 and §12.1).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -570,11 +571,10 @@ impl<'a> AmbiguityIndex<'a> {
             *face_counts.entry(name.clone()).or_default() += 1;
         }
         let face_body = geometry.body_owners().of_faces(&geometry.faces);
-        let loop_face: FastMap<&LoopId, &FaceId> =
-            geometry.loops.iter().map(|lp| (&lp.id, &lp.face)).collect();
+        let records = TopologyRecords::new(geometry);
         let mut edge_faces: BTreeMap<&EdgeId, BTreeSet<&FaceId>> = BTreeMap::new();
         for coedge in &geometry.coedges {
-            if let Some(&face) = loop_face.get(&coedge.owner_loop) {
+            if let Some(face) = records.loops(coedge.owner_loop.as_str()).map(|lp| &lp.face) {
                 edge_faces.entry(&coedge.edge).or_default().insert(face);
             }
         }
