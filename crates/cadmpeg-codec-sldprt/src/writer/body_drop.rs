@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies the B-rep encoder cannot write (§3.4, "Content the target cannot
 //! hold"). Where the bodies do not encode together, they are added one group
-//! at a time, and a group that fails is halved until one body is left, which
-//! is not written.
+//! at a time. A group that fails is halved, and its first half is settled
+//! before the second is tried. A body that fails alone is not written.
 
 use std::collections::HashSet;
 
@@ -37,8 +37,13 @@ pub(super) fn encode_without_unwritable_bodies<T>(
         Err(error) => bounded(error)?,
     };
     let mut bodies = ir.geometry.bodies.iter().collect::<Vec<_>>();
-    // A wire body that shares records with another body yields to it.
-    bodies.sort_by_key(|body| body.kind == BodyKind::Wire);
+    let owners = ir.geometry.body_owners();
+    let faces = owners.of_faces(&ir.geometry.faces);
+    let with_faces = faces.values().copied().collect::<HashSet<_>>();
+    // Bodies without a face always encode where no body with a face is beside
+    // them, so they come last. A wire body that shares records with another
+    // body yields to it.
+    bodies.sort_by_key(|body| (!with_faces.contains(&body.id), body.kind == BodyKind::Wire));
     let bodies = bodies.into_iter().map(|body| body.id.clone());
     let bodies = bodies.collect::<Vec<_>>();
     let mut entries = Vec::new();
@@ -58,25 +63,27 @@ pub(super) fn encode_without_unwritable_bodies<T>(
             return Err(error);
         }
         let mut kept = Vec::new();
-        let mut failed = vec![(bodies, error)];
-        while let Some((mut group, error)) = failed.pop() {
+        let mut open = vec![(bodies, Some(error))];
+        while let Some((mut group, known)) = open.pop() {
+            let error = if let Some(error) = known {
+                error
+            } else {
+                let trial = subset(ir, &[kept.as_slice(), group.as_slice()].concat())?;
+                match encode(&trial) {
+                    Ok(partitions) => {
+                        kept.extend(group);
+                        encoded = Some((partitions, trial));
+                        continue;
+                    }
+                    Err(error) => bounded(error)?,
+                }
+            };
             if let [body] = group.as_slice() {
                 entries.push(entry(ir, body, &error.to_string()));
                 continue;
             }
             let second = group.split_off(group.len().div_ceil(2));
-            let mut halves = Vec::new();
-            for half in [group, second] {
-                let trial = subset(ir, &[kept.as_slice(), half.as_slice()].concat())?;
-                match encode(&trial) {
-                    Ok(partitions) => {
-                        kept.extend(half);
-                        encoded = Some((partitions, trial));
-                    }
-                    Err(error) => halves.push((half, bounded(error)?)),
-                }
-            }
-            failed.extend(halves.into_iter().rev());
+            open.extend([(second, None), (group, None)]);
         }
     }
     let (partitions, reduced) = match encoded {

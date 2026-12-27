@@ -191,6 +191,29 @@ fn a_body_keeps_the_local_curve_of_its_coedge_when_another_body_is_left_out() {
 }
 
 #[test]
+fn bodies_without_faces_push_out_no_body_with_faces() {
+    for kind in [BodyKind::Wire, BodyKind::Solid] {
+        let mut ir = source_less_cube();
+        let cube = ir.geometry.bodies[0].clone();
+        let bare = ["first", "second"].map(|name| {
+            let mut body = cube.clone();
+            body.id = mint::<BodyId>(&format!("other:model:body#{name}"));
+            body.kind = kind;
+            body
+        });
+        ir.geometry.bodies.splice(0..0, bare);
+        let losses = plan_losses(&ir);
+        let message = &loss(&losses, "writer.bodies-omitted").unwrap().message;
+        assert!(
+            message.starts_with("2 body or bodies")
+                && !message.contains(&format!("{} (", cube.id.as_str())),
+            "{message}"
+        );
+        assert_eq!(encode_decode(&ir).geometry.faces.len(), 6);
+    }
+}
+
+#[test]
 fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
     let mut ir = two_sheets(10.0);
     let curve = state_use_curve(&mut ir, Some(parabola()));
