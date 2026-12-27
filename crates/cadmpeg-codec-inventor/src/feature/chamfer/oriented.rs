@@ -2,10 +2,7 @@
 //! Distance-angle and two-distance chamfers whose edges and support face join
 //! stored revisions of one input body state.
 
-use cadmpeg_core::{
-    decode::{unique_index, DecodeContext},
-    CodecError,
-};
+use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength};
 
 use super::Operands;
@@ -64,14 +61,15 @@ fn join<'a>(
         return None;
     }
     let mut joined = Vec::new();
-    for (edge_item, edge_source) in historical::selection_sources(edges, by_reference)? {
+    for (edge_item, edge_source) in historical::listed_sources(edges, by_reference)? {
+        let key = historical::EdgeKey::new(edge_item, edge_source)?;
         let edge = inventory
             .edge_inputs
             .historical
-            .get(&(token.to_owned(), edge_source))
-            .filter(|edge| edge_item.record_ordinal() == Some(edge.item) && edge.owners == 1)?;
+            .get(&(token.to_owned(), key))
+            .filter(|edge| edge.owners == 1)?;
         let faces = edge.faces?;
-        joined.push((edge_source, edge, faces));
+        joined.push((key, edge, faces));
     }
     let collection = by_reference(*source.properties.references().get(1)?)?;
     let [(face_item, face_source)] =
@@ -103,10 +101,9 @@ fn join<'a>(
         }
     }
     let mut edges_out = Vec::new();
-    for (edge_source, edge, _) in &joined {
+    for (key, edge, _) in &joined {
         edges_out.push(InputEdge {
-            id: historical::edge_id(token, *edge_source).ok()?,
-            selector: *edge_source,
+            selector: *key,
             sample: edge.geometry.clone(),
         });
     }
@@ -135,12 +132,7 @@ pub(crate) fn project<'a>(
     if inventory.edge_inputs.historical.is_empty() || inventory.edge_inputs.faces.is_empty() {
         return Ok(());
     }
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
     for node in nodes {
         let (Some(Some(source)), Some(operation)) = (
             sources.get(&node.record).copied(),

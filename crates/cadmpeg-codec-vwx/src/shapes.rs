@@ -725,7 +725,10 @@ impl ShapesDecoder<'_, '_, '_> {
                     end: Box::new(end_limit),
                 }),
                 ..Extrude::new(
-                    OrderedSelection::one(Anchor::Input, picked(PickTarget::Sketch(sketch_id))),
+                    OrderedSelection::one(
+                        Anchor::Input,
+                        Picked::new(PickTarget::Sketch(sketch_id)),
+                    ),
                     new_solid_output(),
                 )
             })),
@@ -816,7 +819,7 @@ impl ShapesDecoder<'_, '_, '_> {
             )?;
             sections.push(Section::new(SectionForm::Profile(OrderedSelection::one(
                 Anchor::Input,
-                picked(PickTarget::Sketch(s_id)),
+                Picked::new(PickTarget::Sketch(s_id)),
             ))));
         }
         let has_body = self.bodies_by_rec.contains_key(&rec.index())
@@ -923,7 +926,10 @@ impl ShapesDecoder<'_, '_, '_> {
                         end: Box::new(Limit::Amount(Dimension::Literal(e))),
                     }),
                 ..Revolve::new(
-                    OrderedSelection::one(Anchor::Input, picked(PickTarget::Sketch(sketch_id))),
+                    OrderedSelection::one(
+                        Anchor::Input,
+                        Picked::new(PickTarget::Sketch(sketch_id)),
+                    ),
                     new_solid_output(),
                 )
             }))
@@ -968,7 +974,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 ..HelicalSweep::new(
                     HelicalSection::Profile(OrderedSelection::one(
                         Anchor::Input,
-                        picked(PickTarget::Sketch(sketch_id)),
+                        Picked::new(PickTarget::Sketch(sketch_id)),
                     )),
                     Helix {
                         hand: Some(Dimension::Literal(hand)),
@@ -1018,7 +1024,7 @@ impl ShapesDecoder<'_, '_, '_> {
             match child.rec_type() {
                 kind::EXTRUDE => {
                     if let Some(fid) = self.emit_extrude(child, parent_has_body)? {
-                        operand_picks.push(picked(PickTarget::FeatureResult(fid)));
+                        operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
                         self.stats.partial_csg_operands += 1;
                         operand_picks.push(picked_native(&format!(
@@ -1029,7 +1035,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
                 kind::SWEEP => {
                     if let Some(fid) = self.emit_sweep(child, parent_has_body)? {
-                        operand_picks.push(picked(PickTarget::FeatureResult(fid)));
+                        operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
                         self.stats.partial_csg_operands += 1;
                         operand_picks.push(picked_native(&format!(
@@ -1040,7 +1046,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
                 kind::MULTIPLE_EXTRUDE => {
                     if let Some(fid) = self.emit_multiple_extrude(child, parent_has_body)? {
-                        operand_picks.push(picked(PickTarget::FeatureResult(fid)));
+                        operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
                         self.stats.partial_csg_operands += 1;
                         operand_picks.push(picked_native(&format!(
@@ -1051,7 +1057,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
                 kind::CSG_SOLID => {
                     if let Some(fid) = self.emit_csg_solid(child, depth + 1)? {
-                        operand_picks.push(picked(PickTarget::FeatureResult(fid)));
+                        operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
                         self.stats.partial_csg_operands += 1;
                         operand_picks
@@ -1840,25 +1846,8 @@ fn picked_native(label: &str) -> Picked {
     let native =
         NonBlankString::new(label).map(|name| NativeName::text(cadmpeg_ir::codec_id!("vwx"), name));
     Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
-fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 

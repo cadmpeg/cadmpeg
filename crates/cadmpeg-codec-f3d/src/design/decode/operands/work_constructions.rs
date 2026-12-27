@@ -854,12 +854,10 @@ pub(crate) fn bind_work_plane_constructions(
         if (!typed && scope.work_plane_frame().is_none()) || reference != Some(*extra_offset) {
             continue;
         }
-        let Some(owner) = owners.iter().find(|owner| {
-            native_stream(owner.id()) == Some(stream.as_str())
-                && owner.record_index() == *extra_offset
-                && owner.scope_record_index() == scope.record_index
-                && owner.evaluated_value().get() == 0.0
-        }) else {
+        let Some(owner) = scope
+            .owners_at(*extra_offset, owners)
+            .find(|owner| owner.evaluated_value().get() == 0.0)
+        else {
             continue;
         };
         if !parameters.iter().any(|parameter| {

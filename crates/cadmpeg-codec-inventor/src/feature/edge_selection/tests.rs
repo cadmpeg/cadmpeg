@@ -123,19 +123,56 @@ fn records() -> Vec<Record> {
     ]
 }
 
+const NAMED_EDGE: historical::EdgeKey = historical::EdgeKey {
+    item: 95,
+    source: 150,
+};
+
+#[test]
+fn a_selector_without_a_match_takes_no_edge_of_another_item_with_its_source_index() {
+    let mut records = line_edge_records();
+    records.extend([
+        attribute(133, 1, "INV_NMX_MATCHED_ATTRIB", &[1, 150, -1, 7, 0]),
+        attribute(
+            192,
+            1,
+            "INV_NMX_SWEEPGENERATED_TAG",
+            &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0, 0],
+        ),
+    ]);
+    let joined = Selector {
+        edge: NAMED_EDGE,
+        generator: 115,
+        key: 7,
+    };
+    let unmatched = Selector {
+        edge: historical::EdgeKey {
+            item: 96,
+            ..NAMED_EDGE
+        },
+        key: 8,
+        ..joined.clone()
+    };
+    let selectors = [joined, unmatched];
+    let (names, _, _) = names(&records, &selectors, 44);
+    assert_eq!(names.keys().collect::<Vec<_>>(), [&NAMED_EDGE]);
+    let sampled = geometry::selected(&records, &selectors, &names, 44);
+    assert_eq!(sampled.keys().collect::<Vec<_>>(), [&NAMED_EDGE]);
+}
+
 #[test]
 fn matched_source_and_key_select_an_archived_generated_edge() {
     let (names, _, _) = names(
         &records(),
         &[Selector {
-            source: 150,
+            edge: NAMED_EDGE,
             generator: 115,
             key: 7,
         }],
         44,
     );
     assert_eq!(
-        names.get(&150),
+        names.get(&NAMED_EDGE),
         Some(&Some(EdgeName {
             generator: 115,
             family: "INV_NMX_SWEEPGENERATED_TAG".into(),
@@ -401,7 +438,7 @@ fn legacy_records(schema: i64) -> Vec<Record> {
 }
 
 const LEGACY_SELECTOR: Selector = Selector {
-    source: 150,
+    edge: NAMED_EDGE,
     generator: 115,
     key: 7,
 };
@@ -416,7 +453,7 @@ fn legacy_carriers_join_a_selector_to_the_same_name_as_a_schema_44_carrier() {
             schema,
         );
         assert_eq!(
-            names.get(&150),
+            names.get(&NAMED_EDGE),
             Some(&Some(EdgeName {
                 generator: 115,
                 family: "NMx_Sweep_Generated_Brep_tag".into(),
@@ -480,7 +517,10 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
     let records = legacy_records(38);
     for selector in [
         Selector {
-            source: 151,
+            edge: historical::EdgeKey {
+                source: 151,
+                ..NAMED_EDGE
+            },
             ..LEGACY_SELECTOR
         },
         Selector {
@@ -524,7 +564,7 @@ fn selector_bytes_without_qualifier() -> Vec<u8> {
 #[test]
 fn versions_16_17_and_19_to_21_omit_the_qualifier_word() {
     let expected = Selector {
-        source: 150,
+        edge: NAMED_EDGE,
         generator: 115,
         key: 7,
     };

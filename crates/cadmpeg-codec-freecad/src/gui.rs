@@ -607,6 +607,7 @@ fn transfer_schema_one(
         &mut plan,
         &graph,
         &material_lists,
+        sources,
         &lookups,
         &mut material_losses,
     )?;
