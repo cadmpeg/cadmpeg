@@ -2025,8 +2025,7 @@ impl TryFrom<DataBlockControlClassReferenceWire> for DataBlockControlClassRefere
 }
 
 /// Ordered object reference carried by an offset-only OM data block.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "DataBlockReferenceWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct DataBlockReference {
     /// Globally unique reference identity.
     pub(super) id: String,
@@ -2035,108 +2034,25 @@ pub(super) struct DataBlockReference {
     /// Zero-based reference order within the block.
     pub(super) ordinal: u32,
     /// Referenced persistent OM object ID.
-    pub(super) object: crate::om::reference_index::FeatureReferenceToken,
-    /// Uniquely resolved object record in the same directory entry.
-    pub(super) target_record: Option<String>,
-    /// Uniquely resolved parameter declaration carrying this object ID.
-    pub(super) target_expression_declaration: Option<String>,
-    /// Absolute file offset of the object-index token.
-    pub(super) source_offset: u64,
-}
-
-#[derive(Serialize)]
-struct DataBlockReferenceRef<'a> {
-    id: &'a str,
-    data_block: &'a str,
-    ordinal: u32,
-    object_id: u32,
-    raw_object_id: NativeBytes<&'a [u8]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target_record: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target_expression_declaration: Option<&'a str>,
-    source_offset: u64,
-}
-
-impl Serialize for DataBlockReference {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DataBlockReferenceRef {
-            id: &self.id,
-            data_block: &self.data_block,
-            ordinal: self.ordinal,
-            object_id: self.object.value(),
-            raw_object_id: (self.object.raw()).into(),
-            target_record: self.target_record.as_deref(),
-            target_expression_declaration: self.target_expression_declaration.as_deref(),
-            source_offset: self.source_offset,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct DataBlockReferenceWire {
-    /// Globally unique reference identity.
-    id: String,
-    /// Owning block in the native `data_blocks` arena.
-    data_block: String,
-    /// Zero-based reference order within the block.
-    ordinal: u32,
-    /// Referenced persistent OM object ID.
-    object_id: u32,
-    /// Exact serialized object-index token.
-    raw_object_id: NativeBytes<Vec<u8>>,
+    #[serde(flatten)]
+    pub(super) object:
+        crate::om::reference_index::WireReferenceToken<crate::om::reference_index::ObjectIdNames>,
     /// Uniquely resolved object record in the same directory entry.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_target_record"
     )]
-    target_record: Option<String>,
+    pub(super) target_record: Option<String>,
     /// Uniquely resolved parameter declaration carrying this object ID.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_target_expression_declaration"
     )]
-    target_expression_declaration: Option<String>,
+    pub(super) target_expression_declaration: Option<String>,
     /// Absolute file offset of the object-index token.
-    source_offset: u64,
-}
-
-#[cfg(test)]
-impl From<DataBlockReference> for DataBlockReferenceWire {
-    fn from(value: DataBlockReference) -> Self {
-        Self {
-            id: value.id,
-            data_block: value.data_block,
-            ordinal: value.ordinal,
-            object_id: value.object.value(),
-            raw_object_id: (value.object.raw().to_vec()).into(),
-            target_record: value.target_record,
-            target_expression_declaration: value.target_expression_declaration,
-            source_offset: value.source_offset,
-        }
-    }
-}
-
-impl TryFrom<DataBlockReferenceWire> for DataBlockReference {
-    type Error = String;
-    fn try_from(value: DataBlockReferenceWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: value.id,
-            data_block: value.data_block,
-            ordinal: value.ordinal,
-            object: crate::om::reference_index::FeatureReferenceToken::from_wire(
-                value.object_id,
-                &value.raw_object_id,
-            )
-            .map_err(|error| format!("object_id/raw_object_id: {error}"))?,
-            target_record: value.target_record,
-            target_expression_declaration: value.target_expression_declaration,
-            source_offset: value.source_offset,
-        })
-    }
+    pub(super) source_offset: u64,
 }
 
 /// Complete named NX part palette for color indices 1 through 216.
@@ -4143,7 +4059,7 @@ pub(super) fn data_block_references(
                     ),
                     data_block: format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
                     ordinal: ordinal_u32,
-                    object: reference.object_index,
+                    object: reference.object_index.into(),
                     target_record: unique(&target_records),
                     target_expression_declaration: unique(&declarations),
                     source_offset,
@@ -4152,6 +4068,75 @@ pub(super) fn data_block_references(
         }
     }
     Ok(output)
+}
+
+fn push_color_table(
+    tables: &mut Vec<PartColorTable>,
+    definitions: &mut Vec<PartColorDefinition>,
+    section_ordinal: usize,
+    entry: &crate::container::entry_ref::EntryRef<'_>,
+    class: &crate::om::TypeDefinition<'_>,
+    storage_offset: usize,
+    table: &crate::om::ColorTable<'_>,
+) -> Result<(), CodecError> {
+    let entry_index = entry.index();
+    let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
+    let source_base = entry_offset
+        .checked_add(cadmpeg_core::decode::u64_from_index(storage_offset))
+        .ok_or_else(|| CodecError::malformed("NX part color source base overflows"))?;
+    let table_id = format!("nx:part-color-tables:table#{section_ordinal}");
+    let mut parsed_definitions = Vec::new();
+    let mut definition_ids = Vec::new();
+    for color_index in PaletteIndex::all() {
+        let definition = &table.definitions[usize::from(color_index.value()) - 1];
+        let id = format!(
+            "nx:part-color-definitions-{section_ordinal}:color#{}",
+            color_index.value()
+        );
+        definition_ids.push(id.clone());
+        let [a, b, c] = definition.components.map(|(component, offset)| {
+            source_base
+                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                .map(|offset| (component, offset))
+                .ok_or_else(|| CodecError::malformed("NX part color component offset overflows"))
+        });
+        let components = [a?, b?, c?];
+        let source_offset = source_base
+            .checked_add(cadmpeg_core::decode::u64_from_index(definition.offset))
+            .ok_or_else(|| CodecError::malformed("NX part color definition offset overflows"))?;
+        parsed_definitions.push(PartColorDefinition {
+            id,
+            color_table: table_id.clone(),
+            color_index,
+            name: definition.name.to_owned(),
+            components,
+            source_offset,
+        });
+    }
+    let definition_ids: [String; PALETTE_SIZE] = definition_ids.try_into().map_err(|_| {
+        CodecError::malformed("NX part color table definition count differs from the palette size")
+    })?;
+    let [a, b, c] = table.background.map(|(component, offset)| {
+        source_base
+            .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+            .map(|offset| (component, offset))
+            .ok_or_else(|| CodecError::malformed("NX part color background offset overflows"))
+    });
+    let background = [a?, b?, c?];
+    let source_offset = source_base
+        .checked_add(cadmpeg_core::decode::u64_from_index(table.offset))
+        .ok_or_else(|| CodecError::malformed("NX part color table offset overflows"))?;
+
+    definitions.append(&mut parsed_definitions);
+    tables.push(PartColorTable {
+        id: table_id,
+        class_definition: format!("nx:om-entry-{entry_index}:class#{}", class.offset),
+        background,
+        definitions: definition_ids,
+        source_entry: entry.name.clone(),
+        source_offset,
+    });
+    Ok(())
 }
 
 pub(super) fn part_color_tables(
@@ -4177,73 +4162,60 @@ pub(super) fn part_color_tables(
         else {
             continue;
         };
-        let parsed_tables = crate::om::color_tables(storage);
+        let parsed_tables = crate::om::color::color_tables(storage);
         let [table] = parsed_tables.as_slice() else {
             continue;
         };
-        let entry_index = entry.index();
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let source_base = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(storage_offset))
-            .ok_or_else(|| CodecError::malformed("NX part color source base overflows"))?;
-        let table_id = format!("nx:part-color-tables:table#{section_ordinal}");
-        let mut parsed_definitions = Vec::new();
-        let mut definition_ids = Vec::new();
-        for color_index in PaletteIndex::all() {
-            let definition = &table.definitions[usize::from(color_index.value()) - 1];
-            let id = format!(
-                "nx:part-color-definitions-{section_ordinal}:color#{}",
-                color_index.value()
-            );
-            definition_ids.push(id.clone());
-            let [a, b, c] = definition.components.map(|(component, offset)| {
-                source_base
-                    .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-                    .map(|offset| (component, offset))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX part color component offset overflows")
-                    })
-            });
-            let components = [a?, b?, c?];
-            let source_offset = source_base
-                .checked_add(cadmpeg_core::decode::u64_from_index(definition.offset))
-                .ok_or_else(|| {
-                    CodecError::malformed("NX part color definition offset overflows")
-                })?;
-            parsed_definitions.push(PartColorDefinition {
-                id,
-                color_table: table_id.clone(),
-                color_index,
-                name: definition.name.to_owned(),
-                components,
-                source_offset,
-            });
-        }
-        let definition_ids: [String; PALETTE_SIZE] = definition_ids.try_into().map_err(|_| {
-            CodecError::malformed(
-                "NX part color table definition count differs from the palette size",
-            )
-        })?;
-        let [a, b, c] = table.background.map(|(component, offset)| {
-            source_base
-                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-                .map(|offset| (component, offset))
-                .ok_or_else(|| CodecError::malformed("NX part color background offset overflows"))
-        });
-        let background = [a?, b?, c?];
-        let source_offset = source_base
-            .checked_add(cadmpeg_core::decode::u64_from_index(table.offset))
-            .ok_or_else(|| CodecError::malformed("NX part color table offset overflows"))?;
+        push_color_table(
+            &mut tables,
+            &mut definitions,
+            section_ordinal,
+            &entry,
+            class,
+            storage_offset,
+            table,
+        )?;
+    }
 
-        definitions.append(&mut parsed_definitions);
-        tables.push(PartColorTable {
-            id: table_id,
-            class_definition: format!("nx:om-entry-{entry_index}:class#{}", class.offset),
-            background,
-            definitions: definition_ids,
-            source_entry: entry.name.clone(),
-            source_offset,
-        });
+    if tables.is_empty() {
+        if let Some((part_start, part_len)) = container
+            .part_entry()
+            .and_then(crate::container::DirEntry::file_span)
+        {
+            if let Some((model_offset, model_bytes)) = container
+                .bounded_entry_tail(part_start)
+                .and_then(crate::om::color::model_section_bytes)
+            {
+                let parsed_tables = crate::om::color::color_tables(model_bytes);
+                if let [table] = parsed_tables.as_slice() {
+                    let mut matches = container.om_sections()?.into_iter().enumerate().filter_map(
+                        |(ordinal, (entry, section))| {
+                            if entry.file_span() != Some((part_start, part_len)) {
+                                return None;
+                            }
+                            let class = section
+                                .types
+                                .iter()
+                                .find(|definition| definition.name == CLASS_NAME)?;
+                            Some((ordinal, entry, class.clone()))
+                        },
+                    );
+                    if let (Some((section_ordinal, entry, class)), None) =
+                        (matches.next(), matches.next())
+                    {
+                        push_color_table(
+                            &mut tables,
+                            &mut definitions,
+                            section_ordinal,
+                            &entry,
+                            &class,
+                            model_offset,
+                            table,
+                        )?;
+                    }
+                }
+            }
+        }
     }
 
     Ok((tables, definitions))

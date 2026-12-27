@@ -575,11 +575,7 @@ fn select_tagged_edge<'a>(
                     .any(|&pick| {
                         pick != record
                             && index.sole(Edge, pick) == Some(edge)
-                            && transition
-                                .scope
-                                .reference_members()
-                                .values()
-                                .any(|member| *member == pick)
+                            && transition.scope.names_record(pick)
                     })
             };
             if !operand
@@ -1142,7 +1138,7 @@ fn named_faces(
         .map(|lane| {
             face_slots(
                 lane.iter()
-                    .flat_map(super::face_resolution::effective_faces),
+                    .flat_map(crate::design::face_resolve::effective_faces),
             )
         })
         .collect()
@@ -1231,7 +1227,9 @@ fn agreed_face_lanes(
         .into_iter()
         .map(|lane| {
             lane.iter()
-                .map(|reference| face_slots(super::face_resolution::effective_faces(reference)))
+                .map(|reference| {
+                    face_slots(crate::design::face_resolve::effective_faces(reference))
+                })
                 .filter(|faces| !faces.is_empty())
                 .reduce(|agreed, faces| agreed.intersection(&faces).copied().collect())
                 .unwrap_or_default()
@@ -1654,7 +1652,7 @@ pub(super) fn unique_open_boundary_recipe_edge(
     }
     let mut corroborated_faces = FastSet::default();
     for reference in rest {
-        for face in super::face_resolution::effective_faces(reference) {
+        for face in crate::design::face_resolve::effective_faces(reference) {
             if let Some(slot) = stable_ref(face.as_str()) {
                 corroborated_faces.insert(slot);
             }
@@ -1774,11 +1772,7 @@ pub(super) fn operand_terminal_faces(
 ) -> Vec<cadmpeg_ir::ids::FaceId> {
     let mut faces = Vec::new();
     for reference in lane {
-        let reference_faces = if reference.candidate_faces.is_empty() {
-            &reference.alternate_selector_faces
-        } else {
-            &reference.candidate_faces
-        };
+        let reference_faces = crate::design::face_resolve::effective_faces(reference);
         for face in reference_faces {
             if !faces.contains(face) {
                 faces.push(face.clone());

@@ -124,6 +124,38 @@ pub(crate) fn append_locator_path(
     );
 }
 
+pub(crate) fn append_identity_locator_path(
+    bytes: &mut Vec<u8>,
+    types: &mut crate::design::decode::meta::StreamTypes<'static>,
+    version: u32,
+    keys: &[&str],
+) {
+    use crate::layout::assembly_operand_path_wrapper as wrapper;
+    use crate::layout::assembly_wide_operand_path_identity_locator as wide;
+    let start = bytes.len();
+    append_locator_path(bytes, types, 500, keys, &[]);
+    bytes[start + wide::DISCRIMINATOR..start + wide::DISCRIMINATOR + 4]
+        .copy_from_slice(&1_u32.to_le_bytes());
+    let path = start + wide::LEN;
+    let wrapper_at = crate::metastream::next_indexed_record_offset(bytes, path + 1).unwrap();
+    bytes[wrapper_at + wrapper::CONSTANT_ONE_BYTE] = 0;
+    types.insert(701, ("96CBEA21-17E0-4BCB-BA77-04EA87B47934", 4));
+    types.insert(702, ("FF415D89-A1DB-44AC-B824-E9A772B86ED4", 1));
+    if version < 6 {
+        let mut ordinary = Vec::new();
+        super::indexed_header(&mut ordinary, *b"259", 700);
+        ordinary.extend_from_slice(&[0; 10]);
+        super::push_marked_reference(&mut ordinary, 900);
+        ordinary.extend_from_slice(&[1, 0]);
+        super::push_marked_reference(&mut ordinary, 500);
+        super::push_marked_reference(&mut ordinary, 702);
+        ordinary.extend_from_slice(&1_u32.to_le_bytes());
+        ordinary.extend_from_slice(&[0; 2]);
+        bytes.splice(start..path, ordinary);
+        types.insert(700, ("2E3AC990-483D-4A55-8662-C064B976A957", 3));
+    }
+}
+
 pub(crate) struct Record<'a> {
     pub(crate) version: u32,
     pub(crate) flag: bool,

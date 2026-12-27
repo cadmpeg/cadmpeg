@@ -4203,12 +4203,14 @@ When a face states a single loop with an unspecified role, that sole boundary
 is outer (type 1). When a face states multiple loops and any role is unspecified, the writer
 determines the unique outer loop from parameter-space strict containment (area,
 bounding box, point-in-polygon, and non-intersecting boundary checks), or for
-a non-planar two-loop tube band whose two single-coedge loops span the full
-surface `u` domain at distinct constant `v` values places the lower-`v` ring
+a non-planar two-loop tube band whose two loops (of one or more coedges) span
+the full surface `u` domain at distinct constant `v` values, or the full `v`
+domain at distinct constant `u` values, places the lower-coordinate ring
 first. It orders that outer loop first in `face.m_li`, writes the other loops
-as inner (type 2), and never falls back to neutral list order. A multi-loop
-face whose outer loop cannot be uniquely determined from parameter-space
-containment is refused.
+as inner (type 2), and never falls back to neutral list order. On a multi-face
+body, a face whose outer loop cannot be uniquely determined is omitted with a
+loss note and the remaining faces are written as an open Brep; on a single-face
+body, the body is refused.
 
 A band is a face on a cylinder or a cone whose coedges carry no pcurve. Its
 two loops are stated in full. Each loop is one closed edge on a circle about
@@ -4366,7 +4368,10 @@ admissible.
 
 CADIR decision: when an inline minor-3 topology does not assign exactly one
 bounded region to each face, neutral shell grouping falls back to edge
-incidence and the decode report emits
+incidence using distinct `.incidence-<index>` region identities and
+`.incidence-component-<index>` shell identities (marked `Exactness::Inferred`
+rather than `Exactness::Derived`), and the decode report emits
+`topology.brep-fallback` with message
 `Brep 3.3 region topology was not representable; incidence-derived shells used`.
 The native region records remain retained.
 
@@ -4798,6 +4803,23 @@ of a dimension-style record of the document. CADIR states the UUID as a native
 option of the dimension presentation, and `dimension.style-unresolved` charges
 a UUID that no typed dimension-style record has.
 
+When an annotation's version-2 override chunk sets its presence flag, the
+enclosed `ON_DimStyle` object wrapper is decoded with the archive's writer
+version and unit scale. Fields whose `field_override_bits` entry is nonzero
+(indexed from `Index + 1 = 3` by `ON_DimStyle::field`) project onto neutral PMI
+when they have a neutral member: `Prefix` (21) and `Suffix` (22) onto
+`number_format.prefix`/`suffix`; `LengthResolution` (12) / `AngleResolution`
+(14) onto `number_format.decimals`; `Round` (71) / `AngularRound` (72) verbatim
+as stored finite reals onto `number_format.round_to`; `ZeroSuppress` (76) /
+`AngleZeroSuppress` (75) values
+0 (none), 2 (trailing), and 3 (leading and trailing) onto
+`number_format.trim_zeros`; and `TextHeight` (9) onto `text_style.height`
+(multiplied by an overridden `DimensionScale` (59) when text scaling is
+allowed). Overridden fields without a neutral member (including leading-zero
+suppression, feet/inches suppression, and style overrides targeting a nil base
+style UUID, non-`ON_DimStyle` class, or unreadable wrapper) leave the base
+dimension intact and emit `dimension.override-dropped`.
+
 The text-content, annotation, common-dimension, and family chunks are
 independent boundaries. Each reader consumes its known prefix and ends its
 own anonymous child. Bytes after a known prefix remain bounded by that child;
@@ -4911,7 +4933,12 @@ The legacy V5 ordinate writer emits an anonymous major-1, minor-1 family
 chunk. Its first child is an anonymous major-1, minor-0 wrapper containing the
 common legacy annotation. The common child is direct packed version `1.0` in
 archive versions 2 through 4 and is the anonymous common annotation child
-shown above in archive version 5 and later. The suffix is:
+shown above in archive version 5 and later. The openNURBS archive-50 framing
+gate (`opennurbs_internal_V2_annotation.cpp:1062`:
+`Archive3dmVersion() >= 5 && ArchiveOpenNURBSVersion() >= 200710180`) does not
+apply to decoded archives because the container reader refuses raw archive 5
+and selects the direct packed form only for archive versions 2 through 4.
+The suffix is:
 
 ```text
 i32 measured direction
@@ -7789,7 +7816,11 @@ The earth-anchor writer emits version `1.2`. The legacy elevation-reference
 values are 0 ground level, 1 mean sea level, and 2 center of earth. The current
 earth-coordinate-system values are 0 unset, 1 ground level, 2 mean sea level,
 3 center of earth, 5 WGS1984, and 6 EGM2008. Unknown values retain their
-numeric value.
+numeric value. The openNURBS unset-zero reset
+(`opennurbs_3dm_settings.cpp:4535-4546`: `minor_version < 2` and
+`writer_version <= 2348834428` resetting all-zero latitude, longitude, and
+elevation to unset) does not apply while the decoder skips those coordinates
+without admitting them into native or neutral data.
 
 The IO-settings child is:
 

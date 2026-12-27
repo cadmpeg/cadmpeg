@@ -665,6 +665,30 @@ fn a_face_on_an_edge_with_no_curve_form_is_dropped() {
 }
 
 #[test]
+fn the_faces_on_an_offset_curve_without_a_solved_form_are_written() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
+    let report = assert_written_with_loss(
+        &ir,
+        None,
+        &F3dLossCode::WriterEdgeCurvesFitted.kind().to_string(),
+        curve.as_str(),
+    );
+    assert!(
+        !charges(&report, &F3dLossCode::WriterFaceOmitted.kind().to_string()),
+        "{:#?}",
+        report.losses
+    );
+    let (_, decoded) = write(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 6);
+    assert_eq!(
+        decoded.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+    assert_valid(&decoded);
+}
+
+#[test]
 fn faces_left_apart_are_written_in_separate_shells() {
     let ir = cube_with_unknown_surfaces(&["top face", "bottom face"]);
     let (report, decoded) = write(&ir);

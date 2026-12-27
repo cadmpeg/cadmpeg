@@ -14,7 +14,7 @@ use cadmpeg_f3d_native::history_records::{
 use cadmpeg_f3d_native::records::{
     act::{ActComponentLink, ActEntity},
     identity::RecordedValue,
-    sketch_geometry::SketchCurveGeometry,
+    sketch_geometry::{curves_by_record, SketchCurveGeometry},
 };
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
@@ -1527,6 +1527,11 @@ pub(in crate::writer) fn validate_body_native_key_edits(
     });
     let baseline_body_bindings =
         baseline_native.map_or(&[][..], |native| native.design_body_bindings.as_slice());
+    let snapshot_bindings = baseline_body_bindings
+        .iter()
+        .filter(|binding| binding.of_snapshot_map())
+        .map(|binding| ((binding.stream(), binding.asm_body_key_offset()), binding))
+        .collect::<BTreeMap<_, _>>();
     let [baseline, target] = native.rows(|native| &native.body_native_keys);
     let mut edits = BodyNativeKeyEdits::default();
     for (id, before, after) in edited(
@@ -1570,18 +1575,25 @@ pub(in crate::writer) fn validate_body_native_key_edits(
                 }),
         );
         if let Some(old_key) = before.asm_body_key {
-            joined.extend(
-                baseline_material_assignments
-                    .iter()
-                    .filter(|assignment| assignment.asm_body_key == old_key)
-                    .map(|assignment| {
-                        Ok((
-                            native_stream(&assignment.id, ":material-assignment#")?,
-                            assignment.asm_body_key_offset,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, CodecError>>()?,
-            );
+            for assignment in baseline_material_assignments
+                .iter()
+                .filter(|assignment| assignment.asm_body_key == old_key)
+            {
+                let stream = native_stream(&assignment.id, ":material-assignment#")?;
+                let offset = assignment.asm_body_key_offset;
+                let of_another_body = snapshot_bindings
+                    .get(&(stream.as_str(), offset))
+                    .is_some_and(|binding| match &binding.body {
+                        Some(body) => *body != before.body,
+                        None => before
+                            .source_brep
+                            .as_deref()
+                            .is_some_and(|brep| brep != binding.blob_name()),
+                    });
+                if !of_another_body {
+                    joined.push((stream, offset));
+                }
+            }
             joined.extend(
                 baseline_body_bindings
                     .iter()
@@ -1866,10 +1878,11 @@ pub(super) fn validate_sketch_point_edits(
 ) -> Result<StreamEdits, CodecError> {
     let target_native = native.target;
     let [baseline, target] = native.rows(|native| &native.sketch_points);
-    let curves = target_native.map_or(&[][..], |native| &native.sketch_curve_identities);
+    let curves =
+        curves_by_record(target_native.map_or(&[][..], |native| &native.sketch_curve_identities));
     for point in target {
         point
-            .validate_for_write(curves)
+            .validate_for_write(&curves)
             .map_err(CodecError::Malformed)?;
     }
     stream_edits(

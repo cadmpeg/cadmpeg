@@ -174,13 +174,75 @@ fn intersection_edge_uses_two_stored_cylinders_and_its_start_tangent() {
         "axis":topology::point([0.0,0.0,1.0]),"radius":0.002},
         "loops":[{"coedges":[{"edgeId":"e"}]}]})
     };
-    let mut faces = std::collections::BTreeMap::from([
-        ("first".to_owned(), face(0.0)),
-        ("second".to_owned(), face(0.002)),
-    ]);
-    let sample = topology::intersection_sample(&edge, &faces).unwrap();
+    let faces = [face(0.0), face(0.002)];
+    let sample =
+        topology::intersection_sample_with_adjacent(&edge, &[&faces[0], &faces[1]]).unwrap();
     assert_close(sample.tangent, [0.0, 0.0, 1.0]);
     assert_close(sample.interior, [1.0, 3.0_f64.sqrt(), 1.0]);
-    faces.get_mut("second").unwrap()["surface"]["type"] = json!("OTHER");
-    assert!(topology::intersection_sample(&edge, &faces).is_none());
+    let mut other = faces[1].clone();
+    other["surface"]["type"] = json!("OTHER");
+    assert!(topology::intersection_sample_with_adjacent(&edge, &[&faces[0], &other]).is_none());
+}
+
+#[test]
+fn circle_tangent_follows_traversal_direction() {
+    let cw = json!({
+        "id": "cw",
+        "curve": {"type": "CIRCLE", "origin": topology::point([0.0, 0.0, 0.0]),
+            "normal": topology::point([0.0, 0.0, 1.0]), "radius": 0.001},
+        "geometry": {
+            "startPoint": topology::point([0.0, 0.001, 0.0]),
+            "midPoint": topology::point([0.001, 0.0, 0.0]),
+            "endPoint": topology::point([0.0, -0.001, 0.0]),
+        },
+    });
+    assert_close(topology::sample(&cw).unwrap().tangent, [0.0, -1.0, 0.0]);
+    let ccw = json!({
+        "id": "ccw",
+        "curve": {"type": "CIRCLE", "origin": topology::point([0.0, 0.0, 0.0]),
+            "normal": topology::point([0.0, 0.0, 1.0]), "radius": 0.001},
+        "geometry": {
+            "startPoint": topology::point([0.0, -0.001, 0.0]),
+            "midPoint": topology::point([0.001, 0.0, 0.0]),
+            "endPoint": topology::point([0.0, 0.001, 0.0]),
+        },
+    });
+    assert_close(topology::sample(&ccw).unwrap().tangent, [0.0, 1.0, 0.0]);
+    let closed_cw = json!({
+        "id": "closed_cw",
+        "curve": {"type": "CIRCLE", "origin": topology::point([0.0, 0.0, 0.0]),
+            "normal": topology::point([0.0, 0.0, 1.0]), "radius": 0.001},
+        "geometry": {
+            "startPoint": topology::point([0.0, 0.001, 0.0]),
+            "midPoint": topology::point([0.001, 0.0, 0.0]),
+            "endPoint": topology::point([0.0, 0.001, 0.0]),
+            "startVector": topology::point([1.0, 0.0, 0.0]),
+        },
+    });
+    assert_close(
+        topology::sample(&closed_cw).unwrap().tangent,
+        [0.0, -1.0, 0.0],
+    );
+}
+
+#[test]
+fn tangent_propagation_joins_edges_within_modelling_angle_tolerance() {
+    let angle = 1e-5_f64;
+    let edge = |name: &str, vertices: Value, tangent: Value| {
+        json!({"id":name,"vertices":vertices,
+        "geometry":{"startVector":tangent,"endVector":tangent}})
+    };
+    let state = topology::State::testing(vec![
+        edge("first", json!(["a", "b"]), topology::point([1.0, 0.0, 0.0])),
+        edge(
+            "near",
+            json!(["b", "c"]),
+            topology::point([angle.cos(), angle.sin(), 0.0]),
+        ),
+    ]);
+    let selected = topology::Picked {
+        ids: vec!["first".to_owned()],
+    };
+    let expanded = state.tangent_chain(&selected).unwrap();
+    assert_eq!(expanded.ids, ["first", "near"]);
 }
