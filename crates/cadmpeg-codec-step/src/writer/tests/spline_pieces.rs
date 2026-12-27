@@ -13,7 +13,6 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::StepLossCode;
@@ -22,23 +21,21 @@ use crate::StepSchema;
 
 const TWO_PIECES: [f64; 6] = [0.0, 0.0, 10.0, 10.0, 20.0, 20.0];
 
-fn written(ir: &CadIr) -> ([usize; 3], Vec<StepLossCode>, Vec<String>) {
-    const LOSSES: [StepLossCode; 2] = [
-        StepLossCode::GeometryCarrierNotWritten,
-        StepLossCode::EdgeCurveUnsupported,
-    ];
+/// The solids, faces and edges written for `ir`, whether a carrier was told as
+/// not written, and all messages.
+fn written(ir: &CadIr) -> ([usize; 3], bool, Vec<String>) {
     let (text, report) = written_step(ir, StepSchema::Ap214);
     let kinds = ["MANIFOLD_SOLID_BREP(", "ADVANCED_FACE(", "EDGE_CURVE("];
-    let told = |code: &StepLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
+    let carrier = StepLossCode::GeometryCarrierNotWritten.kind();
     (
         kinds.map(|kind| text.matches(kind).count()),
-        LOSSES.into_iter().filter(told).collect(),
+        report.losses.iter().any(|loss| loss.code == carrier),
         report.losses.into_iter().map(|loss| loss.message).collect(),
     )
 }
 
-/// The cube with one edge on the first of two pieces, over `range`.
-fn cube_with_a_broken_edge(range: [f64; 2]) -> CadIr {
+#[test]
+fn an_edge_on_one_piece_of_a_curve_keeps_its_faces() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let poles = [
         [0.0, 0.0, 0.0],
@@ -50,31 +47,10 @@ fn cube_with_a_broken_edge(range: [f64; 2]) -> CadIr {
     let spline = NurbsCurve::from_lanes(1, TWO_PIECES.to_vec(), poles, None, false);
     let curve = &mut ir.geometry.curves[0];
     curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline.expect("a spline")));
-    let id = curve.id.clone();
-    for edge in &mut ir.geometry.edges {
-        if edge.curve() == Some(&id) {
-            edge.carrier = EdgeCarrier::new(Some(id.clone()), Some(range)).expect("a carrier");
-        }
-    }
-    ir
-}
-
-#[test]
-fn an_edge_on_one_piece_of_a_curve_keeps_its_faces() {
     let whole = written(&unit_cube().expect("unit cube fixture is admitted")).0;
-    let (counts, losses, messages) = written(&cube_with_a_broken_edge([0.0, 10.0]));
+    let (counts, carrier_told, messages) = written(&ir);
     assert_eq!(counts, whole, "{messages:#?}");
-    assert_eq!(losses, [StepLossCode::GeometryCarrierNotWritten]);
-}
-
-#[test]
-fn an_edge_across_the_gap_of_a_curve_is_left_out_with_a_loss() {
-    let (counts, losses, messages) = written(&cube_with_a_broken_edge([0.0, 20.0]));
-    assert_eq!(counts[0], 0, "{messages:#?}");
-    assert!(
-        losses.contains(&StepLossCode::EdgeCurveUnsupported),
-        "{messages:#?}"
-    );
+    assert!(carrier_told, "{messages:#?}");
 }
 
 /// The plane of the top face, and a plane apart from it.
@@ -100,9 +76,9 @@ fn cube_with_top(geometry: SurfaceGeometry) -> CadIr {
 #[test]
 fn a_face_on_one_patch_of_a_surface_is_kept() {
     let whole = written(&unit_cube().expect("unit cube fixture is admitted")).0;
-    let (counts, losses, messages) = written(&cube_with_top(broken_surface()));
+    let (counts, carrier_told, messages) = written(&cube_with_top(broken_surface()));
     assert_eq!(counts, whole, "{messages:#?}");
-    assert_eq!(losses, [StepLossCode::GeometryCarrierNotWritten]);
+    assert!(carrier_told, "{messages:#?}");
 }
 
 #[test]

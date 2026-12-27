@@ -1533,6 +1533,11 @@ surface or for a surface written over the net: the writer omits them with
 `pcurve.on-elliptical-cone-net`, and the face boundary stays exact through the
 3D edge curves. A `RECTANGULAR_TRIMMED_SURFACE` over the net states the `u`
 parameters of its two section angles, and its heights end where the net ends.
+The net is a B-spline, over which ISO 10303-42 admits only a trim whose values
+run in the direction that `usense` states, so the net starts outside every part
+that such a trim keeps. Where parts of one cone leave no such start, the writer
+states the net without the trim that passes over its start and reports
+`geometry.procedural-reduced-to-carrier`.
 The heights cover the vertices, sample points and spline poles of each edge of
 every face on the cone and on a surface constructed over it. The writer takes
 the points of a face on a replica back through the transformation, and widens
@@ -1592,9 +1597,15 @@ multiplicity `degree + 1` between two poles at one place, or between two such
 rows or columns of poles, as the first pole and the multiplicity `degree`. Poles
 are at one place within 0.01 mm, and within `1e-9` in a parameter plane. Two
 such poles with weights in one ratio scale the weights of all poles after the
-join by that ratio. A curve, a surface or a pcurve with an interior join of
-poles further apart, or with a weight that is not positive, has no STEP record:
-the writer leaves the carrier out and reports it.
+join by that ratio. Weights that depart from one ratio
+by a share count as a distance of twice that share of the extent of the poles. A
+curve, a surface or a pcurve with an interior join of poles further apart, or
+with a weight that is not positive, has no STEP record: the writer leaves the
+carrier out and reports it. Such a join parts the carrier in pieces, and each
+piece has a record. An edge, a face or a pcurve use that lies on one piece is
+written over that piece, with the parameters of the carrier. The writer finds
+the piece of a face from the pcurves of its bounds, or else from points of its
+edges. An edge or a face that passes over the join is left out.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.
