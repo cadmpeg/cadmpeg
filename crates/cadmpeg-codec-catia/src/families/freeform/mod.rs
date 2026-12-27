@@ -423,7 +423,7 @@ fn consolidated_face_count(
         .count()
 }
 
-pub(super) fn try_decode_freeform_surfaces(
+pub(crate) fn try_decode_freeform_surfaces(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,

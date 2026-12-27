@@ -56,7 +56,7 @@ use crate::nurbs::DOMAIN_TOLERANCE;
 use crate::wire::bytes::{allocation_reference, compact_int, f64_le, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
-use super::rolling_ball_patch::{fit_refusable_edge, pcurve_seed_knots};
+use super::rolling_ball_patch::{fit_profile, pcurve_seed_knots};
 use super::weighted_plane::lift_plane_pcurve;
 use super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 
@@ -450,6 +450,15 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                     ir.geometry.procedural_surfaces.len(),
                     ProceduralSurfaceId::mint,
                 )?;
+                if let Some(error) = fit_tolerance {
+                    refusal.push_directrix_curve_fitted(
+                        "extrusion directrix curve",
+                        "offset",
+                        u64_from_index(source_pos),
+                        error,
+                        "surface",
+                    );
+                }
                 let cache = fit_tolerance
                     .and_then(|tol| FitTolerance::try_new(tol).ok())
                     .map(LegacyCache::new);
@@ -1082,6 +1091,54 @@ impl<'a> CarrierResolver<'a> {
                 }
                 Ok(decoded)
             }
+            (ConsolidatedFamily::B, 0x3d) => {
+                let Some(payload) = carrier.payload_bytes(self.data, self.sources) else {
+                    return Ok(None);
+                };
+                let mut at = 0;
+                let Some(base_ref) = allocation_reference(&payload, &mut at) else {
+                    return Ok(None);
+                };
+                let Some(map) = payload.get(at..).and_then(|bytes| {
+                    crate::families::b5::graph::surface_copy::CopyTail::read_rigid_3d(
+                        bytes,
+                        |b, pos| {
+                            let value = View::u32_le_at(b, *pos)?;
+                            *pos += std::mem::size_of::<u32>();
+                            Some(value)
+                        },
+                    )
+                }) else {
+                    return Ok(None);
+                };
+                let Some(base_record) = self.journal.resolve_reference(carrier_index, base_ref)
+                else {
+                    return Ok(None);
+                };
+                if base_record.byte_offset() == carrier.byte_offset() || base_record.class() == 0x3d
+                {
+                    return Ok(None);
+                }
+                let Some((base_geom, base_chart)) =
+                    self.resolve_surface_and_chart(base_record, chart, refusal, depth + 1)?
+                else {
+                    return Ok(None);
+                };
+                let position = carrier.byte_offset();
+                let moved = match base_geom {
+                    SolvedSurfaceGeometry::Nurbs(mut nurbs) => nurbs
+                        .try_map_control_points(|_, point| map.apply_point(point.get()).ok_or(()))
+                        .ok()
+                        .map(|()| SolvedSurfaceGeometry::Nurbs(nurbs)),
+                    _ => None,
+                };
+                let Some(moved) = moved else {
+                    refusal.push_surface_copy_unresolved(position);
+                    return Ok(None);
+                };
+                refusal.push_surface_copy_assumed(position);
+                Ok(Some((moved, base_chart)))
+            }
             (ConsolidatedFamily::B, 0x40) => {
                 Ok(self
                     .decode_ruled(carrier, chart)
@@ -1526,11 +1583,20 @@ impl<'a> CarrierResolver<'a> {
         ) else {
             return Ok(None);
         };
-        let Some((profile, _)) =
+        let Some((profile, fit_tolerance)) =
             self.decode_3d_curve(profile_index, profile_record, prof_bounds, refusal, depth)?
         else {
             return Ok(None);
         };
+        if let Some(error) = fit_tolerance {
+            refusal.push_directrix_curve_fitted(
+                "revolution profile curve",
+                "offset",
+                u64_from_index(carrier.byte_offset()),
+                error,
+                "surface",
+            );
+        }
         let turn = RationalArc::circular(ang_bounds.map(|bound| bound / angular_scale), ang_bounds);
         Ok(turn.and_then(|turn| {
             let surface =
@@ -2034,6 +2100,9 @@ pub(super) fn lift_pcurve_to_3d(
             return Ok(Some((trimmed, None)));
         }
     }
+    if let Some(curve) = exact_analytic_isoline(pcurve, surface, chart, range) {
+        return Ok(Some((curve, None)));
+    }
     lift_chart_curve_to_3d(
         ctx,
         range,
@@ -2047,6 +2116,71 @@ pub(super) fn lift_pcurve_to_3d(
     )
 }
 
+fn exact_analytic_isoline(
+    pcurve: &PcurveGeometry,
+    surface: &SolvedSurfaceGeometry,
+    chart: &ConsolidatedCarrierChart,
+    range: [f64; 2],
+) -> Option<NurbsCurve> {
+    let ends = crate::nurbs::straight_pcurve_ends(pcurve, range)?.map(|uv| chart.point(uv));
+    let (axis, fixed, varying) = if ends[0][0] == ends[1][0] && ends[0][1] != ends[1][1] {
+        (
+            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
+            ends[0][0],
+            [ends[0][1], ends[1][1]],
+        )
+    } else if ends[0][1] == ends[1][1] && ends[0][0] != ends[1][0] {
+        (
+            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V,
+            ends[0][1],
+            [ends[0][0], ends[1][0]],
+        )
+    } else {
+        return None;
+    };
+    let isoline = cadmpeg_ir::geometry::isoline::Isoline::of(surface, axis, fixed)?;
+    let reversed = varying[0] > varying[1];
+    let ordered = if reversed {
+        [varying[1], varying[0]]
+    } else {
+        varying
+    };
+    let curve = match isoline {
+        cadmpeg_ir::geometry::isoline::Isoline::Line {
+            origin,
+            direction,
+            speed,
+        } => {
+            let at = |t: f64| origin.translated(*direction.as_raw(), speed * t);
+            NurbsCurve::from_lanes(
+                1,
+                vec![range[0], range[0], range[1], range[1]],
+                vec![at(varying[0]), at(varying[1])],
+                None,
+                false,
+            )
+            .ok()?
+        }
+        cadmpeg_ir::geometry::isoline::Isoline::Conic {
+            center,
+            frame,
+            semiaxes: [a, b],
+        } => {
+            let x = frame.reference().as_raw().scale(a);
+            let y = frame.binormal().as_raw().scale(b);
+            let arc = RationalArc::circular(ordered, range)?
+                .curve(center, x, y)
+                .ok()?;
+            if reversed {
+                crate::nurbs::reverse_nurbs_curve(&arc, range).ok()?
+            } else {
+                arc
+            }
+        }
+    };
+    Some(curve)
+}
+
 fn lift_chart_curve_to_3d(
     ctx: &DecodeContext<'_>,
     range: [f64; 2],
@@ -2055,7 +2189,7 @@ fn lift_chart_curve_to_3d(
     surface: &SolvedSurfaceGeometry,
     chart: &ConsolidatedCarrierChart,
 ) -> Result<Option<(NurbsCurve, Option<f64>)>, CodecError> {
-    let fitted = fit_refusable_edge(
+    let fitted = fit_profile(
         range,
         seeds,
         |t| {
@@ -2069,7 +2203,7 @@ fn lift_chart_curve_to_3d(
         },
         DIRECTRIX_FIT_TOLERANCE_MM,
     )?;
-    Ok(fitted.map(|curve| (curve, Some(DIRECTRIX_FIT_TOLERANCE_MM))))
+    Ok(fitted.map(|(curve, max_err_mm)| (curve, Some(max_err_mm))))
 }
 
 fn offset_limits(
@@ -2573,11 +2707,19 @@ pub(super) fn u32_nurbs_surface(
     }
     let raw_weights = if rational {
         let mut weights = ctx.alloc_filled(poles, 0.0_f64, "CATIA u32le A_34 NURBS weights")?;
-        for slot in &mut weights {
+        for (index, slot) in weights.iter_mut().enumerate() {
             let Some(weight) = view.f64_le() else {
                 return Ok(None);
             };
             if !weight.is_finite() || weight <= 0.0 {
+                refusal.push(
+                    format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),
+                    &cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
+                        field: "u32le A_34 surface weights".to_owned(),
+                        index,
+                        weight,
+                    },
+                );
                 return Ok(None);
             }
             *slot = weight;
@@ -2593,6 +2735,9 @@ pub(super) fn u32_nurbs_surface(
     if tail.len() < 152 || !tail[tail.len() - 4..].chunks(2).all(closure) {
         return Ok(None);
     }
+    let tail_end = &tail[tail.len() - 4..];
+    let u_periodic = &tail_end[..2] == [0x00, 0x00];
+    let v_periodic = &tail_end[2..] == [0x00, 0x00];
     let mut tail_view = View::over_retained(tail);
     let (Some(u_lo), Some(u_hi), Some(v_lo), Some(v_hi)) = (
         tail_view.u16_le(),
@@ -2644,8 +2789,8 @@ pub(super) fn u32_nurbs_surface(
     };
     let surface = crate::nurbs::note_refusal(
         NurbsSurface::new(
-            NurbsSurfaceAxis::new(u_axis.degree, u_axis.knots, false),
-            NurbsSurfaceAxis::new(v_axis.degree, v_axis.knots, false),
+            NurbsSurfaceAxis::new(u_axis.degree, u_axis.knots, u_periodic),
+            NurbsSurfaceAxis::new(v_axis.degree, v_axis.knots, v_periodic),
             grid,
             false,
         ),

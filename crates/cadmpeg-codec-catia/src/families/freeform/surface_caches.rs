@@ -391,9 +391,28 @@ fn caches(
                 let Some(points) = points.get(&surface.id) else {
                     continue;
                 };
-                let Some(SolvedCurveGeometry::Nurbs(directrix)) = curve(extrusion.directrix())
-                else {
-                    continue;
+                let directrix_owned;
+                let directrix = match curve(extrusion.directrix()) {
+                    Some(SolvedCurveGeometry::Nurbs(directrix)) => directrix,
+                    Some(
+                        conic @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)),
+                    ) => {
+                        let Ok(open) = conic.to_nurbs([0.0, std::f64::consts::TAU], 4) else {
+                            continue;
+                        };
+                        let Ok(closed) = NurbsCurve::from_checked_lanes(
+                            open.degree(),
+                            open.knots().clone(),
+                            open.control_points().to_vec(),
+                            open.weights(),
+                            true,
+                        ) else {
+                            continue;
+                        };
+                        directrix_owned = closed;
+                        &directrix_owned
+                    }
+                    _ => continue,
                 };
                 let cache = UnitVector3::new(extrusion.direction().get()).and_then(|direction| {
                     let window = widened(directrix.sweep_window(direction, points)?)?;

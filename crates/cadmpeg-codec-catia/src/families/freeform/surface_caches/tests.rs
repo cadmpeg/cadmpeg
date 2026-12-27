@@ -249,3 +249,37 @@ fn rolling_ball_caches_before_general_completion_without_charging() {
     assert!(complete(&mut ir).is_empty());
     assert_eq!(cache(&ir, 0), &early);
 }
+
+#[test]
+fn extrusion_over_circle_directrix_receives_exact_nurbs_cache() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+    let mut ir = CadIr::empty();
+    add_sheet(&mut ir, "circle-extrusion", 0.0);
+    let directrix = CurveId::mint("catia:test:curve#circle").expect("id");
+    let frame = OrthonormalFrame3::completing(
+        UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("x"),
+        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("y"),
+    )
+    .expect("frame");
+    let circle = CircleCurve::new(
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
+        frame,
+        PositiveLength::new(5.0).expect("radius"),
+    );
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
+    let direction = FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction");
+    let definition = ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+        directrix, None, direction, None, None,
+    ));
+    ir.geometry.surfaces[0].geometry = stated(&mut ir, definition);
+    assert!(complete(&mut ir).is_empty());
+    let fitted = cache(&ir, 0);
+    assert!(fitted.cache_fit_tolerance().is_none());
+    assert!(fitted.u_periodic());
+    assert!(point(fitted, 0.0, 0.0).distance(Point3::new(5.0, 0.0, 0.0)) <= 1.0e-9);
+}

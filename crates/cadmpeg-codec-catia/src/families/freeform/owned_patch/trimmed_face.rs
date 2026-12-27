@@ -689,7 +689,8 @@ where
                     });
             Ok::<_, std::convert::Infallible>(point.map(<[f64; 3]>::from))
         };
-        let Ok(fitted) = fit_profile(range, evaluate, PROFILE_FIT_TOLERANCE_MM);
+        let seeds = crate::families::freeform::rolling_ball_patch::pcurve_seed_knots(&pcurve);
+        let Ok(fitted) = fit_profile(range, seeds, evaluate, PROFILE_FIT_TOLERANCE_MM);
         let (curve, max_err_mm) = fitted?;
         let kind = match &support_carrier {
             Carrier::Plane(_) => "plane",
@@ -725,27 +726,11 @@ where
     ) -> Option<Carrier<'a>> {
         let mut at = 0;
         let base_ref = allocation_reference(bytes, &mut at)?;
-        let CopyTail {
-            bounds: [u0, v0, u1, v1],
-            ordinals,
-            map,
-        } = CopyTail::read(bytes.get(at..)?, |bytes, at| {
+        let map = CopyTail::read_rigid_3d(bytes.get(at..)?, |bytes, at| {
             let value = View::u32_le_at(bytes, *at)?;
             *at += size_of::<u32>();
             Some(value)
         })?;
-        if u0 >= u1 || v0 >= v1 || ordinals.contains(&0) {
-            return None;
-        }
-        let [Some(x), Some(y), Some(z)] = [
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        ]
-        .map(|axis| map.apply_vector(axis)?.unit_nonzero()) else {
-            return None;
-        };
-        Transform::from_columns([x, y, z])?.rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
         let base_idx = (self.resolve)(support, base_ref)?;
         let base_rec = self.records.get(base_idx)?;
         if base_idx == support || base_rec.class() == 0x3d {
@@ -2983,22 +2968,19 @@ fn fit_ring(
                         }) {
                             return None;
                         }
-                        joint_recovery::world_join(sides, stations, site)
+                        joint_recovery::world_join(sides, stations, site, false)
                     })
                     .or_else(|| join(&trims[i], &trims[j], ends[i], ends[j]))
                     .or_else(|| pole_join(carrier, [ends[i], ends[j]], [&trims[i], &trims[j]]))
                     .or_else(|| joint_recovery::anchored([&trims[i], &trims[j]], stations))
                     .or_else(|| joint_recovery::crossing([&trims[i], &trims[j]], stations))
                     .or_else(|| {
-                        if carrier.has_cropped_rolling_result() {
-                            joint_recovery::bounded_world_join(
-                                [&trims[i], &trims[j]],
-                                stations,
-                                site,
-                            )
-                        } else {
-                            joint_recovery::world_join([&trims[i], &trims[j]], stations, site)
-                        }
+                        joint_recovery::world_join(
+                            [&trims[i], &trims[j]],
+                            stations,
+                            site,
+                            carrier.has_cropped_rolling_result(),
+                        )
                     })
                     .or_else(|| {
                         let pair = joint_recovery::extended_join(

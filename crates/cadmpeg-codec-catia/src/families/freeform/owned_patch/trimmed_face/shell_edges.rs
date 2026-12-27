@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 
+use crate::nurbs::LaneRefusals;
 use crate::solve::closed_walk::link_directions;
 
 use super::super::{
@@ -162,7 +163,14 @@ fn recover_on_chart(
         carrier.solved(limits)?
     };
     let project = |trim: &Trim, edge: &Use| match &solved {
-        SolvedSurfaceGeometry::Plane(plane) => planar_pcurve(edge, *plane),
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let (pcurve, gap) = super::super::super::weighted_plane::project_curve(
+                &edge.curve,
+                plane,
+                &mut LaneRefusals::new(),
+            )?;
+            Some((pcurve, gap.get()))
+        }
         SolvedSurfaceGeometry::Nurbs(spline) => {
             let chart = |t| {
                 let uv = trim.uv(t)?;
@@ -293,34 +301,6 @@ pub(super) fn select_line(
         }
         _ => (),
     }
-}
-
-fn planar_pcurve(edge: &Use, plane: PlaneSurface) -> Option<(PcurveGeometry, f64)> {
-    let origin = plane.origin().get();
-    let u = *plane.frame().reference().as_raw();
-    let v = *plane.frame().binormal().as_raw();
-    let normal = *plane.frame().axis().as_raw();
-    let mut lift_error_mm = 0.0_f64;
-    let points = edge
-        .curve
-        .control_points()
-        .iter()
-        .map(|point| {
-            let vector = point.get().vector_from(origin);
-            let gap = vector.dot(normal).abs();
-            lift_error_mm = lift_error_mm.max(gap);
-            (gap <= GAP_MM).then_some(Point2::new(vector.dot(u), vector.dot(v)))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let nurbs = PcurveNurbs::from_checked_lanes(
-        edge.curve.degree(),
-        edge.curve.knots().clone(),
-        points,
-        edge.curve.weights(),
-        false,
-    )
-    .ok()?;
-    Some((PcurveGeometry::Nurbs { nurbs }, lift_error_mm))
 }
 
 fn ring(

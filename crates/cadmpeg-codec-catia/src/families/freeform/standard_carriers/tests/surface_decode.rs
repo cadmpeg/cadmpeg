@@ -443,3 +443,125 @@ fn rolling_balls_with_few_and_many_stations_have_a_fitted_surface() {
         }
     }
 }
+
+#[test]
+fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
+    let build = |rational_weight: Option<f64>, tail_end: [u8; 4]| {
+        let mut payload = Vec::new();
+        for word in [1_u32, 2] {
+            payload.extend_from_slice(&word.to_le_bytes());
+        }
+        payload.push(0x04);
+        for k in [0.0_f64, 1.0] {
+            payload.extend_from_slice(&k.to_le_bytes());
+        }
+        payload.push(0x01);
+        for word in [1_u32, 2] {
+            payload.extend_from_slice(&word.to_le_bytes());
+        }
+        payload.push(0x04);
+        for k in [0.0_f64, 1.0] {
+            payload.extend_from_slice(&k.to_le_bytes());
+        }
+        payload.push(0x01);
+        payload.extend_from_slice(if rational_weight.is_some() {
+            &[0x01, 0x00]
+        } else {
+            &[0x00, 0x00]
+        });
+        for i in 0..4 {
+            for v in [f64::from(i / 2), f64::from(i % 2), 0.0] {
+                payload.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        if let Some(weight) = rational_weight {
+            for w in [1.0_f64, weight, 1.0, 1.0] {
+                payload.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        for o in [1_u16, 1, 1, 1] {
+            payload.extend_from_slice(&o.to_le_bytes());
+        }
+        for v in [0.0_f64, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0] {
+            payload.extend_from_slice(&v.to_le_bytes());
+        }
+        payload.extend_from_slice(&[0x00; 76]);
+        payload.extend_from_slice(&tail_end);
+        let mut record = vec![0xa5, 0x03, 0x34];
+        record.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+        record.push(0x05);
+        record.extend_from_slice(&payload);
+        record
+    };
+    for bad in [0.0, -1.0] {
+        let bytes = build(Some(bad), [0xfe, 0xff, 0xfe, 0xff]);
+        let records = crate::wire::records::consolidated_records(&bytes);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
+                .expect("ctx");
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let surface =
+            super::super::decode_u32_nurbs_surface(&ctx, &bytes, &[], &records[0], &mut refusal)
+                .expect("ok");
+        assert!(surface.is_none());
+        assert!(
+            refusal.note_count() > 0,
+            "non-positive weight {bad} must record a refusal"
+        );
+    }
+    let closed_bytes = build(None, [0x00, 0x00, 0xfe, 0xff]);
+    let records = crate::wire::records::consolidated_records(&closed_bytes);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&closed_bytes, &arena, &policy)
+            .expect("ctx");
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surface =
+        super::super::decode_u32_nurbs_surface(&ctx, &closed_bytes, &[], &records[0], &mut refusal)
+            .expect("ok")
+            .expect("surface");
+    assert!(
+        surface.u_periodic() || refusal.note_count() > 0,
+        "closed-axis marker [0x00, 0x00] must be kept or reported"
+    );
+}
+
+#[test]
+fn lift_pcurve_on_cylinder_constant_v_is_exact_circle() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::pcurve::LinePcurve;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::units::FinitePoint3;
+    let cylinder = CylinderSurface::new(
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
+        OrthonormalFrame3::completing(
+            UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("x"),
+            UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("y"),
+        )
+        .expect("frame"),
+        PositiveLength::new(10.0).expect("radius"),
+    );
+    let line = LinePcurve::try_new(Point2::new(0.0, 3.0), Point2::new(1.0, 0.0)).expect("line");
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let (curve, fit_tolerance) = crate::test_support::with_service_context(|ctx| {
+        super::super::lift_pcurve_to_3d(
+            ctx,
+            &PcurveGeometry::Line(line),
+            &SolvedSurfaceGeometry::Cylinder(cylinder),
+            &ConsolidatedCarrierChart::Identity,
+            [0.0, std::f64::consts::FRAC_PI_2],
+            &mut refusal,
+        )
+    })
+    .expect("ok")
+    .expect("lifted");
+    assert!(
+        fit_tolerance.is_none(),
+        "constant-v isoline on cylinder must lift exactly, got fit tol {fit_tolerance:?}"
+    );
+    assert_eq!(curve.degree(), 2);
+}
