@@ -3063,7 +3063,7 @@ fn sweep_candidate_pairs(
         }
         active.push(i);
     }
-    if unbounded.len().saturating_mul(bounds.len()) > limit {
+    if !unbounded.is_empty() && bounds.len() > limit / unbounded.len() {
         return None;
     }
     for &i in &unbounded {
