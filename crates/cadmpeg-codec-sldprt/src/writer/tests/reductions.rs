@@ -210,22 +210,13 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     let mut ir = written_cube();
     ir.design.parameters.push(DesignParameter {
-        id: mint::<cadmpeg_ir::design::ids::ParameterId>("other:design:parameter#unset"),
-        scope: mint::<cadmpeg_ir::ids::ProductDefinitionId>("other:model:definition#part"),
-        owner: None,
-        position: None,
-        name: None,
         kind: Some(cadmpeg_ir::design::units::ValueKind::Boolean),
-        unit: None,
-        definition: ParameterDefinition::Unset,
         value: Some(ParameterValue::Boolean(true)),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: std::collections::BTreeMap::default(),
-        source_settings: std::collections::BTreeMap::default(),
-        native_ref: None,
+        ..DesignParameter::new(
+            mint::<cadmpeg_ir::design::ids::ParameterId>("other:design:parameter#unset"),
+            mint::<cadmpeg_ir::ids::ProductDefinitionId>("other:model:definition#part"),
+            ParameterDefinition::Unset,
+        )
     });
     let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
     let plan = SldprtCodec

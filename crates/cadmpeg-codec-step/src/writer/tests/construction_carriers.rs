@@ -147,13 +147,16 @@ fn push_support(ir: &mut CadIr, geometry: Option<SurfaceGeometry>) -> SurfaceId 
 }
 
 fn assert_carrier(losses: &[LossNote], id: &str, construction_only: bool) {
-    let quoted = format!("'{id}'");
+    let names = |message: &str| {
+        let ids = message.rsplit(": ").next();
+        ids.is_some_and(|ids| ids.split(", ").any(|named| named == id))
+    };
     let named: Vec<_> = losses
         .iter()
         .filter(|loss| {
             (loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
                 || loss.code == StepLossCode::GeometryConstructionCarrierNotWritten.kind())
-                && loss.message.contains(&quoted)
+                && names(&loss.message)
         })
         .map(|loss| loss.severity)
         .collect();

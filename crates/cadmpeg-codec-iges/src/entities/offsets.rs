@@ -1111,9 +1111,6 @@ pub(super) fn project(
 
             ctx.charge_entities(1, "iges_geometry_offsets")?;
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: offset_source_id.clone(),
-                geometry: CurveGeometry::Solved(placed_geometry),
                 source_object: Some(match source_object(entry) {
                     Ok(source) => source,
                     Err(error) => {
@@ -1126,6 +1123,10 @@ pub(super) fn project(
                         continue;
                     }
                 }),
+                ..Curve::new(
+                    offset_source_id.clone(),
+                    CurveGeometry::Solved(placed_geometry),
+                )
             });
         }
 
@@ -1137,24 +1138,13 @@ pub(super) fn project(
 
         ctx.charge_entities(2, "iges_geometry_offsets")?;
         ir.geometry.vertices.extend([
-            Vertex {
-                id: start_vertex.clone(),
-                point: start_point,
-                tolerance: None,
-            },
-            Vertex {
-                id: end_vertex.clone(),
-                point: end_point,
-                tolerance: None,
-            },
+            Vertex::new(start_vertex.clone(), start_point),
+            Vertex::new(end_vertex.clone(), end_point),
         ]);
         sequences.record_curve(&curve_id, entry.sequence);
 
         ctx.charge_entities(1, "iges_geometry_offsets")?;
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry,
             source_object: Some(match source_object(entry) {
                 Ok(source) => source,
                 Err(error) => {
@@ -1167,6 +1157,7 @@ pub(super) fn project(
                     continue;
                 }
             }),
+            ..Curve::new(curve_id.clone(), geometry)
         });
         let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
             Some(curve_id.clone()),
@@ -1192,13 +1183,11 @@ pub(super) fn project(
         );
         ctx.charge_entities(1, "iges_geometry_offsets")?;
         ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start_vertex,
                 end_vertex,
             )),
-            tolerance: None,
+            ..Edge::new(edge_id.clone(), carrier)
         });
 
         ctx.charge_entities(1, "iges_geometry_offsets")?;

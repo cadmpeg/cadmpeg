@@ -113,7 +113,9 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
 | [Siemens JT `.jt`](docs/format-support.md#siemens-jt-jt)                                                             | L1    | Opened         | No    |
 | [3DXML (`.3dxml`)](docs/format-support.md#3dxml-3dxml)                                                               | L0    | Parsed         | No    |
+| [Ansys SpaceClaim and Discovery](docs/format-support.md#ansys-spaceclaim-and-discovery)                              | L0    | Parsed         | No    |
 | [AutoCAD `.dwg`](docs/format-support.md#autocad-dwg)                                                                 | L0    | Parsed         | No    |
+| [Autodesk Alias `.wire`](docs/format-support.md#autodesk-alias-wire)                                                 | L0    | Parsed         | No    |
 | [Autodesk Revit `.rvt` and `.rfa`](docs/format-support.md#autodesk-revit-rvt-and-rfa)                                | L0    | Parsed         | No    |
 | [Bentley MicroStation `.dgn`](docs/format-support.md#bentley-microstation-dgn)                                       | L0    | Parsed         | No    |
 | [CATIA V4 `.model` and `.exp`](docs/format-support.md#catia-v4-model-and-exp)                                        | L0    | Parsed         | No    |

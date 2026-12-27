@@ -10,9 +10,7 @@ use cadmpeg_ir::design::ops::surface::{
     MeshFeature, MeshKind,
 };
 use cadmpeg_ir::design::ops::swept::SpineLimits;
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, ProjectionDirection, SolidOutput,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, ProjectionDirection, SolidOutput};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
 };
@@ -131,11 +129,10 @@ impl Reader<'_> {
         } else {
             Vec::new()
         };
-        Some(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(picks).ok()?),
-            native: None,
-        })
+        Some(Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(picks).ok()?),
+        ))
     }
 }
 
@@ -146,14 +143,12 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
         | SourceForm::SubMesh
         | SourceForm::SalientSubMesh
         | SourceForm::GraphicsBody
-        | SourceForm::Graphics => FeatureOperation::Mesh(Box::new(MeshFeature {
-            source: reader
+        | SourceForm::Graphics => FeatureOperation::Mesh(Box::new(MeshFeature::new(
+            reader
                 .meshes()
                 .unwrap_or_else(|| reader.unread_picks("the mesh of a mesh feature")),
-            kind: MeshKind::Native(name),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+            MeshKind::Native(name),
+        ))),
         SourceForm::Lip | SourceForm::Groove => {
             reader.unread("the edges, the direction and the section of a lip or a groove");
             let op = if form == SourceForm::Lip {
@@ -174,8 +169,8 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
             implicit_sweep(
                 name,
                 SolidOutput {
-                    body: None,
                     boolean: Some(Boolean::NewBody),
+                    ..SolidOutput::new()
                 },
             )
         }
@@ -186,65 +181,47 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
                 SolidOutput {
                     body: Some(BodyForm::Sheet),
                     boolean: Some(Boolean::NewBody),
+                    ..SolidOutput::new()
                 },
             )
         }
         SourceForm::ReferenceCurve => projected_curve(reader, name),
         SourceForm::PartingLine => {
             reader.unread("the edges or the points of a curve");
-            FeatureOperation::Curve(Box::new(CurveFeature {
-                definition: CurveDefinition::Native(name),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            }))
+            FeatureOperation::Curve(Box::new(CurveFeature::new(CurveDefinition::Native(name))))
         }
         SourceForm::ToolingSplit => {
             reader.unread("the block sketch and the block depths of a tooling split");
             FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
-                tools: reader
-                    .unread_picks("the parting, core and cavity surfaces of a tooling split"),
                 cells: vec![reader.unread_picks("the core and the cavity of a tooling split")],
-                regions: None,
-                cap_planar: None,
-                merge: None,
-                tools_after: None,
                 boolean: Some(Boolean::NewBody),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..BoundaryFill::new(
+                    reader.unread_picks("the parting, core and cavity surfaces of a tooling split"),
+                )
             }))
         }
         SourceForm::Freeform | SourceForm::Deform => {
-            FeatureOperation::MoveFaces(Box::new(MoveFaces {
-                faces: reader.unread_picks(if form == SourceForm::Deform {
+            FeatureOperation::MoveFaces(Box::new(MoveFaces::new(
+                reader.unread_picks(if form == SourceForm::Deform {
                     "the faces of a deform"
                 } else {
                     "the face of a freeform"
                 }),
-                transformation: Transformation {
+                Transformation {
                     steps: vec![TransformStep::Native(name)],
-                    resolved: None,
+                    ..Transformation::new()
                 },
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            }))
+            )))
         }
     }
 }
 
 fn implicit_sweep(name: NonBlankString, output: SolidOutput) -> FeatureOperation {
-    FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
-        section: ImplicitSection::Native(name),
-        spine: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        solution: None,
-        corner: None,
+    FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep::new(
+        ImplicitSection::Native(name),
+        SpineLimits::new(),
         output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOperation {
@@ -277,10 +254,7 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
             }
             let mut operand = |sketch: &Picked| {
                 let sketch = picks::named(std::iter::once(Some(sketch.clone())));
-                CombineOperand {
-                    curve: reader.selection(sketch.unwrap_or(Picks::Unread)),
-                    direction: None,
-                }
+                CombineOperand::new(reader.selection(sketch.unwrap_or(Picks::Unread)))
             };
             CurveDefinition::Combined {
                 first: operand(first),
@@ -293,9 +267,5 @@ fn projected_curve(mut reader: Reader<'_>, name: NonBlankString) -> FeatureOpera
             CurveDefinition::Native(name)
         }
     };
-    FeatureOperation::Curve(Box::new(CurveFeature {
-        definition,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Curve(Box::new(CurveFeature::new(definition)))
 }

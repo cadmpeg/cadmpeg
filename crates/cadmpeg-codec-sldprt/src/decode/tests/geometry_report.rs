@@ -438,14 +438,12 @@ fn an_edge_on_a_point_does_not_leave_a_closed_shell_open() {
     assert!(!unpaired(&brep));
 
     let curve = "test:model:curve#pole";
-    brep.curves.push(Curve {
-        id: curve.try_into().unwrap(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+    brep.curves.push(Curve::new(
+        curve.try_into().unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             DegenerateCurve::try_new(cube.points[0].position().get()).unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let mut edge = brep.edges[0].clone();
     let vertex = edge.start().unwrap().clone();
     edge.id = "test:model:edge#pole".try_into().unwrap();

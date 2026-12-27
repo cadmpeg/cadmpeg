@@ -465,6 +465,31 @@ An index that names several files, and an archive with several Part 21 members
 and neither of the first two roots, are refused with the names of those files.
 An archive with no root is not a STEP package. An encrypted root is refused.
 
+Callers that need to inspect or choose among declared roots use
+`StepCodec::list_archive_roots`, `StepCodec::inspect_root`, and
+`StepCodec::decode_root`. `list_archive_roots` returns an `ArchiveRoots` value
+whose `source` identifies whether the source is a single stream, an Annex A.4
+archive (`ISO-10303.p21`), a `stpa.ini` index, or a scanned archive. For ZIP
+archives, it reads only the archive directory, `stpa.ini` when present, and
+bounded leading prefixes of the declared roots under `InspectOptions::limits`,
+classifying each member as Part 21, AP242 BO-Model XML, AP242 Domain Model XML,
+recognized-but-unsupported Part 28 XML or Part 26 HDF5, unrecognized, missing,
+or unreadable. Repeated root names in `stpa.ini` are separated into
+`ArchiveRoots::duplicates`.
+
+Without a selected root, `inspect` and `decode` keep the ambiguity refusal for
+multi-root archives (`NotImplemented`), while refusing repeated names in
+`stpa.ini` as malformed and missing sole roots as malformed. With a selected
+root name, `inspect_root` and `decode_root` enforce the same archive safety
+and resource limits, resolve relative `REFERENCE` and `ANCHOR` URIs from the
+selected root's directory, keep unselected roots out of the selected product
+tree, and report each excluded declared root with `step/container.root-excluded`
+(naming both the excluded and selected roots). Requesting an unsafe path, a
+name not declared as a root, a declared root absent from the archive, or a root
+from an archive whose `stpa.ini` repeats names returns `Malformed`; requesting
+a recognized but unsupported encoding returns `UnsupportedDialect`; calling
+`inspect_root` or `decode_root` on a bare or GZIP stream returns `WrongFormat`.
+
 A Part 21 ZIP container uses PKZIP 2.04g compression. It admits stored and
 Deflate entries. PKZIP 2.04g excludes encryption, Unicode filename support,
 and Deflate64. The archive may contain multiple exchange files, directories,
@@ -1249,11 +1274,22 @@ statement stands. The repetition gives up neither the file nor the DATA
 section.
 
 CADIR decision: a DATA statement with a reference that names no instance and
-no REFERENCE binding is given up as a `data_record` part over its exact
-source with `record.unreadable`. An ANCHOR or DATA item whose expansion
+no REFERENCE binding, or with a resource value that names no anchor outside
+its name attribute, is given up as a `data_record` part over its exact
+source with `record.unreadable`. Each entry of an ANCHOR or REFERENCE section
+is a part of its own, up to its semicolon: an entry that breaks the grammar,
+and an anchor that names no stated instance or value, are given up as an
+`anchor_record` or `reference_record` part with `record.unreadable`. The
+first entry of a repeated anchor name or reference integer stands, and a copy
+of it is left out or given up as a repeated DATA statement is. A REFERENCE
+entry whose integer names a DATA instance is given up, and the instance
+stands. A value instance, an EXPRESS constant, and an ANCHOR, REFERENCE, or
+SIGNATURE section at an implementation level that forbids it are read as in
+`4;3`, and each kind charges one `step/parse.implementation-level-unverified`
+loss. An ANCHOR or DATA item whose expansion
 exceeds its bound is given up as an `anchor_record` or `data_record` part
-with `record.undecoded`. An item that exceeds its bound
-only because it names an omitted anchor drops with the part of that anchor.
+with `record.undecoded`. An item that names an omitted
+anchor drops with the part of that anchor.
 An anchor or record that needs a given-up statement drops with that part, and
 its exact source is retained as an omitted statement. The part names each
 dropped statement by the id of its omitted statement
@@ -1522,12 +1558,22 @@ heights, and the section radius is affine in the height, so the net is the
 surface exactly as a point set. `v` stays the height over the axis. The `u`
 parameter runs over the four quarter arcs and is not the section angle, so
 the pcurves a face stores in the cone's chart are not written for a net
-surface: the writer omits them with `pcurve.on-elliptical-cone-net`, and the
-face boundary stays exact through the 3D edge curves. The heights cover the
-vertices and three interior points of each edge of every face on the cone,
-each end widened by a quarter of the span and by a thousandth of the section
-radius, and stopped halfway between its face and the apex, or at the apex
-itself when the face reaches it. The first pole
+surface or for a surface written over the net: the writer omits them with
+`pcurve.on-elliptical-cone-net`, and the face boundary stays exact through the
+3D edge curves. A `RECTANGULAR_TRIMMED_SURFACE` over the net states the `u`
+parameters of its two section angles, and its heights end where the net ends.
+The net is a B-spline, over which ISO 10303-42 admits only a trim whose values
+run in the direction that `usense` states, so the net starts outside every part
+that such a trim keeps. Where parts of one cone leave no such start, the writer
+states the net without the trim that passes over its start and reports
+`geometry.procedural-reduced-to-carrier`.
+The heights cover the vertices, sample points and spline poles of each edge of
+every face on the cone and on a surface constructed over it. The writer takes
+the points of a face on a replica back through the transformation, and widens
+the heights by the distance of an offset. A part of the cone without edges gives
+its own range of heights. Each end is widened by a quarter of the span and by a
+thousandth of the section radius, and stopped halfway between its face and the
+apex, or at the apex itself when the face reaches it. The first pole
 keeps clear of the ellipse's axes and of the face vertices. The written
 normal of the net is `du x dv`; it opposes the cone's normal on a span that
 lies beyond the apex.
@@ -1535,6 +1581,11 @@ lies beyond the apex.
 A cone under a placement, and a span that crosses the apex where the section
 radius changes sign, state no net: the writer emits the circular
 `CONICAL_SURFACE` with `geometry.elliptical-cone-reduced`.
+
+ISO 10303-42 admits one or two members in the `associated_geometry` of a
+`SURFACE_CURVE`. Where three or more pcurves belong to one edge record, as at an
+edge of three faces of a sheet, the writer states the first two and reports the
+others with `pcurve.beyond-two`.
 
 A carrier that only constructs other geometry is not a shape loss when the file
 holds that geometry. The writer charges
@@ -1571,8 +1622,19 @@ values have endpoint multiplicity `degree + 1`, interior multiplicity `degree`,
 and a control count that forms an integral number of degree-sized spans.
 ISO 10303-42 admits a multiplicity of `degree + 1` at the two end knots only and
 of at most `degree` at an interior knot. The writer states an interior join of
-multiplicity `degree + 1` between two equal poles, or between two equal rows or
-columns of poles, as one pole and the multiplicity `degree`.
+multiplicity `degree + 1` between two poles at one place, or between two such
+rows or columns of poles, as the first pole and the multiplicity `degree`. Poles
+are at one place within 0.01 mm, and within `1e-9` in a parameter plane. Two
+such poles with weights in one ratio scale the weights of all poles after the
+join by that ratio. Weights that depart from one ratio
+by a share count as a distance of twice that share of the extent of the poles. A
+curve, a surface or a pcurve with an interior join of poles further apart, or
+with a weight that is not positive, has no STEP record: the writer leaves the
+carrier out and reports it. Such a join parts the carrier in pieces, and each
+piece has a record. An edge, a face or a pcurve use that lies on one piece is
+written over that piece, with the parameters of the carrier. The writer finds
+the piece of a face from the pcurves of its bounds, or else from points of its
+edges. An edge or a face that passes over the join is left out.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.
@@ -3132,8 +3194,9 @@ without a placement. The writer reports each other measure with
 a basis that is not a validation value, a state target, a target that names
 no bodies or does not resolve, a product definition that is not written,
 bodies that are not all bodies of one product definition, or a target body
-that is not written, is written in a placement, or whose items are outside
-the definition's shape representations. It reports the precision of a written
+that is not written, is written in a placement or as its image under a scale
+or a reflection, since a measure of bodies holds in their own coordinates, or
+whose items are outside the definition's shape representations. It reports the precision of a written
 measure with `validation.declared-measure-precision-omitted`.
 
 A shape representation contains at least one representation item. In a
@@ -3994,7 +4057,9 @@ with no relationship and is reported.
 A value format is the one that the source states, or `NR2 x.y` with the digits
 of the written nominal as `x` and the decimals of the one presentation that
 depicts the dimension as `y`. The text of the source is not written where a
-presentation states other decimals.
+presentation states other decimals. An angle has no value format: its decimals
+are those of the shown degrees, and the nominal is in radians. The dimension
+reports the format.
 
 A presentation with one part is an annotation occurrence, and any other is a
 `DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a

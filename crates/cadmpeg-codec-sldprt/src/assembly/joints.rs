@@ -420,11 +420,7 @@ fn named(picks: Vec<Picked>) -> OrderedSelection {
 }
 
 fn unread() -> OrderedSelection {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Current, Picks::Unread)
 }
 
 fn native_name(text: String) -> Option<NativeName> {
@@ -788,12 +784,7 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
                 Pairwise::Rigid => JointKind::Motion {
                     motion: JointMotion::Rigid,
                     axes: None,
-                    offset: JointOffset {
-                        x: None,
-                        y: None,
-                        z: None,
-                        angle: None,
-                    },
+                    offset: JointOffset::new(),
                     limits: Vec::new(),
                     drives: Vec::new(),
                 },
@@ -853,31 +844,22 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
             .push(format!("{label} (alignment word 0)"));
     }
     let joint = Joint {
-        connectors,
-        kind,
         alignment: match record.alignment {
             Some(MateAlignment::Aligned) => Some(Alignment::Aligned),
             Some(MateAlignment::AntiAligned) => Some(Alignment::Opposed),
             Some(MateAlignment::None) | None => None,
         },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Joint::new(connectors, kind)
     };
     Feature {
-        id: feature_id(record),
         name: (!record.name.is_empty()).then(|| record.name.clone()),
         suppressed: record.suppressed.map(Dimension::Literal),
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Joint(Box::new(joint)),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
         native_ref: cadmpeg_ir::native::native_record_id(record.id.clone()),
+        ..Feature::new(
+            feature_id(record),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
+        )
     }
 }
 

@@ -431,6 +431,8 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/dgn_codec", "minimal_v7", &synthetic_dgn_v7_seed())?;
     write_seed("seeds/dgn_codec", "minimal_v8", &synthetic_dgn_v8_seed()?)?;
     write_seed("seeds/catiav4_codec", "minimal", &synthetic_catiav4_seed())?;
+    write_seed("seeds/wire_codec", "minimal", &synthetic_wire_seed())?;
+    write_seed("seeds/scdoc_codec", "minimal", &synthetic_scdoc_seed()?)?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1231,6 +1233,13 @@ fn synthetic_catiav4_seed() -> Vec<u8> {
     out
 }
 
+fn synthetic_wire_seed() -> Vec<u8> {
+    let mut file = [0_u8; 0x30];
+    file[0x0C..0x1F].copy_from_slice(b"Alias PowerAnimator");
+    file[0x24..0x27].copy_from_slice(b"07.");
+    file.to_vec()
+}
+
 fn synthetic_registry_seed() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, 0);
@@ -1696,4 +1705,25 @@ mod tests {
         let bulk = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
         assert_eq!(pad_rse_bulk(bulk.clone(), 12).expect("equal length"), bulk);
     }
+}
+
+fn synthetic_scdoc_seed() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    use zip::write::SimpleFileOptions;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("docProps/app.xml", opts)?;
+        writer.write_all(
+            br#"<?xml version="1.0"?><Properties xmlns="http://www.spaceclaim.com/designDocument/appProperties"><Application>SpaceClaim</Application><LengthType>MM</LengthType><AppVersion>1.0.0.0</AppVersion></Properties>"#,
+        )?;
+        writer.start_file("SpaceClaim/document.xml", opts)?;
+        writer.write_all(
+            br#"<?xml version="1.0" encoding="utf-8"?><Document version="1.610" xmlns="urn:core"><Design Id="0:1" xmlns="urn:nom"><PartDef Id="0:2" /></Design></Document>"#,
+        )?;
+        writer.start_file("SpaceClaim/Geometry/part1bodies.sab", opts)?;
+        writer.write_all(b"ACIS BinaryFileT\x0b\x00\x00\x00\x00\x00\x00\x01\x00")?;
+        writer.finish()?;
+    }
+    Ok(cursor.into_inner())
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission of one FBB variant from several face runs.
 
-use crate::container::{admitted_fbb_variant, fbb_run_ranges};
+use crate::container::fbb_run_ranges;
+use crate::families::scan::admitted_fbb_variant;
 use crate::variant::Variant;
 
 #[test]

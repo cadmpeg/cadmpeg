@@ -26,7 +26,7 @@ use super::super::graph::{
 use super::super::vecmath::{add, components, coordinates, scale};
 use super::edges::ordered_subrange;
 use super::{dot, point3, subtract, vector, CurvePlan, HelixPlan, TransferPlan, POINT_TOLERANCE};
-use crate::analytic::azimuth_sense;
+use crate::analytic::{azimuth_sense, ChartMap};
 use crate::families::freeform::rolling_ball_patch::{fit_profile, PROFILE_FIT_TOLERANCE_MM};
 use crate::math::{distance, unit_vector};
 use crate::nurbs::reverse_nurbs_curve;
@@ -388,9 +388,9 @@ pub(super) fn neutral_pcurve_point(
     surface: &B5Surface,
     rolling_ball_width: Option<PositiveLength>,
 ) -> Point2 {
-    match surface {
+    let map = match surface {
         B5Surface::Cylinder { angular_scale, .. } => {
-            Point2::new(point[0] / angular_scale.get(), point[1])
+            ChartMap::arc_lengths(1.0, [angular_scale.get(), 1.0])
         }
         B5Surface::Cone {
             frame,
@@ -400,10 +400,11 @@ pub(super) fn neutral_pcurve_point(
             slant_shift,
             angular_scale,
             ..
-        } => Point2::new(
-            azimuth_sense(frame, Vector3::from(components(direction_y))) * point[0]
-                / angular_scale.get(),
-            (point[1] - slant_shift.get() - slant_range.lower()) * radial_angle.get().sin(),
+        } => ChartMap::cone(
+            azimuth_sense(frame, Vector3::from(components(direction_y))),
+            *angular_scale,
+            slant_shift.get() + slant_range.lower(),
+            radial_angle.get(),
         ),
         B5Surface::Torus {
             major_scale,
@@ -411,23 +412,21 @@ pub(super) fn neutral_pcurve_point(
             frame,
             direction_y,
             ..
-        } => Point2::new(
-            azimuth_sense(frame, Vector3::from(direction_y.get())) * point[0] / major_scale.get(),
-            point[1] / minor_scale.get(),
+        } => ChartMap::arc_lengths(
+            azimuth_sense(frame, Vector3::from(direction_y.get())),
+            [major_scale.get(), minor_scale.get()],
         ),
         B5Surface::Sphere {
             construction_radius,
             ..
-        } => Point2::new(
-            point[0] / construction_radius.get(),
-            point[1] / construction_radius.get(),
+        } => ChartMap::arc_lengths(1.0, [construction_radius.get(); 2]),
+        B5Surface::RollingBall { .. } => ChartMap::arc_lengths(
+            1.0,
+            [1.0, rolling_ball_width.map_or(1.0, PositiveLength::get)],
         ),
-        B5Surface::RollingBall { .. } => Point2::new(
-            point[0],
-            point[1] / rolling_ball_width.map_or(1.0, PositiveLength::get),
-        ),
-        _ => Point2::new(point[0], point[1]),
-    }
+        _ => ChartMap::IDENTITY,
+    };
+    map.point(point).into()
 }
 
 pub(super) fn parameterized_lift(
@@ -812,7 +811,7 @@ pub(super) fn emit_pcurves(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     graph: &B5Graph,
     plan: &TransferPlan,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<PcurveUses, cadmpeg_core::CodecError> {
     let pcurve_plan = &plan.pcurve_plan;
     let mut occurrence_groups =

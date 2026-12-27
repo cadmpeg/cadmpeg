@@ -753,7 +753,7 @@ witness = "code:crates/cadmpeg-codec-freecad/src/lib.rs:1115"
 # published document.
 [format.sldprt]
 complete = false
-aliases = ["sldasm"]
+aliases = ["sldasm", "slddrw"]
 
 [[dialect]]
 # `SldprtDialect::from_declaration` owns the identity boundary and
@@ -2353,3 +2353,89 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the CATIA V4 model framing"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-catiav4/src/container.rs"
+
+# Autodesk Alias (.wire)
+# --------------------------------------------------------------------------
+# An Autodesk Alias .wire binary model file carries a 12-byte opaque prefix,
+# an ASCII product banner at offset 0x0C (`Alias PowerAnimator` or
+# `Alias Studio`), and an ASCII version token starting at offset 0x24/0x25.
+# Four version signatures are published in PRONOM (`fmt/1916`, `fmt/1170`,
+# `fmt/1171`, `fmt/1175`).
+[format.wire]
+complete = false
+
+[[dialect]]
+id = "wire:poweranimator-7"
+title = "Alias PowerAnimator Wire Format 7"
+discriminants = { product = "Alias PowerAnimator", version = "07.", pronom_puid = "fmt/1916" }
+witness = "spec:docs/formats/wire.md"
+
+[[dialect]]
+id = "wire:studio-8.5"
+title = "Alias Studio Wire Format 8.5"
+discriminants = { product = "Alias Studio", version = "8.5", pronom_puid = "fmt/1170" }
+witness = "spec:docs/formats/wire.md"
+
+[[dialect]]
+id = "wire:poweranimator-9.0"
+title = "Alias PowerAnimator Wire Format 9.0"
+discriminants = { product = "Alias PowerAnimator", version = "9.0", pronom_puid = "fmt/1171" }
+witness = "spec:docs/formats/wire.md"
+
+[[dialect]]
+id = "wire:studio-9.0"
+title = "Alias Studio Wire Format 9.0"
+discriminants = { product = "Alias Studio", version = "9.0", pronom_puid = "fmt/1175" }
+witness = "spec:docs/formats/wire.md"
+
+[[dialect]]
+id = "wire:unknown"
+unknown_kind = "recovered-residual"
+title = "Alias product banner with an unclassified version string"
+discriminants = { product = "Alias PowerAnimator or Alias Studio", version = "outside {7, 8.5, 9.0}" }
+witness = "code:crates/cadmpeg-codec-wire/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Ansys SpaceClaim and Discovery (.scdoc, .scdocx, .dsco)
+# --------------------------------------------------------------------------
+# SpaceClaim and Discovery documents are OPC/ZIP packages carrying
+# `SpaceClaim/document.xml` with root `<Document xmlns="urn:core">`. Discovery
+# packages add `SpaceClaim/Discovery/` payloads (or declare `Ansys Discovery`
+# in `docProps/app.xml`); SpaceClaim packages carry either ACIS `.sab` or
+# Parasolid `.x_b` geometry streams.
+[format.scdoc]
+complete = false
+
+[[dialect]]
+id = "scdoc:acis"
+title = "Ansys SpaceClaim OPC package with ACIS geometry (.scdoc)"
+discriminants = { container = "OPC/ZIP with SpaceClaim/document.xml", discovery = "absent", geometry_kernel = "ACIS .sab" }
+witness = "spec:docs/formats/scdoc.md"
+
+[[dialect]]
+id = "scdoc:parasolid"
+title = "Ansys SpaceClaim OPC package with Parasolid geometry (.scdocx)"
+discriminants = { container = "OPC/ZIP with SpaceClaim/document.xml", discovery = "absent", geometry_kernel = "Parasolid .x_b" }
+witness = "spec:docs/formats/scdoc.md"
+
+[[dialect]]
+id = "scdoc:dsco"
+title = "Ansys Discovery OPC package (.dsco)"
+discriminants = { container = "OPC/ZIP with SpaceClaim/document.xml", discovery = "SpaceClaim/Discovery/ or Application=Ansys Discovery" }
+witness = "spec:docs/formats/scdoc.md"
+
+[[dialect]]
+id = "scdoc:generic"
+title = "SpaceClaim OPC package without recognized geometry kernel marker"
+discriminants = { container = "OPC/ZIP with SpaceClaim/document.xml", discovery = "absent", geometry_kernel = "absent or unrecognized" }
+witness = "spec:docs/formats/scdoc.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# the SpaceClaim/Discovery OPC package grammar.
+id = "scdoc:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SpaceClaim/Discovery OPC package identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-scdoc/src/container.rs"

@@ -106,6 +106,10 @@ names = [
     "StepSchema",
     "RegionShells",
     "ShellRoles",
+    "ArchiveRoots",
+    "ArchiveRootSource",
+    "ArchiveRootChoice",
+    "ArchiveRootKind",
 ]
 fuzz = "required"
 
@@ -208,3 +212,15 @@ id = "catiav4"
 names = ["CatiaV4Codec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls CatiaV4Codec directly"
+
+[[crate]]
+id = "wire"
+names = ["WireCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls WireCodec directly"
+
+[[crate]]
+id = "scdoc"
+names = ["ScdocCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls ScdocCodec directly"
