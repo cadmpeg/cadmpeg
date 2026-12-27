@@ -930,6 +930,24 @@ pub(crate) fn kind_type(kind: &ValueKind, found: Type) -> Result<(), String> {
     }
 }
 
+/// Whether a decoded parameter expression type-checks against its declared
+/// kind (§5.13). Each reference must have a known neutral kind. No cache is
+/// required, and this check does not evaluate the expression.
+#[must_use]
+pub fn parameter_expression_matches<'a, R>(
+    node: &Node<R>,
+    kind: &ValueKind,
+    kind_of: &dyn Fn(&R) -> Option<&'a ValueKind>,
+) -> bool {
+    check_types(node, ExpressionSite::Parameter, &|reference| {
+        kind_of(reference)
+            .and_then(Type::of_kind)
+            .ok_or_else(|| "the reference has no neutral kind".to_owned())
+    })
+    .and_then(|found| kind_type(kind, found))
+    .is_ok()
+}
+
 /// A cache as an expression value of the declared kind, or `None` where the
 /// two do not agree.
 pub fn cache_value(kind: &ValueKind, cache: &ParameterValue) -> Option<Value> {

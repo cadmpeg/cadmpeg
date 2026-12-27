@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
 use cadmpeg_core::text::number_length;
+use cadmpeg_ir::changes::Literal;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::dimension::{Dimension, RefTarget};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -15,7 +16,6 @@ use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId, Paramete
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
-use cadmpeg_ir::edit::Literal;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::queries::history::DependencyNode;
 use cadmpeg_ir::queries::EditError;

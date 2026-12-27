@@ -1,21 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edit helpers and resolvers of the design layer (§4 of the CADIR v11
+//! Operations that change the design layer of a document (§4 of the CADIR v11
 //! specification).
-//!
-//! The resolvers read a value through the configuration that applies:
-//! [`dimension_value`](crate::CadIr::dimension_value) resolves a bound
-//! dimension from its parameter's cache,
-//! [`is_stateless`](crate::CadIr::is_stateless) decides which features have
-//! evaluations, and
-//! [`effective_transform`](crate::CadIr::effective_transform),
-//! [`effective_visibility`](crate::CadIr::effective_visibility),
-//! [`effective_suppression`](crate::CadIr::effective_suppression), and
-//! [`effective_display_color`](crate::CadIr::effective_display_color)
-//! resolve an instance's placement, visibility, and colour. They read any
-//! document.
-//!
-//! [`CadIr::design_dependencies`](crate::CadIr::design_dependencies) indexes
-//! the history, dependency edges, and states for read-only queries.
 //!
 //! The edit helpers are the methods of an [`Editor`], which
 //! [`CadIr::edit`](crate::CadIr::edit) returns over a document with the
@@ -46,12 +31,9 @@ mod removal;
 #[cfg(test)]
 mod tests;
 
-use crate::design::expr::Node;
-use crate::design::expr_eval::{check_types, kind_type, ExpressionSite, Type};
 use crate::design::feature::FeatureDefinition;
 use crate::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
 use crate::design::refs::Member;
-use crate::design::units::ValueKind;
 use crate::document::Design;
 use crate::ids::ProductDefinitionId;
 use crate::queries::EditError;
@@ -59,24 +41,6 @@ use crate::report::check::{Finding, ValidationReport};
 use crate::report::strictness::Strictness;
 use crate::report::Severity;
 use crate::CadIr;
-
-/// Whether a decoded parameter expression type-checks against its declared
-/// kind (§5.13). Each reference must have a known neutral kind. No cache is
-/// required, and this check does not evaluate the expression.
-#[must_use]
-pub fn parameter_expression_matches<'a, R>(
-    node: &Node<R>,
-    kind: &ValueKind,
-    kind_of: &dyn Fn(&R) -> Option<&'a ValueKind>,
-) -> bool {
-    check_types(node, ExpressionSite::Parameter, &|reference| {
-        kind_of(reference)
-            .and_then(Type::of_kind)
-            .ok_or_else(|| "the reference has no neutral kind".to_owned())
-    })
-    .and_then(|found| kind_type(kind, found))
-    .is_ok()
-}
 
 /// A literal value for [`Editor::set_dimension`]: a number in its authored
 /// unit, a Boolean, or a text. An integer is a whole number with no unit.

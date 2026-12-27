@@ -8,6 +8,7 @@ use super::{
     after, arrangement, cache, configuration, definition, feature, id, length, length_override,
     measure, mm, neutral, parameter_id, real, reference, timeline,
 };
+use crate::changes::Literal;
 use crate::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
@@ -15,7 +16,6 @@ use crate::design::dimension::{Dimension, ParameterRef};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
-use crate::edit::Literal;
 use crate::queries::EditError;
 use crate::scalar::Length;
 use crate::CadIr;

@@ -34,6 +34,7 @@ pub mod assets;
 pub mod attributes;
 pub mod bounds;
 pub(crate) mod bytes;
+pub mod changes;
 pub mod codec;
 pub mod compare;
 pub mod container;
@@ -47,7 +48,6 @@ pub mod document;
 #[doc(hidden)]
 pub mod draft;
 pub mod drawings;
-pub mod edit;
 #[doc(hidden)]
 pub mod eval;
 pub mod examples;

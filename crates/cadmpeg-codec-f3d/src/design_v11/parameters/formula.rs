@@ -11,10 +11,10 @@ use cadmpeg_ir::design::expr::{
     format_number, parse, AddOp, BinaryOp, Constant, Expression, ExpressionDialect,
     ExpressionToken, Function, MulOp, Neutral, Node, UnaryOp, WriterExpression,
 };
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::Unit;
-use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use crate::design::parameters::lex::{function, lex, Kind};

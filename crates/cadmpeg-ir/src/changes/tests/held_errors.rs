@@ -4,11 +4,11 @@
 
 use super::super::added_errors;
 use super::{cache, errors_only, feature, id, mm, operation, parameter_id, real, timeline};
+use crate::changes::Literal;
 use crate::design::container::{Container, Rollback};
 use crate::design::feature::FeatureOperation;
 use crate::design::parameter::ParameterValue;
 use crate::design::refs::Member;
-use crate::edit::Literal;
 use crate::queries::EditError;
 use crate::report::check::{Check, Finding, RuleName};
 use crate::report::Severity;
