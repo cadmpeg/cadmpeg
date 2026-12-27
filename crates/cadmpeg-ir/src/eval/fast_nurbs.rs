@@ -1393,6 +1393,17 @@ fn contract_from_patch_fixed<
     }
     let [u_basis, v_basis] = bases;
     let reference = patch.poles[u_basis.largest()][v_basis.largest()];
+    let mut v_lv = [[0.0_f64; V_SUP]; L];
+    let mut v_ab = [[0.0_f64; V_SUP]; L];
+    for level in 0..L {
+        let src = &v_basis.levels[level][..V_SUP];
+        v_lv[level].copy_from_slice(src);
+        if !(S == 1 && L == 1) {
+            for (dst, &val) in v_ab[level].iter_mut().zip(src) {
+                *dst = val.abs();
+            }
+        }
+    }
     let mut sums = [Lanes::default(); S];
     if RATIONAL {
         for a in 0..U_SUP {
@@ -1407,7 +1418,7 @@ fn contract_from_patch_fixed<
                 let my = sy.abs();
                 let mz = sz.abs();
                 if S == 1 && L == 1 {
-                    let blend = v_basis.levels[0][b];
+                    let blend = v_lv[0][b];
                     along[0].sum[0] += blend * sx;
                     along[0].sum[1] += blend * sy;
                     along[0].sum[2] += blend * sz;
@@ -1417,8 +1428,8 @@ fn contract_from_patch_fixed<
                     along[0].magnitude[2] += blend * mz;
                 } else {
                     for (level, along) in along.iter_mut().enumerate() {
-                        let blend = v_basis.levels[level][b];
-                        let mag = blend.abs();
+                        let blend = v_lv[level][b];
+                        let mag = v_ab[level][b];
                         along.sum[0] += blend * sx;
                         along.sum[1] += blend * sy;
                         along.sum[2] += blend * sz;
@@ -1439,9 +1450,29 @@ fn contract_from_patch_fixed<
                 sums[0].magnitude[0] += blend * along[0].magnitude[0];
                 sums[0].magnitude[1] += blend * along[0].magnitude[1];
                 sums[0].magnitude[2] += blend * along[0].magnitude[2];
+            } else if S == 6 && L == 3 {
+                let u0 = u_basis.levels[0][a];
+                let u1 = u_basis.levels[1][a];
+                let u2 = u_basis.levels[2][a];
+                let au0 = u0.abs();
+                let au1 = u1.abs();
+                let au2 = u2.abs();
+                sums[0].add_with_mag::<true>(u0, au0, &along[0]);
+                sums[1].add_with_mag::<true>(u1, au1, &along[0]);
+                sums[2].add_with_mag::<true>(u0, au0, &along[1]);
+                sums[3].add_with_mag::<true>(u2, au2, &along[0]);
+                sums[4].add_with_mag::<true>(u1, au1, &along[1]);
+                sums[5].add_with_mag::<true>(u0, au0, &along[2]);
             } else {
+                let mut u_lv = [0.0_f64; L];
+                let mut u_ab = [0.0_f64; L];
+                for level in 0..L {
+                    let val = u_basis.levels[level][a];
+                    u_lv[level] = val;
+                    u_ab[level] = val.abs();
+                }
                 for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
-                    sum.add::<true>(u_basis.levels[u_level][a], &along[v_level]);
+                    sum.add_with_mag::<true>(u_lv[u_level], u_ab[u_level], &along[v_level]);
                 }
             }
         }
@@ -1454,10 +1485,10 @@ fn contract_from_patch_fixed<
         for level in 0..L {
             let mut s = 0.0_f64;
             let mut m = 0.0_f64;
-            for &value in &v_basis.levels[level][..V_SUP] {
-                s += value;
+            for (&val, &ab) in v_lv[level].iter().zip(&v_ab[level]) {
+                s += val;
                 if !(S == 1 && L == 1) {
-                    m += value.abs();
+                    m += ab;
                 }
             }
             unit_sum[level] = s;
@@ -1475,7 +1506,7 @@ fn contract_from_patch_fixed<
                 let ady = dy.abs();
                 let adz = dz.abs();
                 if S == 1 && L == 1 {
-                    let blend = v_basis.levels[0][b];
+                    let blend = v_lv[0][b];
                     along_sum[0][0] += blend * dx;
                     along_sum[0][1] += blend * dy;
                     along_sum[0][2] += blend * dz;
@@ -1484,8 +1515,8 @@ fn contract_from_patch_fixed<
                     along_mag[0][2] += blend * adz;
                 } else {
                     for level in 0..L {
-                        let blend = v_basis.levels[level][b];
-                        let mag = blend.abs();
+                        let blend = v_lv[level][b];
+                        let mag = v_ab[level][b];
                         along_sum[level][0] += blend * dx;
                         along_sum[level][1] += blend * dy;
                         along_sum[level][2] += blend * dz;
@@ -1504,10 +1535,41 @@ fn contract_from_patch_fixed<
                 sums[0].magnitude[0] += blend * along_mag[0][0];
                 sums[0].magnitude[1] += blend * along_mag[0][1];
                 sums[0].magnitude[2] += blend * along_mag[0][2];
+            } else if S == 6 && L == 3 {
+                let u0 = u_basis.levels[0][a];
+                let u1 = u_basis.levels[1][a];
+                let u2 = u_basis.levels[2][a];
+                let au0 = u0.abs();
+                let au1 = u1.abs();
+                let au2 = u2.abs();
+                for (sum, (blend, mag, v_level)) in sums.iter_mut().zip([
+                    (u0, au0, 0),
+                    (u1, au1, 0),
+                    (u0, au0, 1),
+                    (u2, au2, 0),
+                    (u1, au1, 1),
+                    (u0, au0, 2),
+                ]) {
+                    sum.sum[0] += blend * along_sum[v_level][0];
+                    sum.sum[1] += blend * along_sum[v_level][1];
+                    sum.sum[2] += blend * along_sum[v_level][2];
+                    sum.sum[3] += blend * unit_sum[v_level];
+                    sum.magnitude[0] += mag * along_mag[v_level][0];
+                    sum.magnitude[1] += mag * along_mag[v_level][1];
+                    sum.magnitude[2] += mag * along_mag[v_level][2];
+                    sum.magnitude[3] += mag * unit_mag[v_level];
+                }
             } else {
+                let mut u_lv = [0.0_f64; L];
+                let mut u_ab = [0.0_f64; L];
+                for level in 0..L {
+                    let val = u_basis.levels[level][a];
+                    u_lv[level] = val;
+                    u_ab[level] = val.abs();
+                }
                 for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
-                    let blend = u_basis.levels[u_level][a];
-                    let mag = blend.abs();
+                    let blend = u_lv[u_level];
+                    let mag = u_ab[u_level];
                     sum.sum[0] += blend * along_sum[v_level][0];
                     sum.sum[1] += blend * along_sum[v_level][1];
                     sum.sum[2] += blend * along_sum[v_level][2];
