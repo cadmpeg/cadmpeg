@@ -30,6 +30,7 @@ default = [
   "creo",
   "dgn",
   "dwg",
+  "dxf",
   "edrawings",
   "f3d",
   "fcstd",
@@ -71,6 +72,7 @@ catiav4 = ["cadmpeg-registry/catiav4"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwg = ["cadmpeg-registry/dwg"]
+dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
