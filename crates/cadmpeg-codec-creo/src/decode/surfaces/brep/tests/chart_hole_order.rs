@@ -119,7 +119,7 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
                 incidence: &incidence,
                 vertices: &points,
                 native_pcurves: &NativePcurveCandidates::new(),
-                two_chart_pcurves: &[],
+                chart_paths: &crate::curve::ChartPaths::default(),
                 curves: NativeCurveEvidence {
                     model_curves: &curves,
                     curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
