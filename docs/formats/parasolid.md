@@ -1602,7 +1602,10 @@ carries lists its supports in rail order: the support whose contact is the
 runs from its first support as the FIN and intersection SP_CURVEs on the
 blend state `s`. The rail order is read at the spine parameters nearest the
 vertices of the blend's FACEs; a construction whose sections there do not
-evaluate, or disagree, keeps the serialized order. The source record retains both
+evaluate, or disagree, keeps the serialized order. Where the spine carrier has a
+cache-fit tolerance above the linear tolerance, its nodes between those
+parameters come first, because the carrier passes the ball centre at its nodes
+only. The source record retains both
 signed support offsets and both dimensionless thumb weights in serialized
 support order.
 
@@ -1633,7 +1636,7 @@ For an offset-intersection spine, each complete spine-side pcurve maps the spine
 
 For an intersection CHART_s point on a constant-radius BLEND_SURF, the nearest resolved spine point over the complete active knot domain supplies an initial `t`. The normalized ball-centre-to-chart vector supplies the initial section direction. Its signed angle from `E0` about `T`, divided by `α`, supplies an initial `s`, including integral-turn alternatives. When this pair does not reproduce the chart within `chordal_error`, coupled least-squares refinement minimizes the three-dimensional canal residual in `(t,s)`. Each accepted refinement step decreases squared model-space distance; backtracking rejects an increasing step, and a finite NURBS spine domain bounds `t`. The derived `(t,s)` lane transfers only when the spine is an evaluable line or NURBS carrier, both support contact points resolve, and forward canal evaluation reproduces every CHART_s point within `chordal_error`. Continuation seeds select between equal-distance spine branches after the first chart point; they do not restrict the closest-point domain.
 
-A row of the spine chart gives the contact `Q_i` on a support only where the distance from `Q_i` to `C` is `r` within the cache-fit tolerance of the spine carrier. The rows of a coarse spine can name another point of the support; the contact there is solved from the support and `C`. A wrong contact beside the end of a blend whose two rails meet there also inverts `a(t)`, and `s = 1` then names the other rail.
+A row of the spine chart gives the contact `Q_i` on a support only where the distance from `Q_i` to `C` is `r` within the linear tolerance. The rows of a coarse spine can name another point of the support; the contact there is solved from the support and `C`, and the row stands only where that solve has no contact. A wrong contact beside the end of a blend whose two rails meet there also inverts `a(t)`, and `s = 1` then names the other rail.
 
 A nested circular-blend support obtains its contact direction from the closest spine station and the nearest admissible section-angle branch, including both section boundaries. The section angle sets the contact direction in the section plane, and the component of the station-to-centre direction along the spine tangent stays. At a station whose radial is not normal to the spine tangent, such as a vertex of a degree-1 spine, the contact is the point of the station ball toward the outer ball centre when the angle lies on the section arc. This construction-specific contact solve precedes general surface inversion. Canonical grid search is not recursively entered while evaluating a nested support; failure of the construction-specific solve rejects that nested evaluation and leaves the bounded grid fallback to the outer inverse.
 
