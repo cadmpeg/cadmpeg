@@ -14,7 +14,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeProfileResolution, SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeProfileResolution,
+    SketchCurveSelectionResolution,
 };
 use crate::design::sketches::{Sketch, SketchEntity, SketchFrame, SketchGeometry};
 use crate::loss::F3dLossCode;
@@ -168,14 +169,16 @@ fn bound_scopes(
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: Operands::held(&[]),
-                    profile_curves: &[],
-                    placements,
-                    curve_identities: curves,
-                    sketches: &sketches,
-                    sketch_entities: entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: EntitySelectionPathResolution {
+                        operands: Operands::held(&[]),
+                        profile_curves: &[],
+                        placements,
+                        curve_identities: curves,
+                        sketches: &sketches,
+                        sketch_entities: entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities,
@@ -600,14 +603,16 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: Operands::held(&[]),
-                    profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: EntitySelectionPathResolution {
+                        operands: Operands::held(&[]),
+                        profile_curves: &[],
+                        placements: &[],
+                        curve_identities: &curves,
+                        sketches: &sketches,
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &entities,

@@ -150,7 +150,7 @@ impl CadIr {
                     ConfiguredParameter {
                         expression,
                         value,
-                        overridden,
+                        ..ConfiguredParameter::new(overridden)
                     },
                 )
             })
@@ -220,6 +220,7 @@ impl CadIr {
                 ConfiguredFeature {
                     suppressed,
                     definition,
+                    ..ConfiguredFeature::new()
                 },
             );
         }

@@ -56,8 +56,8 @@ pub fn add_procedural_curve(
     use crate::ids::{CurveId, ProceduralCurveId};
     let construction = ProceduralCurveId::mint(format!("test:model:construction#{key}")).unwrap();
     let side = |pcurve: Option<crate::geometry::pcurve::PcurveGeometry>| IntcurveSupportSide {
-        surface: None,
         pcurve: pcurve.map(SupportPcurve::from),
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::try_new(
         [side(pcurve), side(None)],
@@ -73,15 +73,13 @@ pub fn add_procedural_curve(
             cache: None,
         },
     ));
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint(format!("test:model:curve#{key}")).unwrap(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint(format!("test:model:curve#{key}")).unwrap(),
+        CurveGeometry::Procedural {
             construction,
             cache,
         },
-        source_object: None,
-    });
+    ));
 }
 
 pub fn given_up(ir: CadIr) -> (DecodeResult, Vec<LossNote>) {

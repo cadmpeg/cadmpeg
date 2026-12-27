@@ -9,8 +9,8 @@ use super::{fixture_of, lifted, OWNER, STREAM, TOLERANCE, UP};
 use crate::design::extrude_travel::TravelSides;
 use crate::design::profile_select::tests::selection_fixtures::loop_selection;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
-    ProfileGeometryWork, SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+    ExtrudeProfileResolution, ProfileGeometryWork, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
@@ -91,14 +91,16 @@ fn bound(
                 sketches: &[],
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
-                    operands: Operands::held(&[]),
-                    profile_curves: selections,
-                    placements: &placements,
-                    curve_identities: &identities,
-                    sketches: &[],
-                    sketch_entities: &[],
-                    spatial_sketches: &spatial_sketches,
-                    spatial_sketch_entities: &entities,
+                    paths: EntitySelectionPathResolution {
+                        operands: Operands::held(&[]),
+                        profile_curves: selections,
+                        placements: &placements,
+                        curve_identities: &identities,
+                        sketches: &[],
+                        sketch_entities: &[],
+                        spatial_sketches: &spatial_sketches,
+                        spatial_sketch_entities: &entities,
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &[],

@@ -638,9 +638,10 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
                     .and_then(|_| face_cap(&frame, &preceding_planes.index, face, tolerance));
                 match outline
                     .as_ref()
-                    .and_then(|outline| interior_point(outline, tolerance))
+                    .and_then(|outline| outline.deepest_point(tolerance))
+                    .filter(|(_, room)| *room > FACE_CLEARANCE * tolerance)
                 {
-                    Some(point) => {
+                    Some((point, _)) => {
                         if caps.iter().any(|cap| cap.contains(point)) {
                             selected.push(face);
                             outlines.extend(outline);
@@ -690,11 +691,13 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
                 return CapReading::Capped;
             }
             let cap_area: f64 = caps.iter().map(|cap| cap.area).sum();
+            let around: f64 = caps.iter().map(Cap::perimeter).sum();
+            let area_slack = AREA_AGREEMENT * cap_area + tolerance * around;
             let repeats_caps = |faces: &[i64], outlines: &[Cap]| {
                 let area: f64 = outlines.iter().map(|outline| outline.area).sum();
                 faces.len() == members
                     && resolved.iter().all(|face| faces.contains(face))
-                    && (area - cap_area).abs() <= AREA_AGREEMENT * cap_area.max(1.0)
+                    && (area - cap_area).abs() <= area_slack
                     && face_outlines_cover_caps(&caps, outlines, tolerance)
             };
             if !repeats_caps(&selected, &outlines) {
@@ -875,28 +878,6 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .iter()
             .flat_map(|cap| cap.corners.iter())
             .any(|corner| inside_the_face(*corner))
-}
-
-fn interior_point(face: &Cap, tolerance: f64) -> Option<Point2> {
-    let [low, high] = points_bounds(face.loops.iter().flatten().copied())?;
-    let mut best: Option<(Point2, f64)> = None;
-    for i in 1..FACE_SAMPLE_GRID {
-        for j in 1..FACE_SAMPLE_GRID {
-            let point = Point2::new(
-                low.u + (high.u - low.u) * f64::from(i) / f64::from(FACE_SAMPLE_GRID),
-                low.v + (high.v - low.v) * f64::from(j) / f64::from(FACE_SAMPLE_GRID),
-            );
-            if !face.contains(point) {
-                continue;
-            }
-            let room = face.boundary_distance(point);
-            if best.is_none_or(|(_, most)| room > most) {
-                best = Some((point, room));
-            }
-        }
-    }
-    let (point, room) = best?;
-    (room > FACE_CLEARANCE * tolerance).then_some(point)
 }
 
 #[cfg(test)]

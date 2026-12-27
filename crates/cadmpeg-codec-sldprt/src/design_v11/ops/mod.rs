@@ -8,6 +8,7 @@ pub(super) mod datum;
 mod draft_witness;
 mod dressup;
 mod extrude;
+mod flex;
 mod hole;
 mod offset_witness;
 mod pattern;
@@ -88,7 +89,6 @@ pub(super) struct Out {
     unread: Vec<(FeatureId, &'static str)>,
     table_pattern_unread: Vec<(FeatureId, &'static str)>,
     sketch_pattern_layouts: Vec<(FeatureId, usize)>,
-    sketch_pattern_counts: Vec<(FeatureId, usize, Option<usize>)>,
     native: Vec<FeatureId>,
     pub(super) foreign: Foreign,
     unmeasured_hole_starts: Vec<FeatureId>,
@@ -119,6 +119,8 @@ pub(super) struct Out {
     fillet_distances: Vec<FeatureId>,
     /// The helices whose axis and start follow from their words.
     helix_frames: Vec<FeatureId>,
+    /// The flexes with a trim plane outside their bodies.
+    flex_trims: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -156,19 +158,14 @@ impl Out {
         configured_unread: &[(FeatureId, &'static str)],
     ) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
-        for (feature, points, instances) in &self.sketch_pattern_counts {
-            let instances =
-                instances.map_or_else(|| "unread".to_owned(), |count| count.to_string());
-            notes.push(SldprtLossCode::DesignOperandUnread.note(format!(
-                "{feature}: the skipped instances of a sketch-driven pattern are unread; \
-                 stored sketch points: {points}; stored instances including seed: {instances}"
-            )));
-        }
         for (feature, at) in &self.sketch_pattern_layouts {
             notes.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
                 "{feature}: moSketchPattern_c at +{at}: assume the declared profile component \
-                 and closing reference position define the point layout; the reference selection \
-                 method stays unread"
+                 and closing reference position define the point layout"
+            )));
+            notes.push(SldprtLossCode::DesignSketchPatternWordNative.note(format!(
+                "{feature}: the kind of the reference point and the word after the seeds are \
+                 native options"
             )));
         }
         notes.extend(self.extrudes.notes());
@@ -357,6 +354,15 @@ impl Out {
                 "{} scales store center word 1, which is read as the model origin; the reading \
                  is assumed until stored parts settle it (EV-249): {}",
                 self.origin_centers.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.flex_trims.is_empty() {
+            let features = self.flex_trims.iter();
+            notes.push(SldprtLossCode::DesignFlexTrimNative.note(format!(
+                "{} flexes have a trim plane outside their bodies, whose distance is a native \
+                 option: {}",
+                self.flex_trims.len(),
                 NamedCount::of(features)
             )));
         }
@@ -857,7 +863,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Combine => Some(body::combine(reader)),
         OperationFamily::DeleteBodies => Some(body::delete_bodies(reader)),
         OperationFamily::DeleteFaces => Some(body::delete_faces(reader)),
-        OperationFamily::Flex => Some(body::flex(reader)),
+        OperationFamily::Flex => Some(flex::flex(reader)),
         OperationFamily::MoveFaces => Some(body::move_faces(reader)),
         OperationFamily::ReplaceFaces => Some(body::replace_faces(reader)),
         OperationFamily::Split => Some(body::split(reader)),
