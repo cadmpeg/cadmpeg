@@ -851,7 +851,7 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:writer.edge-interval-dropped` | Edge interval dropped by the solved cache of a reduced non-blend-intersection carrier. |
 | `xt:writer.edge-interval-from-vertices` | Degree-1 B-curve edge without interval reads back bounded by control-polyline points nearest vertices. |
 | `xt:writer.blend-radius-sign-restated` | Blend radius sign restated to match first support's offset side. |
-| `xt:writer.degenerate-curve-omitted` | Edge on a degenerate curve written without a curve. |
+| `xt:writer.degenerate-curve-omitted` | Edge on a degenerate curve written without a curve, or as its vertex where it starts and ends at one. |
 | `xt:writer.polyline-parameter-assumed` | Unparameterized polyline assigned parameter `i` at position `i`. |
 | `xt:writer.sweep-vector-restated` | Non-unit sweep vector normalized to `D/L` with `L * v` parameter scaling. |
 | `xt:writer.offset-extension-restated` | B-spline offset written as `OFFSET_SURF` continuing linearly outside knot rectangle. |

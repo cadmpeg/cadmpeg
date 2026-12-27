@@ -254,15 +254,24 @@ fn record(object: &ObjectRecord, link: LinkOccurrence) -> ProductNodeRecord {
     }
 }
 
-pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
+        && properties
+            .iter()
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| proxy.is_python_class("draftobjects.patharray", "PathArray"))
+}
+
+pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    (object.type_name == "Part::FeaturePython"
         && properties
             .iter()
             .filter(|property| property.name == "Proxy")
             .any(|proxy| {
                 proxy.is_python_class("draftobjects.array", "Array")
                     || proxy.is_python_class("draftobjects.pointarray", "PointArray")
-            })
+            }))
+        || is_draft_path_array(object, properties)
 }
 
 fn array(
@@ -278,8 +287,17 @@ fn array(
     if flag(owned, "ExpandArray")? {
         return Err("ExpandArray keeps their placements in other objects".into());
     }
+    let path_array = document
+        .objects
+        .get(object)
+        .is_some_and(|record| is_draft_path_array(record, owned));
     let target = value(stored(owned, "Base", |property| {
-        Ok(single_link(property, "App::PropertyLink", "Link", "Base")?.cloned())
+        let expected = if path_array && property.type_name == "App::PropertyLinkGlobal" {
+            "App::PropertyLinkGlobal"
+        } else {
+            "App::PropertyLink"
+        };
+        Ok(single_link(property, expected, "Link", "Base")?.cloned())
     }))?
     .flatten();
     let base = target

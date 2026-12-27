@@ -23,6 +23,7 @@ use crate::test_support::{cached_full_decode, link_list_property};
 
 const ARRAY: (&str, &str) = ("draftobjects.array", "Array");
 const POINT_ARRAY: (&str, &str) = ("draftobjects.pointarray", "PointArray");
+const PATH_ARRAY: (&str, &str) = ("draftobjects.patharray", "PathArray");
 
 const LOCATED_COPIES: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 6
@@ -925,4 +926,441 @@ fn an_array_whose_numbers_do_not_give_its_copies_stays_a_place_set() {
         assert!(losses[0].contains(reason), "{}", losses[0]);
         assert_valid_document(ir);
     }
+}
+
+fn global_link(name: &str, target: &str) -> String {
+    format!(
+        r#"<Property name="{name}" type="App::PropertyLinkGlobal"><Link value="{target}"/></Property>"#
+    )
+}
+
+fn path_array_props(base: &str, count: usize, placement: &Frame) -> Vec<String> {
+    vec![
+        format!(
+            r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="" encoded="yes" module="{}" class="{}"/></Property>"#,
+            PATH_ARRAY.0, PATH_ARRAY.1
+        ),
+        global_link("Base", base),
+        format!(
+            r#"<Property name="Count" type="App::PropertyInteger"><Integer value="{count}"/></Property>"#
+        ),
+        flag("Fuse", false),
+        placement.property("Placement"),
+        shape("PathArray"),
+    ]
+}
+
+#[test]
+fn a_path_array_reads_its_copies_from_its_stored_compound() {
+    let base = at([1.0, 0.0, 0.0]);
+    let result = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            (
+                "PathArray",
+                "Part::FeaturePython",
+                path_array_props("Base", 2, &at([0.0, 0.0, 0.0])),
+            ),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("PathArray.Shape.brp", LOCATED_COPIES.as_bytes().to_vec()),
+        ],
+    );
+    let ir = result.ir();
+    assert_eq!(copies(ir, "PathArray").len(), 2);
+    assert!(matches!(
+        operation(ir, "PathArray"),
+        FeatureOperation::PlaceSet(_)
+    ));
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_world(
+        &world_vertices(ir),
+        "Base.Shape.brp",
+        &[[2.0, 0.0, 0.0], [1.0, 5.0, 0.0], [0.0, 11.0, 0.0]],
+    );
+    assert_eq!(refusals(&result), Vec::<String>::new());
+    assert!(losses_of(&result, FreecadLossCode::FeatureNativeKindRetained).is_empty());
+    assert!(losses_of(&result, FreecadLossCode::FeatureNativeValueOmitted).is_empty());
+    assert_eq!(
+        losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated).len(),
+        1
+    );
+    assert_valid_document(ir);
+}
+
+#[test]
+fn a_single_copy_path_array_is_a_place_without_a_layout_loss() {
+    let single = LOCATED_COPIES
+        .replace("Locations 6", "Locations 5")
+        .replace("2 1 1 2 1 4 1 0\n", "")
+        .replace("+2 5 +2 6 *", "+2 5 *");
+    let base = at([1.0, 0.0, 0.0]);
+    let result = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            (
+                "PathArray",
+                "Part::FeaturePython",
+                path_array_props("Base", 1, &at([0.0, 0.0, 0.0])),
+            ),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("PathArray.Shape.brp", single.into_bytes()),
+        ],
+    );
+    let ir = result.ir();
+    assert_eq!(copies(ir, "PathArray").len(), 1);
+    assert!(matches!(
+        operation(ir, "PathArray"),
+        FeatureOperation::Place(_)
+    ));
+    assert_eq!(refusals(&result), Vec::<String>::new());
+    assert!(losses_of(&result, FreecadLossCode::FeatureNativeKindRetained).is_empty());
+    assert!(losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated).is_empty());
+    assert_valid_document(ir);
+}
+
+#[test]
+fn a_path_array_of_a_path_array_places_the_inner_definition() {
+    let base = at([0.0, 0.0, 0.0]);
+    let inner_shape = LOCATED_COPIES
+        .replace("2 1 1 2 1 3 1 0", "2 3 1 0")
+        .replace("2 1 1 2 1 4 1 0", "2 4 1 0");
+    let outer_shape = LOCATED_COPIES
+        .replace("Locations 6", "Locations 5")
+        .replace("2 1 1 2 1 4 1 0\n", "")
+        .replace("+2 5 +2 6 *", "+2 5 *")
+        .replace("2 1 1 2 1 3 1 0", "2 3 1 0");
+    let outer = vec![
+        format!(
+            r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="" encoded="yes" module="{}" class="{}"/></Property>"#,
+            PATH_ARRAY.0, PATH_ARRAY.1
+        ),
+        global_link("Base", "Inner"),
+        r#"<Property name="Count" type="App::PropertyInteger"><Integer value="1"/></Property>"#
+            .to_owned(),
+        flag("Fuse", false),
+        base.property("Placement"),
+        shape("Outer"),
+    ];
+    let inner = vec![
+        format!(
+            r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="" encoded="yes" module="{}" class="{}"/></Property>"#,
+            PATH_ARRAY.0, PATH_ARRAY.1
+        ),
+        global_link("Base", "Base"),
+        r#"<Property name="Count" type="App::PropertyInteger"><Integer value="2"/></Property>"#
+            .to_owned(),
+        flag("Fuse", false),
+        base.property("Placement"),
+        shape("Inner"),
+    ];
+    let result = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            ("Inner", "Part::FeaturePython", inner),
+            ("Outer", "Part::FeaturePython", outer),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("Inner.Shape.brp", inner_shape.into_bytes()),
+            ("Outer.Shape.brp", outer_shape.into_bytes()),
+        ],
+    );
+    let ir = result.ir();
+    assert_eq!(refusals(&result), Vec::<String>::new());
+    assert_eq!(copies(ir, "Inner").len(), 2);
+    assert_eq!(copies(ir, "Outer").len(), 1);
+    assert_valid_document(ir);
+}
+
+#[test]
+fn a_path_array_rejects_fused_taken_or_reversed_copies() {
+    let base = at([0.0, 0.0, 0.0]);
+    let identity_copies = LOCATED_COPIES
+        .replace("2 1 1 2 1 3 1 0", "2 3 1 0")
+        .replace("2 1 1 2 1 4 1 0", "2 4 1 0");
+    let reversed_copies = identity_copies.replace("+2 5 +2 6 *", "-2 5 -2 6 *");
+
+    let mut fused = path_array_props("Base", 2, &base);
+    fused[3] = flag("Fuse", true);
+    let fused_result = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            ("PathArray", "Part::FeaturePython", fused),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("PathArray.Shape.brp", identity_copies.as_bytes().to_vec()),
+        ],
+    );
+    assert_eq!(refusals(&fused_result).len(), 1);
+    assert!(refusals(&fused_result)[0].contains("Fuse"));
+
+    let taken_result = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            (
+                "PathArray",
+                "Part::FeaturePython",
+                path_array_props("Base", 2, &base),
+            ),
+            (
+                "Cut",
+                "Part::Cut",
+                vec![link("Base", "Base"), link("Tool", "PathArray")],
+            ),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("PathArray.Shape.brp", identity_copies.as_bytes().to_vec()),
+        ],
+    );
+    assert_eq!(refusals(&taken_result).len(), 1);
+    assert!(refusals(&taken_result)[0].contains("takes its shape"));
+
+    let reversed_result = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            (
+                "PathArray",
+                "Part::FeaturePython",
+                path_array_props("Base", 2, &base),
+            ),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("PathArray.Shape.brp", reversed_copies.into_bytes()),
+        ],
+    );
+    assert_eq!(refusals(&reversed_result).len(), 1);
+    assert!(refusals(&reversed_result)[0].contains("more than one shape"));
+}
+
+#[test]
+fn a_regular_draft_array_still_requires_a_local_base_link() {
+    let base = at([0.0, 0.0, 0.0]);
+    let mut properties = vec![
+        format!(
+            r#"<Property name="Proxy" type="App::PropertyPythonObject"><Python value="" encoded="yes" module="{}" class="{}"/></Property>"#,
+            ARRAY.0, ARRAY.1
+        ),
+        global_link("Base", "Base"),
+        r#"<Property name="Count" type="App::PropertyInteger"><Integer value="2"/></Property>"#
+            .to_owned(),
+        base.property("Placement"),
+        shape("Array"),
+    ];
+    let identity_copies = LOCATED_COPIES
+        .replace("2 1 1 2 1 3 1 0", "2 3 1 0")
+        .replace("2 1 1 2 1 4 1 0", "2 4 1 0");
+    properties.push(flag("Fuse", false));
+    let result = decode_result(
+        &[
+            (
+                "Base",
+                "Part::Feature",
+                vec![shape("Base"), base.property("Placement")],
+            ),
+            ("Array", "Part::FeaturePython", properties),
+        ],
+        &[
+            (
+                "Base.Shape.brp",
+                located_vertex(&base, [1.0, 0.0, 0.0]).into_bytes(),
+            ),
+            ("Array.Shape.brp", identity_copies.into_bytes()),
+        ],
+    );
+    assert_eq!(refusals(&result).len(), 1);
+    assert!(refusals(&result)[0].contains("App::PropertyLink"));
+}
+
+fn material_list_v2(diffuse_colors: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&u32::try_from(diffuse_colors.len()).unwrap().to_le_bytes());
+    for &diffuse in diffuse_colors {
+        for packed in [0x3333_33ff_u32, diffuse, 0x0000_00ff_u32, 0x0000_00ff_u32] {
+            bytes.extend_from_slice(&packed.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0.2_f32.to_le_bytes());
+        bytes.extend_from_slice(&0.0_f32.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn a_path_array_binds_a_uniform_shape_appearance_to_its_copy_occurrences() {
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    use cadmpeg_test_support::decode::demanding;
+
+    let base = at([0.0, 0.0, 0.0]);
+    let props = path_array_props("Base", 2, &base);
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="Part::Feature" name="Base"/><Object type="Part::FeaturePython" name="PathArray"/></Objects><ObjectData Count="2"><Object name="Base"><Properties Count="2">{}{}</Properties></Object><Object name="PathArray"><Properties Count="{}">{}</Properties></Object></ObjectData></Document>"#,
+        shape("Base"),
+        base.property("Placement"),
+        props.len(),
+        props.join(""),
+    );
+    let gui = r#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="PathArray"><Properties Count="1"><Property name="ShapeAppearance" type="App::PropertyMaterialList"><MaterialList file="ShapeAppearance" version="2"/></Property></Properties></ViewProvider></ViewProviderData></Document>"#;
+    let base_brep = "CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 2
+1 0 0 1 0
+1 1 0 -1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 9
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +8 0 -9 0 *
+Wi 1001000 +7 0 +6 0 *
+Fa 0 0.001 1 0 1001000 +5 0 *
+Sh 1001000 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *";
+    let array_brep = "CASCADE Topology V1, (c) Matra-Datavision
+Locations 2
+1
+1 0 0 0
+0 1 0 0
+0 0 1 0
+1
+1 0 0 5
+0 1 0 0
+0 0 1 0
+Curve2ds 2
+1 0 0 1 0
+1 1 0 -1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 9
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +8 0 -9 0 *
+Wi 1001000 +7 0 +6 0 *
+Fa 0 0.001 1 0 1001000 +5 0 *
+Sh 1001000 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 1 +2 2 *
++1 0 *";
+    let decode = |colors: &[u32]| {
+        let materials = material_list_v2(colors);
+        let archive = crate::test_support::test_archive::archive_entries(&[
+            ("Document.xml", document.as_bytes()),
+            ("GuiDocument.xml", gui.as_bytes()),
+            ("Base.Shape.brp", base_brep.as_bytes()),
+            ("PathArray.Shape.brp", array_brep.as_bytes()),
+            ("ShapeAppearance", materials.as_slice()),
+        ]);
+        demanding(&crate::FcstdCodec, &archive, DecodeDepth::Design)
+            .expect("path array with ShapeAppearance decodes cleanly")
+    };
+
+    let uniform = decode(&[0xffff_ffff_u32; 4]);
+    assert_valid_document(uniform.ir());
+    assert!(
+        charged_kind(
+            &uniform.report().losses,
+            &FreecadLossCode::AppearanceTopologyColorCountMismatch
+                .note("")
+                .code,
+        )
+        .is_empty(),
+        "unexpected mismatch losses: {:?}",
+        uniform.report().losses
+    );
+    let bindings = uniform
+        .ir()
+        .model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| {
+            binding.source_entity_id.as_deref() == Some("fcstd:native:object#PathArray")
+                && matches!(binding.target.entity, AppearanceTarget::Occurrence(_))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bindings.len(), 2);
+    for binding in bindings {
+        assert_eq!(binding.precedence, Some(AppearancePrecedence::Outer));
+    }
+
+    let mixed = decode(&[
+        0xffff_ffff_u32,
+        0xffff_ffff_u32,
+        0xff00_00ff_u32,
+        0xff00_00ff_u32,
+    ]);
+    assert_valid_document(mixed.ir());
+    assert_eq!(
+        charged_kind(
+            &mixed.report().losses,
+            &FreecadLossCode::AppearanceTopologyColorCountMismatch
+                .note("")
+                .code,
+        )
+        .len(),
+        1
+    );
 }
