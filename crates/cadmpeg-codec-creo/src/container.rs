@@ -466,12 +466,6 @@ impl CurveScan {
         }
     }
 
-    pub(crate) fn stores_interior_samples(&self, curve_id: u32) -> bool {
-        self.two_chart_pcurves
-            .iter()
-            .any(|path| path.curve_id == curve_id && path.samples.len() > 2)
-    }
-
     pub(crate) fn legacy_two_chart_paths(&self) -> impl Iterator<Item = &TwoChartPcurveSamples> {
         self.two_chart_pcurves
             .iter()
@@ -1494,6 +1488,12 @@ pub(crate) fn charge_packed_row_readings(
                     reading.replaced
                 ))
             }
+            surface::KeptRowReading::Neither => {
+                crate::loss::CreoLossCode::SurfaceRowRepeated.note(format!(
+                    "{place} has {} rows that repeat the surface identifier of another row; none of them is kept",
+                    reading.replaced
+                ))
+            }
         });
     }
 }
@@ -1546,55 +1546,68 @@ fn surface_prototype_count(sections: &[ScannedSection<'_>]) -> usize {
     total
 }
 
-fn surface_prototype_records(
+/// The named surface prototypes of each section, at offsets from its start.
+fn surface_prototypes_per_section<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
+    sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     refusals: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Vec<SurfacePrototypeRecord>, CodecError> {
-    collect_section_records_result(
-        sections.iter(),
-        |bytes| surface::named_prototype_records(ctx, bytes, refusals),
-        |record, base| {
+) -> Result<Vec<Vec<SurfacePrototypeRecord>>, CodecError> {
+    sections
+        .map(|section| surface::named_prototype_records(ctx, section.region, refusals))
+        .collect()
+}
+
+fn surface_prototype_records(
+    sections: &[ScannedSection<'_>],
+    per_section: Vec<Vec<SurfacePrototypeRecord>>,
+) -> Vec<SurfacePrototypeRecord> {
+    let mut records = Vec::new();
+    for (section, prototypes) in sections.iter().zip(per_section) {
+        let base = section.section.offset();
+        records.extend(prototypes.into_iter().map(|mut record| {
             record.offset += base;
             for parameter in &mut record.parameters {
                 parameter.offset += base;
                 parameter.value_offset += base;
             }
-        },
-        |record| record.offset,
-    )
+            record
+        }));
+    }
+    records.sort_by_key(|record| record.offset);
+    records
 }
-
-type SectionSurfaceParameters = (
-    Vec<SurfaceParameterRecord>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-);
 
 fn surface_parameters_for_section_rows<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     section_rows: &[Vec<SurfaceRow>],
+    section_prototypes: &[Vec<SurfacePrototypeRecord>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(Vec<SectionSurfaceParameters>, Vec<SurfaceParameterRecord>), CodecError> {
+) -> Result<
+    (
+        Vec<Vec<SurfaceParameterRecord>>,
+        Vec<SurfaceParameterRecord>,
+    ),
+    CodecError,
+> {
     let mut per_section = Vec::new();
     let mut all_records = Vec::new();
-    for (section, rows) in sections.zip(section_rows) {
+    for ((section, rows), prototypes) in sections.zip(section_rows).zip(section_prototypes) {
         let base = section.section.offset();
-        let mut section_losses = Vec::new();
         let records = surface::parameter_records_for_rows_cached(
             ctx,
             section.scalars(),
             section.region,
             rows,
-            &mut section_losses,
+            prototypes,
+            losses,
         )?;
-        losses.extend(section_losses.iter().cloned());
         all_records.extend(records.iter().cloned().map(|mut record| {
             record.offset += base;
             record.body_offset += base;
             record
         }));
-        per_section.push((records, section_losses));
+        per_section.push(records);
     }
     all_records.as_mut_slice().sort_by_key(|left| left.offset);
     Ok((per_section, all_records))
@@ -1604,16 +1617,18 @@ fn surface_contours_for_section_rows<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     section_rows: &[Vec<SurfaceRow>],
+    section_prototypes: &[Vec<SurfacePrototypeRecord>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<SurfaceContourRecord>, CodecError> {
     let mut records = Vec::new();
-    for (section, rows) in sections.zip(section_rows) {
+    for ((section, rows), prototypes) in sections.zip(section_rows).zip(section_prototypes) {
         let base = section.section.offset();
         let decoded = surface::contour_records_for_rows_cached(
             ctx,
             section.scalars(),
             section.region,
             rows,
+            prototypes,
             losses,
         )?;
         records.extend(decoded.into_iter().map(|mut record| {
@@ -1669,15 +1684,12 @@ fn plane_local_systems_for_section_data<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     section_rows: &[Vec<SurfaceRow>],
-    section_parameters: &[SectionSurfaceParameters],
+    section_parameters: &[Vec<SurfaceParameterRecord>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneLocalSystem>, CodecError> {
     let mut systems = Vec::new();
-    for ((section, rows), (parameters, param_losses)) in
-        sections.zip(section_rows).zip(section_parameters)
-    {
+    for ((section, rows), parameters) in sections.zip(section_rows).zip(section_parameters) {
         let base = section.section.offset();
-        losses.extend(param_losses.iter().cloned());
         let decoded = surface::plane_local_systems_for_rows_with_parameters_cached(
             ctx,
             section.scalars(),
@@ -1720,7 +1732,7 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
                 "NovisGeom" | "ActDatums"
             ),
         )?;
-        surface::reconcile_plane_envelope_literals(&mut records, frames, section.scalars());
+        surface::reconcile_plane_envelope_literals(&mut records, frames, section.scalars(), losses);
         envelopes.extend(records.into_iter().map(|mut record| {
             record.offset += base;
             if offset_row {
@@ -2534,7 +2546,7 @@ fn geomlists_value(sections: &[ScannedSection<'_>], label: &[u8]) -> Option<u32>
 }
 
 fn legacy_geom_depend_value(persistence: &legacy::Persistence, field_name: &str) -> Option<u32> {
-    let mut values = persistence
+    let values = persistence
         .integer_values
         .rows
         .iter()
@@ -2551,8 +2563,7 @@ fn legacy_geom_depend_value(persistence: &legacy::Persistence, field_name: &str)
             };
             u32::try_from(*value).ok()
         });
-    let value = values.next()?;
-    values.all(|other| other == value).then_some(value)
+    crate::uniqueness::all_equal(values)
 }
 
 fn reference_scan(
@@ -3047,16 +3058,32 @@ pub(crate) fn scan_bytes<'a>(
     }
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
+    let mut nonvisible_prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+    let nonvisible_prototypes_per_section = surface_prototypes_per_section(
+        ctx,
+        nonvisible_geometry_sections.iter(),
+        &mut nonvisible_prototype_refusals,
+    )?;
+    let mut prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+    let model_prototypes_per_section = surface_prototypes_per_section(
+        ctx,
+        model_geometry_sections.iter(),
+        &mut prototype_refusals,
+    )?;
+    let cross_prototypes_per_section =
+        surface_prototypes_per_section(ctx, cross_sections(sections), &mut prototype_refusals)?;
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
         &nonvisible_rows_per_section,
+        &nonvisible_prototypes_per_section,
         &mut local_work_cap_losses,
     )?;
     let (model_params_per_section, surface_parameters) = surface_parameters_for_section_rows(
         ctx,
         model_geometry_sections.iter(),
         &model_rows_per_section,
+        &model_prototypes_per_section,
         &mut local_work_cap_losses,
     )?;
     let (cross_params_per_section, cross_section_surface_parameters) =
@@ -3064,24 +3091,28 @@ pub(crate) fn scan_bytes<'a>(
             ctx,
             cross_sections(sections),
             &cross_rows_per_section,
+            &cross_prototypes_per_section,
             &mut local_work_cap_losses,
         )?;
     let nonvisible_surface_contours = surface_contours_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
         &nonvisible_rows_per_section,
+        &nonvisible_prototypes_per_section,
         &mut local_work_cap_losses,
     )?;
     let surface_contours = surface_contours_for_section_rows(
         ctx,
         model_geometry_sections.iter(),
         &model_rows_per_section,
+        &model_prototypes_per_section,
         &mut local_work_cap_losses,
     )?;
     let cross_section_surface_contours = surface_contours_for_section_rows(
         ctx,
         cross_sections(sections),
         &cross_rows_per_section,
+        &cross_prototypes_per_section,
         &mut local_work_cap_losses,
     )?;
     let tabulated_cylinder_curve_replays =
@@ -3128,15 +3159,12 @@ pub(crate) fn scan_bytes<'a>(
         &cross_section_plane_local_systems,
     );
     let surface_prototype_count = surface_prototype_count(&model_geometry_sections);
-    let mut nonvisible_prototype_refusals = crate::lane_refusal::LaneRefusals::new();
     let nonvisible_surface_prototype_records = surface_prototype_records(
-        ctx,
         &nonvisible_geometry_sections,
-        &mut nonvisible_prototype_refusals,
-    )?;
-    let mut prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+        nonvisible_prototypes_per_section,
+    );
     let surface_prototype_records =
-        surface_prototype_records(ctx, &model_geometry_sections, &mut prototype_refusals)?;
+        surface_prototype_records(&model_geometry_sections, model_prototypes_per_section);
     let nonvisible_curve_prototypes = curve_prototypes(&nonvisible_geometry_sections)?;
     let curve_prototypes = curve_prototypes(&model_geometry_sections)?;
     let cross_section_curve_prototypes = cross_section_curve_prototypes(sections)?;

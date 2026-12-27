@@ -539,24 +539,19 @@ pub(super) fn field_value(payload: &[u8]) -> FeatureFieldValue {
         return FeatureFieldValue::Empty;
     }
     if payload[0] == psb::token::SCALAR_BODY {
-        let (dimensions, dimensions_end) = psb::compact_int(payload, 1);
-        let (count, values_start) = psb::compact_int(payload, dimensions_end);
-        let slot_count = usize::try_from(dimensions).ok().and_then(|dimensions| {
-            usize::try_from(count)
-                .ok()
-                .and_then(|count| dimensions.checked_mul(count))
-        });
-        let Some((slot_count, remaining)) = slot_count.and_then(|slot_count| {
-            scalar::admitted_scalar_body(payload, dimensions_end, values_start, slot_count)
-                .map(|remaining| (slot_count, remaining))
-        }) else {
+        let Some((header, remaining)) =
+            scalar::dimensioned_scalar_header(payload).and_then(|header| {
+                scalar::admitted_scalar_body(payload, header.values_start, header.slot_count)
+                    .map(|remaining| (header, remaining))
+            })
+        else {
             return FeatureFieldValue::Raw(payload.to_vec());
         };
         let cache = scalar::ScalarCache::from_section(payload);
-        let decoded_values = decode_exact_scalars(remaining, slot_count, &cache);
+        let decoded_values = decode_exact_scalars(remaining, header.slot_count, &cache);
         return FeatureFieldValue::ScalarArray {
-            dimensions,
-            count,
+            dimensions: header.dimensions,
+            count: header.count,
             body: remaining.to_vec(),
             decoded_values,
         };
@@ -1294,13 +1289,12 @@ pub(crate) fn agreed_feature_affected_ids(
     feature_id: u32,
     kind: AffectedIdKind,
 ) -> Option<&[u32]> {
-    let mut matches = records
-        .iter()
-        .filter(|record| record.feature_id == feature_id && record.kind == kind);
-    let ids = matches.next()?.ids.as_slice();
-    matches
-        .all(|record| record.ids.as_slice() == ids)
-        .then_some(ids)
+    crate::uniqueness::all_equal(
+        records
+            .iter()
+            .filter(|record| record.feature_id == feature_id && record.kind == kind)
+            .map(|record| record.ids.as_slice()),
+    )
 }
 
 fn surface_merge_replay_suffix(bytes: &[u8]) -> bool {
@@ -1734,13 +1728,13 @@ pub(crate) fn partial_revolution_degrees(
     dimensions: &[ModelDimension],
     feature_id: u32,
 ) -> Option<f64> {
-    let mut angles = rows
+    let angles = rows
         .iter()
         .filter(|row| row.feature_id == feature_id)
         .map(|row| to_angle_degrees(row, dimensions).map(|(degrees, _)| degrees));
-    let first = angles.next()??;
-    (first > 0.0 && first < FULL_TURN_DEGREES && angles.all(|angle| angle == Some(first)))
-        .then_some(first)
+    crate::uniqueness::all_equal(angles)
+        .flatten()
+        .filter(|angle| *angle > 0.0 && *angle < FULL_TURN_DEGREES)
 }
 
 #[cfg(test)]

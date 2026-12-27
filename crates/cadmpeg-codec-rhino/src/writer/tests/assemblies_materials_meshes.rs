@@ -112,37 +112,31 @@ fn single_level_assembly_round_trips_across_v8_and_v5() {
         ir.model.product_definitions = vec![part, root];
         ir.model.occurrences = vec![
             Occurrence {
-                id: occ_a,
-                prototype: part_id.clone(),
-                transform: Some(Transform::identity().with_translation(
-                    FiniteVector3::new(Vector3::new(100.0, 0.0, 0.0)).expect("finite"),
-                )),
-                suppressed: None,
                 visible: Some(true),
-                excluded_from_bom: None,
-                representation: None,
-                overrides: Vec::new(),
                 name: Some("Widget-A".to_owned()),
-                native_ref: None,
+                ..Occurrence::new(
+                    occ_a,
+                    part_id.clone(),
+                    Some(Transform::identity().with_translation(
+                        FiniteVector3::new(Vector3::new(100.0, 0.0, 0.0)).expect("finite"),
+                    )),
+                )
             },
             Occurrence {
-                id: occ_b,
-                prototype: part_id,
-                transform: Some(
-                    Transform::affine([
-                        [0.0, -1.0, 0.0, 0.0],
-                        [1.0, 0.0, 0.0, 50.0],
-                        [0.0, 0.0, 1.0, 0.0],
-                    ])
-                    .expect("rigid affine"),
-                ),
-                suppressed: None,
                 visible: Some(false),
-                excluded_from_bom: None,
-                representation: None,
-                overrides: Vec::new(),
                 name: Some("Widget-B".to_owned()),
-                native_ref: None,
+                ..Occurrence::new(
+                    occ_b,
+                    part_id,
+                    Some(
+                        Transform::affine([
+                            [0.0, -1.0, 0.0, 0.0],
+                            [1.0, 0.0, 0.0, 50.0],
+                            [0.0, 0.0, 1.0, 0.0],
+                        ])
+                        .expect("rigid affine"),
+                    ),
+                )
             },
         ];
         ir.finalize();
@@ -355,32 +349,24 @@ fn nested_assembly_with_definition_appearance_round_trips() {
         ir.model.product_definitions = vec![leaf, sub, root];
         ir.model.occurrences = vec![
             Occurrence {
-                id: occ_leaf,
-                prototype: leaf_id,
-                transform: Some(Transform::identity().with_translation(
-                    FiniteVector3::new(Vector3::new(0.0, 20.0, 0.0)).expect("finite"),
-                )),
-                suppressed: None,
-                visible: None,
-                excluded_from_bom: None,
-                representation: None,
-                overrides: Vec::new(),
                 name: Some("Leaf-1".to_owned()),
-                native_ref: None,
+                ..Occurrence::new(
+                    occ_leaf,
+                    leaf_id,
+                    Some(Transform::identity().with_translation(
+                        FiniteVector3::new(Vector3::new(0.0, 20.0, 0.0)).expect("finite"),
+                    )),
+                )
             },
             Occurrence {
-                id: occ_sub,
-                prototype: sub_id,
-                transform: Some(Transform::identity().with_translation(
-                    FiniteVector3::new(Vector3::new(15.0, 0.0, 5.0)).expect("finite"),
-                )),
-                suppressed: None,
-                visible: None,
-                excluded_from_bom: None,
-                representation: None,
-                overrides: Vec::new(),
                 name: Some("Sub-1".to_owned()),
-                native_ref: None,
+                ..Occurrence::new(
+                    occ_sub,
+                    sub_id,
+                    Some(Transform::identity().with_translation(
+                        FiniteVector3::new(Vector3::new(15.0, 0.0, 5.0)).expect("finite"),
+                    )),
+                )
             },
         ];
         ir.finalize();
@@ -433,52 +419,14 @@ fn suppressed_external_and_cyclic_occurrences_report_omissions() {
     ir.model.product_definitions = vec![part, ext, cyc, root];
     ir.model.occurrences = vec![
         Occurrence {
-            id: occ_sup,
-            prototype: part_id.clone(),
-            transform: None,
             suppressed: Some(true),
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
+            ..Occurrence::new(occ_sup, part_id.clone(), None)
         },
+        Occurrence::new(occ_ext, ext_id, None),
+        Occurrence::new(occ_cyc, cyc_id, None),
         Occurrence {
-            id: occ_ext,
-            prototype: ext_id,
-            transform: None,
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
-        },
-        Occurrence {
-            id: occ_cyc,
-            prototype: cyc_id,
-            transform: None,
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
-            native_ref: None,
-        },
-        Occurrence {
-            id: occ_ok,
-            prototype: part_id,
-            transform: None,
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
             name: Some("PlacedPart".to_owned()),
-            native_ref: None,
+            ..Occurrence::new(occ_ok, part_id, None)
         },
     ];
     ir.finalize();
@@ -741,8 +689,8 @@ fn named_colored_and_vertex_colored_meshes_round_trip() {
             visible: Some(true),
         })
         .with_colors(Some(MeshColors {
-            addressing: ColorAddressing::Vertex,
             values: v_colors,
+            ..MeshColors::new(ColorAddressing::Vertex)
         }))
         .expect("vertex colors match vertex count");
 
@@ -871,8 +819,8 @@ fn non_vertex_mesh_colors_report_writer_mesh_data_omitted() {
     )
     .expect("mesh")
     .with_colors(Some(MeshColors {
-        addressing: ColorAddressing::Corner,
         values: vec![Color::new(1.0, 0.0, 0.0, 1.0).expect("red"); 3],
+        ..MeshColors::new(ColorAddressing::Corner)
     }))
     .expect("corner colors match triangle corners");
     ir.model.tessellations.push(mesh);

@@ -190,6 +190,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
                 entities: &sketch_entities,
                 trimmed: &crate::design::trimmed_regions::TrimmedRegions::within(1.0e-7),
                 linear_tolerance: 1.0e-7,
+                work: &crate::design::geometry::ProfileGeometryWork::new(),
             },
         );
         let [bound] = scopes[0].profile_regions.as_slice() else {
@@ -255,6 +256,7 @@ fn planar_profile_regions_resolve_by_persistent_curve_members() {
             entities: &sketch_entities,
             trimmed: &crate::design::trimmed_regions::TrimmedRegions::within(1.0e-7),
             linear_tolerance: 1.0e-7,
+            work: &crate::design::geometry::ProfileGeometryWork::new(),
         },
     );
     let [bound] = extrude[0].profile_regions.as_slice() else {
@@ -586,6 +588,7 @@ fn assert_trimmed_square_region(scope_index: usize, bind: ScopeProfileBinder, fe
                 entities: &entities,
                 trimmed: &crate::design::trimmed_regions::TrimmedRegions::within(1.0e-7),
                 linear_tolerance: 1.0e-7,
+                work: &crate::design::geometry::ProfileGeometryWork::new(),
             },
         );
         let [selected] = scope_slice[0].profile_regions.as_slice() else {

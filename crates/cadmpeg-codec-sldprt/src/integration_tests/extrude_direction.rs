@@ -830,8 +830,8 @@ fn override_alternate(
         .insert(
             name.clone(),
             ParameterOverride {
-                expression: None,
                 value: Some(ParameterValue::Number(value)),
+                ..ParameterOverride::new()
             },
         );
 }

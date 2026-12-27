@@ -5,7 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use crate::dialect::Grammar;
 
-use super::{append_shell, apply, determinant, MeshData, ShellError};
+use super::{append_decoded, append_shell, apply, determinant, MeshData, Placement, ShellError};
 use crate::hsf::shape::MILLIMETRES_PER_METRE;
 use crate::hsf::tree::{Object, SegmentTree, StoredObject};
 use crate::test_support::hsf::{matrix, Item, ModelSpec, IDENTITY};
@@ -68,6 +68,47 @@ fn an_instance_applies_its_affine_to_the_source_points() {
     assert_eq!(mesh.positions.first().unwrap()[0], 2000.0);
     assert_eq!(mesh.positions.get(1).unwrap()[0], 1000.0);
     assert_eq!(mesh.triangles, [[0, 1, 3], [3, 1, 2]]);
+}
+
+#[test]
+fn the_normals_of_an_instance_point_out_of_its_mapped_triangles() {
+    let up = [[0.0, 0.0, 1.0]; 3];
+    for linear in [
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
+        [[0.0, 2.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.5, 1.0]],
+    ] {
+        let affine = matrix(linear, [2.0, 0.0, 0.0]);
+        for world in [
+            None,
+            Some(matrix(
+                [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
+                [0.0; 3],
+            )),
+        ] {
+            let mut mesh = MeshData::default();
+            append_decoded(
+                vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                vec![[0, 1, 2]],
+                Some(up.to_vec()),
+                Placement {
+                    affine: Some(&affine),
+                    world: world.as_ref(),
+                    unit_scale: 1.0,
+                },
+                LIMITS,
+                &mut mesh,
+            )
+            .unwrap();
+            let [a, b, c] = mesh.triangles[0].map(|i| mesh.positions[usize::try_from(i).unwrap()]);
+            let edge = |to: [f64; 3]| [to[0] - a[0], to[1] - a[1], to[2] - a[2]];
+            let facing = cadmpeg_ir::math::array::cross(edge(b), edge(c));
+            let normal = mesh.normals.unwrap()[0];
+            let along: f64 = facing.iter().zip(normal).map(|(f, n)| f * n).sum();
+            assert!(along > 0.0, "{linear:?} {world:?}");
+        }
+    }
 }
 
 #[test]

@@ -2,9 +2,8 @@
 
 use cadmpeg_core::decode::test_support::work_charged;
 
-use super::super::{
-    brep_stream, parse_outer_stream_directory, scan_bytes, InnerDir, DIR_MAGIC, OUTER_MAGIC,
-};
+use super::super::{brep_stream, parse_outer_stream_directory, InnerDir, DIR_MAGIC, OUTER_MAGIC};
+use crate::families::scan::FamilyScan;
 use crate::test_support::test_container::{descriptor, fragmented_catpart};
 use crate::test_support::test_e5::append_e5_record;
 use crate::test_support::with_service_context;
@@ -167,7 +166,7 @@ fn an_unadmitted_face_run_leaves_the_e5_route() {
         132,
     );
     let file = outer(&[&records, &nested]);
-    let scan = with_service_context(|ctx| scan_bytes(ctx, file)).expect("scan the container");
+    let scan = with_service_context(|ctx| FamilyScan::read(ctx, file)).expect("scan the container");
     assert!(scan.inner.is_some());
     assert_eq!(scan.variant, Variant::E5Stream);
 }

@@ -22,6 +22,13 @@ reader!(
     &["catpart", "catproduct", "catdrawing"],
     || Box::new(cadmpeg_codec_catia::CatiaCodec)
 );
+#[cfg(feature = "catiav4")]
+reader!(
+    CATIAV4,
+    cadmpeg_ir::format_id!("catiav4"),
+    &["model", "exp"],
+    || Box::new(cadmpeg_codec_catiav4::CatiaV4Codec)
+);
 #[cfg(feature = "creo")]
 reader!(
     CREO,
@@ -133,6 +140,13 @@ reader!(
     &["sat", "sab", "smt", "smb"],
     || Box::new(cadmpeg_codec_sat::SatCodec)
 );
+#[cfg(feature = "scdoc")]
+reader!(
+    SCDOC,
+    cadmpeg_ir::format_id!("scdoc"),
+    &["scdoc", "scdocx", "dsco"],
+    || Box::new(cadmpeg_codec_scdoc::ScdocCodec)
+);
 #[cfg(feature = "shapr3d")]
 reader!(
     SHAPR3D,
@@ -149,7 +163,7 @@ writable!(
     SLDPRT,
     SLDPRT_OUTPUT,
     cadmpeg_ir::format_id!("sldprt"),
-    &["sldprt", "sldasm"],
+    &["sldprt", "sldasm", "slddrw"],
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec),
     &["sldprt", "sldasm"],
     super::OutputPhysics::Binary,
@@ -166,6 +180,13 @@ reader!(
 reader!(VWX, cadmpeg_ir::format_id!("vwx"), &["vwx"], || Box::new(
     cadmpeg_codec_vwx::VwxCodec
 ));
+#[cfg(feature = "wire")]
+reader!(
+    WIRE,
+    cadmpeg_ir::format_id!("wire"),
+    &["wire"],
+    || Box::new(cadmpeg_codec_wire::WireCodec)
+);
 #[cfg(feature = "xt")]
 writable!(
     XT,
@@ -193,6 +214,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &ALIBRE,
     #[cfg(feature = "catia")]
     &CATIA,
+    #[cfg(feature = "catiav4")]
+    &CATIAV4,
     #[cfg(feature = "creo")]
     &CREO,
     #[cfg(feature = "dgn")]
@@ -229,6 +252,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &RVT,
     #[cfg(feature = "sat")]
     &SAT,
+    #[cfg(feature = "scdoc")]
+    &SCDOC,
     #[cfg(feature = "shapr3d")]
     &SHAPR3D,
     #[cfg(feature = "skp")]
@@ -245,6 +270,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::USD,
     #[cfg(feature = "vwx")]
     &VWX,
+    #[cfg(feature = "wire")]
+    &WIRE,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "zw3d")]

@@ -6,6 +6,7 @@
 //! when the domain normal points out of the solid, and inner loops
 //! clockwise. The two coedges of each edge run in opposite directions.
 
+use cadmpeg_ir::math::array::{add, dot, norm, scale, sub};
 use cadmpeg_test_support::polyhedron::cross;
 use std::f64::consts::TAU;
 
@@ -142,6 +143,35 @@ pub(crate) fn cube(carrier: impl Fn(usize) -> PlanarCarrier) -> Polyhedron {
         })
         .collect();
     Polyhedron { vertices, faces }
+}
+
+/// Cubes around one centre, each `sizes` part of the size of [`cube`]. The
+/// loops of each run counter-clockwise seen from outside the material that
+/// alternating nesting gives.
+pub(crate) fn nested_cubes(sizes: &[f64]) -> Polyhedron {
+    let mut nested = Polyhedron {
+        vertices: Vec::new(),
+        faces: Vec::new(),
+    };
+    let centre = [super::exact::CUBE_SIZE / 2.0; 3];
+    for (depth, size) in sizes.iter().enumerate() {
+        let cube = cube(|_| PlanarCarrier::Plane);
+        let first = nested.vertices.len();
+        let side = if depth % 2 == 0 { 1.0 } else { -1.0 };
+        nested.vertices.extend(
+            cube.vertices
+                .iter()
+                .map(|corner| add(centre, scale(sub(*corner, centre), *size))),
+        );
+        nested
+            .faces
+            .extend(cube.faces.into_iter().map(|face| PlanarFace {
+                outward: scale(face.outward, side),
+                outer: face.outer.iter().map(|corner| corner + first).collect(),
+                ..face
+            }));
+    }
+    nested
 }
 
 pub(crate) fn holed_block() -> Polyhedron {
@@ -286,22 +316,6 @@ pub(crate) fn polyhedron_stream(polyhedron: &Polyhedron) -> Stream {
     stream
 }
 
-fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn scale(a: [f64; 3], factor: f64) -> [f64; 3] {
-    a.map(|value| value * factor)
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 fn unit(a: [f64; 3]) -> [f64; 3] {
-    scale(a, dot(a, a).sqrt().recip())
+    scale(a, norm(a).recip())
 }

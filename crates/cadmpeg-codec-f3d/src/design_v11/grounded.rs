@@ -298,10 +298,8 @@ impl<'k> Target<'k> {
             occurrence = next;
             below = below.get(1..)?;
             if let Some(path) = &mut path {
-                path.0.push(PathStep {
-                    occurrence: StepRef::Occurrence(next.id.clone()),
-                    configuration: None,
-                });
+                path.0
+                    .push(PathStep::new(StepRef::Occurrence(next.id.clone())));
             }
         }
         if !below.is_empty() {
@@ -318,10 +316,8 @@ impl<'k> Target<'k> {
 
 fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption> {
     for key in below {
-        path.0.push(PathStep {
-            occurrence: StepRef::Native(native_name([key.as_str()])?),
-            configuration: None,
-        });
+        path.0
+            .push(PathStep::new(StepRef::Native(native_name([key.as_str()])?)));
     }
     SetSelection::named(
         Anchor::Input,

@@ -2,10 +2,12 @@
 //! Feature-family, input-class, and history-record classifiers.
 
 use crate::classification::{
-    classify, classify_type_token, classify_xml_element, native_object_class,
-    principal_plane_with_siblings, FeatureClass, NativeClassKind, PrincipalPlane, TreeNodeRole,
+    classify_type_token, classify_xml_element, native_object_class, FeatureClass, NativeClassKind,
+    PrincipalPlane, TreeNodeRole,
 };
+use crate::records::{classify, principal_plane_with_siblings};
 use crate::records::{Feature, FeatureContent};
+use crate::sole::{sole, unanimous};
 use cadmpeg_ir::design::options::BooleanOp;
 use std::cell::OnceCell;
 
@@ -354,19 +356,19 @@ enum FeatureManagerLayout {
 fn feature_manager_layout(features: &[Feature]) -> Option<FeatureManagerLayout> {
     let matches_roster = |roster: &[(u32, &str)]| {
         roster.iter().all(|(source, class)| {
-            let mut matches = features.iter().filter(|feature| {
+            sole(features.iter().filter(|feature| {
                 feature.source_value() == Some(*source)
                     && feature.input_class.as_deref() == Some(*class)
-            });
-            matches.next().is_some() && matches.next().is_none()
+            }))
+            .is_some()
         })
     };
     let matches_builtin_sources = |sources: &[u32]| {
         sources.iter().all(|source| {
-            let mut matches = features.iter().filter(|feature| {
+            sole(features.iter().filter(|feature| {
                 feature.source_value() == Some(*source) && classless_or_scene_builtin_node(feature)
-            });
-            matches.next().is_some() && matches.next().is_none()
+            }))
+            .is_some()
         })
     };
     let legacy = matches_roster(&[
@@ -402,17 +404,17 @@ fn feature_manager_layout(features: &[Feature]) -> Option<FeatureManagerLayout> 
     let folders_at_seven = default_frame
         && matches_roster(&[(7, "moSolidBodyFolder_c"), (8, "moSurfaceBodyFolder_c")])
         && matches_builtin_sources(&[6, 10, 11, 12]);
-    let mut layouts = [
-        (origin_at_six, FeatureManagerLayout::OriginAtSix),
-        (lights_at_six, FeatureManagerLayout::LightsAtSix),
-        (folders_at_seven, FeatureManagerLayout::FoldersAtSeven),
-        (legacy, FeatureManagerLayout::Legacy),
-        (current, FeatureManagerLayout::Current),
-    ]
-    .into_iter()
-    .filter_map(|(matches, layout)| matches.then_some(layout));
-    let layout = layouts.next()?;
-    layouts.next().is_none().then_some(layout)
+    sole(
+        [
+            (origin_at_six, FeatureManagerLayout::OriginAtSix),
+            (lights_at_six, FeatureManagerLayout::LightsAtSix),
+            (folders_at_seven, FeatureManagerLayout::FoldersAtSeven),
+            (legacy, FeatureManagerLayout::Legacy),
+            (current, FeatureManagerLayout::Current),
+        ]
+        .into_iter()
+        .filter_map(|(matches, layout)| matches.then_some(layout)),
+    )
 }
 
 fn repeated_builtin_node_kind(
@@ -438,14 +440,11 @@ fn repeated_builtin_node_kind(
         (FeatureManagerLayout::Current, TreeNodeRole::DirectionalLight) => 13,
         _ => return false,
     };
-    let mut anchors = features.iter().filter(|candidate| {
+    let anchors = features.iter().filter(|candidate| {
         candidate.source_value() == Some(reserved_source)
             && classless_or_scene_builtin_node(candidate)
     });
-    let Some(anchor) = anchors.next() else {
-        return false;
-    };
-    anchors.next().is_none() && !anchor.kind.is_empty() && feature.kind == anchor.kind
+    sole(anchors).is_some_and(|anchor| !anchor.kind.is_empty() && feature.kind == anchor.kind)
 }
 
 pub(super) fn feature_family(feature: &Feature, family: &str) -> bool {
@@ -473,13 +472,11 @@ pub(super) fn is_extrude(feature: &Feature) -> bool {
 }
 
 pub(crate) fn source_depth(feature: &Feature) -> Option<&str> {
-    let mut source_dimensions = feature.content.iter().filter_map(|content| match content {
+    let source_dimensions = feature.content.iter().filter_map(|content| match content {
         FeatureContent::Dimension(name) => Some(name.as_str()),
         FeatureContent::Feature(_) | FeatureContent::Text(_) => None,
     });
-    source_dimensions
-        .next()
-        .filter(|first| source_dimensions.all(|name| name == *first))
+    unanimous(source_dimensions)
 }
 
 pub(crate) fn is_legacy_history_extrusion(feature: &Feature) -> bool {

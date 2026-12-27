@@ -82,12 +82,12 @@ fn segment_circle(
     center: Point2,
     radius: f64,
 ) -> Option<FinitePoint2> {
-    let mut inside = line_circle_intersections(start.get(), end.get(), center, radius)?
-        .into_iter()
-        .map(|(_, point)| point)
-        .filter(|point| point_segment_distance(*point, start, end) <= EPS_CORNER * radius);
-    let point = inside.next()?;
-    inside.all(|other| other == point).then_some(point)
+    crate::uniqueness::all_equal(
+        line_circle_intersections(start.get(), end.get(), center, radius)?
+            .into_iter()
+            .map(|(_, point)| point)
+            .filter(|point| point_segment_distance(*point, start, end) <= EPS_CORNER * radius),
+    )
 }
 
 fn tangent_circles(

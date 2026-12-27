@@ -1170,9 +1170,8 @@ impl<'a> Reduction<'a> {
                 .push(Point::new(point.clone(), position, None));
             let edge = &mut geometry.edges[index];
             geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
                 tolerance: edge.tolerance,
+                ..Vertex::new(vertex.clone(), point)
             });
             edge.ends = Some(EdgeEnds::new(vertex.clone(), vertex));
         }

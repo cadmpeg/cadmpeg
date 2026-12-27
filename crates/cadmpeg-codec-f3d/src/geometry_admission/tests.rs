@@ -15,9 +15,9 @@ fn exact_curve() -> CadIr {
     let mut ir = CadIr::empty();
     let curve = CurveId::mint("test:brep:curve#0").unwrap();
     let poles = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0].map(|t| Point3::new(100.0 * t, 0.0, 0.0));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 3,
                 vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -27,9 +27,7 @@ fn exact_curve() -> CadIr {
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curves(vec![(
             curve,
@@ -122,14 +120,12 @@ fn line_state(end: Point3) -> CadIr {
     use cadmpeg_ir::units::FinitePoint3;
     let mut ir = CadIr::empty();
     let curve = CurveId::mint("test:brep:curve#line").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(10.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     for (key, position) in [(0, Point3::new(8.0, 0.0, 0.0)), (1, end)] {
         let point = PointId::mint(format!("test:brep:point#{key}")).unwrap();
         ir.geometry.points.push(Point::new(
@@ -137,20 +133,20 @@ fn line_state(end: Point3) -> CadIr {
             FinitePoint3::new(position).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: VertexId::mint(format!("test:brep:vertex#{key}")).unwrap(),
+        ir.geometry.vertices.push(Vertex::new(
+            VertexId::mint(format!("test:brep:vertex#{key}")).unwrap(),
             point,
-            tolerance: None,
-        });
+        ));
     }
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:brep:edge#line").unwrap(),
-        carrier: EdgeCarrier::new(Some(curve), Some([-2.0, 4.0])).unwrap(),
         ends: Some(EdgeEnds::new(
             ir.geometry.vertices[0].id.clone(),
             ir.geometry.vertices[1].id.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:brep:edge#line").unwrap(),
+            EdgeCarrier::new(Some(curve), Some([-2.0, 4.0])).unwrap(),
+        )
     });
     ir
 }

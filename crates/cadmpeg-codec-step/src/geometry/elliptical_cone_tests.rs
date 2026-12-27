@@ -171,3 +171,46 @@ fn the_net_states_its_knot_values_in_radians_and_height() {
     assert_eq!(net.u_knots().as_slice(), expected_u.as_slice());
     assert_eq!(net.v_knots().as_slice(), [-4.0, -4.0, 6.0, 6.0]);
 }
+
+#[test]
+fn a_net_trim_keeps_its_ends_in_the_order_of_its_direction() {
+    const FORWARD: bool = true;
+    let cone = elliptical();
+    let extent = ConeNetExtent {
+        heights: [-4.0, 6.0],
+        start: 0.3,
+    };
+    let net = elliptical_cone_net(&cone, &extent).expect("a regular band has a net");
+    let source = SolvedSurfaceGeometry::Cone(cone);
+    let parts = [
+        ([0.4, 1.0], FORWARD),
+        ([2.0, 5.9], FORWARD),
+        ([6.0, 6.5], FORWARD),
+        ([5.9, 0.2], FORWARD),
+        ([1.2, 0.4], !FORWARD),
+        ([0.2, 5.0], !FORWARD),
+    ];
+    for (angles, forward) in parts {
+        let trim = extent.net_trim([angles, [-9.0, 2.0]], forward);
+        let ([us, vs], senses) = trim.expect("a part beside the start of the net");
+        assert_eq!(vs, [-4.0, 2.0]);
+        assert_eq!(senses, [forward, true]);
+        assert_eq!(us[1] > us[0], forward, "{angles:?}: {us:?}");
+        for (u, angle) in us.into_iter().zip(angles) {
+            let written = nurbs_surface_point(EvaluationAdmission::Standard, &net, u, 2.0);
+            let stated = surface_point_solved(EvaluationAdmission::Standard, &source, angle, 2.0);
+            let (written, stated) = (written.expect("net point"), stated.expect("cone point"));
+            assert!(
+                written.get().distance(stated.get()) < EPS_CONE_NET_POINT,
+                "{angle}"
+            );
+        }
+    }
+    let turn = [0.3, 0.3 + std::f64::consts::TAU];
+    let whole = [1.0, 1.0 + std::f64::consts::TAU];
+    let written = extent.net_trim([whole, [0.0, 1.0]], FORWARD);
+    assert_eq!(written.expect("the whole turn").0[0], turn);
+    for (angles, heights) in [([0.2, 1.4], [0.0, 1.0]), ([0.4, 1.0], [7.0, 9.0])] {
+        assert!(extent.net_trim([angles, heights], FORWARD).is_none());
+    }
+}

@@ -1145,12 +1145,11 @@ fn traced(
         let (a, b) = (image_at(low)?, image_at(high)?);
         let [u, v] = image_at(t)?;
         Ok(TraceNode {
-            t,
-            uv: Point2::new(u, v),
             tangent: Some(Point2::new(
                 (b[0] - a[0]) / (high - low),
                 (b[1] - a[1]) / (high - low),
             )),
+            ..TraceNode::new(t, Point2::new(u, v))
         })
     };
     let count = cadmpeg_core::convert::f64_from_index(FIRST_SPANS)?;
@@ -1627,11 +1626,11 @@ fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[
             Ok::<_, Infallible>(
                 jet(parameters.map(FiniteReal::get)).and_then(|(at, [du, dv])| {
                     Some(FootJet {
-                        point: FinitePoint3::new(at.into())?,
                         partials: Some([
                             FiniteVector3::new(du.into())?,
                             FiniteVector3::new(dv.into())?,
                         ]),
+                        ..FootJet::new(FinitePoint3::new(at.into())?)
                     })
                 }),
             )
