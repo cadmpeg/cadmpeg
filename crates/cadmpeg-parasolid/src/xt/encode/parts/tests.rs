@@ -227,7 +227,7 @@ fn a_fragment_without_a_root_file_places_the_parts_of_its_top_assembly() {
     let mut top = definition("top", Vec::new());
     let (placed, _, _) = occurrence("cube", &part, None, 0, shifted(4.0));
     top.occurrences.push(placed.id.clone());
-    ir.model.product_definitions.extend([part, top]);
+    ir.model.product_definitions = vec![part, top];
     ir.model.occurrences.push(placed);
     let parts = part_structure(&ir);
     assert!(parts.omitted.is_empty(), "{:?}", parts.omitted);
