@@ -77,7 +77,7 @@ fn an_assembly_datum_names_a_retained_work_geometry_record() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
-    let mut check = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+    let mut check = cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
         .expect("neutral and source-fidelity validation");
     check.findings.extend(
         InventorCodec

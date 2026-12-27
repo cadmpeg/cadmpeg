@@ -18,7 +18,7 @@ use crate::presentation::LINETYPE_TABLE;
 use crate::presentation::MODEL_ATTRIBUTES;
 use crate::settings::StandardUnit;
 use crate::settings::UnitBinding;
-use crate::test_support::test_dump::utf16_bytes;
+use crate::test_support::test_dump::{crc_chunk, utf16_bytes};
 use cadmpeg_ir::document::CadIr;
 
 fn with_test_context<R>(
@@ -72,11 +72,7 @@ fn modern_hatch_pattern_record(
     component.extend(5_i32.to_le_bytes());
     component.push(1);
     component.extend(utf16_bytes("modern hatch"));
-    component.extend(crc32fast::hash(&component).to_le_bytes());
-    let mut component_chunk = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    component_chunk
-        .extend((i64::try_from(component.len()).expect("fixture value fits i64")).to_le_bytes());
-    component_chunk.extend(component);
+    let component_chunk = crc_chunk(archive, MODEL_ATTRIBUTES, &component);
 
     let component_len = component_chunk.len();
     let mut body = component_chunk;
@@ -120,11 +116,7 @@ fn modern_linetype(archive: ArchiveVersion, always_model_distance: bool) -> Vec<
     component.extend(9_i32.to_le_bytes());
     component.push(1);
     component.extend(utf16_bytes("modern dash"));
-    component.extend(crc32fast::hash(&component).to_le_bytes());
-    let mut attributes = MODEL_ATTRIBUTES.to_le_bytes().to_vec();
-    attributes
-        .extend((i64::try_from(component.len()).expect("fixture value fits i64")).to_le_bytes());
-    attributes.extend(component);
+    let attributes = crc_chunk(archive, MODEL_ATTRIBUTES, &component);
 
     let attr_len = attributes.len();
     let mut body = attributes;

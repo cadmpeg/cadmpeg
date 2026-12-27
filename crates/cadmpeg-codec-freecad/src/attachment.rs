@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support attachment and frame recovery.
 
-use crate::native::MapModeIndex;
-use crate::native::MAP_MODE_NAMES;
-use std::collections::HashMap;
-
+use crate::native::{MapModeIndex, MAP_MODE_NAMES};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::native::{
-    sole_named_property, AttachmentRecord, LinkTarget, ObjectRecord, PropertyRecord,
-};
+use crate::enumeration::Enumeration;
+use crate::native::{stored_property, AttachmentRecord, LinkTarget, ObjectRecord, PropertyRecord};
+use crate::product::{readable_property, stored_frame};
 
 pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
 
@@ -19,23 +16,18 @@ pub(crate) fn transfer(
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<AttachmentRecord>, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        let owner = property.owner.as_str();
-        let owned = by_owner.entry(owner).or_default();
-        owned.push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     let mut records = Vec::new();
     for object in objects {
         let Some(owned) = by_owner.get(object.id().as_str()) else {
             continue;
         };
         let [current, former] = SUPPORT_NAMES;
-        let support = sole_named_property("attachment", owned, current)?;
-        let mode = sole_named_property("attachment", owned, "MapMode")?;
+        let support = stored_property(owned, current);
+        let mode = stored_property(owned, "MapMode");
         let primitive = crate::type_names::is_primitive(&object.type_name);
         let former = if mode.is_some() && (primitive || support.is_none()) {
-            sole_named_property("attachment", owned, former)?
+            stored_property(owned, former)
         } else {
             None
         };
@@ -43,26 +35,19 @@ pub(crate) fn transfer(
             (Some(_), Some(_)) => continue,
             (support, former) => support.or(former),
         };
-        let placement = sole_named_property("attachment", owned, "Placement")?
+        let placement = stored_property(owned, "Placement")
             .and_then(crate::placement::placement_matrix_unreported);
-        let offset = match sole_named_property("attachment", owned, "AttachmentOffset")? {
-            Some(property) => match crate::placement::placement_matrix(property) {
-                Ok(offset) => offset,
-                Err(error) => {
-                    crate::product::give_up(losses, property, error, None)?;
-                    None
-                }
-            },
-            None => None,
-        };
-        if support.is_none() && mode.is_none() && placement.is_none() && offset.is_none() {
+        let supports = readable_property(losses, support, support_links)?;
+        let map_mode = readable_property(losses, mode, map_mode_value)?;
+        let offset = stored_frame(losses, owned, "AttachmentOffset")?;
+        if supports.is_none() && map_mode.is_none() && placement.is_none() && offset.is_none() {
             continue;
         }
         let record = AttachmentRecord::try_new(
             crate::native::native_id("attachment", object.name()),
             object.id().to_owned(),
-            support.map(support_links).transpose()?.unwrap_or_default(),
-            mode.map(map_mode_value).transpose()?,
+            supports.unwrap_or_default(),
+            map_mode,
             placement,
             offset,
         )
@@ -74,27 +59,15 @@ pub(crate) fn transfer(
 
 fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, CodecError> {
     let [_, former] = SUPPORT_NAMES;
-    let (list, item) = match property.type_name.as_str() {
-        "App::PropertyLinkSubList" => ("LinkSubList", "Link"),
-        "App::PropertyLinkSub" if property.name == former => ("LinkSub", "Sub"),
+    match property.type_name.as_str() {
+        "App::PropertyLinkSubList" => {}
+        "App::PropertyLinkSub" if property.name == former => {}
         _ => {
             return Err(CodecError::malformed(format_args!(
                 "attachment property {} has runtime type {}, expected App::PropertyLinkSubList",
                 property.id, property.type_name
             )))
         }
-    };
-    let is_list = property
-        .values()
-        .split_first()
-        .is_some_and(|(first, rest)| {
-            first.tag == list && rest.iter().all(|value| value.tag == item)
-        });
-    if !is_list {
-        return Err(CodecError::malformed(format_args!(
-            "attachment property {} requires one {list} value",
-            property.id
-        )));
     }
     Ok(property.links().to_vec())
 }
@@ -104,38 +77,16 @@ pub(crate) fn map_mode_name(property: &PropertyRecord) -> Option<&'static str> {
     MAP_MODE_NAMES.get(usize::from(mode.0)).copied()
 }
 
-fn map_mode_value(property: &PropertyRecord) -> Result<MapModeIndex, CodecError> {
-    if property.type_name != "App::PropertyEnumeration" {
-        return Err(CodecError::malformed(format_args!(
-            "attachment property {} has runtime type {}, expected App::PropertyEnumeration",
-            property.id, property.type_name
-        )));
-    }
-    let [value] = property.values() else {
-        return Err(CodecError::malformed(format_args!(
-            "attachment property {} requires one Integer value",
-            property.id
-        )));
-    };
-    if value.tag != "Integer" {
-        return Err(CodecError::malformed(format_args!(
-            "attachment property {} requires an Integer value",
-            property.id
-        )));
-    }
-    let Some(index) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "attachment property {} has no enum index",
-            property.id
-        )));
-    };
-    let mode = match index.parse::<usize>() {
-        Ok(index) => MapModeIndex::try_new(index),
-        Err(_) => Err(format!("map_mode {index:?} is not an index")),
-    };
-    mode.map_err(|error| {
-        CodecError::malformed(format_args!("attachment property {}: {error}", property.id))
-    })
+pub(crate) fn map_mode_value(property: &PropertyRecord) -> Result<MapModeIndex, CodecError> {
+    Enumeration::of(property)
+        .and_then(|selected| selected.position(MAP_MODE_NAMES))
+        .and_then(|index| MapModeIndex::try_new(index).ok())
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{} of type {} selects no map mode",
+                property.name, property.type_name
+            ))
+        })
 }
 
 #[cfg(test)]

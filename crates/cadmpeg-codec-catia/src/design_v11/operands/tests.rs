@@ -1340,6 +1340,34 @@ fn a_first_variable_ribbon_without_radii_is_reported_once() {
 }
 
 #[test]
+fn a_variable_ribbon_without_radii_inherits_a_preceding_constant_radius() {
+    let ribbon = |class| NamedEntity::new(0, class);
+    let constant = || ribbon("CstEdgeRibbon").one("Radius", 30);
+    let zero_constant = || ribbon("CstEdgeRibbon").one("Radius", 33);
+    for (ribbons, sets, unread) in [
+        (
+            vec![constant(), ribbon("VarEdgeRibbon")],
+            vec![(2, true)],
+            false,
+        ),
+        (
+            vec![constant(), ribbon("VarEdgeRibbon").one("Radius", 30)],
+            vec![(1, true), (1, false)],
+            true,
+        ),
+        (
+            vec![zero_constant(), ribbon("VarEdgeRibbon")],
+            vec![(2, false)],
+            true,
+        ),
+        (vec![ribbon("VarEdgeRibbon")], vec![(1, false)], true),
+    ] {
+        let read = blend_sets("EdgeFillet", ribbons, |set| set["section"]["size"].clone());
+        assert_eq!(read, (sets, unread));
+    }
+}
+
+#[test]
 fn a_chamfer_ribbon_with_an_unread_size_is_a_set_of_its_own() {
     let ribbon = || NamedEntity::new(0, "ChamferRibbon");
     let sized = || ribbon().one("Length1", 30).one("Angle", 32);

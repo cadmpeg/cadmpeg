@@ -83,7 +83,7 @@ fn length_option(options: &cadmpeg_ir::design::options::NativeOptions, name: &st
 }
 
 fn errors(result: &DecodeResult) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(result.ir())
+    cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validation runs")
         .findings
         .into_iter()

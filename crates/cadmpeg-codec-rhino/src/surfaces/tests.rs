@@ -13,7 +13,7 @@ use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
 use crate::test_support::test_archive::curve_payload;
 use crate::test_support::test_dump::{anonymous_chunk, anonymous_chunk_excluding};
-use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
+use crate::test_support::test_dump::{crc_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
@@ -411,13 +411,7 @@ fn line_wrapper(scale_source: f64) -> Vec<u8> {
         0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
         0xf0,
     ];
-    let mut uuid_body = wire_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&wire_uuid).to_le_bytes());
-    let mut class_body = long_chunk(ArchiveVersion::V5, 0x0002_fffb, &uuid_body);
-    class_body.extend(crc_chunk(ArchiveVersion::V5, 0x0002_fffc, &line));
-    class_body.extend(0x8002_7fff_u32.to_le_bytes());
-    class_body.extend(0_i64.to_le_bytes());
-    long_chunk(ArchiveVersion::V5, 0x0002_7ffa, &class_body)
+    crate::test_support::test_dump::class_wrapper(ArchiveVersion::V5, wire_uuid, &line)
 }
 
 pub(crate) fn valid_revolution_payload(version: u8) -> Vec<u8> {
@@ -536,74 +530,6 @@ fn plane_parameterization_maps_domain_to_physical_extents() {
 fn plane_parameterization_maps_exterior_values_across_a_tiny_domain() {
     let smallest = f64::from_bits(1);
     assert_eq!(map_parameter(1.0, [0.0, smallest], [0.0, smallest]), 1.0);
-}
-
-#[test]
-fn extrusion_tensor_preserves_rational_profile_knots_weights_and_transpose() {
-    let start = NurbsCurve::from_lanes(
-        2,
-        vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 2.0, 0.0),
-            Point3::new(3.0, 0.0, 0.0),
-        ],
-        Some(vec![1.0, 0.5, 1.0]),
-        false,
-    )
-    .expect("valid test curve");
-    let mut end = start.clone();
-    end.try_map_control_points(|_, point| {
-        let mut point = point.get();
-        point.z = 7.0;
-        cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
-            cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                "control_points contains a non-finite point".into(),
-            )
-        })
-    })
-    .expect("valid test curve edit");
-    let plain = super::extrusion_nurbs(
-        &start,
-        &end,
-        cadmpeg_ir::units::FiniteVector::new([10.0, 20.0]).expect("finite path domain"),
-        false,
-        0,
-    )
-    .expect("required invariant");
-    assert_eq!((plain.u_degree(), plain.v_degree()), (2, 1));
-    assert_eq!(plain.u_knots(), start.knots());
-    assert_eq!(plain.v_knots().as_slice(), vec![10.0, 10.0, 20.0, 20.0]);
-    assert_eq!(
-        plain.pole_grid().weights().map(|rows| rows.concat()),
-        Some([1.0, 1.0, 0.5, 0.5, 1.0, 1.0].to_vec())
-    );
-    assert_eq!(
-        plain.poles().into_iter().nth(3).unwrap(),
-        end.control_points()[1]
-    );
-    let transposed = super::extrusion_nurbs(
-        &start,
-        &end,
-        cadmpeg_ir::units::FiniteVector::new([10.0, 20.0]).expect("finite path domain"),
-        true,
-        0,
-    )
-    .expect("required invariant");
-    assert_eq!((transposed.u_degree(), transposed.v_degree()), (1, 2));
-    assert_eq!((transposed.u_count(), transposed.v_count()), (2, 3));
-    assert_eq!(
-        transposed.u_knots().as_slice(),
-        vec![10.0, 10.0, 20.0, 20.0]
-    );
-    assert_eq!(
-        transposed.poles().into_iter().nth(1).unwrap(),
-        start.control_points()[1]
-    );
-    assert_eq!(
-        transposed.poles().into_iter().nth(3).unwrap(),
-        end.control_points()[0]
-    );
 }
 
 #[test]

@@ -1835,7 +1835,7 @@ pub(crate) fn owner_streams(records: &[Vec<u8>]) -> Vec<(&'static str, Vec<u8>)>
 pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut ir = result.ir().clone();
     ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
+    cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
         .into_iter()
