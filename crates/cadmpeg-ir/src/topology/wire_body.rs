@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 use super::{Body, BodyKind, Region, Shell, ShellMember};
 use crate::document::Topology;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, EdgeId, RegionId, ShellId, VertexId};
-use crate::index::FastBuildHasher;
 
 /// The identities of the records that own the members of one wire body.
 #[derive(Debug, Clone)]

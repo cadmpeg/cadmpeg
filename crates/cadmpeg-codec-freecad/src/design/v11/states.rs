@@ -48,11 +48,11 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId, ProductDefinitionId, ShellId,
     VertexId,
 };
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::queries::{EditError, ExtentIndex};
 use cadmpeg_ir::report::loss::LossNote;

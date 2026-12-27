@@ -90,7 +90,7 @@ pub(crate) struct FaceProfileSetResolution<'a> {
     pub(crate) ctx: &'a DecodeContext<'a>,
 }
 
-struct CapSearch<'a, S: std::hash::BuildHasher = cadmpeg_ir::index::FastBuildHasher> {
+struct CapSearch<'a, S: std::hash::BuildHasher = cadmpeg_ir::identity_hash::FastBuildHasher> {
     preceding: &'a AsmHistoricalTopology,
     topology: &'a AsmHistoricalTopology,
     inserted: &'a [i64],
