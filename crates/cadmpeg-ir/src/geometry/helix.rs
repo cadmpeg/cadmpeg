@@ -10,8 +10,7 @@ use crate::units::{FinitePoint3, FiniteVector3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub(super) const EPS_HELIX_SURFACE_RADIUS_RELATIVE: f64 = 1.0e-9;
-pub(super) const EPS_HELIX_CURVE_RADIUS: f64 = 1.0e-9;
+const EPS_HELIX_RADIUS_RELATIVE: f64 = 1.0e-9;
 
 /// Finite circular path of a helix surface.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
@@ -53,7 +52,7 @@ pub(super) struct HelixPathConstructionWire {
 /// The positioned frame a helix construction states.
 ///
 /// The two helix constructions state the same five values, so they take them
-/// as one argument and each admits them against its own contract.
+/// as one argument.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HelixFrame<Axis = Vector3> {
     /// Helix centre in model space.
@@ -107,24 +106,19 @@ impl HelixPathConstruction {
             && major_length > 0.0
             && minor_length > 0.0
             && (major_length - minor_length).abs()
-                <= EPS_HELIX_SURFACE_RADIUS_RELATIVE * major_length.max(minor_length))
+                <= EPS_HELIX_RADIUS_RELATIVE * major_length.max(minor_length))
         {
-            return Err("helix surface path major and minor must define a circular path");
+            return Err("helix major and minor must define a circular path");
         }
 
-        let angle_range = FiniteVector::new(angle_range)
-            .ok_or("HelixPathConstruction.angle_range must be finite")?;
-        let center =
-            FinitePoint3::new(center).ok_or("HelixPathConstruction.center must be finite")?;
-        let major =
-            FiniteVector3::new(major).ok_or("HelixPathConstruction.major must be finite")?;
-        let minor =
-            FiniteVector3::new(minor).ok_or("HelixPathConstruction.minor must be finite")?;
-        let pitch =
-            FiniteVector3::new(pitch).ok_or("HelixPathConstruction.pitch must be finite")?;
-        let apex_factor = FiniteReal::new(apex_factor)
-            .ok_or("HelixPathConstruction.apex_factor must be finite")?;
-        let axis = admit_axis(axis).ok_or("HelixPathConstruction.axis must be finite")?;
+        let angle_range =
+            FiniteVector::new(angle_range).ok_or("helix angle_range must be finite")?;
+        let center = FinitePoint3::new(center).ok_or("helix center must be finite")?;
+        let major = FiniteVector3::new(major).ok_or("helix major must be finite")?;
+        let minor = FiniteVector3::new(minor).ok_or("helix minor must be finite")?;
+        let pitch = FiniteVector3::new(pitch).ok_or("helix pitch must be finite")?;
+        let apex_factor = FiniteReal::new(apex_factor).ok_or("helix apex_factor must be finite")?;
+        let axis = admit_axis(axis).ok_or("helix axis must be finite")?;
         Ok(Self {
             angle_range,
             center,
@@ -250,46 +244,21 @@ impl HelixCurveConstruction {
         apex_factor: f64,
         cache: Option<LegacyCache>,
     ) -> Result<Self, &'static str> {
-        let HelixFrame {
+        if angle_range[0] > angle_range[1] {
+            return Err("helix curve angle_range must be ordered");
+        }
+        if frame.axis.norm() <= f64::EPSILON {
+            return Err("helix curve axis must be non-degenerate");
+        }
+        let HelixPathConstruction {
+            angle_range,
             center,
             major,
             minor,
             pitch,
+            apex_factor,
             axis,
-        } = frame;
-        if angle_range[0] > angle_range[1] {
-            return Err("helix curve angle_range must be ordered");
-        }
-        let major_radius = major.norm();
-        let minor_radius = minor.norm();
-        if major_radius <= f64::EPSILON
-            || minor_radius <= f64::EPSILON
-            || axis.norm() <= f64::EPSILON
-        {
-            return Err("helix curve major, minor, and axis must be non-degenerate");
-        }
-        if major.is_finite()
-            && minor.is_finite()
-            && (!major_radius.is_finite()
-                || !minor_radius.is_finite()
-                || (major_radius - minor_radius).abs() > EPS_HELIX_CURVE_RADIUS)
-        {
-            return Err("helix curve major and minor radii must agree");
-        }
-
-        let angle_range = FiniteVector::new(angle_range)
-            .ok_or("HelixCurveConstruction.angle_range must be finite")?;
-        let center =
-            FinitePoint3::new(center).ok_or("HelixCurveConstruction.center must be finite")?;
-        let major =
-            FiniteVector3::new(major).ok_or("HelixCurveConstruction.major must be finite")?;
-        let minor =
-            FiniteVector3::new(minor).ok_or("HelixCurveConstruction.minor must be finite")?;
-        let pitch =
-            FiniteVector3::new(pitch).ok_or("HelixCurveConstruction.pitch must be finite")?;
-        let apex_factor = FiniteReal::new(apex_factor)
-            .ok_or("HelixCurveConstruction.apex_factor must be finite")?;
-        let axis = FiniteVector3::new(axis).ok_or("HelixCurveConstruction.axis must be finite")?;
+        } = HelixPathConstruction::try_new(angle_range, frame, apex_factor)?;
         Ok(Self {
             angle_range,
             center,
@@ -365,7 +334,7 @@ impl TryFrom<HelixCurveConstructionWire> for HelixCurveConstruction {
 impl HelixCurveConstruction {
     /// Reverse the parameter while preserving points and derivatives.
     pub fn try_reverse_parameterization(&mut self) -> Result<(), &'static str> {
-        let candidate = Self::try_new(
+        *self = Self::try_new(
             self.angle_range.reversed_negated().get(),
             HelixFrame {
                 center: self.center.get(),
@@ -377,47 +346,24 @@ impl HelixCurveConstruction {
             -self.apex_factor.get(),
             self.cache,
         )?;
-        *self = candidate;
         Ok(())
     }
 
     /// Scale lengths atomically and retain the old path when admission fails.
     pub fn try_scale_lengths(&mut self, scale: f64) -> Result<(), &'static str> {
-        let vector =
-            |value: Vector3| Vector3::new(value.x * scale, value.y * scale, value.z * scale);
-        let center = Point3::new(
-            self.center.x * scale,
-            self.center.y * scale,
-            self.center.z * scale,
-        );
-        let major = vector(self.major.get());
-        let minor = vector(self.minor.get());
-        let pitch = vector(self.pitch.get());
-        let major_radius = major.norm();
-        let minor_radius = minor.norm();
-        if major_radius <= f64::EPSILON || minor_radius <= f64::EPSILON {
-            return Err("helix curve major, minor, and axis must be non-degenerate");
-        }
-        if major.is_finite()
-            && minor.is_finite()
-            && (!major_radius.is_finite()
-                || !minor_radius.is_finite()
-                || (major_radius - minor_radius).abs() > EPS_HELIX_CURVE_RADIUS)
-        {
-            return Err("helix curve major and minor radii must agree");
-        }
-        let center =
-            FinitePoint3::new(center).ok_or("HelixCurveConstruction.center must be finite")?;
-        let major =
-            FiniteVector3::new(major).ok_or("HelixCurveConstruction.major must be finite")?;
-        let minor =
-            FiniteVector3::new(minor).ok_or("HelixCurveConstruction.minor must be finite")?;
-        let pitch =
-            FiniteVector3::new(pitch).ok_or("HelixCurveConstruction.pitch must be finite")?;
-        self.center = center;
-        self.major = major;
-        self.minor = minor;
-        self.pitch = pitch;
+        let center = self.center.get();
+        *self = Self::try_new(
+            self.angle_range.get(),
+            HelixFrame {
+                center: Point3::new(center.x * scale, center.y * scale, center.z * scale),
+                major: self.major.get().scale(scale),
+                minor: self.minor.get().scale(scale),
+                pitch: self.pitch.get().scale(scale),
+                axis: self.axis.get(),
+            },
+            self.apex_factor.get(),
+            self.cache,
+        )?;
         Ok(())
     }
 }
@@ -649,16 +595,6 @@ impl TryFrom<HelixSurfaceConstructionWire> for HelixSurfaceConstruction {
     }
 }
 
-impl HelixCurveConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> &mut Option<LegacyCache> {
-        &mut self.cache
-    }
-}
+super::legacy_cache::owns_legacy_cache!(optional: HelixCurveConstruction);
 
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");

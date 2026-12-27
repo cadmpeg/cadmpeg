@@ -6,6 +6,7 @@
 pub struct Refusal {
     reason: String,
     pub(crate) misoriented: bool,
+    resource_limit: bool,
 }
 
 impl Refusal {
@@ -13,6 +14,7 @@ impl Refusal {
         Self {
             reason: reason.into(),
             misoriented: false,
+            resource_limit: false,
         }
     }
 
@@ -20,7 +22,22 @@ impl Refusal {
         Self {
             reason: reason.into(),
             misoriented: true,
+            resource_limit: false,
         }
+    }
+
+    pub(crate) fn resource(limit: impl std::fmt::Debug) -> Self {
+        Self {
+            reason: format!("an evaluation exceeded a resource limit: {limit:?}"),
+            misoriented: false,
+            resource_limit: true,
+        }
+    }
+
+    /// Whether evaluation exceeded a resource limit.
+    #[must_use]
+    pub const fn is_resource_limit(&self) -> bool {
+        self.resource_limit
     }
 
     /// The reason.

@@ -24,10 +24,7 @@ fn unknown_surface_json_round_trips() {
     ir.set_native_unknowns(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         "synthetic",
-        &[NativeUnknownRecord {
-            id: rec.clone(),
-            links: Vec::new(),
-        }],
+        &[NativeUnknownRecord::new(rec.clone())],
     )
     .unwrap();
     make_first_face_surface_unknown(&mut ir, Some(rec));
@@ -73,8 +70,10 @@ fn loft_subdata_type_211_preserves_headers_independent_of_payload_size() {
 fn law_edge_keeps_its_flat_curve_and_endpoints_wire_shape() {
     let expression = crate::geometry::laws::LawExpression::Edge {
         curve: crate::geometry::lofts::LoftPathCurve {
-            id: crate::ids::CurveId::mint("test:model:curve#law").expect("valid identity"),
             endpoints: Some([None, Some(2.0)]),
+            ..crate::geometry::lofts::LoftPathCurve::new(
+                crate::ids::CurveId::mint("test:model:curve#law").expect("valid identity"),
+            )
         },
         parameters: [-1.0, 3.0],
     };
@@ -260,16 +259,7 @@ fn a_solved_cache_refuses_a_procedural_carrier_as_an_unknown_variant() {
 fn unsupported_context() -> crate::geometry::intersection_curves::IntcurveSupportContext {
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     IntcurveSupportContext::try_new(
-        [
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
-        ],
+        [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
         [0.0, 1.0],
         [Vec::new(), Vec::new(), Vec::new()],
     )
@@ -311,7 +301,6 @@ fn support_context_admission_preserves_mapping_and_numeric_invariants() {
     use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
     let sides = [
         IntcurveSupportSide {
-            surface: None,
             pcurve: Some(SupportPcurve::new(
                 PcurveGeometry::Line(
                     LinePcurve::try_new(
@@ -322,11 +311,9 @@ fn support_context_admission_preserves_mapping_and_numeric_invariants() {
                 ),
                 Some(DirectedParameterRange::new([5.0, 2.0]).unwrap()),
             )),
+            ..IntcurveSupportSide::new()
         },
-        IntcurveSupportSide {
-            surface: None,
-            pcurve: None,
-        },
+        IntcurveSupportSide::new(),
     ];
     let empty = || std::array::from_fn(|_| Vec::new());
     let mut context = IntcurveSupportContext::try_new(sides.clone(), [0.0, 1.0], empty()).unwrap();

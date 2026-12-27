@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The ends and the center of a planar curve.
 
+use std::f64::consts::FRAC_PI_2;
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::{DefiningRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
+use crate::eval::sketch_offset::EndFrames;
 use crate::eval::{
     finite_or_refusal, nurbs_pcurve_contains_point, nurbs_pcurve_parameter_domain, nurbs_pcurve_uv,
 };
@@ -224,6 +227,29 @@ impl PlanarCurve {
             u: origin.u + x * cos - y * sin,
             v: origin.v + x * sin + y * cos,
         })
+    }
+
+    /// The end frames of a clamped spline or of a part of an ellipse. `None`
+    /// for every other curve.
+    #[must_use]
+    pub fn end_frames(&self) -> Option<EndFrames> {
+        match self {
+            Self::Nurbs(spline) => EndFrames::of_clamped(spline),
+            Self::Ellipse {
+                center,
+                range: Some([start, end]),
+                ..
+            } => {
+                let frame = |angle: &Angle| {
+                    let point = self.conic_point(angle.get())?.get();
+                    let conjugate = self.conic_point(angle.get() + FRAC_PI_2)?.get();
+                    let tangent = Point2::new(conjugate.u - center.u, conjugate.v - center.v);
+                    Some([point, tangent])
+                };
+                EndFrames::new([frame(start)?, frame(end)?])
+            }
+            _ => None,
+        }
     }
 
     /// Whether `point` lies within `tolerance` of the curve and of its bounds.

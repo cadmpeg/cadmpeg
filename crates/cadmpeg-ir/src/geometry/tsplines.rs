@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! T-spline subtransforms and surface constructions.
 
-use super::legacy_cache::{CacheContract, LegacyCache, LegacyCacheSlot, ProceduralGeometryError};
+use super::legacy_cache::{CacheContract, ProceduralGeometryError};
 use super::revision_forms::RevisionSurfaceForm;
 use crate::scalar::FiniteReal;
 #[cfg(feature = "schema")]
@@ -379,17 +379,7 @@ impl TryFrom<TSplineSurfaceConstructionWire> for TSplineSurfaceConstruction {
     }
 }
 
-impl TSplineSurfaceConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
-    }
-}
+super::legacy_cache::owns_legacy_cache!(contract: TSplineSurfaceConstruction);
 
 cadmpeg_core::named_optional_field!(deserialize_separator, bool, "separator");
 cadmpeg_core::named_optional_field!(

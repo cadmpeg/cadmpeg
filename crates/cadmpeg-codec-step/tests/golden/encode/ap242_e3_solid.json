@@ -1,0 +1,168 @@
+{
+  "explicit_ap242_e3": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,-1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = PLANE('',#9);\n#11 = VERTEX_POINT('',#6);\n#12 = CARTESIAN_POINT('',(0.,1.,0.));\n#13 = VERTEX_POINT('',#12);\n#14 = DIRECTION('',(0.,1.,0.));\n#15 = VECTOR('',#14,1.);\n#16 = LINE('',#6,#15);\n#17 = EDGE_CURVE('',#11,#13,#16,.T.);\n#18 = ORIENTED_EDGE('',*,*,#17,.T.);\n#19 = CARTESIAN_POINT('',(1.,0.,0.));\n#20 = VERTEX_POINT('',#19);\n#21 = DIRECTION('',(-0.7071067811865476,0.7071067811865476,0.));\n#22 = VECTOR('',#21,1.);\n#23 = LINE('',#19,#22);\n#24 = EDGE_CURVE('',#20,#13,#23,.T.);\n#25 = ORIENTED_EDGE('',*,*,#24,.F.);\n#26 = VECTOR('',#8,1.);\n#27 = LINE('',#6,#26);\n#28 = EDGE_CURVE('',#11,#20,#27,.T.);\n#29 = ORIENTED_EDGE('',*,*,#28,.F.);\n#30 = EDGE_LOOP('',(#18,#25,#29));\n#31 = FACE_OUTER_BOUND('',#30,.T.);\n#32 = ADVANCED_FACE('',(#31),#10,.T.);\n#33 = DIRECTION('',(0.,-1.,0.));\n#34 = AXIS2_PLACEMENT_3D('',#6,#33,#8);\n#35 = PLANE('',#34);\n#36 = ORIENTED_EDGE('',*,*,#28,.T.);\n#37 = CARTESIAN_POINT('',(0.,0.,1.));\n#38 = VERTEX_POINT('',#37);\n#39 = DIRECTION('',(0.7071067811865476,0.,-0.7071067811865476));\n#40 = VECTOR('',#39,1.);\n#41 = LINE('',#37,#40);\n#42 = EDGE_CURVE('',#38,#20,#41,.T.);\n#43 = ORIENTED_EDGE('',*,*,#42,.F.);\n#44 = DIRECTION('',(0.,0.,1.));\n#45 = VECTOR('',#44,1.);\n#46 = LINE('',#6,#45);\n#47 = EDGE_CURVE('',#11,#38,#46,.T.);\n#48 = ORIENTED_EDGE('',*,*,#47,.F.);\n#49 = EDGE_LOOP('',(#36,#43,#48));\n#50 = FACE_OUTER_BOUND('',#49,.T.);\n#51 = ADVANCED_FACE('',(#50),#35,.T.);\n#52 = DIRECTION('',(-1.,0.,0.));\n#53 = AXIS2_PLACEMENT_3D('',#6,#52,#14);\n#54 = PLANE('',#53);\n#55 = ORIENTED_EDGE('',*,*,#47,.T.);\n#56 = DIRECTION('',(0.,-0.7071067811865476,0.7071067811865476));\n#57 = VECTOR('',#56,1.);\n#58 = LINE('',#12,#57);\n#59 = EDGE_CURVE('',#13,#38,#58,.T.);\n#60 = ORIENTED_EDGE('',*,*,#59,.F.);\n#61 = ORIENTED_EDGE('',*,*,#17,.F.);\n#62 = EDGE_LOOP('',(#55,#60,#61));\n#63 = FACE_OUTER_BOUND('',#62,.T.);\n#64 = ADVANCED_FACE('',(#63),#54,.T.);\n#65 = DIRECTION('',(0.5773502691896258,0.5773502691896258,0.5773502691896258));\n#66 = AXIS2_PLACEMENT_3D('',#19,#65,#21);\n#67 = PLANE('',#66);\n#68 = ORIENTED_EDGE('',*,*,#24,.T.);\n#69 = ORIENTED_EDGE('',*,*,#59,.T.);\n#70 = ORIENTED_EDGE('',*,*,#42,.T.);\n#71 = EDGE_LOOP('',(#68,#69,#70));\n#72 = FACE_OUTER_BOUND('',#71,.T.);\n#73 = ADVANCED_FACE('',(#72),#67,.T.);\n#74 = CLOSED_SHELL('',(#32,#51,#64,#73));\n#75 = MANIFOLD_SOLID_BREP('tetrahedron',#74);\n#76 = AXIS2_PLACEMENT_3D('',#6,#44,#8);\n#77 = APPLICATION_CONTEXT('managed model based 3d engineering');\n#78 = APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2022,#77);\n#79 = PRODUCT_CONTEXT('',#77,'mechanical');\n#80 = PRODUCT('tetrahedron','tetrahedron','',(#79));\n#81 = PRODUCT_DEFINITION_FORMATION('','',#80);\n#82 = PRODUCT_DEFINITION_CONTEXT('part definition',#77,'design');\n#83 = PRODUCT_DEFINITION('tetrahedron','',#81,#82);\n#84 = PRODUCT_DEFINITION_SHAPE('','',#83);\n#85 = ADVANCED_BREP_SHAPE_REPRESENTATION('tetrahedron',(#75,#76),#5);\n#86 = SHAPE_DEFINITION_REPRESENTATION(#84,#85);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "ADVANCED_BREP_SHAPE_REPRESENTATION": 1,
+          "ADVANCED_FACE": 4,
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 5,
+          "CARTESIAN_POINT": 4,
+          "CLOSED_SHELL": 1,
+          "DIRECTION": 10,
+          "EDGE_CURVE": 6,
+          "EDGE_LOOP": 4,
+          "FACE_OUTER_BOUND": 4,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "LENGTH_UNIT": 1,
+          "LINE": 6,
+          "MANIFOLD_SOLID_BREP": 1,
+          "ORIENTED_EDGE": 12,
+          "PLANE": 4,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1,
+          "VECTOR": 6,
+          "VERTEX_POINT": 4
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap242-e3"
+      },
+      "losses": [],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  },
+  "explicit_default": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,-1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = PLANE('',#9);\n#11 = VERTEX_POINT('',#6);\n#12 = CARTESIAN_POINT('',(0.,1.,0.));\n#13 = VERTEX_POINT('',#12);\n#14 = DIRECTION('',(0.,1.,0.));\n#15 = VECTOR('',#14,1.);\n#16 = LINE('',#6,#15);\n#17 = EDGE_CURVE('',#11,#13,#16,.T.);\n#18 = ORIENTED_EDGE('',*,*,#17,.T.);\n#19 = CARTESIAN_POINT('',(1.,0.,0.));\n#20 = VERTEX_POINT('',#19);\n#21 = DIRECTION('',(-0.7071067811865476,0.7071067811865476,0.));\n#22 = VECTOR('',#21,1.);\n#23 = LINE('',#19,#22);\n#24 = EDGE_CURVE('',#20,#13,#23,.T.);\n#25 = ORIENTED_EDGE('',*,*,#24,.F.);\n#26 = VECTOR('',#8,1.);\n#27 = LINE('',#6,#26);\n#28 = EDGE_CURVE('',#11,#20,#27,.T.);\n#29 = ORIENTED_EDGE('',*,*,#28,.F.);\n#30 = EDGE_LOOP('',(#18,#25,#29));\n#31 = FACE_OUTER_BOUND('',#30,.T.);\n#32 = ADVANCED_FACE('',(#31),#10,.T.);\n#33 = DIRECTION('',(0.,-1.,0.));\n#34 = AXIS2_PLACEMENT_3D('',#6,#33,#8);\n#35 = PLANE('',#34);\n#36 = ORIENTED_EDGE('',*,*,#28,.T.);\n#37 = CARTESIAN_POINT('',(0.,0.,1.));\n#38 = VERTEX_POINT('',#37);\n#39 = DIRECTION('',(0.7071067811865476,0.,-0.7071067811865476));\n#40 = VECTOR('',#39,1.);\n#41 = LINE('',#37,#40);\n#42 = EDGE_CURVE('',#38,#20,#41,.T.);\n#43 = ORIENTED_EDGE('',*,*,#42,.F.);\n#44 = DIRECTION('',(0.,0.,1.));\n#45 = VECTOR('',#44,1.);\n#46 = LINE('',#6,#45);\n#47 = EDGE_CURVE('',#11,#38,#46,.T.);\n#48 = ORIENTED_EDGE('',*,*,#47,.F.);\n#49 = EDGE_LOOP('',(#36,#43,#48));\n#50 = FACE_OUTER_BOUND('',#49,.T.);\n#51 = ADVANCED_FACE('',(#50),#35,.T.);\n#52 = DIRECTION('',(-1.,0.,0.));\n#53 = AXIS2_PLACEMENT_3D('',#6,#52,#14);\n#54 = PLANE('',#53);\n#55 = ORIENTED_EDGE('',*,*,#47,.T.);\n#56 = DIRECTION('',(0.,-0.7071067811865476,0.7071067811865476));\n#57 = VECTOR('',#56,1.);\n#58 = LINE('',#12,#57);\n#59 = EDGE_CURVE('',#13,#38,#58,.T.);\n#60 = ORIENTED_EDGE('',*,*,#59,.F.);\n#61 = ORIENTED_EDGE('',*,*,#17,.F.);\n#62 = EDGE_LOOP('',(#55,#60,#61));\n#63 = FACE_OUTER_BOUND('',#62,.T.);\n#64 = ADVANCED_FACE('',(#63),#54,.T.);\n#65 = DIRECTION('',(0.5773502691896258,0.5773502691896258,0.5773502691896258));\n#66 = AXIS2_PLACEMENT_3D('',#19,#65,#21);\n#67 = PLANE('',#66);\n#68 = ORIENTED_EDGE('',*,*,#24,.T.);\n#69 = ORIENTED_EDGE('',*,*,#59,.T.);\n#70 = ORIENTED_EDGE('',*,*,#42,.T.);\n#71 = EDGE_LOOP('',(#68,#69,#70));\n#72 = FACE_OUTER_BOUND('',#71,.T.);\n#73 = ADVANCED_FACE('',(#72),#67,.T.);\n#74 = CLOSED_SHELL('',(#32,#51,#64,#73));\n#75 = MANIFOLD_SOLID_BREP('tetrahedron',#74);\n#76 = AXIS2_PLACEMENT_3D('',#6,#44,#8);\n#77 = APPLICATION_CONTEXT('automotive design');\n#78 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#77);\n#79 = PRODUCT_CONTEXT('',#77,'mechanical');\n#80 = PRODUCT('tetrahedron','tetrahedron','',(#79));\n#81 = PRODUCT_DEFINITION_FORMATION('','',#80);\n#82 = PRODUCT_DEFINITION_CONTEXT('part definition',#77,'design');\n#83 = PRODUCT_DEFINITION('tetrahedron','',#81,#82);\n#84 = PRODUCT_DEFINITION_SHAPE('','',#83);\n#85 = ADVANCED_BREP_SHAPE_REPRESENTATION('tetrahedron',(#75,#76),#5);\n#86 = SHAPE_DEFINITION_REPRESENTATION(#84,#85);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "ADVANCED_BREP_SHAPE_REPRESENTATION": 1,
+          "ADVANCED_FACE": 4,
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 5,
+          "CARTESIAN_POINT": 4,
+          "CLOSED_SHELL": 1,
+          "DIRECTION": 10,
+          "EDGE_CURVE": 6,
+          "EDGE_LOOP": 4,
+          "FACE_OUTER_BOUND": 4,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "LENGTH_UNIT": 1,
+          "LINE": 6,
+          "MANIFOLD_SOLID_BREP": 1,
+          "ORIENTED_EDGE": 12,
+          "PLANE": 4,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1,
+          "VECTOR": 6,
+          "VERTEX_POINT": 4
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap214"
+      },
+      "losses": [
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "target.source-dialect-displaced",
+              "kind": "source_dialect_displaced",
+              "namespace": "step"
+            }
+          },
+          "message": "source dialect step:ap242-e3 was displaced by target dialect step:ap214; the source dialect identity is not preserved",
+          "severity": "warning"
+        }
+      ],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  },
+  "inherit": {
+    "output": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('CAD model exported by cadmpeg'),'2;1');\nFILE_NAME('cadmpeg_model','1970-01-01T00:00:00',(''),(''),'cadmpeg-step','cadmpeg','');\nFILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }'));\nENDSEC;\nDATA;\n#1 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );\n#2 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );\n#3 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );\n#4 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#1,'distance_accuracy_value','maximum model space distance');\n#5 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#4)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2,#3)) REPRESENTATION_CONTEXT('Context','3D') );\n#6 = CARTESIAN_POINT('',(0.,0.,0.));\n#7 = DIRECTION('',(0.,0.,-1.));\n#8 = DIRECTION('',(1.,0.,0.));\n#9 = AXIS2_PLACEMENT_3D('',#6,#7,#8);\n#10 = PLANE('',#9);\n#11 = VERTEX_POINT('',#6);\n#12 = CARTESIAN_POINT('',(0.,1.,0.));\n#13 = VERTEX_POINT('',#12);\n#14 = DIRECTION('',(0.,1.,0.));\n#15 = VECTOR('',#14,1.);\n#16 = LINE('',#6,#15);\n#17 = EDGE_CURVE('',#11,#13,#16,.T.);\n#18 = ORIENTED_EDGE('',*,*,#17,.T.);\n#19 = CARTESIAN_POINT('',(1.,0.,0.));\n#20 = VERTEX_POINT('',#19);\n#21 = DIRECTION('',(-0.7071067811865476,0.7071067811865476,0.));\n#22 = VECTOR('',#21,1.);\n#23 = LINE('',#19,#22);\n#24 = EDGE_CURVE('',#20,#13,#23,.T.);\n#25 = ORIENTED_EDGE('',*,*,#24,.F.);\n#26 = VECTOR('',#8,1.);\n#27 = LINE('',#6,#26);\n#28 = EDGE_CURVE('',#11,#20,#27,.T.);\n#29 = ORIENTED_EDGE('',*,*,#28,.F.);\n#30 = EDGE_LOOP('',(#18,#25,#29));\n#31 = FACE_OUTER_BOUND('',#30,.T.);\n#32 = ADVANCED_FACE('',(#31),#10,.T.);\n#33 = DIRECTION('',(0.,-1.,0.));\n#34 = AXIS2_PLACEMENT_3D('',#6,#33,#8);\n#35 = PLANE('',#34);\n#36 = ORIENTED_EDGE('',*,*,#28,.T.);\n#37 = CARTESIAN_POINT('',(0.,0.,1.));\n#38 = VERTEX_POINT('',#37);\n#39 = DIRECTION('',(0.7071067811865476,0.,-0.7071067811865476));\n#40 = VECTOR('',#39,1.);\n#41 = LINE('',#37,#40);\n#42 = EDGE_CURVE('',#38,#20,#41,.T.);\n#43 = ORIENTED_EDGE('',*,*,#42,.F.);\n#44 = DIRECTION('',(0.,0.,1.));\n#45 = VECTOR('',#44,1.);\n#46 = LINE('',#6,#45);\n#47 = EDGE_CURVE('',#11,#38,#46,.T.);\n#48 = ORIENTED_EDGE('',*,*,#47,.F.);\n#49 = EDGE_LOOP('',(#36,#43,#48));\n#50 = FACE_OUTER_BOUND('',#49,.T.);\n#51 = ADVANCED_FACE('',(#50),#35,.T.);\n#52 = DIRECTION('',(-1.,0.,0.));\n#53 = AXIS2_PLACEMENT_3D('',#6,#52,#14);\n#54 = PLANE('',#53);\n#55 = ORIENTED_EDGE('',*,*,#47,.T.);\n#56 = DIRECTION('',(0.,-0.7071067811865476,0.7071067811865476));\n#57 = VECTOR('',#56,1.);\n#58 = LINE('',#12,#57);\n#59 = EDGE_CURVE('',#13,#38,#58,.T.);\n#60 = ORIENTED_EDGE('',*,*,#59,.F.);\n#61 = ORIENTED_EDGE('',*,*,#17,.F.);\n#62 = EDGE_LOOP('',(#55,#60,#61));\n#63 = FACE_OUTER_BOUND('',#62,.T.);\n#64 = ADVANCED_FACE('',(#63),#54,.T.);\n#65 = DIRECTION('',(0.5773502691896258,0.5773502691896258,0.5773502691896258));\n#66 = AXIS2_PLACEMENT_3D('',#19,#65,#21);\n#67 = PLANE('',#66);\n#68 = ORIENTED_EDGE('',*,*,#24,.T.);\n#69 = ORIENTED_EDGE('',*,*,#59,.T.);\n#70 = ORIENTED_EDGE('',*,*,#42,.T.);\n#71 = EDGE_LOOP('',(#68,#69,#70));\n#72 = FACE_OUTER_BOUND('',#71,.T.);\n#73 = ADVANCED_FACE('',(#72),#67,.T.);\n#74 = CLOSED_SHELL('',(#32,#51,#64,#73));\n#75 = MANIFOLD_SOLID_BREP('tetrahedron',#74);\n#76 = AXIS2_PLACEMENT_3D('',#6,#44,#8);\n#77 = APPLICATION_CONTEXT('managed model based 3d engineering');\n#78 = APPLICATION_PROTOCOL_DEFINITION('international standard','ap242_managed_model_based_3d_engineering',2022,#77);\n#79 = PRODUCT_CONTEXT('',#77,'mechanical');\n#80 = PRODUCT('tetrahedron','tetrahedron','',(#79));\n#81 = PRODUCT_DEFINITION_FORMATION('','',#80);\n#82 = PRODUCT_DEFINITION_CONTEXT('part definition',#77,'design');\n#83 = PRODUCT_DEFINITION('tetrahedron','',#81,#82);\n#84 = PRODUCT_DEFINITION_SHAPE('','',#83);\n#85 = ADVANCED_BREP_SHAPE_REPRESENTATION('tetrahedron',(#75,#76),#5);\n#86 = SHAPE_DEFINITION_REPRESENTATION(#84,#85);\nENDSEC;\nEND-ISO-10303-21;\n",
+    "report": {
+      "census": {
+        "basis": "target_records",
+        "counts": {
+          "ADVANCED_BREP_SHAPE_REPRESENTATION": 1,
+          "ADVANCED_FACE": 4,
+          "APPLICATION_CONTEXT": 1,
+          "APPLICATION_PROTOCOL_DEFINITION": 1,
+          "AXIS2_PLACEMENT_3D": 5,
+          "CARTESIAN_POINT": 4,
+          "CLOSED_SHELL": 1,
+          "DIRECTION": 10,
+          "EDGE_CURVE": 6,
+          "EDGE_LOOP": 4,
+          "FACE_OUTER_BOUND": 4,
+          "GEOMETRIC_REPRESENTATION_CONTEXT": 1,
+          "LENGTH_UNIT": 1,
+          "LINE": 6,
+          "MANIFOLD_SOLID_BREP": 1,
+          "ORIENTED_EDGE": 12,
+          "PLANE": 4,
+          "PLANE_ANGLE_UNIT": 1,
+          "PRODUCT": 1,
+          "PRODUCT_CONTEXT": 1,
+          "PRODUCT_DEFINITION": 1,
+          "PRODUCT_DEFINITION_CONTEXT": 1,
+          "PRODUCT_DEFINITION_FORMATION": 1,
+          "PRODUCT_DEFINITION_SHAPE": 1,
+          "SHAPE_DEFINITION_REPRESENTATION": 1,
+          "SOLID_ANGLE_UNIT": 1,
+          "UNCERTAINTY_MEASURE_WITH_UNIT": 1,
+          "VECTOR": 6,
+          "VERTEX_POINT": 4
+        }
+      },
+      "identity": {
+        "kind": "native",
+        "target": "step:ap242-e3"
+      },
+      "losses": [],
+      "notes": [],
+      "write_path": {
+        "fidelity": {
+          "kind": "not_provided"
+        },
+        "kind": "synthesized"
+      }
+    }
+  }
+}

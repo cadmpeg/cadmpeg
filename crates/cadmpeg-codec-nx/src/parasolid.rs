@@ -390,22 +390,12 @@ fn structural_stream_candidate(kind: StreamKind, inflated: &[u8]) -> Result<bool
         return Ok(false);
     }
     if is_mesh_file(inflated) {
-        return Ok(
-            cadmpeg_parasolid::records::PrimaryRecords::read_mesh_file(inflated)?
-                .is_some_and(|mesh| !mesh.records().is_empty()),
-        );
+        return cadmpeg_parasolid::records::PrimaryRecords::has_mesh_record(inflated);
     }
     if kind != StreamKind::Deltas {
-        return Ok(cadmpeg_parasolid::records::PrimaryRecords::read(inflated)?
-            .is_some_and(|primary| !primary.records().is_empty()));
+        return cadmpeg_parasolid::records::PrimaryRecords::has_record(inflated);
     }
-    let owner = cadmpeg_parasolid::records::DeltasRecords::read(inflated)?;
-    Ok(owner.events().iter().any(|event| {
-        matches!(
-            event.content(),
-            cadmpeg_parasolid::records::deltas::EventContent::PartitionPrefix(_)
-        )
-    }))
+    cadmpeg_parasolid::records::DeltasRecords::has_partition_prefix(inflated)
 }
 
 /// Locate the Parasolid transmit sections in a legacy `UG_PART/UG_PART`

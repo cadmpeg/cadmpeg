@@ -3,6 +3,7 @@
 //! prologue (§3.1), for its decoder and for the native check.
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 
 use super::specified_color;
 use super::OpaqueDistanceWordForm;
@@ -20,6 +21,7 @@ use crate::layout::shifted_extrude_prologue as shifted;
 use crate::layout::shifted_typed_reference_extrude_prologue as shifted_typed;
 use crate::layout::typed_reference_extrude_anchor_prefix as typed_anchor;
 use crate::layout::typed_reference_extrude_prologue as typed;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudePrologueReference,
@@ -36,20 +38,66 @@ const PLAIN_OPERATIONS: [usize; 5] = [
     shifted::OPERATION,
     DEFAULT_OPERATION,
 ];
-const TYPED_OPERATIONS: [usize; 2] = [typed::OPERATION, shifted_typed::OPERATION];
 
-/// The operation and the construction-group reference of each typed prefix that
-/// stores a reference before the operation.
-pub(super) const TYPED_ANCHORS: [(usize, usize); 2] = [
-    (
-        typed_anchor::LEN,
-        typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
-    ),
-    (
-        compact_typed_anchor::LEN,
-        compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
-    ),
+/// A prefix of zero bytes before a typed-reference operation.
+pub(super) struct TypedPrefix {
+    prologue_end: usize,
+    /// The construction-group reference between the zero bytes and the operation.
+    pub(super) group: Option<usize>,
+    pub(super) operation: usize,
+}
+
+/// The typed prefixes, in the order in which a prologue is read.
+pub(super) const TYPED_PREFIXES: [TypedPrefix; 4] = [
+    TypedPrefix {
+        prologue_end: compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        group: None,
+        operation: typed::OPERATION,
+    },
+    TypedPrefix {
+        prologue_end: typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        group: None,
+        operation: shifted_typed::OPERATION,
+    },
+    TypedPrefix {
+        prologue_end: typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        group: Some(typed_anchor::CONSTRUCTION_GROUP_REFERENCE),
+        operation: typed_anchor::LEN,
+    },
+    TypedPrefix {
+        prologue_end: compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+        group: Some(compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE),
+        operation: compact_typed_anchor::LEN,
+    },
 ];
+
+impl TypedPrefix {
+    /// Whether the bytes before the group reference or the operation have this form.
+    pub(super) fn holds(&self, bytes: &[u8], start: usize) -> bool {
+        bytes.get(start..).is_some_and(|scope| {
+            empty_prologue_end(scope, 0) == Some(self.prologue_end)
+                && zeros_in(
+                    scope,
+                    self.prologue_end..self.group.unwrap_or(self.operation),
+                )
+        })
+    }
+}
+
+/// The place of the second side extent. `in_payload` tells whether the payload
+/// of a first side that ends at a face states it.
+pub(super) fn second_side_at(
+    first: usize,
+    first_code: u32,
+    in_payload: bool,
+    reference_count_at: usize,
+) -> Option<usize> {
+    match (first_code, in_payload) {
+        (2, true) => first.checked_add(target_payload::SECOND_SIDE_EXTENT),
+        (2, false) => reference_count_at.checked_sub(4),
+        _ => first.checked_add(extent_pair::SECOND_SIDE_EXTENT),
+    }
+}
 
 pub(super) const PLAIN_ANCHOR_MARKER: usize = 25;
 pub(super) const PLAIN_ANCHOR_PADDING: usize = PLAIN_ANCHOR_MARKER + 5;
@@ -80,8 +128,10 @@ fn prefix_stores(
     reference: Option<DesignExtrudePrologueReference>,
 ) -> bool {
     match reference {
-        None if is_typed => TYPED_OPERATIONS
-            .into_iter()
+        None if is_typed => TYPED_PREFIXES
+            .iter()
+            .filter(|prefix| prefix.group.is_none())
+            .map(|prefix| prefix.operation)
             .chain([specified_color::TYPED_OPERATION])
             .any(|place| place == operation),
         None => PLAIN_OPERATIONS
@@ -92,9 +142,12 @@ fn prefix_stores(
             is_typed
                 && reference.trailing_zero_count == 0
                 && reference.operation_prefix_marker_offset.is_none()
-                && TYPED_ANCHORS.into_iter().any(|(place, group)| {
-                    place == operation
-                        && start.checked_add(group + 1).map(u64_from_index)
+                && TYPED_PREFIXES.iter().any(|prefix| {
+                    prefix.operation == operation
+                        && prefix
+                            .group
+                            .and_then(|group| start.checked_add(group + 1))
+                            .map(u64_from_index)
                             == Some(reference.record_index_offset)
                 })
         }
@@ -193,14 +246,9 @@ pub(super) fn stores(
             0
         })?;
     let present = first.checked_sub(slots)?;
-    let second_side = match codes {
-        [2, 2] => first.checked_add(target_payload::SECOND_SIDE_EXTENT),
-        [2, 1] if stated == DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero => {
-            first.checked_add(target_payload::SECOND_SIDE_EXTENT)
-        }
-        [2, _] => count_at.checked_sub(4),
-        _ => first.checked_add(extent_pair::SECOND_SIDE_EXTENT),
-    };
+    let in_payload = codes[1] == 2
+        || (codes[1] == 1 && stated == DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero);
+    let second_side = second_side_at(first, codes[0], in_payload, count_at);
     let word_holds = opaque_distance_word.is_none_or(|word| {
         index_from_u64(word.byte_offset)
             .and_then(|at| at.checked_sub(first))
@@ -219,12 +267,7 @@ pub(super) fn stores(
     });
     Some(
         prefix_stores(start, is_typed, operation, reference)
-            && reference.is_none_or(|reference| {
-                scope
-                    .reference_members()
-                    .values()
-                    .any(|member| *member == reference.record_index)
-            })
+            && reference.is_none_or(|reference| scope.names_record(reference.record_index))
             && present <= 7 * slot
             && present.is_multiple_of(slot)
             && second_side == Some(second)

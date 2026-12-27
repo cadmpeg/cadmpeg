@@ -10,16 +10,17 @@
 //! of the three.
 
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::Reader;
 use crate::records;
-use crate::resolved_features::helix::axial_sweep;
+use crate::resolved_features::helix::{axial_sweep, pole_lines};
 
-const EPS_LINE_PAIR: f64 = 1.0e-4;
-const MIN_LINE_CHANGE: f64 = 1.0e-2;
+const EPS_PAIR_LENGTH_MM: f64 = 1.0e-4;
+const EPS_PAIR_ANGLE_RAD: f64 = 1.0e-4;
+const MIN_APART_LENGTH_MM: f64 = 1.0e-2;
+const MIN_APART_ANGLE_RAD: f64 = 1.0e-2;
 const MIN_LINE_RATIO: f64 = 1.0e-2;
 const EPS_LEAD_SHARE: f64 = 1.0e-2;
 const MIN_LINE_TURN: f64 = 0.1;
@@ -29,20 +30,7 @@ pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> Opt
     let fit = context.read.objects.helix_fits.get(&path.id)?;
     let source = reader.record.source_value()?;
     let (mut told, mut unread) = (false, false);
-    for identity in context.names.identities() {
-        if identity.values.get(1) != Some(&source) {
-            continue;
-        }
-        let surface = context
-            .faces
-            .iter()
-            .find(|face| face.id == identity.target)
-            .and_then(|face| context.surfaces.iter().find(|row| row.id == face.surface));
-        let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) =
-            surface.and_then(|surface| surface.geometry.solved())
-        else {
-            continue;
-        };
+    for nurbs in context.nurbs_of(source) {
         let axis = (fit.origin, fit.axis);
         let lines = lines_along(nurbs, axis, fit.pitch.get());
         match lines.and_then(|lines| together(&lines, axis)) {
@@ -61,21 +49,7 @@ fn lines_along(
 ) -> Option<Vec<Vec<Point3>>> {
     let axis = UnitVector3::normalized(axis)?;
     let [u, v] = [true, false].map(|along_v| {
-        let (u, v) = (surface.u_count(), surface.v_count());
-        let (across, along) = if along_v { (u, v) } else { (v, u) };
-        let line = |at: usize| {
-            (0..along)
-                .map(|step| {
-                    let pole = if along_v {
-                        surface.pole(at, step)
-                    } else {
-                        surface.pole(step, at)
-                    };
-                    pole.map(FinitePoint3::get)
-                })
-                .collect::<Option<Vec<_>>>()
-        };
-        let lines = (0..across).map(line).collect::<Option<Vec<_>>>()?;
+        let lines = pole_lines(surface, along_v)?;
         lines
             .iter()
             .all(|line| runs_along(line, (origin, axis), pitch))
@@ -129,28 +103,32 @@ fn pair([first, second]: [&[Point3]; 2], (origin, axis): (Point3, UnitVector3)) 
             axis.perpendicular_part(to_vec),
         );
         let (near, far) = (from.norm(), to.norm());
-        if !near.is_finite() || !far.is_finite() || near <= EPS_LINE_PAIR || far <= EPS_LINE_PAIR {
+        if ![near, far]
+            .iter()
+            .all(|radius| radius.is_finite() && *radius > EPS_PAIR_LENGTH_MM)
+        {
             return None;
         }
         let angle = axis.as_raw().dot(from.cross(to)).atan2(from.dot(to));
-        angle.is_finite().then_some([far / near, angle, high - low])
+        angle.is_finite().then_some([near, far, angle, high - low])
     };
     let mut relations = first.iter().zip(second).map(relation);
-    let start = relations.next()??;
-    let mut change = 0.0_f64;
+    let [at_near, at_far, at_angle, at_height] = relations.next()??;
+    let (mut moved, mut turned) = (0.0_f64, 0.0_f64);
     for next in relations {
-        let [ratio, angle, height] = next?;
-        let turned = (angle - start[1]).abs();
-        change = change
-            .max((ratio - start[0]).abs())
-            .max(turned.min(std::f64::consts::TAU - turned))
-            .max((height - start[2]).abs());
+        let [near, far, angle, height] = next?;
+        let turn = (angle - at_angle).abs();
+        turned = turned.max(turn.min(std::f64::consts::TAU - turn));
+        moved = moved
+            .max((far * at_near - at_far * near).abs() / at_near.max(at_far))
+            .max((height - at_height).abs());
     }
-    if change >= MIN_LINE_CHANGE {
+    if moved >= MIN_APART_LENGTH_MM || turned >= MIN_APART_ANGLE_RAD {
         return Some(Pair::Apart);
     }
-    (change <= EPS_LINE_PAIR).then_some(Pair::Together {
-        telling: (start[0] - 1.0).abs() >= MIN_LINE_RATIO,
+    let kept = moved <= EPS_PAIR_LENGTH_MM && turned <= EPS_PAIR_ANGLE_RAD;
+    kept.then_some(Pair::Together {
+        telling: (at_far / at_near - 1.0).abs() >= MIN_LINE_RATIO,
     })
 }
 
@@ -187,6 +165,24 @@ mod tests {
         assert_eq!(lines(line(5.0, 0.3, 0.0)), Some(Pair::Apart));
         assert_eq!(lines(line(5.0, 0.3, 1.1)), Some(Pair::Apart));
         assert_eq!(lines(line(5.0, 0.3, 1.000_2)), None);
+    }
+
+    #[test]
+    fn the_scale_of_the_section_does_not_set_the_tolerance_of_its_ratio() {
+        let helix = |radius: f64, noise: f64| {
+            (0_u8..40)
+                .map(|step| {
+                    let angle = f64::from(step) * 0.3;
+                    let radius = radius + if step % 2 == 0 { noise } else { -noise };
+                    Point3::new(radius * angle.cos(), radius * angle.sin(), 0.2 * angle)
+                })
+                .collect::<Vec<_>>()
+        };
+        let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(
+            together(&[helix(0.01, 1.0e-6), helix(100.0, 0.0)], axis),
+            Some(Pair::Together { telling: true })
+        );
     }
 
     #[test]

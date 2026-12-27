@@ -2,7 +2,6 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use super::*;
-use crate::design::options::NativeOptions;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::scalar::{Angle, PositiveLength};
 use crate::units::{FinitePoint2, UnitVector2};
@@ -51,16 +50,8 @@ fn entity_id(key: &str) -> SketchEntityId {
 
 fn entity(key: &str, curve: PlanarCurve) -> SketchEntity<Planar> {
     SketchEntity {
-        id: entity_id(key),
-        sketch: sketch(),
-        definition: EntityDefinition::Free(curve),
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..SketchEntity::new(entity_id(key), sketch(), EntityDefinition::Free(curve))
     }
 }
 

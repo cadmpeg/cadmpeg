@@ -50,19 +50,14 @@ fn curve_surface_model(
         cache: None,
     };
     let mut ir = CadIr::empty();
+    ir.geometry.curves.extend(
+        ids.iter()
+            .zip(curves)
+            .map(|(id, geometry)| Curve::new(id.clone(), geometry)),
+    );
     ir.geometry
-        .curves
-        .extend(ids.iter().zip(curves).map(|(id, geometry)| Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        }));
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: geometry.clone(),
-        source_object: None,
-    });
+        .surfaces
+        .push(Surface::new(surface_id.clone(), geometry.clone()));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         definition(&ids),
@@ -196,23 +191,18 @@ fn procedural_curve_model(
     let construction =
         ProceduralCurveId::mint("test:model:procedural#curve").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry
-        .curves
-        .extend(ids.iter().zip(curves).map(|(id, geometry)| Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry,
-            source_object: None,
-        }));
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: owner.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.extend(
+        ids.iter()
+            .zip(curves)
+            .map(|(id, geometry)| Curve::new(id.clone(), geometry)),
+    );
+    ir.geometry.curves.push(Curve::new(
+        owner.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(&owner, ProceduralCurve::new(construction, definition(&ids)))
         .expect("procedural curve fixture");
@@ -856,14 +846,13 @@ fn an_extrusion_over_a_helix_whose_acceleration_overflows_keeps_its_first_partia
     let surface = SurfaceId::mint("test:model:surface#extrusion").expect("valid identity");
     let construction =
         ProceduralSurfaceId::mint("test:model:procedural#extrusion").expect("valid identity");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Extrusion(

@@ -42,7 +42,14 @@ fn noted(
         &ctx,
         ir,
         scope,
-        &[(id("base"), unbound)].into(),
+        &[(
+            id("base"),
+            vec![Reported {
+                id: id("base"),
+                unbound,
+            }],
+        )]
+        .into(),
         &inferred.iter().map(|key| id(key)).collect(),
     );
     let mut losses = losses.to_vec();
@@ -165,7 +172,10 @@ fn read(
         .iter()
         .map(|(suffix, key)| ((stream.clone(), *suffix), Some(body(key))))
         .collect();
-    unbound(&records, &scope, &pairs).remove(&id("base"))
+    let mut found = unbound(&records, &scope, &Tails::new(), &pairs).remove(&id("base"))?;
+    let Reported { id: of, unbound } = found.pop()?;
+    assert!(found.is_empty() && of == id("base"));
+    Some(unbound)
 }
 
 #[test]
@@ -198,4 +208,73 @@ fn the_body_map_pairs_give_each_body_of_a_base_feature() {
     assert!(read(paste.clone(), &pairs[..1], &[]).is_none());
     paste.history_inferred = true;
     assert!(read(paste, &pairs, &["a"]).is_none());
+}
+
+/// The losses of the hole `base` and of its thread that the states after the
+/// timeline items leave, where the hole and the thread read `histories`.
+fn left_of_tapped(
+    histories: [&'static str; 2],
+    change: impl Fn(&mut DesignParameterScope, &mut DesignParameterScope),
+) -> Vec<LossNote> {
+    let mut scopes = crate::design_v11::thread::tests::tapped();
+    for scope in &mut scopes {
+        scope.output_bodies.clear();
+        scope.unbound_outputs = bodies(&["a"]);
+    }
+    let [hole, thread] = &mut scopes;
+    change(hole, thread);
+    let mut losses = vec![
+        slots(id("base").as_str(), 1),
+        slots(crate::record_ids::neutral_feature_id(thread).as_str(), 1),
+    ];
+    let of_hole = hole.id.clone();
+    let stream = cadmpeg_f3d_native::ids::native_stream(&of_hole)
+        .unwrap()
+        .to_owned();
+    let item = (stream, u64::from(hole.record_index));
+    let records = Records {
+        design_parameter_scopes: scopes.into(),
+        ..Default::default()
+    };
+    let (ir, scope) = document(base(&[]), &[("before", &[]), ("base", &["a"])]);
+    let scope = Scope::of_items(scope.definition, scope.members, [(id("base"), item)].into());
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let tails = crate::design_v11::StateTailsIndex::new(&records)
+        .tails(|id| Some(histories[usize::from(id != of_hole)]));
+    let unbound = unbound(&records, &scope, &tails, &PairBodies::new());
+    StatedOutputs::read(&ctx, &ir, &scope, &unbound, &BTreeSet::new()).note(&mut losses);
+    losses
+}
+
+#[test]
+fn the_thread_of_a_hole_reports_in_the_state_after_the_hole() {
+    assert_eq!(left_of_tapped(["one", "one"], |_, _| ()), []);
+    let thread = |left: Vec<LossNote>| {
+        assert_eq!(left.len(), 1);
+        left[0].message.contains(":40 has 1 affected")
+    };
+    // Without a linked-scope table, the hole takes the state of its thread only
+    // where both are one result.
+    assert!(thread(left_of_tapped(["one", "two"], |_, _| ())));
+    let same_id = |_: &mut DesignParameterScope, thread: &mut DesignParameterScope| {
+        let edit = thread.try_edit(|draft| draft.history_state_id = Some(2));
+        edit.unwrap();
+        thread.unbound_outputs = bodies(&["a"]);
+    };
+    assert!(thread(left_of_tapped(["one", "two"], same_id)));
+    assert!(thread(left_of_tapped(["one", "one"], |_, thread| {
+        thread.unbound_outputs = bodies(&["a", "b"]);
+    })));
+    // A pair with a current body is one result also where a history is inferred.
+    let current = |inferred: bool| {
+        left_of_tapped(["one", "one"], |hole, thread| {
+            hole.output_bodies = bodies(&["c"]);
+            thread.output_bodies = bodies(&["c"]);
+            thread.history_inferred = inferred;
+        })
+    };
+    assert_eq!(current(false), []);
+    assert!(thread(current(true)));
 }

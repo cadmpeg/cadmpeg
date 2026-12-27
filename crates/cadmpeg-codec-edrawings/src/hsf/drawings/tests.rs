@@ -161,7 +161,7 @@ fn decode_synthetic(bytes: &[u8]) -> (CadIr, Vec<LossNote>, bool) {
     )
     .expect("emit succeeds");
     ir.finalize();
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate succeeds");
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validate succeeds");
     assert!(
         report
             .findings

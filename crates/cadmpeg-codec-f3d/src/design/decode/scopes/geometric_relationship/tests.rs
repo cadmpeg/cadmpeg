@@ -227,15 +227,20 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
             [-0.5, 0.25, 4.0],
         ),
     ] {
-        stream.closed(point_index, (POINT_TYPE, 3), point::LEN, |bytes| {
-            put_reals(bytes, point::POSITION, &position);
-            bytes[point::REFERENCE_TYPE..][..4].copy_from_slice(&rule.to_le_bytes());
-            put_reals(bytes, point::DIRECTION, &[-1.0; 3]);
-            bytes[point::SELECTION_COUNT..][..4].copy_from_slice(&1_u32.to_le_bytes());
-            put_reference(bytes, point::SELECTION, selection_index);
-            put_reference(bytes, point::FIRST_LOCATOR, first);
-            put_reference(bytes, point::SECOND_LOCATOR, second);
-        });
+        stream.closed(
+            point_index,
+            (POINT_DATA_TYPE_GUID, 3),
+            point::LEN,
+            |bytes| {
+                put_reals(bytes, point::POSITION, &position);
+                bytes[point::REFERENCE_TYPE..][..4].copy_from_slice(&rule.to_le_bytes());
+                put_reals(bytes, point::DIRECTION, &[-1.0; 3]);
+                bytes[point::SELECTION_COUNT..][..4].copy_from_slice(&1_u32.to_le_bytes());
+                put_reference(bytes, point::SELECTION, selection_index);
+                put_reference(bytes, point::FIRST_LOCATOR, first);
+                put_reference(bytes, point::SECOND_LOCATOR, second);
+            },
+        );
     }
     let (kind, offsets, length) = if angular_form {
         (ANGULAR_RELATION_TYPE, ANGULAR, angular::LEN)
