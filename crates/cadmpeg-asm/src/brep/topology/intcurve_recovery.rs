@@ -3,7 +3,7 @@
 //! inline B-spline cache.
 
 use super::super::entity::{edge_tolerance, evaluated_vertex_tolerance};
-use super::super::geometry::collect_carrier;
+use super::super::geometry::{collect_carrier, sense_at};
 use crate::nurbs::proc_curve::{
     analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, CachelessCurveSupports,
 };

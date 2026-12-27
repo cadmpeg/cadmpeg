@@ -845,7 +845,7 @@ pub(super) fn ring_coedges_dense(
 fn sibling_chain_dense(
     first: Option<i64>,
     kind: RecordKind,
-    owned: impl Fn(usize, &Record) -> bool,
+    owned: impl Fn(&Record) -> bool,
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
     visited: &mut VisitedMarks,
@@ -860,7 +860,7 @@ fn sibling_chain_dense(
             break;
         }
         let record = records[pos].as_ref();
-        if !owned(pos, record) {
+        if !owned(record) {
             break;
         }
         member(pos, index);
@@ -884,7 +884,7 @@ pub(super) fn loop_chain_dense(
     sibling_chain_dense(
         first,
         RecordKind::Loop,
-        |pos, lp| lp.ref_at(5) == Some(parent_index),
+        |lp| lp.ref_at(5) == Some(parent_index),
         records,
         view,
         visited,
@@ -899,7 +899,7 @@ pub(super) fn loop_chain_dense(
 
 fn face_chain_dense(
     first: Option<i64>,
-    owned: impl Fn(usize, &Record) -> bool,
+    owned: impl Fn(&Record) -> bool,
     records: &[impl AsRef<Record>],
     state: &mut DenseEmit<'_>,
     out: &mut Vec<FaceId>,
@@ -977,7 +977,7 @@ fn walk_subshells_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
     subshell_shells: &FastMap<i64, i64>,
-    mut visit: impl FnMut(usize, &Record),
+    mut visit: impl FnMut(&Record),
 ) {
     let shell_index = view.indices[shell_pos];
     walk_subshells(shell.ref_at(4), |index| {
@@ -986,7 +986,7 @@ fn walk_subshells_dense(
                 && subshell_shells.get(&index) == Some(&shell_index)
         })?;
         let subshell = records[pos].as_ref();
-        visit(pos, subshell);
+        visit(subshell);
         Some([4, 5].map(|slot| subshell.ref_at(slot)))
     });
 }
@@ -1005,16 +1005,16 @@ pub(super) fn shell_faces_dense(
     state.visited.next_epoch();
     face_chain_dense(
         shell.ref_at(5),
-        |f_pos, face| face.ref_at(5) == Some(shell_index),
+        |face| face.ref_at(5) == Some(shell_index),
         records,
         state,
         &mut out,
     );
     let shell = (shell_pos, shell);
-    walk_subshells_dense(shell, records, view, subshell_shells, |pos, subshell| {
+    walk_subshells_dense(shell, records, view, subshell_shells, |subshell| {
         face_chain_dense(
             subshell.ref_at(6),
-            |f_pos, face| face.ref_at(5).is_some_and(in_shell),
+            |face| face.ref_at(5).is_some_and(in_shell),
             records,
             state,
             &mut out,
@@ -1036,7 +1036,7 @@ fn shell_wire_roots_dense(
 ) -> Vec<i64> {
     let mut out = Vec::from_iter(shell.ref_at(6));
     let shell = (shell_pos, shell);
-    walk_subshells_dense(shell, records, view, subshell_shells, |pos, subshell| {
+    walk_subshells_dense(shell, records, view, subshell_shells, |subshell| {
         out.extend(subshell.ref_at(7));
     });
     out
@@ -1057,7 +1057,7 @@ pub(super) fn shell_chain_dense(
     sibling_chain_dense(
         region_rec.ref_at(4),
         RecordKind::Shell,
-        |pos, shell| shell.ref_at(7) == Some(parent_index),
+        |shell| shell.ref_at(7) == Some(parent_index),
         records,
         view,
         visited,
@@ -1084,7 +1084,7 @@ pub(super) fn region_chain_dense(
     sibling_chain_dense(
         body_rec.ref_at(3),
         RecordKind::RegionOrLump,
-        |pos, region| region.ref_at(5) == Some(parent_index),
+        |region| region.ref_at(5) == Some(parent_index),
         records,
         view,
         visited,

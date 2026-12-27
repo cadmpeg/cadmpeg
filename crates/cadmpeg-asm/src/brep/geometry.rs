@@ -12,11 +12,11 @@ use crate::nurbs::proc_surface::{
 use crate::nurbs::toks::{payload_subtype_toks, SubtypeScope};
 use crate::sab::{Record, Token};
 use crate::units::millimetres;
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, LineCurve, TorusSurface};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeneralForm, PcurveInlineForm, PcurveMetadata};
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};

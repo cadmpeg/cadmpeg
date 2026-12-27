@@ -42,13 +42,10 @@ use crate::brep::carrier_order::{
 };
 use crate::brep::carriers::{CarrierDecodes, StreamCarriers};
 use crate::brep::dense::{RecordKind, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT, R_VERTEX};
-use crate::brep::emit::{
-    edge_tolerance, emit_carrier_curve_dense, emit_carrier_surface_dense,
-    evaluated_vertex_tolerance, SurfaceEmission,
-};
+use crate::brep::emit::{emit_carrier_curve_dense, emit_carrier_surface_dense, SurfaceEmission};
 use crate::brep::entity;
 use crate::brep::geometry::{
-    coedge_pcurve_ref, decode_curve, decode_surface, pcurve_metadata, vertex_point_ref,
+    coedge_pcurve_ref, decode_curve, decode_surface, pcurve_metadata, sense_at, vertex_point_ref,
 };
 use crate::brep::line_pcurves::{line_of, same_values, EVALUATION_ROUNDING};
 use crate::brep::records::BodyNativeKey;
@@ -58,7 +55,6 @@ use crate::brep::{
     UndecodedProceduralCurveEdge,
 };
 use crate::fast_hash::FastMap;
-use crate::nurbs;
 use crate::nurbs::toks::SubtypeTable;
 use crate::sab::Token;
 

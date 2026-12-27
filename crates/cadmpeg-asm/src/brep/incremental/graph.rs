@@ -1392,7 +1392,6 @@ impl LiveSlotGraph {
         let Some(face) = self.record(face_slot) else {
             return FaceWalkSummary::default();
         };
-        let face_flags = self.flag(face_slot);
         let owner_slot = face.ref_at(5);
         if owner_slot.is_none() {
             return FaceWalkSummary {
@@ -1446,7 +1445,6 @@ impl LiveSlotGraph {
             let Some(lp_rec) = self.record(li) else {
                 break;
             };
-            let lp_flags = self.flag(li);
             if let Some(first_ce) = lp_rec.ref_at(4) {
                 let mut ce_ref = Some(first_ce);
                 while let Some(ci) = ce_ref {
@@ -1458,7 +1456,6 @@ impl LiveSlotGraph {
                     let Some(ce_rec) = self.record(ci) else {
                         break;
                     };
-                    let ce_flags = self.flag(ci);
                     let edge_ref = ce_rec.ref_at(6);
                     let pc_ref = coedge_pcurve_ref(ce_rec);
                     if let Some(pc) = pc_ref {
@@ -1538,7 +1535,6 @@ impl LiveSlotGraph {
         let Some(edge) = self.record(edge_slot) else {
             return;
         };
-        let e_flags = self.flag(edge_slot);
         for slot in [3_usize, 5] {
             let Some(vi) = edge.ref_at(slot) else {
                 continue;
@@ -1768,7 +1764,6 @@ impl LiveSlotGraph {
         }
         if reached || was_reached {
             if let Some(edge) = self.record(edge_slot) {
-                let e_flags = self.flag(edge_slot);
                 for field in [3_usize, 5] {
                     if let Some(v) = edge.ref_at(field) {
                         delta.dirty_vertices.insert(v);

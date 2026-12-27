@@ -9,11 +9,10 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{
-    AdmittedPrefix, AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, IdentityKey,
-    LoopId, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
-    SurfaceId, UnknownId, VertexId,
+    AdmittedPrefix, AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity,
+    IdentityComponent, IdentityKey, LoopId, PcurveId, PointId, ProceduralCurveId,
+    ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
-
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 
 use crate::brep::attributes::unknown_record_kind;

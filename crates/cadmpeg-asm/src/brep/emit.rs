@@ -177,7 +177,7 @@ use super::dense::{
 };
 use super::entity;
 use super::geometry::{
-    coedge_pcurve_ref, pcurve_metadata, record_reversed, reverse_curve_geometry, vertex_point_ref,
+    coedge_pcurve_ref, pcurve_metadata, reverse_curve_geometry, sense_at, vertex_point_ref,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
