@@ -6,8 +6,8 @@ use cadmpeg_core::decode::{DecodeContext, ResourceDimension, ResourceLimit, Work
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
-use crate::brep::location_identity::{LocationIdentity, LocationIdentityError};
-use crate::brep::{LocationRef, Tables};
+use crate::location_identity::{LocationIdentity, LocationIdentityError};
+use crate::{LocationRef, Tables};
 
 // resource-cap: MAX_TOPOLOGY_LOCATION_WORK = 4
 const MAX_TOPOLOGY_LOCATION_WORK: usize = 16_777_216;
