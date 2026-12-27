@@ -168,11 +168,12 @@ fn transmit(
             ctx,
             &mut decoded.ir,
         )?;
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+    let orders = cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
         ctx,
         &mut decoded.ir,
         &decoded.completed_rail_orders,
     )?;
+    decoded.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
     let mut sheets = Vec::new();
     state_spindle_sheets(
         ctx,
@@ -199,20 +200,13 @@ fn transmit(
         .map(|loss| loss.message)
         .collect();
     let facts = &decoded.losses;
-    losses.extend(
-        facts
-            .primary
-            .iter()
-            .filter(|fact| fact.states_loss())
-            .map(ToString::to_string),
-    );
+    losses.extend(facts.primary.iter().map(ToString::to_string));
     losses.extend(decoded.projection_issues.iter().map(ToString::to_string));
     losses.extend(
         facts
             .native
             .iter()
             .chain(&facts.transfer)
-            .filter(|fact| fact.states_loss())
             .map(ToString::to_string),
     );
     losses.extend(

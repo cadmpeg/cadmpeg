@@ -1757,6 +1757,10 @@ impl Graph {
         }
     }
 
+    pub(crate) fn opening_fin_fields(&self, fin: &FinFields) -> Option<FinFields> {
+        self.fin_fields_of(u32::from(fin.opening_fin()?))
+    }
+
     fn fin_target_fields(&self, target: Option<XmtTarget>) -> Option<FinFields> {
         self.fin_fields_of(u32::from(target?))
     }

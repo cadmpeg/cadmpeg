@@ -83,7 +83,7 @@ fn an_item_takes_the_feature_that_the_order_places_at_its_position() {
             &stored,
             &[own.clone(), origin.clone()],
             &[timeline(STREAM, 0, &[10, 500])],
-            &[],
+            crate::design_v11::timeline::ItemRecords::default(),
             &[],
             &mut Vec::new(),
         )
@@ -129,7 +129,7 @@ fn placed_suppression(
             &stored,
             &scopes,
             &[timeline],
-            &[],
+            crate::design_v11::timeline::ItemRecords::default(),
             &[],
             &mut Vec::new(),
         )

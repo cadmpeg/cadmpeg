@@ -746,9 +746,13 @@ pub(in crate::design::profile_select) fn changed_regions(
         tolerance,
     )
     .filter(|shown| {
-        !shown
-            .iter()
-            .any(|picked| sampled[picked.region].region.encloses_island)
+        shown.iter().all(|picked| {
+            let read = &sampled[picked.region];
+            read.region
+                .holes
+                .as_ref()
+                .is_some_and(|holes| holes.is_empty() == read.nested.is_empty())
+        })
     }) else {
         return Ok(None);
     };
