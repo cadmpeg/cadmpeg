@@ -103,10 +103,12 @@ crc32fast = "1"
 [[bin]]
 name = "generate_seeds"
 path = "src/bin/generate_seeds.rs"
+required-features = ["f3d"]
 
 [[bin]]
 name = "generate_comprehensive_seeds"
 path = "src/bin/generate_comprehensive_seeds.rs"
+required-features = ["nx"]
 
 [[bin]]
 name = "generate_fcstd_seeds"
@@ -598,10 +600,12 @@ bench = false
 [[bin]]
 name = "generate_all_seeds"
 path = "src/bin/generate_all_seeds.rs"
+required-features = ["f3d"]
 
 [[bin]]
 name = "generate_submodule_seeds"
 path = "src/bin/generate_submodule_seeds.rs"
+required-features = ["step"]
 
 [[bin]]
 name = "generate_rhino_seeds"
