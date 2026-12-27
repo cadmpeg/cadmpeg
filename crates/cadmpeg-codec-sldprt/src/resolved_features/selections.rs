@@ -1,8 +1,8 @@
 //! Compact body, edge and surface selection decoding.
 
 use super::component_paths::{
-    component_path_input_features, component_path_terminal_feature,
-    surface_selection_producer_features,
+    component_path_features, component_path_input_features, component_path_terminal_feature,
+    with_named_producer,
 };
 use super::endpoints::{
     legacy_wide_profile_roster_curve, marker_profile_curve_role,
@@ -290,10 +290,8 @@ pub(super) fn compact_edge_selections(
             let terminal_feature_ref =
                 edge_owners::resolve_path(&path, &components, &features, &feature.id)
                     .into_feature();
-            let producer_feature_refs = compact_edge_producer_features(
-                &components,
-                &features,
-                &feature.id,
+            let producer_feature_refs = with_named_producer(
+                component_path_input_features(&components, &features, &feature.id),
                 terminal_feature_ref.as_deref(),
             );
             let id = format!("sldprt:feature-input:edge-selection#{lane_key}:{offset}");
@@ -683,10 +681,9 @@ pub(super) fn compact_surface_selections(
                 &components,
                 &features,
             );
-            let producer_feature_refs = surface_selection_producer_features(
-                &components,
+            let producer_feature_refs = with_named_producer(
+                component_path_features(&components, &features),
                 terminal_feature_ref.as_deref(),
-                &features,
             );
             let id = format!("sldprt:feature-input:surface-selection#{lane_key}:{offset}");
             let parent = lane.id.clone();
@@ -2260,21 +2257,6 @@ fn edge_terminal_source_at(payload: &[u8], end: usize) -> Option<u32> {
     }
     let source = View::u32_le_at(trailer, 16)?;
     (source != 0).then_some(source)
-}
-
-pub(crate) fn compact_edge_producer_features(
-    components: &[FeatureInputComponentPathEntry],
-    features: &FeatureIndex<'_>,
-    consumer_ref: &str,
-    owner: Option<&str>,
-) -> Vec<String> {
-    let mut producers = component_path_input_features(components, features, consumer_ref);
-    if let Some(owner) = owner {
-        if !producers.iter().any(|producer| producer == owner) {
-            producers.push(owner.to_owned());
-        }
-    }
-    producers
 }
 
 pub(crate) fn surface_selection_terminal_feature_at(
