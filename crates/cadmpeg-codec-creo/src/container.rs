@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::Quantity;
 
 use crate::assembly;
 use crate::compress::{expand_lzw_section, SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
@@ -1233,18 +1234,6 @@ enum BinaryUnitSelection {
     Selected(legacy::PrincipalUnitSystem),
     Unsupported,
     Conflicting,
-}
-
-fn unit_length_name_mm(name: &str) -> Option<f64> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "mm" => 1.0,
-        "cm" => 10.0,
-        "m" => 1000.0,
-        "in" | "inch" => 25.4,
-        "ft" | "foot" => 304.8,
-        "um" | "micron" => 0.001,
-        _ => return None,
-    })
 }
 
 fn unit_system_from_length_scale_mm(
@@ -2826,7 +2815,10 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .find(|section| section.name.contains("UnitSystemDef_L03"))
         .and_then(|section| crate::double_xar::unit_length_name(&section.data));
-    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(unit_length_name_mm);
+    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(|name| {
+        let (millimetres, quantity) = curve::neutral_unit(name)?.canonical();
+        (quantity == Quantity::LENGTH).then_some(millimetres)
+    });
     let unit_heap_scale_metres = primitives
         .double_xar_tables
         .iter()
