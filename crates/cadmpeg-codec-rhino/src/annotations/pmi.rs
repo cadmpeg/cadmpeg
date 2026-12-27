@@ -166,7 +166,7 @@ impl Source<'_> {
             .map_err(|error| CodecError::malformed(error.to_string()))?;
         let mut annotation =
             PmiAnnotation::new(id, Vec::new(), PmiDefinition::Presentation(presentation));
-        annotation.name = (!self.name.trim().is_empty()).then(|| self.name.to_owned());
+        annotation.name = crate::presentation::named(self.name);
         annotation.visible = self.visible;
         annotation.native_ref = cadmpeg_ir::native::native_record_id(record);
         Ok(Note {
@@ -252,7 +252,7 @@ fn anchor(record: &AnnotationRecord, text: Option<&str>) -> Option<TextAnchor> {
 fn style(height: Option<f64>, font_face: &str) -> Option<TextStyle> {
     let style = TextStyle {
         height: height.and_then(PositiveLength::new),
-        font_family: (!font_face.trim().is_empty()).then(|| font_face.to_owned()),
+        font_family: crate::presentation::named(font_face),
     };
     (!style.is_empty()).then_some(style)
 }
