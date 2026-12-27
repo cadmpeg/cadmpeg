@@ -195,7 +195,7 @@ fn path_keys(frame: &[u8]) -> Option<Vec<DesignOccurrenceKey>> {
     let mut at = item::PLACEMENT.checked_add(4)?;
     let mut keys = Vec::new();
     for _ in 0..count {
-        let (key, end) = crate::design::decode::text::occurrence_key_text(frame, at).ok()??;
+        let (key, end) = crate::design::decode::text::occurrence_key_text(frame, at)?;
         keys.push(key);
         at = end;
     }
