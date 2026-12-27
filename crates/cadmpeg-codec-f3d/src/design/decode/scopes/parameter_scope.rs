@@ -2707,9 +2707,8 @@ fn parse_registered_parameter_scope(
             paste_table_at.is_none_or(|table_at| table_at.checked_add(4 + 11 + 4) == Some(kind_at))
         });
         let kind = scope_feature_kind(&kind_text, type_family.as_ref())?;
-        let source_kind = (kind_text != kind.as_str()
-            || kind == scope::DesignFeatureKind::PathPattern)
-            .then_some(kind_text);
+        let source_kind =
+            (kind_text != kind.as_str() || kind.is_selected_by_type()).then_some(kind_text);
         let label_bytes = label_units.checked_mul(2)?;
         let label = if label_units > 0 {
             let (value, _) = tail_label(bytes.get(..paired_at)?, kind_end)?;
@@ -3714,10 +3713,9 @@ pub(in crate::design) fn scope_feature_kind(
     let literal = scope::DesignFeatureKind::try_from(stored.to_owned()).ok()?;
     Some(match (literal, type_family) {
         (_, Some(family)) => family.clone(),
-        (
-            scope::DesignFeatureKind::PathPattern | scope::DesignFeatureKind::SilhouetteSplit,
-            None,
-        ) => scope::DesignFeatureKind::native(stored),
+        (literal, None) if literal.is_selected_by_type() => {
+            scope::DesignFeatureKind::native(stored)
+        }
         (literal, None) => literal,
     })
 }

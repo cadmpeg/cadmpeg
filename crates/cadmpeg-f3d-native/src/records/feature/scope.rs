@@ -641,6 +641,12 @@ impl DesignFeatureKind {
     pub fn native(name: &str) -> Self {
         Self::Native(DesignNativeFeatureName(name.into()))
     }
+
+    /// Whether only the registered type selects this family. A scope with the
+    /// name of the family and no such type is a native scope.
+    pub fn is_selected_by_type(&self) -> bool {
+        matches!(self, Self::PathPattern | Self::SilhouetteSplit)
+    }
 }
 
 /// Optional payloads can be uninterpreted; a counted collection is decoded even when empty.
@@ -2858,7 +2864,10 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 wire.payload_families().collect::<Vec<_>>().join(", ")
             )));
         }
-        if wire.kind == DesignFeatureKind::PathPattern && wire.source_kind.is_none() {
+        if wire.kind.is_selected_by_type()
+            && wire.source_kind.is_none()
+            && wire.payload_families().next().is_none()
+        {
             wire.kind = DesignFeatureKind::native(wire.kind.as_str());
         }
         let payload = match &wire.kind {
