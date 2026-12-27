@@ -40,6 +40,16 @@ pub(crate) struct BodyInput<'a, 'ir> {
     pub(crate) density: Option<crate::body::Density>,
 }
 
+pub(crate) fn shell_closed<'ir>(
+    owners: &Owners<'_, 'ir>,
+    faces: &FastMap<&'ir str, FaceResult<'ir>>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    shell: &'ir Shell,
+) -> bool {
+    !owners.stated_shell_faces(&shell.id).is_empty()
+        && closure(owners, faces, edges, shell).closed()
+}
+
 impl<'a> BodyInput<'a, '_> {
     pub(crate) fn row(&self, body: &Body) -> BodyMeasures {
         let id = body.id.as_str();

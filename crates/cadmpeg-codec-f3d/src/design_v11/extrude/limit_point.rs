@@ -12,8 +12,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::super::body::Source;
 use super::super::read::{named, LimitReach};
 use super::super::selections;
-use super::other_component::{POSE_ROTATION, POSE_TRANSLATION_MM};
 use super::{Group, Measure};
+use crate::xref::operation_pose::agree;
 
 pub(super) struct LimitPoint {
     pub(super) is_vertex: bool,
@@ -115,7 +115,7 @@ fn elsewhere(group: &Group, source: &Source<'_>) -> Option<LimitPoint> {
         return None;
     };
     let picked = limit.target.placement_in(&limit.own)?;
-    if !placement.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION) {
+    if !agree(placement, picked) {
         return None;
     }
     let position = picked.apply_point(limit.position.get())?;

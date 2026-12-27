@@ -1556,7 +1556,7 @@ impl<'a> Read<'a> {
             .is_some_and(|owner| self.scope.spanned.contains(*owner))
     }
 
-    fn path(
+    pub(super) fn path(
         &self,
         occurrence: &OccurrenceId,
         component: Option<&ProductDefinitionId>,

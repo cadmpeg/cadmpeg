@@ -66,6 +66,7 @@ mod primitive;
 mod profile_operands;
 mod read;
 pub(crate) mod records;
+mod removed_occurrences;
 mod revolve;
 mod rib;
 mod selections;
@@ -83,7 +84,7 @@ mod thread;
 mod timeline;
 mod treatment;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -150,7 +151,11 @@ pub(crate) struct Reads<'a> {
     pub(crate) scope_joints: &'a [ScopeJoint],
     pub(crate) document: Option<Sources<'a>>,
     pub(crate) walk: Option<&'a Walk<'a>>,
+    /// The history that each scope of an archive binds, in its root document
+    /// and in its members.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
+    pub(crate) removed_occurrences:
+        Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
     pub(crate) history_facts: records::HistoryFacts,
     pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
     pub(crate) member_body_tails:
@@ -229,6 +234,7 @@ pub(crate) fn project_with_states(
         walk,
         retain_member_scopes,
         member_scope_histories,
+        removed_occurrences,
         history_facts,
         root_body_tails,
         member_body_tails,
@@ -260,6 +266,11 @@ pub(crate) fn project_with_states(
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             let mut loaded = Records::load(ctx, namespace)?;
+            if let Some(targets) = removed_occurrences {
+                loaded
+                    .removed_occurrences
+                    .extend_mapped(targets, str::to_owned)?;
+            }
             loaded.attach(history_facts);
             merged_records.insert(loaded)
         }
@@ -379,12 +390,16 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
+    let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(
         ctx,
         &stored,
         scope_records,
         timelines,
-        &records.design_types,
+        timeline::ItemRecords {
+            types: &records.design_types,
+            removals: Some(&removal_options),
+        },
         &records.design_timeline_groups,
         losses,
     )?;
@@ -644,21 +659,7 @@ pub(crate) fn project_with_states(
         &ir.model.occurrences,
         &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
-    let merged_scope_histories;
-    let scope_histories = match (
-        walk.map(|walk| walk.scope_histories),
-        member_scope_histories,
-    ) {
-        (Some(root), Some(members)) => {
-            merged_scope_histories = root
-                .iter()
-                .chain(members)
-                .map(|(scope, history)| (scope.clone(), history.clone()))
-                .collect::<HashMap<_, _>>();
-            Some(&merged_scope_histories)
-        }
-        (root, members) => root.or(members),
-    };
+    let scope_histories = member_scope_histories.or_else(|| walk.map(|walk| walk.scope_histories));
     let mut index = read::Index::new(
         records,
         &ir.model.assets,
@@ -1137,7 +1138,8 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 }
 
 /// What gives the stored history tail of each design scope record. The state of
-/// a hole is that of its one adjacent thread of the same bodies, and the state
+/// a hole is that of its one adjacent thread of the same bodies, where that
+/// thread is no timeline item, and the state
 /// of the first scope of a derive operation of several scopes is that of the
 /// last of them (§3.1), where both scopes bind one ASM history.
 pub(crate) struct StateTailsIndex<'a> {
@@ -1190,6 +1192,17 @@ impl<'a> StateTailsIndex<'a> {
                 }
             }
         }
+        // A thread that is a timeline item has its own state in the walk.
+        let items = records
+            .design_feature_timelines
+            .iter()
+            .flat_map(|timeline| {
+                let stream = cadmpeg_f3d_native::ids::native_stream(timeline.id())
+                    .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+                let items = timeline.frame().items().iter();
+                items.map(move |item| (stream, item.value))
+            });
+        let items = items.collect::<HashSet<_>>();
         let mut thread_results = HashMap::new();
         for &(stream, record_index, scope) in &entries {
             if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
@@ -1199,7 +1212,8 @@ impl<'a> StateTailsIndex<'a> {
             let Some(Some(thread)) = threads_by_hole.get(&(stream, record_index)) else {
                 continue;
             };
-            if thread::continues(scope, thread) {
+            let listed = items.contains(&(stream, u64::from(thread.record_index)));
+            if !listed && thread::continues(scope, thread) {
                 thread_results.insert((stream, record_index), *thread);
             }
         }

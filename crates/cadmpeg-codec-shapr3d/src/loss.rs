@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable `Shapr3D` transfer-loss vocabulary.
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("shapr3d");
@@ -54,6 +55,24 @@ pub(crate) enum Shapr3dLossCode {
 }
 
 impl Shapr3dLossCode {
+    /// The value of `read`, or a loss of this code that says `failure` and the
+    /// error. A resource limit and an I/O error end the decode.
+    pub(crate) fn optional<T>(
+        self,
+        read: Result<T, CodecError>,
+        failure: impl std::fmt::Display,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<Option<T>, CodecError> {
+        match read {
+            Ok(value) => Ok(Some(value)),
+            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
+            Err(error) => {
+                losses.push(self.note(format!("{failure}: {error}")));
+                Ok(None)
+            }
+        }
+    }
+
     const fn descriptor(self) -> (&'static str, LossTaxonomy) {
         match self {
             Self::ContainerNoncanonical => (

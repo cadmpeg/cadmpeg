@@ -73,7 +73,27 @@ fn write_iges(ir: &CadIr, path: &str) -> Result<(), Box<dyn std::error::Error>> 
 
 Supported output includes standalone points, finite lines, analytic conic arcs, NURBS curves, planes, NURBS surfaces, single-face trimmed sheets (Types 141/144), exact Revolution (Type 120) and Extrusion (Type 122) constructions where bounded, and manifold B-rep solids and multi-face sheet bodies (Types 186/502/504/508/510/514). Other solved procedural carriers regenerate as neutral geometry with `procedural_reduced`.
 
-Topology ownership, edge domains, radial incidence, and card widths are validated before writing. Model arenas IGES has no representation for (features, parameters, sketches, attributes, appearances, product structure, meshes, SubD) are omitted and reported as `export:arena.omitted`. Edited documents whose native direction, display, or occurrence records cannot regenerate report `passthrough_record_omitted`.
+Topology ownership, edge domains, radial incidence, and card widths are validated before writing. Model arenas outside the current output profile (features, parameters, sketches, attributes, meshes, SubD) are omitted and reported as `export:arena.omitted`. Edited documents whose native direction, display, or occurrence records cannot regenerate report `passthrough_record_omitted`.
+
+### Assembly output
+
+Referenced definitions use one Type 308 Form 0 each. Its name selects the label, then the source name; its depth is zero for a leaf and one more than the greatest written subfigure child depth. Its members are its own body entities and its child Type 408 entities in source order. Children precede parents, and members are physically dependent. A definition with no incoming occurrence writes its content directly. A single definition with no occurrences retains the existing part byte layout.
+
+A proper uniform-similarity occurrence uses Type 408 translation and positive scale, with proper rotation in a Directory Type 124 Form 0. IGES applies scale, then Parameter Data translation, then the Directory matrix; parents apply after children. Thus `s*R*p + v` stores translation `transpose(R)*v`. See [the product structure rules](../../docs/formats/iges.md#semantic-subfigure-output) and IGES 5.3 §3.6.2 and §4.133.
+
+All five targets, 4.0 through 5.3, use definition status `00000200`, independent instance status `00000000`, and contained instance status `00010000`. Hierarchy is `00`; body constituents keep their existing use and hierarchy rules. IGES 4.0 assigns line font `1` to Types 308 and 408; later profiles assign `0`. Hidden occurrences use blank status `01`. Suppressed occurrences are not written and charge `writer.suppressed-occurrence-omitted`.
+
+Reflections, unequal scales, and shears write bodies in their composed places with `writer.occurrence-flattened`. Unsupported geometry images charge body or face omission losses. Composition overflow omits affected bodies with `writer.occurrence-omitted`; the writer supplies no replacement placement. CADIR excludes non-finite transform coefficients. Graph cycles, missing definitions or occurrences, duplicate identities, and invalid body ownership refuse output. Nesting is bounded to the reader's 64 instances.
+
+Printable ASCII names retain their bytes. Definition names outside ASCII charge `writer.assembly-name-not-represented` and use the definition identity for the required IGES name. An absent definition name also uses that identity. Instance names use the body-name label and Name-property path; non-printable and flattened instance names charge the name loss. Definitions without an instance have no definition entity to carry their product name and report that member. Other unsupported product fields report `writer.product-metadata-not-represented` with each missing target member. No CADIR wire field changes. The reader exposes subfigure definitions, instances, nesting, and expanded world placements in `native.iges`; neutral product structure remains the document root.
+
+| Arena or fact | Output |
+| --- | --- |
+| Product definitions and occurrences | Reported; subfigures or direct root content |
+| Occurrence placement outside Type 408 | Placed geometry with a loss, else omission with a loss |
+| Product metadata, representations, overrides, instance-body substitutions | Reported by field |
+| Features, parameters, sketches, attributes, meshes, SubD | Existing arena omissions |
+| Drawings, dimensions, notes | Existing omissions |
 
 ## Verification and stress corpus
 

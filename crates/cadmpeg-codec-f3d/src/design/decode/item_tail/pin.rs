@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrence that a pin names (f3d.md §3.1, "Occurrence pins").
 
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::View;
@@ -23,7 +24,6 @@ use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const PIN_TYPE_VERSION: u32 = 1;
 const WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
-const EXTENSION_WORD: usize = 4;
 const PATH_ZEROS: usize = 10;
 // resource-cap: MAX_PATH_KEYS = 2
 const MAX_PATH_KEYS: usize = 64;
@@ -58,16 +58,7 @@ impl ItemTails<'_> {
 
     fn pinned_path(&self, pin: u64) -> Option<Vec<DesignOccurrenceKey>> {
         let record = self.record(pin)?;
-        zero_run_end(
-            record,
-            prefix::ZERO_RUN_9,
-            prefix::EXTENSION - prefix::ZERO_RUN_9,
-        )?;
-        let shift = match record.get(prefix::EXTENSION)? {
-            0 => 0,
-            1 if View::u32_le_at(record, prefix::EXTENSION + 1)? == 0 => EXTENSION_WORD,
-            _ => return None,
-        };
+        let shift = empty_prologue_end(record, 0)? - (prefix::EXTENSION + 1);
         if record.get(prefix::MARKER + shift) != Some(&prefix::MARKER_VALUE) {
             return None;
         }

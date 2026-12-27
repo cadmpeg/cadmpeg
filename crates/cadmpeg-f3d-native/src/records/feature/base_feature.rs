@@ -243,6 +243,28 @@ pub struct DesignMovedBody {
         deserialize_with = "deserialize_moved_transform"
     )]
     pub transform: Option<Located<SketchPlacementMatrix>>,
+    /// The paste object stores no map, and the placements of the two
+    /// occurrences that its body group names do not give one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unplaced: bool,
+}
+
+impl DesignMovedBody {
+    pub fn placed(source: Located<u64>, transform: Option<Located<SketchPlacementMatrix>>) -> Self {
+        Self {
+            source,
+            transform,
+            unplaced: false,
+        }
+    }
+
+    pub fn unplaced(source: Located<u64>) -> Self {
+        Self {
+            source,
+            transform: None,
+            unplaced: true,
+        }
+    }
 }
 
 cadmpeg_core::named_optional_field!(
@@ -607,16 +629,23 @@ pub enum DesignBaseFeatureResults {
 }
 
 impl DesignBaseFeatureResults {
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = &DesignBaseFeatureResultBody> {
-        let count = match self {
+    fn len(&self) -> usize {
+        match self {
             Self::WithoutRepeatedFields(bodies) => bodies.len(),
             Self::WithRepeatedFields { rest, .. } => 1 + rest.len(),
-        };
-        (0..count).map(move |index| match self {
+        }
+    }
+
+    fn at(&self, index: usize) -> &DesignBaseFeatureResultBody {
+        match self {
             Self::WithoutRepeatedFields(bodies) => &bodies[index],
             Self::WithRepeatedFields { first, .. } if index == 0 => &first.0,
             Self::WithRepeatedFields { rest, .. } => &rest[index - 1].0,
-        })
+        }
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &DesignBaseFeatureResultBody> {
+        (0..self.len()).map(|index| self.at(index))
     }
 }
 
@@ -639,7 +668,7 @@ enum DesignBaseFeatureBodyReferenceFormWire {
 }
 
 /// Typed construction data carried by a Fusion direct-modeling Base Feature.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum DesignBaseFeatureConstructionWire {
     /// Counted body, passive-reference, metadata, and result runs.
@@ -672,15 +701,11 @@ enum DesignBaseFeatureConstructionWire {
         result_fields: Vec<NativeBytes<[u8; 6]>>,
         /// Byte offset of the flag byte of the marked null reference when the
         /// flag is `1`.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_null_reference_flag_offset"
-        )]
+        #[serde(default, deserialize_with = "deserialize_null_reference_flag_offset")]
         null_reference_flag_offset: Option<u64>,
         /// The ordinary repeated run holds the body suffixes in place of the
         /// passive references.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[serde(default)]
         repeats_body_suffixes: bool,
     },
     /// Direct-modeling body-reference envelope used by the class-365/class-262 and
@@ -716,10 +741,10 @@ enum DesignBaseFeatureConstructionWire {
         /// Compact one-body or expanded two-body source envelope form.
         form: DesignBaseFeatureBodyReferenceFormWire,
         /// Compact-form mode byte. The expanded form has no mode byte.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default)]
         mode: Option<u8>,
         /// Byte offset of the compact-form mode byte.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default)]
         mode_offset: Option<u64>,
         /// Ordered Design body entity suffixes exposed by the envelope.
         body_entity_suffixes: Vec<u64>,
@@ -792,22 +817,18 @@ enum DesignBaseFeatureConstructionWire {
         /// Byte offset of the object's reference to this scope.
         owner_reference_offset: u64,
         /// Source body entity suffixes of a copy, parallel to `body_entity_suffixes`.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(default)]
         copy_source_entity_suffixes: Vec<u64>,
         /// Byte offsets of the source browser-node GUIDs, parallel to
         /// `copy_source_entity_suffixes`.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(default)]
         copy_source_node_guid_offsets: Vec<u64>,
         /// Kind, ordinal and label that the owning object stores.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_owner_timeline_name"
-        )]
+        #[serde(default, deserialize_with = "deserialize_owner_timeline_name")]
         owner_timeline_name: Option<DesignTimelineName>,
         /// The bodies that the owning paste object takes out of their
         /// component.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(default)]
         moved_bodies: Vec<DesignMovedBody>,
     },
     /// Counted body, repeated body-suffix, metadata, and result runs without a
@@ -835,11 +856,7 @@ enum DesignBaseFeatureConstructionWire {
         result_fields: Vec<NativeBytes<[u8; 6]>>,
         /// Byte offset of the flag byte of the marked null reference when the
         /// flag is `1`.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_null_reference_flag_offset"
-        )]
+        #[serde(default, deserialize_with = "deserialize_null_reference_flag_offset")]
         null_reference_flag_offset: Option<u64>,
     },
 }
@@ -850,15 +867,14 @@ cadmpeg_core::named_optional_field!(
     "null_reference_flag_offset"
 );
 
-fn entry_rows(
-    values: Vec<u64>,
+fn entry_rows<T>(
+    values: Vec<T>,
     offsets: Vec<u64>,
     fields: Vec<NativeBytes<[u8; 6]>>,
-) -> Result<Vec<DesignBaseFeatureEntry<u64>>, String> {
+) -> Result<Vec<DesignBaseFeatureEntry<T>>, String> {
     if values.len() != offsets.len() || values.len() != fields.len() {
         return Err("Base Feature reference columns must be parallel".into());
     }
-    require_local_fields(&fields)?;
     Ok(values
         .into_iter()
         .zip(offsets)
@@ -869,6 +885,16 @@ fn entry_rows(
             field: *field,
         })
         .collect())
+}
+
+/// Rows whose fields name records of the same stream.
+fn local_rows<T>(
+    values: Vec<T>,
+    offsets: Vec<u64>,
+    fields: Vec<NativeBytes<[u8; 6]>>,
+) -> Result<Vec<DesignBaseFeatureEntry<T>>, String> {
+    require_local_fields(&fields)?;
+    entry_rows(values, offsets, fields)
 }
 
 impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstruction {
@@ -893,51 +919,31 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
                 repeats_body_suffixes,
             } => {
                 let count = body_entity_suffixes.len();
-                for (field, len) in [
-                    (
-                        "body_entity_suffix_offsets",
-                        body_entity_suffix_offsets.len(),
-                    ),
-                    ("body_entity_fields", body_entity_fields.len()),
-                    ("body_reference_records", body_reference_records.len()),
-                    (
-                        "body_reference_record_offsets",
-                        body_reference_record_offsets.len(),
-                    ),
-                    ("body_reference_fields", body_reference_fields.len()),
-                    ("result_records", result_records.len()),
-                    ("result_record_offsets", result_record_offsets.len()),
-                    ("result_fields", result_fields.len()),
-                ] {
-                    if len != count {
-                        return Err(format!(
-                            "{field} must have the same length as body_entity_suffixes"
-                        ));
-                    }
+                let entities = local_rows(
+                    body_entity_suffixes,
+                    body_entity_suffix_offsets,
+                    body_entity_fields,
+                )?;
+                let references = local_rows(
+                    body_reference_records,
+                    body_reference_record_offsets,
+                    body_reference_fields,
+                )?;
+                let results = entry_rows(result_records, result_record_offsets, result_fields)?;
+                if references.len() != count || results.len() != count {
+                    return Err("body_reference_records and result_records must have the same length as body_entity_suffixes".into());
                 }
                 if !repeated_reference_fields.is_empty() && repeated_reference_fields.len() != count
                 {
                     return Err("repeated_reference_fields must be empty or have the same length as body_entity_suffixes".into());
                 }
-                require_local_fields(&body_entity_fields)?;
-                require_local_fields(&body_reference_fields)?;
-                let bodies = (0..count).map(|index| DesignBaseFeatureResultBody {
-                    entity: DesignBaseFeatureEntry {
-                        value: body_entity_suffixes[index],
-                        offset: body_entity_suffix_offsets[index],
-                        field: *body_entity_fields[index],
+                let bodies = entities.into_iter().zip(references).zip(results).map(
+                    |((entity, reference), result)| DesignBaseFeatureResultBody {
+                        entity,
+                        reference,
+                        result,
                     },
-                    reference: DesignBaseFeatureEntry {
-                        value: body_reference_records[index],
-                        offset: body_reference_record_offsets[index],
-                        field: *body_reference_fields[index],
-                    },
-                    result: DesignBaseFeatureEntry {
-                        value: result_records[index],
-                        offset: result_record_offsets[index],
-                        field: *result_fields[index],
-                    },
-                });
+                );
                 let bodies = if repeated_reference_fields.is_empty() {
                     DesignBaseFeatureResults::WithoutRepeatedFields(bodies.collect())
                 } else {
@@ -1112,33 +1118,19 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
                 linkage_record_offset,
                 auxiliary_record,
                 auxiliary_record_offset,
-            } => {
-                if body_entity_suffixes.len() != body_entity_suffix_offsets.len()
-                    || body_entity_suffixes.len() != body_entity_fields.len()
-                {
-                    return Err("body_entity_suffixes, body_entity_suffix_offsets, and body_entity_fields must have equal lengths".into());
-                }
-                require_local_fields(&body_entity_fields)?;
-                let bodies = body_entity_suffixes
-                    .into_iter()
-                    .zip(body_entity_suffix_offsets)
-                    .zip(body_entity_fields)
-                    .map(|((value, offset), field)| DesignBaseFeatureEntry {
-                        value,
-                        offset,
-                        field: *field,
-                    })
-                    .collect();
-                Self::BodySnapshot {
-                    bodies,
-                    related_guids,
-                    related_guid_offsets,
-                    linkage_record,
-                    linkage_record_offset,
-                    auxiliary_record,
-                    auxiliary_record_offset,
-                }
-            }
+            } => Self::BodySnapshot {
+                bodies: local_rows(
+                    body_entity_suffixes,
+                    body_entity_suffix_offsets,
+                    body_entity_fields,
+                )?,
+                related_guids,
+                related_guid_offsets,
+                linkage_record,
+                linkage_record_offset,
+                auxiliary_record,
+                auxiliary_record_offset,
+            },
             DesignBaseFeatureConstructionWire::TimelineOwnedBodies {
                 parameter_body_records,
                 parameter_body_record_offsets,
@@ -1185,12 +1177,12 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
                     })
                     .collect();
                 Self::TimelineOwnedBodies {
-                    parameter_bodies: entry_rows(
+                    parameter_bodies: local_rows(
                         parameter_body_records,
                         parameter_body_record_offsets,
                         parameter_body_fields,
                     )?,
-                    bodies: entry_rows(
+                    bodies: local_rows(
                         body_entity_suffixes,
                         body_entity_suffix_offsets,
                         body_entity_fields,
@@ -1219,8 +1211,6 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
                 if count == 0
                     || repeated_suffix_fields.len() != count
                     || result_records.len() != count
-                    || result_record_offsets.len() != count
-                    || result_fields.len() != count
                 {
                     return Err("suffix result-body columns must be nonempty and parallel".into());
                 }
@@ -1235,22 +1225,13 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
                     );
                 }
                 Self::SuffixResultBodies {
-                    bodies: entry_rows(
+                    bodies: local_rows(
                         body_entity_suffixes,
                         body_entity_suffix_offsets,
                         body_entity_fields,
                     )?,
                     repeated_fields: repeated_suffix_fields,
-                    results: result_records
-                        .into_iter()
-                        .zip(result_record_offsets)
-                        .zip(result_fields)
-                        .map(|((value, offset), field)| DesignBaseFeatureEntry {
-                            value,
-                            offset,
-                            field: *field,
-                        })
-                        .collect(),
+                    results: entry_rows(result_records, result_record_offsets, result_fields)?,
                     metadata_record,
                     metadata_record_offset,
                     metadata_field,
@@ -1258,244 +1239,6 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
                 }
             }
         })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignBaseFeatureConstruction> for DesignBaseFeatureConstructionWire {
-    #[allow(clippy::disallowed_methods)]
-    fn from(value: DesignBaseFeatureConstruction) -> Self {
-        match value {
-            DesignBaseFeatureConstruction::ResultBodies {
-                bodies,
-                metadata_record,
-                metadata_record_offset,
-                metadata_field,
-                null_reference_flag_offset,
-                repeats_body_suffixes,
-            } => {
-                let body_entity_suffixes = bodies.iter().map(|body| body.entity.value).collect();
-                let body_entity_suffix_offsets =
-                    bodies.iter().map(|body| body.entity.offset).collect();
-                let body_entity_fields = bodies
-                    .iter()
-                    .map(|body| NativeBytes::from(body.entity.field))
-                    .collect();
-                let body_reference_records =
-                    bodies.iter().map(|body| body.reference.value).collect();
-                let body_reference_record_offsets =
-                    bodies.iter().map(|body| body.reference.offset).collect();
-                let body_reference_fields = bodies
-                    .iter()
-                    .map(|body| NativeBytes::from(body.reference.field))
-                    .collect();
-                let result_records = bodies.iter().map(|body| body.result.value).collect();
-                let result_record_offsets = bodies.iter().map(|body| body.result.offset).collect();
-                let result_fields = bodies
-                    .iter()
-                    .map(|body| NativeBytes::from(body.result.field))
-                    .collect();
-                let repeated_reference_fields = match bodies {
-                    DesignBaseFeatureResults::WithoutRepeatedFields(_) => Vec::new(),
-                    DesignBaseFeatureResults::WithRepeatedFields { first, rest } => {
-                        std::iter::once(first.1)
-                            .chain(rest.into_iter().map(|(_, field)| field))
-                            .map(NativeBytes::from)
-                            .collect()
-                    }
-                };
-                Self::ResultBodies {
-                    body_entity_suffixes,
-                    body_entity_suffix_offsets,
-                    body_entity_fields,
-                    body_reference_records,
-                    body_reference_record_offsets,
-                    body_reference_fields,
-                    repeated_reference_fields,
-                    metadata_record,
-                    metadata_record_offset,
-                    metadata_field,
-                    result_records,
-                    result_record_offsets,
-                    result_fields,
-                    null_reference_flag_offset,
-                    repeats_body_suffixes,
-                }
-            }
-            DesignBaseFeatureConstruction::BodyBasedOnFaces {
-                body,
-                parameter_body_record,
-                parameter_body_record_offset,
-                auxiliary_record,
-                auxiliary_record_offset,
-                envelope_guid,
-                envelope_guid_offset,
-                tag_body_based_on_faces_offset,
-            } => Self::BodyBasedOnFaces {
-                body_entity_suffixes: vec![u64::from(body.value)],
-                body_entity_suffix_offsets: vec![body.offset],
-                body_reference_records: vec![body.value],
-                body_reference_record_offsets: vec![body.offset],
-                tag_body_based_on_faces: true,
-                parameter_body_record,
-                parameter_body_record_offset,
-                auxiliary_record,
-                auxiliary_record_offset,
-                envelope_guid,
-                envelope_guid_offset,
-                tag_body_based_on_faces_offset,
-            },
-            DesignBaseFeatureConstruction::LegacyBodyBasedOnFaces {
-                form,
-                scope_reference,
-                scope_reference_offset,
-                envelope_guid,
-                envelope_guid_offset,
-                tag_body_based_on_faces_offset,
-            } => {
-                let bodies = form.bodies();
-                let body_entity_suffixes = bodies
-                    .iter()
-                    .map(|body| u64::from(body.entity.value))
-                    .collect();
-                let body_entity_suffix_offsets =
-                    bodies.iter().map(|body| body.entity.offset).collect();
-                let body_entity_fields = bodies
-                    .iter()
-                    .map(|body| NativeBytes::from(body.entity.field))
-                    .collect();
-                let body_reference_records = bodies.iter().map(|body| body.entity.value).collect();
-                let body_reference_record_offsets =
-                    bodies.iter().map(|body| body.entity.offset).collect();
-                let parameter_body_records = bodies
-                    .iter()
-                    .map(|body| body.parameter_body.value)
-                    .collect();
-                let parameter_body_record_offsets = bodies
-                    .iter()
-                    .map(|body| body.parameter_body.offset)
-                    .collect();
-                let auxiliary_records = bodies.iter().map(|body| body.auxiliary.value).collect();
-                let auxiliary_record_offsets =
-                    bodies.iter().map(|body| body.auxiliary.offset).collect();
-                let (form, mode, mode_offset) = match form {
-                    DesignBaseFeatureBodyReferenceForm::CompactOneBody { mode, .. } => (
-                        DesignBaseFeatureBodyReferenceFormWire::CompactOneBody,
-                        Some(u8::from(mode.value)),
-                        Some(mode.offset),
-                    ),
-                    DesignBaseFeatureBodyReferenceForm::ExpandedTwoBody { .. } => (
-                        DesignBaseFeatureBodyReferenceFormWire::ExpandedTwoBody,
-                        None,
-                        None,
-                    ),
-                };
-                Self::LegacyBodyBasedOnFaces {
-                    form,
-                    mode,
-                    mode_offset,
-                    body_entity_suffixes,
-                    body_entity_suffix_offsets,
-                    body_entity_fields,
-                    body_reference_records,
-                    body_reference_record_offsets,
-                    parameter_body_records,
-                    parameter_body_record_offsets,
-                    auxiliary_records,
-                    auxiliary_record_offsets,
-                    scope_reference,
-                    scope_reference_offset,
-                    envelope_guid,
-                    envelope_guid_offset,
-                    tag_body_based_on_faces: true,
-                    tag_body_based_on_faces_offset,
-                }
-            }
-            DesignBaseFeatureConstruction::BodySnapshot {
-                bodies,
-                related_guids,
-                related_guid_offsets,
-                linkage_record,
-                linkage_record_offset,
-                auxiliary_record,
-                auxiliary_record_offset,
-            } => {
-                let mut body_entity_suffixes = Vec::with_capacity(bodies.len());
-                let mut body_entity_suffix_offsets = Vec::with_capacity(bodies.len());
-                let mut body_entity_fields = Vec::with_capacity(bodies.len());
-                for body in bodies {
-                    body_entity_suffixes.push(body.value);
-                    body_entity_suffix_offsets.push(body.offset);
-                    body_entity_fields.push(body.field.into());
-                }
-                Self::BodySnapshot {
-                    body_entity_suffixes,
-                    body_entity_suffix_offsets,
-                    body_entity_fields,
-                    related_guids,
-                    related_guid_offsets,
-                    linkage_record,
-                    linkage_record_offset,
-                    auxiliary_record,
-                    auxiliary_record_offset,
-                }
-            }
-            DesignBaseFeatureConstruction::TimelineOwnedBodies {
-                parameter_bodies,
-                bodies,
-                owner_record,
-                owner_reference_offset,
-                copy_sources,
-                owner_timeline_name,
-                moved_bodies,
-            } => Self::TimelineOwnedBodies {
-                parameter_body_records: parameter_bodies.iter().map(|row| row.value).collect(),
-                parameter_body_record_offsets: parameter_bodies
-                    .iter()
-                    .map(|row| row.offset)
-                    .collect(),
-                parameter_body_fields: parameter_bodies
-                    .iter()
-                    .map(|row| row.field.into())
-                    .collect(),
-                body_entity_suffixes: bodies.iter().map(|row| row.value).collect(),
-                body_entity_suffix_offsets: bodies.iter().map(|row| row.offset).collect(),
-                body_entity_fields: bodies.iter().map(|row| row.field.into()).collect(),
-                owner_record,
-                owner_reference_offset,
-                copy_source_entity_suffixes: copy_sources
-                    .iter()
-                    .map(|row| row.entity_suffix)
-                    .collect(),
-                copy_source_node_guid_offsets: copy_sources
-                    .iter()
-                    .map(|row| row.node_guid_offset)
-                    .collect(),
-                owner_timeline_name,
-                moved_bodies,
-            },
-            DesignBaseFeatureConstruction::SuffixResultBodies {
-                bodies,
-                repeated_fields,
-                results,
-                metadata_record,
-                metadata_record_offset,
-                metadata_field,
-                null_reference_flag_offset,
-            } => Self::SuffixResultBodies {
-                body_entity_suffixes: bodies.iter().map(|row| row.value).collect(),
-                body_entity_suffix_offsets: bodies.iter().map(|row| row.offset).collect(),
-                body_entity_fields: bodies.iter().map(|row| row.field.into()).collect(),
-                repeated_suffix_fields: repeated_fields,
-                metadata_record,
-                metadata_record_offset,
-                metadata_field,
-                result_records: results.iter().map(|row| row.value).collect(),
-                result_record_offsets: results.iter().map(|row| row.offset).collect(),
-                result_fields: results.iter().map(|row| row.field.into()).collect(),
-                null_reference_flag_offset,
-            },
-        }
     }
 }
 
@@ -1552,7 +1295,7 @@ impl DesignBaseFeatureConstruction {
             | Self::TimelineOwnedBodies { bodies, .. }
             | Self::SuffixResultBodies { bodies, .. } => bodies.len(),
             Self::BodyBasedOnFaces { .. } => 1,
-            Self::ResultBodies { bodies, .. } => bodies.iter().len(),
+            Self::ResultBodies { bodies, .. } => bodies.len(),
             Self::LegacyBodyBasedOnFaces { form, .. } => form.bodies().len(),
         };
         (0..count).map(move |index| match self {
@@ -1560,17 +1303,7 @@ impl DesignBaseFeatureConstruction {
             | Self::TimelineOwnedBodies { bodies, .. }
             | Self::SuffixResultBodies { bodies, .. } => bodies[index].value,
             Self::BodyBasedOnFaces { body, .. } => u64::from(body.value),
-            Self::ResultBodies { bodies, .. } => match bodies {
-                DesignBaseFeatureResults::WithoutRepeatedFields(bodies) => {
-                    bodies[index].entity.value
-                }
-                DesignBaseFeatureResults::WithRepeatedFields { first, .. } if index == 0 => {
-                    first.0.entity.value
-                }
-                DesignBaseFeatureResults::WithRepeatedFields { rest, .. } => {
-                    rest[index - 1].0.entity.value
-                }
-            },
+            Self::ResultBodies { bodies, .. } => bodies.at(index).entity.value,
             Self::LegacyBodyBasedOnFaces { form, .. } => {
                 u64::from(form.bodies()[index].entity.value)
             }

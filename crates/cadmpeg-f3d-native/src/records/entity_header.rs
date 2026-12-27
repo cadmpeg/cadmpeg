@@ -7,6 +7,7 @@ use super::feature::scope::DesignScopeTailFlags;
 use super::identity::{DesignEntityId, Located, NativeRecordId, ReferenceRun};
 use super::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use super::references::DesignClassTag;
+use super::serde_column::{RunOffsets, RunValues, SliceColumn};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_base_type_guid, String, "base_type_guid");
@@ -177,20 +178,29 @@ impl std::ops::Deref for SegmentType {
     }
 }
 
-struct SegmentValues<'a>(&'a ReferenceRun<u64>);
-
-impl Serialize for SegmentValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.values())
-    }
+/// The rows of `types` that the type table beside `stream` states, in table
+/// order.
+pub fn type_table<'a>(types: &'a [SegmentType], stream: &str) -> Vec<&'a SegmentType> {
+    let mut rows = types
+        .iter()
+        .filter(|row| crate::ids::are_paired_streams(row.id.stream(), stream))
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.byte_offset);
+    rows
 }
 
-struct SegmentOffsets<'a>(&'a ReferenceRun<u64>);
-
-impl Serialize for SegmentOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.offsets())
-    }
+/// The row of a type table that `class_tag` selects, where it registers
+/// `entity`.
+pub fn registered_row<'a>(
+    rows: &[&'a SegmentType],
+    class_tag: &DesignClassTag,
+    entity: u64,
+) -> Option<&'a SegmentType> {
+    let row = *rows.get(class_tag.dynamic_ordinal()?)?;
+    row.entities
+        .values()
+        .any(|registered| *registered == entity)
+        .then_some(row)
 }
 
 #[derive(Serialize)]
@@ -206,8 +216,8 @@ struct SegmentTypeWireRef<'a> {
     version: u32,
     version_offset: u64,
     module: &'a str,
-    entity_ids: SegmentValues<'a>,
-    entity_id_offsets: SegmentOffsets<'a>,
+    entity_ids: RunValues<'a, u64>,
+    entity_id_offsets: RunOffsets<'a, u64>,
 }
 
 impl Serialize for SegmentType {
@@ -227,8 +237,8 @@ impl Serialize for SegmentType {
             version: self.version,
             version_offset: self.version_offset,
             module: &self.module,
-            entity_ids: SegmentValues(&self.entities),
-            entity_id_offsets: SegmentOffsets(&self.entities),
+            entity_ids: RunValues(&self.entities),
+            entity_id_offsets: RunOffsets(&self.entities),
         }
         .serialize(serializer)
     }
@@ -605,22 +615,6 @@ impl DesignFeatureTimeline {
     }
 }
 
-struct TimelineValues<'a>(&'a [Located<u64>]);
-
-impl Serialize for TimelineValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|item| item.value))
-    }
-}
-
-struct TimelineOffsets<'a>(&'a [Located<u64>]);
-
-impl Serialize for TimelineOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|item| item.offset))
-    }
-}
-
 #[derive(Serialize)]
 struct DesignFeatureTimelineWireRef<'a> {
     id: &'a str,
@@ -632,8 +626,8 @@ struct DesignFeatureTimelineWireRef<'a> {
     context_record_index: u64,
     context_record_index_offset: u64,
     item_count_offset: u64,
-    item_record_indices: TimelineValues<'a>,
-    item_record_index_offsets: TimelineOffsets<'a>,
+    item_record_indices: SliceColumn<'a, Located<u64>, u64>,
+    item_record_index_offsets: SliceColumn<'a, Located<u64>, u64>,
     #[serde(skip_serializing_if = "<[DesignTimelineItemTail]>::is_empty")]
     item_tails: &'a [DesignTimelineItemTail],
     #[serde(skip_serializing_if = "<[DesignTimelinePin]>::is_empty")]
@@ -654,8 +648,8 @@ impl Serialize for DesignFeatureTimeline {
             context_record_index: self.context_record_index.get(),
             context_record_index_offset: self.frame.context_record_index_offset,
             item_count_offset: self.frame.item_count_offset,
-            item_record_indices: TimelineValues(&self.frame.items),
-            item_record_index_offsets: TimelineOffsets(&self.frame.items),
+            item_record_indices: SliceColumn::new(&self.frame.items, |item| item.value),
+            item_record_index_offsets: SliceColumn::new(&self.frame.items, |item| item.offset),
             item_tails: &self.item_tails,
             pins: &self.pins,
             pastes: &self.pastes,
@@ -870,58 +864,6 @@ impl DesignEntityHeader {
     }
 }
 
-struct HeaderReferenceValues<'a>(Option<&'a SketchHeaderReferences>);
-
-impl Serialize for HeaderReferenceValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            self.0
-                .into_iter()
-                .flat_map(|list| list.references.iter().map(|item| item.value)),
-        )
-    }
-}
-
-struct HeaderReferenceOffsets<'a>(Option<&'a SketchHeaderReferences>);
-
-impl Serialize for HeaderReferenceOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(
-            self.0
-                .into_iter()
-                .flat_map(|list| list.references.iter().map(|item| item.offset)),
-        )
-    }
-}
-
-struct HeaderMemberValues<'a>(Option<&'a ReferenceRun<u32>>);
-
-impl HeaderMemberValues<'_> {
-    fn is_empty(&self) -> bool {
-        self.0.is_none_or(ReferenceRun::is_empty)
-    }
-}
-
-impl Serialize for HeaderMemberValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.into_iter().flat_map(ReferenceRun::values))
-    }
-}
-
-struct HeaderMemberOffsets<'a>(Option<&'a ReferenceRun<u32>>);
-
-impl HeaderMemberOffsets<'_> {
-    fn is_empty(&self) -> bool {
-        self.0.is_none_or(|members| members.offsets().len() == 0)
-    }
-}
-
-impl Serialize for HeaderMemberOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.into_iter().flat_map(ReferenceRun::offsets))
-    }
-}
-
 #[derive(Serialize)]
 struct DesignEntityHeaderWireRef<'a> {
     id: &'a str,
@@ -937,17 +879,18 @@ struct DesignEntityHeaderWireRef<'a> {
     record_reference_offset: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     declared_reference_count: Option<usize>,
-    reference_indices: HeaderReferenceValues<'a>,
-    reference_offsets: HeaderReferenceOffsets<'a>,
-    #[serde(skip_serializing_if = "HeaderMemberValues::is_empty")]
-    member_indices: HeaderMemberValues<'a>,
-    #[serde(skip_serializing_if = "HeaderMemberOffsets::is_empty")]
-    member_offsets: HeaderMemberOffsets<'a>,
+    reference_indices: SliceColumn<'a, Located<u32>, u32>,
+    reference_offsets: SliceColumn<'a, Located<u32>, u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member_indices: Option<RunValues<'a, u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member_offsets: Option<RunOffsets<'a, u32>>,
 }
 
 impl Serialize for DesignEntityHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let references = self.sketch_references();
+        let reference_rows = references.map_or(&[][..], |list| list.references.as_slice());
         let members = match &self.registration.0 {
             DesignEntityRegistrationKind::Other(_) => None,
             DesignEntityRegistrationKind::Sketch { members, .. } => Some(members),
@@ -962,10 +905,12 @@ impl Serialize for DesignEntityHeader {
             record_reference: references.and_then(|list| list.record_reference),
             record_reference_offset: references.map(|list| list.record_reference_offset),
             declared_reference_count: self.declared_reference_count(),
-            reference_indices: HeaderReferenceValues(references),
-            reference_offsets: HeaderReferenceOffsets(references),
-            member_indices: HeaderMemberValues(members),
-            member_offsets: HeaderMemberOffsets(members),
+            reference_indices: SliceColumn::new(reference_rows, |item| item.value),
+            reference_offsets: SliceColumn::new(reference_rows, |item| item.offset),
+            member_indices: members.filter(|run| !run.is_empty()).map(RunValues),
+            member_offsets: members
+                .filter(|run| run.offsets().len() != 0)
+                .map(RunOffsets),
         }
         .serialize(serializer)
     }

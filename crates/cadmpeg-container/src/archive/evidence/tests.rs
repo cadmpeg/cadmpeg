@@ -105,3 +105,13 @@ fn read_first_checks_only_the_earliest_member_and_ignores_later_duplicates() {
     prefixed_second.extend_from_slice(&second_only);
     assert_eq!(first_evidence(&prefixed_second), PackageEvidence::None);
 }
+
+#[test]
+fn an_encrypted_first_member_is_not_probed_for_a_format_signature() {
+    use cadmpeg_test_support::zip_fixture::STORED;
+    let flagged = archive(&[RawEntry::stored("model", b"signature").with_flags(1)]);
+    assert_eq!(evidence(&flagged), PackageEvidence::Named);
+    let aex =
+        archive(&[RawEntry::stored("model", b"signature").aes_without_the_encrypted_bit(STORED)]);
+    assert_eq!(evidence(&aex), PackageEvidence::Named);
+}

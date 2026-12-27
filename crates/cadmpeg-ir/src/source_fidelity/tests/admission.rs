@@ -61,10 +61,7 @@ fn attachment_refuses_an_identity_already_owned_by_another_native_namespace() {
     ir.set_native_unknowns(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         "other",
-        &[crate::NativeUnknownRecord {
-            id: id("occupied"),
-            links: vec![],
-        }],
+        &[crate::NativeUnknownRecord::new(id("occupied"))],
     )
     .unwrap();
     let before = ir.clone();
@@ -97,10 +94,10 @@ fn charged_unknown_limit_error(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         "synthetic",
         &[crate::NativeUnknownRecord {
-            id: id("prior"),
             links: vec![
                 crate::ids::Identity::new(id("target").to_string()).expect("identity grammar")
             ],
+            ..crate::NativeUnknownRecord::new(id("prior"))
         }],
     )
     .expect("prior native unknown");
