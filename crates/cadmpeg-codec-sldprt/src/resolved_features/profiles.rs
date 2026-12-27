@@ -1881,7 +1881,7 @@ pub(crate) fn finalize_unread_marker_entities(
             "sketch {} entity {}: the sgSketch curve record of marker {marker} {conflict}; the entity keeps the line its marker reading gives",
             entity.sketch,
             entity.id(),
-        )));
+        )).with_entity(entity.id().as_str()));
     }
     for ((sketch, marker), conflict) in unread_admitted {
         let reason = match conflict {

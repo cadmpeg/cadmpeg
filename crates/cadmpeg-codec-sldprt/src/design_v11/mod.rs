@@ -134,7 +134,7 @@ pub(crate) struct Projection {
     /// geometry (§5.5).
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
     pub(crate) annotations: Annotations,
-    pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
+    pub(crate) left_out_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
@@ -1244,7 +1244,11 @@ pub(crate) fn project(
         root: Some(root),
         external: typed.external,
         retired: states.retired,
-        shared_point_relations: sketches.single_point,
+        left_out_relations: sketches
+            .single_point
+            .into_iter()
+            .chain(sketches.not_applied)
+            .collect(),
         annotations: annotations.build(),
     })
 }

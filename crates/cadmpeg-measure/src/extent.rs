@@ -10,13 +10,15 @@
 //! full circle.
 
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::Face;
 
 use crate::bbox::curve_range;
 use crate::boundary::piece::{Piece, Source};
-use crate::boundary::{LoopKind, ResolvedFace};
+use crate::boundary::{FaceFrame, LoopKind, ResolvedFace};
 use crate::canonical::surface::{Axis, Chart};
 use crate::context::Eval;
 use crate::failure::Measure;
+use crate::owners::Owners;
 use crate::quadrature::extrema;
 use crate::region::{Membership, Region};
 use crate::tolerance::INVERSION_PARAMETER_RESOLUTION;
@@ -264,14 +266,29 @@ impl SphereExtent {
     }
 }
 
+pub(crate) struct ExtentTarget<'a, 'o, 'ir> {
+    pub(crate) owners: &'a Owners<'o, 'ir>,
+    pub(crate) face: &'ir Face,
+    pub(crate) chart: &'a Chart<'ir>,
+    pub(crate) resolved: &'a ResolvedFace<'ir>,
+    pub(crate) membership: &'a Membership,
+    pub(crate) complement: bool,
+    pub(crate) tolerance: f64,
+}
+
 pub(crate) fn sphere_extent(
     eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    resolved: &ResolvedFace<'_>,
-    membership: &Membership,
-    complement: bool,
-    tolerance: f64,
+    target: &ExtentTarget<'_, '_, '_>,
 ) -> Measure<SphereExtent> {
+    let ExtentTarget {
+        owners,
+        face,
+        chart,
+        resolved,
+        membership,
+        complement,
+        tolerance,
+    } = *target;
     let half = std::f64::consts::FRAC_PI_2;
     let member = |uv: [f64; 2]| -> Measure<bool> { Ok(membership.member(uv)? != complement) };
     let mut low = f64::INFINITY;
@@ -292,6 +309,12 @@ pub(crate) fn sphere_extent(
             }
         }
         for piece in &resolved_loop.pieces {
+            if piece
+                .coedge
+                .is_some_and(|coedge| FaceFrame::is_seam(owners, face, coedge))
+            {
+                continue;
+            }
             let [(range, error), ([start, end], latitude)] = piece_ranges(eval, chart, piece)?;
             low = low.min(start);
             high = high.max(end);
@@ -374,12 +397,17 @@ fn sweep_about_axis(
 
 pub(crate) fn torus_sweep(
     eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    resolved: &ResolvedFace<'_>,
-    membership: &Membership,
-    complement: bool,
-    tolerance: f64,
+    target: &ExtentTarget<'_, '_, '_>,
 ) -> Measure<AngularSweep> {
+    let ExtentTarget {
+        owners,
+        face,
+        chart,
+        resolved,
+        membership,
+        complement,
+        tolerance,
+    } = *target;
     let member = |uv: [f64; 2]| -> Measure<bool> { Ok(membership.member(uv)? != complement) };
     let mut ranges = Vec::new();
     let mut sweep_error: f64 = 0.0;
@@ -390,11 +418,16 @@ pub(crate) fn torus_sweep(
             wraps = true;
         }
         for piece in &resolved_loop.pieces {
-            if !piece.synthesized() {
-                let [(range, error), _] = piece_ranges(eval, chart, piece)?;
-                ranges.push(range);
-                sweep_error = sweep_error.max(error);
+            if piece.synthesized()
+                || piece
+                    .coedge
+                    .is_some_and(|coedge| FaceFrame::is_seam(owners, face, coedge))
+            {
+                continue;
             }
+            let [(range, error), _] = piece_ranges(eval, chart, piece)?;
+            ranges.push(range);
+            sweep_error = sweep_error.max(error);
         }
     }
     sweep_about_axis(ranges, wraps, sweep_error, &member, tolerance)
