@@ -1717,6 +1717,7 @@ fn evaluate_expression_program_details(
             values.insert(name.to_owned(), copy_expression_value(value));
         }
     }
+    let blocks = &solve_program.blocks;
     let mut stack = ConditionalStack::default();
     let mut activity = CurveExpressionActivation::Active;
     let mut assignments = Vec::<CurveExpressionAssignment>::new();
@@ -1727,11 +1728,8 @@ fn evaluate_expression_program_details(
     let mut solve_block_dimensions = BTreeMap::new();
     let mut solve_block_initial_values = BTreeMap::new();
     for (index, line) in lines.iter().enumerate() {
-        if let Some(block) = solve_program
-            .blocks
-            .iter()
-            .find(|block| block.offset == line.offset)
-        {
+        if let Ok(index) = blocks.binary_search_by_key(&line.offset, |block| block.offset) {
+            let block = &blocks[index];
             let mut dimensions =
                 ctx.alloc_filled(block.unknowns.len(), None, "creo solve dimension snapshots")?;
             let mut initial_values = ctx.alloc_filled(
@@ -1767,11 +1765,8 @@ fn evaluate_expression_program_details(
             solve_block_dimensions.insert(block.offset, dimensions);
             solve_block_initial_values.insert(block.offset, initial_values);
         }
-        if let Some(block) = solve_program
-            .blocks
-            .iter()
-            .find(|block| block.for_offset == line.offset)
-        {
+        if let Ok(index) = blocks.binary_search_by_key(&line.offset, |block| block.for_offset) {
+            let block = &blocks[index];
             let mut block_work_caps = BTreeSet::new();
             let affine_solution = match solve_block_dimensions.get(&block.offset) {
                 Some(dimensions) => match infer_solve_variable_dimensions(
