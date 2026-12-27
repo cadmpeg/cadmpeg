@@ -4168,24 +4168,24 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "feature.recognized-incomplete",
-            "kind": "feature_history_retained",
-            "namespace": "creo"
-          }
-        },
-        "message": "1 recognized non-sweep history feature(s) retain incomplete required construction operands (fillet=1).",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "geometry.length-unit-assumed",
             "kind": "decode_diagnostic",
             "namespace": "creo"
           }
         },
         "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.recognized-incomplete",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#4",
         "severity": "warning"
       }
     ],
