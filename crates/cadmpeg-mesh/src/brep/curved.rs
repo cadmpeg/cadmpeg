@@ -345,6 +345,23 @@ impl<'a> Curved<'a> {
         }
         let points = self.points(members.iter());
         shape = shape.rounded(&points, self.noise);
+        if std::env::var("DBG_G").is_ok()
+            && !(self.determined(&shape, &members, points.len())
+                && self.tight(&shape, &members, &points)
+                && members.iter().all(|&facet| self.holds(&shape, facet, side)))
+        {
+            eprintln!(
+                "DBG rej n{} det {} tight {} foll {} holds {} worst {:.1e} noise {:.1e} {:.3?}",
+                members.len(),
+                self.determined(&shape, &members, points.len()),
+                self.tight(&shape, &members, &points),
+                self.follows(&shape, &members),
+                members.iter().all(|&facet| self.holds(&shape, facet, side)),
+                shape.worst(&points),
+                self.noise,
+                shape
+            );
+        }
         (self.determined(&shape, &members, points.len())
             && self.tight(&shape, &members, &points)
             && members.iter().all(|&facet| self.holds(&shape, facet, side)))
@@ -455,6 +472,12 @@ impl<'a> Curved<'a> {
         for &facet in &patch.members {
             self.taken[facet] = true;
         }
+        eprintln!(
+            "DBG took n{} exact {} {:.3?}",
+            patch.members.len(),
+            patch.exact,
+            patch.shape
+        );
         patches.push(patch);
     }
 
