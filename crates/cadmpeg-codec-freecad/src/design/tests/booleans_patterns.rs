@@ -931,12 +931,11 @@ fn legacy_polar_draft_array_with_interval_axis_stays_native() {
   <Property name="IntervalAxis" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="5"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("decodes");
+    let result = crate::test_support::test_archive::decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Array.Shape.brp", b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*"),
+    ])
+    .expect("decodes");
     let array = result
         .ir()
         .design

@@ -1163,7 +1163,7 @@ fn expression_on_placement_rotation_angle_emits_parameter() {
 </Objects>
 <ObjectData Count="2">
  <Object name="Profile"><Properties Count="1">
-  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0.7071067811865475" Q3="0.7071067811865475"/></Property>
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0.7071067811865475" Q3="0.7071067811865475" A="1.5707963267948966" Ox="0" Oy="0" Oz="1"/></Property>
  </Properties></Object>
  <Object name="Pad"><Properties Count="4">
   <Property name="Profile" type="App::PropertyLink"><Link value="Profile"/></Property>
