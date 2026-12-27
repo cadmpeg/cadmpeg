@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::unique_index;
-
 use super::super::{block_definition_curves, place_block_curves};
 use super::{block_definition, block_instance, half_disc_inventory, real, PmDcSketchEntityKind};
 
@@ -28,15 +26,7 @@ pub(crate) fn repeated_block_lines(
         *origin = [real(0.0), real(0.0)];
         *direction = [real(0.5), real(0.0)];
     });
-    let entities = unique_index(inventory.entities.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let entities = crate::record_identity::record_index(&inventory.entities);
     [(9, 0.0), (10, 1.0)]
         .into_iter()
         .flat_map(|(ordinal, translation)| {
