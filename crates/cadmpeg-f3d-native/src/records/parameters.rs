@@ -110,6 +110,7 @@ pub struct OwnedDesignParameter {
     source_kind: NonBlankString,
     owner_record_index: Option<u32>,
     family_discriminator: Option<Located<DesignParameterDiscriminator>>,
+    dimension: bool,
 }
 
 impl DesignParameterSource {
@@ -142,6 +143,8 @@ impl DesignParameterSource {
                 Err("design parameter owner_record_index is present for user source_kind".into())
             }
             (false, owner_record_index) => Ok(Self::Owned(OwnedDesignParameter {
+                dimension: source_kind.as_str().contains("Dimension")
+                    || dimension_kind_stem(source_kind.as_str()) != source_kind.as_str(),
                 source_kind,
                 owner_record_index,
                 family_discriminator,
@@ -453,7 +456,17 @@ impl DesignParameter {
     pub fn kind(&self) -> DesignParameterKind {
         match &self.source {
             DesignParameterSource::User { .. } => DesignParameterKind::User,
-            DesignParameterSource::Owned(_) => design_owned_parameter_kind(self.source_kind_str()),
+            DesignParameterSource::Owned(source) if source.dimension => {
+                DesignParameterKind::Dimension
+            }
+            DesignParameterSource::Owned(_) => DesignParameterKind::Feature,
+        }
+    }
+
+    /// Sets the role of an owned parameter, which its source name only suggests.
+    pub fn set_dimension(&mut self, dimension: bool) {
+        if let DesignParameterSource::Owned(source) = &mut self.source {
+            source.dimension = dimension;
         }
     }
 
@@ -541,14 +554,6 @@ impl Serialize for DesignParameter {
     }
 }
 
-fn design_owned_parameter_kind(source_kind: &str) -> DesignParameterKind {
-    if source_kind.contains("Dimension") {
-        DesignParameterKind::Dimension
-    } else {
-        DesignParameterKind::Feature
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DesignParameterSerde {
     id: String,
@@ -631,11 +636,6 @@ impl TryFrom<DesignParameterSerde> for DesignParameter {
     type Error = String;
 
     fn try_from(wire: DesignParameterSerde) -> Result<Self, Self::Error> {
-        if wire.kind != DesignParameterKind::User
-            && wire.kind != design_owned_parameter_kind(&wire.source_kind)
-        {
-            return Err("design parameter kind disagrees with source_kind".into());
-        }
         let family_discriminator = Located::from_wire(
             wire.family_discriminator,
             wire.family_discriminator_offset,
@@ -654,7 +654,7 @@ impl TryFrom<DesignParameterSerde> for DesignParameter {
             family_discriminator,
             Some(wire.kind == DesignParameterKind::User),
         )?;
-        Self::try_from(DesignParameterDraft {
+        let mut parameter = Self::try_from(DesignParameterDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
             class_tag: wire.class_tag.try_into()?,
@@ -669,22 +669,24 @@ impl TryFrom<DesignParameterSerde> for DesignParameter {
             name_offset: wire.name_offset,
             evaluated_value: wire.evaluated_value,
             evaluated_value_offset: wire.evaluated_value_offset,
-        })?
-        .with_comment(RecordedValue::from_wire(
-            wire.comment,
-            wire.comment_offset,
-            "comment",
-        )?)?
-        .with_flags(DesignParameterFlags {
-            driven: wire.driven,
-            favorite: wire.favorite,
-            detached: wire.detached,
-        })?
-        .with_text_value(RecordedValue::from_wire(
-            wire.text_value,
-            wire.text_value_offset,
-            "text_value",
-        )?)
+        })?;
+        parameter.set_dimension(wire.kind == DesignParameterKind::Dimension);
+        parameter
+            .with_comment(RecordedValue::from_wire(
+                wire.comment,
+                wire.comment_offset,
+                "comment",
+            )?)?
+            .with_flags(DesignParameterFlags {
+                driven: wire.driven,
+                favorite: wire.favorite,
+                detached: wire.detached,
+            })?
+            .with_text_value(RecordedValue::from_wire(
+                wire.text_value,
+                wire.text_value_offset,
+                "text_value",
+            )?)
     }
 }
 

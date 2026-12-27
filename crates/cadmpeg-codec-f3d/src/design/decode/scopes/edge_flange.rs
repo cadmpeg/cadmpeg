@@ -76,12 +76,7 @@ fn local(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<LocalReference>
 
 fn member(scope: &DesignParameterScope, reference: Option<&Located<u32>>) -> Option<()> {
     reference
-        .is_none_or(|reference| {
-            scope
-                .reference_members()
-                .values()
-                .any(|value| *value == reference.value)
-        })
+        .is_none_or(|reference| scope.names_record(reference.value))
         .then_some(())
 }
 

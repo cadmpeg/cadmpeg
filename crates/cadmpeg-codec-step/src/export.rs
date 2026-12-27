@@ -2792,6 +2792,14 @@ impl<'a> Builder<'a> {
                 .get(&occurrence.id)
                 .map_or(0, |(_, position)| *position)
         });
+        let mut child_counts = HashMap::<ProductDefinitionId, usize>::new();
+        for product in &products {
+            if product.kind == Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly)
+                || !product.occurrences.is_empty()
+            {
+                child_counts.insert(product.id.clone(), 0);
+            }
+        }
         for (occurrence, &occurrence_name) in emission_order {
             let Some((parent_product, _)) = owners.get(&occurrence.id) else {
                 self.loss(
@@ -2850,6 +2858,7 @@ impl<'a> Builder<'a> {
                     string(occurrence_name)
                 ),
             );
+            *child_counts.entry(parent_product.clone()).or_default() += 1;
             self.occurrence_step_refs
                 .insert(occurrence.id.as_str().to_owned(), usage);
             self.occurrence_definitions.insert(
@@ -2901,6 +2910,14 @@ impl<'a> Builder<'a> {
             if let Some(&child_origin) = product_origins.get(child_product) {
                 self.occurrence_cdsr_refs
                     .insert(occurrence.id.as_str().to_owned(), (cdsr, child_origin));
+            }
+        }
+        for product in &products {
+            if let Some((&count, &shape)) = child_counts
+                .get(&product.id)
+                .zip(self.definition_shapes.get(product.id.as_str()))
+            {
+                self.emit_child_count(shape, context, count);
             }
         }
     }

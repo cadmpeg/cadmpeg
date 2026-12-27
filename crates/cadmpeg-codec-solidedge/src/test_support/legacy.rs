@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Member2d, ProfileFrame, Slots};
+use super::{Member2d, ProfileFrame, Slot, Slots};
 
 pub(super) fn classes(names: &[&'static str]) -> Vec<&'static str> {
     names
@@ -40,6 +40,40 @@ fn extent_document_as(
         &[],
         &classes(&super::EXTENT_CLASSES),
         form,
+    )
+}
+
+pub(crate) struct OpenExtent<'a> {
+    pub(crate) function: &'a str,
+    pub(crate) members: &'a [Member2d],
+    pub(crate) slots: Slots,
+    pub(crate) profile_side: Slot,
+    pub(crate) tail: &'a [u8],
+    pub(crate) state: u32,
+    pub(crate) older: bool,
+}
+
+pub(crate) fn open_extent_document(frame: &ProfileFrame, extent: &OpenExtent<'_>) -> Vec<u8> {
+    let classes = if extent.older {
+        classes(&super::EXTENT_CLASSES)
+    } else {
+        super::EXTENT_CLASSES.to_vec()
+    };
+    let form = super::ExtentForm {
+        first_member: 200,
+        profile_side: extent.profile_side,
+        classes: &classes,
+        profile: ProfileForm::Current,
+        tail: extent.tail,
+        state: extent.state,
+    };
+    super::extent_document_in_form(
+        extent.function,
+        frame,
+        extent.members,
+        extent.slots,
+        &[],
+        &form,
     )
 }
 
