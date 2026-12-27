@@ -443,6 +443,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-wire"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-xt"
 version = "0.7.17"
 dependencies = [
@@ -541,6 +549,7 @@ dependencies = [
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vwx",
+ "cadmpeg-codec-wire",
  "cadmpeg-codec-xt",
  "cadmpeg-codec-zw3d",
  "cadmpeg-container",
