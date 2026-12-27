@@ -137,7 +137,7 @@ pub(super) fn parts(geometry: &Topology) -> Option<Vec<(BodyId, Part)>> {
                         .flat_map(|sweep| &sweep.outlines)
                         .map(Vec::len)
                         .sum();
-                    (part.sweeps.len(), std::cmp::Reverse(segments))
+                    (part.sweeps.len(), segments)
                 })
                 .map(|part| (id, part))
         })
