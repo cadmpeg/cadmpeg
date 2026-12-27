@@ -1140,14 +1140,14 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
         values: std::collections::BTreeMap::from([(
             "newton:mimicJoint".to_owned(),
             cadmpeg_ir::physics::solver::SolverValue::Targets {
-                targets: vec![target_occ.into()],
+                targets: vec![target_occ.clone().into()],
             },
         )]),
         ..cadmpeg_ir::physics::solver::SolverSettings::new(
             cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#1").unwrap(),
             "newton".to_owned(),
             "NewtonMimicAPI".to_owned(),
-            target_occ.clone().into(),
+            target_occ.into(),
         )
     };
     rel_ir.model.solver_settings.push(rel_settings);
