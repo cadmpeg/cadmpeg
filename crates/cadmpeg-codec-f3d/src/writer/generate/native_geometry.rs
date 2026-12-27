@@ -1260,7 +1260,7 @@ fn native_procedural_surface_definition(
                                 "source-less F3D extrusion lacks its native interval".into(),
                             )
                         })?
-                        .get(),
+                        .endpoints(),
                     direction: direction.get(),
                     native_position: native_position
                         .ok_or_else(|| {

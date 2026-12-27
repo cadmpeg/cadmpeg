@@ -789,7 +789,7 @@ fn generated_source_less_writes_revision_gated_extrusion_definition() {
                 definition_payload_0.directrix().clone(),
                 definition_payload_0
                     .parameter_interval()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
                 definition_payload_0.direction().get(),
                 definition_payload_0
                     .native_position()

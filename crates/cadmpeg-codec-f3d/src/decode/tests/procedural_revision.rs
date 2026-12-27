@@ -848,7 +848,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
         };
         let mut parameter_interval_value = definition_payload
             .parameter_interval()
-            .map(cadmpeg_ir::units::FiniteVector::get);
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
         let parameter_interval = &mut parameter_interval_value;
         let mut direction_value = definition_payload.direction().get();
         let direction = &mut direction_value;

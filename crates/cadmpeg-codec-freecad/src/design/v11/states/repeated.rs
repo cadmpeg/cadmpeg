@@ -117,7 +117,7 @@ fn signatures(records: &Topology) -> Result<[Vec<(&str, Signature)>; 2], CodecEr
             .loops(coedge.owner_loop.as_str())
             .map(|face_loop| face_loop.face.as_str());
         let edge = by_id.get(coedge.edge.as_str());
-        if let (Some(&face), Some(&edge)) = (face, edge) {
+        if let (Some(face), Some(&edge)) = (face, edge) {
             bounds.entry(face).or_default().push(edge);
         }
     }

@@ -6144,7 +6144,7 @@ fn extrusion_surface_entities(
     }
 
     let directrix_span = CurveSpan {
-        range: parameter_interval,
+        range: parameter_interval.into(),
         start: start.get(),
         end: end.get(),
     };

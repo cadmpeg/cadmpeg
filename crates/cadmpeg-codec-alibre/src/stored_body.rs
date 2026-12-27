@@ -6,7 +6,6 @@
 //! feature can have changed them.
 
 use cadmpeg_ir::index::records::TopologyRecords;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::document::CadIr;

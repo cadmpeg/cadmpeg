@@ -11,10 +11,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::write::record_residual_unavailable;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ShellId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::owners::loop_bodies;
-use cadmpeg_ir::topology::{Shell, ShellMember};
+use cadmpeg_ir::topology::ShellMember;
 
 use super::frames::DesignRecords;
 use super::history::{HEAD_STATE, ROOT_STATE};

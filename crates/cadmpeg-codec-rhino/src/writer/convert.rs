@@ -821,11 +821,11 @@ enum PcurveRule {
     Rebuilt,
 }
 
-fn coedge_pcurve(
-    coedge: &Coedge,
+fn coedge_pcurve<'a>(
+    coedge: &'a Coedge,
     surface: &str,
     edge_range: Option<[f64; 2]>,
-    records: &TopologyRecords<'_>,
+    records: &TopologyRecords<'a>,
     rule: PcurveRule,
 ) -> Result<Option<CoedgePcurve>, String> {
     let uses = face_uses(coedge, surface, records);
@@ -1078,7 +1078,11 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
     let geometry = &mut ir.geometry;
     let key = |id: &str| id.split_once('#').map(|(_, key)| key.to_owned());
     let mut origins = HashMap::new();
-    let records = TopologyRecords::new(geometry);
+    let sources = geometry
+        .surfaces
+        .iter()
+        .map(|surface| (surface.id.as_str(), surface))
+        .collect::<HashMap<_, _>>();
     let mut seen = BTreeSet::new();
     let mut surfaces = Vec::new();
     for face in &mut geometry.faces {
@@ -1087,7 +1091,7 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
         }
         let copy = key(face.id.as_str())
             .and_then(|key| SurfaceId::mint(format!("{}.on-{key}", face.surface.as_str())).ok())
-            .zip(records.surfaces(face.surface.as_str()));
+            .zip(sources.get(face.surface.as_str()).copied());
         if let Some((id, source)) = copy {
             let mut copy = source.clone();
             copy.id = id.clone();
@@ -1098,6 +1102,11 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
     }
     geometry.surfaces.extend(surfaces);
     seen.clear();
+    let sources = geometry
+        .curves
+        .iter()
+        .map(|curve| (curve.id.as_str(), curve))
+        .collect::<HashMap<_, _>>();
     let mut curves = Vec::new();
     for edge in &mut geometry.edges {
         let Some(curve) = edge.curve().cloned() else {
@@ -1108,7 +1117,7 @@ fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
         }
         let copy = key(edge.id.as_str())
             .and_then(|key| CurveId::mint(format!("{}.on-{key}", curve.as_str())).ok())
-            .zip(records.curves(curve.as_str()));
+            .zip(sources.get(curve.as_str()).copied());
         if let Some((id, source)) = copy {
             let mut copy = source.clone();
             copy.id = id.clone();

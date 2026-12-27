@@ -9,7 +9,7 @@
 //! its axis.
 
 use cadmpeg_ir::index::records::TopologyRecords;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::refs::EntityRef;
