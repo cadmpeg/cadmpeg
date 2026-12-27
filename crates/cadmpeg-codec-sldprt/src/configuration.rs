@@ -615,15 +615,17 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             held_handles,
             &mut losses,
         );
-        crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
-            ctx,
-            &mut read.sketch_constraints,
-            &read.sketches,
-            &nodes,
-            &read.sketch_entities,
-            &parameters,
-            scoped_cached_lanes,
-        )?;
+        let rows =
+            crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
+                ctx,
+                &mut read.sketch_constraints,
+                &read.sketches,
+                &nodes,
+                &read.sketch_entities,
+                &parameters,
+                scoped_cached_lanes,
+            )?;
+        read.row_relations.extend(rows);
         let sweep_paths = crate::resolved_features::sweeps::sweeps(
             &nodes,
             histories,

@@ -1719,6 +1719,10 @@ impl Graph {
         }
     }
 
+    pub(crate) fn opening_fin_fields(&self, fin: &FinFields) -> Option<FinFields> {
+        self.fin_fields_of(u32::from(fin.opening_fin()?))
+    }
+
     pub(crate) fn vertex_loop_fin_fields_of(&self, xmt: u32) -> Option<VertexLoopFinFields> {
         match self.fin_cache.get(&xmt)? {
             DecodedFin::VertexLoop(fields) => Some(*fields),

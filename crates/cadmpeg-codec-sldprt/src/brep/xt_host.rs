@@ -325,12 +325,7 @@ fn decode_site_prefix<'a>(
     extras.losses.extend(decode.give_up_parts(
         ctx,
         |index| streams.get(index).map(|stream| stream.bytes),
-        |fact| {
-            super::xt_loss::xt_loss(fact).unwrap_or_else(|| {
-                crate::loss::SldprtLossCode::TopologyNotTransferred
-                    .note("the record has no neutral transfer")
-            })
-        },
+        super::xt_loss::xt_loss,
         &mut given_up,
     )?);
     decode.given_up = given_up;
@@ -378,12 +373,14 @@ fn decode_site_suffix(
             "{cleared} intersection support pcurve(s) whose ends miss the solved curve are not transferred."
         )));
     }
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order_with_solves(
-        ctx,
-        &mut decode.ir,
-        &decode.completed_rail_orders,
-        solves,
-    )?;
+    let orders =
+        cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order_with_solves(
+            ctx,
+            &mut decode.ir,
+            &decode.completed_rail_orders,
+            solves,
+        )?;
+    decode.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
     state_spindle_sheets(
         ctx,
         &mut decode.ir,
@@ -398,12 +395,9 @@ fn decode_site_suffix(
         |message| crate::loss::SldprtLossCode::SurfaceTorusSheetAssumed.note(message),
     )?;
     let primary_facts = &decode.losses;
-    extras.losses.extend(
-        primary_facts
-            .primary
-            .iter()
-            .filter_map(super::xt_loss::xt_loss),
-    );
+    extras
+        .losses
+        .extend(primary_facts.primary.iter().map(super::xt_loss::xt_loss));
     extras.losses.extend(
         decode
             .projection_issues
@@ -415,7 +409,7 @@ fn decode_site_suffix(
             .native
             .iter()
             .chain(&primary_facts.transfer)
-            .filter_map(super::xt_loss::xt_loss),
+            .map(super::xt_loss::xt_loss),
     );
     extras.losses.append(&mut notes);
     extras
@@ -820,10 +814,7 @@ impl XtHostHooks for SldprtXtHost {
         Ok(())
     }
 
-    fn fit_workers(
-        &self,
-        requested: usize,
-    ) -> Option<cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers<'_>> {
+    fn fit_workers(&self, requested: usize) -> Option<cadmpeg_core::parallelism::WorkerLease<'_>> {
         self.solves
             .as_ref()
             .map(|solves| solves.fit_workers(requested))

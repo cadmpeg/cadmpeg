@@ -3,11 +3,13 @@
 
 use cadmpeg_core::body_count::{single_body_before, BodyEffect};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::{Boolean, Targets};
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::body_records::DesignBody;
+use crate::body_records::{BodyRecords, DesignBody, RecordedBody};
 use crate::feature_list::{feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::loss::SolidEdgeLossCode;
 
@@ -16,17 +18,28 @@ pub(crate) mod unrecorded;
 pub(crate) fn project(
     listed: &[Listed],
     record: Option<&DesignBody>,
+    records: &BodyRecords,
+    one_design_body: bool,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let proved = proofs(listed);
-    let record = record.filter(|record| holds_one_body(listed, record));
+    let proved = if one_design_body {
+        proofs(listed)
+    } else {
+        vec![false; listed.len()]
+    };
+    let record = record.filter(|record| one_design_body && holds_one_body(listed, record));
     let mut assumed = 0_usize;
-    for (entry, single) in listed.iter().zip(proved) {
+    for (position, (entry, single)) in listed.iter().zip(proved).enumerate() {
         let recorded = !single
             && entry.suppressed == Some(false)
             && record.is_some_and(|record| record.features.contains(&entry.object));
-        if !(single || recorded) || entry.suppressed.is_none() {
+        let copied = if single || recorded {
+            None
+        } else {
+            copy_target(listed, position, records)
+        };
+        if !(single || recorded || copied.is_some()) || entry.suppressed.is_none() {
             continue;
         }
         let Some(feature) = ir
@@ -38,16 +51,52 @@ pub(crate) fn project(
             continue;
         };
         if let Some(targets) = targets_of(&mut feature.definition.operation) {
-            *targets = Some(Targets::All);
-            assumed += usize::from(recorded);
+            if let Some(copied) = copied {
+                *targets = Some(copied);
+                losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(
+                    "the part-copy body record alone lists this feature; its body identifier is assumed to name the input target",
+                ).with_entity(feature_id(entry.object).to_string()));
+            } else {
+                *targets = Some(Targets::All);
+                assumed += usize::from(recorded);
+            }
         }
     }
     if assumed > 0 {
         losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(format!(
             "{assumed} feature(s) take the one design body whose record lists them; the reader \
-             assumes that no earlier pattern or protrusion made a second body at their position"
+             assumes that no earlier pattern, protrusion or part copy made a second body at their position"
         )));
     }
+}
+
+fn copy_target(listed: &[Listed], position: usize, records: &BodyRecords) -> Option<Targets> {
+    let entry = &listed[position];
+    if entry.suppressed != Some(false) {
+        return None;
+    }
+    let mut named = records
+        .design
+        .iter()
+        .filter(|record| record.features.contains(&entry.object));
+    let record = named.next().filter(|_| named.next().is_none())?;
+    if !record.copied || !listed[..position].iter().any(|earlier| {
+        Some(earlier.object) == record.creator
+            && earlier.suppressed == Some(false)
+            && matches!(&earlier.kind, Kind::Function(Some(name)) if name == "JMPartCopyFunction")
+    }) {
+        return None;
+    }
+    Some(Targets::Selected(Selection::one(
+        Anchor::Input,
+        Picked {
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("solidedge"),
+                value: NativeNameValue::Integers(vec![i64::from(record.body_id)]),
+            }),
+            ..Picked::new(PickTarget::Native { within: None })
+        },
+    )))
 }
 
 fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> {
@@ -62,7 +111,11 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
 
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
-        listed[first].object == record.creator && !effects.contains(&BodyEffect::Unknown)
+        listed[first].object == record.creator
+            && effects
+                .iter()
+                .skip(first + 1)
+                .all(|effect| *effect != BodyEffect::Unknown)
     })
 }
 
@@ -71,8 +124,10 @@ fn effects_after_first(listed: &[Listed]) -> Option<(usize, Vec<BodyEffect>)> {
     let first = effects
         .iter()
         .position(|effect| *effect != BodyEffect::None)
-        .filter(|index| creates_body(&listed[*index]))?;
-    effects[first] = BodyEffect::First;
+        .filter(|index| starts_body(&listed[*index]))?;
+    if creates_body(&listed[first]) {
+        effects[first] = BodyEffect::First;
+    }
     Some((first, effects))
 }
 
@@ -81,6 +136,52 @@ fn proofs(listed: &[Listed]) -> Vec<bool> {
         || vec![false; listed.len()],
         |(_, effects)| single_body_before(&effects, Some(1)),
     )
+}
+
+fn starts_body(entry: &Listed) -> bool {
+    creates_body(entry)
+        || (entry.suppressed == Some(false)
+            && matches!(&entry.kind, Kind::Function(Some(name)) if name == "JMPartCopyFunction"))
+}
+
+pub(crate) fn copy_is_unchanged(
+    listed: &[Listed],
+    index: usize,
+    made: &RecordedBody,
+    bodies: &[RecordedBody],
+) -> bool {
+    made.features.iter().all(|object| {
+        Some(*object) == made.creator
+            || listed
+                .iter()
+                .any(|entry| entry.object == *object && entry.suppressed == Some(true))
+    }) && listed.iter().skip(index + 1).all(|entry| {
+        effect(entry) == BodyEffect::None || works_elsewhere(entry, made.body_id, bodies)
+    })
+}
+
+fn works_elsewhere(entry: &Listed, body: u32, bodies: &[RecordedBody]) -> bool {
+    if entry.suppressed != Some(false) {
+        return false;
+    }
+    let Kind::Function(Some(name)) = &entry.kind else {
+        return false;
+    };
+    let mut others = bodies.iter().filter(|record| record.body_id != body);
+    if name == "JMPartCopyFunction" {
+        return others.any(|body| body.creator == Some(entry.object));
+    }
+    let listed_kind = creates_body(entry)
+        || matches!(
+            name.as_str(),
+            "JMCutoutFunction"
+                | "JMRevolvedCutoutFunction"
+                | crate::feature_list::SHEET_CUTOUT_FUNCTION
+                | "JMHoleFunction"
+                | "JMRoundFunction"
+                | "JMChamferFunction"
+        );
+    listed_kind && others.any(|body| body.features.contains(&entry.object))
 }
 
 fn creates_body(entry: &Listed) -> bool {
