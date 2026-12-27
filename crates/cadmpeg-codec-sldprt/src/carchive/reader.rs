@@ -689,6 +689,8 @@ pub(crate) struct WalkedDraft {
     pub(crate) direction: Option<WalkedEntity>,
     /// The drafted faces, or the parting edges.
     pub(crate) members: Vec<Option<WalkedEntity>>,
+    /// The words before the parting edges, one for each edge.
+    pub(crate) sides: Vec<u16>,
 }
 
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
@@ -897,6 +899,8 @@ pub(crate) struct WalkedPlaneReference {
 pub(crate) struct WalkedPlane {
     /// The name of the plane.
     pub(crate) name: String,
+    /// The object number of the plane, where its object holds one.
+    pub(crate) number: Option<u32>,
     pub(crate) references: Vec<WalkedPlaneReference>,
 }
 

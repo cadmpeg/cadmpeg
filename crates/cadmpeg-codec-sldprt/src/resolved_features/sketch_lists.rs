@@ -627,6 +627,22 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     })
 }
 
+/// The line records of the sketch that holds the record at `offset`, in the order in which a line
+/// handle counts them. The first run of its curves holds the lines, projected ones among them, and
+/// the u32 before the flag and the identifiers of its first record counts them.
+pub(crate) fn line_records(payload: &[u8], offset: usize) -> Option<Vec<usize>> {
+    let lists = SketchRecordLists::new(payload);
+    let list = lists.lists.get(lists.list_of(offset)?)?;
+    let first = *list.curves.first()?;
+    let count = View::u32_le_at(payload, first.checked_sub(SKETCH_HEADER_LEN)?)?;
+    let lines = list.curves.get(..usize::try_from(count).ok()?)?;
+    let line = |&record: &usize| {
+        external_record(payload, record)
+            || matches!(framed_curve(payload, record), Some((_, FramedCurve::Line)))
+    };
+    lines.iter().all(line).then(|| lines.to_vec())
+}
+
 /// The record count *N* that the 14-byte header before the record at `head`
 /// states, where the header is a sketch's: *N* from 1 to the cap, a u16 flag
 /// `0` or `1`, and u16 `0` at +8.

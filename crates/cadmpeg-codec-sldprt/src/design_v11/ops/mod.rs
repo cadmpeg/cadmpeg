@@ -48,6 +48,8 @@ pub(super) struct Foreign {
 
 #[derive(Default)]
 pub(super) struct Out {
+    /// The deforms and the freeforms.
+    deformations: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
@@ -69,6 +71,8 @@ pub(super) struct Out {
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
+    /// The drafts whose object names parting edges and no face.
+    draft_edges: Vec<FeatureId>,
     /// The drafts whose pull runs along the normal of its reference.
     draft_pulls: Vec<FeatureId>,
     chamfer_orders: Vec<FeatureId>,
@@ -193,7 +197,8 @@ impl Out {
             notes.push(SldprtLossCode::DesignHoleBodyChainAssumed.note(format!(
                 "{feature}: the scope of the hole names its bodies by identifiers alone, which are \
                  kept as native text. Assumed: they run from the last feature that changed each \
-                 body back to the one that made it, and that one names the body"
+                 body back to the one that made it, that one names the body, and a mirror of \
+                 bodies between them joins its result to the body"
             )));
         }
         for feature in &self.hole_body_ids {
@@ -457,6 +462,15 @@ impl Out {
                 NamedCount::of(&self.draft_pulls),
             )));
         }
+        if !self.draft_edges.is_empty() {
+            let features = self.draft_edges.iter();
+            notes.push(SldprtLossCode::DesignDraftSideNative.note(format!(
+                "{} drafts take the faces beside their parting edges; the word of each edge, which \
+                 can state the side, is a native option: {}",
+                self.draft_edges.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.draft_roles.is_empty() {
             let features = self.draft_roles.iter();
             notes.push(
@@ -579,6 +593,15 @@ impl Out {
                 "{} fill patterns keep their layout, and the seed that a pattern makes itself, as \
                  native options: {}",
                 self.fill_patterns.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.deformations.is_empty() {
+            let features = self.deformations.iter();
+            notes.push(SldprtLossCode::DesignDeformationNative.note(format!(
+                "{} deforms and freeforms name the faces that they shape; the curves, points and \
+                 control values that state the new shape stay in the native records: {}",
+                self.deformations.len(),
                 NamedCount::of(features),
             )));
         }
