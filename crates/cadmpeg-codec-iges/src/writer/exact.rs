@@ -2,10 +2,8 @@
 //! Exact restatements that let the writer encode a document in IGES entities.
 
 use super::rational_support::{face_sides, v_periodic, winding, LoopSpan};
-use super::{
-    coedge_nurbs, edge_carrier, edge_span, effective_topology_tolerance, reverse_nurbs,
-    topology_edge_explicit_tolerance, TopologyIndex,
-};
+use super::records::use_allowance;
+use super::{coedge_nurbs, edge_carrier, edge_span, reverse_nurbs, TopologyIndex};
 use crate::entities::curve_conversion::ANGULAR_TOLERANCE;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -145,7 +143,7 @@ fn plane_pcurve(
     if coedge.sense == Sense::Reversed {
         (nurbs, range) = reverse_nurbs(&nurbs, range).ok()?;
     }
-    let tolerance = effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge));
+    let tolerance = use_allowance(index, coedge, edge);
     let image = plane.image(&SolvedCurveGeometry::Nurbs(nurbs)).ok()??;
     if image.departure.offset > tolerance {
         return None;
@@ -200,7 +198,7 @@ fn segment_candidate<'ir>(
     let segment = Segment {
         coedge,
         line: ParameterLine::of(&line, range, mid),
-        tolerance: effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge)),
+        tolerance: use_allowance(index, coedge, edge),
     };
     Some((segment, geometry))
 }

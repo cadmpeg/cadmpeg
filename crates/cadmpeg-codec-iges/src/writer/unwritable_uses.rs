@@ -26,8 +26,8 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_lower::use_intervals::UseIntervals;
 
 use super::covered_uses::{over, referenced_pcurves};
-use super::records::TopologyIndex;
-use super::{effective_topology_tolerance, spline_pcurve, topology_edge_explicit_tolerance};
+use super::records::{use_allowance, TopologyIndex};
+use super::spline_pcurve;
 use crate::loss::IgesLossCode;
 
 fn reached_range(
@@ -40,7 +40,7 @@ fn reached_range(
     let Some(range) = uses.directed_range(coedge, pcurve)? else {
         return Ok(None);
     };
-    let tolerance = effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge));
+    let tolerance = use_allowance(index, coedge, edge);
     Ok(uses
         .curve_end_misses(coedge, pcurve, range.endpoints())?
         .and_then(|misses| misses.within(tolerance))

@@ -40,7 +40,9 @@ pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcu
             covered.uv_offset = form.uv_offset;
             covered
         }
-        PcurveMetadata::AsmInline { .. } => PcurveGeneralForm::new(None, Some(range), None),
+        PcurveMetadata::AsmInline { .. } => {
+            PcurveGeneralForm::new(None, Some(range), pcurve.fit_tolerance())
+        }
     };
     Pcurve {
         id,
