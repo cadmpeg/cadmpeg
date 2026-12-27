@@ -1892,23 +1892,29 @@ pub(crate) fn swp104_payload_leading_branch(
     let scalars = [a?, b?, c?, d?];
     let leading_zero = payload.get(37) == Some(&0x00);
     let at = 37 + usize::from(leading_zero);
-    let profile_class_index = NonZeroU8::new(*payload.get(at)?)?;
-    let (members, mut at) = BranchItems::read(payload, at + 1)?;
-
-    let witnessed_count = if payload.get(at) == Some(&0x01) {
-        let count @ 2.. = *payload.get(at + 1)? else {
-            return None;
+    let frame = branch_items::read_branch_frame(payload, at, |bytes, mut cursor, _| {
+        let witnessed_count = if bytes.get(cursor) == Some(&0x01) {
+            let count @ 2.. = *bytes.get(cursor + 1)? else {
+                return None;
+            };
+            cursor += 2;
+            Some(count)
+        } else {
+            None
         };
-        at += 2;
-        Some(count)
-    } else {
-        None
-    };
-    let state_len = witnessed_count.map_or(5, |count| usize::from(count) + 3);
-    let state_end = at + state_len;
-    let state_lane =
-        Swp104StateLane::from_parts(witnessed_count, payload.get(at..state_end)?.to_vec()).ok()?;
-    let (successor, _) = branch_items::read_terminal(payload, state_end)?;
+        let state_end = cursor + witnessed_count.map_or(5, |count| usize::from(count) + 3);
+        let state_lane =
+            Swp104StateLane::from_parts(witnessed_count, bytes.get(cursor..state_end)?.to_vec())
+                .ok()?;
+        Some((state_lane, state_end))
+    })?;
+    let profile_class_index = NonZeroU8::new(frame.mode)?;
+    let branch_items::BranchFrame {
+        members,
+        lane: state_lane,
+        terminal: successor,
+        ..
+    } = frame;
 
     Swp104PayloadLeadingBranch::consecutive_column_indices(
         members
@@ -3359,7 +3365,7 @@ pub(crate) fn numeric_expressions(bytes: &[u8]) -> Vec<NumericExpression<'_>> {
     expressions
 }
 
-fn section_envelopes(bytes: &[u8]) -> Vec<(usize, usize)> {
+pub(super) fn section_envelopes(bytes: &[u8]) -> Vec<(usize, usize)> {
     let mut envelopes = Vec::new();
     let mut at = 0usize;
     while at + 16 <= bytes.len() {
