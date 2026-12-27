@@ -138,7 +138,7 @@ fn fragmented(mut bytes: Vec<u8>, content: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_spare_stream_whose_joined_copy_has_no_budget_is_given_up_with_its_digest() {
-    let animation: Vec<u8> = (0..20_480_u32)
+    let animation: Vec<u8> = (0..10_240_u32)
         .flat_map(|value| value.to_le_bytes())
         .collect();
     let bytes = fragmented(
@@ -151,7 +151,7 @@ fn a_spare_stream_whose_joined_copy_has_no_budget_is_given_up_with_its_digest() 
         &animation,
     );
     let mut options = DecodeOptions::default();
-    options.policy.limits.max_retained_bytes = 64 * 1024;
+    options.policy.limits.max_retained_bytes = u64::try_from(animation.len()).unwrap() - 1;
     let result = IronCadCodec
         .decode(&mut Cursor::new(&bytes), &options)
         .unwrap();

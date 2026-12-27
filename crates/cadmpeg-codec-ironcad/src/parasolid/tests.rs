@@ -11,7 +11,10 @@ use crate::loss::IronCadLossCode;
 /// radius 5 mm, whose one boundary vertex lies at `point`, in metres.
 fn spindle_face(point: [f64; 3]) -> TransmitGeometry {
     let mut nodes = XtNodes::new();
-    nodes.body(2, 3, 3, 1).shell(3, 2, 1, 10);
+    nodes
+        .body(2, 3, 3, 5)
+        .region(5, 2, 3, (1, 1), b'S')
+        .shell(3, 2, 5, 10);
     nodes.torus(4, [0.0; 3], [0.0, 0.0, 1.0], 0.003, 0.005, [1.0, 0.0, 0.0]);
     nodes.face(10, 3, 11, 4, true, (1, 1), 1);
     nodes.loop_(11, 12, 10, 1);
@@ -48,7 +51,7 @@ fn outer_and_inner_spindle_faces_select_their_sheet() {
 fn a_boundary_off_both_spindle_sheets_is_assumed_or_unresolved() {
     for (point, sheets, code) in [
         (
-            [0.0075, 0.0, 0.0],
+            [0.0081, 0.0, 0.0],
             1,
             IronCadLossCode::SurfaceTorusSheetAssumed,
         ),
