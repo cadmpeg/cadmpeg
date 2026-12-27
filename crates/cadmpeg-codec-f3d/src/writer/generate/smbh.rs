@@ -31,10 +31,9 @@ use super::{
         native_vector,
     },
     native_geometry::{
-        native_analytic_surface, native_cacheless_procedural_curve,
-        native_cacheless_procedural_surface, native_nurbs_curve, native_nurbs_surface,
-        native_pcurve, native_procedural_curve, native_procedural_surface,
-        native_ref_pcurve_companion, native_smbh_header, NativePcurveForm, ProceduralOwners,
+        native_analytic_surface, native_nurbs_curve, native_nurbs_surface, native_pcurve,
+        native_procedural_curve, native_procedural_surface, native_ref_pcurve_companion,
+        native_smbh_header, Carriers, NativePcurveForm,
     },
     ownership::{first_positions, partial_owner, source_less_wire_count, OwnerLinks},
     pcurve_supports::PcurveSupports,
@@ -63,8 +62,13 @@ pub(super) fn encode_smbh(
         native_history_tail(&mut bytes, &F3dNative::default())?;
         return Ok(bytes);
     }
-    let owners = ProceduralOwners::new(target);
-    encode_body_records(target, native, attributes, &topology, &owners)
+    encode_body_records(
+        target,
+        native,
+        attributes,
+        &topology,
+        &Carriers::new(geometry),
+    )
 }
 
 #[derive(Debug)]
@@ -522,8 +526,7 @@ fn retained_sense(
 }
 
 pub(super) fn surface_has_no_form(
-    target: &CadIr,
-    owners: &ProceduralOwners<'_>,
+    model: &Carriers<'_>,
     surface: &cadmpeg_ir::geometry::Surface,
 ) -> Result<bool, CodecError> {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -541,14 +544,13 @@ pub(super) fn surface_has_no_form(
             Ok(true)
         }
         None | Some(SolvedSurfaceGeometry::Unknown { .. }) => {
-            native_cacheless_procedural_surface(&mut Vec::new(), target, owners, surface)
-                .map(|written| !written)
+            native_procedural_surface(&mut Vec::new(), model, surface).map(|written| !written)
         }
     }
 }
 
 pub(super) fn curve_has_no_form(
-    owners: &ProceduralOwners<'_>,
+    model: &Carriers<'_>,
     curve: &cadmpeg_ir::geometry::Curve,
 ) -> Result<bool, CodecError> {
     match curve.geometry.solved() {
@@ -567,8 +569,9 @@ pub(super) fn curve_has_no_form(
             | SolvedCurveGeometry::Transformed(_)
             | SolvedCurveGeometry::Unknown { .. },
         ) => Ok(true),
-        None => native_cacheless_procedural_curve(&mut Vec::new(), owners, &curve.id)
-            .map(|written| !written),
+        None => {
+            native_procedural_curve(&mut Vec::new(), model, curve, false).map(|written| !written)
+        }
     }
 }
 
@@ -576,7 +579,7 @@ fn encode_source_less_curves(
     records: &mut Vec<u8>,
     target: &CadIr,
     topology: &NativeGenerationIndex<'_>,
-    owners: &ProceduralOwners<'_>,
+    model: &Carriers<'_>,
 ) -> Result<(), CodecError> {
     let geometry = &target.geometry;
     let reversed = reversed_curves(target, topology);
@@ -640,13 +643,13 @@ fn encode_source_less_curves(
                 native_f64(records, minor_radius / major_radius);
             }
             Some(SolvedCurveGeometry::Nurbs(ref curve)) => {
-                if !native_procedural_curve(records, target, owners, &carrier.id, curve, reverse)? {
+                if !native_procedural_curve(records, model, carrier, reverse)? {
                     native_intcurve_base(records, reverse)?;
                     native_nurbs_curve(records, curve)?;
                 }
             }
             None => {
-                if !native_cacheless_procedural_curve(records, owners, &carrier.id)? {
+                if !native_procedural_curve(records, model, carrier, reverse)? {
                     return Err(CodecError::NotImplemented(format!(
                         "source-less F3D cannot serialize cacheless procedural curve {}",
                         carrier.id
@@ -675,7 +678,7 @@ fn encode_body_records(
     native: &F3dNative,
     attributes: &AttributeIndex<'_>,
     topology: &NativeGenerationIndex<'_>,
-    owners: &ProceduralOwners<'_>,
+    model: &Carriers<'_>,
 ) -> Result<Vec<u8>, CodecError> {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -883,7 +886,7 @@ fn encode_body_records(
     for surface in &geometry.surfaces {
         match surface.geometry.solved() {
             Some(SolvedSurfaceGeometry::Nurbs(ref nurbs)) => {
-                if !native_procedural_surface(&mut records, target, owners, surface, nurbs)? {
+                if !native_procedural_surface(&mut records, model, surface)? {
                     native_surface_base(&mut records, "spline")?;
                     native_nurbs_surface(&mut records, nurbs)?;
                 }
@@ -901,7 +904,7 @@ fn encode_body_records(
                 )));
             }
             None | Some(SolvedSurfaceGeometry::Unknown { .. }) => {
-                if !native_cacheless_procedural_surface(&mut records, target, owners, surface)? {
+                if !native_procedural_surface(&mut records, model, surface)? {
                     return Err(CodecError::NotImplemented(format!(
                         "source-less F3D face generation does not support surface carrier {}",
                         surface.id
@@ -915,7 +918,7 @@ fn encode_body_records(
         records.push(0x11);
     }
 
-    encode_source_less_curves(&mut records, target, topology, owners)?;
+    encode_source_less_curves(&mut records, target, topology, model)?;
 
     for pcurve in pcurves {
         native_pcurve(&mut records, pcurve.geometry, &pcurve.form, pcurve.support)?;
@@ -1012,7 +1015,7 @@ fn encode_body_records(
         if let Some(range) = tolerant_range {
             native_f64(&mut records, range[0]);
             native_f64(&mut records, range[1]);
-            native_tolerant_coedge_extension(&mut records, target, topology, &coedge.id)?;
+            native_tolerant_coedge_extension(&mut records, &model.records, topology, &coedge.id)?;
         }
         records.push(0x11);
     }

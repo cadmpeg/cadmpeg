@@ -11,6 +11,7 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CoedgeId;
+use cadmpeg_ir::index::records::TopologyRecords;
 
 use super::{
     index::NativeGenerationIndex,
@@ -59,7 +60,7 @@ pub(super) fn tolerant_coedge_range(
 
 pub(super) fn native_tolerant_coedge_extension(
     records: &mut Vec<u8>,
-    target: &CadIr,
+    topology: &TopologyRecords<'_>,
     index: &NativeGenerationIndex<'_>,
     coedge: &CoedgeId,
 ) -> Result<(), CodecError> {
@@ -85,23 +86,15 @@ pub(super) fn native_tolerant_coedge_extension(
             },
             record_range,
         )) => {
-            let model_coedge = target
-                .geometry
-                .coedges
-                .iter()
-                .find(|candidate| candidate.id == *coedge)
+            let model_coedge = topology
+                .coedges(coedge.as_str())
                 .ok_or_else(|| CodecError::malformed(format_args!("missing coedge {coedge}")))?;
             let use_curve = model_coedge.use_curve.as_ref().ok_or_else(|| {
                 CodecError::malformed(format_args!("tolerant coedge {coedge} has no use curve"))
             })?;
-            let curve = target
-                .geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == use_curve.curve)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!("missing use curve {}", use_curve.curve))
-                })?;
+            let curve = topology.curves(use_curve.curve.as_str()).ok_or_else(|| {
+                CodecError::malformed(format_args!("missing use curve {}", use_curve.curve))
+            })?;
             let Some(SolvedCurveGeometry::Nurbs(curve)) = curve.geometry.solved() else {
                 return Err(CodecError::NotImplemented(format!(
                     "source-less F3D tolerant coedge {coedge} requires a NURBS use curve"

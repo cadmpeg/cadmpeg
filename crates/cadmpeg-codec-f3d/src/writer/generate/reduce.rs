@@ -60,9 +60,7 @@ use crate::design_v11::configurations::rebase::rebased_features;
 use crate::loss::F3dLossCode;
 
 use super::design::{Culprit, RecordFailure};
-use super::native_geometry::{
-    native_procedural_curve, native_procedural_surface, ProceduralOwners,
-};
+use super::native_geometry::{native_procedural_curve, native_procedural_surface, Carriers};
 
 const BREP_ARENAS: &[&str] = &[
     "body_native_keys",
@@ -2162,22 +2160,17 @@ fn omit_vertex_free_edge(geometry: &mut Topology, edge: &EdgeId) -> bool {
 
 fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
     let geometry = &ir.geometry;
-    let owners = ProceduralOwners::new(ir);
+    let model = Carriers::new(geometry);
     let surfaces = geometry
         .surfaces
         .iter()
-        .filter(|surface| {
-            matches!(
-                super::smbh::surface_has_no_form(ir, &owners, surface),
-                Ok(true)
-            )
-        })
+        .filter(|surface| matches!(super::smbh::surface_has_no_form(&model, surface), Ok(true)))
         .map(|surface| surface.id.as_str())
         .collect::<HashSet<_>>();
     let curves = geometry
         .curves
         .iter()
-        .filter(|curve| matches!(super::smbh::curve_has_no_form(&owners, curve), Ok(true)))
+        .filter(|curve| matches!(super::smbh::curve_has_no_form(&model, curve), Ok(true)))
         .map(|curve| curve.id.as_str())
         .collect::<HashSet<_>>();
     if surfaces.is_empty() && curves.is_empty() {
@@ -2363,7 +2356,7 @@ struct ProceduralReduction {
 
 fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     let geometry = &ir.geometry;
-    let owners = ProceduralOwners::new(ir);
+    let model = Carriers::new(geometry);
     let mut reductions = Vec::new();
     let mut scratch = Vec::new();
     let mut surface_carriers = HashMap::<&str, Vec<&cadmpeg_ir::geometry::Surface>>::new();
@@ -2402,8 +2395,8 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
         }
         scratch.clear();
         let reason = match surface.geometry.solved_cache() {
-            Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                native_procedural_surface(&mut scratch, ir, &owners, surface, nurbs)
+            Some(SolvedSurfaceGeometry::Nurbs(_)) => {
+                native_procedural_surface(&mut scratch, &model, surface)
                     .err()
                     .map(|error| error.to_string())
             }
@@ -2460,8 +2453,8 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
         }
         scratch.clear();
         let reason = match curve.geometry.solved_cache() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                native_procedural_curve(&mut scratch, ir, &owners, &curve.id, nurbs, false)
+            Some(SolvedCurveGeometry::Nurbs(_)) => {
+                native_procedural_curve(&mut scratch, &model, curve, false)
                     .err()
                     .map(|error| error.to_string())
             }

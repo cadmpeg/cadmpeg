@@ -13,7 +13,6 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::{
     act::{ActComponentLink, ActEntity},
-    entity_header::SegmentType,
     identity::RecordedValue,
     sketch_geometry::SketchCurveGeometry,
 };
@@ -1238,7 +1237,7 @@ pub(super) fn validate_design_type_edits(
             "type-id",
             "fields outside its fixed type payload",
         ],
-        (SegmentType::id, ":design-type#"),
+        (|row| row.id().as_str(), ":design-type#"),
         |rest, before| {
             rest.restore_values(before);
             Ok(())
