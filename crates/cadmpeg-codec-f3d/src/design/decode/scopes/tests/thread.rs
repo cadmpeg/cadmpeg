@@ -468,6 +468,17 @@ fn an_owner_that_its_record_does_not_confirm_charges_a_loss() {
         ["feature.thread-layout-assumed"]
     );
     assert!(unconfirmed(0, &[offset(0.0), length(1.0), length(1.0)]));
+    let one = Record {
+        owners: [LENGTH_OWNER; 2],
+        ..Record::version_two()
+    };
+    assert_eq!(
+        codes(&one, &one.table(), &owners(0.0, 1.0)),
+        [
+            "feature.thread-layout-assumed",
+            "feature.thread-owner-unresolved"
+        ]
+    );
 
     let mut wire = DesignParameterOwnerWire::from(length(1.0));
     wire.scope_record_index = THREAD + 1;
