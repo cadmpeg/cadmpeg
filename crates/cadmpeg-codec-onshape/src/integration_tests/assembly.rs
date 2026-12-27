@@ -682,16 +682,15 @@ fn an_absent_or_mismatched_component_file_is_a_loss_of_external_assembly_content
         (absent, "external.member-missing"),
         (mismatched, "external.reference-mismatch"),
     ] {
-        let mut report = Report::default();
         let bytes = external_bundle(&entry, |row| row["documentVersion"] = json!("v"));
-        read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
-        let charged: Vec<_> = report
-            .losses()
+        let result = crate::test_support::review::decode(&bytes);
+        let losses = &result.report().losses;
+        let charged: Vec<_> = losses
             .iter()
             .filter(|loss| loss.code.local_code() == code)
             .map(|loss| loss.code.taxonomy())
             .collect();
-        assert!(!charged.is_empty(), "{code}: {:?}", report.losses());
+        assert!(!charged.is_empty(), "{code}: {losses:?}");
         assert!(
             charged
                 .iter()
