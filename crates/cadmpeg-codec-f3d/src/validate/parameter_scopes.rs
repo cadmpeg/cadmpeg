@@ -35,7 +35,9 @@ use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJoi
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceRole, DesignOperandRole,
+};
 use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -59,6 +61,27 @@ pub(super) fn extrude_limit_faces_hold<'a>(
             && group.frame.auxiliary_records.len() == 2
             && !limit.own.is_same_occurrence(&limit.target)
             && limit.face.entity == DesignGroupEntity::Face
+    })
+}
+
+pub(super) fn extrude_limit_vertices_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let mut held = HashSet::new();
+    scope.extrude_limit_vertices().iter().all(|limit| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == limit.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(limit.group_record_index)
+            && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+            && matches!(group.members(), [member] if member.value == limit.record_index)
+            && group.frame.auxiliary_records.len() == 2
+            && !limit.own.is_same_occurrence(&limit.target)
+            && limit.slot >= 0
     })
 }
 
@@ -2057,6 +2080,7 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && extrude_limit_faces_hold(scope, &scope_groups)
+            && extrude_limit_vertices_hold(scope, &scope_groups)
             && scope.extrude_opposed_normal().is_none_or(|opposed| {
                 scope
                     .extrude_prologue()

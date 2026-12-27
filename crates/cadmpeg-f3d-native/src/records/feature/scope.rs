@@ -26,7 +26,7 @@ use super::direct_face::{
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
 };
 use super::emboss::DesignEmbossConstruction;
-use super::extrude::limit_face::DesignExtrudeLimitFace;
+use super::extrude::limit_face::{DesignExtrudeLimitFace, DesignExtrudeLimitVertex};
 use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
@@ -2291,6 +2291,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_native_profiles.is_none()
                 && extrude.join_consumed_bodies.is_none()
                 && extrude.extrude_limit_faces.is_empty()
+                && extrude.extrude_limit_vertices.is_empty()
                 && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
                 && extrude.extrude_profile_faces.is_empty()
@@ -2389,6 +2390,9 @@ pub struct DesignExtrudeScope {
     /// The faces of other components that end sides of the Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extrude_limit_faces: Vec<DesignExtrudeLimitFace>,
+    /// The vertices of other occurrences that end sides of the Extrude.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extrude_limit_vertices: Vec<DesignExtrudeLimitVertex>,
     /// The stored profile normal, where the Sketch has the opposite z axis.
     #[serde(
         default,
@@ -5158,6 +5162,11 @@ impl DesignParameterScope {
     pub fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
+    }
+
+    pub fn extrude_limit_vertices(&self) -> &[DesignExtrudeLimitVertex] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_limit_vertices.as_slice())
     }
 
     pub fn extrude_opposed_normal(&self) -> Option<DesignExtrudeOpposedNormal> {

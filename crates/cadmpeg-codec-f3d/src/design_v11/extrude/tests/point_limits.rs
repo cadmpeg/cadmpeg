@@ -4,11 +4,15 @@
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::ops::sketch::{Spatial, SpatialCurve};
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::transform::Transform;
 
+use super::other_component::place;
 use super::*;
 use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitVertex;
 
 const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
 const START: F3dLossCode = F3dLossCode::FeatureExtrudeStartPointAssumed;
@@ -253,5 +257,106 @@ fn a_target_plane_and_a_target_vertex_leave_the_order_of_the_sides_assumed() {
     .groups([end(1, 120, 121), end(2, 140, 141)]);
     let stated = document.stated();
     assert_eq!(reversed(&stated), Some(false));
+    assert!(stated.noted(DIRECTION));
+}
+
+/// An Extrude to a vertex at the height 8 mm that another occurrence holds,
+/// which stands `now` millimetres above the root. A new face lies at `height`
+/// from the vertex.
+fn to_vertex_elsewhere(offset: f64, height: f64, now: f64) -> Stated {
+    let mut document = over_face(to_point(false), UP, false)
+        .groups([end(1, 130, 131)])
+        .occurrences(&["1", "2"]);
+    let places = [("own", 10.0), ("a", now)];
+    for (occurrence, (name, z)) in document.occurrences.iter_mut().zip(places) {
+        occurrence.prototype =
+            ProductDefinitionId::mint(format!("f3d:model:component#{name}")).unwrap();
+        occurrence.transform = Transform::affine([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, z],
+        ]);
+    }
+    document.component = Some(document.occurrences[0].prototype.clone());
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope.extrude_mut().unwrap().extrude_limit_vertices = vec![DesignExtrudeLimitVertex {
+        group_record_index: 130,
+        record_index: 131,
+        own: place("1", 1.0),
+        target: place("2", 1.7),
+        brep_source: "a.smbh".into(),
+        state_id: 3,
+        slot: 40,
+        position: at(1.0),
+        height: FiniteReal::new(height).unwrap(),
+    }];
+    length(document, "Side1Offset", offset).stated()
+}
+
+#[test]
+fn a_vertex_of_another_occurrence_ends_the_travel_in_its_context() {
+    let stated = to_vertex_elsewhere(0.0, 0.0, 17.0);
+    assert_eq!(reversed(&stated), Some(false));
+    let Limit::ToPoint(point) = limits(&stated).1 else {
+        panic!("a point: {:?}", limits(&stated).1)
+    };
+    assert_point(point, 131, 8.0);
+    let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+        panic!("a pick")
+    };
+    let [pick] = picks(selection) else {
+        panic!("one pick")
+    };
+    assert!(pick.context.is_some());
+    assert_eq!(
+        pick.witness.as_ref().and_then(|witness| witness.point),
+        Some(at(1.0))
+    );
+}
+
+#[test]
+fn an_offset_from_a_vertex_runs_to_the_side_of_the_new_face() {
+    for (offset, height, expected) in [
+        (2.0, 2.0, parameter(0)),
+        (2.0, -2.0, negated(0)),
+        (-2.0, -2.0, parameter(0)),
+        (-2.0, 2.0, negated(0)),
+    ] {
+        let stated = to_vertex_elsewhere(offset, height, 17.0);
+        assert_eq!(reversed(&stated), Some(false), "{offset} {height}");
+        assert!(!stated.noted(DIRECTION), "{offset} {height}");
+        assert!(!stated.lost("the side of a target offset"));
+        let Limit::ToPlane(plane) = limits(&stated).1 else {
+            panic!("a plane: {:?}", limits(&stated).1)
+        };
+        let resolved = plane.resolved.as_ref().unwrap();
+        assert_eq!(resolved.origin, at(8.0 + height), "{offset} {height}");
+        assert_eq!(Vector3::from(resolved.normal), UP);
+        let [ConstructionInput {
+            role: Some(role),
+            value: Some(ScalarDimension::Length(distance)),
+            ..
+        }] = plane.inputs.as_slice()
+        else {
+            panic!("one offset: {plane:?}")
+        };
+        assert_eq!(role.relation, Relation::Offset);
+        assert_eq!(*distance, expected, "{offset} {height}");
+    }
+}
+
+#[test]
+fn an_offset_from_a_vertex_can_cross_the_start_plane() {
+    for offset in [-12.0, 12.0] {
+        let stated = to_vertex_elsewhere(offset, -12.0, 17.0);
+        assert_eq!(reversed(&stated), Some(true), "{offset}");
+        assert!(stated.noted(DIRECTION), "{offset}");
+    }
+}
+
+#[test]
+fn a_vertex_of_an_occurrence_that_moved_stays_a_pick_of_geometry() {
+    let stated = to_vertex_elsewhere(0.0, 0.0, 18.0);
+    assert_eq!(names(target(limits(&stated).1).0), [131]);
     assert!(stated.noted(DIRECTION));
 }

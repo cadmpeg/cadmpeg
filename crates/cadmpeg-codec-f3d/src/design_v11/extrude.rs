@@ -193,7 +193,8 @@ pub(super) fn extrude(
     unused(prologue, &measures, &faces, source);
     at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
     if let Some(span) = &mut span {
-        if ends_at_geometry(span) {
+        let at_point = |group: &&Group| limit_point::read(group, source).is_some();
+        if ends_at_geometry(span) || faces.ends.iter().any(at_point) {
             match extent_word(prologue) {
                 Some(word)
                     if face_extend::state(prologue, word, faces.end(), span, source, losses) => {}
@@ -911,6 +912,10 @@ fn to_group(
     }
     if let Some(point) = limit_point::read(group, source) {
         if let Some(offset) = offset {
+            let plane = point.offset_plane(offset, source);
+            if let Some(plane) = plane.filter(|_| in_profile_frame(group, source)) {
+                return Limit::ToPlane(plane);
+            }
             keep_offset(side, offset, native_options, source);
         }
         return Limit::ToPoint(point.construction());

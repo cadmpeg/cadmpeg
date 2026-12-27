@@ -14,7 +14,7 @@ use cadmpeg_ir::transform::Transform;
 const PLACEMENT: &str = "f3d:Side1TargetPlacement";
 const OMITTED: F3dLossCode = F3dLossCode::FeatureDesignOperandOmitted;
 
-fn place(key: &str, z: f64) -> DesignOccurrencePlace {
+pub(super) fn place(key: &str, z: f64) -> DesignOccurrencePlace {
     let mut rows = SketchPlacementMatrix::IDENTITY.rows();
     rows[2][3] = z;
     DesignOccurrencePlace {
