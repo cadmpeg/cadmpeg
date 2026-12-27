@@ -210,12 +210,18 @@ impl<'a> ScanBudget<'a> {
         self.refusal.borrow().clone()
     }
 
+    fn exhaust_spaces(&self) -> StopReason {
+        self.refuse(StopReason::Unsupported(
+            "scan address spaces are exhausted".into(),
+        ))
+    }
+
     /// Registers a retained member in a distinct session address space.
     pub fn view<'b>(&self, bytes: &'b [u8]) -> Result<View<'b>, StopReason> {
         self.check()?;
         let index = self.next_space.get();
         self.next_space
-            .set(index.checked_add(1).ok_or(StopReason::RetainedBytes)?);
+            .set(index.checked_add(1).ok_or_else(|| self.exhaust_spaces())?);
         Ok(View::over_space(bytes, SpaceId::from_index(index)))
     }
 
@@ -225,7 +231,7 @@ impl<'a> ScanBudget<'a> {
             .space
             .index()
             .checked_add(1)
-            .ok_or(StopReason::RetainedBytes)?;
+            .ok_or_else(|| self.exhaust_spaces())?;
         self.next_space.set(self.next_space.get().max(next));
         Ok(())
     }
