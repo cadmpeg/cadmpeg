@@ -4,6 +4,7 @@
 use crate::loss::Diagnostics;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
@@ -51,10 +52,10 @@ fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
 }
 
 use crate::chunks::ArchiveVersion;
-use crate::class_wrapper::UserdataDescriptor;
+use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
 use crate::container::Scan;
 use crate::history::v11::{NativeObject, PendingNative};
-use crate::loss::RhinoLossCode;
+use crate::loss::{PartError, RhinoLossCode};
 use crate::objects::{ObjectDescriptor, ObjectRecord};
 use crate::records::OpaqueRecord;
 use crate::retention::{self, SourceRetention};
@@ -83,7 +84,9 @@ impl From<cadmpeg_core::CodecError> for CandidateError {
 impl From<crate::geometry_error::GeometryError> for CandidateError {
     fn from(error: crate::geometry_error::GeometryError) -> Self {
         match error {
-            crate::geometry_error::GeometryError::Codec(error) => Self::Codec(error),
+            crate::geometry_error::GeometryError::Codec(error @ CodecError::ResourceLimit(_)) => {
+                Self::Codec(error)
+            }
             error => Self::Admission(error.to_string()),
         }
     }
@@ -791,39 +794,40 @@ impl<'a> DecodeContext<'a> {
                     },
                     &mut self.mesh_budget,
                 );
-                match decoded {
-                    Ok(mesh) => {
-                        let proxy = object
-                            .userdata
-                            .iter()
-                            .filter_map(UserdataDescriptor::known)
-                            .find(|extra| {
-                                extra.class_uuid == crate::subd::SUBD_MESH_PROXY_USERDATA
-                                    && extra.item_uuid == crate::subd::SUBD_MESH_PROXY_USERDATA
-                            })
-                            .cloned();
-                        let mut proxy_transferred = false;
-                        if let (Some(extra), Some(fingerprint)) = (proxy, mesh.proxy_fingerprint) {
-                            let subd_id = {
-                                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SubdId::compose(
-                                    &cadmpeg_ir::identity_namespace!("rhino", "object", "subd"),
-                                    key.clone(),
-                                ))
-                            }?;
-                            let mut proxy_warnings = Diagnostics::new();
-                            let proxy_result = crate::subd::decode_mesh_proxy(
-                                self.scan.data,
-                                &extra,
-                                self.archive(),
+                if let Some(mesh) = self.decoded_payload(source_order, "mesh", decoded)? {
+                    let proxy = userdata_records(
+                        &object.userdata,
+                        crate::subd::SUBD_MESH_PROXY_USERDATA,
+                        crate::subd::SUBD_MESH_PROXY_USERDATA,
+                        UserdataSource::Any,
+                    )
+                    .next()
+                    .cloned();
+                    let mut proxy_transferred = false;
+                    if let (Some(extra), Some(fingerprint)) = (proxy, mesh.proxy_fingerprint) {
+                        let subd_id = {
+                            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SubdId::compose(
+                                &cadmpeg_ir::identity_namespace!("rhino", "object", "subd"),
+                                key.clone(),
+                            ))
+                        }?;
+                        let mut proxy_warnings = Diagnostics::new();
+                        let proxy_result = crate::subd::decode_mesh_proxy(
+                            self.scan.data,
+                            &extra,
+                            self.archive(),
+                            crate::subd::SubdDecodeOptions {
+                                writer_version: self.scan.metadata.properties.writer_version,
                                 scale,
-                                subd_id,
-                                fingerprint,
-                                &mut proxy_warnings,
-                            );
-                            for warning in proxy_warnings {
-                                self.scan_diagnostic(source_order, &warning);
-                            }
-                            match proxy_result {
+                                id: subd_id,
+                            },
+                            fingerprint,
+                            &mut proxy_warnings,
+                        );
+                        for warning in proxy_warnings {
+                            self.scan_diagnostic(source_order, &warning);
+                        }
+                        match proxy_result {
                                 Ok(Some(decoded)) => {
                                     proxy_transferred = self.commit_subd_surface(
                                         source_order,
@@ -843,28 +847,14 @@ impl<'a> DecodeContext<'a> {
                                 }
                                 Err(error) => self.scan_warning(source_order, format_args!("SubD mesh proxy dropped: {error}; parent mesh retained")),
                             }
-                        }
-                        if !proxy_transferred && self.commit_mesh(source_order, mesh)? {
-                            self.mark_decoded(source_order);
-                        } else if !proxy_transferred {
-                            self.mark_failed(
-                                source_order,
-                                Cause::Undecoded,
-                                format_args!("mesh candidate was not committed"),
-                            );
-                        }
                     }
-                    Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
-                    Err(
-                        error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. },
-                    ) => {
-                        self.scan_warning(source_order, format_args!("mesh retained: {error}"));
-                    }
-                    Err(error) => {
+                    if !proxy_transferred && self.commit_mesh(source_order, mesh)? {
+                        self.mark_decoded(source_order);
+                    } else if !proxy_transferred {
                         self.mark_failed(
                             source_order,
-                            error.cause(),
-                            format_args!("mesh failed: {error}"),
+                            Cause::Undecoded,
+                            format_args!("mesh candidate was not committed"),
                         );
                     }
                 }
@@ -897,7 +887,9 @@ impl<'a> DecodeContext<'a> {
                         );
                     }
                 }
-                Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+                Err(crate::geometry_error::GeometryError::Codec(
+                    error @ CodecError::ResourceLimit(_),
+                )) => return Err(error),
                 Err(error) => {
                     let future = matches!(
                         error,
@@ -1068,7 +1060,9 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Option<T>, cadmpeg_core::CodecError> {
         match decoded {
             Ok(value) => return Ok(Some(value)),
-            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(crate::geometry_error::GeometryError::Codec(
+                error @ CodecError::ResourceLimit(_),
+            )) => return Err(error),
             Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
                 self.scan_warning(source_order, format_args!("{label} retained: {error}"));
             }
@@ -1927,7 +1921,6 @@ impl<'a> DecodeContext<'a> {
                     omitted.insert(procedure.id.as_str().to_owned());
                 }
             }
-            self.annotations = annotations.build();
             ir.geometry
                 .procedural_curves
                 .truncate(procedural_curve_start);
@@ -1942,10 +1935,13 @@ impl<'a> DecodeContext<'a> {
                     .add_surface(&mut ir.geometry, &owner, moved)?
                     .is_err()
                 {
+                    annotations.remove_entity(&id);
                     omitted.insert(id);
                 }
             }
+            self.annotations = annotations.build();
             if !omitted.is_empty() {
+                links.retain(|link| !omitted.contains(link));
                 self.report.phase_warnings.push(format_args!("instance: transformed procedural definition omitted; exact solved carrier retained"));
                 self.drop_expansion_links(&omitted)?;
             }
@@ -1977,8 +1973,11 @@ impl<'a> DecodeContext<'a> {
             self.scan.data,
             object.class_data_range.clone(),
             self.archive(),
-            scale,
-            id,
+            crate::subd::SubdDecodeOptions {
+                writer_version: self.scan.metadata.properties.writer_version,
+                scale,
+                id,
+            },
         ) {
             Ok(None) => {
                 self.mark_decoded(source_order);
@@ -2154,7 +2153,9 @@ impl<'a> DecodeContext<'a> {
                     self.commit_unknown_surface(source_order)?;
                 }
             }
-            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(crate::geometry_error::GeometryError::Codec(
+                error @ CodecError::ResourceLimit(_),
+            )) => return Err(error),
             Err(error) => {
                 self.scan_warning(
                     source_order,
@@ -2847,56 +2848,61 @@ impl<'a> DecodeContext<'a> {
                 };
                 self.append_link(source_order, &link)?;
             }
-            crate::curves::DecodedGeometry::Surface { surface } => match surface {
-                crate::surfaces::DecodedSurface::Typed {
-                    geometry, derived, ..
-                } => {
-                    if !self.charge_entities(source_order, 1)? {
-                        return Ok(false);
-                    }
-                    let surface_id = {
-                        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
-                            &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                            key.clone(),
-                        ))
-                    }?;
-                    self.session.append_geometry_mut()?.surfaces.push(Surface {
-                        id: surface_id.clone(),
-                        geometry: geometry.into_geometry(),
-                        source_object: Some(association.clone()),
-                    });
-                    set_exactness(
-                        &mut self.annotations,
-                        &surface_id,
-                        if derived {
-                            Exactness::Derived
-                        } else {
-                            Exactness::ByteExact
-                        },
-                    );
-                    self.append_link(source_order, surface_id.as_str())?;
+            crate::curves::DecodedGeometry::Surface { surface, warnings } => {
+                for warning in warnings {
+                    self.scan_diagnostic(source_order, &warning);
                 }
-                crate::surfaces::DecodedSurface::Procedural {
-                    geometry,
-                    definition,
-                } => {
-                    for child in definition.children() {
-                        append_curve_warnings(
-                            self.expand.ctx(),
-                            &mut self.report.phase_warnings,
-                            child,
-                            &identity.record_id(),
-                        )?;
+                match surface {
+                    crate::surfaces::DecodedSurface::Typed {
+                        geometry, derived, ..
+                    } => {
+                        if !self.charge_entities(source_order, 1)? {
+                            return Ok(false);
+                        }
+                        let surface_id = {
+                            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
+                                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                                key.clone(),
+                            ))
+                        }?;
+                        self.session.append_geometry_mut()?.surfaces.push(Surface {
+                            id: surface_id.clone(),
+                            geometry: geometry.into_geometry(),
+                            source_object: Some(association.clone()),
+                        });
+                        set_exactness(
+                            &mut self.annotations,
+                            &surface_id,
+                            if derived {
+                                Exactness::Derived
+                            } else {
+                                Exactness::ByteExact
+                            },
+                        );
+                        self.append_link(source_order, surface_id.as_str())?;
                     }
-                    return self.commit_procedural_surface(
-                        source_order,
-                        key.as_str(),
-                        association,
+                    crate::surfaces::DecodedSurface::Procedural {
                         geometry,
                         definition,
-                    );
+                    } => {
+                        for child in definition.children() {
+                            append_curve_warnings(
+                                self.expand.ctx(),
+                                &mut self.report.phase_warnings,
+                                child,
+                                &identity.record_id(),
+                            )?;
+                        }
+                        return self.commit_procedural_surface(
+                            source_order,
+                            key.as_str(),
+                            association,
+                            geometry,
+                            definition,
+                        );
+                    }
                 }
-            },
+            }
         }
         self.geometry_transferred = true;
         Ok(true)
@@ -3404,7 +3410,9 @@ impl<'a> DecodeContext<'a> {
                     }
                 }
             }
-            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
+            Err(crate::geometry_error::GeometryError::Codec(
+                error @ CodecError::ResourceLimit(_),
+            )) => return Err(error),
             Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
                 self.scan_warning(
                     source_order,
@@ -4120,7 +4128,7 @@ fn stage_brep_carriers(
                         .tessellations
                         .push(mesh.tessellation);
                 }
-                Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
+                Err(error) if error.is_limit() => return Err(error),
                 Err(error) => staged.mesh_cache_slot_dropped(kind, index, &error),
             }
         }
@@ -4152,9 +4160,7 @@ fn stage_brep_carriers(
                     },
                 ) {
                     Ok(id) => id,
-                    Err(error @ crate::geometry_error::GeometryError::Codec(_)) => {
-                        return Err(error)
-                    }
+                    Err(error) if error.is_limit() => return Err(error),
                     Err(error) => {
                         child_cause = Some(format!("C3 slot {index}: {error}"));
                         continue;
@@ -4166,7 +4172,7 @@ fn stage_brep_carriers(
             Ok(_) => {
                 child_cause = Some(format!("C3 slot {index} is not a curve"));
             }
-            Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
+            Err(error) if error.is_limit() => return Err(error),
             Err(error) => {
                 child_cause = Some(format!("C3 slot {index}: {error}"));
             }
@@ -4182,7 +4188,14 @@ fn stage_brep_carriers(
         match decoded {
             Ok(crate::curves::DecodedGeometry::Surface {
                 surface: crate::surfaces::DecodedSurface::Typed { geometry, derived },
+                warnings,
             }) => {
+                for warning in warnings {
+                    staged.warnings.push_coded(
+                        warning.code,
+                        format_args!("surface slot {index}: {}", warning.message),
+                    );
+                }
                 let plane_parameterization = geometry.plane_parameterization();
                 let surface_key = match IdentityKey::try_new(key.to_owned()) {
                     Ok(key) => key,
@@ -4226,7 +4239,14 @@ fn stage_brep_carriers(
                         geometry,
                         definition,
                     },
+                warnings,
             }) => {
+                for warning in warnings {
+                    staged.warnings.push_coded(
+                        warning.code,
+                        format_args!("surface slot {index}: {}", warning.message),
+                    );
+                }
                 for child in definition.children() {
                     append_curve_warnings(
                         expand.ctx(),
@@ -4258,9 +4278,7 @@ fn stage_brep_carriers(
                             },
                         );
                     }
-                    Err(error @ crate::geometry_error::GeometryError::Codec(_)) => {
-                        return Err(error)
-                    }
+                    Err(error) if error.is_limit() => return Err(error),
                     Err(error) => {
                         child_cause = Some(format!("surface slot {index}: {error}"));
                     }
@@ -4269,7 +4287,7 @@ fn stage_brep_carriers(
             Ok(_) => {
                 child_cause = Some(format!("surface slot {index} is not a surface"));
             }
-            Err(error @ crate::geometry_error::GeometryError::Codec(_)) => return Err(error),
+            Err(error) if error.is_limit() => return Err(error),
             Err(error) => {
                 child_cause = Some(format!("surface slot {index}: {error}"));
             }
@@ -5017,22 +5035,15 @@ fn decode_pcurves(
                         )?;
                         crate::curves::exact_nurbs(curve, trim.source_range.start)
                     })();
-                match decoded {
-                    Ok(joined) => {
-                        warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
-                        slot.insert(Some(joined.curve))
-                    }
-                    Err(error @ crate::geometry_error::GeometryError::Codec(_)) => {
-                        return Err(error)
-                    }
-                    Err(error) => {
-                        warnings.push_coded(
-                            crate::loss::RhinoLossCode::TrimPcurveDropped,
-                            format_args!("trim {index} C2 omitted: {error}"),
-                        );
-                        slot.insert(None)
-                    }
-                }
+                let joined = warnings.optional(
+                    decoded,
+                    crate::loss::RhinoLossCode::TrimPcurveDropped,
+                    format_args!("trim {index} C2 omitted"),
+                )?;
+                slot.insert(joined.map(|joined| {
+                    warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
+                    joined.curve
+                }))
             }
         };
         let Some(nurbs) = nurbs else {
@@ -5479,9 +5490,9 @@ fn transform_curve(
         (None, SolvedCurveGeometry::Circle(_)) => {
             let decoded = crate::curves::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
             let exact = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
-                crate::geometry_error::GeometryError::Codec(error) => {
-                    ReferenceFailure::Codec(error)
-                }
+                crate::geometry_error::GeometryError::Codec(
+                    error @ CodecError::ResourceLimit(_),
+                ) => ReferenceFailure::Codec(error),
                 other => ReferenceFailure::Semantic(format!(
                     "analytic instance curve conversion failed: {other}"
                 )),

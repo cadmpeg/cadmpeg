@@ -292,8 +292,10 @@ pub(crate) fn check_fragment(
     let findings = check(&bundle);
     let report = ValidationReport {
         entity_counts: bundle.document.census(),
-        coverage: cadmpeg_ir::report::check::ValidationCoverage::for_document(&bundle.document),
         findings,
+        ..ValidationReport::new(cadmpeg_ir::report::check::ValidationCoverage::for_document(
+            &bundle.document,
+        ))
     };
     let body = FragmentCheck {
         check_report: &report,

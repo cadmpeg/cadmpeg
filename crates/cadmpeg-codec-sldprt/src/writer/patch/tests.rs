@@ -378,13 +378,35 @@ fn a_rename_of_a_sketch_feature_is_written() {
 }
 
 #[test]
-fn an_edit_of_a_parameter_without_a_bound_scalar_is_written() {
+fn an_edit_of_a_start_offset_reaches_the_scalar_that_holds_it() {
     let source = specimen("corpus/sldprt/Pair2/extrude_start_offset_flip.SLDPRT");
     let mut ir = source.ir().clone();
     let offset = owned_parameter(&ir, "Boss-Extrude1", "D19").clone();
-    assert_eq!(offset.native_ref, None);
-    set_parameter(&mut ir, &offset.id, number(&offset) + 1.0, UnitSymbol::Mm);
-    carried(&ir, &source);
+    let stored_mm = |ir: &CadIr| {
+        let offset = owned_parameter(ir, "Boss-Extrude1", "D19");
+        let scalar = offset.native_ref.as_ref().unwrap().to_string();
+        let lanes = lanes_of(ir);
+        let mut scalars = lanes.iter().flat_map(|lane| &lane.scalars);
+        let scalar = scalars.find(|stored| stored.id == scalar).unwrap();
+        scalar.value.unwrap().get() * 1000.0
+    };
+    let edited = number(&offset) + 1.0;
+    assert!((stored_mm(&ir) - number(&offset)).abs() < 1.0e-9);
+    set_parameter(&mut ir, &offset.id, edited, UnitSymbol::Mm);
+    let (_, written) = carried(&ir, &source);
+    assert!((stored_mm(written.ir()) - edited).abs() < 1.0e-9);
+
+    let parameters = &mut ir.design.parameters;
+    let unbound = parameters.iter_mut().find(|stated| stated.id == offset.id);
+    unbound.unwrap().native_ref = None;
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    let messages = dropped(&report);
+    let reference = format!("design.parameters[{}].native_ref", offset.id);
+    assert!(
+        matches!(messages.as_slice(), [message] if message.ends_with(&reference)),
+        "{messages:?}"
+    );
+    assert!((stored_mm(decode(bytes).ir()) - edited).abs() < 1.0e-9);
 }
 
 #[test]

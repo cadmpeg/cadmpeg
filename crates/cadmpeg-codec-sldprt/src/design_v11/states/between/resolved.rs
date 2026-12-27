@@ -33,6 +33,7 @@ use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::break_corner::{Carrier, Corner};
 use crate::design_v11::names::is_face_set_of_body;
 use crate::resolved_features::hops::face_lists;
+use crate::sole::sole;
 
 struct Records<'a> {
     faces: HashMap<Vec<i64>, Vec<&'a FaceId>>,
@@ -93,7 +94,7 @@ impl<'a> Records<'a> {
 
     fn entity(&self, lists: &[&[i64]]) -> Option<EntityRef> {
         match lists {
-            [list] => one(self.faces(list).iter().copied())
+            [list] => sole(self.faces(list).iter().copied())
                 .cloned()
                 .map(EntityRef::Face),
             [first, second, ends @ ..] => {
@@ -102,7 +103,7 @@ impl<'a> Records<'a> {
                     let (start, end) = (self.faces(start), self.faces(end));
                     edges.retain(|edge| self.ends_at(edge, start, end));
                 }
-                one(edges.into_iter()).cloned().map(EntityRef::Edge)
+                sole(edges).cloned().map(EntityRef::Edge)
             }
             [] => None,
         }
@@ -194,7 +195,7 @@ impl<'a> Records<'a> {
                     .is_some_and(|around| end.iter().any(|face| around.contains(face)))
             })
             .collect::<HashSet<_>>();
-        one(vertices.into_iter())
+        sole(vertices)
     }
 
     fn vertex_point(&self, vertex: &VertexId) -> Option<FinitePoint3> {
@@ -223,10 +224,6 @@ impl<'a> Records<'a> {
             .collect();
         Ok((witness != Witness::default()).then_some(witness))
     }
-}
-
-fn one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
-    items.next().filter(|_| items.next().is_none())
 }
 
 pub(super) fn has_source_geometry(witness: &Witness) -> bool {
@@ -667,7 +664,7 @@ impl<'a> Resolve<'a> {
                 return Ok(None);
             };
             let edges = records.between(records.faces(first), records.faces(second));
-            let Some(edge) = one(edges.into_iter()) else {
+            let Some(edge) = sole(edges) else {
                 return Ok(None);
             };
             corners.push(records.corner(edge)?);
