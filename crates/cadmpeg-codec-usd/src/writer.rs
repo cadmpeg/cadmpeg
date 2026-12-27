@@ -938,10 +938,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 ))
                 .ok()?;
                 let mut occurrence = Occurrence::new(id, definition.id.clone(), None);
-                occurrence.name = definition
-                    .label
-                    .clone()
-                    .or_else(|| definition.source_name.clone());
+                occurrence.name = definition.name().map(str::to_owned);
                 Some(occurrence)
             });
         let roots: Vec<&Occurrence> = match (&root_prim, root_definition) {

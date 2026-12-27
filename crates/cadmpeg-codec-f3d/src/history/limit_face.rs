@@ -13,6 +13,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -20,7 +21,6 @@ use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::UnitVector3;
-use std::collections::HashSet;
 
 type Plane = (Point3, UnitVector3);
 
@@ -80,7 +80,7 @@ struct Limit<'a> {
 
 struct StateChange<'a> {
     before: &'a AsmHistoricalTopology,
-    changed: HashSet<i64>,
+    changed: FastSet<i64>,
     caps: Vec<Plane>,
     linear_tolerance: f64,
     angular_tolerance: f64,
@@ -324,7 +324,7 @@ fn names_several_faces(operand: &DesignFaceOperand) -> bool {
         .iter()
         .flat_map(super::face_resolution::effective_faces)
         .filter_map(|face| stable_ref(face.as_str()))
-        .collect::<HashSet<_>>()
+        .collect::<FastSet<_>>()
         .len()
         > 1
 }

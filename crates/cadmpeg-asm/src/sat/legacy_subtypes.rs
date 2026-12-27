@@ -363,6 +363,41 @@ pub(super) fn sweepsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> 
     acis_surface_tail(cur, out)
 }
 
+/// Unstamped ACIS 5.0–6.0 `skinsur` payload after the subtype name:
+/// `FALSE ISO SKIN <count> (<5 doubles> <curve> <vec3> <surf> <d> <law>)* <long> <surface_tail>`.
+pub(super) fn skinsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+    for expected in ["FALSE", "ISO", "SKIN"] {
+        let word = cur.word()?;
+        if word != expected {
+            return None;
+        }
+        cur.push_text_token(out, word, false);
+    }
+    let count = cur.long()?;
+    let count_usize = usize::try_from(count).ok()?;
+    if count_usize == 0 || count_usize > cur.prims.len().checked_sub(cur.pos)? {
+        return None;
+    }
+    cur.push_token(out, Token::Long(count));
+    for _ in 0..count_usize {
+        for _ in 0..5 {
+            take_slot(cur, Slot::D, out)?;
+        }
+        embedded_curve(cur, out)?;
+        take_slot(cur, Slot::VUnit, out)?;
+        let surf = cur.word()?;
+        if surf != "null_surface" {
+            return None;
+        }
+        cur.push_text_token(out, surf, false);
+        take_slot(cur, Slot::D, out)?;
+        let _law = legacy_counted_string(cur, out)?;
+    }
+    let mode = cur.long()?;
+    cur.push_token(out, Token::Long(mode));
+    acis_surface_tail(cur, out)
+}
+
 /// Unstamped ACIS 6.0 `pipesur` payload after the subtype name.
 pub(super) fn pipesur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     take_slot(cur, Slot::DLen, out)?;

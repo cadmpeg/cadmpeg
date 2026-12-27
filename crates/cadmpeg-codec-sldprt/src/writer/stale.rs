@@ -11,7 +11,6 @@ use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::codec::write::evaluation_stale;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -90,16 +89,12 @@ impl StaleStates {
                 if current.status == EvaluationStatus::Current {
                     continue;
                 }
-                let id = match &current.at {
-                    Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
-                    Position::After(Member::Feature(id)) => id.as_str(),
-                };
                 states.configurations.extend(name.clone());
                 states
                     .evaluations
                     .entry(name.clone())
                     .or_default()
-                    .push(id.to_owned());
+                    .push(current.at.id().to_owned());
             }
         }
         states

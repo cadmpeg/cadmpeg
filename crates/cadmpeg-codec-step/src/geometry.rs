@@ -8,6 +8,7 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
     nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
@@ -84,18 +85,14 @@ pub(crate) fn elliptical_cone_net(
 ) -> Option<NurbsSurface> {
     const APEX_RADIUS_ROUNDING: f64 = 1.0e-9;
     let form = RevolvedForm::from(cone);
-    let [low_radius, high_radius] = extent.heights.map(|height| form.radius_at(height));
-    let side = |radius: f64| {
-        i32::from(radius > APEX_RADIUS_ROUNDING) - i32::from(radius < -APEX_RADIUS_ROUNDING)
-    };
-    let low_side = side(low_radius);
-    let high_side = side(high_radius);
-    if low_side * high_side < 0 {
+    let radii = extent.heights.map(|height| form.radius_at(height));
+    let side = Side::of_values(radii, APEX_RADIUS_ROUNDING);
+    if side == Side::Both {
         return None;
     }
     let turn = [extent.start, extent.start + TAU];
     let turn = RationalArc::circular(turn, turn)?;
-    let normal_reversed = low_side + high_side < 0;
+    let normal_reversed = side == Side::Negative;
     let patch = form
         .patch(turn, true, extent.heights, normal_reversed)
         .ok()?;

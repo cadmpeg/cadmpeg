@@ -149,15 +149,20 @@ pub(crate) fn summarize(
 
     let matched = crate::dialect::classify(scan)?;
     let mut losses = Vec::new();
-    let admission = crate::product::admission(
-        ctx,
-        scan.document_kind,
-        &scan.data,
-        scan.outer
-            .as_ref()
-            .map(|outer| (outer, scan.outer_container_declarations.as_slice())),
-    )?;
-    crate::product::record_losses(&mut losses, admission, scan.document_kind);
+    let outer_decl = scan
+        .outer
+        .as_ref()
+        .map(|outer| (outer, scan.outer_container_declarations.as_slice()));
+    let admission = crate::product::admission(ctx, scan.document_kind, &scan.data, outer_decl)?;
+    let drawing_admission =
+        crate::drawing::admission(ctx, scan.document_kind, &scan.data, outer_decl)?;
+    if !matches!(
+        drawing_admission,
+        crate::drawing::DrawingAdmission::Transferred(_)
+    ) {
+        crate::product::record_losses(&mut losses, admission, scan.document_kind);
+    }
+    crate::drawing::record_losses(&mut losses, drawing_admission);
     if let Some(loss) = crate::dialect::dialect_loss(&matched) {
         losses.push(loss);
     }
