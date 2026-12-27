@@ -18,7 +18,9 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::{ParameterId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{
+    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+};
 use cadmpeg_ir::design::ops::body::{DeleteFaces, Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
@@ -460,12 +462,12 @@ fn picked_edges<O: MemberOrder>(edges: Option<&[PickedEdge]>) -> Selection<O> {
                 faces: edge
                     .faces
                     .iter()
-                    .map(|(feature, label)| TopoName::Generated {
+                    .map(|face| TopoName::Generated {
                         kind: NameKind::Face,
-                        feature: feature.clone(),
-                        role: None,
-                        generator: None,
-                        index: Some(*label),
+                        feature: face.feature.clone(),
+                        role: face.curve.as_ref().map(|_| GenerationRole::Side),
+                        generator: face.curve.clone().map(Generator::SketchEntity),
+                        index: Some(face.label),
                     })
                     .collect(),
                 ends: BTreeSet::new(),
@@ -963,15 +965,21 @@ fn extrude(
         .profile
         .clone()
         .and_then(|profile| vec![profile].try_into().ok());
-    let picks = value
-        .sketch
-        .as_ref()
-        .filter(|sketch| emitted_sketches.contains(*sketch))
-        .map_or(Picks::Unread, |sketch| {
-            Picks::Named(Members::one(Picked::new(PickTarget::Sketch(
-                sketch.clone(),
-            ))))
-        });
+    let curves = value
+        .curves
+        .iter()
+        .map(|curve| Picked::new(PickTarget::SketchEntity(curve.clone())))
+        .collect::<Vec<_>>();
+    let picks = Some(curves)
+        .filter(|curves| !curves.is_empty())
+        .and_then(|curves| Members::new(curves).ok())
+        .or_else(|| {
+            let sketch = value.sketch.as_ref()?;
+            emitted_sketches
+                .contains(sketch)
+                .then(|| Members::one(Picked::new(PickTarget::Sketch(sketch.clone()))))
+        })
+        .map_or(Picks::Unread, Picks::Named);
     let direction = value.direction.map(|dir| ExtrudeDirection::Along {
         direction: Box::new(resolved_construction(Some(dir))),
         lengths_along_normal: None,

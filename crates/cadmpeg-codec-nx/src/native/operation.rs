@@ -205,6 +205,11 @@ pub(crate) struct Extrude {
     pub(crate) boolean: Option<FeatureBooleanMode>,
     pub(crate) new_body: bool,
     pub(crate) form: Option<ExtrudeForm>,
+    /// The curves of the profile in loop order, where they are a part of the
+    /// curves of `sketch` or lie in several sketches.
+    pub(crate) curves: Vec<SketchEntityId>,
+    /// The sketch curve that makes a face, by the label of the face.
+    pub(crate) sides: BTreeMap<u32, SketchEntityId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -243,10 +248,20 @@ pub(crate) struct ChamferRecord {
 /// An edge that an operation picks, by the two faces beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PickedEdge {
-    /// The feature that made each face, and the label of the face in it.
-    pub(crate) faces: [(FeatureId, u32); 2],
+    pub(crate) faces: [PickedFace; 2],
     /// The number of the edge among the edges of the same two faces.
     pub(crate) number: u32,
+}
+
+/// A face beside a picked edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickedFace {
+    /// The feature that made the face.
+    pub(crate) feature: FeatureId,
+    /// The label of the face in the feature.
+    pub(crate) label: u32,
+    /// The sketch curve that the feature made the face from.
+    pub(crate) curve: Option<SketchEntityId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

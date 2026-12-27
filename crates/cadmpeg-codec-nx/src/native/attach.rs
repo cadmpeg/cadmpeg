@@ -70,9 +70,9 @@ use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
     DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
-    ParameterUse, PickedEdge, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
-    SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection,
-    WaveSource,
+    ParameterUse, PickedEdge, PickedFace, PrimitiveMode, ResultMembers, ResultState, Revolve,
+    ShellRecord, SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep,
+    TubeSection, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 use crate::scan::Scan;
@@ -1099,10 +1099,15 @@ fn picked_edges(
 ) -> Option<Vec<PickedEdge>> {
     let face = |(operation, label): (String, u32)| {
         let feature = features.get(operation.as_str())?;
-        earlier
-            .iter()
-            .any(|operation| operation.id == *feature)
-            .then(|| (feature.clone(), label))
+        let maker = earlier.iter().find(|operation| operation.id == *feature)?;
+        Some(PickedFace {
+            feature: feature.clone(),
+            label,
+            curve: match &maker.definition {
+                Definition::Extrude(extrude) => extrude.sides.get(&label).cloned(),
+                _ => None,
+            },
+        })
     };
     edges
         .into_iter()
@@ -1536,6 +1541,7 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
+    let mut sketch_curves = BTreeMap::<u32, Option<SketchEntityId>>::new();
     let unique_terminals = cadmpeg_core::decode::unique_keys(
         operation_terminal_frames
             .iter()
@@ -1904,7 +1910,11 @@ fn attach_feature_operations(
                 new_body,
                 &output_kinds,
                 resolved_extrude,
-                &sketch_ids_by_offset,
+                &ProfileSketches {
+                    ids: &sketch_ids_by_offset,
+                    curves: &sketch_curves,
+                    resolved: &model_projection.sketches,
+                },
             ))
         } else {
             None
@@ -1965,6 +1975,11 @@ fn attach_feature_operations(
                         "model-",
                         &format!("{sketch_key}-oid-{}", entity.object_id),
                     )?;
+                    cadmpeg_core::decode::insert_unique(
+                        &mut sketch_curves,
+                        entity.object_id,
+                        entity_id.clone(),
+                    );
                     entities.push(SketchEntityRecord {
                         id: entity_id,
                         content: SketchEntityContent::Solved(entity.curve.clone()),
@@ -2964,13 +2979,23 @@ fn projects_neutral_feature(label: &str) -> bool {
     label != "Container"
 }
 
+/// The sketches that a profile can lie on.
+struct ProfileSketches<'a> {
+    /// The id of each sketch, by the offset of its label.
+    ids: &'a BTreeMap<u64, SketchId>,
+    /// The id of each sketch curve, by its object id. `None` where two have one.
+    curves: &'a BTreeMap<u32, Option<SketchEntityId>>,
+    /// What each sketch holds, by the offset of its label.
+    resolved: &'a BTreeMap<u64, crate::om::model_objects::ResolvedSketch>,
+}
+
 fn extrude_definition(
     construction_profile: Option<&str>,
     structured_construction: Option<&str>,
     new_body: bool,
     output_kinds: &[cadmpeg_ir::topology::BodyKind],
     resolved: Option<&crate::om::feature_constructions::ResolvedExtrude>,
-    sketch_ids_by_offset: &BTreeMap<u64, SketchId>,
+    sketches: &ProfileSketches<'_>,
 ) -> Definition {
     let profile = match (construction_profile, structured_construction) {
         (Some(construction), None) | (None, Some(construction)) => Some(construction.to_owned()),
@@ -2993,9 +3018,22 @@ fn extrude_definition(
         }
         _ => None,
     };
-    let sketch = resolved
-        .and_then(|r| r.sketch_label_offset)
-        .and_then(|off| sketch_ids_by_offset.get(&off).cloned());
+    let sketch_offset = resolved.and_then(|r| r.sketch_label_offset);
+    let sketch = sketch_offset.and_then(|off| sketches.ids.get(&off).cloned());
+    let sketch_len = sketch_offset
+        .and_then(|off| sketches.resolved.get(&off))
+        .map(|sketch| sketch.entities.len());
+    let curve = |object: &u32| sketches.curves.get(object).cloned().flatten();
+    let curves = resolved
+        .and_then(|r| r.curves.iter().map(curve).collect::<Option<Vec<_>>>())
+        .map(distinct)
+        .filter(|curves| sketch_len.is_none_or(|len| curves.len() < len))
+        .unwrap_or_default();
+    let sides = resolved
+        .into_iter()
+        .flat_map(|r| &r.sides)
+        .filter_map(|(label, object)| Some((*label, curve(object)?)))
+        .collect();
     Definition::Extrude(Extrude {
         profile,
         sketch,
@@ -3004,7 +3042,18 @@ fn extrude_definition(
         boolean: resolved.and_then(|r| r.boolean),
         new_body,
         form,
+        curves,
+        sides,
     })
+}
+
+/// The first of each group of equal values, in order.
+fn distinct(values: Vec<SketchEntityId>) -> Vec<SketchEntityId> {
+    let mut seen = BTreeSet::new();
+    values
+        .into_iter()
+        .filter(|value| seen.insert(value.clone()))
+        .collect()
 }
 
 fn extrude_makes_new_body(
