@@ -263,8 +263,9 @@ impl Shape {
         let mut best = self;
         let mut best_cost = cost(&best);
         let mut damping = 1.0e-4;
+        let hopeless: f64 = points.iter().map(|_| HOPELESS_MM * HOPELESS_MM).sum();
         let converged: f64 = points.iter().map(|_| 1.0e-18).sum();
-        for _ in 0..REFINE_STEPS {
+        for step in 0..REFINE_STEPS {
             let p = best.parameters();
             let count = p.len();
             let mut normal = [[0.0; MOST_VALUES + 1]; MOST_VALUES];
@@ -277,6 +278,7 @@ impl Shape {
                     row[count] -= slope * distance;
                 }
             }
+            let before = best_cost;
             let mut improved = false;
             for _ in 0..REFINE_TRIES {
                 let mut damped = normal;
@@ -299,7 +301,9 @@ impl Shape {
                 }
                 damping *= 10.0;
             }
-            if !improved {
+            // Near a shape that fits, each step gains much.
+            let slow = step >= SURE_STEPS && best_cost > hopeless && best_cost > before / 4.0;
+            if !improved || slow {
                 break;
             }
         }
@@ -352,6 +356,9 @@ const MOST_VALUES: usize = 8;
 const LEAST_LENGTH: f64 = 1.0e-12;
 /// Keeps a value without influence in the damped system.
 const LEAST_DAMPING: f64 = 1.0e-9;
+/// Points this far from a shape after the first steps do not fit it.
+const HOPELESS_MM: f64 = 0.02;
+const SURE_STEPS: usize = 2;
 const REFINE_STEPS: usize = 12;
 const REFINE_TRIES: usize = 8;
 const AXIS_SNAP_COS: f64 = 0.999_999_5;

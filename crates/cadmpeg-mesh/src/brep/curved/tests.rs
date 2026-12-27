@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curved faces of meshes of known solids.
 
+use cadmpeg_core::convert::f32_from_f64;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::document::CadIr;
@@ -107,7 +108,7 @@ fn surfaces(ir: &CadIr) -> Vec<&SolvedSurfaceGeometry> {
         .filter_map(|surface| match &surface.geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => None,
             SurfaceGeometry::Solved(solved) => Some(solved),
-            _ => None,
+            SurfaceGeometry::Procedural { .. } => None,
         })
         .collect()
 }
@@ -143,11 +144,7 @@ fn a_turned_cylinder_of_single_precision_keeps_its_radius() {
             tilted[0] * sin + tilted[1] * cos - 12.3,
             tilted[2],
         ]
-        .map(|c| {
-            #[allow(clippy::cast_possible_truncation)]
-            let single = c as f32;
-            f64::from(single)
-        });
+        .map(|c| f64::from(f32_from_f64(c).expect("a single")));
     }
     let (ir, summary) = recognized(&(positions, triangles));
     assert_eq!((summary.faces, summary.curved_faces), (4, 2));
