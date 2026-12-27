@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
+use super::chamfer_specification::chamfer_specification;
 use super::shared_frames::{
     distinct_marked_references, treatment_scope_prologue, zero_run_end, Members,
 };
@@ -14,9 +15,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::chamfer_set::{
     ChamferSetLayout, DesignChamferCornerType, DesignChamferSet, DesignChamferSetList,
-    DesignChamferSetSpec,
+    DesignChamferSetSpec, DesignChamferSpecification,
 };
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::report::loss::LossNote;
@@ -92,7 +93,34 @@ struct ListLayout {
     set: ChamferSetLayout,
 }
 
-pub(super) fn chamfer_set_list(
+/// The statement of a Chamfer scope: its set list, or else the specification
+/// that the forms without a set list store.
+pub(super) fn chamfer_statement(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    versions: ChamferVersions,
+    parameter_owners: &[DesignParameterOwner],
+    losses: &mut Vec<LossNote>,
+) -> (
+    Option<DesignChamferSetList>,
+    Option<DesignChamferSpecification>,
+) {
+    let sets = chamfer_set_list(bytes, records, scope, versions, losses);
+    let specification = match sets {
+        Some(_) => None,
+        None => chamfer_specification(bytes, scope, parameter_owners),
+    };
+    if scope.kind() == DesignFeatureKind::Chamfer && sets.is_none() && specification.is_none() {
+        losses.push(crate::loss::F3dLossCode::FeatureChamferSetListUnread.note(format!(
+            "Chamfer {} stores a set list that no known layout reads, or that more than one layout reads; its sets, corner type, and tangent chain are not decoded.",
+            scope.id
+        )));
+    }
+    (sets, specification)
+}
+
+fn chamfer_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,

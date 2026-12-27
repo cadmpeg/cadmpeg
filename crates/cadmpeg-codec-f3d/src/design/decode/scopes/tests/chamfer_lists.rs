@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Chamfer` scopes whose set list has no known layout.
 
-use super::super::chamfer_set::{chamfer_set_list, ChamferVersions};
+use super::super::chamfer_set::{chamfer_statement, ChamferVersions};
 use crate::design::test_support::indexed_record_offsets_for_test;
+use crate::loss::F3dLossCode;
 use crate::test_support::indexed_header;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_ir::report::loss::LossNote;
 
 const SCOPE: u32 = 90;
 
-fn losses(corner_type: u32) -> usize {
+fn losses(corner_type: u32) -> Vec<LossNote> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"256", SCOPE);
     bytes.extend_from_slice(&[0; 10]);
@@ -29,18 +31,22 @@ fn losses(corner_type: u32) -> usize {
         })
         .unwrap();
     let mut losses = Vec::new();
-    let list = chamfer_set_list(
+    let statement = chamfer_statement(
         &bytes,
         &indexed_record_offsets_for_test(&bytes),
         &scope,
         ChamferVersions::default(),
+        &[],
         &mut losses,
     );
-    assert!(list.is_none());
-    losses.len()
+    assert_eq!(statement, (None, None));
+    losses
 }
 
 #[test]
 fn a_set_list_that_no_layout_reads_is_one_loss() {
-    assert_eq!(losses(1), 1);
+    assert_eq!(
+        losses(1).iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&F3dLossCode::FeatureChamferSetListUnread.kind()]
+    );
 }

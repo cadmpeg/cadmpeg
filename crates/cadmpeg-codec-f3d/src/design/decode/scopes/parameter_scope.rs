@@ -22,8 +22,7 @@ use super::base_feature::{
     exact_base_feature_construction, timeline_body_owners, timeline_owned_base_feature,
     TimelineBodyOwner,
 };
-use super::chamfer_set::{chamfer_set_list, ChamferVersions};
-use super::chamfer_specification::chamfer_specification;
+use super::chamfer_set::{chamfer_statement, ChamferVersions};
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
@@ -500,7 +499,7 @@ fn read_streams(
             &direct_joint_origin_offsets,
             &mut losses,
         );
-        bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
+        bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..]);
         fill_identity_joint_origins(
             bytes,
             &mut out[stream_scope_start..],
@@ -1189,12 +1188,8 @@ fn decode_header_chunk(
         }
         {
             let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
-            let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
-            let specification = if sets.is_none() {
-                chamfer_specification(bytes, &scope, parameter_owners)
-            } else {
-                None
-            };
+            let (sets, specification) =
+                chamfer_statement(bytes, records, &scope, versions, parameter_owners, losses);
             let specs = sets
                 .iter()
                 .flat_map(|list| list.sets.iter().map(|set| set.spec))
@@ -1283,7 +1278,7 @@ fn decode_header_chunk(
                 &scope,
                 (stream_types, ListForm::of(&scope, class_types)),
                 losses,
-            )?;
+            );
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
                 slot.operation = construction;
             }
@@ -1580,7 +1575,7 @@ fn decode_header_chunk(
             };
             let construction = match owned {
                 Some(owned) => Some(owned),
-                None => exact_base_feature_construction(bytes, &scope)?,
+                None => exact_base_feature_construction(bytes, &scope),
             };
             if let scope::DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
                 *slot = construction;
