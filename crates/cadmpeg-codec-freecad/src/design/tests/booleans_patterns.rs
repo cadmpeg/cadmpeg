@@ -871,13 +871,16 @@ fn pattern_implicit_predecessor_skips_sketch_and_picks_solid_feature() {
   <Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="Pad"/><Link value="Sketch"/><Link value="Polar"/></LinkList></Property>
   <Property name="Tip" type="App::PropertyLink"><Link value="Polar"/></Property>
  </Properties></Object>
- <Object name="Sketch"><Properties Count="0"/></Object>
+ <Object name="Sketch"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
  <Object name="Pad"><Properties Count="2">
   <Property name="Profile" type="App::PropertyLink"><Link value="Sketch"/></Property>
   <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
  </Properties></Object>
- <Object name="Polar"><Properties Count="3">
+ <Object name="Polar"><Properties Count="4">
   <Property name="Axis" type="App::PropertyLinkSub"><LinkSub value="Sketch" count="1"><Sub value="N_Axis"/></LinkSub></Property>
+  <Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property>
   <Property name="Angle" type="App::PropertyAngle"><Float value="360"/></Property>
   <Property name="Occurrences" type="App::PropertyInteger"><Integer value="4"/></Property>
  </Properties></Object>
@@ -916,9 +919,10 @@ fn legacy_polar_draft_array_with_interval_axis_stays_native() {
   <Property name="Width" type="App::PropertyLength"><Float value="5"/></Property>
   <Property name="Height" type="App::PropertyLength"><Float value="5"/></Property>
  </Properties></Object>
- <Object name="Array"><Properties Count="8">
+ <Object name="Array"><Properties Count="9">
   <Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Draft" class="_Array"/></Property>
   <Property name="Base" type="App::PropertyLink"><Link value="Box"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Array.Shape.brp"/></Property>
   <Property name="ArrayType" type="App::PropertyEnumeration"><Integer value="1"/></Property>
   <Property name="NumberPolar" type="App::PropertyInteger"><Integer value="4"/></Property>
   <Property name="Angle" type="App::PropertyAngle"><Float value="360"/></Property>

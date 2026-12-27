@@ -1207,7 +1207,7 @@ fn text_and_binary_bspline_treat_degree_70_alike() {
     let bin = binary_bspline_curve_bytes(70, &poles, &[(0.0, 71), (1.0, 71)]);
     let mut text = String::from("7 0 0 70 71 2");
     for pole in &poles {
-        let _ = write!(text, " {} {} {}", pole[0], pole[1], pole[2]);
+        write!(text, " {} {} {}", pole[0], pole[1], pole[2]).unwrap();
     }
     text.push_str(" 0 71 1 71");
     let text_res = read_curve(&mut TextLexer::new(&text), 0, 1);

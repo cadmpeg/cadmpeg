@@ -1112,7 +1112,7 @@ fn transfers_sketch_pad_and_pocket_design_history() {
 fn bool_selector_accepts_numeric_and_mixed_case_booleans() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
  <Object type="Sketcher::SketchObject" name="Profile" id="1"/>
@@ -1142,16 +1142,15 @@ fn bool_selector_accepts_numeric_and_mixed_case_booleans() {
     let Operation::Extrude(extrude) = &pad.definition.operation else {
         panic!("expected Extrude, got {:?}", pad.definition.operation);
     };
-    let Some(Span::Between { start, end }) = &extrude.span else {
-        panic!("expected Between span");
-    };
     assert!(
-        matches!(start.as_ref(), Limit::Amount(_)),
-        "Reversed=1 should flip direction"
-    );
-    assert!(
-        matches!(end.as_ref(), Limit::Amount(Dimension::Literal(l)) if l.get() == 0.0)
-            || !matches!(end.as_ref(), Limit::Amount(_))
+        matches!(
+            &extrude.direction,
+            Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(true))
+            })
+        ),
+        "Reversed=1 should reverse direction, got {:?}",
+        extrude.direction
     );
 }
 
@@ -1166,9 +1165,10 @@ fn expression_on_placement_rotation_angle_emits_parameter() {
  <Object name="Profile"><Properties Count="1">
   <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0.7071067811865475" Q3="0.7071067811865475"/></Property>
  </Properties></Object>
- <Object name="Pad"><Properties Count="3">
+ <Object name="Pad"><Properties Count="4">
   <Property name="Profile" type="App::PropertyLink"><Link value="Profile"/></Property>
   <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="TaperAngle" type="App::PropertyAngle"><Float value="0"/></Property>
   <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="TaperAngle" expression="Profile.Placement.Rotation.Angle"/></ExpressionEngine></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
