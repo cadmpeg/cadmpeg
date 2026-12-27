@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer-loss vocabulary and attributable loss notes.
 
+use crate::ids::Identity;
 use std::fmt;
 
 use crate::provenance::SourceProvenance;

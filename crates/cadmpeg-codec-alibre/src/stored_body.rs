@@ -9,11 +9,13 @@ use cadmpeg_ir::index::records::TopologyRecords;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::Face;
 
-use crate::frame::{Frame, Vec2};
+use crate::frame::{Frame, Vec2, Vec3};
 use crate::history::{History, Operation};
 
 #[derive(Debug, PartialEq)]
@@ -39,6 +41,25 @@ impl StoredFace<'_> {
             .signed_distance(point)
             .is_some_and(|distance| distance.abs() <= limit)
     }
+}
+
+/// Each face of `ir` with the geometry of its surface.
+pub(crate) fn faces_with_surfaces(
+    ir: &CadIr,
+) -> impl Iterator<Item = (&Face, Option<&SurfaceGeometry>)> {
+    let records = TopologyRecords::new(&ir.geometry);
+    ir.geometry.faces.iter().map(move |face| {
+        let surface = records.surfaces(face.surface.as_str());
+        (face, surface.map(|surface| &surface.geometry))
+    })
+}
+
+/// The origin and the normal of a plane, without the sense of a face on it.
+pub(crate) fn plane_value(plane: &PlaneSurface) -> (Vec3, Vec3) {
+    (
+        plane.origin().get().into(),
+        (*plane.frame().axis().as_raw()).into(),
+    )
 }
 
 pub(crate) fn faces_of<'a>(
@@ -67,13 +88,8 @@ pub(crate) fn faces_of<'a>(
         return Err(Unproven::Reason("the part does not store one body"));
     }
     let records = TopologyRecords::new(&ir.geometry);
-    ir.geometry
-        .faces
-        .iter()
-        .map(|face| {
-            let geometry = records
-                .surfaces(face.surface.as_str())
-                .map(|surface| &surface.geometry);
+    faces_with_surfaces(ir)
+        .map(|(_, geometry)| {
             let surface = geometry
                 .and_then(SurfaceGeometry::solved)
                 .ok_or(Unproven::Reason("a stored face has no solved surface"))?;

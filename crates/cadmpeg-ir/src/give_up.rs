@@ -15,7 +15,7 @@
 //! The CADIR writer leaves a record past a bound out the same way, without
 //! the part (§3.4).
 
-use crate::arenas::{record_text, records, records_mut, Arena, Holder, Seed};
+use crate::arenas::{records, records_mut, Arena, Holder, Seed};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;

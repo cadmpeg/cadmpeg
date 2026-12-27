@@ -17,11 +17,11 @@ use crate::geometry::{
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, Identity};
 use crate::index::identities::BorrowedIdentities;
+use crate::native::unknown::UnknownRecord;
 use crate::presentation::PresentationItem;
 use crate::schema::rewrite::typed::RewriteIdentities;
 use crate::schema::EntitySchema;
 use crate::queries::body_reach::{composite_segments, stated_support, BodyIndex, ReachedIds, UsedRecord};
-use crate::native::unknown::UnknownRecord;
 
 #[derive(Clone, Copy)]
 pub enum CarrierUse<'a> {

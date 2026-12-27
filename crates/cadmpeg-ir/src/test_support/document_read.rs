@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Builders that the tests of `document::read` in
+//! Builders that the tests of `read` in
 //! cadmpeg-ir and cadmpeg-check share.
 
 use crate::read::{CadirRead, ReadOptions};

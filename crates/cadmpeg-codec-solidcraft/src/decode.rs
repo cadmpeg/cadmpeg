@@ -20,9 +20,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
 use crate::dialect::FORMAT;

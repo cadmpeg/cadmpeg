@@ -13,22 +13,23 @@
 pub mod at_offset;
 pub mod outcome;
 
+use crate::report::loss::{GiveUpIds, Tail};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::CodecId;
 use cadmpeg_core::CodecError;
 
-use crate::source_fidelity::Moved;
 use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{Identity, UnknownId};
+use crate::native::unknown::NativeUnknownRecord;
 use crate::native::NativeRecord;
 use crate::provenance::{SourceOwner, SourceProvenance, StreamName};
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
 use crate::report::Severity;
+use crate::source_fidelity::Moved;
 use crate::source_fidelity::{RetainedBytes, RetainedSourceRecord, SourceFidelity};
-use crate::native::unknown::NativeUnknownRecord;
 
 /// The `record.unreadable` loss: one per given-up part whose bytes break
 /// its format's rules.

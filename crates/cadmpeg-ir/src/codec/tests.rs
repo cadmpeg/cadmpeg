@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Codec, CodecBackend, Confidence, ContentDigest, DecodeFailure, DecodeOptions, DecodeResult, Decoded};
-use crate::ids::FormatId;
+use super::{
+    Codec, CodecBackend, Confidence, ContentDigest, DecodeFailure, DecodeOptions, DecodeResult,
+    Decoded,
+};
 use crate::examples::unit_cube;
+use crate::ids::FormatId;
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy};
 use crate::report::strictness::{code_name, Strictness};
 use crate::test_support::codec::{add_procedural_curve, decode_result, decoded, deep_line};
@@ -745,7 +748,12 @@ fn the_sealed_wrapper_states_no_copy_of_a_repeated_id_whose_copies_differ_and_ch
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::report::loss::decode::DecodeLossCode::IdRepeated.note("").code)
+        .filter(|loss| {
+            loss.code
+                == crate::report::loss::decode::DecodeLossCode::IdRepeated
+                    .note("")
+                    .code
+        })
         .collect::<Vec<_>>();
     let [loss] = repeated.as_slice() else {
         panic!("one loss for the one repeated id: {repeated:?}");
@@ -785,7 +793,9 @@ fn the_sealed_wrapper_states_no_copy_of_a_repeated_id_whose_copies_differ_and_ch
 
 #[test]
 fn a_pinned_decode_refuses_a_given_up_repeated_id_and_an_unpinned_decode_admits_it() {
-    let id_repeated = crate::report::loss::decode::DecodeLossCode::IdRepeated.note("").code;
+    let id_repeated = crate::report::loss::decode::DecodeLossCode::IdRepeated
+        .note("")
+        .code;
     let error = RepeatedIdentityCodec { differ: true }
         .decode(
             &mut Cursor::new(Vec::new()),
@@ -817,11 +827,10 @@ fn the_sealed_wrapper_states_one_record_for_equal_copies_of_an_id_and_charges_no
         .expect("a decoder's repeated id does not refuse the file");
     let cube = unit_cube().expect("valid unit cube fixture");
     assert_eq!(result.ir().geometry.points, cube.geometry.points);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::report::loss::decode::DecodeLossCode::IdRepeated.note("").code));
+    assert!(!result.report().losses.iter().any(|loss| loss.code
+        == crate::report::loss::decode::DecodeLossCode::IdRepeated
+            .note("")
+            .code));
 }
 
 #[test]

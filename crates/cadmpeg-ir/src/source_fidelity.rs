@@ -12,10 +12,10 @@ use crate::annotations::Annotations;
 use crate::document::{CadIr, IrVersion};
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{ProductDefinitionId, UnknownId};
+use crate::native::unknown::UnknownRecord;
 use crate::native::NativeConvertError;
 use crate::provenance::SourceOwner;
 use crate::report::decode::DecodeReport;
-use crate::native::unknown::UnknownRecord;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -559,7 +559,9 @@ impl RetainedSourceRecord {
     ) -> Result<(UnknownId, Self), NativeConvertError> {
         let (id, offset, raw, untyped) = record.into_parts();
         let bytes = match raw {
-            crate::native::unknown::RawRetainedBytes::Inline { data } => RetainedBytes::Inline { data },
+            crate::native::unknown::RawRetainedBytes::Inline { data } => {
+                RetainedBytes::Inline { data }
+            }
             crate::native::unknown::RawRetainedBytes::Digest { byte_len, sha256 } => {
                 RetainedBytes::Digest {
                     byte_len,
@@ -1506,8 +1508,8 @@ mod tests {
     use crate::document::CadIr;
     use crate::hash::digest::Sha256Digest;
     use crate::ids::UnknownId;
-    use crate::report::decode::DecodeReport;
     use crate::native::unknown::UnknownRecord;
+    use crate::report::decode::DecodeReport;
 
     fn record(data: &[u8]) -> RetainedSourceRecord {
         RetainedSourceRecord::whole("source", data.to_vec())

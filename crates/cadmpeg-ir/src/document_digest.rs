@@ -524,8 +524,8 @@ mod tests {
     use crate::hash::finite_json::CanonicalJsonError;
     use crate::hash::sha256_hex;
     use crate::ids::UnknownId;
-    use crate::native::{Native, NativeRecord};
     use crate::native::unknown::UnknownRecord;
+    use crate::native::{Native, NativeRecord};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
 

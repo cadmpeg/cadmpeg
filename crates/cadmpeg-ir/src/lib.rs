@@ -142,7 +142,6 @@ pub use subd::{
     SubdSurface, SubdSymmetry, SubdSymmetryKind, SubdVertex, SubdVertexGripLayout, SubdVertexTag,
 };
 
-
 pub mod unknown;
 
 /// The JSON Schema of the current [`CadIr`] representation: the pretty JSON

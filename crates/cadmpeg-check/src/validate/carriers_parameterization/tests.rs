@@ -8,10 +8,10 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, UnknownId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::unknown::NativeUnknownRecord;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::test_support::depth::{nurbs_pcurve_leaf, placed_pcurve};
 use cadmpeg_ir::test_support::make_first_face_surface_unknown;
-use cadmpeg_ir::native::unknown::NativeUnknownRecord;
 
 #[test]
 fn parameter_domain_accepts_serialization_rounding_at_a_boundary() {

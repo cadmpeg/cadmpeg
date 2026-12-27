@@ -25,9 +25,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::native::unknown::UnknownRecord;
 
 use cadmpeg_asm::brep::AsmBrep;
 

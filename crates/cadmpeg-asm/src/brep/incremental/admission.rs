@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::scalar::PositiveLength;
 
 use super::minter::ScopeMinter;
 use super::paged::{SlotPagedMap, SlotPagedSet};

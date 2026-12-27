@@ -12,11 +12,12 @@
 //! [`CodecBackend`], so a codec cannot override an entry point and drop the
 //! enforcement.
 
+use crate::ids::FormatId;
 use std::fmt;
 
-use crate::report::loss::decode::DecodeLossCode;
 use crate::document::CadIr;
 use crate::native::NativeToken;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::{
     check::Finding,
     decode::{Coverage, DecodeReport, DecodeTransfer, TransferLedger},

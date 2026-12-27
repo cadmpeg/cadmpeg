@@ -11,6 +11,7 @@ use super::{
     SUMMARY, USER_DEFINED, VT_FILETIME, VT_I2, VT_LPWSTR, VT_UI4,
 };
 use super::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
+use crate::container::Spare;
 use crate::test_support::corpus;
 
 enum Stored {
@@ -300,11 +301,12 @@ fn projected(
         crate::dialect::layers(),
         BTreeMap::new(),
     ));
-    let mut losses = Vec::new();
-    project(&ctx, &snapshot, &mut ir, &mut losses).unwrap();
+    let mut spare = Spare::default();
+    project(&ctx, &snapshot, &mut ir, &mut spare).unwrap();
+    assert!(spare.given_up.is_empty());
     (
         ir.source.unwrap().attributes,
-        losses.into_iter().map(|loss| loss.message).collect(),
+        spare.losses.into_iter().map(|loss| loss.message).collect(),
     )
 }
 
