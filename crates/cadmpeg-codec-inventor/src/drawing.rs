@@ -9,6 +9,7 @@ mod validate;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
@@ -39,11 +40,8 @@ pub(crate) struct MetadataReference {
 impl MetadataReference {
     pub(crate) fn valid(&self) -> Result<bool, CodecError> {
         let mut view = cadmpeg_core::decode::View::over_retained(&self.payload);
-        match crate::records::references::Entry::read(&mut view) {
-            Ok(entry) => Ok(entry == self.entry && view.is_empty()),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(false),
-        }
+        let entry = readable(crate::records::references::Entry::read(&mut view))?;
+        Ok(entry.is_some_and(|entry| entry == self.entry && view.is_empty()))
     }
 }
 
