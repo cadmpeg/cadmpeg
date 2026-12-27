@@ -44,6 +44,9 @@ encoding_rs.workspace = true
 [dev-dependencies]
 cadmpeg-test-features.workspace = true
 cadmpeg-core = { workspace = true, features = ["test-support"] }
+# The integration tests link the library as a workspace test build does.
+# Path only, so that packaging drops it.
+cadmpeg-ir = { path = ".", features = ["test-support"] }
 proptest.workspace = true
 # The hand-written-`Deserialize` census parses the wire crates' source.
 syn.workspace = true

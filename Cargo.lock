@@ -865,6 +865,7 @@ dependencies = [
  "base64",
  "cadmpeg-core",
  "cadmpeg-derive",
+ "cadmpeg-ir",
  "cadmpeg-test-features",
  "encoding_rs",
  "libm",
