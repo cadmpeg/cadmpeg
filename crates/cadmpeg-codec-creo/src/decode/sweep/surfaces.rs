@@ -34,7 +34,6 @@ use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
-use crate::lane_refusal::JoinedLaneRecords;
 use crate::loss::CreoLossCode;
 use crate::scalar;
 use crate::vecmath::{dot, normalize, normalize_with_length, points_agree_within};

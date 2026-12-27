@@ -845,7 +845,7 @@ pub(in super::super) fn transfer_sketches(
             )?;
             admit_constraint_row(ctx, &mut constraints, constraint)?;
         }
-        for (mut constraint, offset) in section_skamp_constraints_for_geometry(
+        for (constraint, offset) in section_skamp_constraints_for_geometry(
             ctx,
             definition,
             &sketch_id,

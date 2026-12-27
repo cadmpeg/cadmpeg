@@ -349,7 +349,12 @@ fn a_large_interpolation_grid_interpolates_its_points() {
     .expect("grid work admission")
     .expect("complete interpolation grid");
     let nurbs = crate::decode::with_service_context(|ctx| {
-        interpolation_spline_surface(ctx, &grid, &"interpolation grid fixture")
+        interpolation_spline_surface(
+            ctx,
+            &grid,
+            &"interpolation grid fixture",
+            &mut crate::lane_refusal::LaneRefusals::new(),
+        )
     })
     .expect("test spline allocation")
     .expect("bicubic tensor-product surface");
@@ -390,7 +395,12 @@ fn tensor_product_collocation_preserves_position_and_derivative_order() {
     .expect("grid work admission")
     .expect("complete interpolation grid");
     let nurbs = crate::decode::with_service_context(|ctx| {
-        interpolation_spline_surface(ctx, &grid, &"interpolation grid fixture")
+        interpolation_spline_surface(
+            ctx,
+            &grid,
+            &"interpolation grid fixture",
+            &mut crate::lane_refusal::LaneRefusals::new(),
+        )
     })
     .expect("test spline allocation")
     .expect("bicubic tensor-product surface");
@@ -434,7 +444,12 @@ fn mixed_corner_derivatives_follow_the_point_grid_order() {
         .expect("grid work admission")
         .expect("complete interpolation grid");
         crate::decode::with_service_context(|ctx| {
-            interpolation_spline_surface(ctx, &grid, &"mixed corner fixture")
+            interpolation_spline_surface(
+                ctx,
+                &grid,
+                &"mixed corner fixture",
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            )
         })
         .expect("test spline allocation")
         .expect("bicubic surface")
@@ -500,6 +515,7 @@ fn full_revolution_uses_exact_quadratic_circle_poles() {
                 .expect("valid direction fixture"),
         },
         &"revolution directrix fixture",
+        &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .expect("revolution surface");
 
@@ -567,6 +583,7 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
         false,
         &axis,
         &"revolved spline fixture",
+        &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .expect("revolved spline surface");
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &surface else {
@@ -655,7 +672,10 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
             &SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.clone())),
             &axis,
             1.0,
-            (&"revolution face sense fixture forward",),
+            (
+                &"revolution face sense fixture forward",
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            ),
         )
     })
     .expect("compute the revolution face sense")
@@ -668,7 +688,10 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
             &SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.clone())),
             &axis,
             -1.0,
-            (&"revolution face sense fixture reverse",),
+            (
+                &"revolution face sense fixture reverse",
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            ),
         )
     })
     .expect("compute the revolution face sense")
@@ -681,6 +704,7 @@ fn revolved_spline_profile_preserves_intrinsic_surface_domain_and_boundary_sense
         true,
         &axis,
         &"reversed revolved spline fixture",
+        &mut crate::lane_refusal::LaneRefusals::new(),
     )
     .expect("reversed revolved spline surface");
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(reversed)) = reversed else {

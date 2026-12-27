@@ -896,7 +896,7 @@ pub(super) fn section_equation_function_five_scalar_equality_constraints(
                         first: equation.first.1,
                         second: equation.second.1,
                     },
-                    true,
+                    equation.active,
                     equation.offset,
                 ))
             }),

@@ -1449,6 +1449,7 @@ pub(in crate::decode) struct SectionFunctionFiveScalarEquality {
     pub(in crate::decode) second: SectionScalarVariable,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
@@ -1500,6 +1501,7 @@ pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
                 second: (second.variable_type, second.key),
                 equation_id: equation.equation_id,
                 offset: equation.offset,
+                active: activity.of(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
