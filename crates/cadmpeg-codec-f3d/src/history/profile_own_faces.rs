@@ -159,7 +159,7 @@ fn name_faces(
                     let on_plane =
                         |face: &i64| super::topology_rows::plane_of_face(topology, *face).is_some();
                     if let Some(face) = face.filter(on_plane) {
-                        *held.entry(face).or_default() += 1;
+                        insert_unique(&mut held, face, ());
                         named.push((*member, face, FaceNames::FirstOperand));
                     }
                 }
