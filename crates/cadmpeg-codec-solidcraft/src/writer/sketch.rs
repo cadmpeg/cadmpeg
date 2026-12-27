@@ -2354,7 +2354,7 @@ mod tests {
             ..solved.clone()
         };
         let (plane, losses) = place(xz(), turned);
-        assert_eq!((&plane["type"], losses), (&json!("custom"), 0));
+        assert_eq!((&plane["type"], losses), (&json!("custom"), 1));
 
         let unwritten = PickTarget::Datum {
             feature: design::feature_id("Plane"),

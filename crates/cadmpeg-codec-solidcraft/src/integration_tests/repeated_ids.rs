@@ -128,7 +128,10 @@ fn a_feature_is_in_the_component_that_its_record_names() {
     let features = &result.ir().design.features;
     assert!(!features.is_empty());
     for feature in features {
-        let component = feature.component.as_ref().map(|part| part.as_str());
+        let component = feature
+            .component
+            .as_ref()
+            .map(cadmpeg_ir::ids::ProductDefinitionId::as_str);
         assert_eq!(
             component,
             Some("solidcraft:design:product#1"),

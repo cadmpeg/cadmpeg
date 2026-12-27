@@ -71,7 +71,7 @@ fn owned(ir: &CadIr, dimension: &Value, feature: u64) -> f64 {
     parameter["value"]["value"].as_f64().unwrap()
 }
 
-fn extrude(extent: Value) -> Value {
+fn extrude(extent: &Value) -> Value {
     json!({"id": 3, "name": "Extrude", "suppressed": false, "type": "extrude", "sketch": 1,
         "profiles": {"type": "all"}, "extent": extent, "operation": "new_body"})
 }
@@ -84,7 +84,7 @@ fn valid(ir: &CadIr) {
 #[test]
 fn an_expression_of_a_dimension_becomes_a_parameter_of_its_feature() {
     let ir = design_ir(&design(&[
-        extrude(json!({"type": "distance", "distance": "w / 2", "direction": "positive"})),
+        extrude(&json!({"type": "distance", "distance": "w / 2", "direction": "positive"})),
         json!({"id": 4, "name": "Sweep", "suppressed": false, "type": "sweep", "sketch": 1,
             "profiles": {"type": "all"}, "path_sketch": 2, "path": ["l1"],
             "twist": "turn * 2", "operation": "new_body"}),
@@ -99,7 +99,7 @@ fn an_expression_of_a_dimension_becomes_a_parameter_of_its_feature() {
 #[test]
 fn a_bound_spacing_against_its_direction_stays_bound() {
     let ir = design_ir(&design(&[
-        extrude(json!({"type": "distance", "distance": "5 mm", "direction": "positive"})),
+        extrude(&json!({"type": "distance", "distance": "5 mm", "direction": "positive"})),
         json!({"id": 4, "name": "Row", "suppressed": false, "type": "pattern", "features": [3],
             "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "3",
                 "spacing1": "-w"}}),
@@ -149,23 +149,11 @@ fn a_nearly_full_turn_reads_as_a_full_turn() {
 }
 
 #[test]
-fn a_profile_that_crosses_its_axis_keeps_the_revolution_native() {
-    let mut document = design(&[json!({"id": 3, "name": "Revolve", "suppressed": false,
-        "type": "revolve", "sketch": 1, "profiles": {"type": "all"},
-        "axis": {"type": "sketch_axis", "axis": "x"}, "angle": "90 deg",
-        "operation": "new_body"})]);
-    let points = &mut document["features"][0]["sketch"]["points"];
-    points[0]["pos"] = json!([0.0, -4.0]);
-    points[1]["pos"] = json!([20.0, -4.0]);
-    assert_eq!(operation(&design_ir(&document), 2)["kind"], "native");
-}
-
-#[test]
 fn an_extrude_reads_each_field_of_its_extent_or_stays_native() {
     let extent = |field: &str, value: Value| {
         let mut extent = json!({"type": "distance", "distance": "5 mm", "direction": "positive"});
         extent[field] = value;
-        operation(&design_ir(&design(&[extrude(extent)])), 2)
+        operation(&design_ir(&design(&[extrude(&extent)])), 2)
     };
     let both = extent("through_all2", json!(true));
     assert_eq!(both["kind"], "extrude");
@@ -183,7 +171,7 @@ fn an_extrude_reads_each_field_of_its_extent_or_stays_native() {
 
 #[test]
 fn a_target_that_names_no_feature_keeps_its_name_and_is_counted() {
-    let mut record = extrude(json!({"type": "distance", "distance": "5 mm",
+    let mut record = extrude(&json!({"type": "distance", "distance": "5 mm",
         "direction": "positive"}));
     record["operation"] = json!("join");
     record["targets"] = json!(["Body9"]);
@@ -201,7 +189,7 @@ fn a_fixed_point_is_fixed_once() {
     let sketch = &mut document["features"][0]["sketch"];
     sketch["points"][0]["fixed"] = json!(true);
     sketch["points"][2]["fixed"] = json!(true);
-    sketch["constraints"] = json!([{"type": "fix", "p": 0}]);
+    sketch["constraints"] = json!([{"id": "k", "type": "fix", "p": 0}]);
     let ir = design_ir(&document);
     valid(&ir);
     let relations = tree(&ir.design.sketch_constraints);
@@ -219,15 +207,17 @@ fn a_distance_along_an_axis_runs_from_its_first_point_to_its_second() {
     let relation = |p: u64, q: u64, value: f64| {
         let mut document = design(&[]);
         document["features"][0]["sketch"]["constraints"] =
-            json!([{"type": "distance_x", "p": p, "q": q, "value": value}]);
+            json!([{"id": "k", "type": "distance_x", "p": p, "q": q, "value": value}]);
         let ir = design_ir(&document);
         valid(&ir);
         tree(&ir.design.sketch_constraints[0].relation)
     };
     let forward = relation(0, 1, 20.0);
-    assert_eq!(forward["value"]["value"], literal(20.0));
     assert_eq!(relation(1, 0, 20.0), forward);
-    assert_eq!(relation(1, 0, -20.0)["value"]["value"], literal(-20.0));
+    let back = relation(1, 0, -20.0);
+    assert!(forward["value"]["a"].is_object(), "{forward}");
+    assert_eq!(back["value"]["a"], forward["value"]["b"]);
+    assert_eq!(back["value"]["b"], forward["value"]["a"]);
 }
 
 #[test]

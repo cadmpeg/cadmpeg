@@ -2220,7 +2220,12 @@ fn build_document(
                         error,
                     )
                 };
-                let states = !ir.design.evaluations.is_empty()
+                let states = ir.design.features.iter().any(|feature| {
+                    matches!(
+                        feature.definition.operation,
+                        FeatureOperation::Stored { .. }
+                    )
+                }) || !ir.design.evaluations.is_empty()
                     || ir
                         .design
                         .scopes

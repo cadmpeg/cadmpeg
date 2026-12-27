@@ -32,6 +32,7 @@ use super::make;
 pub(super) struct Loci {
     pub(super) points: BTreeMap<u64, SketchEntityId>,
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
+    pub(super) positions: BTreeMap<SketchEntityId, [f64; 2]>,
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
     pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     pub(super) endless: BTreeSet<u64>,
@@ -45,6 +46,7 @@ impl Loci {
         Self {
             points: BTreeMap::new(),
             curves: BTreeMap::new(),
+            positions: BTreeMap::new(),
             classes: BTreeMap::new(),
             roles: BTreeMap::new(),
             endless: BTreeSet::new(),
@@ -75,8 +77,9 @@ impl SketchPlaces<Planar> for &Loci {
         Some(Operand::Entity(point.clone()))
     }
 
-    fn position(&mut self, _: Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
-        None
+    fn position(&mut self, (entity, _): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
+        let origin = (*entity == self.origin).then_some([0.0; 2]);
+        origin.or_else(|| self.positions.get(entity).copied())
     }
 
     fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
@@ -182,9 +185,11 @@ impl SketchScope<'_> {
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
         for (index, name) in &self.loci.fixed {
-            let stated = records
-                .iter()
-                .any(|record| record["type"] == "fix" && record["p"].as_u64() == Some(*index));
+            let stated = records.iter().any(|record| {
+                record["type"] == "fix"
+                    && record["id"].is_string()
+                    && record["p"].as_u64() == Some(*index)
+            });
             if let (false, Some(point)) = (stated, self.loci.points.get(index)) {
                 self.push(
                     &mut relations,

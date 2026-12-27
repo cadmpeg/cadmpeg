@@ -54,7 +54,7 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
-use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
+use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
@@ -340,7 +340,7 @@ impl Tally {
     }
 }
 
-const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
+pub(crate) const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
 
 /// The fields of one run of a rectangular pattern record.
 pub(crate) struct RunFields {
@@ -741,6 +741,7 @@ impl Walk<'_, '_> {
             };
             let entity_id = make::entity_id(&format!("{key}:{}", point.id));
             loci.points.insert(index, entity_id.clone());
+            loci.positions.insert(entity_id.clone(), point.pos);
             if point.fixed && !is_origin {
                 loci.fixed.insert(index, point.id.clone());
             }
@@ -1050,7 +1051,7 @@ impl Walk<'_, '_> {
                     &feature.to_string(),
                 ))),
                 position: Some(position(Some(feature))?),
-                name: None,
+                name: make::text(&formula.name()),
                 kind: Some(if formula.count {
                     ValueKind::Integer
                 } else {
@@ -1601,7 +1602,7 @@ fn revolve(
         *direction.as_raw(),
     );
     let ranges = profile_ranges(record, body, points, toward_normal)?;
-    let mut reversed = turns_from_normal(&ranges)?;
+    let mut reversed = turns_from_normal(&ranges);
     let angle_expr = record.get("angle")?;
     let mut angle = scope.eval_json(angle_expr, Kind::Angle)?;
     let second = record.get("angle2").filter(|value| !value.is_null());
@@ -1639,33 +1640,8 @@ fn revolve(
     })))
 }
 
-/// The distances from the axis that one curve of a revolved profile takes.
-pub(crate) struct CurveRange {
-    range: [f64; 2],
-    /// `None` where the poles lie on both sides of the axis, and the curve can
-    /// lie on one.
-    side: Option<Side>,
-}
-
-impl CurveRange {
-    pub(crate) fn of(distance: LinearForm, curve: &PlanarCurve) -> Option<Self> {
-        Some(Self {
-            range: distance.range(curve)?,
-            side: distance.side(curve, PROFILE_ON_AXIS_MM),
-        })
-    }
-
-    pub(crate) fn is_on_axis(&self) -> bool {
-        self.side == Some(Side::On)
-    }
-}
-
-/// Whether the axis turns the profile of `curves` against the normal. `None`
-/// for a profile that crosses the axis.
-pub(crate) fn turns_from_normal(curves: &[CurveRange]) -> Option<bool> {
-    let sides = curves.iter().filter_map(|curve| curve.side);
-    let center = curves.iter().flat_map(|curve| curve.range).sum::<f64>();
-    (sides.fold(Side::On, Side::and) != Side::Both).then_some(center < -PROFILE_ON_AXIS_MM)
+pub(crate) fn turns_from_normal(ranges: &[[f64; 2]]) -> bool {
+    ranges.iter().flatten().sum::<f64>() < -PROFILE_ON_AXIS_MM
 }
 
 fn profile_ranges(
@@ -1673,7 +1649,7 @@ fn profile_ranges(
     sketch: &Value,
     points: &[Option<sketch::SketchPoint>],
     form: LinearForm,
-) -> Option<Vec<CurveRange>> {
+) -> Option<Vec<[f64; 2]>> {
     let loops = record.pointer("/profiles/loops").and_then(Value::as_array);
     let chosen = loops.map(|loops| {
         loops
@@ -1700,15 +1676,10 @@ fn profile_ranges(
         .filter_map(|curve| {
             let geometry = sketch::curve_geometry(curve, points);
             geometry
-                .and_then(|geometry| CurveRange::of(form, &geometry))
+                .and_then(|geometry| form.range(&geometry))
                 .or_else(|| {
                     let points = sketch::point_list(curve, points)?;
-                    let range = form.hull(points.into_iter().map(|[u, v]| Point2 { u, v }))?;
-                    let side = Side::of(range, PROFILE_ON_AXIS_MM);
-                    Some(CurveRange {
-                        range,
-                        side: (side != Side::Both).then_some(side),
-                    })
+                    form.hull(points.into_iter().map(|[u, v]| Point2 { u, v }))
                 })
         })
         .collect::<Vec<_>>();

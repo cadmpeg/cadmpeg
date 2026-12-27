@@ -2,7 +2,7 @@
 //! Lower sketch revolutions.
 
 use super::lower::Lineage;
-use crate::history::{self, CurveRange};
+use crate::history::{self, PROFILE_ON_AXIS_MM};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{InputReference, PostStep};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
-use cadmpeg_ir::design::regions::linear_form::LinearForm;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
@@ -81,13 +81,16 @@ fn turns_from_normal(
                 EntityDefinition::Free(curve) => Some(curve),
                 EntityDefinition::Defined { solved, .. } => solved.as_ref(),
             };
-            ranges.extend(geometry.and_then(|curve| CurveRange::of(toward_normal, curve)));
+            ranges.extend(geometry.and_then(|curve| toward_normal.range(curve)));
         }
     }
-    if ranges.iter().all(CurveRange::is_on_axis) {
+    if ranges
+        .iter()
+        .all(|range| Side::of(*range, PROFILE_ON_AXIS_MM) == Side::On)
+    {
         return Err(refuse("profile has no usable point off the axis"));
     }
-    history::turns_from_normal(&ranges).ok_or_else(|| refuse("profile crosses the axis"))
+    Ok(history::turns_from_normal(&ranges))
 }
 
 pub(super) fn record(

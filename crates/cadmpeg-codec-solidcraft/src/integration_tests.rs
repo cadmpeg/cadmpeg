@@ -600,7 +600,7 @@ fn the_operation_families_carry_their_semantics() {
     let coil = operation(16)["helix"].clone();
     assert_eq!(coil["hand"], literal("right"));
     assert_eq!(coil["placement"]["resolved"]["x_axis"]["x"], 1.0);
-    let start = coil["start"]["value"]["angle"]["value"].as_f64().unwrap();
+    let start = coil["start"]["angle"]["value"].as_f64().unwrap();
     assert!((start - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
     assert_eq!(
         operation(17)["layout"]["value"]["run"]["spacing"],

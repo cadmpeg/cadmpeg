@@ -142,6 +142,7 @@ fn a_material_whose_look_has_no_colour_that_reads_is_reported() {
     let code = SolidcraftLossCode::LookUnplaced.kind().to_string();
     let material = |color: serde_json::Value| {
         looks(move |document| {
+            document["appearances"] = json!({});
             document["materials"] = json!({"Body1": "Brass"});
             document["user_materials"] =
                 json!([{"name": "Brass", "density": 8.4, "appearance": {"color": color}}]);

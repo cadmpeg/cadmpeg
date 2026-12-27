@@ -55,14 +55,14 @@ pub(super) fn bodies<O: MemberOrder>(
         .collect()
 }
 
-/// The bodies that `targets` names. `None` where the source names none, so
-/// that `SolidCraft` finds them itself.
+/// The bodies that `targets` names. `None` where the source names none that
+/// reads, so that `SolidCraft` finds them itself.
 pub(super) fn targets(
     lineage: &Lineage,
     targets: Option<&Targets>,
 ) -> Result<Option<Vec<String>>, CodecError> {
     match targets {
-        Some(targets) if *targets == Targets::unread(Anchor::Input) => Ok(None),
+        Some(Targets::Selected(selection)) if selection.picks == Picks::Unread => Ok(None),
         Some(Targets::Selected(selection)) => bodies(lineage, selection).map(Some),
         Some(Targets::All) => Err(refuse("targets every body")),
         None => Ok(None),

@@ -294,6 +294,19 @@ pub(super) struct Formula {
     pub(super) count: bool,
 }
 
+impl Formula {
+    /// The name that no other parameter of the feature has.
+    pub(super) fn name(&self) -> String {
+        let kind = match (self.count, self.kind) {
+            (true, _) => "count",
+            (_, Kind::Unitless) => "number",
+            (_, Kind::Length) => "length",
+            (_, Kind::Angle) => "angle",
+        };
+        format!("{kind} {}", self.text)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Known {
     value: Value,
@@ -367,13 +380,7 @@ impl Scope {
 
     /// The parameter that holds `formula` for the feature that is read.
     pub(super) fn mint(&self, formula: Formula) -> ParameterId {
-        let kind = match (formula.count, formula.kind) {
-            (true, _) => "count",
-            (_, Kind::Unitless) => "number",
-            (_, Kind::Length) => "length",
-            (_, Kind::Angle) => "angle",
-        };
-        let id = make::parameter_id(&format!("{}:{kind}:{}", self.feature.get(), formula.text));
+        let id = make::parameter_id(&format!("{}:{}", self.feature.get(), formula.name()));
         self.formulas.borrow_mut().insert(id.clone(), formula);
         id
     }

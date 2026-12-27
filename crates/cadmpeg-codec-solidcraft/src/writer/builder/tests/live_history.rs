@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The history that stays live beside what SolidCraft has no record for.
+//! The history that stays live beside what `SolidCraft` has no record for.
 
 use super::assembly_unlock::{add_cube_features, add_native, add_root_cube, fallback_ir};
 use super::*;
@@ -103,6 +103,17 @@ fn a_sweep_a_loft_and_a_coil_are_written_as_they_were_read() {
 #[test]
 fn a_component_that_cannot_be_written_leaves_the_history_of_the_others() {
     let (mut ir, trigger) = fallback_ir();
+    design::feature(&mut ir, "Unsupported").definition.operation = FeatureOperation::Stored {
+        bodies: Some(vec![ir.geometry.bodies[0].id.clone()]),
+        tessellations: Vec::new(),
+        origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+        native_options: [(
+            cadmpeg_ir::codec_name!("test:kept"),
+            cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(true)),
+        )]
+        .into(),
+        source_settings: BTreeMap::new(),
+    };
     add_root_cube(&mut ir);
     add_cube_features(&mut ir, None, 2.0);
     let built = generated(&ir);
