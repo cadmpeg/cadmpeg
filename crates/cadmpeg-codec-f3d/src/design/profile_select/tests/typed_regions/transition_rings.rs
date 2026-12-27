@@ -826,10 +826,14 @@ const MIDDLE_PART: [Member; 4] = [
 fn cut_away(form: Form, members: &[Member]) -> Bound {
     let mut segments = RECTANGLE.to_vec();
     segments.extend([DIVIDED, SECOND]);
+    cut_away_over(form, &segments, members)
+}
+
+fn cut_away_over(form: Form, segments: &[Segment], members: &[Member]) -> Bound {
     bind_with_work(
         &ProfileGeometryWork::new(),
         form,
-        &segments,
+        segments,
         &[&RECTANGLE],
         &[(0, false, members)],
         (None, After::CutAway),
@@ -860,6 +864,32 @@ fn a_ring_with_a_lost_curve_takes_the_region_whose_material_a_cut_removes() {
         assert!(bound.inferred);
         assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
         assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+    }
+}
+
+/// Each curve of the ring runs in the other direction than at the pick.
+#[test]
+fn the_removed_material_shows_the_side_of_curves_that_were_drawn_again() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([DIVIDED, SECOND]);
+    let turned = segments
+        .iter()
+        .map(|(id, start, end)| (*id, *end, *start))
+        .collect::<Vec<_>>();
+    for form in [Form::Counted, Form::Group] {
+        let drawn = cut_away_over(form, &segments, &MIDDLE_PART);
+        let again = cut_away_over(form, &turned, &MIDDLE_PART);
+        let curves = |bound: &Bound| {
+            let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = bound.regions() else {
+                panic!("one trimmed region: {:?}", bound.profile);
+            };
+            outer_boundary
+                .iter()
+                .map(|use_| use_.entity.clone())
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(curves(&drawn), curves(&again));
+        assert!(again.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     }
 }
 
