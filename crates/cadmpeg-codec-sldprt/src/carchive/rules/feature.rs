@@ -6703,11 +6703,7 @@ fn pattern_copy_word(r: &Reader<'_>) -> Option<u16> {
     if !isclass(r, r.p, SUOBLIST).unwrap_or(false) || !empty_list_at(r, r.p) {
         return None;
     }
-    let body = if r.eq(r.p, &LONG_REF_MARK) {
-        r.p + LONG_REF_MARK.len() + 4
-    } else {
-        r.p + 2
-    };
+    let body = r.body_at(r.p).ok()?;
     let word = body + 2 + 6;
     (r.eq(body + 2, &[1, 0, 0, 0, 0, 0]) && r.zeros(word + 2, 3))
         .then(|| r.pu16(word).ok())
