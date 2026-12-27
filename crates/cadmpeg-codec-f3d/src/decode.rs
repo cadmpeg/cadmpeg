@@ -637,6 +637,21 @@ fn design_projection_gaps(
         }
     }
 
+    let mut unprojected_sketch_relations = NamedRecords::default();
+    let mut unprojected_sketch_pattern_states = NamedRecords::default();
+    for relation in &native.sketch_relations {
+        if projected_constraint_refs.contains(relation.id.as_str()) {
+            continue;
+        }
+        if crate::design::decode::sketch::sketch_pattern_state(relation)
+            .is_some_and(|state| state.stays_native())
+        {
+            unprojected_sketch_pattern_states.push(relation.id.as_str());
+        } else {
+            unprojected_sketch_relations.push(relation.id.as_str());
+        }
+    }
+
     let authored_scopes =
         match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
@@ -775,26 +790,8 @@ fn design_projection_gaps(
             })
             .map(|text| text.id.as_str())
             .collect(),
-        unprojected_sketch_relations: native
-            .sketch_relations
-            .iter()
-            .filter(|relation| {
-                !projected_constraint_refs.contains(relation.id.as_str())
-                    && crate::design::decode::sketch::sketch_pattern_neutral_state(relation)
-                        != Some(false)
-            })
-            .map(|relation| relation.id.as_str())
-            .collect(),
-        unprojected_sketch_pattern_states: native
-            .sketch_relations
-            .iter()
-            .filter(|relation| {
-                !projected_constraint_refs.contains(relation.id.as_str())
-                    && crate::design::decode::sketch::sketch_pattern_neutral_state(relation)
-                        == Some(false)
-            })
-            .map(|relation| relation.id.as_str())
-            .collect(),
+        unprojected_sketch_relations,
+        unprojected_sketch_pattern_states,
         unprojected_sketch_flags: native
             .design_sketch_placements
             .iter()
@@ -2679,7 +2676,6 @@ impl<'a> F3dDecodeSession<'a> {
                     .xref_table()
                     .map_or(&[], |table| table.references.as_slice()),
                 crate::design::decode::removed_occurrences::decode_removals(
-                    self.ctx,
                     self.scan,
                     &prereqs.design_parameter_scopes,
                     prereqs.feature_timelines().unwrap_or_default(),

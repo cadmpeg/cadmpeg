@@ -472,6 +472,8 @@ pub(crate) enum F3dLossCode {
     /// those of version 2.
     MeshCombineVersionAssumed,
     FeatureScopeEnvelopeSuperseded,
+    /// A record of a registered feature type has no admitted scope frame.
+    FeatureScopeEnvelopeUnparsed,
     ParameterUnprojected,
     ParameterTrailerFlagUninterpreted,
     /// Decoded parameters set the uninterpreted header flag at offset 21.
@@ -1504,6 +1506,7 @@ impl F3dLossCode {
             Self::FeatureChamferSetConflict => "feature.chamfer-set-conflict",
             Self::FeatureChamferSetLayoutAssumed => "feature.chamfer-set-layout-assumed",
             Self::FeatureScopeEnvelopeSuperseded => "feature.scope-envelope-superseded",
+            Self::FeatureScopeEnvelopeUnparsed => "feature.scope-envelope-unparsed",
             Self::FeaturePointDirectionInputsUnrepresented => {
                 "feature.point-direction-inputs-unrepresented"
             }
@@ -2670,6 +2673,7 @@ impl F3dLossCode {
             | Self::FeatureChamferSetConflict
             | Self::FeatureChamferSetLayoutAssumed
             | Self::FeatureScopeEnvelopeSuperseded
+            | Self::FeatureScopeEnvelopeUnparsed
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnparsed
             | Self::ParameterOwnerUnrecognized
@@ -3467,6 +3471,7 @@ impl F3dLossCode {
             | Self::FeatureChamferSetConflict
             | Self::FeatureChamferSetLayoutAssumed
             | Self::FeatureScopeEnvelopeSuperseded
+            | Self::FeatureScopeEnvelopeUnparsed
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnrecognized
             | Self::ParameterTrailerFlagUninterpreted
@@ -4459,6 +4464,7 @@ mod tests {
                 "feature.mesh-cut-side-assumed",
                 "feature.mesh-combine-version-assumed",
                 "feature.scope-envelope-superseded",
+                "feature.scope-envelope-unparsed",
                 "parameter.unprojected",
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",

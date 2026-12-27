@@ -3,6 +3,7 @@
 
 use super::shared_frames::located_flag;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::zeros_in;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{
@@ -190,10 +191,7 @@ pub(super) fn decode(
         || link.as_str() != NULL_LINK_GUID
         || link_end != cursor.checked_add(tail::ZERO_TAIL)?
         || cursor.checked_add(tail::LEN)? != end
-        || bytes
-            .get(cursor.checked_add(tail::ZERO_TAIL)?..end)?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(bytes, cursor.checked_add(tail::ZERO_TAIL)?..end)
     {
         return None;
     }

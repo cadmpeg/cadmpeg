@@ -1037,10 +1037,9 @@ mod tests {
         ));
 
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                     Point3::new(0.0, 0.0, 4.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -1049,8 +1048,7 @@ mod tests {
                 )
                 .expect("valid CircleCurve fixture"),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.surfaces.push(model_surface(
             6,
             cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0),
