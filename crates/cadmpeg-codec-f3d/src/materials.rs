@@ -1021,6 +1021,7 @@ pub(crate) fn bind_with_body_bindings(
     let mut index = AppearanceIndex::new(&appearances);
     let mut shared_presets = NamedRecords::default();
     let mut undecoded = BTreeSet::new();
+    let mut placeholders = BTreeSet::new();
     for assignment in assignments {
         let by_token = index.token(&appearances, &assignment.visual_guid);
         if !matches!(by_token, Selection::Absent) {
@@ -1034,6 +1035,7 @@ pub(crate) fn bind_with_body_bindings(
                 undecoded.insert(id.clone());
             }
         }
+        placeholders.insert(id.clone());
         appearances.push(Appearance {
             name: (assignment
                 .visual_preset
@@ -1311,9 +1313,9 @@ pub(crate) fn bind_with_body_bindings(
                     bodies.push(body.as_str());
                 }
             }
-            if !undecoded.contains(&binding.appearance) {
+            if !placeholders.contains(&binding.appearance) {
                 shown_bodies.insert(body);
-            } else if snapshot_bodies.contains(body) {
+            } else if undecoded.contains(&binding.appearance) && snapshot_bodies.contains(body) {
                 unread_assignments.push(body.as_str());
             }
         }

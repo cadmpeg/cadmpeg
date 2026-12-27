@@ -19,6 +19,7 @@ use cadmpeg_f3d_native::records::presentation::{
 
 const RED: &str = "11111111-2222-3333-4444-555555555555";
 const BLUE: &str = "00000000-2222-3333-4444-555555555555";
+const GREEN: &str = "33333333-2222-3333-4444-555555555555";
 const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
 const NATIVE: &str = "appearance.occurrence-appearance-native";
 const ASSUMED: &str = "appearance.occurrence-appearance-assumed";
@@ -236,6 +237,38 @@ fn an_undecoded_assignment_of_a_snapshot_map_yields_to_an_occurrence() {
         assert_eq!(count_losses(&result, ASSUMED), charged, "{map:?}");
         let unread = count_losses(&result, "material.body-appearance-unread");
         assert_eq!(unread, charged, "{map:?}");
+    }
+}
+
+/// The preset of a material assignment that two different appearances have
+/// selects none of them. The assignment then states no appearance to hold over
+/// an occurrence, and one loss names it.
+#[test]
+fn an_assignment_whose_preset_two_appearances_have_yields_to_an_occurrence() {
+    let own = BodyRecord {
+        material: "PrismMaterial-018",
+        visual: BLUE,
+        library: APPEARANCE_LIBRARY_ID,
+        form: BodyRecordForm::NamedWithPreset,
+    };
+    let records = [Record::set(&[401], RED), Record::set(&[404], GREEN)];
+    let identifiers = at(&[], BLUE);
+    let shown = vec![
+        identifiers.clone(),
+        at(&["401", "402"], RED),
+        at(&["401", "403"], RED),
+        at(&["404", "402"], GREEN),
+        at(&["404", "403"], GREEN),
+    ];
+    for (map, expected, assumed) in [
+        (BodyMapForm::Snapshot, shown, 1),
+        (BodyMapForm::Modern, vec![identifiers], 0),
+    ] {
+        let result = design_with_body_map(map, Some(own), &records);
+        assert_eq!(bound(&result), expected, "{map:?}");
+        assert_eq!(count_losses(&result, ASSUMED), assumed, "{map:?}");
+        let unread = count_losses(&result, "material.body-appearance-unread");
+        assert_eq!(unread, 1, "{map:?}");
     }
 }
 

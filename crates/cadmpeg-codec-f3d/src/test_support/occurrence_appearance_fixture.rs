@@ -5,7 +5,7 @@ use super::body_map_fixture::f3d_with_breps_design_and_assets;
 use super::component_design::{
     nested_local_component_design_with_body, BodyMapForm, ComponentBody, ExtraRecord,
 };
-use super::protein_fixture::generated_instance_properties_for;
+use super::protein_fixture::{generated_colored_instance_properties, GENERATED_COLOR};
 use super::smbh_geometry_fixture::synthetic_geometry_smbh;
 use super::zip_fixture::protein_asset;
 use super::{lp_utf16, push_reference_u64};
@@ -130,13 +130,23 @@ pub(crate) enum BodyRecordForm {
     Entry,
     /// The named-owner form with a colour, which states a material assignment.
     Named,
+    /// As `Named`, with the preset that each generated asset has.
+    NamedWithPreset,
 }
 
 /// The Body container that lists body `350`.
 const CONTAINER: u64 = 501;
 /// The scene node of body `350`.
 const SCENE_NODE: u32 = 351;
+/// The preset of each generated asset.
+const GENERATED_PRESET: &str = "Prism-001";
 const COLOR: [f32; 4] = [0.2, 0.4, 0.6, 1.0];
+
+impl BodyRecordForm {
+    fn is_named(self) -> bool {
+        matches!(self, Self::Named | Self::NamedWithPreset)
+    }
+}
 
 impl BodyRecord {
     /// The bytes after the indexed header of the record of body `350`.
@@ -148,7 +158,7 @@ impl BodyRecord {
             }
             push_reference_u64(bytes, 1);
         };
-        if self.form == BodyRecordForm::Named {
+        if self.form.is_named() {
             bytes.extend_from_slice(&[0; 10]);
             lp_utf16(&mut bytes, "0_350");
             colored_asset_manager(&mut bytes);
@@ -162,7 +172,7 @@ impl BodyRecord {
                 colored_asset_manager(&mut bytes);
                 bytes.push(0);
             }
-            BodyRecordForm::Named => {
+            BodyRecordForm::Named | BodyRecordForm::NamedWithPreset => {
                 push_reference_u64(&mut bytes, CONTAINER);
                 bytes.push(0);
                 push_reference_u64(&mut bytes, u64::from(SCENE_NODE));
@@ -173,6 +183,9 @@ impl BodyRecord {
         }
         lp_utf16(&mut bytes, self.visual);
         lp_utf16(&mut bytes, self.library);
+        if self.form == BodyRecordForm::NamedWithPreset {
+            lp_utf16(&mut bytes, GENERATED_PRESET);
+        }
         if self.form == BodyRecordForm::Entry {
             lp_utf16(&mut bytes, "");
             lp_utf16(&mut bytes, "Prism-256");
@@ -188,7 +201,9 @@ impl BodyRecord {
     fn version(self) -> u32 {
         match self.form {
             BodyRecordForm::Strings | BodyRecordForm::Entry => 15,
-            BodyRecordForm::Named => BODY_PRESENTATION_TYPE_VERSION,
+            BodyRecordForm::Named | BodyRecordForm::NamedWithPreset => {
+                BODY_PRESENTATION_TYPE_VERSION
+            }
         }
     }
 }
@@ -227,11 +242,13 @@ pub(crate) fn f3d_with_occurrence_appearances(
         .iter()
         .enumerate()
         .map(|(ordinal, visual)| {
+            let mut color = GENERATED_COLOR;
+            color[ordinal % 3] += 0.5;
             (
                 format!(
                     "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.{ordinal}.protein"
                 ),
-                protein_asset(&generated_instance_properties_for(visual)),
+                protein_asset(&generated_colored_instance_properties(visual, color)),
             )
         })
         .collect::<Vec<_>>();
