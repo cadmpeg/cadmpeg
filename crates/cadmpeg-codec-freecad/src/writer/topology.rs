@@ -28,6 +28,7 @@ use intervals::interval_from_ends;
 use trims::{reach, Chart, Use};
 
 mod intervals;
+mod traced;
 mod trims;
 
 // resource-cap: MAX_ARCS = N

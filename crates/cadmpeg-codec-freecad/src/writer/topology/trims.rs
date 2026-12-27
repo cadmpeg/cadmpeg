@@ -24,6 +24,7 @@ use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 use cadmpeg_lower::joined_knots::{knot_runs, Direction};
 use cadmpeg_lower::parameter_line::ParameterLine;
 
+use super::traced::traced;
 use super::{axes_text, spline_text, unsupported, Shapes, Source, EPS_VERTEX, MAX_ARCS};
 
 const EPS_ANGLE: f64 = 1.0e-9;
@@ -398,21 +399,25 @@ impl Shapes<'_, '_, '_, '_> {
         ) else {
             return Ok(None);
         };
+        let Some(solved) = curve.geometry.solved() else {
+            return Ok(None);
+        };
+        let tolerance = edge.tolerance.unwrap_or(ir.tolerances.linear).get();
+        let traced = || -> Result<Option<Trim>, ResourceLimit> {
+            let image = traced(*admission, form, solved, range, tolerance / 2.0)?;
+            Ok(image.and_then(|image| Trim::stated(&image, range, range)))
+        };
         let Some(CurveImage {
             pcurve: PcurveGeometry::Line(line),
             ..
-        }) = curve
-            .geometry
-            .solved()
-            .and_then(|curve| form.image(curve, range[0]))
+        }) = form.image(solved, range[0])
         else {
-            return Ok(None);
+            return traced();
         };
         let image = ParameterLine::of(&line, range, range[0]);
         let [start, end] = image.ends(Sense::Forward);
         let within_poles = !matches!(form.profile, RevolvedProfile::Circular { offset: 0.0, .. })
             || start.v.abs().max(end.v.abs()) <= FRAC_PI_2 + EPS_ANGLE;
-        let tolerance = edge.tolerance.unwrap_or(ir.tolerances.linear).get();
         let follows = within_poles
             && image.follows(
                 *admission,
@@ -421,7 +426,10 @@ impl Shapes<'_, '_, '_, '_> {
                 &curve.geometry,
                 tolerance,
             )?;
-        Ok(follows.then(|| Trim::line(range, start.into(), end.into())))
+        if follows {
+            return Ok(Some(Trim::line(range, start.into(), end.into())));
+        }
+        traced()
     }
 
     fn pole_use(&mut self, face: &str, vertex: usize, from: [f64; 2], to: [f64; 2]) -> Use {
