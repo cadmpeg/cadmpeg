@@ -5088,6 +5088,13 @@ fn model_curve_parameter_near_point_with_tolerance(
         return direct_curve_parameter_near_point(ctx, cache, point, seed, tolerance)
             .map_err(Into::into);
     }
+    if let Some(offset) = index
+        .procedural_curves_for_curve(curve_id.as_str(), crate::index::StandardIndex)
+        .and_then(|procedurals| procedurals.first())
+        .and_then(|procedural| procedural.definition().plane_offset())
+    {
+        return offset_parameter_near_point(ctx, index, curve_id, offset, point, seed, tolerance);
+    }
     if !matches!(&curve.geometry, CurveGeometry::Procedural { .. }) {
         let Some(seed) = FiniteReal::new(seed) else {
             return Ok(None);
@@ -5378,6 +5385,44 @@ fn subset_parameter_near_point(
         .flatten()
         .find(|(_, distance)| *distance <= nearest + slack)
         .and_then(|(parameter, _)| FiniteReal::new(parameter)))
+}
+
+/// The parameter of `point` on a curve offset from another. A point of the
+/// offset lies in the normal plane of the source at its own parameter, so the
+/// foot of `point` on the source has that parameter.
+fn offset_parameter_near_point(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    curve_id: &crate::ids::CurveId,
+    offset: crate::geometry::curve_offsets::PlaneOffset<'_>,
+    point: Point3,
+    seed: f64,
+    tolerance: NonNegativeLength,
+) -> Result<Option<FiniteReal>, CodecError> {
+    let reach = (tolerance.get() + offset.distance.abs()).min(f64::MAX);
+    let Some(reach) = NonNegativeLength::new(reach) else {
+        return Ok(None);
+    };
+    let Some(parameter) = model_curve_parameter_near_point_with_tolerance(
+        ctx,
+        index,
+        offset.source,
+        point,
+        seed,
+        reach,
+    )?
+    else {
+        return Ok(None);
+    };
+    let at = finite_or_refusal(model_curve_point_by_id(
+        crate::eval::admission::EvaluationAdmission::Decode(ctx),
+        index,
+        curve_id,
+        parameter.get(),
+    ))?;
+    Ok(at
+        .filter(|at| at.distance(point) <= tolerance.get())
+        .map(|_| parameter))
 }
 
 pub(crate) fn curve_parameter_near_point(

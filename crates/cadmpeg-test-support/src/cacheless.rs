@@ -123,7 +123,7 @@ pub fn state_first_edge_as_an_offset(ir: &mut CadIr) -> CurveId {
     } else {
         Vector3::new(1.0, 0.0, 0.0)
     };
-    let side = tangent.cross(axis);
+    let side = axis.cross(tangent);
     let origin = line.origin().get();
     let beside = Point3::new(
         origin.x - DISTANCE * side.x,

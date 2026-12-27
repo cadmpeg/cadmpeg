@@ -9,12 +9,46 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::approximation::Approximator;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+
+use crate::edge_ranges::unstated_edge_ranges;
+
+/// A copy of `ir` in which each edge without a range takes the one that its
+/// vertices fix, where an edge on a curve of `asked` states none. A fit needs
+/// the range, but the document keeps its edges as stated.
+fn with_ranges_of(
+    context: &DecodeContext<'_>,
+    ir: &CadIr,
+    index: &ModelIndex<'_>,
+    asked: &[(usize, &str)],
+) -> Result<Option<CadIr>, ResourceLimit> {
+    let asked: HashSet<_> = asked.iter().map(|&(_, id)| id).collect();
+    let unranged = ir.geometry.edges.iter().any(|edge| {
+        edge.param_range().is_none()
+            && edge
+                .curve()
+                .is_some_and(|curve| asked.contains(curve.as_str()))
+    });
+    if !unranged {
+        return Ok(None);
+    }
+    let plan = match unstated_edge_ranges(context, index, &ir.geometry, |_| false) {
+        Ok(plan) => plan,
+        Err(CodecError::ResourceLimit(refusal)) => return Err(refusal),
+        Err(_) => None,
+    };
+    Ok(plan.map(|plan| {
+        let mut ranged = ir.clone();
+        plan.apply(&mut ranged);
+        ranged
+    }))
+}
 
 /// Gives a solved form to each curve that an edge names, that has none, and
 /// whose construction the format has no record for as `unwritten` tells. Returns
@@ -63,7 +97,8 @@ pub fn with_fitted_curves<'ir>(
             })
             .map(|(slot, curve)| (slot, curve.id.as_str()))
             .collect();
-        let mut approximator = Approximator::new(&ir, context);
+        let ranged = with_ranges_of(context, &ir, &index, &asked)?;
+        let mut approximator = Approximator::new(ranged.as_ref().unwrap_or(&ir), context);
         let ahead: Vec<_> = asked.iter().map(|&(_, id)| id).collect();
         approximator.fit_curves_ahead(&[], &ahead);
         let fits = asked
@@ -89,3 +124,6 @@ pub fn with_fitted_curves<'ir>(
     }
     Ok((Cow::Owned(owned), fitted))
 }
+
+#[cfg(test)]
+mod tests;
