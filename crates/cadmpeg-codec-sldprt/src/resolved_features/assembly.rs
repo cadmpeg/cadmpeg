@@ -17,6 +17,7 @@ use crate::records::{ArchiveParameterClass, FeatureInputLane};
 use crate::sole::sole;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::Exactness;
@@ -727,14 +728,13 @@ fn parameters_without_scalars(
         .map(|parameter| match &parameter.name {
             crate::carchive::reader::V::Str(name) => format!("{name:?} at {}", parameter.at),
             _ => format!("the one at {}", parameter.at),
-        })
-        .collect::<Vec<_>>();
+        });
+    let missed = NamedCount::of(missed);
     (!missed.is_empty()).then(|| {
         SldprtLossCode::FeatureInputParameterWithoutScalar.note(format!(
             "the archive walk of {section} reads {} parameters that the scan of its named \
-             scalars does not take, and no feature gets their values: {}",
-            missed.len(),
-            missed.join(", ")
+             scalars does not take, and no feature gets their values: {missed}",
+            missed.count()
         ))
     })
 }

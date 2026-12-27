@@ -4,7 +4,7 @@ use super::component_paths::{
     component_path_features, component_path_input_features, component_path_terminal_feature,
     with_named_producer,
 };
-use super::curve_cells::{marker_locus, CurveHead, Locus};
+use super::curve_cells::{is_identity, marker_locus, CurveHead, Locus};
 use super::endpoints::{legacy_wide_profile_roster_curve, wide_indexed_curve_endpoint_indices};
 use super::feature_sources::FeatureIndex;
 use super::markers::{
@@ -2388,8 +2388,8 @@ fn compact_component_separator(payload: &[u8], cursor: usize, gap: usize) -> boo
             };
             (first == 0 && second == 0)
                 || (first == u32::MAX && second <= 1)
-                || (first == 0 && !matches!(second, 0 | u32::MAX))
-                || (second == 0 && !matches!(first, 0 | u32::MAX))
+                || (first == 0 && is_identity(second))
+                || (second == 0 && is_identity(first))
         }
         10 => payload.get(cursor..cursor + 10) == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0]),
         12 => payload.get(cursor..cursor + 12) == Some(&[0; 12]),
@@ -2573,9 +2573,7 @@ pub(super) fn declared_general_curve_profile_prefix(
 }
 
 fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usize)> {
-    component_source_record_matching(payload, source, |reference| {
-        matches!(reference, 0 | u32::MAX)
-    })
+    component_source_record_matching(payload, source, |reference| !is_identity(reference))
 }
 
 fn component_source_record_matching(
@@ -2627,10 +2625,8 @@ fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
     {
         return None;
     }
-    component_source_record_matching(payload, prefix.checked_add(section::LEN)?, |reference| {
-        reference != 0 && reference != u32::MAX
-    })
-    .map(|(source, _)| source)
+    component_source_record_matching(payload, prefix.checked_add(section::LEN)?, is_identity)
+        .map(|(source, _)| source)
 }
 
 /// Whether the ten-byte child prefix at `prefix` carries a complete sweep

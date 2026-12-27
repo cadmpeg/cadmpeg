@@ -6,7 +6,9 @@ use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::unique_index;
 
-use super::endpoints::{compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc};
+use super::endpoints::{
+    common_radius, compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc,
+};
 use super::markers::{
     current_geometry_locus_arc_handle_point, has_prefix, inline_arc_coordinates,
     sketch_marker_follows, sketch_marker_prefix_at,
@@ -335,18 +337,9 @@ fn dimensioned_arc_native_geometry(
     } else {
         None
     };
-    let start_radius = (start[0] - center[0]).hypot(start[1] - center[1]);
-    let end_radius = (end[0] - center[0]).hypot(end[1] - center[1]);
-    let valid = center
-        .into_iter()
-        .chain(start)
-        .chain(end)
-        .all(f64::is_finite)
-        && start != end
-        && start_radius.is_finite()
-        && start_radius > 0.0
-        && same_dimension_length(start_radius, end_radius)
-        && same_dimension_length(start_radius * NATIVE_TO_IR, expected_radius);
+    let valid = start != end
+        && common_radius([start, end], center, 0.0, same_dimension_length)
+            .is_some_and(|radius| same_dimension_length(radius * NATIVE_TO_IR, expected_radius));
     valid.then_some(DimensionedCurveNative::Arc(DimensionedArcNative {
         center,
         start,

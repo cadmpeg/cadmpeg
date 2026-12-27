@@ -80,6 +80,7 @@ use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -946,12 +947,11 @@ fn unread_curve_records_loss(
                 ),
             };
             Some(format!("{offset} ({reason})"))
-        })
-        .collect::<Vec<_>>();
+        });
+    let records = NamedCount::of(records);
     (!records.is_empty()).then(|| {
         crate::loss::SldprtLossCode::SketchCurveRecordUnread.note(format!(
-            "{owner}: curve records that no marker stands on give no sketch curve, at {}",
-            records.join(", "),
+            "{owner}: curve records that no marker stands on give no sketch curve, at {records}"
         ))
     })
 }
@@ -3610,13 +3610,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .filter_map(move |text| Some((walked_text_id(lane, text.at)?, text)))
         })
         .collect::<Vec<_>>();
-    let mut dropped = Vec::new();
-    let mut off_plane = Vec::new();
+    let mut dropped = NamedCount::default();
+    let mut off_plane = NamedCount::default();
     for (id, text) in &walked {
         match texts.iter().find(|placed| placed.id == *id) {
-            None => dropped.push(id.as_str().to_owned()),
+            None => dropped.push(id.as_str()),
             Some(placed) if placed.anchor.is_some() && text.position[2] != 0.0 => {
-                off_plane.push(id.as_str().to_owned());
+                off_plane.push(id.as_str());
             }
             Some(_) => {}
         }
@@ -3625,18 +3625,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         losses.push(
             crate::loss::SldprtLossCode::DesignSketchTextOffPlane.note(format!(
                 "{} sketch texts store a position off the sketch plane; their anchor is the \
-                 position's first two coordinates: {}",
-                off_plane.len(),
-                off_plane.join(", ")
+                 position's first two coordinates: {off_plane}",
+                off_plane.count()
             )),
         );
     }
     if !dropped.is_empty() {
         losses.push(crate::loss::SldprtLossCode::SketchTextDropped.note(format!(
             "{} sketch texts are not transferred: no sketch the compact or marker pass keeps \
-             holds them: {}",
-            dropped.len(),
-            dropped.join(", ")
+             holds them: {dropped}",
+            dropped.count()
         )));
     }
     Ok(plane_bindings)

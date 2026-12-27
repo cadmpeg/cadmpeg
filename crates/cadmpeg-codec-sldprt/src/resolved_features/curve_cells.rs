@@ -3,8 +3,10 @@
 
 use super::markers::{marker_native_code, sketch_marker_follows};
 use super::MINUS_TWO_QUAD;
+use crate::brep::feature_source::FeatureSourceId;
 use crate::layout::current_extended_zero_tail_92_profile_curve as wide;
 use crate::layout::extended_geometry_104_indexed_arc as arc;
+use crate::layout::sketch_record_head_48 as head48;
 use cadmpeg_core::decode::View;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +17,16 @@ pub(super) enum Locus {
 
 /// The locus of a record with a 64-byte head.
 pub(super) fn marker_locus(payload: &[u8], offset: usize) -> Option<Locus> {
-    match payload.get(offset + wide::PROFILE_LOCUS..offset + wide::ROLE)? {
+    locus_at(payload, offset + wide::PROFILE_LOCUS)
+}
+
+/// The locus of a record with a 48-byte or a 42-byte head.
+pub(super) fn shorter_head_locus(payload: &[u8], offset: usize) -> Option<Locus> {
+    locus_at(payload, offset + head48::LOCUS)
+}
+
+pub(super) fn locus_at(payload: &[u8], at: usize) -> Option<Locus> {
+    match payload.get(at..)?.first_chunk()? {
         [0x04, 0x00, 0x02, 0x00] => Some(Locus::Profile),
         [0x05, 0x00, 0x01, 0x00] => Some(Locus::Geometry),
         _ => None,
@@ -107,12 +118,34 @@ impl ArcTail {
     }
 }
 
+pub(super) fn is_identity(word: u32) -> bool {
+    FeatureSourceId::try_from(word).is_ok()
+}
+
 /// The identity word at `at`; `0` and `0xffffffff` are none.
 pub(super) fn identity(payload: &[u8], at: usize) -> Option<u32> {
-    View::u32_le_at(payload, at).filter(|identity| !matches!(*identity, 0 | u32::MAX))
+    View::u32_le_at(payload, at).filter(|word| is_identity(*word))
 }
 
 /// Whether the record repeats its identity word at `at` in the next word.
 pub(super) fn repeated_identity(payload: &[u8], at: usize) -> bool {
     identity(payload, at).is_some_and(|first| identity(payload, at + 4) == Some(first))
+}
+
+/// Whether the words at `first` and `second` are two different identities.
+pub(super) fn distinct_identities(payload: &[u8], first: usize, second: usize) -> bool {
+    let [first, second] = [first, second].map(|at| identity(payload, at));
+    first.is_some() && second.is_some() && first != second
+}
+
+/// Whether the trailer at `at` is the word `0x00010000`, a zero word and an
+/// identity, or a zero word and a [`repeated_identity`].
+pub(super) fn counted_or_repeated_identity(payload: &[u8], at: usize) -> bool {
+    match payload.get(at..at + 4) {
+        Some([0x00, 0x00, 0x01, 0x00]) => {
+            View::u32_le_at(payload, at + 4) == Some(0) && identity(payload, at + 8).is_some()
+        }
+        Some([0x00, 0x00, 0x00, 0x00]) => repeated_identity(payload, at + 4),
+        _ => false,
+    }
 }

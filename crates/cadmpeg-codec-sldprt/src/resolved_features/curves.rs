@@ -6,10 +6,11 @@ use super::curve_cells::{
 };
 use super::datums::{offset_frame, place_chains};
 use super::endpoints::{
-    arc_from, compact_legacy_code_one_line_endpoint_indices, compact_legacy_curve_endpoint_indices,
-    distinct_one_based_u16_endpoint_pair, distinct_u16_endpoints, marker_profile_curve_role,
-    minor_arc, minor_arc_geometry, one_based_u16_endpoint_pair, same_relative_radius,
-    unique_arc_center_marker, wide_indexed_curve_endpoint_indices,
+    arc_from, common_radius, compact_legacy_code_one_line_endpoint_indices,
+    compact_legacy_curve_endpoint_indices, distinct_one_based_u16_endpoint_pair,
+    distinct_u16_endpoints, marker_profile_curve_role, minor_arc, minor_arc_geometry,
+    one_based_u16_endpoint_pair, same_relative_radius, unique_arc_center_marker,
+    wide_indexed_curve_endpoint_indices,
 };
 use super::grid::{native_cell, QUANTUM};
 use super::markers::{
@@ -194,16 +195,19 @@ pub(super) fn resolve_two_center_semicircle_profile(
                             (first.1.u + second.1.u) * 0.5,
                             (first.1.v + second.1.v) * 0.5,
                         );
-                        let first_radius = (first.1.u - center.u).hypot(first.1.v - center.v);
-                        let second_radius = (second.1.u - center.u).hypot(second.1.v - center.v);
+                        let ends = [first.1, second.1].map(<[f64; 2]>::from);
+                        let radius = common_radius(
+                            ends,
+                            (*center).into(),
+                            tolerance,
+                            same_dimension_length,
+                        )?;
                         (same_dimension_length(midpoint.u, center.u)
-                            && same_dimension_length(midpoint.v, center.v)
-                            && first_radius > tolerance
-                            && same_dimension_length(first_radius, second_radius))
+                            && same_dimension_length(midpoint.v, center.v))
                         .then_some((
                             [first.0.as_str(), second.0.as_str()],
                             [first.1, second.1],
-                            first_radius,
+                            radius,
                         ))
                     })
             });
@@ -1598,8 +1602,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
             .then_some(RectangleLineRecord::CurrentWide {
                 endpoints,
                 code: marker_native_code(payload, offset),
-                alternate_locus: payload.get(offset + 23..offset + 27)
-                    == Some(&[0x05, 0x00, 0x01, 0x00]),
+                alternate_locus: marker_locus(payload, offset) == Some(Locus::Geometry),
             })
         })();
         if let Some(record) = record {

@@ -1251,29 +1251,19 @@ pub(super) fn relation_owner_markers<'a>(
     relation: &SketchInputEntity,
     markers_by_id: &'a HashMap<&str, &SketchInputEntity>,
 ) -> Vec<&'a SketchInputEntity> {
-    let mut owners = Vec::new();
-    for marker in markers_by_id.values().copied() {
-        if marker.feature_ref != relation.feature_ref
-            || !matches!(
-                marker.kind(),
-                SketchInputKind::Point
-                    | SketchInputKind::LineOrCircle
-                    | SketchInputKind::Arc
-                    | SketchInputKind::ConstrainedPoint
-            )
-        {
-            continue;
-        }
-        for link in marker.links() {
-            if link.entity_ref != relation.id() {
-                continue;
-            }
-            owners.push(marker);
-            break;
-        }
-    }
-    owners.sort_unstable_by_key(|left| left.offset());
-    owners
+    let feature = relation.feature_ref.as_deref();
+    sorted_markers(markers_by_id.values().copied(), feature, |marker| {
+        matches!(
+            marker.kind(),
+            SketchInputKind::Point
+                | SketchInputKind::LineOrCircle
+                | SketchInputKind::Arc
+                | SketchInputKind::ConstrainedPoint
+        ) && marker
+            .links()
+            .iter()
+            .any(|link| link.entity_ref == relation.id())
+    })
 }
 
 pub(crate) fn marker_owns_constraint(
@@ -1480,7 +1470,11 @@ pub(super) fn marker_curve_endpoint_markers_with<'a>(
     });
     if let Some((offset, indices)) = shifted {
         let endpoints = if payload.get(offset + 72..offset + 76) == Some(&[0; 4]) {
-            let owned = sorted_markers(markers, curve, |_| true);
+            let owned = sorted_markers(
+                markers.iter().copied(),
+                curve.feature_ref.as_deref(),
+                |_| true,
+            );
             let selected = indices.into_iter().filter_map(|index| {
                 let index = usize::try_from(index).ok()?.checked_sub(1)?;
                 owned.get(index).copied().filter(|marker| {
@@ -1717,7 +1711,7 @@ pub(super) fn legacy_marker104_arc_endpoints<'a>(
         if curve.kind() != SketchInputKind::Arc
             || !has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
             || marker_native_code(payload, offset) != Some(2)
-            || payload.get(offset + 23..offset + 27) != Some(&[0x05, 0x00, 0x01, 0x00])
+            || marker_locus(payload, offset) != Some(Locus::Geometry)
             || marker_profile_curve_role(payload, offset) != Some(1)
             || compact_indexed_curve_record_end(payload, offset)
                 != Some(CompactIndexedCurveRecordEnd::Marker104)
@@ -1945,9 +1939,11 @@ fn coordinate_centered_line_endpoints<'a>(
         Some([center_u, center_v])
     })();
     let [center_u, center_v] = center?;
-    let coordinates = sorted_markers(markers, line, |marker| {
-        marker.offset() > line.offset() && marker.coordinates_m.is_some()
-    });
+    let coordinates = sorted_markers(
+        markers.iter().copied(),
+        line.feature_ref.as_deref(),
+        |marker| marker.offset() > line.offset() && marker.coordinates_m.is_some(),
+    );
     let [first, second, ..] = coordinates.as_slice() else {
         return None;
     };

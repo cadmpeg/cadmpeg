@@ -20,6 +20,7 @@ use super::axes::{
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
+use super::curve_cells::identity;
 use super::curves::lane_sketch_plane_frames;
 use super::datums::PlaneFrame;
 use super::is_class_token;
@@ -256,12 +257,9 @@ fn mirror_plane_block(payload: &[u8]) -> Option<(u32, usize)> {
         let Some(fid_offset) = m3.checked_sub(38) else {
             continue;
         };
-        let Some(fid) = View::u32_le_at(payload, fid_offset) else {
+        let Some(fid) = identity(payload, fid_offset) else {
             continue;
         };
-        if fid == 0 || fid == u32::MAX {
-            continue;
-        }
         let header_ok = payload.get(fid_offset + 8..fid_offset + 10) == Some(&[0, 0][..])
             && View::u32_le_at(payload, fid_offset + 10).is_some_and(|sel| sel <= 3)
             && View::u32_le_at(payload, fid_offset + 14) == Some(1)

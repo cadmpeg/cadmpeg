@@ -9,6 +9,7 @@ use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryD
 use crate::records::{SketchInputEntity, SketchInputKind};
 use crate::test_support::design::line_entity;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::ids::mint;
@@ -426,6 +427,24 @@ fn a_closed_ellipse_and_a_loop_with_an_elliptic_arc_are_profiles() {
         })
         .collect::<Vec<_>>();
     assert_eq!(ids, [vec![whole], vec![half, chord]]);
+}
+
+#[test]
+fn a_closed_spline_is_a_profile() {
+    let sketch = mint::<SketchId>("synthetic:test:id#spline-sketch");
+    let corner = Point2::new(5.0, 0.0);
+    let poles = vec![corner, Point2::new(9.0, 0.0), Point2::new(5.0, 4.0), corner];
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let curve = PcurveNurbs::from_lanes(3, knots, poles, None, false).unwrap();
+    let closed = SketchGeometryDefinition::Nurbs { curve };
+    let id = "synthetic:test:id#spline";
+    let ends = ["corner", "corner"];
+    let entities = [sketch_entity(&sketch, id, closed, "spline", &ends)];
+    let profiles = super::closed_marker_profiles(&entities);
+    let [profile] = profiles.as_slice() else {
+        panic!("one profile: {profiles:?}");
+    };
+    assert!(matches!(profile.as_slice(), [used] if used.entity.as_str() == id));
 }
 
 fn slot_record(indices: [u16; 6]) -> Vec<u8> {

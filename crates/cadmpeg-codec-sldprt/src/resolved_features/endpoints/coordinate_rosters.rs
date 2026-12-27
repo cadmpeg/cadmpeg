@@ -101,7 +101,9 @@ impl<'a, S: AsRef<[&'a SketchInputEntity]> + ?Sized> CoordinateRosterSource<'a> 
         complete: bool,
         read: impl FnOnce(&[&'a SketchInputEntity]) -> T,
     ) -> T {
-        read(&super::sorted_markers(self.as_ref(), owner, |marker| {
+        let markers = self.as_ref().iter().copied();
+        let feature = owner.feature_ref.as_deref();
+        read(&super::sorted_markers(markers, feature, |marker| {
             complete || is_placed_locus(marker)
         }))
     }
