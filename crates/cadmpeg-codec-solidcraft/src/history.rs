@@ -37,8 +37,8 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
+use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
 use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Planar, PlanarCurve, Sketch, SketchEntity,
@@ -48,7 +48,7 @@ use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft, Primitive,
     PrimitiveShape, Revolve,
 };
-use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -80,7 +80,7 @@ fn malformed(error: impl std::fmt::Display) -> CodecError {
 
 #[derive(Default)]
 struct Tally {
-    /// Feature records without an id that reads.
+    /// Feature records without an id of their own.
     nameless: usize,
     native: BTreeMap<String, usize>,
     unresolved: usize,
@@ -116,6 +116,7 @@ struct Walk<'w, 'c> {
     axes: assembly::ResolvedAxes,
     owners: BTreeMap<String, u64>,
     dimension_parameters: Vec<(u64, DimensionParameter)>,
+    formulas: Vec<(u64, BTreeMap<ParameterId, expr::Formula>)>,
     features: Vec<(u64, u64, Feature)>,
     faces: BTreeMap<u64, names::ExtrudeFace>,
     order: BTreeMap<u64, usize>,
@@ -203,6 +204,7 @@ pub(crate) fn decode(
             axes: assembly::ResolvedAxes::default(),
             owners: BTreeMap::new(),
             dimension_parameters: Vec::new(),
+            formulas: Vec::new(),
             features: Vec::new(),
             faces: BTreeMap::new(),
             order: BTreeMap::new(),
@@ -213,18 +215,14 @@ pub(crate) fn decode(
         };
         let mut seen = BTreeSet::new();
         for record in features {
-            let Some(feature_id) = record.get("id").and_then(Value::as_u64) else {
+            let feature_id = record.get("id").and_then(Value::as_u64);
+            let Some(feature_id) = feature_id.filter(|id| seen.insert(*id)) else {
                 walk.tally.nameless += 1;
-                walk.bodies.read(record);
+                walk.bodies.read(None, record);
                 continue;
             };
-            if !seen.insert(feature_id) {
-                return Err(malformed(format_args!(
-                    "two features have the id {feature_id}"
-                )));
-            }
             walk.feature(feature_id, record)?;
-            walk.bodies.read(record);
+            walk.bodies.read(Some(feature_id), record);
         }
         let mut assembled =
             assembly::Assembly { ctx, ir: walk.ir }.decode_joints(document, &walk.axes)?;
@@ -237,7 +235,7 @@ pub(crate) fn decode(
                  folders and stay in the retained section",
             ));
         }
-        walk.design(params, outputs, components, assembled, folders)?;
+        walk.design(params, outputs, assembled, folders)?;
         losses.extend(walk.tally.losses());
         let unread = walk.tally.unread();
         Ok((annotations, unread, unread_joints, unread_timeline_groups))
@@ -273,7 +271,8 @@ impl Tally {
         let mut losses = Vec::new();
         if self.nameless > 0 {
             losses.push(SolidcraftLossCode::HistoryUndecoded.note(format!(
-                "{} feature records have no id that reads and stay in the retained document",
+                "{} feature records have no id that reads, or that of an earlier record, and stay \
+                 in the retained document",
                 self.nameless
             )));
         }
@@ -343,11 +342,73 @@ impl Tally {
 
 pub(crate) const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
 
+/// The fields of one run of a rectangular pattern record.
+pub(crate) struct RunFields {
+    pub(crate) direction: &'static str,
+    pub(crate) count: &'static str,
+    pub(crate) spacing: &'static str,
+    /// [`COUNT_EXTENT`] where `extent` states the run instead of `spacing`.
+    pub(crate) distance: &'static str,
+    pub(crate) extent: &'static str,
+    pub(crate) alignment: &'static str,
+    pub(crate) reversed: &'static str,
+}
+
+pub(crate) const RUN_FIELDS: [RunFields; 2] = [
+    RunFields {
+        direction: "dir1",
+        count: "count1",
+        spacing: "spacing1",
+        distance: "distance1",
+        extent: "extent1",
+        alignment: "alignment",
+        reversed: "reversed",
+    },
+    RunFields {
+        direction: "dir2",
+        count: "count2",
+        spacing: "spacing2",
+        distance: "distance2",
+        extent: "extent2",
+        alignment: "alignment2",
+        reversed: "reversed2",
+    },
+];
+pub(crate) const COUNT_EXTENT: &str = "count_extent";
+
+const BOOLEAN_OPS: [(&str, BooleanOp); 3] = [
+    ("join", BooleanOp::Join),
+    ("cut", BooleanOp::Cut),
+    ("intersect", BooleanOp::Intersect),
+];
+
+/// The name of `operation` in a record. `None` for one that no record states.
+pub(crate) fn boolean_name(operation: &BooleanOp) -> Option<&'static str> {
+    let mut operations = BOOLEAN_OPS.iter();
+    operations
+        .find(|(_, op)| op == operation)
+        .map(|(name, _)| *name)
+}
+
 /// How far a sketch point may lie from the end or centre of the curve that it
 /// defines.
 pub(crate) const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
 
-const FULL_TURN_ROUNDING: f64 = 1.0e-12;
+/// How far, in radians, the rounding of its source moves a full turn.
+const FULL_TURN_ROUNDING: f64 = 1.0e-9;
+
+pub(crate) fn is_full_turn(angle: f64) -> bool {
+    (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
+}
+
+/// `angle`, in radians, with a full turn made exact.
+pub(crate) fn rounded_turn(angle: f64) -> f64 {
+    if is_full_turn(angle) {
+        TAU.copysign(angle)
+    } else {
+        angle
+    }
+}
 
 const TYPED: &[&str] = &[
     "sketch",
@@ -385,6 +446,7 @@ const TYPED: &[&str] = &[
 impl Walk<'_, '_> {
     fn feature(&mut self, feature_id: u64, record: &Value) -> Result<(), CodecError> {
         self.order.insert(feature_id, self.order.len());
+        self.scope.enter(feature_id);
         let kind = record
             .get("type")
             .and_then(Value::as_str)
@@ -456,8 +518,14 @@ impl Walk<'_, '_> {
                 operation
             }
         };
+        let formulas = self.scope.take_formulas();
+        let unread_bodies = self.bodies.take_unread();
         let operation = match operation {
-            Some(operation) => operation,
+            Some(operation) => {
+                self.tally.selections += unread_bodies;
+                self.formulas.push((feature_id, formulas));
+                operation
+            }
             None => {
                 if TYPED.contains(&kind) {
                     self.tally.unresolved += 1;
@@ -612,7 +680,11 @@ impl Walk<'_, '_> {
                         && constraint.get("p").and_then(Value::as_u64) == Some(0)
                 })
             });
-        let constrained = constraints::point_operands(body);
+        let mut constrained = constraints::point_operands(body);
+        constrained.extend((0_u64..).zip(&points).filter_map(|(index, point)| {
+            let point = point.as_ref()?;
+            (point.fixed && point.id != "origin").then_some(index)
+        }));
         let on_endless = constraints::points_on(body, &loci.endless);
         let placed =
             cadmpeg_core::decode::unique_index(placing.iter().map(|&(_, point)| (point, ())));
@@ -646,6 +718,10 @@ impl Walk<'_, '_> {
             };
             let entity_id = make::entity_id(&format!("{key}:{}", point.id));
             loci.points.insert(index, entity_id.clone());
+            loci.positions.insert(entity_id.clone(), point.pos);
+            if point.fixed && !is_origin {
+                loci.fixed.insert(index, point.id.clone());
+            }
             for EntityRole { of, role } in &held {
                 let point = CurvePoint::ALL
                     .into_iter()
@@ -837,8 +913,12 @@ impl Walk<'_, '_> {
             .collect();
         let names: BTreeSet<&str> = records.iter().map(|(name, _, _)| *name).collect();
         let dimensions = std::mem::take(&mut self.dimension_parameters);
+        let formulas: Vec<_> = std::mem::take(&mut self.formulas)
+            .into_iter()
+            .flat_map(|(feature, formulas)| formulas.into_iter().map(move |held| (feature, held)))
+            .collect();
         self.ctx.charge_entities(
-            u64_from_index(records.len() + dimensions.len()),
+            u64_from_index(records.len() + dimensions.len() + formulas.len()),
             "solidcraft parameters",
         )?;
         let mut positions: BTreeMap<Option<u64>, u32> = BTreeMap::new();
@@ -924,6 +1004,37 @@ impl Walk<'_, '_> {
                 )
             });
         }
+        for (feature, (id, formula)) in formulas {
+            self.annotations
+                .field_exactness(id.as_ref(), "value", Exactness::Derived)?;
+            let number = FiniteReal::new(formula.value).map(ParameterValue::Number);
+            let count = formula.count.then(|| bind::whole_count(formula.value));
+            self.ir.design.parameters.push(DesignParameter {
+                owner: Some(ParameterOwner::Feature(make::feature_id(
+                    &feature.to_string(),
+                ))),
+                position: Some(position(Some(feature))?),
+                name: make::text(&formula.name()),
+                kind: Some(if formula.count {
+                    ValueKind::Integer
+                } else {
+                    value_kind(formula.kind)
+                }),
+                unit: unit_of(formula.kind, None),
+                value: count.flatten().map(ParameterValue::Integer).or(number),
+                ..DesignParameter::new(
+                    id,
+                    definition.clone(),
+                    ParameterDefinition::Expression(match formula.node {
+                        Some(node) => Expression::Neutral(Neutral(node)),
+                        None => {
+                            let references = self.scope.references(&formula.text);
+                            source_expression(&formula.text, &references.into_iter().collect())
+                        }
+                    }),
+                )
+            });
+        }
         for (feature, parameter) in dimensions {
             let kind = if parameter.angular {
                 Kind::Angle
@@ -963,7 +1074,6 @@ impl Walk<'_, '_> {
         &mut self,
         params: &[Value],
         outputs: &BTreeMap<u64, Vec<BodyId>>,
-        components: &BTreeMap<u64, Vec<BodyId>>,
         assembled: assembly::Outcome,
         folders: Vec<Folder>,
     ) -> Result<(), CodecError> {
@@ -984,23 +1094,13 @@ impl Walk<'_, '_> {
             .iter()
             .flat_map(|definition| definition.bodies.iter().cloned())
             .collect();
-        let ownership: BTreeMap<_, BTreeSet<_>> = components
-            .iter()
-            .map(|(id, bodies)| (*id, bodies.iter().collect()))
-            .collect();
         let mut produced = Vec::new();
         let mut names = BTreeMap::new();
         let mut features = Vec::new();
         for (record, component, mut feature) in std::mem::take(&mut self.features) {
             let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
             let definition = make::product_id(&component.to_string());
-            let owns = ownership.get(&component);
-            if spanned
-                && known.contains(&definition)
-                && made
-                    .iter()
-                    .all(|body| owns.is_some_and(|set| set.contains(body)))
-            {
+            if spanned && known.contains(&definition) {
                 feature.component = Some(definition);
             }
             for (index, body) in (0_u32..).zip(made.iter().filter(|body| owned.contains(*body))) {
@@ -1008,13 +1108,7 @@ impl Walk<'_, '_> {
                 names.insert(
                     EntityRef::Body(body.clone()),
                     NameEntry {
-                        name: Some(TopoName::Generated {
-                            kind: NameKind::Body,
-                            feature: feature.id.clone(),
-                            role: Some(GenerationRole::Body),
-                            generator: None,
-                            index: Some(index),
-                        }),
+                        name: Some(TopoName::made_body(feature.id.clone(), Some(index))),
                         ..NameEntry::new()
                     },
                 );
@@ -1159,8 +1253,15 @@ fn timeline_folders(
     (folders, unread)
 }
 
+/// The dimension that holds `stored`, which is the value of `expr` or its
+/// opposite.
 fn linked_length(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Length>> {
-    bind::length_link(scope, expr, stored).or_else(|| make::length(stored))
+    bind::magnitude_link(scope, expr, Kind::Length, stored).or_else(|| make::length(stored))
+}
+
+/// Like [`linked_length`], for an angle.
+fn linked_angle(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<Angle>> {
+    bind::magnitude_link(scope, expr, Kind::Angle, stored).or_else(|| make::angle(stored))
 }
 
 fn extrude(
@@ -1174,6 +1275,17 @@ fn extrude(
         return None;
     }
     let extent = record.get("extent")?;
+    let unset = |field: &str| match extent.get(field) {
+        None | Some(Value::Null | Value::Bool(false)) => true,
+        Some(value) => scope.eval_json(value, Kind::Length) == Some(0.0),
+    };
+    if !["to2", "to_offset2", "symmetric_offset"]
+        .into_iter()
+        .all(unset)
+    {
+        return None;
+    }
+    let second_through_all = !unset("through_all2");
     let through_all = extent.get("through_all").and_then(Value::as_bool) == Some(true);
     let to_object = extent.get("to").is_some_and(|to| !to.is_null());
     let mut reversed = extent.get("direction").and_then(Value::as_str) == Some("negative");
@@ -1223,7 +1335,12 @@ fn extrude(
             )?))
         }
     };
-    let span = if symmetric {
+    let span = if second_through_all {
+        if symmetric || second.is_some() {
+            return None;
+        }
+        Span::between(Limit::ThroughAll, termination()?)
+    } else if symmetric {
         match distance {
             Some(distance) => {
                 let measure = if total {
@@ -1434,24 +1551,27 @@ fn revolve(
     );
     let ranges = profile_ranges(record, body, points, toward_normal)?;
     let mut reversed = turns_from_normal(&ranges);
-    let mut angle = scope.eval_json(record.get("angle")?, Kind::Angle)?;
+    let angle_expr = record.get("angle")?;
+    let mut angle = scope.eval_json(angle_expr, Kind::Angle)?;
     let second = record.get("angle2").filter(|value| !value.is_null());
     if angle < 0.0 && second.is_none() {
         reversed = !reversed;
         angle = -angle;
     }
-    let turn = |angle: f64| {
-        (angle > 0.0 && angle <= TAU + FULL_TURN_ROUNDING)
-            .then(|| make::angle(angle.min(TAU)))
-            .flatten()
+    let turn = |expr: &Value, angle: f64| {
+        let angle = rounded_turn(angle);
+        (angle > 0.0 && angle <= TAU).then(|| linked_angle(scope, expr, angle))?
     };
     let span = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
-        Span::symmetric(turn(angle)?, SymmetricMeasure::Total)
+        Span::symmetric(turn(angle_expr, angle)?, SymmetricMeasure::Total)
     } else if let Some(second) = second {
-        let second = scope.eval_json(second, Kind::Angle)?;
-        Span::between(Limit::Amount(turn(second)?), Limit::Amount(turn(angle)?))
+        let start = turn(second, scope.eval_json(second, Kind::Angle)?)?;
+        Span::between(
+            Limit::Amount(start),
+            Limit::Amount(turn(angle_expr, angle)?),
+        )
     } else {
-        Span::one_side(Limit::Amount(turn(angle)?))
+        Span::one_side(Limit::Amount(turn(angle_expr, angle)?))
     };
     Some(FeatureOperation::Revolve(Box::new(Revolve {
         loops: operations::loop_nesting(record),
@@ -1581,7 +1701,7 @@ fn primitive(
             let bounded = |key: &str, value: f64| {
                 let literal = make::non_negative(value)?;
                 Some(RadialDimension::Radius(
-                    bind::length_link(scope, record.get(key)?, value).unwrap_or(literal),
+                    bind::signed_link(scope, record.get(key)?, Kind::Length).unwrap_or(literal),
                 ))
             };
             let top = scope.eval_json(record.get("top_radius")?, Kind::Length)?;

@@ -9,6 +9,7 @@
 
 use cadmpeg_container::compression::{inflate_zlib_exact_owned, inflate_zlib_member};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::stream::{description_kind, mesh_file_after, DescriptionKind};
 use std::ops::Range;
@@ -189,12 +190,12 @@ fn extract_streams_with_offsets_mode(
                 probe_capped = true;
                 break;
             }
-            let inner = match inflate_zlib_member(
+            let inner = match readable(inflate_zlib_member(
                 ctx,
                 View::over_retained(&payload[i..]),
                 ExpandSpec::Unknown,
-            ) {
-                Ok((view, consumed)) if view.window().starts_with(b"PS\0\0") => {
+            ))? {
+                Some((view, consumed)) if view.window().starts_with(b"PS\0\0") => {
                     if let Some(header) = stream_header(view.window())? {
                         Some(ExtractedStream {
                             offset: i,
@@ -207,9 +208,7 @@ fn extract_streams_with_offsets_mode(
                         None
                     }
                 }
-                Ok(_) => None,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => None,
+                _ => None,
             };
             if let Some(stream) = inner {
                 if !stream_payload_present(&out, &stream.payload) {
@@ -451,13 +450,10 @@ impl ZlibFrame {
             return Ok(None);
         };
         let size = ExpandSpec::Exact(u64_from_index(self.uncompressed_size));
-        match inflate_zlib_exact_owned(ctx, View::over_retained(member), size)
-            .map_err(CodecError::from)
-        {
-            Ok(expanded) => Ok(Some(expanded)),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(None),
-        }
+        readable(
+            inflate_zlib_exact_owned(ctx, View::over_retained(member), size)
+                .map_err(CodecError::from),
+        )
     }
 }
 

@@ -36,6 +36,7 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -5338,19 +5339,14 @@ impl CompletedRailOrders {
                 });
             }
         }
-        let faces: BTreeMap<_, _> = ir
+        let faces: HashMap<_, _, FastBuildHasher> = ir
             .geometry
             .faces
             .iter()
             .filter(|face| uses.contains_key(&face.surface))
             .map(|face| (&face.id, &face.surface))
             .collect();
-        let loops: BTreeMap<_, _> = ir
-            .geometry
-            .loops
-            .iter()
-            .filter_map(|item| Some((&item.id, *faces.get(&item.face)?)))
-            .collect();
+        let loops = loops_from_faces(&faces, &ir.geometry.loops);
         for coedge in &ir.geometry.coedges {
             if let Some((_, used)) = loops
                 .get(&coedge.owner_loop)
@@ -5466,25 +5462,20 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         if proc_surfaces.is_empty() {
             return Ok(0);
         }
-        let faces: Lookup<&str, &SurfaceId> = ir
+        let faces: Lookup<_, _> = ir
             .geometry
             .faces
             .iter()
             .filter(|face| proc_surfaces.contains(face.surface.as_str()))
-            .map(|face| (face.id.as_str(), &face.surface))
+            .map(|face| (&face.id, (&face.id, &face.surface)))
             .collect();
         if faces.is_empty() {
             return Ok(0);
         }
-        let mut loop_faces: Lookup<&str, &str> = Lookup::default();
-        for loop_ in &ir.geometry.loops {
-            if faces.contains_key(loop_.face.as_str()) {
-                loop_faces.insert(loop_.id.as_str(), loop_.face.as_str());
-            }
-        }
+        let loop_faces = loops_from_faces(&faces, &ir.geometry.loops);
         let mut needed_edges: Membership<&str> = Membership::default();
         for coedge in &ir.geometry.coedges {
-            if loop_faces.contains_key(coedge.owner_loop.as_str()) {
+            if loop_faces.contains_key(&coedge.owner_loop) {
                 needed_edges.insert(coedge.edge.as_str());
             }
         }
@@ -5518,10 +5509,10 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             .map(|point| (point.id.as_str(), point.position().get()))
             .collect();
         let mut settled = rail_inputs::Samples::default();
-        let mut face_points = Lookup::<&str, Vec<Point3>>::default();
+        let mut face_points = Lookup::<_, Vec<Point3>>::default();
         for coedge in &ir.geometry.coedges {
-            let (Some(&face), Some(&ends)) = (
-                loop_faces.get(coedge.owner_loop.as_str()),
+            let (Some(&(face, surface)), Some(&ends)) = (
+                loop_faces.get(&coedge.owner_loop),
                 edge_ends.get(coedge.edge.as_str()),
             ) else {
                 continue;
@@ -5534,17 +5525,15 @@ pub fn state_blend_supports_in_rail_order_with_solves(
                 .filter_map(|point_id| points_by_id.get(point_id).copied())
             {
                 points.push(point);
-                if let Some(&surface) = faces.get(face) {
-                    let ordered = settled.entry(surface).or_default();
-                    if !ordered.contains(&point) {
-                        ordered.push(point);
-                    }
+                let ordered = settled.entry(surface).or_default();
+                if !ordered.contains(&point) {
+                    ordered.push(point);
                 }
             }
         }
         let mut surface_points = Lookup::<&SurfaceId, Vec<Point3>>::default();
         for face in &ir.geometry.faces {
-            if let Some(points) = face_points.get(face.id.as_str()) {
+            if let Some(points) = face_points.get(&face.id) {
                 let known = surface_points.entry(&face.surface).or_default();
                 for point in points {
                     if !known.contains(point) {

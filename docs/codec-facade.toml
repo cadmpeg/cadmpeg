@@ -230,3 +230,9 @@ id = "dxf"
 names = ["DxfCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls DxfCodec directly"
+
+[[crate]]
+id = "pln"
+names = ["PlnCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls PlnCodec directly"

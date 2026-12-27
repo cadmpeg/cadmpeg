@@ -19,6 +19,7 @@ use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLen
 
 use super::picks::{self, Mapping};
 use super::{bound, positive_length, Context};
+use crate::loss::OnshapeLossCode;
 use crate::reader::design::Source;
 use crate::reader::expression;
 use crate::reader::features;
@@ -29,13 +30,13 @@ use crate::reader::topology::InputState;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub(super) const CHAMFER_SIDE: &str =
+const CHAMFER_SIDE: &str =
     "the first chamfer setback is read on the face whose loop runs along the edge when oppositeDirection is false (ONSHAPE-013)";
 
-pub(super) const FILLET_SECTION: &str =
+const FILLET_SECTION: &str =
     "a fillet that states no crossSection takes the circular cross section";
 
-pub(super) const FILLET_END: &str =
+const FILLET_END: &str =
     "a variable fillet edge end that no vertexSettings item names takes the feature radius";
 
 /// The assumption a hole states when its record omits a value that the
@@ -44,7 +45,7 @@ pub(super) const FILLET_END: &str =
 /// off, a blind hole without any drill-point row has the 118 degree default
 /// drill point with its depth measured to the shoulder, and a blind thread
 /// without a stored depth runs the whole hole depth.
-pub(super) const HOLE_DEFAULTS: &str =
+const HOLE_DEFAULTS: &str =
     "the hole record omits a thread hand, a thread mode flag, a drill point, depthToTip or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a 118 degree drill point, a depth measured to the shoulder and a thread over the whole hole depth for each omitted one";
 
 fn stored_edges(ids: &[&str]) -> Reading<()> {
@@ -86,10 +87,7 @@ fn fillet_controls(source: &Source<'_>) -> Reading<BlendControls> {
     Ok(result)
 }
 
-pub(super) fn fillet(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Reading<(FeatureOperation, bool)> {
+pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let section = source.tag("crossSection");
     if source.tag("filletType").is_some_and(|kind| kind != "EDGE")
         || section.map_or(source.peek_flag("isVariable") != Ok(false), |kind| {
@@ -134,6 +132,9 @@ pub(super) fn fillet(
         source.usage.account(&["smoothCornerExceptions"]);
     }
     let controls = fillet_controls(source)?;
+    if section.is_none() {
+        source.assume(OnshapeLossCode::FilletCrossSectionAssumed, FILLET_SECTION);
+    }
     let input = context.state(source);
     let ids = picks::references(source, "entities")?;
     stored_edges(&ids)?;
@@ -157,13 +158,13 @@ pub(super) fn fillet(
         }
         let default = length("radius", "Radius")?;
         let (sets, filled) = variable_sets(source, &ids, seeds, input.as_deref(), &default)?;
-        return Ok((
-            FeatureOperation::Fillet(Box::new(Fillet {
-                sets,
-                ..Fillet::new(controls)
-            })),
-            filled,
-        ));
+        if filled {
+            source.assume(OnshapeLossCode::FilletEndRadiusAssumed, FILLET_END);
+        }
+        return Ok(FeatureOperation::Fillet(Box::new(Fillet {
+            sets,
+            ..Fillet::new(controls)
+        })));
     }
     let blend = source.peek_tag("blendControlType");
     let size = if blend == Some("WIDTH") {
@@ -203,22 +204,19 @@ pub(super) fn fillet(
     } else {
         picks::selection(seeds)?
     };
-    Ok((
-        FeatureOperation::Fillet(Box::new(Fillet {
-            sets: vec![FilletSet::Edges {
-                edges,
-                section: FilletSection {
-                    size: Some(size),
-                    profile: Some(FilletProfile::Circular),
-                    ..FilletSection::new()
-                },
-                spine: None,
-                hold: [None, None],
-            }],
-            ..Fillet::new(controls)
-        })),
-        false,
-    ))
+    Ok(FeatureOperation::Fillet(Box::new(Fillet {
+        sets: vec![FilletSet::Edges {
+            edges,
+            section: FilletSection {
+                size: Some(size),
+                profile: Some(FilletProfile::Circular),
+                ..FilletSection::new()
+            },
+            spine: None,
+            hold: [None, None],
+        }],
+        ..Fillet::new(controls)
+    })))
 }
 
 const VERTEX_ITEM: [&str; 6] = [
@@ -440,10 +438,7 @@ fn variable_sets(
     Ok((sets, filled))
 }
 
-pub(super) fn chamfer(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Reading<(FeatureOperation, bool)> {
+pub(super) fn chamfer(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let length = |key, role| positive_length(source, context, key, role);
     let size = match source.tag("chamferType") {
         None | Some("EQUAL_OFFSETS") => {
@@ -554,14 +549,14 @@ pub(super) fn chamfer(
             )?)?),
         )?;
     }
-    Ok((
-        FeatureOperation::Chamfer(Box::new(Chamfer {
-            sets,
-            native_options,
-            ..Chamfer::new(BlendControls::default())
-        })),
-        sided,
-    ))
+    if sided {
+        source.assume(OnshapeLossCode::ChamferSideAssumed, CHAMFER_SIDE);
+    }
+    Ok(FeatureOperation::Chamfer(Box::new(Chamfer {
+        sets,
+        native_options,
+        ..Chamfer::new(BlendControls::default())
+    })))
 }
 
 pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
@@ -603,10 +598,7 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
 
 const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
 
-pub(super) fn hole(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Reading<(FeatureOperation, bool)> {
+pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let mut defaulted = false;
     let source_standard = source.hole_standard();
     let tapped = source.tapped_hole();
@@ -676,15 +668,8 @@ pub(super) fn hole(
             .usage
             .account(&["offsetDistance", "oppositeOffsetDirection"]);
     }
-    let points = super::source_profile(
-        source,
-        if features::parameter(source.record, "locations").is_ok() {
-            "locations"
-        } else {
-            "entities"
-        },
-        context,
-    )?;
+    source.account_inactive_quantities();
+    let points = super::source_profile(source, features::hole_profile_key(source.record), context)?;
     let start = match source.tag("startStyle") {
         None | Some("PART") => {
             source.usage.account(&["startBoundEntity"]);
@@ -706,14 +691,7 @@ pub(super) fn hole(
     };
     let owned = |role| context.owned(source, role);
     let length = |key, role| positive_length(source, context, key, role);
-    let style = source.tag("style");
-    if style != Some("C_BORE") {
-        source.usage.account(&["cBoreDiameter", "cBoreDepth"]);
-    }
-    if style != Some("C_SINK") {
-        source.usage.account(&["cSinkDiameter", "cSinkAngle"]);
-    }
-    let head = match style {
+    let head = match source.tag("style") {
         Some("SIMPLE") => HoleHead::Plain,
         Some("C_BORE") => HoleHead::Counterbore {
             diameter: Some(length("cBoreDiameter", "CounterboreDiameter")?),
@@ -731,13 +709,9 @@ pub(super) fn hole(
     };
     let (extent, bottom) = match source.tag("endStyle") {
         Some("THROUGH" | "THROUGH_ALL") => {
-            source.usage.account(&[
-                "holeDepth",
-                "tipAngleStyle",
-                "tipAngle",
-                "depthToTip",
-                "useTipDepth",
-            ]);
+            source
+                .usage
+                .account(&["tipAngleStyle", "depthToTip", "useTipDepth"]);
             (Limit::ThroughAll, None)
         }
         Some("BLIND") => {
@@ -746,7 +720,7 @@ pub(super) fn hole(
             defaulted |= omitted;
             let tip = match preset {
                 Some(tip) => {
-                    source.usage.account(&["tipAngleStyle", "tipAngle"]);
+                    source.usage.account(&["tipAngleStyle"]);
                     tip
                 }
                 None => {
@@ -817,18 +791,12 @@ pub(super) fn hole(
         }
     };
     if !tapped {
-        source.usage.account(&[
-            "majorDiameter",
-            "tapDrillDiameter",
-            "tappedDepth",
-            "isTappedThrough",
-            "tappedAngle",
-            "tapClearance",
-        ]);
+        source
+            .usage
+            .account(&["isTappedThrough", "tappedAngle", "tapClearance"]);
     }
-    let diameter_key = source.hole_diameter_key();
-    if diameter_key == "tapDrillDiameter" {
-        source.usage.account(&["holeDiameter"]);
+    if defaulted {
+        source.assume(OnshapeLossCode::HoleDefaultAssumed, HOLE_DEFAULTS);
     }
     let operation = FeatureOperation::Hole(Box::new(Hole {
         start,
@@ -843,14 +811,14 @@ pub(super) fn hole(
                 centers: None,
             },
             HoleShape::Bore(Bore {
-                diameter: Some(length(diameter_key, "Diameter")?),
+                diameter: Some(length(source.hole_diameter_key(), "Diameter")?),
                 head: Some(head),
                 bottom,
                 ..Bore::new()
             }),
         )
     }));
-    Ok((operation, defaulted))
+    Ok(operation)
 }
 
 fn text(value: &str) -> Mapping<NonBlankString> {
@@ -942,7 +910,6 @@ fn standard(
                 source.usage.account(&["isTappedThrough"]);
             }
             let depth = if through && source.flag("isTappedThrough")? {
-                source.usage.account(&["tappedDepth"]);
                 ThreadLength::Full
             } else if features::parameter(source.record, source.hole_key("tappedDepth")).is_err() {
                 *defaulted = true;

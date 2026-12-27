@@ -2151,3 +2151,35 @@ refusal = "no-framing-grammar"
 reason = """
 `dxf:unknown` means no ASCII or binary AutoCAD DXF framing matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# pln
+# --------------------------------------------------------------------------
+
+[format.pln]
+level = 0
+scored = [
+  "pln:rof-fdb-v2",
+  "pln:legacy",
+]
+
+[[support]]
+dialect = "pln:rof-fdb-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, 32-byte ROF FDB header parsing, 16-byte-aligned BL block and multi-chunk QuickLZ 1.5.0 level-1 ZBLK container traversal, embedded PNG and preview-cache JPEG inventory, and explicit pending database losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "pln:legacy"
+read = "detected"
+write = "none"
+reason = "Content detection for legacy MM/mm/WW ArchiCAD headers with explicit pending decode losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "pln:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`pln:unknown` means no Graphisoft ArchiCAD PLN/PLA header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""

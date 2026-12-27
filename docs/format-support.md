@@ -92,6 +92,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Autodesk Alias `.wire`                             | L0    |
 | Ansys SpaceClaim and Discovery                     | L0    |
 | AutoCAD `.dxf`                                     | L0    |
+| Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1286,6 +1287,32 @@ Content detection across ASCII DXF and both 1-byte and 2-byte binary DXF, `HEADE
 - **Write:** None.
 
 See [`formats/dxf.md`](formats/dxf.md) and [`formats/dxf-open-items.md`](formats/dxf-open-items.md).
+
+## Graphisoft ArchiCAD `.pln` and `.pla`
+
+**Container and kernel:** Proprietary binary BIM project database. Modern ArchiCAD 17+ files (`.pln` and `.pla`, PRONOM `fmt/1913`) open with the 8-byte ASCII signature `ROF FDB ` followed by a 24-byte header and a 16-byte-aligned sequence of `BL` blocks and `QuickLZ` 1.5.0 level-1 compressed `ZBLK` super-blocks. Legacy ArchiCAD 6–9 files (PRONOM `fmt/1955`) open with `MM`, `mm`, or `WW` followed by an `ArchiCAD` header marker.
+
+<!-- generated: dialects pln -->
+
+**Ladder: L0.**
+
+| Dialect          | Read     | Write |
+| ---------------- | -------- | ----- |
+| `pln:rof-fdb-v2` | detected | none  |
+| `pln:legacy`     | detected | none  |
+| `pln:unknown`    | refused  | none  |
+
+<!-- /generated: dialects pln -->
+
+Content detection for modern `ROF FDB ` v2 and legacy `MM`/`mm`/`WW` `ArchiCAD` containers, full `BL`/`ZBLK` block-stream traversal, bounded `QuickLZ` 1.5.0 level-1 decompression, embedded PNG and preview-cache JPEG inventory, and explicit pending database losses establish L0. Semantic decoding of `BL` object records, stories, building materials, attributes, GDL library parts, and 3D geometry blocks L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects structurally valid `ROF FDB ` v2 headers (verifying alignment granularity and opening `BL`/`ZBLK` framing) and legacy `MM`/`mm`/`WW` headers containing the `ArchiCAD` marker within the opening 64 bytes. Extracts root `0xFDE8` GUIDs and header word, walks all top-level `BL` blocks and `ZBLK` super-blocks, validates `ZBLK` trailing `pad_len` zero padding, and reports framing or truncation faults as `pln/container.noncanonical`.
+- **Compression and preview assets:** Decompresses single- and multi-chunk `QuickLZ` 1.5.0 level-1 `ZBLK` super-blocks and inner `BL` `QuickLZ` streams under `DecodeContext` expansion ceilings and `WorkBudget`, counts inner `BL` blocks and block-kind distributions, verifies embedded PNGs in `BL` kind `0x00C2` (dimensions and `IEND`), counts MIME-tagged JPEG entries in `BL` kind `0x0112`, and reports unreadable streams (`pln/compression.unreadable`), unreadable previews (`pln/preview.unreadable`), work caps (`pln/body.scan-capped`), pending `ROF FDB ` database decoding (`pln/database.decode-pending`), and pending legacy decoding (`pln/legacy.decode-pending`).
+- **Write:** None.
+
+See [`formats/pln.md`](formats/pln.md) and [`formats/pln-open-items.md`](formats/pln-open-items.md).
 
 ## Maintaining these profiles
 

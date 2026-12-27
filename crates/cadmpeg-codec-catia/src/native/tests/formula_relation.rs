@@ -241,3 +241,50 @@ fn identity_zero_is_a_null_formula_output() {
         0
     );
 }
+
+#[test]
+fn a_renumbered_signature_clause_binds_by_position() {
+    let file = standard_catpart_with_typed_formula_inputs(
+        4,
+        false,
+        &[("#2_", "LENGTH", "Width", 10.0)],
+        "LENGTH",
+        Some(5.0),
+        "#2_/2",
+    );
+    let native = crate::native::CatiaNative::decode(&file);
+    let relation = native.entity_records[0]
+        .formula_relation()
+        .expect("complete formula relation");
+    assert_eq!(
+        relation
+            .parameter_dependencies
+            .iter()
+            .map(|dependency| (
+                dependency.symbol.as_str(),
+                dependency
+                    .candidates
+                    .iter()
+                    .map(crate::native::CatiaEntityReference::entity_id)
+                    .collect::<Vec<_>>()
+            ))
+            .collect::<Vec<_>>(),
+        [("#2_", vec![3])]
+    );
+
+    let mismatched = standard_catpart_with_typed_formula_inputs(
+        4,
+        false,
+        &[("#2_", "LENGTH", "Width", 10.0)],
+        "LENGTH",
+        Some(5.0),
+        "#1_/2",
+    );
+    let native = crate::native::CatiaNative::decode(&mismatched);
+    let relation = native.entity_records[0]
+        .formula_relation()
+        .expect("complete formula relation");
+    assert_eq!(relation.parameter_dependencies.len(), 1);
+    assert_eq!(relation.parameter_dependencies[0].symbol, "#1_");
+    assert!(relation.parameter_dependencies[0].candidates.is_empty());
+}

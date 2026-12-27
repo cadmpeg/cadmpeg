@@ -4585,19 +4585,13 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             .or_default()
             .push(source_index);
     }
-    let mut loop_faces: HashMap<
-        &cadmpeg_ir::ids::LoopId,
-        &cadmpeg_ir::ids::FaceId,
-        FastBuildHasher,
-    > = HashMap::with_capacity_and_hasher(ir.geometry.loops.len(), FastBuildHasher::default());
-    for loop_ in &ir.geometry.loops {
-        loop_faces.insert(&loop_.id, &loop_.face);
-    }
     let mut face_surfaces: HashMap<&cadmpeg_ir::ids::FaceId, &SurfaceId, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(ir.geometry.faces.len(), FastBuildHasher::default());
     for face in &ir.geometry.faces {
         face_surfaces.insert(&face.id, &face.surface);
     }
+    let loop_surfaces =
+        cadmpeg_ir::topology::owners::loops_from_faces(&face_surfaces, &ir.geometry.loops);
     let mut edge_curves: HashMap<&cadmpeg_ir::ids::EdgeId, &CurveId, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(ir.geometry.edges.len(), FastBuildHasher::default());
     let mut edge_tolerances: HashMap<&cadmpeg_ir::ids::EdgeId, f64, FastBuildHasher> =
@@ -4628,10 +4622,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         }) else {
             continue;
         };
-        let Some(surface) = loop_faces
-            .get(&coedge.owner_loop)
-            .and_then(|face| face_surfaces.get(*face))
-        else {
+        let Some(surface) = loop_surfaces.get(&coedge.owner_loop) else {
             continue;
         };
         let Some(curve) = edge_curves.get(&coedge.edge) else {
