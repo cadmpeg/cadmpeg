@@ -479,6 +479,43 @@ class TestFormatBlocks(SupportCase):
     def test_missing_scored_identity(self):
         self.assertFires(GOOD_SUPPORT.replace('"demo:two"]', '"demo:gone"]', 1), "has no identity row")
 
+    def test_optional_summary_fields_validate(self):
+        writable = GOOD_SUPPORT.replace('write = "none"', 'write = "emitted"', 1).replace(
+            "level = 2",
+            'level = 2\ngroup = "cad"\nread_geometry = "partial"\nread_design = "partial"\nwrite_geometry = "partial"\nwrite_design = "partial"',
+            1,
+        )
+        self.assertClean(writable)
+
+    def test_invalid_group_fails(self):
+        self.assertFires(
+            GOOD_SUPPORT.replace("level = 2", 'level = 2\ngroup = "mesh"', 1),
+            "group must be one of cad, exchange",
+        )
+
+    def test_invalid_capability_value_fails(self):
+        self.assertFires(
+            GOOD_SUPPORT.replace("level = 2", 'level = 2\nread_geometry = "inapplicable"', 1),
+            "read_geometry must be one of full, partial, none",
+        )
+
+    def test_exchange_format_cannot_declare_design_capability(self):
+        self.assertFires(
+            GOOD_SUPPORT.replace(
+                "level = 2", 'level = 2\ngroup = "exchange"\nread_design = "partial"', 1
+            ),
+            "exchange format cannot declare read_design = partial",
+        )
+
+    def test_write_capability_requires_writable_dialect(self):
+        read_only = GOOD_SUPPORT.replace('write = "verified"', 'write = "none"').replace(
+            "level = 2", 'level = 2\nwrite_design = "partial"', 1
+        )
+        self.assertFires(
+            read_only,
+            "write_design = partial requires at least one verified or emitted write dialect",
+        )
+
 
 class TestEvaluations(SupportCase):
     @staticmethod
