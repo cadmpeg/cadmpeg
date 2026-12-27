@@ -20,9 +20,9 @@ use cadmpeg_ir::CadIr;
 
 use super::pmi::{listed, literal, occurrence};
 use super::Builder;
+use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod camera;

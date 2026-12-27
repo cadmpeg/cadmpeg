@@ -26,9 +26,9 @@ use super::closed_surfaces::ClosedBound;
 use super::face_emit::{self, EmitStore, ModelTables, WrittenShells};
 use super::implicit_outer::OuterBound;
 use super::{Builder, FastMap, Helices, RegionItem, WrittenAnalyticSurface, WrittenSurface};
+use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::writer::{
     checked_ref_u32, checked_span_u32, push_ref, usize_from_u32, ChunkPiece, CoordinateKey,
     DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,

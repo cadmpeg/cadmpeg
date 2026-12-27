@@ -29,8 +29,9 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::{write_step_outcome_with_workers, write_step_outcome_with_workers_and_pole_budget};
+use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
-use crate::options::{StepSchema, StepWriteOptions};
+use crate::options::StepWriteOptions;
 use crate::test_support::cylinder_on_spline::attach_cylinder_on_spline_edge;
 use crate::test_support::write_context;
 
