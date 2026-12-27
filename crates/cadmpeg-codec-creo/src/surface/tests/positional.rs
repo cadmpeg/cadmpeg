@@ -79,6 +79,87 @@ fn positional_line_extrusion_requires_a_non_degenerate_plane_carrier() {
     let parallel_directions =
         line_extrusion_parameter_record([1.0, 0.0, 0.0], [[0.0; 3], [1.0, 0.0, 0.0]]);
     assert!(parallel_directions.line_extrusion_frame().is_none());
+
+    let nearly_parallel =
+        line_extrusion_parameter_record([1.0, 1.0e-12, 0.0], [[0.0; 3], [1.0, 0.0, 0.0]]);
+    assert!(nearly_parallel.line_extrusion_frame().is_none());
+}
+
+#[test]
+fn a_round_envelope_ignores_scalar_bytes_in_its_control_payload() {
+    for payload3 in [[0x01, 0x00, 0x00], [0x0f, 0x00, 0x00], [0xe4, 0x18, 0xe3]] {
+        let mut payload = vec![7, 0x24, 4, 0x01, 0, 0, 0xeb, 0xba];
+        payload.extend_from_slice(&payload3);
+        payload.extend_from_slice(&[0x2f, 0, 0, 0x12, 0x2f, 0x18, 0]);
+        payload.extend_from_slice(&[0x2f, 0, 0, 0x2f, 0x10, 0, 0x2f, 0x10, 0]);
+        payload.extend_from_slice(&[0x2f, 0x18, 0, 0x2f, 0x10, 0, 0x2f, 0x1c, 0, 0xe3]);
+        let records = parameter_records(&payload);
+        assert_eq!(
+            records[0].type24_round_radius(),
+            Some(2.0),
+            "control payload {payload3:x?}"
+        );
+    }
+}
+
+#[test]
+fn a_scalar_directly_after_control_bytes_is_read_for_every_tail() {
+    for tail in 0..=u8::MAX {
+        let mut payload = vec![7, 0x24, 4, 0x01, 0, 0, 0xed, 0xba];
+        payload.extend_from_slice(&[0x83, 0x50, 0xff, tail, 0, 0, 0]);
+        payload.extend_from_slice(&[0x2f, 0, 0, 0x2f, 0x10, 0, 0xe3]);
+        let offsets = parameter_records(&payload)[0]
+            .scalar_tokens
+            .iter()
+            .map(|token| token.offset)
+            .collect::<Vec<_>>();
+        assert_eq!(offsets, [2, 9, 12], "scalar tail {tail:#04x}");
+    }
+}
+
+fn torus_envelope_payload(coordinates: &[&[u8]]) -> Vec<u8> {
+    let mut payload = vec![7, 0x26, 4, 0x01, 0, 0];
+    payload.extend_from_slice(&[0x01; 8]);
+    payload.extend_from_slice(&[
+        0x18, 0x94, 0x3f, 0x02, 0x70, 0x16, 0xbe, 0xfc, 0x00, 0x12, 0x20,
+    ]);
+    payload.extend(coordinates.concat());
+    payload.push(0xe3);
+    payload
+}
+
+const THREE_IN_EIGHT_BYTES: &[u8] = &[0x46, 0x08, 0, 0, 0, 0, 0, 0];
+
+#[test]
+fn split_torus_envelope_reads_coordinates_of_any_stored_width() {
+    let three = THREE_IN_EIGHT_BYTES;
+    let short: &[u8] = &[0x2f, 0x24, 0x00];
+
+    let control: &[u8] = &[0x3a, 1, 1, 1, 1, 1, 1];
+    let split = parameter_records(&torus_envelope_payload(&[
+        three, three, control, three, short,
+    ]));
+    let envelope = split[0]
+        .type26_split_coordinate_envelope()
+        .expect("split torus envelope");
+    assert_eq!(envelope.values, [3.0, 3.0, 3.0, 10.0]);
+}
+
+#[test]
+fn direct_torus_envelope_reads_coordinates_of_any_stored_width() {
+    let three = THREE_IN_EIGHT_BYTES;
+    let direct = parameter_records(&torus_envelope_payload(&[
+        three,
+        three,
+        three,
+        three,
+        three,
+        &[0x21],
+    ]));
+    let envelope = direct[0]
+        .type26_five_coordinate_envelope()
+        .expect("direct torus envelope");
+    assert_eq!(envelope.values, [3.0; 5]);
 }
 
 #[test]

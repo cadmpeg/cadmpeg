@@ -983,7 +983,7 @@ mod tests {
     #[test]
     fn loop_integral_for_classification_matches_exact_sign_and_degeneracy() {
         use super::loop_integral_for_classification;
-        use crate::canonical::placement::Placement;
+        use crate::cached_values::Placement;
         use crate::canonical::surface::NurbsChart;
         use crate::test_support::builders::Builder;
         use crate::tolerance::LOOP_DEGENERATE_RELATIVE_AREA;

@@ -255,20 +255,11 @@ mod tests {
             sketch: None,
         });
         let feature = cadmpeg_ir::design::feature::Feature {
-            id: stored[0].id.clone(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
             native_ref: cadmpeg_ir::native::native_record_id(scope.id.clone()),
+            ..cadmpeg_ir::design::feature::Feature::new(
+                stored[0].id.clone(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         };
         let records = Records {
             design_parameter_scopes: vec![scope.clone(), missing.clone()],

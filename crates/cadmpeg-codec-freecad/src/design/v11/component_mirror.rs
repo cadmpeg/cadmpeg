@@ -51,28 +51,24 @@ fn operation(
     let result = occurrence(&mirror.object, "instance")?;
     owners.get(&result)?;
     let seed = joints::pick(container_path(&mirror.source, root, owners)?, String::new());
-    let seeds = Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![seed]).ok()?),
-        native: None,
-    };
+    let seeds = Selection::new(
+        Anchor::Current,
+        Picks::Named(Members::new(vec![seed]).ok()?),
+    );
     Some(FeatureOperation::MirrorComponents(Box::new(
         MirrorComponents {
-            seeds,
-            plane: Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: Some(operations::plane(mirror.origin, mirror.normal)),
-                resolved_in: BTreeMap::new(),
-            },
-            results: vec![MirrorResult {
-                occurrence: result,
-                orientation: None,
-            }],
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            results: vec![MirrorResult::new(result)],
+            ..MirrorComponents::new(
+                seeds,
+                Construction {
+                    inputs: Vec::new(),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: Some(operations::plane(mirror.origin, mirror.normal)),
+                    resolved_in: BTreeMap::new(),
+                },
+            )
         },
     )))
 }

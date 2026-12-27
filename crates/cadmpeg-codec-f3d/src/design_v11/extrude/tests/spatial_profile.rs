@@ -17,32 +17,18 @@ fn with_spatial_point(mut document: Document, height: f64) -> (Document, Spatial
     let sketch =
         crate::record_ids::neutral_spatial_sketch_id(&document.records.design_sketch_placements[0]);
     let edge = SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#edge").unwrap();
-    document.sketches.spatial = vec![SpatialSketch {
-        id: sketch.clone(),
-        owner: document.id(),
-        name: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
-    document.sketches.spatial_entities = vec![SketchEntity {
-        id: edge.clone(),
+    document.sketches.spatial = vec![SpatialSketch::new(
+        sketch.clone(),
+        document.id(),
+        SketchSolve::new(EvaluationStatus::Current),
+    )];
+    document.sketches.spatial_entities = vec![SketchEntity::new(
+        edge.clone(),
         sketch,
-        definition: EntityDefinition::Free(SpatialCurve::Point(
+        EntityDefinition::Free(SpatialCurve::Point(
             FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap(),
         )),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
+    )];
     (document, edge)
 }
 

@@ -122,6 +122,7 @@ fn bound_under(
             entities,
             trimmed: &TrimmedRegions::within(1.0e-6),
             linear_tolerance: 1.0e-6,
+            work: &ProfileGeometryWork::new(),
         };
         let targets = target.map(|face| {
             let target = Target {
@@ -224,6 +225,7 @@ fn the_selected_loops_are_the_rings_of_a_region() {
         regions: vec![SketchRegion {
             outer: boundary(&[1]),
             holes: vec![boundary(&[0])],
+            ..SketchRegion::new()
         }],
     });
     assert_eq!(bound.profile, Some(expected));
@@ -244,7 +246,7 @@ fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
         sketch: sketch(1).id,
         regions: vec![SketchRegion {
             outer: boundary(&[0]),
-            holes: Vec::new(),
+            ..SketchRegion::new()
         }],
     });
     let sole = selected(sketch(1), &[circle(0), construction]);
@@ -305,7 +307,13 @@ fn disjoint_concentric_and_touching_loops() {
             cadmpeg_ir::scalar::Length::new(radius).unwrap(),
         )
         .unwrap();
-        let regions = nested_regions(&sketch(2), &[circle(0), second], &[0, 1], 1.0e-6);
+        let regions = nested_regions(
+            &sketch(2),
+            &[circle(0), second],
+            &[0, 1],
+            1.0e-6,
+            &ProfileGeometryWork::new(),
+        );
         assert_eq!(
             regions.map(|regions| regions.iter().map(|r| r.holes.len()).collect::<Vec<_>>()),
             expected
@@ -337,7 +345,13 @@ fn spline_inside_circle_and_touching_spline() {
         .unwrap();
         let mut spline = circle(1);
         spline.geometry = SketchGeometry::Curve(PlanarCurve::Nurbs(curve));
-        let result = nested_regions(&sketch(2), &[circle(0), spline], &[0], 1.0e-6);
+        let result = nested_regions(
+            &sketch(2),
+            &[circle(0), spline],
+            &[0],
+            1.0e-6,
+            &ProfileGeometryWork::new(),
+        );
         assert_eq!(result.is_some(), accepted, "extent {extent}");
         if let Some(regions) = result {
             assert_eq!(regions[0].holes.len(), usize::from(extent < 1.0));
@@ -563,6 +577,7 @@ fn the_curves_of_the_selected_spatial_profiles_are_the_profile_of_an_extrusion()
                     entities: &[],
                     trimmed: &TrimmedRegions::within(1.0e-6),
                     linear_tolerance: 1.0e-6,
+                    work: &ProfileGeometryWork::new(),
                 },
             )
         };

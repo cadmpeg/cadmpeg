@@ -62,11 +62,8 @@ pub(super) fn thread(
         native_options.extend(measured_end(stored, source));
     }
     Some(FeatureOperation::Thread(Box::new(Thread {
-        face,
-        start: None,
-        spec: spec_with_geometric_hand(stored, length, source.read),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Thread::new(face, spec_with_geometric_hand(stored, length, source.read))
     })))
 }
 
@@ -235,10 +232,7 @@ pub(super) fn stated_by_hole<'a>(
         .iter()
         .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
         .collect::<BTreeMap<_, _>>();
-    let mut threads = BTreeMap::<HoleKey<'_>, usize>::new();
-    for (hole, _) in &stated {
-        *threads.entry(*hole).or_default() += 1;
-    }
+    let single_threads = cadmpeg_core::decode::unique_keys(stated.iter().map(|(hole, _)| *hole));
     let history = |scope: &DesignParameterScope| {
         histories
             .into_iter()
@@ -255,7 +249,7 @@ pub(super) fn stated_by_hole<'a>(
     stated
         .into_iter()
         .map(|((stream, hole), thread)| {
-            let alone = threads.get(&(stream, hole)) == Some(&1);
+            let alone = single_threads.contains(&(stream, hole));
             let own = suppressed.get(&(stream, thread.record_index));
             let same_result =
                 holes
@@ -385,10 +379,9 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
     let millimetres = |value| PositiveLength::new(value * MM_PER_CM).map(Dimension::Literal);
     ThreadSpec {
         standard: Some(StandardSize {
-            standard: stored.profile.clone(),
-            kind: None,
             size: Some(Dimension::Literal(stored.designation.clone())),
             class: Some(stored.class.clone()),
+            ..StandardSize::new(stored.profile.clone())
         }),
         major_diameter: millimetres(stored.diameters.major()),
         minor_diameter: millimetres(stored.diameters.minor()),
@@ -401,6 +394,7 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
             .map(|right| if right { Hand::Right } else { Hand::Left }),
         length,
         modeled: Some(Dimension::Literal(stored.modeled)),
+        ..ThreadSpec::new()
     }
 }
 

@@ -3,7 +3,7 @@ id = "sldprt"
 name = "SolidWorks"
 scopes = ["sldprt"]
 codec = "SldprtCodec"
-extensions = ["sldprt", "sldasm"]
+extensions = ["sldprt", "sldasm", "slddrw"]
 
 [write]
 extensions = ["sldprt", "sldasm"]

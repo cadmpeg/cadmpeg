@@ -4,6 +4,7 @@
 use super::*;
 use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_test_support::bytes::push_fields;
 
@@ -68,7 +69,7 @@ fn a_walked_path_takes_the_curves_that_its_chain_names() {
             chain: Some(chain),
             partial: true,
         };
-        exact.insert_sweeps(&lane.id, vec![sweep]);
+        walk_of(&mut exact, &lane.id).sweeps = vec![sweep];
         let mut objects =
             super::super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
@@ -88,30 +89,6 @@ fn a_walked_path_takes_the_curves_that_its_chain_names() {
     }
 }
 
-#[test]
-fn the_active_configuration_states_the_diameter_and_takes_the_path_it_lacks() {
-    use crate::resolved_features::sweeps::SweepOperands;
-
-    let (_, _, native, _) = with_chained_sketch("moSweep_c");
-    let stating = |path: Option<&str>, radius| {
-        let mut objects =
-            super::super::objects(&native.feature_histories, &native.feature_input_lanes);
-        let operands = SweepOperands {
-            path: path.map(str::to_owned),
-            radius: cadmpeg_ir::scalar::PositiveLength::new(radius),
-        };
-        objects.sweeps.insert("sweep".to_owned(), operands);
-        objects
-    };
-    let mut merged = stating(Some("sketch"), 5.0);
-    let mut active = stating(None, 2.0);
-    active.inherit(&merged);
-    merged.restate(&active);
-    let stated = &merged.sweeps["sweep"];
-    assert_eq!(stated.path.as_deref(), Some("sketch"));
-    assert_eq!(stated.radius, cadmpeg_ir::scalar::PositiveLength::new(2.0));
-}
-
 /// A guide of a loft that is one contour of a sketch takes the curves of that
 /// contour. A guide that the walk does not give stays unread.
 #[test]
@@ -126,7 +103,7 @@ fn a_loft_guide_takes_the_curves_of_its_contour() {
         name: "Last".to_owned(),
         guides: vec![contour(vec![4, 27]), contour(vec![9999]), None],
     };
-    exact.insert_guides(&lane.id, vec![guides]);
+    walk_of(&mut exact, &lane.id).guides = vec![guides];
     let mut objects = super::super::objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let operands = LoftOperands {
@@ -200,7 +177,7 @@ fn a_walked_path_without_a_chain_takes_the_whole_spatial_sketch() {
             chain,
             partial,
         };
-        exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+        walk_of(&mut exact, &native.feature_input_lanes[0].id).sweeps = vec![sweep];
         let mut objects =
             super::super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;

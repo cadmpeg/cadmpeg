@@ -886,29 +886,6 @@ pub(crate) fn point_payload(point: [f64; 3]) -> Vec<u8> {
     payload
 }
 
-pub(crate) fn nurbs_curve_payload(points: [[f64; 3]; 2]) -> Vec<u8> {
-    let mut payload = vec![0x10];
-    payload.extend(3_i32.to_le_bytes());
-    payload.extend(0_i32.to_le_bytes());
-    payload.extend(2_i32.to_le_bytes());
-    payload.extend(2_i32.to_le_bytes());
-    payload.extend(0_i32.to_le_bytes());
-    payload.extend(0_i32.to_le_bytes());
-    for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 1.0] {
-        payload.extend(value.to_le_bytes());
-    }
-    payload.extend(2_i32.to_le_bytes());
-    payload.extend(0.0_f64.to_le_bytes());
-    payload.extend(1.0_f64.to_le_bytes());
-    payload.extend(2_i32.to_le_bytes());
-    for point in points {
-        for value in point {
-            payload.extend(value.to_le_bytes());
-        }
-    }
-    payload
-}
-
 pub(crate) fn circle_payload() -> Vec<u8> {
     let mut payload = vec![0x10];
     for value in [

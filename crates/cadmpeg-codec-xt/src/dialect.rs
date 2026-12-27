@@ -8,8 +8,8 @@
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::file::{TransmitFile, TransmitFileForm};
-use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::{Carrier, OwnedSchemaToken};
 
 use crate::loss::XtLossCode;

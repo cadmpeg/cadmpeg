@@ -9,9 +9,7 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::report::{loss::LossCategory, Severity};
 
 use crate::test_support::test_a5a8::a8_catpart;
@@ -234,12 +232,14 @@ fn e5_pipeline_uses_the_coherent_record_stream_over_the_nested_spine() {
 
     let result = decode(bytes);
     assert!(result.report().geometry_transferred());
-    assert!(result.ir().geometry.curves.iter().any(|curve| {
-        matches!(
-            curve.geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-        )
-    }));
+    let [surface] = result.ir().geometry.surfaces.as_slice() else {
+        panic!("one carrier");
+    };
+    assert!(matches!(
+        surface.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
+    ));
+    assert!(result.ir().geometry.curves.is_empty());
     assert!(result.report().notes.iter().any(|note| note.contains("E5")));
     assert_valid(&result);
 }
@@ -248,7 +248,7 @@ fn e5_pipeline_uses_the_coherent_record_stream_over_the_nested_spine() {
 fn e5_unclosed_result_transfers_the_nested_fbb_spine() {
     let bytes = with_e5_preamble(fbb_only_quad_catpart());
     let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
+        crate::families::scan::FamilyScan::read(ctx, bytes.clone())
     })
     .expect("scan the container");
     assert_eq!(scan.variant, Variant::E5Stream);
@@ -399,6 +399,7 @@ fn container_only_raw_payload_refuses_retained_bytes_before_copy() {
     let bytes = standard_catpart();
     let retained_len = crate::test_support::scan_service(bytes.clone())
         .brep
+        .as_ref()
         .expect("standard B-rep")
         .len();
     let mut cap = u64::try_from(retained_len - 1).expect("small fixture");
@@ -450,6 +451,7 @@ fn full_route_raw_payload_refuses_retained_bytes_before_copy() {
     let bytes = standard_catpart();
     let retained_len = crate::test_support::scan_service(bytes.clone())
         .brep
+        .as_ref()
         .expect("standard B-rep")
         .len();
     let mut options = DecodeOptions::default();

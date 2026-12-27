@@ -167,6 +167,9 @@ fn an_arc_box_reaches_the_axis_points_that_the_arc_passes() {
             assert!((found - wanted).abs() <= EPS_CHORD_DISTANCE, "{segment:?}");
         }
     }
+    let [low, high] = arc(6.0, 1.0 + TAU).bounds();
+    assert_eq!(high.u, 2.0);
+    assert!(low.u > 1.5 && low.v < 2.0 && high.v > 2.8);
     assert_eq!(
         arc(0.3, 0.3 + TAU).bounds(),
         [Point2::new(0.0, 1.0), Point2::new(2.0, 3.0)]

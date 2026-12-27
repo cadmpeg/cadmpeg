@@ -558,7 +558,7 @@ Spec §6.3 · layout: byte offsets · size: 6 B
 The counted description starts immediately after this fixed prefix. Its byte length excludes the prefix and the following counted schema.
 
 Parsed by:
-- `crates/cadmpeg-parasolid/src/xt/stream.rs`
+- `crates/cadmpeg-parasolid/src/stream.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -572,7 +572,7 @@ Spec §4.2 · layout: byte offsets · size: 21 B
 Relative to the endpoint of the five variable-width XMT indices, excluding the type tag and first-use schema information.
 
 Parsed by:
-- `crates/cadmpeg-parasolid/src/deltas/pmark_state.rs`
+- `crates/cadmpeg-parasolid/src/records/deltas/pmark_state.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

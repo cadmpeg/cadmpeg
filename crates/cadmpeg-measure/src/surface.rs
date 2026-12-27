@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::source_fidelity::SourceFidelity;
 use cadmpeg_ir::transform::Transform;
 
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::{Carrier, Sources};
 use crate::failure::{settle, Missing, Outcome};
 use crate::owners::Owners;
