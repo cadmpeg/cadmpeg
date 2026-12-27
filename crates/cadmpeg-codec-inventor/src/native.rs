@@ -412,7 +412,7 @@ impl DatabaseReferenceRecord {
 
 /// One `AmRx` component instance record: an occurrence of a schema-26
 /// assembly.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ComponentInstanceRecord {
     pub(crate) id: String,
     pub(crate) segment_token: String,
@@ -422,6 +422,8 @@ pub(crate) struct ComponentInstanceRecord {
     /// The database-reference index of the component reference record that
     /// `component_reference` selects, when it selects one.
     pub(crate) reference_index: Option<u32>,
+    #[serde(flatten, with = "crate::compact_matrix::assembly_wire")]
+    pub(crate) transform: crate::compact_matrix::CompactMatrix,
     pub(crate) occurrence_id: u32,
     pub(crate) occurrence_key: u32,
     pub(crate) instance_number: u32,

@@ -145,7 +145,7 @@ fn closed_spline_geometry_projects_without_fit_points_as_endpoints() {
         id: super::super::entity_id(&raw).expect("synthetic spline fixture"),
         sketch: mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#segment-2"),
         curve,
-        construction: false,
+        construction: Some(false),
         native_ref: Some(raw.id()),
         endpoint_refs: Vec::new(),
     };
@@ -207,7 +207,7 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         id: entity(7),
         sketch: sketch.clone(),
         curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(cubic)),
-        construction: false,
+        construction: Some(false),
         native_ref: Some("inventor:pmdc:sketch-entity#segment-7".to_owned()),
         endpoint_refs: Vec::new(),
     };
@@ -217,7 +217,7 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(
             cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, v)).expect("point"),
         )),
-        construction: false,
+        construction: Some(false),
         native_ref: Some("inventor:pmdc:sketch-entity#segment-3".to_owned()),
         endpoint_refs: Vec::new(),
     };

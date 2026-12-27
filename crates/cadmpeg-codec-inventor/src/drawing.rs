@@ -148,12 +148,10 @@ impl Inventory<'_> {
 
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
-        if self.segment_count != 0 {
-            losses.push(InventorLossCode::DrawingNativeOnly.note(format!(
+        losses.extend(InventorLossCode::DrawingNativeOnly.counted(self.segment_count, |count| format!(
                 "{} drawing segments and {} records remain native; drawing semantics are unresolved",
-                self.segment_count, self.record_count
+                count, self.record_count
             )));
-        }
         losses.extend(self.refusals.iter().cloned());
         losses
     }

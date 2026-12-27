@@ -278,21 +278,21 @@ impl DefinitionPayload {
 }
 
 pub(crate) fn partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.note(format!(
+    crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.counted(count, |count| format!(
         "Transferred {count} Inventor thread annotation(s) with face selections that are native or historical; class, unresolved sizing, handedness, and termination operands remain native."
-    )))
+    ))
 }
 
 pub(crate) fn hole_partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| crate::loss::InventorLossCode::FeatureHoleThreadPartial.note(format!(
+    crate::loss::InventorLossCode::FeatureHoleThreadPartial.counted(count, |count| format!(
         "Transferred {count} Inventor tapped-hole thread note(s) with standard, designation, and class; a minor-diameter or pitch reading that fails its check remains native."
-    )))
+    ))
 }
 
 pub(crate) fn layout_native_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| crate::loss::InventorLossCode::FeatureThreadDefinitionLayoutNative.note(format!(
+    crate::loss::InventorLossCode::FeatureThreadDefinitionLayoutNative.counted(count, |count| format!(
         "Retained {count} Inventor thread-definition record(s) whose payload does not consume exactly under the stated grammar; they stay native."
-    )))
+    ))
 }
 
 #[cfg(test)]
