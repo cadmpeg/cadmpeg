@@ -7,7 +7,9 @@ use crate::design_v11::StateTailsIndex;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
-use cadmpeg_f3d_native::records::feature::thread::{DesignThreadLayout, DesignThreadOwners};
+use cadmpeg_f3d_native::records::feature::thread::{
+    DesignThreadGroupSource, DesignThreadLayout, DesignThreadOwners,
+};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
@@ -24,7 +26,7 @@ pub(super) fn construction() -> DesignThreadConstruction {
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
         "modeled": true, "angle": 60.0, "full_length": true,
-        "end": "high", "layout": "stated", "hand": "left", "face_group_record_indices": [100]
+        "end": "high", "layout": "stated", "hand": "left", "face_group_source": "record", "face_group_record_indices": [100]
     }))
     .unwrap()
 }
@@ -75,6 +77,7 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
     let ownerless = groups_alone(&stored);
     assert!(ownerless.complete());
     assert!(ownerless.noted(F3dLossCode::ThreadFullLengthAssumed));
+    assert!(inferred(&ownerless, "value.spec.length"));
     assert_eq!(
         stated_thread(&ownerless).spec.length,
         Some(ThreadLength::Full)
@@ -400,7 +403,7 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
         "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
         "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
         "modeled": false, "angle": 60.0, "full_length": true,
-        "end": "high", "layout": "stated", "hand": "right", "face_group_record_indices": [10]
+        "end": "high", "layout": "stated", "hand": "right", "face_group_source": "record", "face_group_record_indices": [10]
     }))
     .unwrap();
     let projected = spec(&construction, Hand::Right, None);
@@ -549,19 +552,15 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
         )
         .unwrap()
     };
-    for (end, assumed, name) in [
-        (DesignThreadEnd::High, false, "high"),
-        (DesignThreadEnd::Low, true, "low"),
+    for (end, layout, name) in [
+        (DesignThreadEnd::High, DesignThreadLayout::Stated, "high"),
+        (DesignThreadEnd::Low, DesignThreadLayout::Assumed, "low"),
     ] {
         let mut stored = construction();
         stored.hole = Some(located);
         stored.full_length = false;
         stored.end = end;
-        stored.layout = if assumed {
-            DesignThreadLayout::Assumed
-        } else {
-            DesignThreadLayout::Stated
-        };
+        stored.layout = layout;
         let thread = referring(
             scope_at(DesignScopePayload::Thread(Some(stored)), 40),
             &[41],
@@ -580,7 +579,7 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
             hole.native_options[&cadmpeg_ir::codec_name!("f3d:thread_end")],
             NativeOption::Text(Dimension::Literal(NonBlankString::new(name).unwrap()))
         );
-        assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
+        assert!(stated.noted(F3dLossCode::ThreadEndAssumed));
     }
 }
 
@@ -673,14 +672,15 @@ fn assumed_layout() -> DesignThreadConstruction {
     stored
 }
 
+fn inferred(stated: &Stated, field: &str) -> bool {
+    stated
+        .marks
+        .iter()
+        .any(|mark| mark.exactness == Exactness::Inferred && mark.field.ends_with(field))
+}
+
 #[test]
 fn a_hand_read_from_the_helical_faces_is_inferred() {
-    let inferred = |stated: &Stated, field: &str| {
-        stated
-            .marks
-            .iter()
-            .any(|mark| mark.exactness == Exactness::Inferred && mark.field.ends_with(field))
-    };
     let mut alone = document(&assumed_layout());
     add_helical_body(&mut alone.ir, "only", Hand::Left);
     let stated = alone.stated();
@@ -718,4 +718,37 @@ fn a_thread_takes_its_hand_from_the_faces_of_its_own_bodies() {
         stated_thread(&document.stated()).spec.hand,
         Some(Hand::Left)
     );
+}
+
+#[test]
+fn an_assumed_member_of_a_thread_with_a_hole_is_inferred() {
+    let stated = |external: bool, modeled: bool| {
+        let mut stored = construction();
+        stored.external = external;
+        stored.modeled = modeled;
+        stored.hole = Some(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
+        let stated = Document::new([
+            scope(DesignFeatureKind::Hole),
+            scope_at(DesignScopePayload::Thread(Some(stored)), 40),
+        ])
+        .stated();
+        ["value.thread.hand", "value.thread.length"].map(|field| inferred(&stated, field))
+    };
+    assert_eq!(stated(false, true), [true, false]);
+    assert_eq!(stated(true, false), [false, true]);
+    assert_eq!(stated(false, false), [false, false]);
+}
+
+#[test]
+fn the_face_of_a_thread_whose_groups_come_from_the_reference_table_is_inferred() {
+    let mut stored = construction();
+    assert!(!inferred(&document(&stored).stated(), "value.face"));
+    stored.face_group_source = DesignThreadGroupSource::ReferenceTable;
+    assert!(inferred(&document(&stored).stated(), "value.face"));
+    stored.face_group_record_indices.clear();
+    let faceless = document(&stored).stated();
+    assert!(faceless.lost("the threaded face") && !inferred(&faceless, "value.face"));
 }

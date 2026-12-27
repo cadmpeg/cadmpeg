@@ -51,6 +51,16 @@ pub enum DesignThreadLayout {
     Assumed,
 }
 
+/// Where the face-selection groups of a Thread come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesignThreadGroupSource {
+    /// The group list of the record.
+    Record,
+    /// The reference table of the scope, in place of the record (DR-142).
+    ReferenceTable,
+}
+
 /// The parameter-owner records that the trailer of a Thread scope names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +107,8 @@ pub struct DesignThreadConstruction {
     pub layout: DesignThreadLayout,
     /// The turning sense that the record stores.
     pub hand: Hand,
+    /// Where the face-selection groups come from.
+    pub face_group_source: DesignThreadGroupSource,
     /// The face-selection groups, in selection order.
     pub face_group_record_indices: Vec<u32>,
 }
@@ -126,6 +138,22 @@ impl DesignThreadConstruction {
     /// settle it (DR-142).
     pub fn layout_assumed(&self) -> bool {
         self.layout == DesignThreadLayout::Assumed
+    }
+
+    /// Whether the face-selection groups come from the scope reference table.
+    pub fn groups_from_table(&self) -> bool {
+        self.face_group_source == DesignThreadGroupSource::ReferenceTable
+    }
+
+    /// Whether the full length of an external thread with a Hole is read as in
+    /// every other thread (DR-142).
+    pub fn full_length_assumed(&self) -> bool {
+        self.external && self.full_length && self.hole.is_some()
+    }
+
+    /// Whether the end is read as in type version `5` without a Hole (DR-142).
+    pub fn end_assumed(&self) -> bool {
+        self.layout_assumed() || self.hole.is_some()
     }
 
     /// Whether the record does not settle the turning sense: in an assumed
@@ -290,7 +318,7 @@ impl Serialize for DesignThreadConstruction {
             .ok_or_else(|| serde::ser::Error::custom("nominal_size_text is not a positive size"))?;
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            18 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
+            19 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
         )?;
         fields.serialize_field("external", &self.external)?;
         fields.serialize_field("class", self.class.as_str())?;
@@ -316,6 +344,7 @@ impl Serialize for DesignThreadConstruction {
         fields.serialize_field("end", &self.end)?;
         fields.serialize_field("layout", &self.layout)?;
         fields.serialize_field("hand", &self.hand)?;
+        fields.serialize_field("face_group_source", &self.face_group_source)?;
         fields.serialize_field("face_group_record_indices", &self.face_group_record_indices)?;
         fields.end()
     }
@@ -378,6 +407,8 @@ struct DesignThreadConstructionWire {
     layout: DesignThreadLayout,
     /// The turning sense that the record stores.
     hand: Hand,
+    /// Where the face-selection groups come from.
+    face_group_source: DesignThreadGroupSource,
     /// The face-selection groups, in selection order.
     face_group_record_indices: Vec<u32>,
 }
@@ -427,6 +458,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             owners: value.owners,
             layout: value.layout,
             hand: value.hand,
+            face_group_source: value.face_group_source,
             face_group_record_indices: value.face_group_record_indices,
         })
     }

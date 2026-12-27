@@ -264,6 +264,8 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             owners: None,
             end: cadmpeg_f3d_native::records::feature::thread::DesignThreadEnd::High,
             layout: cadmpeg_f3d_native::records::feature::thread::DesignThreadLayout::Stated,
+            face_group_source:
+                cadmpeg_f3d_native::records::feature::thread::DesignThreadGroupSource::Record,
             hand: cadmpeg_ir::design::options::Hand::Right,
         });
     }
@@ -488,7 +490,7 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
                     "major_diameter": 0.7866, "minor_diameter": 0.6466,
                     "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
                     "angle": 60.0, "full_length": true, "end": "high", "layout": "stated", "hand": "right",
-                    "face_group_record_indices": [100]
+                    "face_group_source": "record", "face_group_record_indices": [100]
                 }))
                 .unwrap();
             construction.diameters = DesignThreadDiameters::new(0.7866, 0.6466, 0.7188).unwrap();

@@ -82,9 +82,6 @@ pub(super) enum ThreadRefusal {
     Prefix,
     /// The members after the side byte read in no layout.
     Members,
-    /// Neither the record nor the scope reference table gives the face-selection
-    /// groups.
-    References,
 }
 
 impl std::fmt::Display for ThreadRefusal {
@@ -94,9 +91,6 @@ impl std::fmt::Display for ThreadRefusal {
             Self::Prefix => f.write_str("the bytes before its thread class do not read"),
             Self::Members => f.write_str(
                 "its members from the thread class through the pitch diameter do not read",
-            ),
-            Self::References => f.write_str(
-                "neither the record nor the reference table of the scope gives its face-selection groups",
             ),
         }
     }
@@ -152,9 +146,6 @@ pub(super) struct StoredThread {
     hand: Option<Hand>,
     /// Whether each member before the zero block reads.
     complete: bool,
-    /// Whether the scope reference table gives the face-selection groups in
-    /// place of the record.
-    groups_from_table: bool,
 }
 
 /// The type of a Thread scope record.
@@ -270,10 +261,17 @@ pub(super) fn stored_thread(
         if version != ThreadVersion::Stated {
             stored.construction.layout = thread::DesignThreadLayout::Assumed;
         }
-        stored.groups_from_table |= !stored.construction.groups_hold(scope)
+        let contradicted = !stored.construction.groups_hold(scope)
             || (stored.complete
-                && table_groups(&stored, scope, owners)
-                    .is_some_and(|table| !stored.construction.names_the_groups(&table)));
+                && table_groups(&stored, scope, owners).is_some_and(|table| {
+                    stored
+                        .entries
+                        .is_none_or(|count| count == 0 || count == table.len())
+                        && !stored.construction.names_the_groups(&table)
+                }));
+        if contradicted {
+            stored.construction.face_group_source = thread::DesignThreadGroupSource::ReferenceTable;
+        }
         Some((layout, stored))
     });
     let first = |holds: &dyn Fn(Layout, &StoredThread) -> bool| {
@@ -288,20 +286,21 @@ pub(super) fn stored_thread(
                 .is_some_and(|(_, stored)| stored.complete || !complete)
         })
     };
-    let place = first(&|_, stored| !stored.groups_from_table && !stored.owner_missing)
-        .or_else(|| first(&|_, stored| !stored.groups_from_table))
-        .or_else(|| first(&|layout, _| Some(layout) == version.layout()))
-        .or_else(|| last(true))
-        .or_else(|| last(false))
-        .ok_or(ThreadRefusal::Members)?;
+    let place =
+        first(&|_, stored| !stored.construction.groups_from_table() && !stored.owner_missing)
+            .or_else(|| first(&|_, stored| !stored.construction.groups_from_table()))
+            .or_else(|| first(&|layout, _| Some(layout) == version.layout()))
+            .or_else(|| last(true))
+            .or_else(|| last(false))
+            .ok_or(ThreadRefusal::Members)?;
     let (_, mut stored) = read
         .into_iter()
         .nth(place)
         .flatten()
         .ok_or(ThreadRefusal::Members)?;
-    if stored.groups_from_table {
+    if stored.construction.groups_from_table() {
         stored.construction.face_group_record_indices =
-            table_groups(&stored, scope, owners).ok_or(ThreadRefusal::References)?;
+            table_groups(&stored, scope, owners).unwrap_or_default();
     }
     Ok(stored)
 }
@@ -326,11 +325,7 @@ fn table_groups(
         .filter(|record| !named.contains(record))
         .collect::<Vec<_>>();
     let groups = pairs.iter().step_by(2).copied().collect::<Vec<_>>();
-    let entries = stored.entries.filter(|count| *count != 0);
-    (!groups.is_empty()
-        && pairs.len().is_multiple_of(2)
-        && entries.is_none_or(|count| count == groups.len()))
-    .then_some(groups)
+    (!groups.is_empty() && pairs.len().is_multiple_of(2)).then_some(groups)
 }
 
 /// The angle between the flanks and the offset of the side byte.
@@ -459,7 +454,12 @@ fn thread_members(
                 thread::DesignThreadLayout::Stated
             },
             hand: tail.hand.unwrap_or(Hand::Right),
-            face_group_record_indices: groups.clone().unwrap_or_default(),
+            face_group_source: if groups.is_some() {
+                thread::DesignThreadGroupSource::Record
+            } else {
+                thread::DesignThreadGroupSource::ReferenceTable
+            },
+            face_group_record_indices: groups.unwrap_or_default(),
         },
         entries,
         named_owners: tail.owners,
@@ -467,7 +467,6 @@ fn thread_members(
             && (tail.owner_unread || length.or(offset).is_some() || !full_length),
         hand: tail.hand,
         complete: tail.complete,
-        groups_from_table: groups.is_none(),
     })
 }
 
@@ -623,7 +622,7 @@ pub(super) fn thread_losses(
             scope.id
         )))
     } else {
-        (construction.external && construction.full_length && construction.hole.is_some()).then(|| {
+        construction.full_length_assumed().then(|| {
             crate::loss::F3dLossCode::ThreadFullLengthAssumed.note(format!(
                 "Thread scope {} is external, names a Hole and stores full-length flag 1; it is read as a thread along the full face length, as in a thread without a Hole (DR-142).",
                 scope.id
@@ -645,9 +644,9 @@ pub(super) fn thread_losses(
             },
         )
     };
-    let groups = stored.groups_from_table.then(|| {
+    let groups = stored.construction.groups_from_table().then(|| {
         crate::loss::F3dLossCode::ThreadFaceGroupsAssumed.note(format!(
-            "Thread scope {} stores face-selection groups that do not read or that disagree with its reference table; the groups are read as the first record of each pair of references that the table lists beside the owners and the Hole (DR-142).",
+            "Thread scope {} stores face-selection groups that do not read or that disagree with its reference table; the groups are read as the first record of each pair of references that the table lists beside the owners and the Hole, and none is read where the table has no such pairs (DR-142).",
             scope.id
         ))
     });

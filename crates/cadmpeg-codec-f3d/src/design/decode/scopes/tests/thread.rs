@@ -584,13 +584,10 @@ fn the_reference_table_gives_the_groups_that_it_does_not_list() {
         assert_eq!(read(&more), Ok((vec![101, 105, 109], true)));
         let trailing = [101, 102, 200, 106, OFFSET_OWNER, LENGTH_OWNER];
         assert_eq!(read(&trailing), Ok((vec![101, 200], true)));
-        assert_eq!(
-            read(&[OFFSET_OWNER, LENGTH_OWNER]),
-            Err(ThreadRefusal::References)
-        );
+        assert_eq!(read(&[OFFSET_OWNER, LENGTH_OWNER]), Ok((Vec::new(), true)));
         assert_eq!(
             read(&[101, 102, 200, OFFSET_OWNER, LENGTH_OWNER]),
-            Err(ThreadRefusal::References)
+            Ok((Vec::new(), true))
         );
     }
     let repeated = Record {
@@ -987,6 +984,7 @@ fn a_face_entry_count_or_the_modeled_flag_states_a_modeled_thread() {
             let without_state = scope(&record.table());
             (
                 stored.construction.modeled,
+                stored.construction.face_group_record_indices.clone(),
                 thread_losses(&without_state, &stored, &owners(0.0, 2.0))
                     .map(|loss| loss.code)
                     .collect::<Vec<_>>(),
@@ -996,14 +994,19 @@ fn a_face_entry_count_or_the_modeled_flag_states_a_modeled_thread() {
     let layout = F3dLossCode::ThreadLayoutAssumed.kind();
     let assumed = vec![layout.clone(), F3dLossCode::ThreadModeledFlagAssumed.kind()];
     let absent = vec![F3dLossCode::ThreadModeledEntriesAbsent.kind()];
-    assert_eq!(read(None, 0), Some((false, assumed)));
-    assert_eq!(read(None, 1), Some((true, vec![layout])));
-    assert_eq!(read(Some(0), 0), Some((false, Vec::new())));
-    assert_eq!(read(Some(0), 1), Some((true, absent)));
-    assert_eq!(read(Some(2), 0), Some((true, Vec::new())));
-    assert_eq!(read(Some(2), 1), Some((true, Vec::new())));
-    assert_eq!(read(Some(1), 1), None);
-    assert_eq!(read(Some(3), 1), None);
+    assert_eq!(read(None, 0), Some((false, vec![101, 105], assumed)));
+    assert_eq!(read(None, 1), Some((true, vec![101, 105], vec![layout])));
+    assert_eq!(read(Some(0), 0), Some((false, vec![101, 105], Vec::new())));
+    assert_eq!(read(Some(0), 1), Some((true, vec![101, 105], absent)));
+    assert_eq!(read(Some(2), 0), Some((true, vec![101, 105], Vec::new())));
+    assert_eq!(read(Some(2), 1), Some((true, vec![101, 105], Vec::new())));
+    let table = vec![F3dLossCode::ThreadFaceGroupsAssumed.kind()];
+    for count in [1, 3] {
+        assert_eq!(
+            read(Some(count), 1),
+            Some((true, vec![101, 105], table.clone()))
+        );
+    }
     assert_eq!(read(None, 2), None);
 }
 
@@ -1144,7 +1147,6 @@ fn each_refused_stage_names_its_cause_in_the_unresolved_loss() {
     for (refusal, cause) in [
         (ThreadRefusal::Prefix, "before its thread class"),
         (ThreadRefusal::Members, "do not read"),
-        (ThreadRefusal::References, "nor the reference table"),
     ] {
         let loss = thread_construction_loss(&bytes, &table, refusal).expect("loss");
         assert_eq!(loss.code, F3dLossCode::ThreadConstructionUnresolved.kind());

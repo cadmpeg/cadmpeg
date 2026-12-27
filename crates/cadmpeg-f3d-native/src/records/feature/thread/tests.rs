@@ -7,7 +7,7 @@ use crate::records::feature::thread::{
 use cadmpeg_core::serde_erase::json;
 
 fn thread_wire() -> serde_json::Value {
-    cadmpeg_core::json!({"external":true, "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "full_length":true, "end": "high", "layout": "stated", "hand": "right", "face_group_record_indices":[10]})
+    cadmpeg_core::json!({"external":true, "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "full_length":true, "end": "high", "layout": "stated", "hand": "right", "face_group_source": "record", "face_group_record_indices":[10]})
 }
 
 #[test]
@@ -94,6 +94,10 @@ fn the_side_the_hand_and_the_layout_flag_are_required_and_round_trip() {
         ("external", cadmpeg_core::json!([false, true])),
         ("end", cadmpeg_core::json!(["high", "low"])),
         ("layout", cadmpeg_core::json!(["stated", "assumed"])),
+        (
+            "face_group_source",
+            cadmpeg_core::json!(["record", "reference_table"]),
+        ),
         ("hand", cadmpeg_core::json!(["left", "right"])),
     ] {
         for value in values.as_array().unwrap() {

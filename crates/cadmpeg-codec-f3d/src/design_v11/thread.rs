@@ -47,12 +47,15 @@ pub(super) fn thread(
         stored.face_group_record_indices.iter().copied(),
         "the threaded face",
     );
+    if stored.groups_from_table() && !stored.face_group_record_indices.is_empty() {
+        source.mark("value.face", Exactness::Inferred);
+    }
     let length = length_owner(source.scope, source.read).and_then(|record| {
         source.scalar(record, Quantity::LENGTH, |value| {
             PositiveLength::new(value * MM_PER_CM)
         })
     });
-    let length = extent(stored, length, source.scope, source);
+    let length = extent(stored, length, source.scope, "value.spec.length", source);
     if length.is_none() {
         source.unstated("the length");
     }
@@ -87,7 +90,7 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         let literal = PositiveLength::new(value)?;
         Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
     });
-    let length = extent(stored, length, scope, source);
+    let length = extent(stored, length, scope, "value.thread.length", source);
     if length.is_none() {
         source.unstated("the length of the thread");
     }
@@ -260,19 +263,25 @@ fn length_owner(scope: &DesignParameterScope, read: &Read<'_>) -> Option<u32> {
 /// The full length where the thread stores that choice, else `length`. A
 /// thread of `scope` that names no two owners, and whose reference table lists
 /// face-selection groups alone, is assumed to have the full length.
+/// `length_field` is marked as inferred where the full length is assumed.
 fn extent(
     stored: &DesignThreadConstruction,
     length: Option<Dimension<PositiveLength>>,
     scope: &DesignParameterScope,
+    length_field: &'static str,
     source: &mut Source<'_>,
 ) -> Option<ThreadLength> {
     if stored.full_length {
+        if stored.full_length_assumed() {
+            source.mark(length_field, Exactness::Inferred);
+        }
         return Some(ThreadLength::Full);
     }
     if let Some(length) = length {
         return Some(ThreadLength::Blind(length));
     }
     (stored.owners.is_none() && stored.table_lists_groups_alone(scope)).then(|| {
+        source.mark(length_field, Exactness::Inferred);
         source.assume(
             F3dLossCode::ThreadFullLengthAssumed,
             "its thread stores full-length flag 0 and its scope reference table lists face-selection groups alone; it is read as a thread along the full face length (DR-142)",
@@ -289,11 +298,11 @@ fn measured_end(
         DesignThreadEnd::High => cadmpeg_core::nonblank_literal!("high"),
         DesignThreadEnd::Low => cadmpeg_core::nonblank_literal!("low"),
     };
-    if stored.layout_assumed() {
+    if stored.end_assumed() {
         source.assume(
             F3dLossCode::ThreadEndAssumed,
             format_args!(
-                "its length is read as measured from the {} end of its face, which its second marker byte states in type version 5 (DR-142)",
+                "its length is read as measured from the {} end of its face, which its second marker byte states in a thread of type version 5 without a Hole (DR-142)",
                 text.as_str()
             ),
         );

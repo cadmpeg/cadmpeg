@@ -127,6 +127,8 @@ fn the_hole_of_a_thread_is_a_related_record() {
         owners: None,
         end: cadmpeg_f3d_native::records::feature::thread::DesignThreadEnd::High,
         layout: cadmpeg_f3d_native::records::feature::thread::DesignThreadLayout::Stated,
+        face_group_source:
+            cadmpeg_f3d_native::records::feature::thread::DesignThreadGroupSource::Record,
         hand: cadmpeg_ir::design::options::Hand::Right,
     };
     let mut scope = DesignParameterScope::try_empty(
@@ -164,7 +166,7 @@ fn a_thread_with_owners_retains_the_hole_header_outside_its_reference_table() {
         "full_length": false,
         "trailing_reference_record_index": 90, "trailing_reference_offset": 160,
         "owners": {"length_record_index": 104, "offset_record_index": 101},
-        "end": "high", "layout": "stated", "hand": "right", "face_group_record_indices": [109]
+        "end": "high", "layout": "stated", "hand": "right", "face_group_source": "record", "face_group_record_indices": [109]
     }))
     .unwrap();
     let mut scope = DesignParameterScope::try_empty(

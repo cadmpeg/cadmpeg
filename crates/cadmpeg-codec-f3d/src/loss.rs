@@ -331,8 +331,9 @@ pub(crate) enum F3dLossCode {
     /// in every other Thread, or a Thread with flag `0` and no owner is read as
     /// one along the full face length.
     ThreadFullLengthAssumed,
-    /// The second marker byte of a Thread in an assumed layout is read as the
-    /// end of the face that its length starts from.
+    /// The second marker byte of a Thread in an assumed layout, or of a Thread
+    /// that names a Hole, is read as the end of the face that its length starts
+    /// from.
     ThreadEndAssumed,
     /// A Thread scope of an assumed layout without face entries stores modeled
     /// flag `0`, which is read as a cosmetic thread.
@@ -348,7 +349,7 @@ pub(crate) enum F3dLossCode {
     /// is read as right-handed.
     ThreadHandAssumed,
     /// The face-selection groups of a Thread scope come from its reference table
-    /// in place of its record.
+    /// in place of its record, or neither gives them.
     ThreadFaceGroupsAssumed,
     /// A Thread scope stores a null owner that its other members require, or an
     /// owner reference that does not read, or
