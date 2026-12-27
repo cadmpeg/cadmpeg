@@ -3730,11 +3730,11 @@ fn build_one(
                     face_unstated = true;
                     shell_unstated = true;
                     if let Some(bound_failure) = bound_failure {
-                        first_bound_failure.get_or_insert(bound_failure);
                         losses.push(StepLossCode::DecodeWarning.note(format!(
                             "STEP topology root #{id} omitted loop bound #{bound_step}: {} #{}",
                             bound_failure.carrier_kind, bound_failure.record_id
                         )));
+                        first_bound_failure.get_or_insert(bound_failure);
                     }
                 }
             }

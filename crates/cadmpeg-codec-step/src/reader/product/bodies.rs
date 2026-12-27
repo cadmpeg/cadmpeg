@@ -154,38 +154,39 @@ impl<'a> RepresentationOwnership<'a> {
         if let Some(&id) = self.unowned_index.get(&root) {
             return Ok(id);
         }
-        let (mut frames, mut reps, mut places) = (Vec::new(), Vec::new(), BTreeMap::new());
+        let mut frames: Vec<(usize, usize, usize, usize, usize, usize)> = Vec::new();
+        let (mut reps, mut places) = (Vec::new(), BTreeMap::new());
         let (mut bodies, mut mapped, mut related) = (Vec::new(), Vec::new(), Vec::new());
         let (mut merged, mut links) = (Vec::new(), vec![root]);
         let mut last_id = 0;
         loop {
             if let Some(frame) = frames.last().copied() {
                 if links.len() == frame.4 {
-                    let (mut b, mut m, mut r, mut c) = (
+                    let (mut own_bodies, mut own_mapped, mut own_related, mut own_merged) = (
                         bodies.split_off(frame.1),
                         mapped.split_off(frame.2),
                         related.split_off(frame.3),
                         merged.split_off(frame.5),
                     );
-                    c.sort_unstable();
-                    c.dedup();
-                    for child in c {
-                        let s = &self.unowned_sets[child];
-                        b.extend(s.bodies.iter().cloned());
-                        m.extend_from_slice(&s.mapped_owned);
-                        r.extend_from_slice(&s.related_owned);
+                    own_merged.sort_unstable();
+                    own_merged.dedup();
+                    for child in own_merged {
+                        let summary = &self.unowned_sets[child];
+                        own_bodies.extend(summary.bodies.iter().cloned());
+                        own_mapped.extend_from_slice(&summary.mapped_owned);
+                        own_related.extend_from_slice(&summary.related_owned);
                     }
-                    b.sort_unstable();
-                    b.dedup();
-                    m.sort_unstable();
-                    m.dedup();
-                    r.sort_unstable();
-                    r.dedup();
+                    own_bodies.sort_unstable();
+                    own_bodies.dedup();
+                    own_mapped.sort_unstable();
+                    own_mapped.dedup();
+                    own_related.sort_unstable();
+                    own_related.dedup();
                     last_id = self.unowned_sets.len();
                     self.unowned_sets.push(UnownedSummary {
-                        bodies: b.into(),
-                        mapped_owned: m.into(),
-                        related_owned: r.into(),
+                        bodies: own_bodies.into(),
+                        mapped_owned: own_mapped.into(),
+                        related_owned: own_related.into(),
                     });
                     for rep in reps.drain(frame.0..) {
                         self.unowned_index.insert(rep, last_id);

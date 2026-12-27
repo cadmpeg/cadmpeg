@@ -141,9 +141,9 @@ pub(super) fn decode(
             continue;
         };
         validation_representations.insert(representation_id);
-        let target = match definition {
+        let target = match *definition {
             None => DeclaredTarget::Unresolved,
-            Some(&definition) => {
+            Some(definition) => {
                 if let Some(target) = resolved_targets.get(&definition) {
                     target.clone()
                 } else {
@@ -540,18 +540,19 @@ fn scaled(
         })
     };
     let point_precision = literal_precision.map(|precision| precision * length_scale);
-    let measure = |value: f64, kind: &str| {
-        measure_scale(id, record, exchange, kind, ctx)?
-            .map(|scale| {
-                let value = FiniteReal::new(value * scale).ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "validation measure #{id} is not finite after unit conversion"
-                    ))
-                })?;
-                Ok((value, literal_precision.map(|precision| precision * scale)))
-            })
-            .transpose()
-    };
+    let measure =
+        |value: f64, kind: &str| -> Result<Option<(FiniteReal, Option<f64>)>, CodecError> {
+            measure_scale(id, record, exchange, kind, ctx)?
+                .map(|scale| {
+                    let value = FiniteReal::new(value * scale).ok_or_else(|| {
+                        CodecError::malformed(format_args!(
+                            "validation measure #{id} is not finite after unit conversion"
+                        ))
+                    })?;
+                    Ok((value, literal_precision.map(|precision| precision * scale)))
+                })
+                .transpose()
+        };
     Ok(match stated {
         Stated::Volume(value) => measure(value, "VOLUME_MEASURE")?
             .map(|(value, precision)| (DeclaredQuantity::Volume { value }, precision)),
