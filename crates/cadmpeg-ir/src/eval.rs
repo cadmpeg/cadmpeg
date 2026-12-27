@@ -2505,7 +2505,7 @@ fn nurbs_pcurve_differential_with(
         };
         let (first_basis, second_basis, scale) =
             match nurbs_derivative_bases(scratch, knots, degree, span, t, true) {
-                Ok(NurbsDerivativeBases::Linear(scale)) => {
+                Ok(NurbsDerivativeBases { scale, bases: None }) => {
                     let poles = [
                         pole(span - 1).ok_or(EvaluationFailure::NoValue)?,
                         pole(span).ok_or(EvaluationFailure::NoValue)?,
@@ -2541,10 +2541,9 @@ fn nurbs_pcurve_differential_with(
                             .map(uv),
                     });
                 }
-                Ok(NurbsDerivativeBases::General {
-                    first,
-                    second,
+                Ok(NurbsDerivativeBases {
                     scale,
+                    bases: Some((first, second)),
                 }) => (first, second, scale),
                 Err(EvaluationFailure::NoValue) => {
                     return Ok(point_only(EvaluationFailure::NoValue))
@@ -2658,13 +2657,9 @@ fn nurbs_pcurve_base(
     })
 }
 
-enum NurbsDerivativeBases {
-    Linear(PositiveReal),
-    General {
-        first: decode::SupportValues<f64>,
-        second: decode::SupportValues<f64>,
-        scale: PositiveReal,
-    },
+struct NurbsDerivativeBases {
+    scale: PositiveReal,
+    bases: Option<(decode::SupportValues<f64>, decode::SupportValues<f64>)>,
 }
 
 fn nurbs_derivative_bases(
@@ -2690,10 +2685,9 @@ fn nurbs_derivative_bases(
     let finite = basis::all_finite(scratch, &first).ok_or_else(|| scratch.failure(non_finite))?
         && basis::all_finite(scratch, &second).ok_or_else(|| scratch.failure(non_finite))?;
     if finite {
-        return Ok(NurbsDerivativeBases::General {
-            first,
-            second,
+        return Ok(NurbsDerivativeBases {
             scale: PositiveReal::ONE,
+            bases: Some((first, second)),
         });
     }
     let width = knots[span + 1] - knots[span];
@@ -2703,14 +2697,16 @@ fn nurbs_derivative_bases(
         non_finite
     })?;
     if degree == 1 {
-        return Ok(NurbsDerivativeBases::Linear(scale));
+        return Ok(NurbsDerivativeBases { scale, bases: None });
     }
     let scaled = basis::bspline_basis_scaled_derivatives(scratch, knots, degree, span, t, scale)
         .ok_or(non_finite)?;
-    Ok(NurbsDerivativeBases::General {
-        first: scaled.first,
-        second: if need_second { scaled.second } else { second },
+    Ok(NurbsDerivativeBases {
         scale,
+        bases: Some((
+            scaled.first,
+            if need_second { scaled.second } else { second },
+        )),
     })
 }
 
@@ -3869,7 +3865,7 @@ fn nurbs_curve_poles_derivative_unsettled(
     }
     let (first_basis, second_basis, scale) =
         match nurbs_derivative_bases(scratch, knots, degree, span, t, second)? {
-            NurbsDerivativeBases::Linear(scale) => {
+            NurbsDerivativeBases { scale, bases: None } => {
                 let [x, y, z] = finite_lanes(
                     linear_nurbs_derivative(&basis, poles, span, scale.get(), second)
                         .ok_or(no_value)?,
@@ -3877,10 +3873,9 @@ fn nurbs_curve_poles_derivative_unsettled(
                 .map_err(|_| non_finite)?;
                 return Ok(FiniteVector3::from_components(x, y, z));
             }
-            NurbsDerivativeBases::General {
-                first,
-                second,
+            NurbsDerivativeBases {
                 scale,
+                bases: Some((first, second)),
             } => (first, second, scale),
         };
     let sum = |values: &[f64]| {
@@ -7613,8 +7608,7 @@ impl<'index, 'ir> ModelSurfaceEvaluator<'index, 'ir> {
             admission,
             self.index,
             self.id,
-            u,
-            v,
+            [u, v],
             SurfaceOrder::Point,
             Some(&self.selected),
             |jet| Ok(jet.point),
@@ -7632,8 +7626,7 @@ impl<'index, 'ir> ModelSurfaceEvaluator<'index, 'ir> {
             admission,
             self.index,
             self.id,
-            u,
-            v,
+            [u, v],
             SurfaceOrder::First,
             Some(&self.selected),
             |jet| jet.first_order().partials(),
@@ -7645,8 +7638,7 @@ fn eval_model_surface<'ir, T>(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'ir>,
     surface: &crate::ids::SurfaceId,
-    u: f64,
-    v: f64,
+    [u, v]: [f64; 2],
     order: SurfaceOrder,
     selected: Option<&crate::index::SurfaceLookup<'ir>>,
     finish: impl FnOnce(SurfaceJet) -> Result<T, EvaluationFailure<Point3>>,
@@ -7668,8 +7660,7 @@ pub fn model_surface_point_by_id(
         admission,
         index,
         surface,
-        u,
-        v,
+        [u, v],
         SurfaceOrder::Point,
         None,
         |jet| Ok(jet.point),
@@ -7698,8 +7689,7 @@ pub fn model_surface_partials_by_id(
         admission,
         index,
         surface,
-        u,
-        v,
+        [u, v],
         SurfaceOrder::First,
         None,
         |jet| jet.first_order().partials(),
