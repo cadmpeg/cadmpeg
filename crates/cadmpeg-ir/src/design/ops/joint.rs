@@ -182,8 +182,12 @@ pub fn frame_alignment(
     second: &Transform,
     axis: FrameAxis,
 ) -> Option<Alignment> {
-    let [a, b] = [first, second]
-        .map(|frame| crate::units::UnitVector3::normalized(axis_direction(frame, axis)));
+    let raw_a = axis_direction(first, axis);
+    let raw_b = axis_direction(second, axis);
+    if !raw_a.dot(raw_b).is_finite() {
+        return None;
+    }
+    let [a, b] = [raw_a, raw_b].map(crate::units::UnitVector3::normalized);
     match crate::geometry::parallel::directions(a?, b?, PARALLEL_AXIS_SINE)? {
         crate::topology::Sense::Reversed => Some(Alignment::Opposed),
         crate::topology::Sense::Forward => Some(Alignment::Aligned),

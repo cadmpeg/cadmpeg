@@ -123,6 +123,95 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
     );
 }
 
+fn count_design_occurrences(
+    design: &cadmpeg_ir::document::Design,
+    counts: &mut std::collections::HashMap<String, usize>,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    use cadmpeg_ir::design::selection::{MemberOrder, Picks, Selection};
+    use cadmpeg_ir::design::walk::{Named, Reference, Visit, Walk};
+    let bump = |counts: &mut std::collections::HashMap<String, usize>, id: &str| {
+        if let Some(count) = counts.get_mut(id) {
+            *count += 1;
+        }
+    };
+    struct OccurrenceVisit<'a>(&'a mut std::collections::HashMap<String, usize>);
+    impl<'a> Visit<'a> for OccurrenceVisit<'_> {
+        fn selection<O: MemberOrder>(
+            &mut self,
+            selection: &'a Selection<O>,
+        ) -> Result<(), cadmpeg_core::CodecError> {
+            let mut check = |pick: &cadmpeg_ir::design::selection::Picked| {
+                if let Some(cadmpeg_ir::design::selection::PickContext::Occurrence(path)) =
+                    &pick.context
+                {
+                    for id in path.occurrence_ids().into_iter().flatten() {
+                        if let Some(count) = self.0.get_mut(id.as_str()) {
+                            *count += 1;
+                        }
+                    }
+                }
+            };
+            match &selection.picks {
+                Picks::Named(members) => members.as_slice().iter().for_each(&mut check),
+                Picks::Rule {
+                    terms, excluded, ..
+                } => terms
+                    .iter()
+                    .chain(excluded)
+                    .flat_map(|term| term.members.as_slice())
+                    .for_each(&mut check),
+            }
+            Ok(())
+        }
+        fn reference(&mut self, reference: Reference<'a>) -> Result<(), cadmpeg_core::CodecError> {
+            if reference.kind == Named::Occurrence {
+                if let Some(count) = self.0.get_mut(reference.id) {
+                    *count += 1;
+                }
+            }
+            Ok(())
+        }
+    }
+    for scope in &design.scopes {
+        for id in scope.occurrences.keys() {
+            bump(counts, id.as_str());
+        }
+    }
+    for evaluation in &design.evaluations {
+        for id in evaluation.members.keys() {
+            bump(counts, id.as_str());
+        }
+    }
+    for config in &design.configurations {
+        for (id, ov) in &config.overrides.occurrences {
+            bump(counts, id.as_str());
+            for nested in &ov.nested {
+                for nid in nested.path.occurrence_ids().into_iter().flatten() {
+                    bump(counts, nid.as_str());
+                }
+            }
+        }
+    }
+    for arrangement in &design.arrangements {
+        for nested in &arrangement.nested {
+            for nid in nested.path.occurrence_ids().into_iter().flatten() {
+                bump(counts, nid.as_str());
+            }
+        }
+        for mv in &arrangement.moves {
+            for id in &mv.occurrences {
+                bump(counts, id.as_str());
+            }
+        }
+    }
+    let mut visitor = OccurrenceVisit(counts);
+    for feature in &design.features {
+        feature.walk(ctx, &mut visitor)?;
+    }
+    Ok(())
+}
+
 pub(super) fn part_studio_bodies(model: &mut Model) {
     use cadmpeg_ir::products::owner;
     let rows = &model.ir.model;
@@ -175,10 +264,7 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    if !model.ir.native.is_empty()
-        || model.ir.design != cadmpeg_ir::document::Design::default()
-        || model.ir.process != cadmpeg_ir::document::Process::default()
-    {
+    if !model.ir.native.is_empty() || model.ir.process != cadmpeg_ir::document::Process::default() {
         return;
     }
     let mut counts: std::collections::HashMap<String, usize> = rows
@@ -203,6 +289,7 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             Ok(())
         })
         .is_err()
+        || count_design_occurrences(&model.ir.design, &mut counts, &ctx).is_err()
     {
         return;
     }

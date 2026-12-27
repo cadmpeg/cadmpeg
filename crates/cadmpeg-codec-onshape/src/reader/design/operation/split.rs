@@ -68,7 +68,7 @@ struct ToolQuery<'a> {
     sheets: Option<Vec<usize>>,
 }
 
-impl<'a> ToolQuery<'a> {
+impl ToolQuery<'_> {
     fn non_solid_kind(&self) -> bool {
         matches!(
             self.query["entityType"].as_str(),

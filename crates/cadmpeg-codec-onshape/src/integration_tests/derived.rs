@@ -1189,18 +1189,13 @@ fn derived_fallback_name_does_not_bind_second_body_to_sole_part() {
     use cadmpeg_ir::design::selection::Picks;
     let ref_prefix =
         "references/111111111111111111111111/222222222222222222222222/444444444444444444444444";
-    let step_path = format!("{ref_prefix}/partstudios/444444444444444444444444/export.step");
-    let bodydetails_final =
-        format!("{ref_prefix}/partstudios/444444444444444444444444/bodydetails/1.json");
-    let mut step_data = String::new();
+    let ref_studio = format!("{ref_prefix}/partstudios/444444444444444444444444");
+    let bodydetails_zero = format!("{ref_studio}/bodydetails/0.json");
+    let bodydetails_index = format!("{ref_studio}/bodydetails/index.json");
+    let ref_features = format!("{ref_studio}/features.json");
     let bytes = {
         let base = fixture("derived");
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&base)).unwrap();
-        zip.by_name(&step_path)
-            .unwrap()
-            .read_to_string(&mut step_data)
-            .unwrap();
-        let renamed_step = step_data.replace("PRODUCT('", "PRODUCT('Part 1");
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let opts = zip::write::SimpleFileOptions::default();
         for i in 0..zip.len() {
@@ -1208,22 +1203,20 @@ fn derived_fallback_name_does_not_bind_second_body_to_sole_part() {
             let name = file.name().unwrap().into_owned();
             let mut buf = Vec::new();
             file.read_to_end(&mut buf).unwrap();
-            if name == bodydetails_final {
+            if name == bodydetails_zero {
                 let mut val: Value = json::from_slice(&buf).unwrap();
                 val["bodies"] = json!([{
                     "id":"JHD","type":"SOLID","properties":{"name":"DifferentName"},
                     "edges":[],"faces":[],"vertices":[]
                 }]);
                 buf = json::to_vec(&val).unwrap();
-            } else if name
-                == format!("{ref_prefix}/partstudios/444444444444444444444444/features.json")
-            {
+            } else if name == bodydetails_index {
+                buf = br#"[0]"#.to_vec();
+            } else if name == ref_features {
                 let mut val: Value = json::from_slice(&buf).unwrap();
                 val["features"] = json!([]);
                 val["rollbackIndex"] = json!(0);
                 buf = json::to_vec(&val).unwrap();
-            } else if name == step_path {
-                buf = renamed_step.as_bytes().to_vec();
             }
             out.start_file(name, opts).unwrap();
             out.write_all(&buf).unwrap();

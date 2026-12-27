@@ -427,7 +427,6 @@ pub(super) fn read<'a>(
         placements: BTreeMap::new(),
         given_up: BTreeMap::new(),
         products,
-        subassembly_children: BTreeMap::new(),
         joint_ids: BTreeSet::new(),
         mates: Vec::new(),
         grounded: BTreeSet::new(),
@@ -690,7 +689,6 @@ struct Structure<'a, 'ctx> {
     placements: BTreeMap<Vec<String>, Placement>,
     given_up: BTreeMap<Vec<String>, String>,
     products: BTreeMap<ProductDefinitionId, usize>,
-    subassembly_children: BTreeMap<ProductDefinitionId, BTreeMap<String, OccurrenceId>>,
     joint_ids: BTreeSet<cadmpeg_ir::products::JointId>,
     mates: Vec<mates::Mate>,
     grounded: BTreeSet<OccurrenceId>,
@@ -873,14 +871,7 @@ impl Structure<'_, '_> {
         source: &str,
     ) -> Result<ProductDefinitionId, Error> {
         let _depth = self.ctx.enter_nested("Onshape assembly structure")?;
-        let pid = if path.is_empty() {
-            product_id(&format!("assembly:{}", key(path)))?
-        } else {
-            product_id(&format!(
-                "assembly:{}",
-                key(&self.index.definition_key(assembly))
-            ))?
-        };
+        let pid = product_id(&format!("assembly:{}", key(path)))?;
         let mut product = ProductDefinition::new(pid.clone(), Storage::Embedded);
         product.kind = Some(ProductDefinitionKind::Assembly);
         let instances = match split_rows(assembly, "instances") {
@@ -955,10 +946,6 @@ impl Structure<'_, '_> {
             }
             match self.instance(instance, native, &child, parent, suppressed) {
                 Ok(occurrence) => {
-                    self.subassembly_children
-                        .entry(pid.clone())
-                        .or_default()
-                        .insert(native.to_owned(), occurrence.clone());
                     product.occurrences.push(occurrence);
                     kept.insert(native, instance);
                     self.given_up.remove(&child);
@@ -984,22 +971,16 @@ impl Structure<'_, '_> {
         Ok(pid)
     }
 
-    fn occurrence_state(
+    fn instance(
         &mut self,
         instance: &Value,
         native: &str,
         path: &[String],
         parent: Option<Transform>,
         inherited_suppressed: bool,
-    ) -> (
-        Option<Transform>,
-        Option<Transform>,
-        bool,
-        Option<bool>,
-        Option<bool>,
-        bool,
-    ) {
-        let occurrence = self.index.occurrences.get(path).copied();
+    ) -> Result<OccurrenceId, Error> {
+        let path = path.to_vec();
+        let occurrence = self.index.occurrences.get(&path).copied();
         let world = occurrence
             .and_then(|o| o.get("transform"))
             .map(transform)
@@ -1051,150 +1032,13 @@ impl Structure<'_, '_> {
         let suppressed = inherited_suppressed
             || own_suppression == Some(true)
             || occurrence_suppression == Some(true);
-        let eff_suppressed = if suppressed {
-            Some(true)
-        } else {
-            own_suppression.or(occurrence_suppression)
-        };
-        let visible = occurrence
-            .and_then(|row| row.get("hidden"))
-            .or_else(|| instance.get("hidden"))
-            .and_then(Value::as_bool)
-            .map(|hidden| !hidden);
-        let fixed = occurrence
-            .and_then(|o| o.get("fixed"))
-            .and_then(Value::as_bool)
-            == Some(true);
-        (
-            local,
-            trusted_world,
-            suppressed,
-            eff_suppressed,
-            visible,
-            fixed,
-        )
-    }
-
-    fn reuse_level(
-        &mut self,
-        assembly: &Value,
-        world_path: &[String],
-        rel_path: &[OccurrenceId],
-        parent: Option<Transform>,
-        suppressed: bool,
-        prototype: &ProductDefinitionId,
-        overrides: &mut Vec<cadmpeg_ir::products::NestedOverride>,
-    ) -> Result<(), Error> {
-        let _depth = self.ctx.enter_nested("Onshape assembly structure")?;
-        let Rows::Read(instances) = split_rows(assembly, "instances") else {
-            return Ok(());
-        };
-        for instance in instances {
-            let Ok(native) = text(instance, "id") else {
-                continue;
-            };
-            let Some(proto_oid) = self
-                .subassembly_children
-                .get(prototype)
-                .and_then(|children| children.get(native))
-                .cloned()
-            else {
-                continue;
-            };
-            let Some(proto_occ) = self
-                .model
-                .ir
-                .model
-                .occurrences
-                .iter()
-                .find(|o| o.id == proto_oid)
-                .cloned()
-            else {
-                continue;
-            };
-            let mut child_path = world_path.to_vec();
-            child_path.push(native.to_owned());
-            let (local, trusted_world, child_suppressed, eff_suppressed, visible, _) =
-                self.occurrence_state(instance, native, &child_path, parent, suppressed);
-            let mut child_rel = rel_path.to_vec();
-            child_rel.push(proto_oid.clone());
-            let diff_transform = (local != proto_occ.transform).then_some(local).flatten();
-            let diff_suppressed = (eff_suppressed != proto_occ.suppressed)
-                .then_some(eff_suppressed)
-                .flatten();
-            let diff_visible = (visible != proto_occ.visible).then_some(visible).flatten();
-            if diff_transform.is_some() || diff_suppressed.is_some() || diff_visible.is_some() {
-                let occ_path: cadmpeg_ir::design::selection::OccurrencePath =
-                    child_rel.iter().cloned().collect();
-                overrides.push(cadmpeg_ir::products::NestedOverride {
-                    transform: diff_transform,
-                    suppressed: diff_suppressed,
-                    visible: diff_visible,
-                    ..cadmpeg_ir::products::NestedOverride::new(occ_path)
-                });
-            }
-            self.placements.insert(
-                child_path.clone(),
-                Placement {
-                    id: proto_oid,
-                    prototype: proto_occ.prototype.clone(),
-                    world: trusted_world,
-                },
-            );
-            if text(instance, "type").ok() == Some("Assembly") && child_path.len() < ASSEMBLY_DEPTH
-            {
-                if let Some((_, sub)) = self.index.subassembly(instance) {
-                    self.reuse_level(
-                        sub,
-                        &child_path,
-                        &child_rel,
-                        trusted_world,
-                        child_suppressed,
-                        &proto_occ.prototype,
-                        overrides,
-                    )?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn instance(
-        &mut self,
-        instance: &Value,
-        native: &str,
-        path: &[String],
-        parent: Option<Transform>,
-        inherited_suppressed: bool,
-    ) -> Result<OccurrenceId, Error> {
-        let path = path.to_vec();
-        let (local, trusted_world, suppressed, eff_suppressed, visible, fixed) =
-            self.occurrence_state(instance, native, &path, parent, inherited_suppressed);
-        let mut overrides = Vec::new();
         let (prototype, representation) = match text(instance, "type").map_err(Error::Decode)? {
             "Assembly" => {
                 let sub = self.index.subassembly(instance);
                 let prototype = match sub {
                     Some((position, sub)) if path.len() < ASSEMBLY_DEPTH => {
-                        let pid = product_id(&format!(
-                            "assembly:{}",
-                            key(&self.index.definition_key(sub))
-                        ))?;
-                        if self.products.contains_key(&pid) {
-                            self.reuse_level(
-                                sub,
-                                &path,
-                                &[],
-                                trusted_world,
-                                suppressed,
-                                &pid,
-                                &mut overrides,
-                            )?;
-                            pid
-                        } else {
-                            let source = format!("{}#/subAssemblies/{position}", self.definition);
-                            self.level(sub, &path, trusted_world, suppressed, &source)?
-                        }
+                        let source = format!("{}#/subAssemblies/{position}", self.definition);
+                        self.level(sub, &path, trusted_world, suppressed, &source)?
                     }
                     Some(_) => {
                         self.report.push_coded(
@@ -1232,10 +1076,21 @@ impl Structure<'_, '_> {
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty())
             .map(str::to_owned);
-        placed.suppressed = eff_suppressed;
-        placed.visible = visible;
-        placed.overrides = overrides;
-        if fixed {
+        placed.suppressed = if suppressed {
+            Some(true)
+        } else {
+            own_suppression.or(occurrence_suppression)
+        };
+        placed.visible = occurrence
+            .and_then(|row| row.get("hidden"))
+            .or_else(|| instance.get("hidden"))
+            .and_then(Value::as_bool)
+            .map(|hidden| !hidden);
+        if occurrence
+            .and_then(|o| o.get("fixed"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
             self.grounded.insert(oid.clone());
         }
         self.model.ir.model.occurrences.push(placed);

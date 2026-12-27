@@ -288,6 +288,7 @@ fn face_witness(sample: &FaceSample) -> Option<Witness> {
     })
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::reader::design) enum ModelRef<'a> {
     Edge(&'a EdgeSample),
     Vertex(&'a ModelVertex),
