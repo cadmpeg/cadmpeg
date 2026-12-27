@@ -11,6 +11,7 @@ use cadmpeg_ir::pmi::PmiDefinition;
 
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
+use crate::reader::claims::Claims;
 use crate::reader::product::ProductData;
 use crate::reader::{
     named_parameter, representation, string_text, RecordExt, StageOutcome, ValueExt,
@@ -86,7 +87,7 @@ pub(in crate::reader) fn decode(
 ) -> Result<StageOutcome<()>, CodecError> {
     let mut outcome = StageOutcome {
         value: (),
-        claims: Default::default(),
+        claims: Claims::default(),
         notes: Vec::new(),
         losses: Vec::new(),
     };
@@ -336,7 +337,13 @@ fn owners(
                 edge(target, id);
             }
         }
-        for item in model_items(record) {
+        let elements = record
+            .partial("ANNOTATION_PLANE")
+            .and_then(|plane| plane.parameters.last()?.list())
+            .into_iter()
+            .flatten()
+            .filter_map(ValueExt::reference);
+        for item in model_items(record).chain(elements) {
             edge(id, item);
             if exchange
                 .records()
@@ -439,16 +446,18 @@ fn decoded_counts(
         };
         for owner in owners.get(&source).into_iter().flatten() {
             let count = counts.entry(owner.clone()).or_default();
-            if !matches!(
-                annotation.definition,
-                PmiDefinition::Presentation(_) | PmiDefinition::DatumSystem { .. }
-            ) {
+            let semantic = match annotation.definition {
+                PmiDefinition::Presentation(_) | PmiDefinition::DatumSystem { .. } => false,
+                PmiDefinition::Datum { .. } => feature_datums.contains(&source),
+                _ => true,
+            };
+            if semantic {
                 count.semantic += 1;
             }
             match &annotation.definition {
                 PmiDefinition::Presentation(_) => count.annotations += 1,
                 PmiDefinition::Datum { .. } if feature_datums.contains(&source) => {
-                    count.datums += 1
+                    count.datums += 1;
                 }
                 PmiDefinition::DatumTarget { .. } => count.targets += 1,
                 PmiDefinition::Dimension(_) => {
