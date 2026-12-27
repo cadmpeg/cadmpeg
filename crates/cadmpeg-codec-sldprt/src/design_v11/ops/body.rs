@@ -517,14 +517,28 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     let scale = classify(reader.record) == Some(FeatureClass::Scale);
     let motion = reader.context.read.body_motion(reader.record);
     if let Some(motion) = motion.filter(|_| !scale) {
-        let (transformation, mode) = super::body_move::motion(&mut reader, motion);
+        let bodies = if motion.bodies == 0 {
+            let none = named(std::iter::empty());
+            none.map(|none| reader.selection(none))
+        } else {
+            None
+        };
+        let bodies = bodies.unwrap_or_else(|| reader.bodies(stored.as_ref()));
+        let (transformation, mode) = super::body_move::motion(&mut reader, motion, &bodies);
+        // The dimensions of a move that its mates place hold the distances of no motion.
+        let placed = matches!(
+            transformation.steps[..],
+            [TransformStep::Constrained { .. }]
+        );
+        let kept = placed.then(|| reader.kept_dimensions());
         let stated = body_copies(reader.record);
         if stated.is_some_and(|stated| stated != motion.copies.unwrap_or(0)) {
             reader.configuration_conflict();
         }
         return FeatureOperation::TransformBodies(Box::new(TransformBodies {
             mode: Some(mode),
-            ..TransformBodies::new(reader.bodies(stored.as_ref()), transformation)
+            native_options: kept.into_iter().flatten().collect(),
+            ..TransformBodies::new(bodies, transformation)
         }));
     }
     let mode = match body_copies(reader.record) {

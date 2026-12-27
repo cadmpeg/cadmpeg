@@ -288,13 +288,10 @@ fn connector(element: &Element) -> JointConnector {
 
 fn picked(element: &Element) -> OrderedSelection {
     let pick = (!element.path.is_empty()).then(|| Picked {
-        target: PickTarget::Native { within: None },
         context: Some(PickContext::Occurrence(occurrence_path(&element.path))),
         native: element.name.as_ref().map(native_name),
-        domain: None,
         witness: witness(element),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     });
     selection(pick)
 }

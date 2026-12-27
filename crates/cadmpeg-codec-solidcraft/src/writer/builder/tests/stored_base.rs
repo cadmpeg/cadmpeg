@@ -118,13 +118,8 @@ fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
             Anchor::Input,
             Picks::Named(
                 Members::new(vec![Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
-                    resolution: None,
+                    ..Picked::new(PickTarget::Native { within: None })
                 }])
                 .unwrap(),
             ),

@@ -264,6 +264,7 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
 
     let mut support_surfaces = HashMap::<usize, Vec<(SolvedSurfaceGeometry, SurfaceId)>>::new();
     let mut new_surfaces = Vec::<Surface>::new();
+    let mut admitted_offsets = HashSet::<usize>::new();
     let mut bound = 0usize;
 
     for surface in &mut ir.geometry.surfaces {
@@ -290,8 +291,10 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
         let chart = records
             .get(*face_index)
             .and_then(|face| LoopChart::of_face(data, sources, journal, *face_index, face));
+        resolver.bound_offsets.borrow_mut().clear();
         let mut resolved = resolver.resolve_journal_surface(carrier, chart.as_ref(), refusal, 0)?;
         if resolved.is_none() && chart.is_some() {
+            resolver.bound_offsets.borrow_mut().clear();
             resolved = resolver.resolve_journal_surface(carrier, None, refusal, 0)?;
         }
         let Some(resolved) = resolved else {
@@ -453,7 +456,7 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                 let definition =
                     ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
                         directrix_id,
-                        directrix_range.and_then(FiniteVector::new),
+                        directrix_range.and_then(IncreasingParameterInterval::new),
                         direction.into(),
                         None,
                         cache,
@@ -485,8 +488,10 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                 annotations.derived(&surface.id, "geometry")?;
             }
         }
+        admitted_offsets.extend(resolver.bound_offsets.borrow().iter().copied());
         bound += 1;
     }
+    refusal.remove_offset_supports_unbound(&admitted_offsets);
     ir.geometry.surfaces.extend(new_surfaces);
     Ok(bound)
 }
@@ -574,6 +579,7 @@ impl CarrierTables {
             journal,
             a5_by_pos,
             a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
+            bound_offsets: std::cell::RefCell::new(Vec::new()),
             b2_cones: &self.b2_cones,
             b2_spheres: &self.b2_spheres,
             b2_tori: &self.b2_tori,
@@ -746,6 +752,7 @@ pub(super) struct CarrierResolver<'a> {
     journal: &'a AllocationJournal<'a>,
     a5_by_pos: &'a HashMap<usize, &'a NurbsSurface>,
     a5_multi_extent_cache: std::cell::RefCell<HashMap<usize, Option<NurbsSurface>>>,
+    bound_offsets: std::cell::RefCell<Vec<usize>>,
     b2_cones: &'a HashMap<usize, crate::analytic::charts::ConeChart>,
     b2_spheres: &'a HashMap<usize, crate::analytic::charts::SphereChart>,
     b2_tori: &'a HashMap<usize, crate::analytic::charts::TorusChart>,
@@ -753,6 +760,18 @@ pub(super) struct CarrierResolver<'a> {
 }
 
 impl<'a> CarrierResolver<'a> {
+    fn record_bound_offset(
+        &self,
+        carrier: &ConsolidatedRecord,
+        result: Option<&ConsolidatedRecord>,
+    ) {
+        let mut offsets = self.bound_offsets.borrow_mut();
+        offsets.push(carrier.byte_offset());
+        if let Some(result) = result {
+            offsets.push(result.byte_offset());
+        }
+    }
+
     fn resolved_offset(
         &self,
         index: usize,
@@ -838,16 +857,25 @@ impl<'a> CarrierResolver<'a> {
                 let Some(offset) = self.resolved_offset(carrier_index, carrier) else {
                     return Ok(None);
                 };
+                let mark = self.bound_offsets.borrow().len();
                 if let Some(result) = offset.result {
                     let resolved =
                         self.resolve_journal_surface(result, chart, refusal, depth + 1)?;
                     if resolved.is_some() {
+                        self.record_bound_offset(carrier, Some(result));
                         return Ok(resolved);
                     }
+                    self.bound_offsets.borrow_mut().truncate(mark);
                 }
-                Ok(self
+                let decoded = self
                     .decode_offset(carrier, &offset, chart, refusal, depth + 1)?
-                    .map(|(surface, _)| ResolvedJournalSurface::Offset(surface)))
+                    .map(|(surface, _)| ResolvedJournalSurface::Offset(surface));
+                if decoded.is_some() {
+                    self.record_bound_offset(carrier, offset.result);
+                } else {
+                    self.bound_offsets.borrow_mut().truncate(mark);
+                }
+                Ok(decoded)
             }
             _ => Ok(self
                 .resolve_surface_and_chart(carrier, chart, refusal, depth)?
@@ -1014,16 +1042,25 @@ impl<'a> CarrierResolver<'a> {
                 let Some(offset) = self.resolved_offset(carrier_index, carrier) else {
                     return Ok(None);
                 };
+                let mark = self.bound_offsets.borrow().len();
                 if let Some(result) = offset.result {
                     let resolved =
                         self.resolve_surface_and_chart(result, chart, refusal, depth + 1)?;
                     if resolved.is_some() {
+                        self.record_bound_offset(carrier, Some(result));
                         return Ok(resolved);
                     }
+                    self.bound_offsets.borrow_mut().truncate(mark);
                 }
-                Ok(self
+                let decoded = self
                     .decode_offset(carrier, &offset, chart, refusal, depth + 1)?
-                    .map(|(surface, chart)| (surface.solved, chart)))
+                    .map(|(surface, chart)| (surface.solved, chart));
+                if decoded.is_some() {
+                    self.record_bound_offset(carrier, offset.result);
+                } else {
+                    self.bound_offsets.borrow_mut().truncate(mark);
+                }
+                Ok(decoded)
             }
             (ConsolidatedFamily::B, 0x40) => {
                 Ok(self

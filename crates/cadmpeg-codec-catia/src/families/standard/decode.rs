@@ -1133,7 +1133,7 @@ fn emit_standard_extrusion_definition(
     }
     let definition = ExtrusionSurfaceConstruction::legacy(
         directrix_id,
-        Some(parameter_range.into()),
+        Some(parameter_range),
         direction.into(),
         None,
         None,
