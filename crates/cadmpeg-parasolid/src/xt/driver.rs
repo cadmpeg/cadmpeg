@@ -409,7 +409,7 @@ fn apply_stored_body_kinds(
     streams: &[XtStream<'_>],
     host: &XtHost<'_>,
 ) -> Result<(), CodecError> {
-    let mut stored: HashMap<BodyId, BodyKind, cadmpeg_ir::index::FastBuildHasher> =
+    let mut stored: HashMap<BodyId, BodyKind, cadmpeg_ir::identity_hash::FastBuildHasher> =
         HashMap::default();
     for (si, stream) in streams.iter().enumerate() {
         if stream.kind == XtKind::Preview {
@@ -451,7 +451,7 @@ fn classify_shell_roles(
     {
         return Ok(());
     }
-    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::index::FastBuildHasher> = ir
+    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .bodies
         .iter()
@@ -1597,7 +1597,7 @@ fn referenced_first<const N: usize>(
     named: impl Fn(usize) -> [Option<u32>; N],
 ) -> Vec<usize> {
     let count = records.len();
-    let indices: HashMap<u32, usize, cadmpeg_ir::index::FastBuildHasher> = records
+    let indices: HashMap<u32, usize, cadmpeg_ir::identity_hash::FastBuildHasher> = records
         .enumerate()
         .map(|(index, xmt)| (xmt, index))
         .collect();
@@ -2722,19 +2722,22 @@ fn restate_charts(
     stated: Vec<(StreamPointChart, std::sync::Arc<[f64]>)>,
 ) -> Vec<CurveId> {
     let geometry = &mut ir.geometry;
-    let curves: HashMap<CurveId, usize, cadmpeg_ir::index::FastBuildHasher> = geometry
+    let curves: HashMap<CurveId, usize, cadmpeg_ir::identity_hash::FastBuildHasher> = geometry
         .curves
         .iter()
         .enumerate()
         .map(|(index, curve)| (curve.id.clone(), index))
         .collect();
-    let constructions: HashMap<ProceduralCurveId, usize, cadmpeg_ir::index::FastBuildHasher> =
-        geometry
-            .procedural_curves
-            .iter()
-            .enumerate()
-            .map(|(index, procedural)| (procedural.id.clone(), index))
-            .collect();
+    let constructions: HashMap<
+        ProceduralCurveId,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    > = geometry
+        .procedural_curves
+        .iter()
+        .enumerate()
+        .map(|(index, procedural)| (procedural.id.clone(), index))
+        .collect();
     let mut pending: HashMap<&ProceduralCurveId, &mut ChartSamples> = carriers
         .pending_ext11_support_uv
         .iter_mut()
@@ -3979,7 +3982,7 @@ fn finish_decode(
         };
         finalize_point_topology(&mut ir, &mut annotations, &projection_host)?;
     }
-    let referenced_pcurves: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
+    let referenced_pcurves: HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .coedges
         .iter()
@@ -4000,7 +4003,7 @@ fn finish_decode(
     if !record_provenance {
         annotations.provenance.clear();
     }
-    let stated_faces: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
+    let stated_faces: HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .faces
         .iter()
@@ -4245,7 +4248,7 @@ fn attach_intersection_supports(
     if pending.is_empty() {
         return;
     }
-    let mut positions: HashMap<String, usize, cadmpeg_ir::index::FastBuildHasher> =
+    let mut positions: HashMap<String, usize, cadmpeg_ir::identity_hash::FastBuildHasher> =
         HashMap::default();
     for (position, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
         positions
@@ -4297,14 +4300,18 @@ fn bound_chart_trims(
     if view.trimmed_curves.is_empty() {
         return Ok(bounded);
     }
-    let mut positions: HashMap<CurveId, usize, cadmpeg_ir::index::FastBuildHasher> = ir
+    let mut positions: HashMap<CurveId, usize, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
         .geometry
         .curves
         .iter()
         .enumerate()
         .map(|(index, curve)| (curve.id.clone(), index))
         .collect();
-    let constructions: HashMap<&ProceduralCurveId, usize, cadmpeg_ir::index::FastBuildHasher> = ir
+    let constructions: HashMap<
+        &ProceduralCurveId,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    > = ir
         .geometry
         .procedural_curves
         .iter()
@@ -4461,7 +4468,7 @@ fn bind_trims_and_surface_curves(
     let curve_indices: std::collections::HashMap<
         CurveId,
         usize,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     > = if view.trimmed_curves.is_empty() {
         std::collections::HashMap::default()
     } else {
@@ -4475,7 +4482,7 @@ fn bind_trims_and_surface_curves(
     let surface_indices: std::collections::HashMap<
         SurfaceId,
         usize,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     > = if view.surface_curves.is_empty() {
         std::collections::HashMap::default()
     } else {
@@ -4490,7 +4497,7 @@ fn bind_trims_and_surface_curves(
     let pcurve_indices: std::collections::HashMap<
         PcurveId,
         usize,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     > = if bindings.pcurves.is_empty() {
         std::collections::HashMap::default()
     } else {

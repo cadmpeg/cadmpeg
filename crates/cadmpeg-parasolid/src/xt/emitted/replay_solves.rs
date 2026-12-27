@@ -28,7 +28,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;

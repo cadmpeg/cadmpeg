@@ -224,6 +224,8 @@ def manifest_format_crates(root: Path, names: set[str]) -> dict[str, frozenset[s
         visiting.add(feature)
         crates: set[str] = set()
         for entry in features[feature]:
+            if entry.startswith('_'):
+                continue  # What the descriptor code needs, not a format.
             if entry.startswith('dep:'):
                 crate = entry.removeprefix('dep:')
                 if crate not in names or not crate.startswith('cadmpeg-codec-'):

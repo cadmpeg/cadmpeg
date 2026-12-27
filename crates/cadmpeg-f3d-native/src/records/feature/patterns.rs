@@ -1284,6 +1284,14 @@ pub struct DesignPathPatternSettings {
         deserialize_with = "deserialize_path_pattern_compute_option"
     )]
     pub compute_option: Option<Located<u32>>,
+    /// Keys of the suppressed instances, at their count. Absent when the
+    /// record names none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_suppressed"
+    )]
+    pub suppressed: Option<Located<Vec<u32>>>,
     /// Signed distance from the seed to the first instance in the run
     /// direction, in centimetres.
     #[serde(
@@ -1358,6 +1366,12 @@ cadmpeg_core::named_optional_field!(
     deserialize_path_pattern_compute_option,
     Located<u32>,
     "compute_option"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_suppressed,
+    Located<Vec<u32>>,
+    "suppressed"
 );
 
 cadmpeg_core::named_optional_field!(

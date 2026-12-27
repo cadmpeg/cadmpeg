@@ -304,7 +304,7 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
         let mut committed = 0usize;
         let mut inserted_keys: std::collections::HashSet<
             CompactInputKey,
-            cadmpeg_ir::index::FastBuildHasher,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
         > = std::collections::HashSet::default();
         for fork in forks {
             let work_used = fork.value.work_used;

@@ -8,7 +8,7 @@ use crate::sab::{Record, Token};
 use crate::stream_error::StreamFailure;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 

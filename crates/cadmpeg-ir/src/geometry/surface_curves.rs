@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CacheFirstCurveForm<R = f64> {
     /// Positive serializer-revision integer selecting the cache-first layout.
     pub revision: PositiveI64,
@@ -51,6 +52,7 @@ pub struct CacheFirstCurveForm<R = f64> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SpringSupport<R = f64> {
     /// Resolved support surface.
     Surface(SurfaceId),
@@ -74,6 +76,7 @@ pub enum SpringSupport<R = f64> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SpringPcurve<R = f64> {
     /// Resolved parameter-space curve.
     Pcurve(PcurveGeometry),
@@ -96,6 +99,7 @@ pub enum SpringPcurve<R = f64> {
     feature = "schema",
     schemars(bound = "R: JsonSchema + Serialize, I: JsonSchema + Serialize")
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SpringLayout<R = f64, I = [f64; 2]> {
     /// Support-first layout with inline null-carrier replacement ranges.
     ContextFirst {
@@ -164,6 +168,7 @@ impl<R, I> SpringLayout<R, I> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CacheFirstCurveParameterization<R = f64> {
     /// Curve interval, an ordered `[lo, hi]` pair of optional bounds. `None` is
     /// a false bound-presence flag.
@@ -176,6 +181,7 @@ pub struct CacheFirstCurveParameterization<R = f64> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SurfaceCurveTailWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SurfaceCurveTail {
     /// Native integer following the discontinuity arrays.
     pub(super) extension: i64,
@@ -290,6 +296,7 @@ impl SurfaceCurveTail {
 /// Cache-first surface-curve tail paired with its family-specific flags.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SurfaceCurveCacheFirst<F> {
     /// Family-independent cache-first fields.
     pub form: SurfaceCurveTail,
@@ -340,6 +347,9 @@ impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParametricSurfaceCurveFlags {
     /// Support-slot selector.
     pub flag: bool,
@@ -363,6 +373,7 @@ pub struct ParametricSurfaceCurveFlags {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProjectionTail<R = f64> {
     /// The ASM flag is followed immediately by the subtype close.
     EarlyClose {
@@ -383,6 +394,7 @@ pub enum ProjectionTail<R = f64> {
 /// Support selected by a ranged projection tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProjectionRole {
     /// First support surface.
     #[serde(rename = "surf1")]
@@ -437,6 +449,7 @@ impl<'de> Deserialize<'de> for ProjectionRole {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SurfaceCurveFamily {
     /// Blend edge curve whose construction details live on its blend support.
     Blend {
@@ -593,6 +606,7 @@ impl SurfaceCurveFamily {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SilhouetteKind {
     /// Standard implicit silhouette.
     Standard {},

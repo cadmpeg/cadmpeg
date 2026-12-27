@@ -3,6 +3,7 @@
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::zeros_in;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
@@ -217,11 +218,7 @@ fn neutral_flags(
         Some(1) => Some(true),
         _ => None,
     };
-    let zeros = |at: usize, count: usize| {
-        frame
-            .get(at..at + count)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
+    let zeros = |at: usize, count: usize| zeros_in(frame, at..at + count);
     let (flipped, tangent_at, mode_at, lanes_at, [before_anchor, after_anchor]) = match prologue {
         NeutralPrologue::Version2 => (
             flag(version_2::FLIPPED)?,
