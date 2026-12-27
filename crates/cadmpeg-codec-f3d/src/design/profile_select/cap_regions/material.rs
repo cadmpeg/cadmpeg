@@ -1394,15 +1394,16 @@ fn curves_around<'a>(
         .collect()
 }
 
-/// The regions that the step changes, and the regions without work for the step
-/// that the stored rings rule out.
+/// The regions that the step changes, the regions without work for the step
+/// that no stored hole ring bounds, and how many further ones such a ring
+/// bounds.
 fn picked(
     change: &Change,
     travel: &ExtrudeTravel,
     (sampled, outlines): (&[Sampled<'_>], &[Outline<'_>]),
     resolution: ScopedExtrudeProfileResolution<'_>,
     names: Option<&RingNames>,
-) -> Option<(Vec<Picked>, Vec<usize>)> {
+) -> Option<(Vec<Picked>, Vec<usize>, usize)> {
     let tolerance = resolution.linear_tolerance;
     let sides = outlines.iter().flat_map(|outline| &outline.sides);
     let uses = cadmpeg_core::decode::unique_index(sides.map(|side| (side.key, ())));
@@ -1429,7 +1430,9 @@ fn picked(
                     .map(|over| (point, over)),
             );
         }
-        readings.push((asked > 0 && read.len() == asked, read));
+        // Without a chord, a region with no point to ask is too thin to hold one.
+        let is_asked = asked > 0 || !outline.has_chords();
+        readings.push((is_asked && read.len() == asked, read));
     }
     let columns = readings
         .iter()
@@ -1469,10 +1472,11 @@ fn picked(
             _ => return None,
         }
     }
-    let has_idle = !idle.is_empty();
+    let all_idle = idle.len();
     if let Some(names) = names {
         idle.retain(|region| !names.bound_hole(&sampled[*region].region.boundary));
     }
+    let bounded = all_idle - idle.len();
     let ends = (reach, has_level_ends(travel));
     let regions = selected
         .iter()
@@ -1483,11 +1487,11 @@ fn picked(
             return None;
         }
     }
-    let asks_edges = change.held.is_some() || has_idle;
+    let asks_edges = change.held.is_some() || all_idle > 0;
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
-    Some((selected, idle))
+    Some((selected, idle, bounded))
 }
 
 /// Whether each corner of a new side wall lies on the outline of `regions`.
@@ -1606,12 +1610,15 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) ruled_out: usize,
     /// How many regions without work for the step the stored rings run around.
     pub(in crate::design::profile_select) taken: usize,
+    /// How many further regions without work for the step stored hole rings
+    /// bound.
+    pub(in crate::design::profile_select) bounded: usize,
 }
 
 impl ChangedRegions {
     /// Whether the names of the stored rings decide a region that shows nothing.
     pub(in crate::design::profile_select) fn uses_names(&self) -> bool {
-        self.ruled_out > 0 || self.taken > 0
+        self.ruled_out > 0 || self.taken > 0 || self.bounded > 0
     }
 }
 
@@ -1658,7 +1665,7 @@ pub(in crate::design::profile_select) fn changed_regions(
         return Ok(None);
     };
     let read = (sampled.as_slice(), outlines.as_slice());
-    let Some((shown, idle)) = picked(&change, travel, read, resolution, names) else {
+    let Some((shown, idle, bounded)) = picked(&change, travel, read, resolution, names) else {
         return Ok(None);
     };
     let mut selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
@@ -1704,6 +1711,7 @@ pub(in crate::design::profile_select) fn changed_regions(
             profile,
             ruled_out: idle.len() - taken,
             taken,
+            bounded,
         }))
 }
 

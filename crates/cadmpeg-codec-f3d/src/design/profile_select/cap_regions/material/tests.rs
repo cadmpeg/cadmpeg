@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{PlaneFrame, Sampled};
-use super::{changed_regions, outlines, Change};
+use super::{changed_regions, outlines, Change, ChangedRegions};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
-use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
+use crate::design::geometry::{
+    sketch_geometry_parameter_range, AtomicSketchRegion, ProfileGeometryWork,
+};
 use crate::design::profile_select::ring_names::RingNames;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
@@ -22,6 +24,7 @@ use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::BTreeSet;
 
 mod cylinders;
@@ -271,6 +274,20 @@ fn regions_in_component(
     names: Option<&RingNames>,
     places: Option<&DesignProfilePlaces>,
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
+    let shown = shown_in_component(entities, [before, after], travel, names, places)?;
+    let PlanarProfileRef::SketchRegions { regions, .. } = shown.profile else {
+        panic!("sketch regions");
+    };
+    Some((regions.as_slice().to_vec(), shown.ruled_out))
+}
+
+fn shown_in_component(
+    entities: &[SketchEntity],
+    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    travel: &ExtrudeTravel,
+    names: Option<&RingNames>,
+    places: Option<&DesignProfilePlaces>,
+) -> Option<ChangedRegions> {
     let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state, (topology, versions))| {
@@ -292,7 +309,7 @@ fn regions_in_component(
         false,
         states,
     );
-    let shown = crate::test_support::with_decode_context(|ctx| {
+    crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         changed_regions(
             (&sketch(), places),
@@ -310,11 +327,7 @@ fn regions_in_component(
             names,
         )
     })
-    .unwrap()?;
-    let PlanarProfileRef::SketchRegions { regions, .. } = shown.profile else {
-        panic!("sketch regions");
-    };
-    Some((regions.as_slice().to_vec(), shown.ruled_out))
+    .unwrap()
 }
 
 fn middle_cell() -> Vec<BTreeSet<String>> {
@@ -1443,11 +1456,105 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
         let outlines = outlines(&sampled, resolution).unwrap().unwrap();
         let read = (sampled.as_slice(), outlines.as_slice());
         let shown = super::picked(&change, &through, read, resolution, None);
-        shown.is_some_and(|(shown, _)| {
+        shown.is_some_and(|(shown, ..)| {
             let regions = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
             super::holds_corners(&change, read, &regions, resolution)
         })
     })
+}
+
+/// A Cut of one cell beside a region between a line and a flat arc that holds no
+/// point clear of both.
+#[test]
+fn a_region_too_thin_for_a_point_stays_without_work() {
+    let mut entities = lines(&[
+        ("bottom", (1.0, 0.0), (2.0, 0.0)),
+        ("right", (2.0, 0.0), (2.0, 1.0)),
+        ("top", (2.0, 1.0), (1.0, 1.0)),
+        ("left", (1.0, 1.0), (1.0, 0.0)),
+        ("chord", (5.0, 1.0), (5.0, 0.0)),
+    ]);
+    let radius = 62_500.0_f64;
+    let half = (0.5 / radius).asin();
+    let arc = SketchEntityId::mint("synthetic:test:curve#arc").unwrap();
+    entities.push(SketchEntity::new(
+        arc.clone(),
+        sketch().id,
+        SketchGeometry::arc(
+            Point2::new(5.0 - radius * half.cos(), 0.5),
+            Length::new(radius).unwrap(),
+            Angle::new(-half).unwrap(),
+            Angle::new(half).unwrap(),
+        )
+        .unwrap(),
+    ));
+    let region = |curves: &[SketchEntity], polyline: Vec<Point2>| AtomicSketchRegion {
+        boundary: curves
+            .iter()
+            .map(|entity| SketchProfileBoundaryUse {
+                entity: entity.id().clone(),
+                parameter_range: DirectedParameterRange::new(
+                    sketch_geometry_parameter_range(&entity.geometry).unwrap(),
+                )
+                .unwrap(),
+                reversed: false,
+            })
+            .collect(),
+        polyline,
+        holes: Some(Vec::new()),
+        island_absence_assumed: false,
+    };
+    let points = |points: &[(f64, f64)]| -> Vec<Point2> {
+        points.iter().map(|(u, v)| Point2::new(*u, *v)).collect()
+    };
+    let cell = points(&[(1.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0)]);
+    let thin = points(&[(5.0, 0.0), (5.000_002, 0.5), (5.0, 1.0)]);
+    let regions = [region(&entities[..4], cell), region(&entities[4..], thin)];
+    let sampled: Vec<Sampled<'_>> = regions
+        .iter()
+        .zip([Some(Point2::new(1.5, 0.5)), None])
+        .map(|(region, point)| Sampled {
+            region,
+            point,
+            nested: Vec::new(),
+        })
+        .collect();
+    let before = body(&[block(10, [1.0, 2.0], -1.0, 2.0)]);
+    let after = body(&[]);
+    let delta = AsmHistoricalTopologyDelta {
+        faces: AsmHistoricalEntityDelta {
+            inserted: Vec::new(),
+            deleted: before.faces.to_vec(),
+            updated: Vec::new(),
+        },
+        ..Default::default()
+    };
+    let frame = PlaneFrame::of_sketch(&sketch());
+    let change = Change::of(&frame, [&before, &after], &delta, false, TOLERANCE).unwrap();
+    let cut = DesignExtrudeOperation::Cut;
+    let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
+    let named = entities[..4]
+        .iter()
+        .map(|entity| (entity.id().clone(), entity.geometry.segment().unwrap()))
+        .collect();
+    let names = RingNames::new(named, [arc].into_iter().collect());
+    let work = ProfileGeometryWork::new();
+    let shown = crate::test_support::with_decode_context(|ctx| {
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: &[],
+            linear_tolerance: TOLERANCE,
+            angular_tolerance: TOLERANCE,
+            profile_work: &work,
+            ctx,
+        };
+        let outlines = outlines(&sampled, resolution).unwrap().unwrap();
+        let read = (sampled.as_slice(), outlines.as_slice());
+        let (shown, idle, _) = super::picked(&change, &through, read, resolution, Some(&names))?;
+        Some((shown.first()?.region, shown.len(), idle))
+    });
+    assert_eq!(shown, Some((0, 1, vec![1])));
 }
 
 #[test]
