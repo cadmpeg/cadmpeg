@@ -564,6 +564,7 @@ fn native_findings(
         .chain(ir.geometry.loops.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.faces.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.shells.iter().map(|entity| entity.id.as_str()))
+        .chain(ir.geometry.regions.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.bodies.iter().map(|entity| entity.id.as_str()))
         .collect::<HashSet<_>>();
     for map in &element_maps {

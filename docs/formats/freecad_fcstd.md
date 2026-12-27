@@ -1437,7 +1437,9 @@ CADIR decision: a scalar link whose `LinkTransform` is true and whose linked obj
 occurrence in the document's scope emits `feature.link-placement-unresolved`; its v11 `Place`
 states no placement. The occurrence's transform holds the link's placement and scale composed
 after the linked object's placement where the document holds that object, and the link's
-placement and scale alone where the object is in a document that was not read.
+placement and scale alone where the object is in a document that was not read. A scalar link whose
+`LinkTransform` is false emits the same loss, and its `Place` states no placement, when the scale or
+the content placement of the link it targets is part of the occurrence's transform.
 
 Component identity keeps the stable source object name separately from its user-visible label,
 description, part number, and additional named BOM fields. Generated BOM spreadsheets remain

@@ -321,11 +321,18 @@ struct ArrayCase {
     entries: Vec<(String, Vec<u8>)>,
 }
 
+/// The number of each element, from one.
+const NUMBERS: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
+
+fn length(count: usize) -> u32 {
+    u32::try_from(count).expect("a short list")
+}
+
 fn array_case(expanded: bool, count: usize) -> ArrayCase {
     let mut array = linked("Shape", [10.0, 0.0, 0.0], true);
-    array.extend([flag("ShowElement", expanded), element_count(count as u32),
+    array.extend([flag("ShowElement", expanded), element_count(length(count)),
         r#"<Property name="Scale" type="App::PropertyFloat"><Float value="2"/></Property>"#.to_owned(),
-        format!(r#"<Property name="VisibilityList" type="App::PropertyBoolList"><BoolList value="{}"/></Property>"#, &"1011"[..count].chars().rev().collect::<String>()),
+        format!(r#"<Property name="VisibilityList" type="App::PropertyBoolList"><BoolList value="{}"/></Property>"#, "1011"[..count].chars().rev().collect::<String>()),
     ]);
     let mut entries = payloads();
     let mut elements = Vec::new();
@@ -334,11 +341,7 @@ fn array_case(expanded: bool, count: usize) -> ArrayCase {
         let names = ["First", "Second", "Third", "Fourth"];
         array.push(link_list_property("ElementList", &names[..count]));
         for (index, &name) in names[..count].iter().enumerate() {
-            let mut properties = linked(
-                "Shape",
-                [offsets[index], 2.0 * (index + 1) as f64, 0.0],
-                true,
-            );
+            let mut properties = linked("Shape", [offsets[index], 2.0 * NUMBERS[index], 0.0], true);
             properties.push(format!(r#"<Property name="Scale" type="App::PropertyFloat"><Float value="{}"/></Property>"#, index + 1));
             elements.push((name, "App::LinkElement", properties));
         }
@@ -347,19 +350,15 @@ fn array_case(expanded: bool, count: usize) -> ArrayCase {
             r#"<Property name="PlacementList" type="App::PropertyPlacementList"><PlacementList file="copies"/></Property>"#.to_owned(),
             r#"<Property name="ScaleList" type="App::PropertyVectorList"><VectorList file="scales"/></Property>"#.to_owned(),
         ]);
-        let mut placements = (count as u32).to_le_bytes().to_vec();
-        let mut scales = (count as u32).to_le_bytes().to_vec();
+        let mut placements = length(count).to_le_bytes().to_vec();
+        let mut scales = length(count).to_le_bytes().to_vec();
         for (index, &x) in offsets[..count].iter().enumerate() {
             placements.extend(
-                [x, 2.0 * (index + 1) as f64, 0.0, 0.0, 0.0, 0.0, 1.0]
+                [x, 2.0 * NUMBERS[index], 0.0, 0.0, 0.0, 0.0, 1.0]
                     .into_iter()
                     .flat_map(f64::to_le_bytes),
             );
-            scales.extend(
-                [(index + 1) as f64; 3]
-                    .into_iter()
-                    .flat_map(f64::to_le_bytes),
-            );
+            scales.extend([NUMBERS[index]; 3].into_iter().flat_map(f64::to_le_bytes));
         }
         entries.extend([
             ("copies".to_owned(), placements),
@@ -428,19 +427,17 @@ fn nested_link_arrays_keep_shown_elements_placements_scales_and_transform_policy
                                 .affine_rows();
                             let scale = 2.0;
                             let x = if follows { 10.0 } else { 0.0 }
-                                + scale * (offset + 5.0 * (index + 1) as f64);
+                                + scale * (offset + 5.0 * NUMBERS[index]);
                             assert!((world[0][3] - x).abs() < EPS_TRANSFORM);
                             assert!(
-                                (world[1][3] - (20.0 + scale * 2.0 * (index + 1) as f64)).abs()
+                                (world[1][3] - (20.0 + scale * 2.0 * NUMBERS[index])).abs()
                                     < EPS_TRANSFORM
                             );
                             assert!(
                                 (world[2][3] - if name == "Outer" { 30.0 } else { 0.0 }).abs()
                                     < EPS_TRANSFORM
                             );
-                            assert!(
-                                (world[0][0] - scale * (index + 1) as f64).abs() < EPS_TRANSFORM
-                            );
+                            assert!((world[0][0] - scale * NUMBERS[index]).abs() < EPS_TRANSFORM);
                         }
                     }
                     assert!(!has_loss(
@@ -1202,7 +1199,7 @@ fn saved_link_arrays_stand_where_freecad_places_them() {
                     .affine_rows();
                 for (axis, row) in world.iter().enumerate() {
                     assert!((row[3] - positions[index][axis]).abs() < EPS_TRANSFORM);
-                    assert!((row[axis] - 2.0 * (index + 1) as f64).abs() < EPS_TRANSFORM);
+                    assert!((row[axis] - 2.0 * NUMBERS[index]).abs() < EPS_TRANSFORM);
                 }
             }
         }

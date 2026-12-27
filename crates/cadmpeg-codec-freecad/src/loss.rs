@@ -590,6 +590,8 @@ mod tests {
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
                 "feature.link-content-unresolved",
+                "feature.link-content-assumed",
+                "feature.link-subelement-unresolved",
                 "feature.joint-unresolved",
                 "feature.joint-distance-unresolved",
                 "feature.joint-distance-form-assumed",
