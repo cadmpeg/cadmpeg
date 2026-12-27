@@ -3656,10 +3656,10 @@ and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
 scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
 as a big-endian binary64 value; the opener is not part of the IEEE word and a
 non-finite value is refused. The three-byte form `00 K B`, with
-`K` in `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754 byte
-of the corresponding constant with `B`. Those constants are positive one
-half, positive one, negative one, positive pi, positive pi/2, and positive
-two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
+`K` in `0d`, `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754
+byte of the corresponding constant with `B`. Those constants are positive one
+quarter, positive one half, positive one, negative one, positive pi, positive
+pi/2, and positive two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
 `3c X Y 00 00 00 00 00`; `34 X Y` reconstructs
 `bc X Y 00 00 00 00 00`. A bare `04` token is the largest double below one
 in the angular, legacy two-chart, revolution-endpoint, and pcurve streams. A
@@ -3672,7 +3672,7 @@ use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
 The scalar stream uses the direct eight-slot pcurve literals and bounded
 repeats, including `12` positive pi/2 and `e7 <count>`. The first scalar is
 a literal. A counted body also reads constant-replacement heads `00..=02`
-with selector `04` (largest double below one), `0e`, `0f`, `10`, `11..=16`
+with selector `04` (largest double below one), `0d`, `0e`, `0f`, `10`, `11..=16`
 (angular literals), or `18` (zero) and `n + 1` low-byte replacements, and
 the grouped lattice prefixes `19..=4a` of §9.1 (forms 0, 1, 2, and 4 as listed;
 form 3 as the four-byte `lead x y z 00 00 00 00` image). Prefix
@@ -5649,6 +5649,20 @@ of the extrusion is unstated, and the solid still lies between the caps. When th
 section has no placement, or its normal is not parallel to the travel, the pair
 states direction and extent only.
 
+When the class-204 start face is absent, the class-203 end cap can settle
+the travel of a stored blind or symmetric extrusion. Its complete plane
+envelope must have exactly one constant model coordinate. Exactly one
+section transform must belong to the feature, and its normal must be
+parallel to that coordinate axis. The absolute distance from section origin
+to end-cap station must equal the stored blind depth or half the stored
+symmetric total. The signed displacement selects the travel. An available
+start-cap envelope must lie at the section origin for a blind sweep or at
+the opposite half-depth station for a symmetric sweep. A missing or
+conflicting end station supplies no direction. A direction that the generated
+faces state stays when they state no length, or when their length equals the
+stored depth. A different length withdraws it. This geometric rule supplies
+no default relation between native sense flags and a reconstructed normal.
+
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling
 row must agree with that material class. An incompatible creation recipe does
@@ -5669,6 +5683,28 @@ body for subsequent Boolean classification.
 
 In a class-916 or class-917 positional feature row, feature form `1` selects a
 linear section sweep and feature form `2` selects a rotational section sweep.
+The linear row's positional `param_choice_ptr` body begins after
+`83 df f6 e3`. Its first three integer words are `blend_choice`,
+`depth_choice`, and `angle_choice`. With zero blend and angle words, the depth
+word selects these modes:
+
+| Depth word | Start and termination |
+| --- | --- |
+| `c4 10 00` (`0x00041000`) | Profile-plane start and one blind depth |
+| `eb 10 00 10 00` (`0x10001000`) | Profile-plane origin and symmetric total depth |
+| `d0 10 00` (`0x00101000`) | Profile-plane start and through all target bodies |
+
+The magnitude of a blind or symmetric depth is the positive value of the
+feature's unique `dim_array` element with `dim_type = 62` and matching
+`feat_id`. Other dimension types do not select a depth. A missing, unread,
+nonpositive, or duplicate depth element leaves the magnitude unread. A
+through-all choice does not use a depth magnitude. These choices retain the
+construction's termination when later features trim its generated faces.
+An unrecognized depth word, including `c4 08 00`, leaves the start and
+termination unread and retains the source words and dimension records.
+The decoder reports `feature.extrude-extent-unresolved` for an unread
+termination. Direction and start losses apply independently.
+
 The rotational row's `param_choice_ptr` body begins after
 `83 df f6 e3` and stores the choices in the labelled prototype order. The
 `angle_choice` lane contains a termination-mode bit mask. For this lane,

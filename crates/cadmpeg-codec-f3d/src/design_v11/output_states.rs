@@ -12,10 +12,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::records::Records;
-use super::states::Scope;
+use super::states::{Scope, Tails};
 use super::stored::consumed::{PairBodies, ScopeBodies};
 use crate::history::feature_outputs::{UNBOUND_BINDING, UNBOUND_SLOTS};
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 #[cfg(test)]
 mod tests;
@@ -33,26 +34,52 @@ pub(super) enum Unbound {
     Base(Vec<BodyId>),
 }
 
-/// The bodies of each feature of `scope` that `feature.output-body-unbound`
-/// can report. `pairs` holds the bodies that the body-map pairs select. A
-/// feature whose history is an inference is left out.
+/// The bodies that `feature.output-body-unbound` reports of the feature `id`.
+/// The thread of a hole has an id and no timeline item.
+pub(super) struct Reported {
+    id: FeatureId,
+    unbound: Unbound,
+}
+
+/// The bodies that `feature.output-body-unbound` can report, by the feature of
+/// `scope` whose state after it is the state of their scope. `pairs` holds the
+/// bodies that the body-map pairs select. A scope whose history is an
+/// inference is left out.
 pub(super) fn unbound(
     records: &Records,
     scope: &Scope,
+    tails: &Tails<'_>,
     pairs: &PairBodies,
-) -> BTreeMap<FeatureId, Unbound> {
+) -> BTreeMap<FeatureId, Vec<Reported>> {
     let features = scope
         .items
         .iter()
         .map(|(feature, (stream, record))| ((stream.as_str(), *record), feature))
         .collect::<HashMap<_, _>>();
-    records
+    // The hole that `parameters`, the scope of a thread, names, where the hole
+    // takes the state of the thread.
+    let hole = |stream, parameters: &DesignParameterScope| {
+        let named = parameters.thread_construction()?.form.hole_reference()?;
+        let hole = (stream, u64::from(named.value.get()));
+        let tail = |key| Some((tails.get(&key)?.state?, tails.get(&key)?.history?));
+        let own = tail((stream, u64::from(parameters.record_index)))?;
+        (tail(hole)? == own).then_some(hole)
+    };
+    let mut out = BTreeMap::<_, Vec<_>>::new();
+    let found = records
         .design_parameter_scopes
         .iter()
         .filter(|parameters| !parameters.history_inferred)
         .filter_map(|parameters| {
             let stream = cadmpeg_f3d_native::ids::native_stream(&parameters.id)?;
-            let feature = features.get(&(stream, u64::from(parameters.record_index)))?;
+            let item = features.get(&(stream, u64::from(parameters.record_index)));
+            let (feature, id) = match item {
+                Some(feature) => (feature, (*feature).clone()),
+                None => (
+                    features.get(&hole(stream, parameters)?)?,
+                    crate::record_ids::neutral_feature_id(parameters),
+                ),
+            };
             let unbound = if parameters.unbound_outputs.is_empty() {
                 let bodies = parameters
                     .base_feature_construction()?
@@ -66,9 +93,12 @@ pub(super) fn unbound(
             } else {
                 Unbound::Slots(parameters.unbound_outputs.clone())
             };
-            Some(((*feature).clone(), unbound))
-        })
-        .collect()
+            Some(((*feature).clone(), Reported { id, unbound }))
+        });
+    for (feature, reported) in found {
+        out.entry(feature).or_default().push(reported);
+    }
+    out
 }
 
 /// What the state after a feature gives of its [`Unbound`] bodies.
@@ -91,7 +121,7 @@ impl StatedOutputs {
         ctx: &DecodeContext<'_>,
         ir: &CadIr,
         scope: &Scope,
-        unbound: &BTreeMap<FeatureId, Unbound>,
+        unbound: &BTreeMap<FeatureId, Vec<Reported>>,
         inferred: &BTreeSet<FeatureId>,
     ) -> Self {
         let mut stated = BTreeMap::new();
@@ -106,14 +136,16 @@ impl StatedOutputs {
                 continue;
             };
             let states = states.get_or_insert_with(|| ScopeBodies::new(ctx, ir, scope));
-            let (Unbound::Slots(bodies) | Unbound::Base(bodies)) = unbound;
-            let held = states.held_after(at, &bodies.iter().collect());
-            let held = match unbound {
-                Unbound::Slots(_) if held > 0 => Stated::Slots(held),
-                Unbound::Base(bodies) if held == bodies.len() => Stated::Base,
-                _ => continue,
-            };
-            stated.insert(feature.clone(), held);
+            for Reported { id, unbound } in unbound {
+                let (Unbound::Slots(bodies) | Unbound::Base(bodies)) = unbound;
+                let held = states.held_after(at, &bodies.iter().collect());
+                let held = match unbound {
+                    Unbound::Slots(_) if held > 0 => Stated::Slots(held),
+                    Unbound::Base(bodies) if held == bodies.len() => Stated::Base,
+                    _ => continue,
+                };
+                stated.insert(id.clone(), held);
+            }
         }
         Self(stated)
     }
