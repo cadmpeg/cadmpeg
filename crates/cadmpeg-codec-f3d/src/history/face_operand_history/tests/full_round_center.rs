@@ -62,6 +62,11 @@ fn full_rounds_scope(centers: &[[f64; 3]]) -> DesignParameterScope {
     scope
 }
 
+/// [`full_rounds_scope`] with one full round.
+fn full_round_scope(center: [f64; 3]) -> DesignParameterScope {
+    full_rounds_scope(&[center])
+}
+
 /// A body whose faces 100 to 102 lie side by side in the plane z = 20, and
 /// whose face 103 lies in the plane z = 30, in millimetres.
 fn body() -> AsmHistoricalTopology {
