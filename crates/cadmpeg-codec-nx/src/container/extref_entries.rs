@@ -19,7 +19,15 @@ fn tail_token_len(lead: u8) -> Option<usize> {
     }
 }
 
-fn entry(view: &mut View<'_>) -> Option<[u32; 4]> {
+fn record_header(view: &mut View<'_>) -> Option<(u16, usize)> {
+    if view.array::<{ handle_set::N }>()? != [1, 0, 0, 0] {
+        return None;
+    }
+    let declared_count = view.u16_be().filter(|&count| count >= 2)?;
+    Some((declared_count, usize::from(declared_count - 1)))
+}
+
+fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
     if view.u8()? != ENTRY_MARKER {
         return None;
     }
@@ -31,34 +39,47 @@ fn entry(view: &mut View<'_>) -> Option<[u32; 4]> {
         return None;
     }
     let count = view.u8().filter(|count| *count >= 2)?;
-    for _ in 1..count {
-        if view.u8()? != HANDLE_TOKEN_TAG {
+    let handle_token_count = usize::from(count - 1);
+    let handle_bytes = view.take(handle_token_count.checked_mul(HANDLE_TOKEN_LEN)?)?;
+    for token in handle_bytes.as_chunks::<HANDLE_TOKEN_LEN>().0 {
+        if token[0] != HANDLE_TOKEN_TAG {
             return None;
         }
-        view.skip(HANDLE_TOKEN_LEN - 1)?;
     }
     if view.u8()? != count {
         return None;
     }
-    while let Some(&lead) = view.unread().first() {
-        if lead == ENTRY_MARKER {
-            break;
-        }
-        view.skip(tail_token_len(lead)?)?;
-    }
-    Some(slots)
+    Some((slots, handle_bytes))
+}
+
+pub(super) fn first_entry(record: &[u8]) -> Option<(u16, [u32; 4], &[u8], usize, usize)> {
+    let mut view = View::over_retained(record);
+    let (declared_count, _) = record_header(&mut view)?;
+    let (slots, handle_bytes) = entry_prefix(&mut view)?;
+    let prefix_byte_len = view.position();
+    Some((
+        declared_count,
+        slots,
+        handle_bytes,
+        prefix_byte_len,
+        view.unread().len(),
+    ))
 }
 
 pub(super) fn record_entries(record: &[u8]) -> Option<Vec<[u32; 4]>> {
     let mut view = View::over_retained(record);
-    if view.array::<{ handle_set::N }>()? != [1, 0, 0, 0] {
-        return None;
-    }
-    let declared = usize::from(view.u16_be()?).checked_sub(1)?;
+    let (_, declared) = record_header(&mut view)?;
     let bounded = view.counted(u64::try_from(declared).ok()?, handle_set::LEN)?;
     let mut entries = Vec::with_capacity(bounded.get());
     for _ in 0..declared {
-        entries.push(entry(&mut view)?);
+        let (slots, _) = entry_prefix(&mut view)?;
+        while let Some(&lead) = view.unread().first() {
+            if lead == ENTRY_MARKER {
+                break;
+            }
+            view.skip(tail_token_len(lead)?)?;
+        }
+        entries.push(slots);
     }
     match view.unread() {
         [] | [ENTRY_MARKER] => Some(entries),

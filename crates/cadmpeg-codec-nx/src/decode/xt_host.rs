@@ -44,6 +44,7 @@ use super::selection::{
     rmfastload_allows_terminal_lineage, rmfastload_selected_bodies, rmfastload_stream_indices,
     select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
     MODEL_BODY_RECORD_SELECTOR, RMFASTLOAD_MEMBERSHIP_SELECTOR,
+    TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR,
 };
 use crate::loss::NxLossCode;
 use crate::native::model::{
@@ -199,17 +200,16 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
                 live.insert(stream.ordinal);
             }
         }
+        let groups = std::mem::take(&mut self.groups);
         let labels: BTreeMap<usize, String> = live
             .iter()
-            .map(|ordinal| (*ordinal, format!("s{ordinal}")))
+            .copied()
+            .chain(groups.iter().map(|stream| stream.ordinal))
+            .map(|ordinal| (ordinal, format!("s{ordinal}")))
             .collect();
         let (attributes, withheld): (Vec<_>, Vec<_>) = std::mem::take(&mut self.attributes)
             .into_iter()
             .partition(|stream| live.contains(&stream.ordinal));
-        let groups = std::mem::take(&mut self.groups)
-            .into_iter()
-            .filter(|stream| live.contains(&stream.ordinal))
-            .collect();
         let mut unresolved = attach_attributes(
             ir,
             annotations,
@@ -307,8 +307,9 @@ impl XtHostHooks for NxXtHost<'_, '_> {
                 terminal_feature_body_ids(&emitted, &lineage.bindings, &lineage.statuses)
                     .filter(|selected| selected.len() < body_node_ids.len())
                     .and_then(|selected| {
-                        rmfastload_stream_indices(&selected)
-                            .map(|streams| (selected, streams, "terminal_feature_body_lineage"))
+                        rmfastload_stream_indices(&selected).map(|streams| {
+                            (selected, streams, TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR)
+                        })
                     })
             }
             None => None,

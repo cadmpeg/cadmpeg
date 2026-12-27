@@ -862,12 +862,12 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
         let mut shadow = shadowed.geometry.surfaces[0].clone();
         shadow.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         shadowed.geometry.surfaces.push(shadow);
+        assert!(sphere(&shadowed, std::slice::from_ref(&body)).is_none());
+        shadowed.geometry.surfaces.swap(0, 1);
         assert_eq!(
             sphere(&shadowed, std::slice::from_ref(&body)),
             sphere(&ir, std::slice::from_ref(&body))
         );
-        shadowed.geometry.surfaces.swap(0, 1);
-        assert!(sphere(&shadowed, std::slice::from_ref(&body)).is_none());
 
         let mut second_body = ir.geometry.bodies[0].clone();
         second_body.id = mint::<BodyId>("test:model:entity#second-body");

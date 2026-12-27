@@ -56,4 +56,7 @@ fn rm_source_color_bindings_require_one_palette_per_source_identity() {
             },
         ]
     );
+    let (_, conflicts) =
+        crate::native::attach::resolve_rm_source_color_bindings_with_conflicts(&assignments);
+    assert_eq!(conflicts, 1);
 }

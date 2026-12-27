@@ -945,7 +945,12 @@ fn circular_loop_geometry_rejects_misalignment_above_angular_tolerance() {
 
     let mut ir = CadIr::empty();
     let loop_id = mint::<LoopId>("test:model:entity#loop");
-    let axes = [Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0e-3, 0.0, 1.0)];
+    let tilt = 1.0e-3_f64;
+    let unit = tilt.hypot(1.0);
+    let axes = [
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(tilt / unit, 0.0, 1.0 / unit),
+    ];
     for (ordinal, axis) in axes.into_iter().enumerate() {
         let curve = CurveId::mint(format!("test:model:entity#c-{ordinal}")).unwrap();
         let edge = EdgeId::mint(format!("test:model:entity#e-{ordinal}")).unwrap();

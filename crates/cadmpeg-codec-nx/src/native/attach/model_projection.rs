@@ -23,8 +23,8 @@ use crate::om::feature_constructions::{
 use crate::om::model_objects::{
     common_frame_datum_reference_index, extract_datum_reference_index, parse_datum_axis,
     parse_datum_csys_object, parse_datum_plane, parse_model_point, parse_sketch_from_tol_csys,
-    point_feature_reference_index, scan_om_sections, ExpressionObjectTable, ExtLinkTable,
-    ModelObjectTable, OmSectionSpan, ResolvedSketch,
+    point_feature_reference_index, resolve_unique_model, scan_om_sections, ExpressionObjectTable,
+    ExtLinkTable, ModelObjectTable, OmSectionSpan, ResolvedSketch,
 };
 
 use super::feature_projection::DatumProjection;
@@ -372,25 +372,26 @@ impl ModelProjection {
     }
 }
 
-/// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
-fn resolve_unique<T>(
+fn resolve_linked<T>(
+    ref_index: u32,
+    ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
-    oid: u32,
-    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
+    decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    let mut found = None;
-    for table in tables {
-        let Some(index) = table.index_by_oid(oid) else {
-            continue;
-        };
-        if let Some(value) = decode(table, index) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
-        }
-    }
-    found
+    let link = ext_links.get(ref_index)?;
+    resolve_unique_model(tables, link.object_id, decode)
+}
+
+fn resolve_linked_bytes<T>(
+    ref_index: u32,
+    ext_links: &ExtLinkTable,
+    tables: &[ModelObjectTable<'_>],
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Option<T> {
+    resolve_linked(ref_index, ext_links, tables, |table, idx| {
+        let (bytes, _) = table.object(idx)?;
+        decode(bytes)
+    })
 }
 
 fn resolve_sketch(
@@ -402,7 +403,7 @@ fn resolve_sketch(
     let field = crate::om::sketch_payload_references(record.payload_view())?;
     let (_, terminal) = field.into_positioned().last()?;
     let link = ext_links.get(terminal.token.value())?;
-    let sketch = resolve_unique(tables, link.object_id, |table, idx| {
+    let sketch = resolve_unique_model(tables, link.object_id, |table, idx| {
         parse_sketch_from_tol_csys(table, idx, tolerances)
     })?;
     Some((link.object_id, sketch))
@@ -414,9 +415,7 @@ fn resolve_datum_axis(
     tables: &[ModelObjectTable<'_>],
     tolerances: &Tolerances,
 ) -> Option<AxisValue> {
-    let link = ext_links.get(ref_index)?;
-    resolve_unique(tables, link.object_id, |table, idx| {
-        let (bytes, _) = table.object(idx)?;
+    resolve_linked_bytes(ref_index, ext_links, tables, |bytes| {
         parse_datum_axis(bytes, tolerances)
     })
 }
@@ -427,8 +426,7 @@ fn resolve_datum_plane(
     tables: &[ModelObjectTable<'_>],
     tolerances: &Tolerances,
 ) -> Option<PlaneValue> {
-    let link = ext_links.get(ref_index)?;
-    resolve_unique(tables, link.object_id, |table, idx| {
+    resolve_linked(ref_index, ext_links, tables, |table, idx| {
         parse_datum_plane(table, idx, tolerances)
     })
 }
@@ -438,11 +436,7 @@ fn resolve_point(
     ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
 ) -> Option<FinitePoint3> {
-    let link = ext_links.get(ref_index)?;
-    resolve_unique(tables, link.object_id, |table, idx| {
-        let (bytes, _) = table.object(idx)?;
-        parse_model_point(bytes)
-    })
+    resolve_linked_bytes(ref_index, ext_links, tables, parse_model_point)
 }
 
 fn resolve_csys_object(
@@ -451,8 +445,7 @@ fn resolve_csys_object(
     tables: &[ModelObjectTable<'_>],
     tolerances: &Tolerances,
 ) -> Option<FrameValue> {
-    let link = ext_links.get(ref_index)?;
-    resolve_unique(tables, link.object_id, |table, idx| {
+    resolve_linked(ref_index, ext_links, tables, |table, idx| {
         parse_datum_csys_object(table, idx, tolerances)
     })
 }

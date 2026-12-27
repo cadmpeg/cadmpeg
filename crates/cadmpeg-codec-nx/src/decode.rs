@@ -343,6 +343,7 @@ fn build_metadata_ir(
             scan,
             &mut annotations,
             &mut unknowns,
+            &mut losses,
             TypedNative::ContainerOnly,
         )?;
     } else {

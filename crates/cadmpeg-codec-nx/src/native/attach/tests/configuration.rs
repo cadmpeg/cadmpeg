@@ -3,14 +3,14 @@
 use super::labeled;
 use crate::native::attach::attach_sketch_graph;
 use crate::native::attach::extrude_makes_new_body;
-use crate::native::attach::feature_projection::blind_hole_operations;
-use crate::native::attach::feature_projection::expressions_by_id;
 use crate::native::attach::feature_projection::hole_package_projection;
 use crate::native::attach::feature_projection::native_feature_parameters;
 use crate::native::attach::feature_projection::simple_hole_operations;
 use crate::native::attach::feature_projection::HoleGeometry;
 use crate::native::attach::feature_projection::HolePackageSources;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
+use crate::native::attach::feature_projection::{selected_hole_operations, HoleOperationKind};
+use crate::native::attach::index_last_by_id;
 use crate::native::attach::sketch_id;
 use crate::native::attach::AnnotationBuilder;
 use crate::native::attach::SketchSources;
@@ -86,7 +86,11 @@ fn ungrouped_simple_holes_follow_authoritative_history_order() {
         Some(vec!["operation#older".into(), "operation#newer".into()])
     );
     assert_eq!(
-        blind_hole_operations(&mixed_templates, &mixed_positions),
+        selected_hole_operations(
+            &mixed_templates,
+            &mixed_positions,
+            HoleOperationKind::SimpleBlind,
+        ),
         Some(vec!["operation#blind".into()])
     );
     let duplicate_members =
@@ -298,6 +302,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
 
     crate::test_support::with_decode_context(|_ctx| {
+        let mut losses = Vec::new();
         let sketch = attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
@@ -313,15 +318,18 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             },
             &mut annotations,
             &stream,
+            &mut losses,
         )
         .unwrap();
         assert_eq!(
             sketch.entities[0].content,
             crate::native::operation::SketchEntityContent::Native(SketchEntityKind::PointGroup)
         );
+        assert!(losses.is_empty());
 
         let mut rejected_annotations = AnnotationBuilder::new();
         let rejected_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+        let mut rejected_losses = Vec::new();
         assert!(attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
@@ -337,8 +345,14 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             },
             &mut rejected_annotations,
             &rejected_stream,
+            &mut rejected_losses,
         )
         .is_none());
+        assert_eq!(rejected_losses.len(), 1);
+        assert_eq!(
+            rejected_losses[0].code,
+            crate::loss::NxLossCode::SketchDesignUnprojected.kind()
+        );
     });
 }
 
@@ -391,6 +405,7 @@ fn attach_sketch_graph_duplicate_point_use_preserves_other_group() {
     };
     let mut annotations = AnnotationBuilder::new();
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+    let mut losses = Vec::new();
     let sketch = attach_sketch_graph(
         &sketch_id(&label).unwrap(),
         &label,
@@ -406,12 +421,18 @@ fn attach_sketch_graph_duplicate_point_use_preserves_other_group() {
         },
         &mut annotations,
         &stream,
+        &mut losses,
     )
     .expect("duplicate point_use for group A must not discard unambiguous group B");
     assert_eq!(sketch.entities.len(), 1);
     assert_eq!(
         sketch.entities[0].native_ref.as_deref(),
         Some(use_b.id.as_str())
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::NxLossCode::SketchDesignUnprojected.kind()
     );
 }
 
@@ -449,7 +470,10 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
         parameter_use("use-b", "expression-b"),
     ];
     let use_refs = uses.iter().collect::<Vec<_>>();
-    let parameters = native_feature_parameters(&use_refs, &expressions_by_id(&expressions));
+    let parameters = native_feature_parameters(
+        &use_refs,
+        &index_last_by_id(&expressions, |e| e.id.as_str()),
+    );
     assert_eq!(
         parameters,
         std::collections::BTreeMap::from([
@@ -480,13 +504,15 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
         expression("expression-a", "p1_length", "1"),
         expression("expression-b", "p1_length", "2"),
     ];
-    assert!(
-        native_feature_parameters(&use_refs, &expressions_by_id(&duplicate_expressions)).is_empty()
-    );
+    assert!(native_feature_parameters(
+        &use_refs,
+        &index_last_by_id(&duplicate_expressions, |e| e.id.as_str()),
+    )
+    .is_empty());
     let unresolved = [parameter_use("use-c", "missing")];
     assert!(native_feature_parameters(
         &unresolved.iter().collect::<Vec<_>>(),
-        &expressions_by_id(&expressions)
+        &index_last_by_id(&expressions, |e| e.id.as_str()),
     )
     .is_empty());
 }

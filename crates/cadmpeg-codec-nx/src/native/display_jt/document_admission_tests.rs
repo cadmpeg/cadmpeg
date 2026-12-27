@@ -81,9 +81,10 @@ fn display_jt_document_entity_refuses_before_identity_allocation() {
 #[test]
 fn display_jt_malformed_toc_entry_reports_unread_reason() {
     let mut data = crate::test_support::test_streams::display_jt_document(1, &[0; 24]);
-    // TOC starts at offset 105: count(4) + segment_id(16) + segment_offset(4) + segment_byte_len(4) + attrs(4).
+    // Document starts at offset 28; TOC is at doc+105 = 133:
+    // count(4) + segment_id(16) + segment_offset(4) + segment_byte_len(4) + attrs(4).
     // Zero out segment_byte_len so the TOC entry is rejected.
-    data[105 + 4 + 20..105 + 4 + 24].copy_from_slice(&0_u32.to_le_bytes());
+    data[28 + 105 + 4 + 20..28 + 105 + 4 + 24].copy_from_slice(&0_u32.to_le_bytes());
     let data_len = cadmpeg_core::decode::u64_from_index(data.len());
     let container = Container {
         data: data.into(),
