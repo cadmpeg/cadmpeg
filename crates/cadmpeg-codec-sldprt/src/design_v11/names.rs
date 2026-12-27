@@ -344,8 +344,8 @@ impl<'a> Names<'a> {
                 table.insert(
                     EntityRef::Body(body.clone()),
                     NameEntry {
-                        name: None,
                         native: Some(native(values)),
+                        ..NameEntry::new()
                     },
                 );
             }

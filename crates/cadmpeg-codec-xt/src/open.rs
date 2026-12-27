@@ -10,8 +10,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::records::primary::bare;
 use cadmpeg_parasolid::records::text;
+use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::file::{self, PreambleError, TransmitFile, TransmitFileForm};
-use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 
 use crate::dialect::{self, StreamForm};
 
