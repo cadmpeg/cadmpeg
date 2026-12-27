@@ -19,7 +19,6 @@ use crate::process::operation::{
     DrillingClass, GeometryRole, GeometrySource, MillingClass, Operation, OperationClass,
     OperationKind, ToolAxisControl, Tooling, TurningClass,
 };
-use crate::process::records::ProcessRecords;
 use crate::process::settings::{LineTurn, PlungeKind};
 use crate::process::stock::{Wcs, WcsOrientation, WcsOrigin};
 use crate::process::technology::{StepRule, TabPlacement, Technology};
@@ -27,6 +26,7 @@ use crate::process::tool::{Preset, ToolClass};
 use crate::process::toolpath::{Motion, ToolpathContent};
 use crate::process::Choice;
 use crate::process::ProcessDimension;
+use crate::queries::process::ProcessRecords;
 use crate::report::check::Finding;
 use crate::scalar::Length;
 use crate::validate::design::ops::picks::{self, Class};

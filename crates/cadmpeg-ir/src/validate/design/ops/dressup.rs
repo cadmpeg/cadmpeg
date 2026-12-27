@@ -21,12 +21,12 @@ use crate::design::ops::dressup::{
 };
 use crate::design::ops::shared::Limit;
 use crate::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane, SpatialCurve};
-use crate::design::records::DesignRecords;
 use crate::design::selection::{
     DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
 };
 use crate::math::point_grid::PointGrid;
 use crate::math::Point3;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 use crate::scalar::PositiveLength;
 

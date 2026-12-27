@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
-use cadmpeg_ir::design::edit::{evaluate, Value};
 use cadmpeg_ir::design::expr::{
     AddOp, BinaryOp, Constant, Expression, Function, MulOp, Node, UnaryOp, WriterExpression,
 };
+use cadmpeg_ir::design::expr_eval::{evaluate, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;

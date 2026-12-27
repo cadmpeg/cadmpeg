@@ -29,9 +29,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
-use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;

@@ -8,7 +8,7 @@ use cadmpeg_core::graph::keyed_cycles;
 
 use super::walk::Walked;
 use crate::design::dimension::{ParamRef, ParameterRef, RefTarget};
-use crate::process::records::ProcessRecords;
+use crate::queries::process::ProcessRecords;
 use crate::report::check::Finding;
 
 pub(super) fn check_bindings(

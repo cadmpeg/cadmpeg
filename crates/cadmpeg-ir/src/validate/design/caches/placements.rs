@@ -20,10 +20,10 @@ use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::assembly::{mirrored_placement, MirrorComponents, Place, PlacementBase};
 use crate::design::ops::body::{ScaleFactors, TransformStep, Transformation};
-use crate::design::records::DesignRecords;
 use crate::design::refs::Member;
 use crate::design::selection::{PickContext, PickTarget, Picks, StepRef};
 use crate::math::Vector3;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 use crate::transform::{Transform, Turn};
 

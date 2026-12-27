@@ -20,9 +20,9 @@ use crate::design::ops::sketch::{
     BlockInstance, DefiningRole, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve,
     SketchConstraint, SketchEntity, SketchRelation, SketchSpace,
 };
-use crate::design::records::{DesignRecords, MemberKey};
 use crate::design::sketch_measure::Shape;
 use crate::math::portable::Portable;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 fn active_chain<'a>(

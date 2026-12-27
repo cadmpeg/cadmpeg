@@ -2,9 +2,9 @@
 //! Focused validation checks for carriers parameterization.
 
 use crate::document::CadIr;
-use crate::geometry::carrier_use::{unreached, CarrierUse};
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+use crate::queries::carrier_use::{unreached, CarrierUse};
 use crate::report::{
     check::{Check, Finding},
     Severity,

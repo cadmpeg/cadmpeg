@@ -200,18 +200,6 @@ impl StateDelta {
         );
         entries
     }
-
-    /// The topology delta that turns `base` into `state`, including the
-    /// procedural carriers and constructions needed to write changed records.
-    #[must_use]
-    pub fn between_topologies(state: &Topology, base: &Topology) -> Self {
-        let (records, removed) = super::edit::states::difference(state, base);
-        Self {
-            records,
-            removed,
-            ..Self::default()
-        }
-    }
 }
 
 /// A chain of state bases that grows by one evaluation at a time, each based

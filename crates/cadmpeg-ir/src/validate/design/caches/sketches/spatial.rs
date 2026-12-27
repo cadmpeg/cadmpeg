@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use super::{active_chain, missed};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ops::sketch::{EntityDefinition, Operand, SketchConstraint, Spatial};
-use crate::design::records::DesignRecords;
 use crate::design::sketch_measure::Shape;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 use crate::validate::design::warning;
 

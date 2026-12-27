@@ -17,19 +17,19 @@ use super::selections::check_path;
 use super::walk::Expressions;
 use crate::design::configuration::ParameterOverride;
 use crate::design::dimension::{ParamRef, ParameterRef, RefTarget};
-use crate::design::edit::{check_types, kind_type, ExpressionSite, Type};
 use crate::design::expr::{Expression, ExpressionToken, Measure, MeasureKind, MeasureTarget, Node};
+use crate::design::expr_eval::{check_types, kind_type, ExpressionSite, Type};
 use crate::design::feature::Feature;
 use crate::design::ids::ParameterId;
 use crate::design::parameter::{ParameterDefinition, ParameterOwner};
 use crate::design::program::{ProgramBody, Statement};
-use crate::design::records::DesignRecords;
-use crate::design::records::MemberKey;
 use crate::design::selection::{Anchor, Picks, StepRef};
 use crate::design::units::ValueKind;
 use crate::design::walk::{ExpressionPlace, Walk};
 use crate::process::groups::ProcessDefinition;
 use crate::products::Storage;
+use crate::queries::design::DesignRecords;
+use crate::queries::design::MemberKey;
 use crate::report::check::Finding;
 
 #[derive(Clone, Copy)]

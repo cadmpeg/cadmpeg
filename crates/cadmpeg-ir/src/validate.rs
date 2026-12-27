@@ -515,7 +515,7 @@ fn validate_model_findings_with_index<'ir>(
     ids.warm_geometry();
 
     let mut findings = Vec::new();
-    let design_records = std::sync::Arc::new(crate::design::records::DesignRecords::new(ir));
+    let design_records = std::sync::Arc::new(crate::queries::design::DesignRecords::new(ir));
     let state_records: std::sync::OnceLock<std::sync::Arc<design::states::States<'_>>> =
         std::sync::OnceLock::new();
     let states = || -> &std::sync::Arc<design::states::States<'_>> {

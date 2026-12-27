@@ -8,7 +8,6 @@ use crate::loss::SolidEdgeLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
 use cadmpeg_ir::geometry::ProceduralSurface;
@@ -16,6 +15,7 @@ use cadmpeg_ir::geometry::{
     Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{FaceId, Identity, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::dropped_with;
 use cadmpeg_ir::CadIr;

@@ -25,10 +25,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::design::matching::Matchers;
-use crate::design::records::DesignRecords;
 use crate::document::CadIr;
 use crate::index::ModelIndex;
-use crate::process::records::ProcessRecords;
+use crate::queries::design::DesignRecords;
+use crate::queries::process::ProcessRecords;
 use crate::report::{
     check::{Check, Finding},
     Severity,

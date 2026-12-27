@@ -12,17 +12,17 @@ use std::sync::{Arc, OnceLock};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-use crate::design::edit::{EditError, ExtentIndex};
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateDelta};
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
-use crate::design::states::{records, Arena};
 use crate::document::{CadIr, Topology};
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::index::FastBuildHasher;
+use crate::queries::states::{records, Arena};
+use crate::queries::{EditError, ExtentIndex};
 
-use crate::design::records::PositionKey;
+use crate::queries::design::PositionKey;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;

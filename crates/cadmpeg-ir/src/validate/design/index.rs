@@ -22,7 +22,7 @@ use crate::ids::ProductDefinitionId;
 use cadmpeg_core::graph::keyed_cycles;
 
 use super::{Held, Holder};
-use crate::design::records::{entering_at, DesignRecords, MemberKey, PositionKey};
+use crate::queries::design::{entering_at, DesignRecords, MemberKey, PositionKey};
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum StateAt<'a> {

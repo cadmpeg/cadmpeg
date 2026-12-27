@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::parameter::ParameterDefinition;
 use crate::design::program::{ParameterProgram, ProgramBody, Statement};
-use crate::design::records::{DesignRecords, MemberKey};
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 pub(super) fn check_programs(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {

@@ -10,10 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use cadmpeg_ir::design::edit::ResolvedOccurrence;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::queries::ResolvedOccurrence;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Storage};
 use cadmpeg_registry::InputCatalog;

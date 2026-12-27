@@ -2,8 +2,8 @@
 use std::f64::consts::{FRAC_PI_3, FRAC_PI_4, FRAC_PI_6};
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{evaluate, Value as Evaluated};
 use cadmpeg_ir::design::expr as ir;
+use cadmpeg_ir::design::expr_eval::{evaluate, Value as Evaluated};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::FiniteReal;

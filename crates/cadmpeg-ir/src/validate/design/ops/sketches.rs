@@ -25,7 +25,7 @@ use crate::report::check::Finding;
 
 use super::super::names::sketch_layout_coordinates;
 use super::super::sketch_shape::{stated_shape, Shape, Shaped};
-use crate::design::records::{DesignRecords, MemberKey};
+use crate::queries::design::{DesignRecords, MemberKey};
 
 /// The ids and curves of one sketch space.
 trait Space: Shaped + Sized {

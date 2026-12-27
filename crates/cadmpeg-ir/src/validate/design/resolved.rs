@@ -12,13 +12,13 @@ use super::selections::check_path;
 use crate::design::evaluation::{Evaluation, EvaluationStatus};
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::ConfigurationId;
-use crate::design::records::{DesignRecords, MemberKey, OfKey, PositionKey};
-use crate::design::states::state::{Applied, RefGraph, State};
-use crate::design::states::walk::{Bottom, Forest, Stored};
-use crate::design::states::{arenas, delta_records, Arena, Resolver};
 use crate::ids::BodyId;
 use crate::index::{FastBuildHasher, ModelIndex};
 use crate::process::state::ProcessState;
+use crate::queries::design::{DesignRecords, MemberKey, OfKey, PositionKey};
+use crate::queries::states::state::{Applied, RefGraph, State};
+use crate::queries::states::walk::{Bottom, Forest, Stored};
+use crate::queries::states::{arenas, delta_records, Arena, Resolver};
 use crate::report::check::{Check, Finding};
 use state_topology::StateRules;
 
@@ -639,12 +639,12 @@ mod multi_scope_tests {
     use crate::design::container::{Container, OrderedKind, Rollback};
     use crate::design::evaluation::{EvaluationStatus, StateBase, StateContent, StateDelta};
     use crate::design::ids::ConfigurationId;
-    use crate::design::records::DesignRecords;
     use crate::design::refs::{Evaluated, Member, Position};
     use crate::design::scope::DesignScope;
     use crate::ids::{BodyId, ProductDefinitionId};
     use crate::index::ModelIndex;
     use crate::products::{ProductDefinition, ProductDefinitionKind, Storage};
+    use crate::queries::design::DesignRecords;
     use crate::report::check::Finding;
     use crate::validate::design::fixture::{
         body, configuration, document, evaluation, feature, id, stored, unresolved,

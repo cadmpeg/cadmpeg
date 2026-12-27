@@ -6,13 +6,13 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::state_view::CurrentResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::queries::carrier_use::reach_named_carriers;
+use cadmpeg_ir::queries::state_view::CurrentResult;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;

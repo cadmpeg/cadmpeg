@@ -102,8 +102,6 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-#[cfg(test)]
-use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -123,6 +121,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::{native_record_id, NativeToken};
+#[cfg(test)]
+use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;

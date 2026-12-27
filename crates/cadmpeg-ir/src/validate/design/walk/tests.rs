@@ -38,7 +38,6 @@ use crate::design::ops::sketch::{
 use crate::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
 use crate::design::options::{NativeOption, NativeOptions, SolidOutput};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
-use crate::design::records::DesignRecords;
 use crate::design::selection::{
     Anchor, BoundaryUse, Fragment, Members, PickDomain, PickTarget, Picked, Picks, RuleTerm,
     Selection, SelectionRule, SketchRegion,
@@ -47,6 +46,7 @@ use crate::design::units::ValueKind;
 use crate::document::Design;
 use crate::ids::ProductDefinitionId;
 use crate::math::{Point2, Point3};
+use crate::queries::design::DesignRecords;
 use crate::report::check::Check;
 use crate::report::Severity;
 use crate::scalar::Length;

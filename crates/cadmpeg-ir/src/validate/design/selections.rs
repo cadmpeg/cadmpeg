@@ -37,7 +37,7 @@ use super::ops::sketches::check_region_pick;
 use super::states::{Extent, States};
 use super::walk::{with_limits, PicksView, SelectionView, TermView};
 use super::{error, record_finding, warning, Held, Holder};
-use crate::design::records::{DesignRecords, MemberKey, PositionKey};
+use crate::queries::design::{DesignRecords, MemberKey, PositionKey};
 
 #[derive(Clone, Copy)]
 pub(super) struct Site<'a> {

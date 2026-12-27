@@ -31,12 +31,12 @@ use crate::design::construction::{
     InputReference, PlaneValue, PostStep, Relation, ScalarDimension, Subject,
 };
 use crate::design::dimension::{Bound, Dimension};
-use crate::design::records::DesignRecords;
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 use crate::units::FinitePoint3;
 use crate::units::UnitVector3;

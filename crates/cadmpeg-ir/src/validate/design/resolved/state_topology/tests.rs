@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::evaluation::{EvaluationStatus, StateBase};
-use crate::design::records::DesignRecords;
 use crate::document::{CadIr, Topology};
 use crate::geometry::analytic::CircleCurve;
 use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
+use crate::queries::design::DesignRecords;
 use crate::report::check::Check;
 use crate::report::Severity;
 use crate::topology::{Edge, EdgeEnds, FaceLoops, Loop, Shell};

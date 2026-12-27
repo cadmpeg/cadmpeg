@@ -8,9 +8,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::graph::keyed_cycles;
 
-use crate::design::edit::listed::ListedBodies;
 use crate::design::feature::{FeatureOperation, StoredOrigin};
-use crate::design::records::{DesignRecords, MemberKey};
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::design::units::{Quantity, UnitSystem};
 use crate::document::CadIr;
@@ -18,6 +16,8 @@ use crate::products::{
     GeneratedFrom, ListedContent, MemberAction, MemberRule, ProductDefinition,
     RepresentationContent, RepresentationRef, Storage,
 };
+use crate::queries::design::{DesignRecords, MemberKey};
+use crate::queries::listed::ListedBodies;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::transform::Transform;

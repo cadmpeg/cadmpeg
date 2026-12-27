@@ -16,7 +16,7 @@ use crate::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
 use super::states::States;
-use crate::design::records::MemberKey;
+use crate::queries::design::MemberKey;
 
 pub(super) fn check(index: &DesignIndex<'_>, states: &States<'_>, findings: &mut Vec<Finding>) {
     let ir = index.records.ir;

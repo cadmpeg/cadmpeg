@@ -48,7 +48,7 @@ pub(in crate::validate) fn check_qualified_scope(
 /// file's design scope, and the bodies and records its definition owns. The
 /// `File` definition is a record of the placing file.
 pub(in crate::validate) fn check_component_records(
-    records: &crate::design::records::DesignRecords<'_>,
+    records: &crate::queries::design::DesignRecords<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let ir = records.ir;
@@ -124,7 +124,7 @@ impl<'a> ComponentRecords<'a> {
     fn design_scope(
         &mut self,
         design: &DesignOwners<'a>,
-        records: &crate::design::records::DesignRecords<'a>,
+        records: &crate::queries::design::DesignRecords<'a>,
         file: &ProductDefinition,
     ) {
         use crate::design::container::Container;

@@ -8,8 +8,8 @@ use cadmpeg_core::graph::keyed_cycles;
 
 use crate::design::ids::OperationId;
 use crate::process::operation::OperationKind;
-use crate::process::records::{program_targets, ProcessRecords, ProgramTarget};
 use crate::process::stock::StockRule;
+use crate::queries::process::{program_targets, ProcessRecords, ProgramTarget};
 use crate::report::check::Finding;
 
 pub(super) fn check_order(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {

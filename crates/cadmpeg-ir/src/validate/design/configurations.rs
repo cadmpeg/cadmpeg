@@ -15,13 +15,13 @@ use crate::design::feature::FeatureOperation;
 use crate::design::ids::ConfigurationId;
 use crate::design::ops::body::TransformStep;
 use crate::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
-use crate::design::records::DesignRecords;
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
 use crate::design::selection::Anchor;
 use crate::design::units::{Quantity, ValueKind};
 use crate::ids::ProductDefinitionId;
 use crate::products::Storage;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 use crate::validate::design::selections::{check_path, check_unconfigured};
 use crate::validate::products::definitions::{

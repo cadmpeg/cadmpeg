@@ -59,10 +59,10 @@ use cadmpeg_core::CodecError;
 
 use crate::design::configuration::Overrides;
 use crate::design::feature::{Feature, FeatureDefinition};
-use crate::design::records::{DesignRecords, MemberKey};
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::index::ModelIndex;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::{
     check::{Check, Finding},
     Severity,

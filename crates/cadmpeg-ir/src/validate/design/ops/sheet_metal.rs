@@ -18,7 +18,7 @@ use crate::report::check::Finding;
 
 use super::super::sheets::named_rule;
 use super::options;
-use crate::design::records::DesignRecords;
+use crate::queries::design::DesignRecords;
 
 pub(super) fn check_rules(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut ids = BTreeSet::new();

@@ -10,9 +10,9 @@ use crate::design::feature::FeatureOperation;
 use crate::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use crate::design::records::{DesignRecords, MemberKey};
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::ValueKind;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 type NameKey<'a> = (&'a str, Option<(&'static str, &'a str)>, &'a str);

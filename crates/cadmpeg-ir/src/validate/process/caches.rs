@@ -7,8 +7,8 @@
 use super::warning;
 use crate::design::evaluation::EvaluationStatus;
 use crate::process::cycle::{Cycle, CycleKind};
-use crate::process::records::ProcessRecords;
 use crate::process::toolpath::{Motion, Toolpath, ToolpathContent};
+use crate::queries::process::ProcessRecords;
 use crate::report::check::Finding;
 use crate::transform::Transform;
 

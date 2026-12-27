@@ -13,12 +13,12 @@ use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::ids::ConfigurationId;
 use crate::design::ids::MachiningFeatureId;
-use crate::design::records::{MemberKey, PositionKey};
 use crate::design::state_chain::ArenaChains;
 use crate::document::CadIr;
 use crate::index::ModelIndex;
-use crate::process::records::{setup_of_state, ProcessRecords};
 use crate::process::state::{ProcessBase, ProcessState, ProcessStateOf};
+use crate::queries::design::{MemberKey, PositionKey};
+use crate::queries::process::{setup_of_state, ProcessRecords};
 use crate::report::check::Finding;
 use crate::validate::design::evaluations::{check_position, check_resulting_position};
 

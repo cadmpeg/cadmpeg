@@ -32,7 +32,7 @@ use crate::scalar::{Angle, Length};
 use super::super::constructions::input_selections;
 use super::super::names::layout_coordinates;
 use crate::design::dimension::Bound;
-use crate::design::records::{DesignRecords, MemberKey};
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::validate::products::definitions::last_prototype;
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).

@@ -8,7 +8,6 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::parameter::{Deviations, Tolerance};
-use crate::design::records::DesignRecords;
 use crate::design::scope::OccurrenceDesign;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
@@ -17,6 +16,7 @@ use crate::pmi::LimitsAndFits;
 use crate::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
+use crate::queries::design::DesignRecords;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
 use crate::validate::design::fixture::{

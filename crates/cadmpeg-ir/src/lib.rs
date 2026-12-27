@@ -47,6 +47,7 @@ pub mod document;
 #[doc(hidden)]
 pub mod draft;
 pub mod drawings;
+pub mod edit;
 #[doc(hidden)]
 pub mod eval;
 pub mod examples;
@@ -61,6 +62,7 @@ pub mod math;
 pub mod members;
 pub mod native;
 pub mod native_refs;
+mod normalize;
 mod one_zero;
 pub mod part21;
 pub mod physics;
@@ -70,6 +72,8 @@ pub mod presentation;
 pub mod process;
 pub mod products;
 mod provenance;
+#[doc(hidden)]
+pub mod queries;
 pub mod references;
 pub mod report;
 pub mod scalar;

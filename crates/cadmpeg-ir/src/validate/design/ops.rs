@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use crate::design::records::{DesignRecords, MemberKey};
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 #[derive(Clone, Copy)]

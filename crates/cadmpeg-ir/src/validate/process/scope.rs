@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 
 use super::walk::Walked;
 use crate::design::dimension::{ParamRef, ParameterRef};
-use crate::design::records::{MemberKey, PositionKey};
 use crate::design::selection::{Anchor, OccurrencePath, PickContext};
-use crate::process::records::{OwnerKey, ProcessRecords};
+use crate::queries::design::{MemberKey, PositionKey};
+use crate::queries::process::{OwnerKey, ProcessRecords};
 use crate::report::check::Finding;
 use crate::validate::design::evaluations::{check_position, check_resulting_position};
 use crate::validate::design::index::DesignIndex;
