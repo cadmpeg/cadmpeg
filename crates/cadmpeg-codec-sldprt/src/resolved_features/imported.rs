@@ -101,7 +101,7 @@ pub(crate) fn recover(
     histories: &[FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
     bodies: &mut Vec<BaseBody>,
-    version: Option<u32>,
+    version: impl Fn(&crate::records::FeatureInputLane) -> Option<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use super::scalars::FeatureObjects;
@@ -157,7 +157,7 @@ pub(crate) fn recover(
                 &lane.native_payload[..span.end],
                 span.start,
                 &feature.name,
-                version,
+                version(lane),
             )?;
             if reading.depth_stopped {
                 losses.push(crate::loss::SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(

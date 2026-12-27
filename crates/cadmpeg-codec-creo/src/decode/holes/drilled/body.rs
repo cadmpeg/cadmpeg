@@ -5,7 +5,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
-use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
@@ -129,24 +129,10 @@ pub(in crate::decode) fn drilled_hole_from_boundaries(
     if cylinder_ids[0] == cylinder_ids[1] || cone_ids[0] == cone_ids[1] {
         return Ok(None);
     }
-    let solved = |surface_id: u32| -> Option<&SolvedSurfaceGeometry> {
-        let face = exactly_one(ir.geometry.faces.iter().filter(|face| {
-            crate::identity::matches_numbered_identity(
-                face.id.as_str(),
-                "creo:visibgeom:face#",
-                surface_id,
-            )
-        }))?;
-        let surface = exactly_one(
-            ir.geometry
-                .surfaces
-                .iter()
-                .filter(|surface| surface.id == face.surface),
-        )?;
-        match source_carriers.surface_geometry(surface) {
-            SurfaceGeometry::Solved(geometry) => Some(geometry),
-            SurfaceGeometry::Procedural { .. } => None,
-        }
+    let solved = |surface_id: u32| {
+        source_carriers
+            .visible_face_surface(ir, surface_id)?
+            .solved()
     };
     let cylinder = |surface_id| match solved(surface_id)? {
         SolvedSurfaceGeometry::Cylinder(cylinder) => Some(cylinder),
@@ -191,15 +177,8 @@ pub(in crate::decode) fn drilled_hole_from_boundaries(
                 _ => return None,
             };
             cone_ids.contains(&other).then_some(())?;
-            let curve = exactly_one(ir.geometry.curves.iter().filter(|curve| {
-                crate::identity::matches_numbered_identity(
-                    curve.id.as_str(),
-                    "creo:visibgeom:curve#",
-                    edge.id,
-                )
-            }))?;
             let Some(SolvedCurveGeometry::Circle(circle)) =
-                source_carriers.curve_geometry(curve).solved()
+                source_carriers.visible_curve(ir, edge.id)?.solved()
             else {
                 return None;
             };

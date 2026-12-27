@@ -90,6 +90,56 @@ impl<'a, C: Copy> StateChains<'a, C> {
         self.by_id.get(id).copied()
     }
 
+    /// Every evaluation reachable from `starts` whose base chain resolves under
+    /// [`ResourceLimits::max_state_chain_depth`], ordered so each base
+    /// evaluation precedes every evaluation built on it.
+    ///
+    /// Each entry is `(evaluation_index, base_evaluation_index, root)`.
+    pub fn bottom_up(
+        &mut self,
+        starts: impl IntoIterator<Item = usize>,
+        limits: &ResourceLimits,
+    ) -> Vec<(usize, Option<usize>, Option<C>)> {
+        let mut emitted = vec![false; self.evaluations.len()];
+        let mut order = Vec::new();
+        for start in starts {
+            if emitted.get(start).copied().unwrap_or(true) {
+                continue;
+            }
+            let Ok((_, root)) = self.root(start, limits) else {
+                continue;
+            };
+            let mut chain = Vec::new();
+            let mut next = Some(start);
+            while let Some(at) = next {
+                if emitted[at] {
+                    break;
+                }
+                let base = self.walk(at).base;
+                chain.push((at, base));
+                next = base;
+            }
+            for (at, base) in chain.into_iter().rev() {
+                emitted[at] = true;
+                order.push((at, base, root));
+            }
+        }
+        order
+    }
+
+    /// The evaluation at `index` and those that its base chain names, down to
+    /// the start of the chain. A chain that returns to itself repeats until it
+    /// has more steps than there are evaluations.
+    pub(crate) fn down(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(index), |&at| {
+            match &self.evaluations[at].content.as_ref()?.base {
+                StateBase::Evaluation(base) => self.index(base.as_str()),
+                StateBase::Empty | StateBase::Current(_) => None,
+            }
+        })
+        .take(self.evaluations.len() + 1)
+    }
+
     /// The chain of the evaluation at `index` under
     /// [`ResourceLimits::max_state_chain_depth`].
     ///
@@ -186,10 +236,17 @@ impl<'a, C: Copy> StateChains<'a, C> {
     }
 
     fn root_of(&self, chain: Chain) -> Result<Option<C>, StateResolutionError> {
-        let last = self.evaluations[chain.last];
         if chain.returns {
-            return Err(StateResolutionError::Cycle(last.id.clone()));
+            let last = self.evaluations[chain.last].id.clone();
+            return Err(StateResolutionError::Cycle(last));
         }
+        self.start(chain.last)
+    }
+
+    /// The current state that the evaluation at `last`, the end of a chain,
+    /// starts from. `None` is the empty state.
+    pub(crate) fn start(&self, last: usize) -> Result<Option<C>, StateResolutionError> {
+        let last = self.evaluations[last];
         let Some(content) = &last.content else {
             return Err(StateResolutionError::MissingContent(last.id.clone()));
         };

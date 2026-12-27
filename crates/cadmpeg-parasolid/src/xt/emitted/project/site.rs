@@ -1735,7 +1735,7 @@ fn surface_foot(
         trials: REFINED_FOOT_TRIALS,
         reach: REFINED_CHART_NEAR_MM,
     };
-    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v]| {
+    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v], _| {
         super::super::evaluate::solved_surface_partials(ctx, surface, u.get(), v.get())
             .map(|partials| partials.map(FootJet::from))
     })?;
@@ -3407,7 +3407,7 @@ impl<'a> RollingIndex<'a> {
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
     ) -> Option<(&'a cadmpeg_ir::geometry::SurfaceGeometry, f64)> {
-        use crate::xt::carrier::blend::{walk_offset_lineage, OffsetStep};
+        use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
         use cadmpeg_ir::geometry::SurfaceGeometry;
         let Ok(result) = walk_offset_lineage(
             surface,
