@@ -11,9 +11,14 @@ pub(crate) fn closes<T: Copy + PartialEq>(links: &[[T; 2]]) -> bool {
         .all(|&[start, end]| std::mem::replace(&mut at, end) == start)
 }
 
+/// The direction of each link along the closed walk. A link that returns to
+/// its own node runs forward.
 pub(crate) fn link_directions<T: Copy + PartialEq>(links: &[[T; 2]]) -> Option<Vec<bool>> {
     let walk = |first_forward: bool| {
         let (&[first, second], rest) = links.split_first()?;
+        if first == second && !first_forward {
+            return None;
+        }
         let (start, mut at) = if first_forward {
             (first, second)
         } else {
@@ -22,7 +27,7 @@ pub(crate) fn link_directions<T: Copy + PartialEq>(links: &[[T; 2]]) -> Option<V
         let mut directions = vec![first_forward];
         for &[first, second] in rest {
             let forward = match (first == at, second == at) {
-                (true, false) => true,
+                (true, _) => true,
                 (false, true) => false,
                 _ => return None,
             };

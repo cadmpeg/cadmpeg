@@ -235,31 +235,37 @@ fn an_offset_of_a_revolution_has_a_point_along_the_chart_normal() {
 }
 
 #[test]
-fn a_sampled_inverse_of_a_curved_occurrence_reaches_the_point() {
-    let cylinder = E5Surface {
-        geometry: crate::test_support::test_geometry::cylinder_surface(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        ),
-        uv_scale: finite_pair([1.0, 1.0]),
-        ..E5Surface::unread(0)
-    };
+fn a_sampled_inverse_beside_a_curved_occurrence_is_its_foot() {
+    let third = 1.0 / 3.0;
     let pcurve = E5Pcurve {
-        surface: 0,
-        range: finite_pair([0.0, 6.0]),
-        kind: E5PcurveKind::Line {
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
+        surface: 7,
+        range: finite_pair([-1.0, 1.1]),
+        kind: E5PcurveKind::Nurbs {
+            degree: 3,
+            knots: finite_pair([-2.0, 2.0])
+                .into_iter()
+                .flat_map(|knot| [knot; 4])
+                .collect(),
+            control_points: [
+                [-2.0, -8.0],
+                [-2.0 * third, 8.0],
+                [2.0 * third, -8.0],
+                [2.0, 8.0],
+            ]
+            .map(finite_pair)
+            .to_vec(),
+            weights: None,
         },
     };
-    let expected = 1.234_567_f64;
-    let point = Point3::new(1.5 * expected.cos(), 1.5 * expected.sin(), 0.0);
     let found = crate::test_support::with_service_context(|ctx| {
-        super::super::e5_sampled_parameter_of_point(ctx, &pcurve, &cylinder, (point, 0.6))
+        super::super::e5_sampled_parameter_of_point(
+            ctx,
+            &pcurve,
+            &super::plane_surface(),
+            (Point3::new(0.0, 0.5, 0.0), 0.6),
+        )
     })
     .expect("invert the occurrence")
     .expect("parameter of the point");
-    assert!((found - expected).abs() < 1.0e-12, "{}", found - expected);
+    assert!(found.abs() < 1.0e-9, "{found}");
 }

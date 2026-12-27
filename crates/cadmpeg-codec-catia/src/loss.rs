@@ -245,6 +245,8 @@ pub(crate) enum CatiaLossCode {
     /// That remainder stores one trailing marker whose value is 1, in place of
     /// the two tail scalars of the 64-byte remainder. The circle is transferred.
     GeometryE5ShortCircleRemainder,
+    /// A decoded surface that no face and no curve of the result uses.
+    GeometryE5SurfaceUnused,
     /// A class-`0x09` loop omits its surface reference.
     ///
     /// The face surface reference supplies the loop surface. The sign trailer
@@ -703,6 +705,7 @@ impl CatiaLossCode {
                 "attributes.pmi-composite-link-untransferred"
             }
             Self::AttributesVisualizationUnbound => "attributes.visualization-unbound",
+            Self::GeometryE5SurfaceUnused => "geometry.e5-surface-unused",
             Self::GeometryE5ShortCircleRemainder => "geometry.e5-short-circle-remainder",
             Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
             Self::TopologyE5ResultUnread => "topology.e5-result-unread",
@@ -847,6 +850,7 @@ impl CatiaLossCode {
             | Self::GeometryPlaneBoundsNotTransferred
             | Self::GeometryUnresolvedCarriers
             | Self::GeometryE5FaceCarrierUnread
+            | Self::GeometryE5SurfaceUnused
             | Self::GeometryBrepNotTransferred
             | Self::GeometryDisplayMeshFacesUnmapped
             | Self::GeometryDisplayMeshTableUnreadable
@@ -1217,6 +1221,7 @@ mod tests {
                 "attributes.pmi-composite-link-untransferred",
                 "attributes.visualization-unbound",
                 "geometry.e5-short-circle-remainder",
+                "geometry.e5-surface-unused",
                 "topology.e5-loop-surface-omitted",
                 "topology.e5-result-unread",
                 "topology.e5-unstored-body",

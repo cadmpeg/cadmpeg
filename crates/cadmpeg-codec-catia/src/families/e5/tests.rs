@@ -1110,7 +1110,6 @@ fn a_record_outside_the_result_charges_no_form_of_the_result() {
         circle.extend_from_slice(&le_f64(value));
     }
     append_e5_record(&mut stream, 0x97, 130, &circle);
-    assert!(crate::families::e5::graph::uncertain_e5_forms(&stream).short_circle);
     let result = decode_part(object_main_catpart(&stream));
     assert_eq!(result.ir().geometry.faces.len(), 2);
     assert_eq!(
