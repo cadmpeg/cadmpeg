@@ -56,10 +56,7 @@ use crate::decode::analytic::carriers::{
     periodic_twin_partners, report_non_visible_carriers, retain_unresolved_surface_carriers,
     transfer_topology_bound_cylinders, transfer_topology_bound_planes,
 };
-use crate::decode::analytic::pcurves::{
-    reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
-    NamedSurfaces,
-};
+use crate::decode::analytic::pcurves::{transfer_analytic_pcurve_carriers, NamedSurfaces};
 use crate::decode::sketch_transfer::transfer::transfer_sketches;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 
@@ -238,13 +235,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
     let hole_cylinder_count = transfer_hole_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let constrained_slot_fillet_cylinder_count =
         transfer_constrained_slot_fillet_cylinders(ctx, scan, ir, annotations, source_carriers)?;
-    let support_apex_cone_branch_count = reconcile_support_apex_cone_parameter_branches(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        source_carriers,
-    )?;
     let analytic_pcurve_carriers = transfer_analytic_pcurve_carriers(
         ctx,
         scan,
@@ -608,12 +598,6 @@ pub(super) fn transfer_and_record_scanned_geometry(
             crate::coverage::TRANSFERRED_ANALYTIC_PCURVE_CARRIER_COUNT,
             analytic_pcurve_carrier_count,
         );
-        if support_apex_cone_branch_count != 0 {
-            coverage.record(
-                crate::coverage::RECONCILED_SUPPORT_APEX_CONE_PARAMETER_BRANCH_COUNT,
-                support_apex_cone_branch_count,
-            );
-        }
         coverage.record(
             crate::coverage::TRANSFERRED_EXTRUSION_PLANE_BOUNDARY_CURVE_COUNT,
             extrusion_plane_boundary_curve_count,

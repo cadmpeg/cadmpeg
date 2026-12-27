@@ -2,12 +2,12 @@
 
 use super::super::equations::CarrierEquation;
 use super::{
-    map_two_chart_endpoint_sets, mapped_two_chart_endpoint_sets, mirrored_support_apex_cone,
+    map_two_chart_endpoint_sets, mapped_two_chart_endpoint_sets,
     pcurve_edge_endpoint_evidence_with_carriers, pcurve_edge_endpoint_evidence_with_diagnostics,
-    pcurve_plane_carrier_status, point_coordinate_error, support_cone_witness_matches,
-    topology_ignored_surface_ids, transfer_analytic_pcurve_carriers, ModelSurfaceIndex,
-    PcurveCarrierStatus, PcurveCarrierUnknownReason, PcurveEndpointDiagnostics,
-    PcurveEndpointEvidence, TwoChartEndpointSets, TwoChartMapping,
+    pcurve_plane_carrier_status, point_coordinate_error, topology_ignored_surface_ids,
+    transfer_analytic_pcurve_carriers, ModelSurfaceIndex, PcurveCarrierStatus,
+    PcurveCarrierUnknownReason, PcurveEndpointDiagnostics, PcurveEndpointEvidence,
+    TwoChartEndpointSets, TwoChartMapping,
 };
 use crate::plane::PlaneEquation;
 use crate::test_support::cylinder_geometry;
@@ -1155,127 +1155,6 @@ fn pcurve_carrier_join_keeps_one_valid_face_path() {
     assert_eq!(diagnostics.carrier_rejected_paths, 1);
     assert_eq!(diagnostics.carrier_rejected_records, 0);
     assert_eq!(diagnostics.accepted_records, 1);
-}
-
-#[test]
-fn support_apex_cone_mirror_is_selected_by_plane_endpoint_witness() {
-    let current = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let mirrored = mirrored_support_apex_cone(&current).expect("support cone mirror");
-    let plane = PlaneEquation {
-        origin: [-0.5, 0.0, 0.0],
-        normal: [1.0, 0.0, 0.0],
-    };
-    let perpendicular_plane = PlaneEquation {
-        origin: [0.0, 0.0, 0.5],
-        normal: [0.0, 0.0, 1.0],
-    };
-    let endpoints = [[0.0, 0.5], [std::f64::consts::PI, 0.5]];
-
-    assert!(!({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &current, endpoints, plane)
-    })
-    .expect("check support cone witness matches"));
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &mirrored, endpoints, plane)
-    })
-    .expect("check support cone witness matches"));
-    let perpendicular_endpoints = [[std::f64::consts::PI, 0.5]; 2];
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &current, perpendicular_endpoints, perpendicular_plane)
-    })
-    .expect("check support cone witness matches"));
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(
-            &ctx,
-            &mirrored,
-            perpendicular_endpoints,
-            perpendicular_plane,
-        )
-    })
-    .expect("check support cone witness matches"));
-}
-
-#[test]
-fn a_zero_half_angle_apex_cone_is_not_a_support_apex_cone() {
-    let degenerate = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            0.0,
-            1.0,
-            0.0,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-
-    assert!(mirrored_support_apex_cone(&degenerate).is_none());
-}
-
-#[test]
-fn an_apex_cone_mirrors_on_every_frame_the_ir_admits() {
-    let slack = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0 - 5.0e-10, 0.0, 0.0),
-            Vector3::new(5.0e-10, 0.0, -1.0 - 5.0e-10),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(-1.0, 0.0, 0.0),
-            Vector3::new(1.0 + 5.0e-10, 0.0, 0.0),
-            Vector3::new(5.0e-10, 0.0, -1.0 - 5.0e-10),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-
-    assert_eq!(mirrored_support_apex_cone(&slack), Some(expected));
 }
 
 #[test]
