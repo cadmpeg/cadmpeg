@@ -3703,7 +3703,7 @@ fn native_interval_curve(
 }
 
 // resource-cap: MAX_GENERATED_CONIC_SPANS = N
-const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
+pub(super) const MAX_GENERATED_CONIC_SPANS: u32 = 1 << 16;
 
 #[cfg(test)]
 mod native_interval_curve_tests {
@@ -4577,18 +4577,25 @@ pub(super) fn native_analytic_surface(
                 half_angle: f64| {
         let axis = frame.axis().as_raw();
         let reference = frame.reference().as_raw();
+        let (origin, axis, scaled_ref, ratio, sine, cosine, scaled_radius) =
+            crate::writer::primitives::cone_record_fields(
+                [origin.x, origin.y, origin.z],
+                [axis.x, axis.y, axis.z],
+                [reference.x, reference.y, reference.z],
+                radius,
+                ratio,
+                half_angle,
+                [1.0, 1.0],
+            );
         head(bytes, "cone")?;
-        native_length_point(bytes, [origin.x, origin.y, origin.z]);
-        native_vector(bytes, [axis.x, axis.y, axis.z]);
-        native_vector(
-            bytes,
-            [reference.x, reference.y, reference.z].map(|value| value * radius / LEN_TO_MM),
-        );
+        native_vector(bytes, origin);
+        native_vector(bytes, axis);
+        native_vector(bytes, scaled_ref);
         native_f64(bytes, ratio);
         bytes.extend_from_slice(&[0x0b, 0x0b]);
-        native_f64(bytes, half_angle.sin());
-        native_f64(bytes, half_angle.cos());
-        native_f64(bytes, radius / LEN_TO_MM);
+        native_f64(bytes, sine);
+        native_f64(bytes, cosine);
+        native_f64(bytes, scaled_radius);
         Ok::<(), CodecError>(())
     };
     match geometry {
@@ -4596,10 +4603,16 @@ pub(super) fn native_analytic_surface(
             let origin = plane.origin().get();
             let normal = plane.frame().axis().as_raw();
             let u_axis = plane.frame().reference().as_raw();
+            let (origin, normal, u_axis) = crate::writer::primitives::plane_record_fields(
+                [origin.x, origin.y, origin.z],
+                [normal.x, normal.y, normal.z],
+                [u_axis.x, u_axis.y, u_axis.z],
+                1.0,
+            );
             head(bytes, "plane")?;
-            native_length_point(bytes, [origin.x, origin.y, origin.z]);
-            native_vector(bytes, [normal.x, normal.y, normal.z]);
-            native_vector(bytes, [u_axis.x, u_axis.y, u_axis.z]);
+            native_vector(bytes, origin);
+            native_vector(bytes, normal);
+            native_vector(bytes, u_axis);
         }
         SolvedSurfaceGeometry::Cylinder(cylinder) => cone(
             bytes,
@@ -4621,22 +4634,36 @@ pub(super) fn native_analytic_surface(
             let center = sphere.center().get();
             let axis = sphere.frame().axis().as_raw();
             let reference = sphere.frame().reference().as_raw();
+            let (center, radius, reference, axis) = crate::writer::primitives::sphere_record_fields(
+                [center.x, center.y, center.z],
+                [axis.x, axis.y, axis.z],
+                [reference.x, reference.y, reference.z],
+                sphere.radius().get(),
+            );
             head(bytes, "sphere")?;
-            native_length_point(bytes, [center.x, center.y, center.z]);
-            native_f64(bytes, sphere.radius().get() / LEN_TO_MM);
-            native_vector(bytes, [reference.x, reference.y, reference.z]);
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
+            native_vector(bytes, center);
+            native_f64(bytes, radius);
+            native_vector(bytes, reference);
+            native_vector(bytes, axis);
         }
         SolvedSurfaceGeometry::Torus(torus) => {
             let center = torus.center().get();
             let axis = torus.frame().axis().as_raw();
             let reference = torus.frame().reference().as_raw();
+            let (center, axis, major, minor, reference) =
+                crate::writer::primitives::torus_record_fields(
+                    [center.x, center.y, center.z],
+                    [axis.x, axis.y, axis.z],
+                    [reference.x, reference.y, reference.z],
+                    torus.major_radius().get(),
+                    torus.minor_radius().get(),
+                );
             head(bytes, "torus")?;
-            native_length_point(bytes, [center.x, center.y, center.z]);
-            native_vector(bytes, [axis.x, axis.y, axis.z]);
-            native_f64(bytes, torus.major_radius().get() / LEN_TO_MM);
-            native_f64(bytes, torus.minor_radius().get() / LEN_TO_MM);
-            native_vector(bytes, [reference.x, reference.y, reference.z]);
+            native_vector(bytes, center);
+            native_vector(bytes, axis);
+            native_f64(bytes, major);
+            native_f64(bytes, minor);
+            native_vector(bytes, reference);
         }
         SolvedSurfaceGeometry::Nurbs(_)
         | SolvedSurfaceGeometry::Unknown { .. }
@@ -4779,8 +4806,9 @@ fn native_support_pcurve_with_offset(
     support: &SurfaceGeometry,
     geometry: &PcurveGeometry,
     offset: [f64; 2],
+    range: [f64; 2],
 ) -> Result<PcurveNurbs, CodecError> {
-    let mut native = native_support_pcurve(support, geometry)?;
+    let mut native = native_support_pcurve_for_range(support, geometry, range)?;
     native.try_map_control_points(|_, point| {
         let point = point.get();
         cadmpeg_ir::units::FinitePoint2::new(Point2::new(point.u - offset[0], point.v - offset[1]))
@@ -5431,6 +5459,7 @@ pub(super) fn native_pcurve(
     geometry: &PcurveGeometry,
     form: &NativePcurveForm<'_>,
     support: &SurfaceGeometry,
+    range: [f64; 2],
 ) -> Result<(), CodecError> {
     let inline = match form {
         NativePcurveForm::Reference {
@@ -5451,7 +5480,8 @@ pub(super) fn native_pcurve(
         NativePcurveForm::Inline(inline) => inline,
     };
     let uv_offset = inline.uv_offset();
-    let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset.get())?;
+    let native_geometry =
+        native_support_pcurve_with_offset(support, geometry, uv_offset.get(), range)?;
     native_ident(bytes, "pcurve")?;
     native_ref(bytes, -1);
     native_i64(bytes, -1);
@@ -5476,8 +5506,9 @@ pub(super) fn native_ref_pcurve_companion(
     geometry: &PcurveGeometry,
     uv_offset: [f64; 2],
     support: &SurfaceGeometry,
+    range: [f64; 2],
 ) -> Result<(), CodecError> {
-    let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset)?;
+    let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset, range)?;
     let lifted = native_geometry
         .lift(|point| Point3::new(point.u * 10.0, point.v * 10.0, 0.0))
         .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
@@ -5492,13 +5523,22 @@ fn native_pcurve_geometry(
     range: [f64; 2],
 ) -> Result<Cow<'_, PcurveNurbs>, CodecError> {
     match geometry {
-        PcurveGeometry::Line(_) => match geometry.to_nurbs(range, 0) {
-            Ok(nurbs) => Ok(Cow::Owned(nurbs)),
-            Err(SplineFormError::EmptyRange { .. }) => Err(CodecError::NotImplemented(
-                "source-less F3D line pcurve requires an ordered finite range".into(),
-            )),
-            Err(error) => Err(CodecError::NotImplemented(error.to_string())),
-        },
+        PcurveGeometry::Line(_)
+        | PcurveGeometry::Circle(_)
+        | PcurveGeometry::Ellipse(_)
+        | PcurveGeometry::Harmonic(_)
+        | PcurveGeometry::Hyperbolic(_)
+        | PcurveGeometry::Parabola(_)
+        | PcurveGeometry::Hyperbola(_)
+        | PcurveGeometry::Transformed(_) => {
+            match geometry.to_nurbs(range, MAX_GENERATED_CONIC_SPANS) {
+                Ok(nurbs) => Ok(Cow::Owned(nurbs)),
+                Err(SplineFormError::EmptyRange { .. }) => Err(CodecError::NotImplemented(
+                    "source-less F3D pcurve requires an ordered finite range".into(),
+                )),
+                Err(error) => Err(CodecError::NotImplemented(error.to_string())),
+            }
+        }
         PcurveGeometry::Nurbs { nurbs } => Ok(Cow::Borrowed(nurbs)),
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let range = trimmed_pcurve.parameter_range().endpoints();
@@ -5507,19 +5547,12 @@ fn native_pcurve_geometry(
                 .map(Cow::Owned)
                 .map_err(|error| CodecError::NotImplemented(error.to_string()))
         }
-        PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)
-        | PcurveGeometry::Hyperbolic(_)
-        | PcurveGeometry::PolarHarmonic(_)
+        PcurveGeometry::PolarHarmonic(_)
         | PcurveGeometry::PolarNurbs { .. }
         | PcurveGeometry::SphericalGreatCircle(_) => Err(CodecError::NotImplemented(
             "F3D analytic pcurve writing is not supported".into(),
         )),
-        PcurveGeometry::Parabola(_)
-        | PcurveGeometry::Hyperbola(_)
-        | PcurveGeometry::Offset(_)
-        | PcurveGeometry::Transformed(_) => Err(CodecError::NotImplemented(
+        PcurveGeometry::Offset(_) => Err(CodecError::NotImplemented(
             "F3D writing of this exact pcurve family is not implemented".into(),
         )),
     }

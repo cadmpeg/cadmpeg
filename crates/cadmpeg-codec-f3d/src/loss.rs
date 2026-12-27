@@ -344,6 +344,7 @@ pub(crate) enum F3dLossCode {
     FeatureMeshImportStateAssumed,
     FeatureDerivedInstanceComponentInsertAssumed,
     FeatureComponentInsertMembershipAssumed,
+    FeatureComponentInsertAmbiguous,
     FeatureComponentInsertFrameFormAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
@@ -1367,6 +1368,7 @@ impl F3dLossCode {
             Self::FeatureComponentInsertMembershipAssumed => {
                 "feature.component-insert-membership-assumed"
             }
+            Self::FeatureComponentInsertAmbiguous => "feature.component-insert-ambiguous",
             Self::FeatureComponentInsertFrameFormAssumed => {
                 "feature.component-insert-frame-form-assumed"
             }
@@ -2580,6 +2582,7 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
@@ -3358,6 +3361,7 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed

@@ -83,4 +83,63 @@ impl<'a> BodyFaces<'a> {
     pub(in super::super) fn edges_of(&self, face: &FaceId) -> &[&'a EdgeId] {
         self.face_edges.get(face).map_or(&[], Vec::as_slice)
     }
+
+    /// Whether a circular edge's bounded interval covers `target` within `linear`.
+    pub(in super::super) fn edge_covers_point(
+        &self,
+        edge_id: &EdgeId,
+        target: [f64; 3],
+        linear: f64,
+    ) -> bool {
+        let Some(edge) = self.records.edges(edge_id.as_str()) else {
+            return false;
+        };
+        let Some([lo, hi]) = edge.parameter_range() else {
+            return true;
+        };
+        let Some(curve) = edge
+            .curve()
+            .and_then(|id| self.records.curves(id.as_str()))
+            .and_then(|curve| curve.geometry.solved())
+        else {
+            return true;
+        };
+        let cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(circle) = curve else {
+            return true;
+        };
+        let center = point(circle.center().get());
+        let axis = circle.frame().axis().as_raw();
+        let u = circle.frame().reference().as_raw();
+        let v = [
+            axis.y * u.z - axis.z * u.y,
+            axis.z * u.x - axis.x * u.z,
+            axis.x * u.y - axis.y * u.x,
+        ];
+        let offset = [
+            target[0] - center[0],
+            target[1] - center[1],
+            target[2] - center[2],
+        ];
+        let along_axis = offset[0] * axis.x + offset[1] * axis.y + offset[2] * axis.z;
+        if along_axis.abs() > linear {
+            return false;
+        }
+        let x = offset[0] * u.x + offset[1] * u.y + offset[2] * u.z;
+        let y = offset[0] * v[0] + offset[1] * v[1] + offset[2] * v[2];
+        let radius = circle.radius().get();
+        if (x.hypot(y) - radius).abs() > linear {
+            return false;
+        }
+        let tau = std::f64::consts::TAU;
+        let tol = linear / radius.max(1e-12);
+        let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+        let mut theta = y.atan2(x);
+        while theta < lo - tol {
+            theta += tau;
+        }
+        while theta > hi + tol {
+            theta -= tau;
+        }
+        theta >= lo - tol && theta <= hi + tol
+    }
 }

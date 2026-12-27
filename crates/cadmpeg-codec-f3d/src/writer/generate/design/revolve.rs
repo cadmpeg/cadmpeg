@@ -77,6 +77,117 @@ fn off_axis<'p>(
         .filter(move |(profile_loop, at)| !on_axis.contains(&profile_loop.entries[*at].curve))
 }
 
+pub(super) fn add_missing_axes(
+    sketches: &mut super::sketch::SketchPlan<'_>,
+    target: &CadIr,
+    features: &[&FeatureId],
+) {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    let linear = target
+        .tolerances
+        .linear
+        .get()
+        .max(super::MIN_LINEAR_TOLERANCE);
+    let angular = target.tolerances.angular.get();
+    for &feature_id in features {
+        let Some(feature) = target
+            .design
+            .features
+            .iter()
+            .find(|feature| &feature.id == feature_id)
+        else {
+            continue;
+        };
+        let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+            continue;
+        };
+        let Some(construction) = revolve.axis.as_ref() else {
+            continue;
+        };
+        let picked = matches!(construction.inputs.as_slice(), [input] if construction.built_from_value().is_none() && input.role.is_some());
+        if picked {
+            continue;
+        }
+        let Some(value) = construction.resolved.as_ref() else {
+            continue;
+        };
+        let Some(sketch_id) = (match &revolve.profile.picks {
+            Picks::Named(members) => {
+                members
+                    .as_slice()
+                    .first()
+                    .and_then(|pick| match &pick.target {
+                        PickTarget::Sketch(id) => Some(id),
+                        PickTarget::SketchEntity(entity) => {
+                            target.design.sketches.iter().find_map(|s| {
+                                s.entities
+                                    .iter()
+                                    .any(|item| &item.id == entity)
+                                    .then_some(&s.id)
+                            })
+                        }
+                        _ => None,
+                    })
+            }
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(sketch) = sketches
+            .items
+            .iter_mut()
+            .find(|item| item.sketch == sketch_id)
+        else {
+            continue;
+        };
+        let Some([u, v, n]) = sketch.origin_plane().map(|plane| plane.axes()) else {
+            continue;
+        };
+        let origin = point(value.origin.get());
+        let direction = vector(value.direction.as_raw());
+        if dot(origin, n).abs() > linear || dot(direction, n).abs() > angular {
+            continue;
+        }
+        let frame = Frame { u, v };
+        let already = (0..sketch.curves.len()).any(|curve| {
+            SketchLine::of(sketch, curve).is_some_and(|line| {
+                [line.start, line.end]
+                    .into_iter()
+                    .all(|at| distance_to_axis(frame.model(at), origin, direction) <= linear)
+            })
+        });
+        if already {
+            continue;
+        }
+        let o2 = [dot(origin, u) / MM_PER_CM, dot(origin, v) / MM_PER_CM];
+        let d2 = [dot(direction, u), dot(direction, v)];
+        let dlen = d2[0].hypot(d2[1]);
+        if dlen <= angular {
+            continue;
+        }
+        let d2 = [d2[0] / dlen, d2[1] / dlen];
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &[pu, pv] in &sketch.points {
+            let t = (pu - o2[0]) * d2[0] + (pv - o2[1]) * d2[1];
+            lo = lo.min(t);
+            hi = hi.max(t);
+        }
+        let (lo, hi) = if lo.is_finite() && hi.is_finite() && hi > lo {
+            (lo - 0.5, hi + 0.5)
+        } else {
+            (-1.0, 1.0)
+        };
+        let start = sketch.points.len();
+        sketch.points.push([o2[0] + d2[0] * lo, o2[1] + d2[1] * lo]);
+        let end = sketch.points.len();
+        sketch.points.push([o2[0] + d2[0] * hi, o2[1] + d2[1] * hi]);
+        sketch.curves.push(super::sketch::PlannedCurve {
+            geometry: CurveGeometry::Line { start, end },
+            construction: true,
+        });
+    }
+}
+
 pub(super) fn plan<'a>(
     rows: &Rows<'a, '_>,
     revolve: &'a Revolve,
@@ -378,24 +489,50 @@ enum Kind {
     Torus,
 }
 
-struct Faces<'a> {
+struct Faces<'a, 'p> {
+    bodies: &'p BodyFaces<'a>,
     surfaces: Vec<(&'a FaceId, Option<&'a SolvedSurfaceGeometry>)>,
     linear: f64,
     angular: f64,
 }
 
-impl<'a> Faces<'a> {
-    fn new(bodies: &BodyFaces<'a>, body: &BodyId, linear: f64, angular: f64) -> Self {
+impl<'a, 'p> Faces<'a, 'p> {
+    fn new(bodies: &'p BodyFaces<'a>, body: &BodyId, linear: f64, angular: f64) -> Self {
         let surfaces = bodies
             .of(body)
             .into_iter()
             .map(|(face, surface)| (&face.id, surface))
             .collect();
         Self {
+            bodies,
             surfaces,
             linear,
             angular,
         }
+    }
+
+    fn matches_boundary(&self, face: &FaceId, endpoints: [[f64; 3]; 2], axis: &ModelLine) -> bool {
+        let coords = |p: [f64; 3]| {
+            (
+                distance_to_axis(p, axis.origin, axis.direction),
+                dot(sub(p, axis.origin), axis.direction),
+            )
+        };
+        let boundary = self
+            .bodies
+            .edges_of(face)
+            .iter()
+            .filter_map(|edge| self.bodies.ends.get(edge))
+            .flat_map(|ends| ends.iter().copied())
+            .map(coords)
+            .collect::<Vec<_>>();
+        endpoints.into_iter().all(|end| {
+            let (er, ez) = coords(end);
+            er <= self.linear
+                || boundary.iter().any(|&(vr, vz)| {
+                    (vr - er).abs() <= self.linear && (vz - ez).abs() <= self.linear
+                })
+        })
     }
 
     fn matched(
@@ -408,21 +545,28 @@ impl<'a> Faces<'a> {
         let mut sides = Vec::with_capacity(curves.len());
         for &curve in curves {
             let (kind, samples) = self.sweep(sketch, frame, curve, axis)?;
-            let side = unique(
-                self.surfaces
-                    .iter()
-                    .filter(|(_, surface)| {
-                        surface.is_some_and(|surface| {
-                            self.about(surface, kind, axis)
-                                && samples.iter().all(|at| self.holds(surface, *at))
-                        })
+            let candidates = self
+                .surfaces
+                .iter()
+                .filter(|(_, surface)| {
+                    surface.is_some_and(|surface| {
+                        self.about(surface, kind, axis)
+                            && samples.iter().all(|at| self.holds(surface, *at))
                     })
-                    .map(|(face, _)| *face),
-            )?;
+                })
+                .map(|(face, _)| *face)
+                .collect::<Vec<_>>();
+            let side =
+                if let [only] = candidates[..] {
+                    only
+                } else {
+                    unique(candidates.into_iter().filter(|face| {
+                        self.matches_boundary(face, [samples[0], samples[2]], axis)
+                    }))?
+                };
             sides.push(side);
         }
-        let distinct = sides.iter().collect::<BTreeSet<_>>().len();
-        (distinct == sides.len() && sides.len() == self.surfaces.len()).then_some(sides)
+        extrude::one_face_each(&sides, self.surfaces.len()).then_some(sides)
     }
 
     fn sweep(

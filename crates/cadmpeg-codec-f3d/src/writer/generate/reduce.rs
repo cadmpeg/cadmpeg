@@ -320,7 +320,7 @@ enum SketchShapes<'a> {
     Undecided,
     Omitted {
         before: Box<Reduction<'a>>,
-        sketches: BTreeSet<String>,
+        shapes: Vec<(String, String)>,
     },
     Written,
 }
@@ -520,6 +520,7 @@ impl<'a> Reduction<'a> {
         }
         self.write_attributes_in_their_native_form();
         self.reduce_procedural_carriers()?;
+        self.fit_cacheless_curves();
         self.open_shells_over_unwritable_carriers()?;
         self.drop_unwritable_pcurves();
         self.allocate_appearance_guids();
@@ -989,10 +990,8 @@ impl<'a> Reduction<'a> {
         if !matches!(self.sketch_shapes, SketchShapes::Undecided) || !self.writes_neutral_design() {
             return Ok(());
         }
-        let (shapes, sketches): (Vec<_>, BTreeSet<_>) =
-            stored_sketch_shapes(&self.ir, &self.fallback)
-                .into_iter()
-                .unzip();
+        let pairs = stored_sketch_shapes(&self.ir, &self.fallback);
+        let shapes: Vec<_> = pairs.iter().map(|(body, _)| body.clone()).collect();
         let bodies = self
             .ir
             .geometry
@@ -1005,7 +1004,7 @@ impl<'a> Reduction<'a> {
         }
         self.sketch_shapes = SketchShapes::Omitted {
             before: Box::new(self.clone()),
-            sketches,
+            shapes: pairs,
         };
         let kept = bodies
             .iter()
@@ -1020,17 +1019,21 @@ impl<'a> Reduction<'a> {
     }
 
     fn restore_sketch_shapes(&mut self) -> Result<(), CodecError> {
-        let SketchShapes::Omitted { sketches, .. } = &self.sketch_shapes else {
+        let SketchShapes::Omitted { shapes, .. } = &self.sketch_shapes else {
             return Ok(());
         };
-        if self.writes_neutral_design() {
+        let still_omitted = if self.writes_neutral_design() {
             let written = super::design::written_sketch_records(&self.ir, &self.fallback);
-            if sketches
+            shapes
                 .iter()
-                .all(|sketch| written.contains(sketch.as_str()))
-            {
-                return Ok(());
-            }
+                .filter(|(_, sketch)| written.contains(sketch.as_str()))
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        if still_omitted.len() == shapes.len() {
+            return Ok(());
         }
         if let SketchShapes::Omitted { before, .. } =
             std::mem::replace(&mut self.sketch_shapes, SketchShapes::Written)
@@ -1039,6 +1042,33 @@ impl<'a> Reduction<'a> {
                 sketch_shapes: SketchShapes::Written,
                 ..*before
             };
+        }
+        if !still_omitted.is_empty() {
+            let omitted = still_omitted
+                .iter()
+                .map(|(body, _)| body.clone())
+                .collect::<Vec<_>>();
+            let bodies = self
+                .ir
+                .geometry
+                .bodies
+                .iter()
+                .map(|body| body.id.to_string())
+                .collect::<Vec<_>>();
+            let kept = bodies
+                .iter()
+                .filter(|body| !omitted.contains(body))
+                .map(String::as_str)
+                .collect();
+            self.sketch_shapes = SketchShapes::Omitted {
+                before: Box::new(self.clone()),
+                shapes: still_omitted,
+            };
+            self.retain_reporting_bodies(
+                &kept,
+                &omitted,
+                "it is the stored shape of a sketch, and the Sketch item holds its curves",
+            )?;
         }
         self.prepare()
     }
@@ -1177,27 +1207,43 @@ impl<'a> Reduction<'a> {
             return;
         }
         let geometry = &mut self.ir.to_mut().geometry;
+        let curve_positions = geometry
+            .curves
+            .iter()
+            .enumerate()
+            .map(|(index, curve)| (curve.id.clone(), index))
+            .collect::<HashMap<_, _>>();
+        let mut constructions = HashSet::new();
+        let mut messages = Vec::new();
         for subset in unlowered {
-            let Some(curve) = geometry
-                .curves
-                .iter_mut()
-                .find(|curve| curve.id == subset.curve)
-            else {
+            let Some(&position) = curve_positions.get(&subset.curve) else {
                 continue;
             };
+            let curve = &mut geometry.curves[position];
             let Some(solved) = curve.geometry.solved_cache().cloned() else {
                 continue;
             };
             curve.geometry = CurveGeometry::Solved(solved);
-            geometry
-                .procedural_curves
-                .retain(|row| row.id != subset.construction);
-            self.losses
-                .push(F3dLossCode::WriterProceduralReduced.note(format!(
+            constructions.insert(subset.construction.clone());
+            messages.push(format!(
                 "procedural construction {} was reduced to the solved geometry of carrier {}: {}",
                 subset.construction, subset.curve, subset.error
-            )));
+            ));
         }
+        if !constructions.is_empty() {
+            geometry
+                .procedural_curves
+                .retain(|row| !constructions.contains(&row.id));
+            self.charge_procedural_reduced(messages);
+        }
+    }
+
+    fn charge_procedural_reduced(&mut self, messages: impl IntoIterator<Item = String>) {
+        self.losses.extend(
+            messages
+                .into_iter()
+                .map(|message| F3dLossCode::WriterProceduralReduced.note(message)),
+        );
     }
 
     fn reduce_procedural_carriers(&mut self) -> Result<(), CodecError> {
@@ -1255,8 +1301,9 @@ impl<'a> Reduction<'a> {
             geometry
                 .procedural_curves
                 .retain(|row| !constructions.contains(row.id.as_str()));
-            for reduction in reductions {
-                let message = match &reduction.carrier {
+            let messages = reductions
+                .into_iter()
+                .map(|reduction| match &reduction.carrier {
                     Carrier::None => format!(
                         "procedural construction {} was not written: {}",
                         reduction.construction, reduction.reason
@@ -1265,10 +1312,77 @@ impl<'a> Reduction<'a> {
                         "procedural construction {} was reduced to the solved geometry of carrier {id}: {}",
                         reduction.construction, reduction.reason
                     ),
-                };
-                self.losses
-                    .push(F3dLossCode::WriterProceduralReduced.note(message));
+                })
+                .collect::<Vec<_>>();
+            self.charge_procedural_reduced(messages);
+        }
+    }
+
+    fn fit_cacheless_curves(&mut self) {
+        let model = Carriers::new(&self.ir.geometry);
+        let ranges = super::smbh::edge_curve_ranges(&self.ir.geometry);
+        let candidates = self
+            .ir
+            .geometry
+            .curves
+            .iter()
+            .filter(|curve| {
+                matches!(
+                    curve.geometry,
+                    CurveGeometry::Procedural { cache: None, .. }
+                ) && matches!(
+                    super::smbh::curve_has_no_form(&model, curve, ranges.get(&curve.id).copied()),
+                    Ok(true)
+                )
+            })
+            .map(|curve| curve.id.clone())
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return;
+        }
+        let mut approx = cadmpeg_ir::eval::approximation::Approximator::new(&self.ir, self.ctx);
+        let mut fitted = Vec::new();
+        for id in candidates {
+            if let Some(solved) = approx
+                .exact_intersection(id.as_str())
+                .or_else(|| approx.curve(id.as_str()))
+            {
+                fitted.push((id, solved));
             }
+        }
+        if fitted.is_empty() {
+            return;
+        }
+        let geometry = &mut self.ir.to_mut().geometry;
+        let curve_positions = geometry
+            .curves
+            .iter()
+            .enumerate()
+            .map(|(index, curve)| (curve.id.clone(), index))
+            .collect::<HashMap<_, _>>();
+        let mut constructions = HashSet::new();
+        let mut messages = Vec::new();
+        for (curve_id, solved) in fitted {
+            let Some(&position) = curve_positions.get(&curve_id) else {
+                continue;
+            };
+            let CurveGeometry::Procedural { construction, .. } =
+                &geometry.curves[position].geometry
+            else {
+                continue;
+            };
+            let construction_id = construction.clone();
+            geometry.curves[position].geometry = CurveGeometry::Solved(solved);
+            constructions.insert(construction_id.clone());
+            messages.push(format!(
+                "cacheless procedural curve {curve_id} ({construction_id}) was fitted as a spline carrier"
+            ));
+        }
+        if !constructions.is_empty() {
+            geometry
+                .procedural_curves
+                .retain(|row| !constructions.contains(&row.id));
+            self.charge_procedural_reduced(messages);
         }
     }
 
@@ -2132,10 +2246,17 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
         .filter(|surface| matches!(super::smbh::surface_has_no_form(&model, surface), Ok(true)))
         .map(|surface| surface.id.as_str())
         .collect::<HashSet<_>>();
+    let curve_ranges = super::smbh::edge_curve_ranges(geometry);
     let curves = geometry
         .curves
         .iter()
-        .filter(|curve| matches!(super::smbh::curve_has_no_form(&model, curve), Ok(true)))
+        .filter(|curve| {
+            let range = curve_ranges.get(&curve.id).copied();
+            matches!(
+                super::smbh::curve_has_no_form(&model, curve, range),
+                Ok(true)
+            )
+        })
         .map(|curve| curve.id.as_str())
         .collect::<HashSet<_>>();
     if surfaces.is_empty() && curves.is_empty() {

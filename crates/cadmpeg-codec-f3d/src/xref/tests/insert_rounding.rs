@@ -45,7 +45,11 @@ fn an_insertion_joins_the_reference_whose_matrix_differs_in_its_last_bit() {
                 .unwrap();
             let references = f3d_native(decoded.ir()).xref_references;
             let stream = &references[0].placement_source.as_ref().unwrap().stream;
-            assert!(component_insert_reference(&references, stream, &construction).is_some());
+            assert!(
+                component_insert_reference(&references, stream, &construction)
+                    .unique()
+                    .is_some()
+            );
         }
     }
 }

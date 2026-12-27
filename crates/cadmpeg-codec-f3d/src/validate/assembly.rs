@@ -7,6 +7,8 @@ use crate::layout::{
     assembly_class_307_264_joint_origin_scope as class_307_joint_origin,
     assembly_class_363_264_frame_363_carrier as class_363_carrier,
     assembly_class_363_264_frame_388_identity as class_363_identity,
+    assembly_class_383_258_frame_359_identity as class_383_identity,
+    assembly_class_383_258_frame_378_carrier as class_383_carrier,
     assembly_operand_path_locator as path_locator,
     assembly_variable_reference_operand_path_locator as variable_path_locator,
     combine_operand_list_operation_prefix as combine_lists,
@@ -391,19 +393,52 @@ pub(super) fn valid_class_363_operand_path_link(
     frame: &records::feature::assembly::DesignAssemblyOperandFrame,
     path: &records::feature::assembly::DesignAssemblyOperandPath,
 ) -> bool {
+    valid_fixed_operand_path_link(
+        scope,
+        frame,
+        path,
+        ("363", "388", "386"),
+        class_363_carrier::SCOPE_REFERENCE,
+        class_363_identity::OCCURRENCE_GUID,
+    )
+}
+
+pub(super) fn valid_class_383_operand_path_link(
+    scope: &records::feature::scope::DesignParameterScope,
+    frame: &records::feature::assembly::DesignAssemblyOperandFrame,
+    path: &records::feature::assembly::DesignAssemblyOperandPath,
+) -> bool {
+    valid_fixed_operand_path_link(
+        scope,
+        frame,
+        path,
+        ("378", "359", "359"),
+        class_383_carrier::SCOPE_REFERENCE,
+        class_383_identity::OCCURRENCE_GUID,
+    )
+}
+
+fn valid_fixed_operand_path_link(
+    scope: &records::feature::scope::DesignParameterScope,
+    frame: &records::feature::assembly::DesignAssemblyOperandFrame,
+    path: &records::feature::assembly::DesignAssemblyOperandPath,
+    (locator_class, wrapper_class, path_class): (&str, &str, &str),
+    scope_reference: usize,
+    occurrence_guid: usize,
+) -> bool {
     let link = &path.link();
-    link.locator_class_tag.as_str() == "363"
-        && link.wrapper_class_tag.as_str() == "388"
-        && path.class_tag().as_str() == "386"
+    link.locator_class_tag.as_str() == locator_class
+        && link.wrapper_class_tag.as_str() == wrapper_class
+        && path.class_tag().as_str() == path_class
         && link.locator_record_index == frame.reference_record_index
         && link.locator_reference_offset == frame.reference_offset
         && link
             .locator_byte_offset
-            .checked_add(u64_from_index(class_363_carrier::SCOPE_REFERENCE + 1))
+            .checked_add(u64_from_index(scope_reference + 1))
             == Some(link.locator_scope_reference_offset)
         && link
             .wrapper_byte_offset
-            .checked_add(u64_from_index(class_363_identity::OCCURRENCE_GUID + 4))
+            .checked_add(u64_from_index(occurrence_guid + 4))
             == Some(link.path_reference_offset)
         && link.wrapper_reference_offset < link.wrapper_byte_offset
         && link.locator_scope_reference_offset > link.locator_byte_offset

@@ -276,7 +276,6 @@ impl<'a> Destination<'a> {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        let vocabulary = Vocabulary::new(&read.design.parameters);
         let named = self
             .rows
             .values()
@@ -289,27 +288,41 @@ impl<'a> Destination<'a> {
             named.into_iter().filter_map(|id| {
                 let ParameterPlacement { id: placed, name, expression, value } =
                     self.parameters.get(id)?;
-                let Some(actual) = actual.get(placed) else {
+                let Some(actual_param) = actual.get(placed) else {
                     return Some(format!("{id}: expected Design parameter {name:?}"));
                 };
                 let value_agrees = match (
                     value,
-                    actual.value.as_ref().and_then(|value| CellValue::stated(value, actual.kind.as_ref())),
+                    actual_param.value.as_ref().and_then(|value| CellValue::stated(value, actual_param.kind.as_ref())),
                 ) {
                     (Some(want), Some(got)) => agree(want, &got, &target.tolerances),
                     (want, got) => want.as_ref() == got.as_ref(),
                 };
-                let agrees = actual.name.as_ref().is_some_and(|read| read.as_str() == name)
-                    && (matches!(actual.definition, ParameterDefinition::Driven)
-                        || actual.definition
+                let scoped = match &actual_param.definition {
+                    ParameterDefinition::Expression(expr) => expr
+                        .references()
+                        .into_iter()
+                        .filter_map(|reference| match &reference.target {
+                            cadmpeg_ir::design::dimension::RefTarget::Parameter(ref_id) => {
+                                actual.get(ref_id).copied()
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                };
+                let vocabulary = Vocabulary::new(scoped);
+                let agrees = actual_param.name.as_ref().is_some_and(|read| read.as_str() == name)
+                    && (matches!(actual_param.definition, ParameterDefinition::Driven)
+                        || actual_param.definition
                             == ParameterDefinition::Expression(
-                                vocabulary.expression(expression, actual),
+                                vocabulary.expression(expression, actual_param),
                             ))
                     && value_agrees;
                 (!agrees).then(|| {
                     format!(
                         "{id}: expected {name:?} {expression:?} {value:?}, reads {:?} {:?} {:?}",
-                        actual.name, actual.definition, actual.value
+                        actual_param.name, actual_param.definition, actual_param.value
                     )
                 })
             }),
