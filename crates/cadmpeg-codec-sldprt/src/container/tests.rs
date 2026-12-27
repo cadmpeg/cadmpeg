@@ -155,6 +155,9 @@ fn compound_paths_identify_a_part_by_information_stream_or_header_and_features()
     assert!(!are_sldprt(
         &["Header2", "Other/Config-0-ResolvedFeatures",]
     ));
+    assert!(are_sldprt(&["DWG/DWG_HEADER"]));
+    assert!(are_sldprt(&["DWG/DWG_HEADER__ZLB"]));
+    assert!(are_sldprt(&["SheetPreviews/SheetNames"]));
 }
 
 /// The block marker alone does not identify a native file: the outer header

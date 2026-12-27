@@ -35,20 +35,21 @@ fn numerical_0922_contact_inverse_ignores_knot_units() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let id = SurfaceId::mint("nx:test:surface#1").unwrap();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: id.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0., 0., 0.),
-                        Vector3::new(0., 0., 1.),
-                        Vector3::new(1., 0., 0.),
-                    )
-                    .unwrap(),
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                id.clone(),
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                            Point3::new(0., 0., 0.),
+                            Vector3::new(0., 0., 1.),
+                            Vector3::new(1., 0., 0.),
+                        )
+                        .unwrap(),
+                    ),
                 ),
-            ),
-            source_object: None,
-        });
+            ));
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         for d in [1., 1e9] {
             let p = PcurveGeometry::Nurbs {
@@ -329,11 +330,12 @@ fn overflowing_plane_model() -> (cadmpeg_ir::CadIr, SurfaceId, SurfaceGeometry) 
         .expect("valid PlaneSurface fixture"),
     ));
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: surface_id.clone(),
-        geometry: geometry.clone(),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            surface_id.clone(),
+            geometry.clone(),
+        ));
     (ir, surface_id, geometry)
 }
 
@@ -390,11 +392,12 @@ fn a_decoded_placed_surface_point_that_overflows_is_returned_without_a_fallback(
             .expect("valid PlacedSurface fixture"),
         ));
         let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: surface_id.clone(),
-            geometry: geometry.clone(),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                surface_id.clone(),
+                geometry.clone(),
+            ));
         let index = cadmpeg_ir::index::ModelIndex::build(&ir);
         let budget = GeometryWorkBudget::from_context(geometry_ctx, 1024);
         for point in [
@@ -459,20 +462,21 @@ fn closest_contact_pcurve_damps_overshooting_newton_step() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let id = SurfaceId::mint("nx:test:surface#plane-damped").unwrap();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: id.clone(),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .unwrap(),
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                id.clone(),
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(
+                        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                            Point3::new(0.0, 0.0, 0.0),
+                            Vector3::new(0.0, 0.0, 1.0),
+                            Vector3::new(1.0, 0.0, 0.0),
+                        )
+                        .unwrap(),
+                    ),
                 ),
-            ),
-            source_object: None,
-        });
+            ));
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         // Exact parabola C(u) = (u, u^2) for u in [-1.0, 1.1].
         let parabola = PcurveGeometry::Nurbs {

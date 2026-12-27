@@ -19,7 +19,7 @@ use crate::area::loop_shape_with_bases;
 use crate::boundary::declared_normal;
 use crate::boundary::EdgeGeometry;
 use crate::boundary::{FaceFrame, LoopKind, ResolvedFace, ResolvedLoop};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::canonical::{Carrier, Sources};
 use crate::context::{Eval, Work};

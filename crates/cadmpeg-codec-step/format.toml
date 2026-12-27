@@ -3,7 +3,7 @@ id = "step"
 name = "STEP"
 scopes = ["step"]
 codec = "StepCodec"
-extensions = ["step", "stp", "stpz", "stpa"]
+extensions = ["step", "stp", "stpz", "stpa", "stpx", "stpxz"]
 built_by_hand = true
 
 [write]

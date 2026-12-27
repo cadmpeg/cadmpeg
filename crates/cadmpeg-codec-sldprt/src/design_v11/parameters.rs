@@ -77,7 +77,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -1417,30 +1416,26 @@ fn parameter(
     readings: &Readings<'_>,
 ) -> DesignParameter {
     DesignParameter {
-        id: entry.id.clone(),
-        scope: scope.clone(),
         owner: entry.owner.clone().map(ParameterOwner::Feature),
         position: entry.position,
         name: Some(entry.name.clone()),
         kind: Some(reading.kind),
-        unit: None,
-        definition: if readings.driven.contains(&entry.id) {
-            ParameterDefinition::Driven
-        } else {
-            ParameterDefinition::Expression(reading.expression)
-        },
         value: reading.value,
         display: reading.display,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: readings
             .decoded
             .parameter(&entry.id, entry.name.as_str())
             .and_then(|parameter| parameter.native_ref.clone())
             .and_then(native_record_id),
+        ..DesignParameter::new(
+            entry.id.clone(),
+            scope.clone(),
+            if readings.driven.contains(&entry.id) {
+                ParameterDefinition::Driven
+            } else {
+                ParameterDefinition::Expression(reading.expression)
+            },
+        )
     }
 }
 
@@ -2361,10 +2356,8 @@ fn named_parameters(
     owner: Option<&FeatureId>,
     names: &ParameterNames,
 ) -> Vec<(Range<usize>, ParameterRef)> {
-    let reference = |parameter: &ParameterId| ParameterRef {
-        target: RefTarget::Parameter(parameter.clone()),
-        through: None,
-    };
+    let reference =
+        |parameter: &ParameterId| ParameterRef::new(RefTarget::Parameter(parameter.clone()));
     if is_text(text) {
         let name = text.trim();
         let start = text.len() - text.trim_start().len();

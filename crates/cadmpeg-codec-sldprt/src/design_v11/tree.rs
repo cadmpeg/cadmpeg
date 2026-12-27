@@ -156,20 +156,10 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         .features_by_record
                         .insert(feature.id.clone(), id.clone());
                     timeline.features.push(Feature {
-                        unstated: None,
-                        id,
                         name: (!feature.name.is_empty()).then(|| feature.name.clone()),
                         suppressed: Some(Dimension::Literal(feature.suppressed)),
-                        definition: FeatureDefinition {
-                            operation,
-                            assembly: None,
-                            refine: None,
-                            fuzzy_tolerance: None,
-                        },
-                        placement: None,
-                        component: None,
-                        driven_by: None,
                         native_ref: native_record_id(feature.id.clone()),
+                        ..Feature::new(id, FeatureDefinition::new(operation))
                     });
                 }
                 Step::CloseFolder { first, feature } => {
@@ -189,8 +179,7 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                     };
                     timeline.folders.push(Folder {
                         name: (!feature.name.is_empty()).then(|| feature.name.clone()),
-                        first: index(first)?,
-                        last: index(last)?,
+                        ..Folder::new(index(first)?, index(last)?)
                     });
                 }
             }

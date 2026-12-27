@@ -141,7 +141,7 @@ fn a_subdivision_surface_of_a_component_file_carries_its_key() {
     let mut ir = with_design_and_topology("test:pin@design:feature#301", "test:pin@model:region#r");
     let shell: crate::ids::ShellId = "test:pin@model:shell#s".try_into().unwrap();
     let region = &mut ir.geometry.regions[0];
-    region.shells.push(shell.clone());
+    region.push_shell(shell.clone());
     let mut shell = crate::topology::Shell::new(shell, region.id.clone());
     shell.members.push(crate::topology::ShellMember::Subd {
         id: "test:model:subd#cage".try_into().unwrap(),

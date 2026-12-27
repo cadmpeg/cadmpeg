@@ -124,11 +124,9 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
         LoopId::mint(format!("synthetic:test:loop#loop-{name}")).expect("identity grammar");
     let surface_id = SurfaceId::mint(format!("synthetic:test:surface#surface-{name}"))
         .expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(surface_id.clone(), geometry));
 
     let coedge_ids = (0..4)
         .map(|index| {
@@ -146,11 +144,7 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
             cadmpeg_ir::units::FinitePoint3::new(corner).expect("a finite position is a point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_id,
-            point: point_id,
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(vertex_id, point_id));
     }
     for (index, origin) in corners.iter().copied().enumerate() {
         let next = (index + 1) % 4;
@@ -159,34 +153,31 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
         let edge_id = EdgeId::mint(format!("synthetic:test:edge#edge-{name}-{index}"))
             .expect("identity grammar");
         let direction = corners[next].vector_from(origin).unit().unwrap();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(origin, direction).unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint(format!("synthetic:test:vertex#vertex-{name}-{index}"))
                     .expect("identity grammar"),
                 VertexId::mint(format!("synthetic:test:vertex#vertex-{name}-{next}"))
                     .expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge_id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
+            )
         });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge_ids[index].clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_id,
-            radial_next: coedge_ids[index].clone(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_ids[index].clone(),
+            loop_id.clone(),
+            edge_id,
+            coedge_ids[index].clone(),
+            Sense::Forward,
+        ));
     }
     ir.geometry.loops.push(Loop {
         id: loop_id.clone(),
@@ -195,16 +186,13 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
             cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()).expect("valid loop ring"),
         ),
     });
-    ir.geometry.faces.push(Face {
-        id: face_id.clone(),
-        shell: mint::<ShellId>("synthetic:test:shell#shell"),
-        surface: surface_id,
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        face_id.clone(),
+        mint::<ShellId>("synthetic:test:shell#shell"),
+        surface_id,
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
+    ));
     face_id
 }
 
@@ -372,9 +360,9 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
         LoopId::mint(format!("synthetic:test:loop#loop-{name}")).expect("identity grammar");
     let surface_id = SurfaceId::mint(format!("synthetic:test:surface#surface-{name}"))
         .expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -383,8 +371,7 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
 
     let vertex_ids = corners
         .iter()
@@ -399,11 +386,9 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
                 cadmpeg_ir::units::FinitePoint3::new(*point).expect("a finite position is a point"),
                 None,
             ));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex_id.clone(),
-                point: point_id,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex_id.clone(), point_id));
             vertex_id
         })
         .collect::<Vec<_>>();
@@ -453,30 +438,26 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             .expect("identity grammar");
         let edge_id = EdgeId::mint(format!("synthetic:test:edge#edge-{name}-{index}"))
             .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry,
-            source_object: None,
-        });
+        ir.geometry
+            .curves
+            .push(Curve::new(curve_id.clone(), geometry));
         ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_ids[index].clone(),
                 vertex_ids[next].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge_id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
+            )
         });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge_ids[index].clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_id,
-            radial_next: coedge_ids[index].clone(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_ids[index].clone(),
+            loop_id.clone(),
+            edge_id,
+            coedge_ids[index].clone(),
+            Sense::Forward,
+        ));
     }
     ir.geometry.loops.push(Loop {
         id: loop_id.clone(),
@@ -485,16 +466,13 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
             cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()).expect("valid loop ring"),
         ),
     });
-    ir.geometry.faces.push(Face {
-        id: face_id.clone(),
-        shell: mint::<ShellId>("synthetic:test:shell#shell"),
-        surface: surface_id,
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        face_id.clone(),
+        mint::<ShellId>("synthetic:test:shell#shell"),
+        surface_id,
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
+    ));
     face_id
 }
 
@@ -509,15 +487,10 @@ fn assert_mesh_bound_to(ir: &CadIr, face: FaceId) {
 
 fn model_with_body() -> CadIr {
     let mut ir = CadIr::empty();
-    ir.geometry.bodies = vec![Body {
-        id: mint::<BodyId>("synthetic:test:body#body"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }];
+    ir.geometry.bodies = vec![Body::new(
+        mint::<BodyId>("synthetic:test:body#body"),
+        BodyKind::Solid,
+    )];
     ir.geometry.regions = vec![Region::new(
         mint::<RegionId>("synthetic:test:region#region"),
         mint::<BodyId>("synthetic:test:body#body"),

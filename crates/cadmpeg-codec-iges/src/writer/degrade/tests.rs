@@ -376,15 +376,13 @@ fn add_uncached_helix_curve(ir: &mut CadIr) -> CurveId {
     let id = CurveId::mint("test:model:curve#reference").expect("valid identity");
     let construction =
         ProceduralCurveId::mint("test:model:construction#reference").expect("valid identity");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     let helix =
         HelixCurveConstruction::try_new(TURN, wire_frame(), 0.0, None).expect("a helix curve");
     ir.geometry

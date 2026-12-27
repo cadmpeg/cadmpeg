@@ -536,15 +536,9 @@ pub(crate) fn emit_topology(
         }
         bodies.insert(body_xmt, id.clone());
 
-        ir.geometry.bodies.push(Body {
-            id,
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry
+            .bodies
+            .push(Body::new(id, cadmpeg_ir::topology::BodyKind::Solid));
     }
 
     let mut regions: BTreeMap<u32, (RegionId, BodyId, usize)> = BTreeMap::new();
@@ -765,9 +759,8 @@ pub(crate) fn emit_topology(
         }
 
         ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point: point_ref.clone(),
             tolerance,
+            ..Vertex::new(vertex.clone(), point_ref.clone())
         });
         vertices.insert(node.xmt(), vertex.clone());
         vertex_positions.insert(
@@ -1066,14 +1059,12 @@ pub(crate) fn emit_topology(
                     XtProjectionSite::EdgeParametricCurve,
                     &carrier,
                 )?;
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: carrier.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+                ir.geometry.curves.push(Curve::new(
+                    carrier.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
                         cadmpeg_ir::geometry::analytic::DegenerateCurve::new(point),
                     )),
-                    source_object: None,
-                });
+                ));
                 curve_indices.insert(carrier.clone(), ir.geometry.curves.len() - 1);
                 curve = Some(carrier);
                 param_range = None;
@@ -1107,15 +1098,13 @@ pub(crate) fn emit_topology(
                     &carrier,
                 )?;
 
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: carrier.clone(),
-                    geometry: CurveGeometry::Procedural {
+                ir.geometry.curves.push(Curve::new(
+                    carrier.clone(),
+                    CurveGeometry::Procedural {
                         construction: construction.clone(),
                         cache: None,
                     },
-                    source_object: None,
-                });
+                ));
                 curve_indices.insert(carrier.clone(), ir.geometry.curves.len() - 1);
 
                 let _attached = procedural_admission.add_curve(
@@ -1130,11 +1119,9 @@ pub(crate) fn emit_topology(
                                         IntcurveSupportSide {
                                             surface: Some(surface),
                                             pcurve: Some(pcurve.into()),
+                                            ..IntcurveSupportSide::new()
                                         },
-                                        IntcurveSupportSide {
-                                            surface: None,
-                                            pcurve: None,
-                                        },
+                                        IntcurveSupportSide::new(),
                                     ],
                                     parameter_range,
                                 )
@@ -1553,11 +1540,13 @@ pub(crate) fn emit_topology(
             }
         }
         ir.geometry.edges.push(Edge {
-            id: id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(curve, param_range)
-                .map_err(CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: edge_tolerance,
+            ..Edge::new(
+                id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::new(curve, param_range)
+                    .map_err(CodecError::malformed)?,
+            )
         });
         edges.insert(xmt, id);
         if against_source {
@@ -2141,12 +2130,11 @@ pub(crate) fn emit_topology(
         let mut pcurve_uses = Vec::new();
         if let Some(pcurve) = pcurve {
             pcurve_uses.push(cadmpeg_ir::topology::PcurveUse {
-                pcurve,
-                isoparametric: None,
                 parameter_range: attached_pcurve_use_range
                     .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
                     .transpose()
                     .map_err(CodecError::malformed)?,
+                ..cadmpeg_ir::topology::PcurveUse::new(pcurve)
             });
         }
         let sense = if fields
@@ -2158,13 +2146,8 @@ pub(crate) fn emit_topology(
             fields.sense
         };
         ir.geometry.coedges.push(Coedge {
-            id: id.clone(),
-            owner_loop: loop_id.clone(),
-            edge,
-            radial_next,
-            sense,
             pcurves: pcurve_uses,
-            use_curve: None,
+            ..Coedge::new(id.clone(), loop_id.clone(), edge, radial_next, sense)
         });
     }
     let mut face_loops: BTreeMap<FaceId, Vec<LoopId>> = BTreeMap::new();
@@ -2316,14 +2299,14 @@ pub(crate) fn emit_topology(
             loops
         };
         ir.geometry.faces.push(Face {
-            id: pending.id,
-            shell: pending.shell,
-            surface: pending.surface,
-            sense: pending.sense,
-            loops,
-            name: None,
-            color: None,
             tolerance: pending.tolerance,
+            ..Face::new(
+                pending.id,
+                pending.shell,
+                pending.surface,
+                pending.sense,
+                loops,
+            )
         });
     }
     attach_tolerant_edge_intersections_with_budget(
@@ -2692,11 +2675,9 @@ fn whole_sphere_pole_loops(
         ir.geometry
             .points
             .push(Point::new(point.clone(), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertex.clone(), point));
         ir.geometry.loops.push(Loop {
             id: id.clone(),
             face: face.clone(),
@@ -2780,13 +2761,12 @@ pub(crate) fn retain_unresolved_topology_carriers(
             &id,
         );
 
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                 record: Some(unknown.clone()),
             }),
-            source_object: None,
-        });
+        ));
         surfaces.insert(surface_xmt, id);
     }
 
@@ -2821,14 +2801,12 @@ pub(crate) fn retain_unresolved_topology_carriers(
             &id,
         );
 
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                 record: Some(unknown.clone()),
             }),
-            source_object: None,
-        });
+        ));
         curves.insert(curve_xmt, id);
     }
     Ok(())
@@ -3130,9 +3108,8 @@ pub(crate) fn synthesize_closed_edge_vertex(
         .push(Point::new(point.clone(), position, None));
 
     ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
         tolerance,
+        ..Vertex::new(vertex.clone(), point)
     });
     Ok(vertex)
 }
@@ -4121,15 +4098,9 @@ impl OffsetEmitter<'_> {
             )?;
 
             self.ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                },
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: self.codec_format.clone(),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
+                source_object: Some(SourceObjectAssociation::new(
+                    self.codec_format.clone(),
+                    cadmpeg_core::text::NonBlankString::new(format!(
                         "{}:offset-surface-record#{}",
                         self.scope.prefix(),
                         offset.xmt
@@ -4137,8 +4108,14 @@ impl OffsetEmitter<'_> {
                     .ok_or_else(|| {
                         cadmpeg_core::CodecError::malformed("source object_id must not be empty")
                     })?,
-                    instance_path: Vec::new(),
-                }),
+                )),
+                ..Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Procedural {
+                        construction: procedural_id.clone(),
+                        cache: None,
+                    },
+                )
             });
             (surface_id, None)
         };
@@ -4442,11 +4419,9 @@ pub(crate) fn finalize_point_topology(
             XtProjectionSite::DerivedPointTopology,
             &vertex_id,
         );
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point.id.clone(),
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertex_id.clone(), point.id.clone()));
         free_vertices.push(vertex_id);
     }
 
@@ -4545,15 +4520,9 @@ fn emit_derived_hierarchy(
     ir.geometry
         .regions
         .push(Region::new(region, body.clone(), vec![shell.clone()]));
-    ir.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Solid));
     hierarchy_shells.push((shell, "0".to_owned(), listed));
     Ok(body)
 }

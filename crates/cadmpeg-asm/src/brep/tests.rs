@@ -1127,10 +1127,6 @@ fn lump_named_attributes_bind_to_their_owning_body() {
     assert_eq!(
         brep.attributes,
         vec![SourceAttribute {
-            id: cadmpeg_ir::ids::AttributeId::mint("f3d:brep:attribute#3")
-                .expect("identity grammar"),
-            target: AttributeTarget::Body(body_id).into(),
-            name: "name_attrib-gen-attrib".into(),
             values: vec![
                 Some(AttributeValue::Reference("f3d:brep:entity#-1".into())),
                 Some(AttributeValue::Integer(-1)),
@@ -1143,6 +1139,12 @@ fn lump_named_attributes_bind_to_their_owning_body() {
                 Some(AttributeValue::Integer(1)),
                 Some(AttributeValue::String("MBRD_ST_SHEETMETAL_LUMP".into())),
             ],
+            ..SourceAttribute::new(
+                cadmpeg_ir::ids::AttributeId::mint("f3d:brep:attribute#3")
+                    .expect("identity grammar"),
+                AttributeTarget::Body(body_id).into(),
+                "name_attrib-gen-attrib".into()
+            )
         }]
     );
 }
@@ -1483,31 +1485,20 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
     let shell_id = ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar");
     let face_id = FaceId::mint(id(FORMAT, 4).as_str()).expect("identity grammar");
     let mut brep = AsmBrep {
-        bodies: vec![Body {
-            id: body_id.clone(),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        }],
+        bodies: vec![Body::new(body_id.clone(), BodyKind::Sheet)],
         regions: vec![Region::new(
             region_id.clone(),
             body_id,
             vec![shell_id.clone()],
         )],
         shells: vec![Shell::new(shell_id.clone(), region_id)],
-        faces: vec![Face {
-            id: face_id.clone(),
-            shell: shell_id,
-            surface: SurfaceId::mint(id(FORMAT, 5).as_str()).expect("identity grammar"),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        }],
+        faces: vec![Face::new(
+            face_id.clone(),
+            shell_id,
+            SurfaceId::mint(id(FORMAT, 5).as_str()).expect("identity grammar"),
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        )],
         ..AsmBrep::default()
     };
     classify_body_kinds(&mut brep, &FastSet::default());
