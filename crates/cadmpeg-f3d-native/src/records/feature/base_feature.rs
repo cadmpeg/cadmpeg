@@ -243,6 +243,28 @@ pub struct DesignMovedBody {
         deserialize_with = "deserialize_moved_transform"
     )]
     pub transform: Option<Located<SketchPlacementMatrix>>,
+    /// The paste object stores no map, and the placements of the two
+    /// occurrences that its body group names do not give one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unplaced: bool,
+}
+
+impl DesignMovedBody {
+    pub fn placed(source: Located<u64>, transform: Option<Located<SketchPlacementMatrix>>) -> Self {
+        Self {
+            source,
+            transform,
+            unplaced: false,
+        }
+    }
+
+    pub fn unplaced(source: Located<u64>) -> Self {
+        Self {
+            source,
+            transform: None,
+            unplaced: true,
+        }
+    }
 }
 
 cadmpeg_core::named_optional_field!(

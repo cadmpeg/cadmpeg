@@ -832,6 +832,10 @@ impl TimelineBodyOwner {
         self.keeps_sources
     }
 
+    pub(super) fn pastes(&self) -> bool {
+        self.pastes
+    }
+
     pub(super) fn is_copy_paste(&self, record: u32) -> bool {
         self.keeps_sources && self.record == record
     }
@@ -1053,6 +1057,7 @@ pub(super) struct PasteNodes {
     pub(super) sources: HashMap<String, Option<u64>>,
     pub(super) copies: HashMap<u64, String>,
     pub(super) groups: HashMap<u64, DesignPasteSource>,
+    pub(super) moves: paste_groups::MoveGroups,
 }
 
 fn paste_sources(
@@ -1188,13 +1193,22 @@ pub(super) fn exact_timeline_owned_base_feature(
     } else {
         Vec::new()
     };
-    let moved = match owner
-        .tail
-        .filter(|_| owner.pastes && !owner.keeps_sources)
-    {
+    let moved = match owner.tail.filter(|_| owner.pastes && !owner.keeps_sources) {
         None => Vec::new(),
         Some(span) => {
-            moved_bodies::read(stream.window(), owner, span).unwrap_or_else(|| {
+            let bytes = stream.window();
+            let entries = moved_bodies::read(bytes, owner, span);
+            let grouped = entries
+                .is_none()
+                .then(|| moved_bodies::read_groups(bytes, owner, span, &nodes.moves))
+                .flatten();
+            if grouped.as_ref().is_some_and(|bodies| bodies.len() > 1) {
+                source_losses.push(F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
+                    "{} pairs its moved bodies and the sources that its body groups select by position.",
+                    scope.id
+                )));
+            }
+            entries.or(grouped).unwrap_or_else(|| {
                 source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
                     "{} belongs to a paste object that keeps no source bodies; the moved bodies and their placement in timeline object {} are unreadable.",
                     scope.id, owner.record

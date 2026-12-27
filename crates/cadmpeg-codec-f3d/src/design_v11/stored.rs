@@ -117,7 +117,7 @@ fn moved(
     mut operation: FeatureOperation,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let [first, others @ ..] = moved else {
+    let [first, ..] = moved else {
         return operation;
     };
     let FeatureOperation::Stored {
@@ -129,14 +129,14 @@ fn moved(
         return operation;
     };
     let map = |body: &DesignMovedBody| body.transform.map(|transform| transform.value);
-    let transform = others
+    let one_map = moved
         .iter()
-        .all(|body| map(body) == map(first))
-        .then(|| match map(first) {
-            Some(transform) => crate::design::components::neutral_motion(transform),
-            None => Some(Transform::identity()),
-        })
-        .flatten();
+        .all(|body| !body.unplaced && map(body) == map(first));
+    let transform = match map(first) {
+        _ if !one_map => None,
+        Some(transform) => crate::design::components::neutral_motion(transform),
+        None => Some(Transform::identity()),
+    };
     if transform.is_none() {
         source.unread.push("the placement of the moved bodies");
     }
@@ -175,6 +175,9 @@ fn moved_options(moved: &[DesignMovedBody]) -> NativeOptions {
         cadmpeg_ir::codec_name!("f3d:moved_body_suffixes"),
         NativeOption::List(suffixes),
     );
+    if moved.iter().any(|body| body.unplaced) {
+        return options;
+    }
     let maps = moved
         .iter()
         .map(|body| {
