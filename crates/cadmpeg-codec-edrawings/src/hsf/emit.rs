@@ -260,7 +260,7 @@ fn visibility(
         return (Some(false), false);
     }
     match ancestor_listing(structure, listed, node.parent) {
-        Some(component) => (Some(component.visible), true),
+        Some(component) => (Some(component.visible), !component.visible),
         None => (None, false),
     }
 }
@@ -1548,9 +1548,9 @@ pub(super) fn emit(
     )?;
     if !inferred_visibility.is_empty() {
         losses.push(EdrawingsLossCode::StructureVisibilityInferred.note(format!(
-            "{} occurrences take their visibility from defaultvisibility=off or from a listed \
-             ancestor, or keep their own listing against a listed ancestor with the other value, \
-             a reading that the format does not settle: {}",
+            "{} occurrences take their visibility from defaultvisibility=off or from a hidden \
+             listed ancestor, or keep their own listing against a listed ancestor with the other \
+             value, a reading that the format does not settle: {}",
             inferred_visibility.len(),
             lead(&inferred_visibility)
         )));

@@ -91,7 +91,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-14. Visibility inheritance
 **Question.** Does a part below a sub-assembly with `vis=off` stay hidden when a state lists the part with `vis=on`? Does a sub-assembly with `vis=on` show a part with `defaultvisibility=off` that no state lists?
 
-**Known.** The decoder reads the visibility of a part in this order: the listing of the part in the applied state (the `current=` state, else the `default=` state) decides; if the state does not list the part, `defaultvisibility=off` hides it; otherwise the nearest listed ancestor decides, and a state that lists a sub-assembly with `vis=off` hides its unlisted parts; a part below no listed ancestor and without the option is not hidden. A sub-assembly shows only its own listing. The decoder reports a value from `defaultvisibility` or from an ancestor, and a listing that a listed ancestor with the other value contests, as `edrawings/structure.visibility-inferred`. The observed file has no case that separates the readings.
+**Known.** The decoder reads the visibility of a part in this order: the listing of the part in the applied state (the `current=` state, else the `default=` state) decides; if the state does not list the part, `defaultvisibility=off` hides it; otherwise the nearest listed ancestor decides, and a state that lists a sub-assembly with `vis=off` hides its unlisted parts; a part below no listed ancestor and without the option is not hidden. A sub-assembly shows only its own listing. The decoder reports a value from `defaultvisibility`, from a hidden listed ancestor (`vis=off`), and a listing that a listed ancestor with the other value contests, as `edrawings/structure.visibility-inferred`; an unlisted part without `defaultvisibility=off` below a visible listed ancestor (`vis=on`) is visible under both readings and is not charged. The observed file has no case that separates the remaining readings.
 
 **Need.** We must show the visibility of every part as the source application shows it.
 
@@ -105,7 +105,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-18. Non-drawing annotation semantics
 **Question.** How do the primitive and image records inside reopened segments outside drawing sheets map to 3D annotations?
 
-**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. Geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
+**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. `edrawings.md` §3.9.2 decodes reopened `l`, `L`, and `G` strokes attached to a `layer*` segment inside `dim_annot` into model-space `Polyline` curves referenced from `Presentation.curves` and the matching `PresentationLayer`. Other geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
 
 **Need.** We must define the mapping for 3D annotations and markups outside drawing sheets.
 
