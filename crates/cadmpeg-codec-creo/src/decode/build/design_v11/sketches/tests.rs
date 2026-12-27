@@ -182,18 +182,21 @@ fn a_horizontal_distance_runs_from_the_lesser_coordinate() {
 
 #[test]
 fn a_relation_on_the_start_of_a_line_without_endpoint_records_names_a_point_there() {
-    let mut points = Points::new(&section_of(vec![
-        curve(
-            "saved",
-            SectionGeometry::line(Point2::new(2.0, 3.0), Point2::new(9.0, 3.0)).expect("line"),
-            &[],
-        ),
-        curve(
-            "point",
-            SectionGeometry::point(Point2::new(2.0, 7.0)).expect("point"),
-            &[2],
-        ),
-    ]))
+    let mut points = Points::new(
+        &section_of(vec![
+            curve(
+                "saved",
+                SectionGeometry::line(Point2::new(2.0, 3.0), Point2::new(9.0, 3.0)).expect("line"),
+                &[],
+            ),
+            curve(
+                "point",
+                SectionGeometry::point(Point2::new(2.0, 7.0)).expect("point"),
+                &[2],
+            ),
+        ]),
+        Anchor::Current,
+    )
     .expect("points");
     let row = relation(
         &SectionRelationKind::SameCoordinate {

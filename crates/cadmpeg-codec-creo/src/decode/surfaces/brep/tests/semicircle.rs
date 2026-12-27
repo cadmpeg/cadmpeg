@@ -44,7 +44,7 @@ fn complementary_semicircle_range_is_proved_from_partner() {
         "creo:visibgeom:curve#",
     );
     let solved_vertices = BTreeMap::from([(1, [-1.0, 0.0, 0.0]), (2, [1.0, 0.0, 0.0])]);
-    let edge_vertices = BTreeMap::from([(10, [1, 2])]);
+    let edge_vertices = BTreeMap::from([(10, [1, 2]), (11, [2, 1])]);
     let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
 
     let revolution_ranges = crate::decode::with_service_context(|ctx| {
