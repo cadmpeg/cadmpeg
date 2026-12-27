@@ -442,6 +442,22 @@ const MIN_HALF_ANGLE: f64 = 1.0e-3;
 
 /// The surface of revolution about a known axis on which `points` lie within
 /// `allowed`: a cylinder, cone, sphere or torus.
+fn three_points(section: &[[f64; 2]], allowed: f64) -> bool {
+    let mut distinct: Vec<[f64; 2]> = Vec::new();
+    for p in section {
+        if !distinct
+            .iter()
+            .any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= 2.0 * allowed)
+        {
+            distinct.push(*p);
+        }
+        if distinct.len() > 3 {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn revolved(origin: V3, axis: V3, points: &[V3], allowed: f64) -> Option<Shape> {
     let section: Vec<[f64; 2]> = points
         .iter()
@@ -495,7 +511,7 @@ pub(super) fn revolved(origin: V3, axis: V3, points: &[V3], allowed: f64) -> Opt
     let at = add(origin, scale(axis, center[1]));
     let shape = if center[0].abs() <= allowed {
         Shape::Sphere { center: at, radius }
-    } else if center[0] > radius {
+    } else if center[0] > radius && !three_points(&section, allowed) {
         Shape::Torus {
             center: at,
             axis,

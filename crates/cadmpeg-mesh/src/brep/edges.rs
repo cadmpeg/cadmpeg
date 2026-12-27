@@ -29,6 +29,13 @@ pub(super) enum EdgeCurve {
 
 const ARC_SAMPLES: u32 = 16;
 
+/// Greatest angle of an arc between two vertices of the mesh.
+const MAX_STEP: f64 = 0.8;
+
+/// Greatest distance of a curve from the edge between two vertices of the
+/// mesh, as a share of its length: the height of an arc of `MAX_STEP`.
+const MAX_RISE: f64 = 0.1;
+
 fn on(shapes: [&Shape; 2], point: V3) -> bool {
     shapes
         .iter()
@@ -63,7 +70,11 @@ fn arc(chain: &[V3], origin: V3, axis: V3, shapes: [&Shape; 2]) -> Option<EdgeCu
             return None;
         }
         let angle = dot(offset, side).atan2(dot(offset, start));
-        sweep += turn_between(before, angle);
+        let turn = turn_between(before, angle);
+        if turn.abs() > MAX_STEP {
+            return None;
+        }
+        sweep += turn;
         before = angle;
     }
     if sweep == 0.0 {
@@ -144,7 +155,13 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
         for pair in chain.windows(2) {
             for piece in 1..=pieces {
                 let t = f64::from(piece) / f64::from(pieces);
-                points.push(onto(shapes, add(pair[0], scale(sub(pair[1], pair[0]), t)))?);
+                let chord = add(pair[0], scale(sub(pair[1], pair[0]), t));
+                let point = onto(shapes, chord)?;
+                if distance(point, chord) > MAX_RISE * distance(pair[0], pair[1]) + FIT_TOLERANCE_MM
+                {
+                    return None;
+                }
+                points.push(point);
             }
         }
         *points.last_mut()? = *chain.last()?;

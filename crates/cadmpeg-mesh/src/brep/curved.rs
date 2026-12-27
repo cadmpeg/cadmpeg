@@ -36,6 +36,18 @@ const FACET_TURN: f64 = 0.75;
 
 const MIN_TURN: f64 = 1.0e-3;
 
+/// Farthest vertex from an exact shape as a multiple of the noise.
+const EXACT_NOISE: f64 = 2.0;
+
+/// The passes over all facets: the fewest facets of a patch, and whether it
+/// must be exact.
+const PASSES: [(usize, bool); 4] = [
+    (LARGE_PATCH, true),
+    (LARGE_PATCH, false),
+    (MIN_PATCH, true),
+    (MIN_PATCH, false),
+];
+
 /// Fewest plane regions of a patch.
 const MIN_PATCH: usize = 3;
 
@@ -64,7 +76,17 @@ struct Facet {
 
 struct Patch {
     shape: Shape,
+    /// Whether every vertex is on the shape within the noise of the file.
+    exact: bool,
     members: BTreeSet<usize>,
+}
+
+impl Patch {
+    /// The order of patches for one facet. An exact shape is better than a
+    /// larger one that is only near.
+    fn rank(&self) -> (bool, usize) {
+        (self.exact, self.members.len())
+    }
 }
 
 pub(super) struct Curved<'a> {
@@ -259,7 +281,11 @@ impl<'a> Curved<'a> {
         shape = shape.rounded(&points, self.noise);
         (self.tight(&shape, &members, &points)
             && members.iter().all(|&facet| self.holds(&shape, facet, side)))
-        .then_some(Patch { shape, members })
+        .then(|| Patch {
+            shape,
+            exact: shape.worst(&points) <= EXACT_NOISE * self.noise,
+            members,
+        })
     }
 
     /// The largest patch that starts at three neighbouring regions around
@@ -304,13 +330,13 @@ impl<'a> Curved<'a> {
                         continue;
                     }
                     if let Some(patch) = self.grown(middle, shape) {
-                        if best
-                            .as_ref()
-                            .is_none_or(|b| b.members.len() < patch.members.len())
-                        {
+                        let exact = patch.exact;
+                        if best.as_ref().is_none_or(|b| b.rank() < patch.rank()) {
                             best = Some(patch);
                         }
-                        break;
+                        if exact {
+                            break;
+                        }
                     }
                 }
             }
@@ -334,7 +360,7 @@ impl<'a> Curved<'a> {
             .filter_map(|&(origin, axis)| revolved(origin, axis, &points, FIT_TOLERANCE_MM))
             .filter(|shape| self.tight(shape, &near, &points))
             .filter_map(|shape| self.grown(middle, shape))
-            .max_by_key(|patch| patch.members.len())
+            .max_by_key(Patch::rank)
     }
 
     /// The patch, or a larger one around `middle` with the same axis. Each ring
@@ -348,9 +374,9 @@ impl<'a> Curved<'a> {
             .filter(|&&facet| !self.taken[facet])
             .filter_map(|&facet| self.turned(facet, &[axis]))
             .filter(|wide| wide.members.contains(&middle))
-            .max_by_key(|wide| wide.members.len());
+            .max_by_key(Patch::rank);
         match wide {
-            Some(wide) if wide.members.len() > patch.members.len() => wide,
+            Some(wide) if wide.rank() > patch.rank() => wide,
             _ => patch,
         }
     }
@@ -366,12 +392,12 @@ impl<'a> Curved<'a> {
         let mut patches: Vec<Patch> = Vec::new();
         let mut small: Vec<Option<Patch>> = Vec::new();
         small.resize_with(self.facets.len(), || None);
-        for least in [LARGE_PATCH, MIN_PATCH] {
+        for (pass, (least, exact)) in PASSES.into_iter().enumerate() {
             for middle in 0..self.facets.len() {
                 if self.taken[middle] || self.facets[middle].smooth.len() < 2 {
                     continue;
                 }
-                let found = if least == LARGE_PATCH {
+                let found = if pass == 0 {
                     self.seeded(middle).map(|patch| self.widened(patch, middle))
                 } else {
                     match small[middle].take() {
@@ -382,7 +408,9 @@ impl<'a> Curved<'a> {
                     }
                 };
                 match found {
-                    Some(patch) if patch.members.len() >= least => self.take(&mut patches, patch),
+                    Some(patch) if patch.members.len() >= least && patch.exact >= exact => {
+                        self.take(&mut patches, patch);
+                    }
                     found => small[middle] = found,
                 }
             }
@@ -408,7 +436,7 @@ impl<'a> Curved<'a> {
                     });
                     let nearest = &axes[..axes.len().min(NEAREST_AXES)];
                     if let Some(patch) = self.turned(middle, nearest) {
-                        if patch.members.len() >= least {
+                        if patch.members.len() >= least && patch.exact >= exact {
                             self.take(&mut patches, patch);
                         }
                     }
