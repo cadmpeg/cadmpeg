@@ -18,11 +18,7 @@ fn entity(key: &str) -> SketchEntityId {
 }
 
 fn unbounded(through: [f64; 2], direction: [f64; 2]) -> Shape {
-    Shape::Line(Straight {
-        through: plane(through),
-        direction: plane(direction),
-        length: None,
-    })
+    Shape::Line(Straight::new(plane(through), plane(direction)))
 }
 
 fn segment(start: [f64; 2], end: [f64; 2]) -> Shape {
@@ -389,4 +385,57 @@ fn lines_of_space_give_their_distance_and_the_sum_of_their_lengths() {
     let of = |value| relation.residual(shape, Some(value), &tolerances());
     assert!(holds(of(4.0)));
     assert_eq!(of(5.0).map(Residual::off), Some(1.0));
+}
+
+#[test]
+fn non_symmetric_arc_sweeps_do_not_mirror() {
+    let axis = unbounded([0.0, 0.0], [0.0, 1.0]);
+    let first = Shape::circle([-2.0, 0.0], 1.0, Some([0.0, FRAC_PI_2]));
+    let same_sweep = Shape::circle([2.0, 0.0], 1.0, Some([0.0, FRAC_PI_2]));
+    let mirrored_sweep = Shape::circle([2.0, 0.0], 1.0, Some([FRAC_PI_2, std::f64::consts::PI]));
+    assert!(
+        !holds(first.mirrors(same_sweep, axis, &tolerances())),
+        "arcs sweeping [0, pi/2] on both sides do not mirror across x=0"
+    );
+    assert!(
+        holds(first.mirrors(mirrored_sweep, axis, &tolerances())),
+        "arcs sweeping [0, pi/2] and [pi/2, pi] mirror across x=0"
+    );
+}
+
+#[test]
+fn line_symmetry_checks_reflected_endpoints() {
+    let axis = unbounded([0.0, 0.0], [0.0, 1.0]);
+    let first = segment([-2.0, 0.0], [-1.0, 3.0]);
+    let mirror = segment([2.0, 0.0], [1.0, 3.0]);
+    let mirror_swapped = segment([1.0, 3.0], [2.0, 0.0]);
+    let wrong = segment([2.0, 0.0], [3.0, 3.0]);
+    assert!(holds(first.mirrors(mirror, axis, &tolerances())));
+    assert!(holds(first.mirrors(mirror_swapped, axis, &tolerances())));
+    assert!(!holds(first.mirrors(wrong, axis, &tolerances())));
+}
+
+#[test]
+fn sketch_relation_residual_resolves_frame_operand_itself() {
+    let relation = SketchRelation::<Planar>::Angle {
+        between: AngleOperands::Between([
+            Operand::Entity(entity("a")),
+            Operand::Frame(PrincipalEntity::YAxis),
+        ]),
+        sector: None,
+        value: crate::design::dimension::Dimension::Literal(
+            crate::scalar::Angle::new(FRAC_PI_2).expect("angle"),
+        ),
+    };
+    let line = segment([0.0, 0.0], [2.0, 0.0]);
+    let caller_shape = |operand: &Operand<Planar>| match operand {
+        Operand::Entity(_) => Some(line),
+        Operand::Frame(_) => Some(line),
+        Operand::Model(_) => None,
+    };
+    assert!(holds(relation.residual(
+        caller_shape,
+        Some(FRAC_PI_2),
+        &tolerances()
+    )));
 }

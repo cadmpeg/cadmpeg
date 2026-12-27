@@ -61,10 +61,7 @@ fn an_offset_keeps_a_unit_plane_normal_through_its_wire_form() {
 
 fn context(range: [f64; 2]) -> IntcurveSupportContext {
     IntcurveSupportContext::try_new(
-        std::array::from_fn(|_| IntcurveSupportSide {
-            surface: None,
-            pcurve: None,
-        }),
+        std::array::from_fn(|_| IntcurveSupportSide::new()),
         range,
         std::array::from_fn(|_| Vec::new()),
     )
@@ -74,13 +71,13 @@ fn context(range: [f64; 2]) -> IntcurveSupportContext {
 #[test]
 fn third_ranged_pcurve_requires_a_nonzero_context_interval() {
     let third = |ranged: bool| IntcurveSupportSide {
-        surface: None,
         pcurve: Some(SupportPcurve::new(
             PcurveGeometry::Line(
                 LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
             ),
             ranged.then(|| DirectedParameterRange::new([2.0, -1.0]).unwrap()),
         )),
+        ..IntcurveSupportSide::new()
     };
     assert!(ThreeSurfaceIntersectionCurvePayload::try_new(
         context([1.0, 1.0]),

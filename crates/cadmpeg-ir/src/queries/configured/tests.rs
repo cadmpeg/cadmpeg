@@ -75,25 +75,13 @@ fn shift(x: f64) -> Transform {
 }
 
 fn definition(operation: OperationFamily) -> FeatureDefinition {
-    FeatureDefinition {
-        operation: FeatureOperation::unresolved(operation),
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    }
+    FeatureDefinition::new(FeatureOperation::unresolved(operation))
 }
 
 fn feature(key: u32, suppressed: Option<Dimension<bool>>) -> Feature {
     Feature {
-        unstated: None,
-        id: feature_id(key),
-        name: None,
         suppressed,
-        definition: definition(OperationFamily::Extrude),
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+        ..Feature::new(feature_id(key), definition(OperationFamily::Extrude))
     }
 }
 
@@ -114,17 +102,9 @@ fn parameter(
 
 fn derived(key: u32, parent: Option<u32>, overrides: Overrides) -> DesignConfiguration {
     DesignConfiguration {
-        id: configuration(key),
-        scope: scope(),
         name: NonBlankString::new(format!("C{key}")),
-        position: None,
         parent: parent.map(configuration),
-        comment: None,
-        overrides,
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(configuration(key), scope(), overrides)
     }
 }
 
@@ -132,6 +112,7 @@ fn length_override(text: Option<&str>, value: Option<f64>) -> ParameterOverride 
     ParameterOverride {
         expression: text.map(literal),
         value: value.map(number),
+        ..ParameterOverride::new()
     }
 }
 
@@ -142,6 +123,7 @@ fn feature_override(
     FeatureStateOverride {
         suppressed,
         definition: operation.map(definition),
+        ..FeatureStateOverride::new()
     }
 }
 
@@ -168,10 +150,8 @@ fn assembly() -> CadIr {
             occurrence_id(1),
             OccurrenceDesign {
                 configuration: Some(ConfigurationRef::Local(configuration(7))),
-                arrangements: Vec::new(),
                 grounded: Some(true),
-                flexible: None,
-                parameters: BTreeMap::new(),
+                ..OccurrenceDesign::new()
             },
         )]),
         current: Vec::new(),
@@ -253,23 +233,17 @@ fn an_empty_configuration_resolves_to_the_base() {
                 feature_id(1),
                 ConfiguredFeature {
                     suppressed: Some(false),
-                    definition: None
+                    ..ConfiguredFeature::new()
                 }
             ),
             (
                 feature_id(2),
                 ConfiguredFeature {
                     suppressed: Some(true),
-                    definition: None
+                    ..ConfiguredFeature::new()
                 }
             ),
-            (
-                feature_id(3),
-                ConfiguredFeature {
-                    suppressed: None,
-                    definition: None
-                }
-            ),
+            (feature_id(3), ConfiguredFeature::new()),
         ])
     );
 
@@ -446,17 +420,9 @@ fn an_arrangement_in_force_resolves_over_the_configuration() {
         ..Overrides::default()
     };
     let arrangement = |key: u32, x: f64| Arrangement {
-        id: id("arrangement", key),
-        scope: scope(),
         name: NonBlankString::new(format!("A{key}")),
         kind: Some(ArrangementKind::Positional),
-        configuration: None,
-        overrides: overrides(x),
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        unstated: None,
-        native_ref: None,
+        ..Arrangement::new(id("arrangement", key), scope(), overrides(x))
     };
     document.design.arrangements = vec![arrangement(1, 50.0), arrangement(2, 60.0)];
     let mut configured = derived(1, None, overrides(40.0));
@@ -575,16 +541,11 @@ fn an_override_of_a_record_the_scope_lacks_is_refused() {
 #[test]
 fn a_nested_override_resolves_per_field() {
     let mut document = assembly();
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence_id(2)),
-        configuration: None,
-    }]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence_id(2)))]);
     let nested = |transform: Option<Transform>, visible: Option<bool>| NestedOverride {
-        path: path.clone(),
         transform,
-        suppressed: None,
         visible,
-        representation: None,
+        ..NestedOverride::new(path.clone())
     };
     document.model.occurrences[0].overrides = vec![nested(Some(shift(5.0)), Some(false))];
     document.design.configurations = vec![derived(
@@ -612,23 +573,19 @@ fn a_nested_override_resolves_per_field() {
 fn the_base_resolves_with_the_scope_arrangements_in_force() {
     let mut document = assembly();
     document.design.arrangements = vec![Arrangement {
-        id: id("arrangement", 1),
-        scope: scope(),
         name: NonBlankString::new("A1".to_owned()),
         kind: Some(ArrangementKind::Positional),
-        configuration: None,
-        overrides: Overrides {
-            parameters: BTreeMap::from([(
-                parameter_id(1),
-                length_override(Some("25[mm]"), Some(25.0)),
-            )]),
-            ..Overrides::default()
-        },
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        unstated: None,
-        native_ref: None,
+        ..Arrangement::new(
+            id("arrangement", 1),
+            scope(),
+            Overrides {
+                parameters: BTreeMap::from([(
+                    parameter_id(1),
+                    length_override(Some("25[mm]"), Some(25.0)),
+                )]),
+                ..Overrides::default()
+            },
+        )
     }];
     document.design.scopes[0].active_arrangements =
         BTreeSet::<ArrangementId>::from([id("arrangement", 1)]);

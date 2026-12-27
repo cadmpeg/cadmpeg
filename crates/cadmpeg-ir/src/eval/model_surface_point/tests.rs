@@ -51,31 +51,27 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
         )
     };
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: curve,
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], poles, None, false).unwrap(),
         )),
-    });
+    ));
     ir.geometry.surfaces = vec![
-        Surface {
-            id: support.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Procedural {
+        Surface::new(
+            support.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-        },
-        Surface {
-            id: offset.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Procedural {
+        ),
+        Surface::new(
+            offset.clone(),
+            SurfaceGeometry::Procedural {
                 construction: offset_construction.clone(),
                 cache: None,
             },
-        },
+        ),
     ];
     ir.geometry.procedural_surfaces = vec![
         ProceduralSurface::new(construction, definition, None),
@@ -101,10 +97,9 @@ fn resolved_surface_keeps_results_and_work_refusals() {
     let direct_id = direct.geometry.faces[0].surface.clone();
     let mut nurbs = CadIr::empty();
     let nurbs_id = SurfaceId::mint("test:model:surface#nurbs").unwrap();
-    nurbs.geometry.surfaces.push(Surface {
-        id: nurbs_id.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(crate::geometry::SolvedSurfaceGeometry::Nurbs(
+    nurbs.geometry.surfaces.push(Surface::new(
+        nurbs_id.clone(),
+        SurfaceGeometry::Solved(crate::geometry::SolvedSurfaceGeometry::Nurbs(
             crate::geometry::nurbs::NurbsSurface::from_lanes(
                 crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
                 crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -119,7 +114,7 @@ fn resolved_surface_keeps_results_and_work_refusals() {
             )
             .unwrap(),
         )),
-    });
+    ));
     for (ir, id) in [
         (&direct, &direct_id),
         (&nurbs, &nurbs_id),
@@ -336,23 +331,20 @@ fn construction_chain(
 ) -> (CadIr, SurfaceId) {
     let mut last = SurfaceId::mint("test:model:surface#support").unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: last.clone(),
-        source_object: None,
-        geometry: support,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(last.clone(), support));
     for (position, definition) in definitions.into_iter().enumerate() {
         let surface = SurfaceId::mint(format!("test:model:surface#{position}")).unwrap();
         let construction =
             ProceduralSurfaceId::mint(format!("test:model:construction#{position}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
             definition(last),
@@ -614,18 +606,17 @@ fn the_normal_along_a_track_on_an_offset_turns_as_the_support_does() {
             [|support| parallel_offset(support, distance)],
         );
         let blend_side = RollingBallSide {
-            support_kind: VariableBlendSupportKind::Surface,
             surface: Some(RollingBallSupportSurface {
                 surface,
                 parameter_ranges: [[None, None], [None, None]],
             }),
-            curve: None,
             pcurve: Some(PcurveGeometry::Line(
                 LinePcurve::try_new(Point2::new(0.0, 2.0), Point2::new(1.0, 0.0)).expect("a line"),
             )),
-            location: FinitePoint3::new(origin).expect("a finite point"),
-            secondary_pcurve: None,
-            extension: None,
+            ..RollingBallSide::new(
+                VariableBlendSupportKind::Surface,
+                FinitePoint3::new(origin).expect("a finite point"),
+            )
         };
         let index = ModelIndex::build(&ir);
         let angle = 0.3_f64;

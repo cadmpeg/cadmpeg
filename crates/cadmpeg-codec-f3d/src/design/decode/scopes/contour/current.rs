@@ -106,12 +106,7 @@ pub(super) fn operation(
     types: &StreamTypes<'_>,
     sources: &ParameterScopeSources<'_>,
 ) -> Option<DesignContourFlangeOperation> {
-    let member = |reference: &Located<u32>| {
-        scope
-            .reference_members()
-            .values()
-            .any(|value| *value == reference.value)
-    };
+    let member = |reference: &Located<u32>| scope.names_record(reference.value);
     let mut view = View::over_retained(bytes).child(
         usize::try_from(scope.byte_offset()).ok()?,
         usize::try_from(scope.reference_count_offset()).ok()?,

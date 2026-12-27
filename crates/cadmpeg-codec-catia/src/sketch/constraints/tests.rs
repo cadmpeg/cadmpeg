@@ -4,8 +4,8 @@ use cadmpeg_ir::design::ops::sketch::{AngleSector, RadialMeasure, SketchRelation
 use cadmpeg_ir::design::selection::PrincipalEntity;
 
 use super::{
-    relation, Member, Shape, StoredConstraint, CONSTRAINT_DOCUMENT, CONSTRAINT_TYPE_OFFSET,
-    CONSTRAINT_TYPE_PREFIX,
+    relation, ConstraintKind, Member, Shape, StoredConstraint, CONSTRAINT_DOCUMENT,
+    CONSTRAINT_TYPE_OFFSET, CONSTRAINT_TYPE_PREFIX, RADIAL_DISTANCE_NUMBER, RADIAL_DISTANCE_PREFIX,
 };
 use crate::native::feature_tree::NamedFields;
 use crate::native::{CatiaCatalog, CatiaNative};
@@ -46,7 +46,7 @@ fn the_named_fields_hold_the_type_the_operands_and_the_value() {
     assert_eq!(
         read(&payload),
         Some(StoredConstraint {
-            kind: 33,
+            kind: ConstraintKind::Standard(33),
             operands: vec![9, 5120],
             value: Some(11),
         })
@@ -64,7 +64,7 @@ fn an_operand_can_have_a_descriptor() {
     assert_eq!(
         read(&payload),
         Some(StoredConstraint {
-            kind: 34,
+            kind: ConstraintKind::Standard(34),
             operands: vec![0, 10],
             value: None,
         })
@@ -84,7 +84,7 @@ fn a_prefixed_ftype_states_the_type_minus_three() {
     assert_eq!(
         read(&payload),
         Some(StoredConstraint {
-            kind: 36,
+            kind: ConstraintKind::Standard(36),
             operands: vec![9, 10],
             value: None,
         })
@@ -257,5 +257,40 @@ fn ellipse_radii_tangent_and_coincident_follow_axis_order() {
             relation(34, &pair, None, None),
             Some(SketchRelation::Coincident { .. })
         ));
+    }
+}
+
+#[test]
+fn radial_distance_prefixed_ftype_reads_only_the_exact_identity() {
+    let mut payload = vec![FTYPE];
+    payload.extend(prefixed_identity(
+        CONSTRAINT_DOCUMENT,
+        RADIAL_DISTANCE_PREFIX,
+        RADIAL_DISTANCE_NUMBER,
+        0,
+    ));
+    payload.extend([ELTS, 0x83, 0x81, 0x8a, 0x81, 0x8b, 0x81, 0xfe]);
+    assert_eq!(
+        read(&payload),
+        Some(StoredConstraint {
+            kind: ConstraintKind::RadialDistance,
+            operands: vec![9, 10],
+            value: None,
+        })
+    );
+
+    for (doc, prefix, number) in [
+        ([7; 16], RADIAL_DISTANCE_PREFIX, RADIAL_DISTANCE_NUMBER),
+        (CONSTRAINT_DOCUMENT, [9; 12], RADIAL_DISTANCE_NUMBER),
+        (
+            CONSTRAINT_DOCUMENT,
+            RADIAL_DISTANCE_PREFIX,
+            RADIAL_DISTANCE_NUMBER + 1,
+        ),
+    ] {
+        let mut wrong = vec![FTYPE];
+        wrong.extend(prefixed_identity(doc, prefix, number, 0));
+        wrong.extend([ELTS, 0x83, 0x81, 0x8a, 0x81, 0x8b, 0x81, 0xfe]);
+        assert_eq!(read(&wrong), None);
     }
 }
