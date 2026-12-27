@@ -2,10 +2,8 @@
 //! Primitive feature-local to document-model frame admission.
 
 use crate::attachment::SUPPORT_NAMES;
-use crate::native::property;
-use crate::native::{sole_named_property, ObjectRecord, PropertyRecord};
+use crate::native::{property, stored_property, ObjectRecord, PropertyRecord};
 use crate::product::ParentMap;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 use std::collections::{HashMap, HashSet};
 
@@ -13,7 +11,7 @@ pub(crate) fn resolve(
     object: &ObjectRecord,
     parents: &ParentMap<'_>,
     properties: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Result<Option<Transform>, CodecError> {
+) -> Option<Transform> {
     let owned = properties
         .get(object.id().as_str())
         .map_or(&[][..], Vec::as_slice);
@@ -21,49 +19,38 @@ pub(crate) fn resolve(
         .iter()
         .all(|name| property(owned, name).is_some())
     {
-        return Ok(None);
+        return None;
     }
-    if let Some(mode) = sole_named_property("primitive", owned, "MapMode")? {
-        if mode.type_name != "App::PropertyEnumeration"
-            || mode.values().len() != 1
-            || mode.values()[0].tag != "Integer"
-            || !matches!(
-                mode.values()[0].attributes.get("value").map(String::as_str),
-                Some("0" | "1" | "2" | "3" | "4" | "5")
-            )
-        {
-            return Ok(None);
+    if let Some(mode) = property(owned, "MapMode") {
+        if !crate::attachment::map_mode_value(mode).is_ok_and(|mode| mode.0 <= 5) {
+            return None;
         }
     } else if SUPPORT_NAMES
         .iter()
         .any(|name| property(owned, name).is_some_and(|p| p.links().iter().any(Option::is_some)))
     {
-        return Ok(None);
+        return None;
     }
-    let Some(mut frame) = read_frame(owned)? else {
-        return Ok(None);
-    };
+    let mut frame = read_frame(owned)?;
     let mut current = object.id().as_str();
     let mut seen = HashSet::new();
     while seen.insert(current) {
         let Some(parent) = parents.coordinate(current) else {
-            return Ok(Some(frame));
+            return Some(frame);
         };
         let owned = properties.get(parent).map_or(&[][..], Vec::as_slice);
-        let Some(parent_frame) = read_frame(owned)? else {
-            return Ok(None);
-        };
+        let parent_frame = read_frame(owned)?;
         let Ok(composed) = parent_frame.compose(frame) else {
-            return Ok(None);
+            return None;
         };
         frame = composed;
         current = parent;
     }
-    Ok(None)
+    None
 }
 
-fn read_frame(properties: &[&PropertyRecord]) -> Result<Option<Transform>, CodecError> {
-    Ok(sole_named_property("primitive", properties, "Placement")?
+fn read_frame(properties: &[&PropertyRecord]) -> Option<Transform> {
+    stored_property(properties, "Placement")
         .and_then(crate::placement::placement_matrix_unreported)
-        .map(crate::native::frame::FiniteFrame::transform))
+        .map(crate::native::frame::FiniteFrame::transform)
 }

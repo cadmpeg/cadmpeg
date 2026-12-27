@@ -18,6 +18,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, Tolerances, UnitVector2, UnitVector3};
 
+use super::pattern::PatternAtom;
+
 const OM_SECTION_PREFIX: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
 const OM_OBJECT_BASE_OFFSET: usize = 15;
@@ -641,10 +643,7 @@ impl<'a> ExpressionObjectTable<'a> {
 ///
 /// - 1-byte exact constants: `0x00`/`0x80` (`±0.0`), `0x01`/`0x81` (`±1.0`),
 ///   `0x02`/`0x82` (`±2.0`), `0x03`/`0x83` (`±0.5`), `0x04`/`0x84` (`±0.25`).
-/// - 8-byte shifted binary64 (`0x20..=0x3f`, `0xa0..=0xbf`):
-///   `raw[0] = b0.wrapping_add(0x10)`, value = `f64::from_be_bytes(raw) * 0.25`.
-/// - 4-byte top-of-binary64 (`0x40..=0x5f`, `0xc0..=0xdf`):
-///   `raw[0] = b0.wrapping_sub(0x10)`, low 4 bytes zero, value * `0.25`.
+/// - The eight-byte and the four-byte form of [`PatternAtom`].
 pub(crate) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
     let b0 = *bytes.get(*at)?;
     let value = match b0 {
@@ -688,25 +687,22 @@ pub(crate) fn read_om_scalar(bytes: &[u8], at: &mut usize) -> Option<f64> {
             *at += 1;
             -0.25
         }
-        0x20..=0x3f | 0xa0..=0xbf => {
-            let tail = bytes.get(*at + 1..*at + 8)?;
-            let mut raw = [0u8; 8];
-            raw[0] = b0.checked_add(0x10)?;
-            raw[1..8].copy_from_slice(tail);
-            *at += 8;
-            View::f64_be_at(&raw, 0)? * 0.25
+        _ => {
+            let atom = PatternAtom::read(bytes.get(*at..)?)?;
+            *at += atom.raw().len();
+            atom.value().get()
         }
-        0x40..=0x5f | 0xc0..=0xdf => {
-            let tail = bytes.get(*at + 1..*at + 4)?;
-            let mut raw = [0u8; 8];
-            raw[0] = b0.checked_sub(0x10)?;
-            raw[1..4].copy_from_slice(tail);
-            *at += 4;
-            View::f64_be_at(&raw, 0)? * 0.25
-        }
-        _ => return None,
     };
-    value.is_finite().then_some(value)
+    Some(value)
+}
+
+/// Reads a position, which an object states in the length unit of its part.
+fn read_model_position(bytes: &[u8], at: &mut usize, length_scale: f64) -> Option<Point3> {
+    Some(Point3::new(
+        read_om_scalar(bytes, at)? * length_scale,
+        read_om_scalar(bytes, at)? * length_scale,
+        read_om_scalar(bytes, at)? * length_scale,
+    ))
 }
 
 /// Decoded intra-section model object reference.
@@ -809,6 +805,7 @@ fn parse_matrix_at(bytes: &[u8], at: &mut usize) -> Option<[Vector3; 3]> {
 pub(crate) fn parse_datum_csys_object(
     table: &ModelObjectTable<'_>,
     index: usize,
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<FrameValue> {
     let (bytes, _) = table.object(index)?;
@@ -819,11 +816,8 @@ pub(crate) fn parse_datum_csys_object(
     let [u, v, w] = parse_matrix(mat_bytes)?;
     let op = find(bytes, &DATUM_CSYS_ORIGIN_MARKER)?;
     let mut orig_at = op + DATUM_CSYS_ORIGIN_MARKER.len();
-    let ox = read_om_scalar(bytes, &mut orig_at)?;
-    let oy = read_om_scalar(bytes, &mut orig_at)?;
-    let oz = read_om_scalar(bytes, &mut orig_at)?;
     let frame = FrameValue {
-        origin: FinitePoint3::new(Point3::new(ox, oy, oz))?,
+        origin: FinitePoint3::new(read_model_position(bytes, &mut orig_at, length_scale)?)?,
         x_axis: UnitVector3::normalized(u)?,
         y_axis: UnitVector3::normalized(v)?,
         z_axis: UnitVector3::normalized(w)?,
@@ -854,7 +848,7 @@ pub(crate) fn parse_direction_vector(bytes: &[u8]) -> Option<UnitVector3> {
 
 /// Decodes a 3D axis (origin and unit direction) from a `model` `UGS::AXIS`
 /// object (`80 f1 01 03 01 c0 <b1> 00 00 <b2> 01 00 (01|03) <ox,oy,oz> <dx,dy,dz>`).
-pub(crate) fn parse_axis_object(bytes: &[u8]) -> Option<AxisValue> {
+pub(crate) fn parse_axis_object(bytes: &[u8], length_scale: f64) -> Option<AxisValue> {
     let pos = find(bytes, &AXIS_OBJECT_MARKER)?;
     if bytes.get(pos + 7..pos + 9) != Some(&[0x00, 0x00])
         || bytes.get(pos + 10..pos + 12) != Some(&[0x01, 0x00])
@@ -863,9 +857,7 @@ pub(crate) fn parse_axis_object(bytes: &[u8]) -> Option<AxisValue> {
         return None;
     }
     let mut at = pos + 13;
-    let ox = read_om_scalar(bytes, &mut at)?;
-    let oy = read_om_scalar(bytes, &mut at)?;
-    let oz = read_om_scalar(bytes, &mut at)?;
+    let origin = read_model_position(bytes, &mut at, length_scale)?;
     let dx = read_om_scalar(bytes, &mut at)?;
     let dy = read_om_scalar(bytes, &mut at)?;
     let dz = read_om_scalar(bytes, &mut at)?;
@@ -874,31 +866,31 @@ pub(crate) fn parse_axis_object(bytes: &[u8]) -> Option<AxisValue> {
         return None;
     }
     Some(AxisValue {
-        origin: FinitePoint3::new(Point3::new(ox, oy, oz))?,
+        origin: FinitePoint3::new(origin)?,
         direction: UnitVector3::normalized(vec)?,
     })
 }
 
 /// Decodes an axis origin and unit direction from a `model` `DatumAxis` object
 /// (`cc 04 00 20 01 07 <start:3> <end:3> 80 c4`).
-pub(crate) fn parse_datum_axis(bytes: &[u8], tolerances: &Tolerances) -> Option<AxisValue> {
+pub(crate) fn parse_datum_axis(
+    bytes: &[u8],
+    length_scale: f64,
+    tolerances: &Tolerances,
+) -> Option<AxisValue> {
     let pos = find(bytes, &DATUM_AXIS_MARKER)?;
     let mut at = pos + DATUM_AXIS_MARKER.len();
-    let ox = read_om_scalar(bytes, &mut at)?;
-    let oy = read_om_scalar(bytes, &mut at)?;
-    let oz = read_om_scalar(bytes, &mut at)?;
-    let ex = read_om_scalar(bytes, &mut at)?;
-    let ey = read_om_scalar(bytes, &mut at)?;
-    let ez = read_om_scalar(bytes, &mut at)?;
+    let origin = read_model_position(bytes, &mut at, length_scale)?;
+    let end = read_model_position(bytes, &mut at, length_scale)?;
     if bytes.get(at..at + DATUM_AXIS_SUFFIX.len()) != Some(&DATUM_AXIS_SUFFIX) {
         return None;
     }
-    let dir = Vector3::new(ex - ox, ey - oy, ez - oz);
+    let dir = Vector3::new(end.x - origin.x, end.y - origin.y, end.z - origin.z);
     if dir.dot(dir).sqrt() <= tolerances.linear.get() {
         return None;
     }
     Some(AxisValue {
-        origin: FinitePoint3::new(Point3::new(ox, oy, oz))?,
+        origin: FinitePoint3::new(origin)?,
         direction: UnitVector3::normalized(dir)?,
     })
 }
@@ -909,14 +901,13 @@ pub(crate) fn parse_datum_axis(bytes: &[u8], tolerances: &Tolerances) -> Option<
 pub(crate) fn parse_datum_plane(
     table: &ModelObjectTable<'_>,
     index: usize,
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<PlaneValue> {
     let (bytes, _) = table.object(index)?;
     let pos = find(bytes, &DATUM_PLANE_MARKER).or_else(|| find(bytes, &DATUM_AXIS_MARKER))?;
     let mut at = pos + DATUM_PLANE_MARKER.len();
-    let ox = read_om_scalar(bytes, &mut at)?;
-    let oy = read_om_scalar(bytes, &mut at)?;
-    let oz = read_om_scalar(bytes, &mut at)?;
+    let origin = read_model_position(bytes, &mut at, length_scale)?;
     let nx = read_om_scalar(bytes, &mut at)?;
     let ny = read_om_scalar(bytes, &mut at)?;
     let nz = read_om_scalar(bytes, &mut at)?;
@@ -933,7 +924,7 @@ pub(crate) fn parse_datum_plane(
     let (mat_bytes, _) = table.object(mat_idx)?;
     let [u, _, _] = parse_matrix(mat_bytes)?;
     let plane = PlaneValue {
-        origin: FinitePoint3::new(Point3::new(ox, oy, oz))?,
+        origin: FinitePoint3::new(origin)?,
         normal: UnitVector3::normalized(normal_vec)?,
         x_axis: UnitVector3::normalized(u)?,
     };
@@ -941,19 +932,16 @@ pub(crate) fn parse_datum_plane(
 }
 
 /// Decodes a 3D point from a `model` `UGS::POINT` object.
-pub(crate) fn parse_model_point(bytes: &[u8]) -> Option<FinitePoint3> {
+pub(crate) fn parse_model_point(bytes: &[u8], length_scale: f64) -> Option<FinitePoint3> {
     let mut at = find_entity_body(bytes, 0x03)?;
     if bytes.get(at) != Some(&0x00) || !matches!(bytes.get(at + 1), Some(0x01 | 0x03)) {
         return None;
     }
     at += 2;
-    let x = read_om_scalar(bytes, &mut at)?;
-    let y = read_om_scalar(bytes, &mut at)?;
-    let z = read_om_scalar(bytes, &mut at)?;
-    FinitePoint3::new(Point3::new(x, y, z))
+    FinitePoint3::new(read_model_position(bytes, &mut at, length_scale)?)
 }
 
-fn parse_model_line(bytes: &[u8]) -> Option<[Point3; 2]> {
+fn parse_model_line(bytes: &[u8], length_scale: f64) -> Option<[Point3; 2]> {
     let mut at = find_entity_body(bytes, 0x04)?;
     if bytes.get(at) != Some(&0x00)
         || !matches!(bytes.get(at + 1), Some(0x01 | 0x03))
@@ -962,13 +950,10 @@ fn parse_model_line(bytes: &[u8]) -> Option<[Point3; 2]> {
         return None;
     }
     at += 3;
-    let x1 = read_om_scalar(bytes, &mut at)?;
-    let y1 = read_om_scalar(bytes, &mut at)?;
-    let z1 = read_om_scalar(bytes, &mut at)?;
-    let x2 = read_om_scalar(bytes, &mut at)?;
-    let y2 = read_om_scalar(bytes, &mut at)?;
-    let z2 = read_om_scalar(bytes, &mut at)?;
-    Some([Point3::new(x1, y1, z1), Point3::new(x2, y2, z2)])
+    Some([
+        read_model_position(bytes, &mut at, length_scale)?,
+        read_model_position(bytes, &mut at, length_scale)?,
+    ])
 }
 
 #[derive(Clone, Copy)]
@@ -980,7 +965,12 @@ struct ModelArc {
     basis: [Vector3; 3],
 }
 
-fn parse_model_arc(table: &ModelObjectTable<'_>, index: usize, bytes: &[u8]) -> Option<ModelArc> {
+fn parse_model_arc(
+    table: &ModelObjectTable<'_>,
+    index: usize,
+    bytes: &[u8],
+    length_scale: f64,
+) -> Option<ModelArc> {
     let mut at = find_entity_body(bytes, 0x06)?;
     if bytes.get(at) != Some(&0x00)
         || !matches!(bytes.get(at + 1), Some(0x01 | 0x03))
@@ -989,19 +979,17 @@ fn parse_model_arc(table: &ModelObjectTable<'_>, index: usize, bytes: &[u8]) -> 
         return None;
     }
     at += 3;
-    let cx = read_om_scalar(bytes, &mut at)?;
-    let cy = read_om_scalar(bytes, &mut at)?;
-    let cz = read_om_scalar(bytes, &mut at)?;
-    let radius = read_om_scalar(bytes, &mut at)?;
+    let center = read_model_position(bytes, &mut at, length_scale)?;
+    let radius = read_om_scalar(bytes, &mut at)? * length_scale;
     let start_angle = read_om_scalar(bytes, &mut at)?;
     let end_angle = read_om_scalar(bytes, &mut at)?;
     let mat_idx = read_model_ref(bytes, &mut at, index)?.index()?;
     let (mat_bytes, _) = table.object(mat_idx)?;
     let [au, av, aw] = parse_matrix(mat_bytes)?;
     let center_world = Point3::new(
-        cx * au.x + cy * av.x + cz * aw.x,
-        cx * au.y + cy * av.y + cz * aw.y,
-        cx * au.z + cy * av.z + cz * aw.z,
+        center.x * au.x + center.y * av.x + center.z * aw.x,
+        center.x * au.y + center.y * av.y + center.z * aw.y,
+        center.x * au.z + center.y * av.z + center.z * aw.z,
     );
     Some(ModelArc {
         center_world,
@@ -1073,6 +1061,7 @@ fn parse_model_ellipse(
     table: &ModelObjectTable<'_>,
     index: usize,
     bytes: &[u8],
+    length_scale: f64,
 ) -> Option<ModelEllipse> {
     let mp = find(bytes, &SKETCH_MATRIX_MARKER)?;
     let mut mat_at = mp + SKETCH_MATRIX_MARKER.len();
@@ -1084,15 +1073,15 @@ fn parse_model_ellipse(
     let mut at = dp + ELLIPSE_DATA_MARKER.len();
     let start_angle = read_om_scalar(bytes, &mut at)?;
     let end_angle = read_om_scalar(bytes, &mut at)?;
-    let cz = read_om_scalar(bytes, &mut at)?;
-    let sx = read_om_scalar(bytes, &mut at)?;
-    let sy = read_om_scalar(bytes, &mut at)?;
-    let ex = read_om_scalar(bytes, &mut at)?;
-    let ey = read_om_scalar(bytes, &mut at)?;
-    let cx = read_om_scalar(bytes, &mut at)?;
-    let cy = read_om_scalar(bytes, &mut at)?;
-    let mut semi_major = read_om_scalar(bytes, &mut at)?;
-    let mut semi_minor = read_om_scalar(bytes, &mut at)?;
+    let cz = read_om_scalar(bytes, &mut at)? * length_scale;
+    let sx = read_om_scalar(bytes, &mut at)? * length_scale;
+    let sy = read_om_scalar(bytes, &mut at)? * length_scale;
+    let ex = read_om_scalar(bytes, &mut at)? * length_scale;
+    let ey = read_om_scalar(bytes, &mut at)? * length_scale;
+    let cx = read_om_scalar(bytes, &mut at)? * length_scale;
+    let cy = read_om_scalar(bytes, &mut at)? * length_scale;
+    let mut semi_major = read_om_scalar(bytes, &mut at)? * length_scale;
+    let mut semi_minor = read_om_scalar(bytes, &mut at)? * length_scale;
     let sin_rot = read_om_scalar(bytes, &mut at)?;
     let cos_rot = read_om_scalar(bytes, &mut at)?;
 
@@ -1157,7 +1146,7 @@ struct ModelSpline {
     poles: Vec<Point3>,
 }
 
-fn parse_model_spline(bytes: &[u8]) -> Option<ModelSpline> {
+fn parse_model_spline(bytes: &[u8], length_scale: f64) -> Option<ModelSpline> {
     let hdr = find(bytes, &SPLINE_HEADER_MARKER)?;
     if bytes.get(hdr + 4) != Some(&0x04) {
         return None;
@@ -1198,14 +1187,12 @@ fn parse_model_spline(bytes: &[u8]) -> Option<ModelSpline> {
     }
     let mut poles = Vec::with_capacity(num_poles);
     for _ in 0..num_poles {
-        let x = read_om_scalar(bytes, &mut pat)?;
-        let y = read_om_scalar(bytes, &mut pat)?;
-        let z = read_om_scalar(bytes, &mut pat)?;
+        let pole = read_model_position(bytes, &mut pat, length_scale)?;
         let w = read_om_scalar(bytes, &mut pat)?;
         if (w - 1.0).abs() > ORTHONORMAL_TOLERANCE {
             return None;
         }
-        poles.push(Point3::new(x, y, z));
+        poles.push(pole);
     }
     Some(ModelSpline {
         degree,
@@ -1238,6 +1225,7 @@ pub(crate) struct ResolvedSketch {
 pub(crate) fn parse_sketch_from_tol_csys(
     table: &ModelObjectTable<'_>,
     tol_csys_index: usize,
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<ResolvedSketch> {
     let (tol_bytes, _) = table.object(tol_csys_index)?;
@@ -1245,7 +1233,7 @@ pub(crate) fn parse_sketch_from_tol_csys(
     let marker = find(tol_bytes, &SKETCH_NEW_SKETCH_MARKER)?;
     let mut at = marker + SKETCH_NEW_SKETCH_MARKER.len();
     let new_sketch_index = read_model_ref(tol_bytes, &mut at, tol_csys_index)?.index()?;
-    parse_sketch_new_sketch(table, new_sketch_index, name, tolerances)
+    parse_sketch_new_sketch(table, new_sketch_index, name, length_scale, tolerances)
 }
 
 fn extract_compact_ascii_name(bytes: &[u8]) -> Option<String> {
@@ -1279,6 +1267,7 @@ fn parse_sketch_new_sketch(
     table: &ModelObjectTable<'_>,
     index: usize,
     name: Option<String>,
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<ResolvedSketch> {
     let (bytes, _) = table.object(index)?;
@@ -1290,10 +1279,7 @@ fn parse_sketch_new_sketch(
 
     let op = find(bytes, &SKETCH_ORIGIN_MARKER)?;
     let mut orig_at = op + SKETCH_ORIGIN_MARKER.len();
-    let ox = read_om_scalar(bytes, &mut orig_at)?;
-    let oy = read_om_scalar(bytes, &mut orig_at)?;
-    let oz = read_om_scalar(bytes, &mut orig_at)?;
-    let origin = Point3::new(ox, oy, oz);
+    let origin = read_model_position(bytes, &mut orig_at, length_scale)?;
 
     let plane = FrameValue {
         origin: FinitePoint3::new(origin)?,
@@ -1361,10 +1347,13 @@ fn parse_sketch_new_sketch(
                     table,
                     target,
                     obj_bytes,
-                    origin,
-                    [u, v, w],
-                    linear_tol,
-                    plane_tol,
+                    &SketchFrame {
+                        origin,
+                        basis: [u, v, w],
+                        linear_tol,
+                        plane_tol,
+                        length_scale,
+                    },
                 ) {
                     entities.push(ResolvedSketchEntity {
                         object_id,
@@ -1404,32 +1393,45 @@ fn project_point(
     })
 }
 
-fn project_entity_to_plane(
-    table: &ModelObjectTable<'_>,
-    index: usize,
-    bytes: &[u8],
+/// The plane of a sketch, its tolerances, and the length unit of the part.
+struct SketchFrame {
     origin: Point3,
     basis: [Vector3; 3],
     linear_tol: f64,
     plane_tol: f64,
+    length_scale: f64,
+}
+
+fn project_entity_to_plane(
+    table: &ModelObjectTable<'_>,
+    index: usize,
+    bytes: &[u8],
+    space: &SketchFrame,
 ) -> Option<PlanarCurve> {
-    if let Some([p1, p2]) = parse_model_line(bytes) {
+    let SketchFrame {
+        origin,
+        basis,
+        linear_tol,
+        plane_tol,
+        length_scale,
+    } = *space;
+    if let Some([p1, p2]) = parse_model_line(bytes, length_scale) {
         let start = project_point(p1, origin, basis, plane_tol)?;
         let end = project_point(p2, origin, basis, plane_tol)?;
         let seg_len = (end.u - start.u).portable_hypot(end.v - start.v);
         return (seg_len > linear_tol).then_some(PlanarCurve::Line { start, end });
     }
-    if let Some(arc) = parse_model_arc(table, index, bytes) {
+    if let Some(arc) = parse_model_arc(table, index, bytes, length_scale) {
         return project_arc(arc, origin, basis, plane_tol);
     }
-    if let Some(ellipse) = parse_model_ellipse(table, index, bytes) {
+    if let Some(ellipse) = parse_model_ellipse(table, index, bytes, length_scale) {
         return project_ellipse(ellipse, origin, basis, plane_tol);
     }
-    if let Some(point) = parse_model_point(bytes) {
+    if let Some(point) = parse_model_point(bytes, length_scale) {
         let projected = project_point(point.get(), origin, basis, plane_tol)?;
         return Some(PlanarCurve::Point(projected));
     }
-    if let Some(spline) = parse_model_spline(bytes) {
+    if let Some(spline) = parse_model_spline(bytes, length_scale) {
         return project_spline(spline, origin, basis, plane_tol);
     }
     None

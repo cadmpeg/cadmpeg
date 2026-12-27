@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    DeformableCurveConstruction, ProceduralGeometryError, ProjectionCurvePayload,
-    SpatialOffsetCurveConstruction, SpringCurvePayload, SurfaceOffsetCurveConstruction,
-    ThreeSurfaceIntersectionCurvePayload,
+    DeformableCurveConstruction, OffsetCurveConstruction, ProceduralGeometryError,
+    ProjectionCurvePayload, SpatialOffsetCurveConstruction, SpringCurvePayload,
+    SurfaceOffsetCurveConstruction, ThreeSurfaceIntersectionCurvePayload,
 };
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::legacy_cache::CacheContract;
@@ -44,6 +44,19 @@ fn spatial_offset_keeps_its_admitted_unit_reference_direction() {
         None,
     )
     .is_err());
+}
+
+#[test]
+fn an_offset_keeps_a_unit_plane_normal_through_its_wire_form() {
+    let normal = UnitVector3::new(Vector3::new(0.0, 0.0, 1.0 + 5.0e-10)).unwrap();
+    let source = CurveId::mint("synthetic:test:curve#offset").unwrap();
+    let payload =
+        OffsetCurveConstruction::with_unit_plane_normal(source, 2.0, normal, None).unwrap();
+    let wire = json::to_value(&payload).unwrap();
+    assert_eq!(
+        json::from_value::<OffsetCurveConstruction>(wire).map_err(|error| error.to_string()),
+        Ok(payload)
+    );
 }
 
 fn context(range: [f64; 2]) -> IntcurveSupportContext {

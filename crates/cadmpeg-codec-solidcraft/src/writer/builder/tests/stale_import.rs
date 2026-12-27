@@ -2,6 +2,7 @@
 //! A geometry-only STEP import charges `export:evaluation.stale` for an
 //! unmarked stale current state. A live feature history records no such loss.
 
+use cadmpeg_ir::changes::Literal;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -9,7 +10,6 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::edit::Literal;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -92,7 +92,7 @@ fn live_features_omit_evaluation_stale_after_set_dimension() {
         panic!("span");
     };
     **end = Limit::Amount(Dimension::Parameter(depth_id.clone()));
-    ir.edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default())
         .unwrap()
         .set_dimension(
             &depth_id,

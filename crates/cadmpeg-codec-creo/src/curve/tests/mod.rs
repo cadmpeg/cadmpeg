@@ -17,6 +17,7 @@ mod relation_text_functions;
 mod relations;
 mod rows;
 mod scan;
+mod whole_rows;
 
 fn single_unknown_block(left: &str, right: &str, dependency: &str) -> CurveExpressionSolveBlock {
     CurveExpressionSolveBlock {

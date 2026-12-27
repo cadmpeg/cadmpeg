@@ -110,6 +110,12 @@ pub enum AsmLoss<'a> {
     },
     /// Edges carry a curve fitted to the intersection of their surfaces.
     CurveApproximated(&'a [ApproximatedProceduralCurveEdge]),
+    /// Curves run round the closed intersection of their surfaces in a way that
+    /// the records do not state.
+    IntersectionWayAssumed {
+        /// The number of curves.
+        curves: usize,
+    },
     /// Coedges name parameter curve records without a decoded carrier.
     PcurveUndecoded {
         /// The coedges, by native record name.
@@ -275,6 +281,10 @@ impl fmt::Display for AsmLoss<'_> {
                     |formatter, id| write!(formatter, "{id}"),
                 )
             }
+            Self::IntersectionWayAssumed { curves } => write!(
+                formatter,
+                "{curves} intersection curve record(s) without a stored curve do not state which way round the intersection the edge runs; the shorter way is assumed, and for a whole turn the direction"
+            ),
             Self::PcurveUndecoded { coedges } => write!(
                 formatter,
                 "{} coedge(s) name a pcurve record with no decodable 2D carrier; those coedges carry no pcurve. Source kinds: {}",
@@ -364,6 +374,7 @@ fn losses<'a>(
     let mut cached_surfaces = 0;
     let mut unprojected_surfaces = 0;
     let mut dropped_support_pcurves = 0;
+    let mut assumed_ways = 0;
     let mut invalid_use_curves = 0;
     let mut unsettled_extensions = 0;
     let mut unread_extension_tails = 0;
@@ -373,6 +384,7 @@ fn losses<'a>(
             stats::CACHED_SURFACE_UNTYPED => cached_surfaces = count,
             stats::SURFACE_FIELDS_UNPROJECTED => unprojected_surfaces = count,
             stats::SUPPORT_PCURVE_DROPPED => dropped_support_pcurves = count,
+            stats::INTERSECTION_WAY_ASSUMED => assumed_ways = count,
             stats::INVALID_USE_CURVE_INTERVAL => invalid_use_curves = count,
             stats::TCOEDGE_EXTENSION_UNSETTLED => unsettled_extensions = count,
             stats::TCOEDGE_EXTENSION_TAIL_UNREAD => unread_extension_tails = count,
@@ -429,6 +441,11 @@ fn losses<'a>(
     }
     if !approximated_edges.is_empty() {
         losses.push(AsmLoss::CurveApproximated(approximated_edges));
+    }
+    if assumed_ways > 0 {
+        losses.push(AsmLoss::IntersectionWayAssumed {
+            curves: assumed_ways,
+        });
     }
     if !undecoded_pcurve_kinds.is_empty() {
         losses.push(AsmLoss::PcurveUndecoded {
