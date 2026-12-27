@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use crate::loss::F3dLossCode;
 use crate::test_support::indexed_header;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::work_axes::DesignWorkAxisConstruction;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use std::collections::HashMap;
 
