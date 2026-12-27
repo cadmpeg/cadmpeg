@@ -22,7 +22,9 @@ use cadmpeg_f3d_native::records::feature::direction_frame::{
     DesignDirectionFrame, DesignDirectionLocator,
 };
 use cadmpeg_f3d_native::records::feature::hole::DesignHoleTangentPoint;
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignParameterScope, DesignWorkPlaneInputSelection,
+};
 use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;

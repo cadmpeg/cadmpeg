@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
-use super::shared_frames::{distinct_marked_references, Members};
+use super::shared_frames::{
+    distinct_marked_references, treatment_scope_prologue, zero_run_end, Members,
+};
 use crate::design::decode::scope_tables::{
     member_byte_of_version, single_version, SCOPE_MEMBER_TYPE,
 };
 use crate::design::DesignFeatureFamily;
-use crate::layout::chamfer_scope_prologue as prologue;
 use crate::layout::chamfer_set_head as head;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;

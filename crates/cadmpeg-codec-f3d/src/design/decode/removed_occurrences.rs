@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
@@ -194,7 +194,6 @@ pub(crate) struct Removals {
 
 /// Read each standalone Remove of the Design streams.
 pub(crate) fn decode_removals(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -230,7 +229,7 @@ pub(crate) fn decode_removals(
             scope: &scope,
             magic,
         };
-        stream.read(ctx, &removals, &mut out)?;
+        stream.read(&removals, &mut out)?;
     }
     Ok(out)
 }
@@ -427,12 +426,7 @@ struct RegisteredRecord<'a> {
 
 impl<'a> StreamRemovals<'a> {
     /// Read the records `removals`, which [`remove_records`] gives.
-    fn read(
-        &self,
-        ctx: &DecodeContext<'_>,
-        removals: &BTreeSet<u64>,
-        out: &mut Removals,
-    ) -> Result<(), CodecError> {
+    fn read(&self, removals: &BTreeSet<u64>, out: &mut Removals) -> Result<(), CodecError> {
         let index = match RecordIndex::new(self.bytes, self.meta) {
             Ok(index) => Some(index),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),

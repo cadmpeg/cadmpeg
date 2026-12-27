@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact thicken and shell scope frames.
 
-use super::shared_frames::exact_fixed_scalar;
+use super::shared_frames::{exact_fixed_scalar, zero_run_end};
 use crate::design::decode::text::fixed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;

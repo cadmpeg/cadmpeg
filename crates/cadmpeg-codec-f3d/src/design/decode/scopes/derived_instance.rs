@@ -448,7 +448,7 @@ fn step_views(frame: &[u8]) -> impl Iterator<Item = OccurrenceStepView<'_>> {
             return None;
         }
         let mut at = prefix_layout::REFERENCE_MARKER;
-        let mut reference = |at: &mut usize| take_reference(frame, at)?.into_local();
+        let reference = |at: &mut usize| take_reference(frame, at)?.into_local();
         let carrier = reference(&mut at)?;
         if member_byte && take(frame, &mut at, 1).ok()? != [SCOPE_MEMBER_BYTE] {
             return None;

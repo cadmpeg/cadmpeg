@@ -5,11 +5,6 @@ use cadmpeg_core::serde_erase::json as json_wire;
 
 use super::scope::{DesignFeatureKind, DesignParameterScope};
 
-fn empty_scope(kind: DesignFeatureKind) -> serde_json::Value {
-    json_wire::to_value(DesignParameterScope::try_empty("scope", kind, 1).unwrap())
-        .expect("serialize scope")
-}
-
 #[test]
 fn absent_flattened_scope_payloads_preserve_the_wire() {
     for kind in [
