@@ -12,12 +12,12 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 
-use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
+use crate::unresolved::count_unresolved;
 
 const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,
@@ -333,10 +333,7 @@ fn project_face_bindings(
     if face_keys.is_empty() {
         return Ok(());
     }
-    let mut key_counts = std::collections::HashMap::new();
-    for key in face_keys.values() {
-        *key_counts.entry(*key).or_insert(0_usize) += 1;
-    }
+    let unique_keys = cadmpeg_core::decode::unique_keys(face_keys.values().copied());
     let mut appearance_ids = std::collections::HashMap::<(&str, u32), AppearanceId>::new();
     let mut ordered_face_keys = face_keys.iter().collect::<Vec<_>>();
     ordered_face_keys.sort_unstable_by_key(|(left, _)| *left);
@@ -388,7 +385,7 @@ fn project_face_bindings(
             graphics_face.identity.segment_token.as_str(),
             graphics_face.styles.index(),
         );
-        if key_counts.get(key) != Some(&1) {
+        if !unique_keys.contains(key) {
             count_unresolved(
                 &mut projection.unresolved_face_overrides,
                 UnresolvedCause::FaceKey,

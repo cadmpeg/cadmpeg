@@ -15,6 +15,7 @@ use std::io::{Cursor, Write};
 use cadmpeg_container::member_options;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::ErasedSerialize;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
@@ -24,29 +25,34 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::CurrentResult;
-use cadmpeg_ir::design::edit::DependencyNode;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, TimelineMarker};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
-use cadmpeg_ir::design::ops::swept::{Primitive, PrimitiveShape};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
+use cadmpeg_ir::design::ops::swept::PrimitiveShape;
+use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
-use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
-use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
+use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::edit::DependencyNode;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::queries::state_view::ResolvedState;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_lower::lowering::{lowering_report, FreezeCut};
+use cadmpeg_ir::string_values::string_values;
+use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_lower::freeze::{current_is_after, Boundary, Effect, FreezeCut, Step, Timeline};
+use cadmpeg_lower::lowering::lowering_report;
 use serde_json::{Map, Value};
 use zip::{CompressionMethod, ZipWriter};
 
-use super::assembly::{strings, AssemblyPlan};
+use super::assembly::AssemblyPlan;
 use super::lower::{LoweredDesign, LoweredFeature};
 use super::zip_error;
 use crate::dialect::CURRENT_FORMAT;
@@ -55,6 +61,7 @@ use crate::package::{CONTAINER_FORMAT, DOCUMENT_MEMBER, MARKER_MEMBER};
 
 const FULL_RANGE_ROUNDING: f64 = 1.0e-9;
 const DEFAULT_NAME: &str = "Design";
+const IMPORT_NAME: &str = "Import1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Encoding {
@@ -156,27 +163,14 @@ fn radius_expression<T: Copy>(
     }
 }
 
-fn operation(primitive: &Primitive, label: &str) -> Result<&'static str, CodecError> {
-    let boolean = primitive.output.boolean.as_ref();
-    let named = matches!(boolean, Some(Boolean::Apply { targets: Some(targets), .. })
-        if *targets != Targets::unread(Anchor::Input));
-    (!named)
-        .then(|| super::extrude::operation(boolean).ok())
-        .flatten()
-        .ok_or_else(|| {
-            refuse(format!(
-                "{label} has a primitive operation which has no serializer"
-            ))
-        })
-}
-
 fn feature(
-    names: &super::expr::Names,
+    lineage: &super::lower::Lineage,
     neutral: &Feature,
     id: u64,
     index: usize,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
+    let names = &lineage.parameters;
     let name = neutral.name.as_deref();
     let label = name.map_or_else(|| format!("feature {index}"), str::to_owned);
     let FeatureOperation::Primitive(primitive) = &neutral.definition.operation else {
@@ -224,7 +218,12 @@ fn feature(
         ),
         ("suppressed".to_owned(), json!(suppressed)),
         ("type".to_owned(), json!(kind)),
-        ("operation".to_owned(), json!(operation(primitive, &label)?)),
+        (
+            "operation".to_owned(),
+            json!(super::extrude::operation(
+                primitive.output.boolean.as_ref()
+            )?),
+        ),
     ]);
     let full = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>, target: f64| match value {
         Some(Dimension::Literal(value)) => Ok(near(value.get(), target)),
@@ -235,11 +234,6 @@ fn feature(
     let partial = || {
         refuse(format!(
             "{label} is a partial {kind}, which has no serializer"
-        ))
-    };
-    let tilted = || {
-        refuse(format!(
-            "{label} is a tilted {kind}, which has no serializer"
         ))
     };
     match &primitive.shape {
@@ -318,9 +312,6 @@ fn feature(
             {
                 return Err(partial());
             }
-            if !upright {
-                return Err(tilted());
-            }
             fields.insert("center".into(), point(origin));
             let r = radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
             fields.insert("radius".into(), Value::String(r));
@@ -338,7 +329,9 @@ fn feature(
                 return Err(partial());
             }
             if !upright {
-                return Err(tilted());
+                return Err(refuse(format!(
+                    "{label} is a tilted torus, which has no serializer"
+                )));
             }
             fields.insert("center".into(), point(origin));
             for (key, r) in ["major", "minor"].iter().zip(radii) {
@@ -349,7 +342,9 @@ fn feature(
         }
         _ => {}
     }
-    Ok(Value::Object(fields))
+    let mut record = Value::Object(fields);
+    super::extrude::set_targets(&mut record, lineage, primitive.output.boolean.as_ref())?;
+    Ok(record)
 }
 
 fn is_omitted_timeline_marker(
@@ -543,11 +538,12 @@ impl<'a> OmittedBodies<'a> {
         for pick in picks.as_slice() {
             let target =
                 (!matches!(pick.target, PickTarget::Native { .. })).then_some(&pick.target);
-            let operand = cadmpeg_core::serde_erase::json::to_value((target, &pick.resolved))
-                .map_err(|error| refuse(error.to_string()))?;
-            let mut named = BTreeSet::new();
-            strings(&operand, &mut named);
-            if named.is_disjoint(&self.omitted) || !named.is_disjoint(&self.written) {
+            let (mut omitted, mut written) = (false, false);
+            string_values(&(target, &pick.resolved), &mut |id| {
+                omitted |= self.omitted.contains(id);
+                written |= self.written.contains(id);
+            })?;
+            if !omitted || written {
                 return Ok(false);
             }
         }
@@ -685,6 +681,7 @@ struct BuiltDocument {
     feature_outcomes: Option<String>,
     sketches: std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
     omissions: Omissions,
+    appearances: ArenaDisposition,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     lowering: LoweringReport,
 }
@@ -776,6 +773,34 @@ impl FeatureWrite<'_> {
     }
 }
 
+/// The body that `feature` makes in `state`, the state after it: the one that
+/// `state` names so, else the only body there that `known` lacks.
+fn made_body<'a>(
+    state: &'a ResolvedState,
+    feature: &FeatureId,
+    known: &BTreeMap<BodyId, String>,
+) -> Option<&'a BodyId> {
+    let named = state
+        .names()
+        .iter()
+        .find_map(|(entity, entry)| match (entity, &entry.name) {
+            (
+                EntityRef::Body(id),
+                Some(TopoName::Generated {
+                    kind: NameKind::Body,
+                    feature: maker,
+                    ..
+                }),
+            ) if maker == feature => Some(id),
+            _ => None,
+        });
+    named.or_else(|| {
+        let bodies = state.records().bodies.iter().map(|body| &body.id);
+        let mut unknown = bodies.filter(|id| !known.contains_key(*id));
+        unknown.next().filter(|_| unknown.next().is_none())
+    })
+}
+
 fn serialize_features(
     ir: &CadIr,
     lowered: &mut LoweredDesign,
@@ -813,7 +838,7 @@ fn serialize_features(
                 return None;
             }
             let source = item.feature.id.clone();
-            let before = lowered.lineage.body_counter;
+            let before = lowered.lineage.body_counter.last();
             let result = (|| -> Result<Value, CodecError> {
             write.failed_at.set(index);
             if item.in_placed_container {
@@ -848,11 +873,7 @@ fn serialize_features(
                 }
             }
             if !suppressed_ids.is_empty() {
-                let links = cadmpeg_core::serde_erase::json::to_value((
-                    &item.feature.placement,
-                    &item.feature.driven_by,
-                ))
-                .map_err(|error| refuse(error.to_string()))?;
+                let links = (&item.feature.placement, &item.feature.driven_by);
                 check_marker_picks(&links, &suppressed_ids, &lowered.lineage)?;
             }
             if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
@@ -931,9 +952,9 @@ fn serialize_features(
                 ))),
             };
             if let Some((bodies, tessellations, native_options, name)) = stored {
-                if lowered.lineage.body_counter_unavailable {
+                if lowered.lineage.body_counter.is_uncounted() {
                     return Err(refuse(
-                        "SolidCraft body counter is unavailable after a pattern that allocates bodies",
+                        "SolidCraft body counter is unavailable after a feature that allocates bodies",
                     ));
                 }
                 let imported = super::stored::import(write.ctx, &super::stored::StoredRequest {
@@ -948,17 +969,17 @@ fn serialize_features(
                     tessellations,
                     native_options,
                     has_later_features: index + 1 < total_features,
-                    body_counter: lowered.lineage.body_counter,
+                    body_counter: &lowered.lineage.body_counter,
                     encoding: write.encoding,
                     step_exporter: write.exporter,
                 })?;
-                for (body, name) in imported.bodies.iter().zip(&imported.names) {
-                    lowered
-                        .lineage
-                        .body_ids
-                        .insert(body.clone(), name.clone());
-                }
                 if !item.suppressed {
+                    for (body, name) in imported.bodies.iter().zip(&imported.names) {
+                        lowered
+                            .lineage
+                            .body_ids
+                            .insert(body.clone(), name.clone());
+                    }
                     lowered
                         .lineage
                         .active_bodies
@@ -969,9 +990,12 @@ fn serialize_features(
                             .feature_bodies
                             .insert(item.feature.id.clone(), name.clone());
                     }
+                    lowered.lineage.body_counter.step_maker(
+                        Some(item.feature.id.clone()),
+                        imported.names.iter().cloned(),
+                        true,
+                    );
                 }
-                lowered.lineage.body_counter +=
-                    cadmpeg_core::decode::u64_from_index(imported.names.len());
                 if let Some(blob) = imported.blob {
                     blobs.push(blob);
                 }
@@ -1003,22 +1027,7 @@ fn serialize_features(
                 return Ok(record);
             }
             if let FeatureOperation::Combine(combine) = &item.feature.definition.operation {
-                let target = combine.target.as_ref().ok_or_else(|| refuse("combine target missing"))?;
-                let Picks::Named(targets) = &target.picks else { return Err(refuse("combine target unsupported")); };
-                let [target] = targets.as_slice() else { return Err(refuse("combine requires one target")); };
-                let target = super::extrude::resolve_body(&lowered.lineage, target, true)?.cloned().ok_or_else(|| refuse("combine target unresolved"))?;
-                let Picks::Named(tools) = &combine.tools.picks else { return Err(refuse("combine tools unsupported")); };
-                let tools = tools.as_slice().iter().map(|pick| super::extrude::resolve_body(&lowered.lineage, pick, false)?.cloned().ok_or_else(|| refuse("combine tool unresolved"))).collect::<Result<Vec<_>, _>>()?;
-                if tools.is_empty() || combine.new_component.is_some() || !combine.native_options.is_empty() { return Err(refuse("combine options unsupported")); }
-                let operation = match combine.op { Some(BooleanOp::Join) => "join", Some(BooleanOp::Cut) => "cut", Some(BooleanOp::Intersect) => "intersect", _ => return Err(refuse("combine operation unsupported")) };
-                let keep_tools = match combine.tools_after { Some(ToolDisposition::Kept) => true, Some(ToolDisposition::Consumed) => false, _ => return Err(refuse("combine tool disposition unsupported")) };
-                if !keep_tools && !item.suppressed { lowered.lineage.active_bodies.retain(|body| !tools.contains(body)); }
-                if !item.suppressed { lowered.lineage.feature_bodies.insert(item.feature.id.clone(), target.clone()); }
-                let record = json!({"id":item.id,"name":item.feature.name.as_deref().unwrap_or("Combine"),"suppressed":item.suppressed,"type":"combine","target":target,"tools":tools,"operation":operation,"keep_tools":keep_tools});
-                if !item.suppressed {
-                    record_modifier_targets(&mut lowered.lineage, &item.feature.id, &record)?;
-                }
-                return Ok(record);
+                return super::body_ops::combine(&mut lowered.lineage, combine, item.id, &item.feature.id, item.feature.name.as_deref().unwrap_or("Combine"), item.suppressed);
             }
             if let FeatureOperation::DeleteBodies(delete) = &item.feature.definition.operation {
                 return super::body_ops::remove(&mut lowered.lineage, delete, item.id, item.feature.name.as_deref().unwrap_or("Remove"), item.suppressed);
@@ -1028,10 +1037,10 @@ fn serialize_features(
                 return super::body_ops::pattern(ir, &mut lowered.lineage, pattern, item.id, &feature, item.feature.name.as_deref().unwrap_or("Pattern"), item.suppressed);
             }
             if let FeatureOperation::TransformBodies(transform) = &item.feature.definition.operation {
-                if matches!(transform.transformation.steps.as_slice(), [cadmpeg_ir::design::ops::body::TransformStep::Scale { .. }]) {
-                    return super::body_ops::scale(&lowered.lineage, transform, item.id, item.feature.name.as_deref().unwrap_or("Scale"), item.suppressed);
-                }
                 let feature = item.feature.id.clone();
+                if matches!(transform.transformation.steps.as_slice(), [cadmpeg_ir::design::ops::body::TransformStep::Scale { .. }]) {
+                    return super::body_ops::scale(&mut lowered.lineage, transform, item.id, &feature, item.feature.name.as_deref().unwrap_or("Scale"), item.suppressed);
+                }
                 return super::body_ops::motion(&mut lowered.lineage, transform, item.id, &feature, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
             }
             let record = if let FeatureOperation::Extrude(extrude) =
@@ -1040,11 +1049,10 @@ fn serialize_features(
                 super::extrude::record(
                     ir,
                     &lowered.lineage,
-                    &item.feature,
+                    item,
                     lowered.configuration.as_ref(),
                     extrude,
-                    item.id,
-                    item.suppressed,
+                    &write.ctx.policy().limits,
                 )?
             } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {
                 super::revolve::record(ir, &lowered.lineage, revolve, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
@@ -1082,7 +1090,7 @@ fn serialize_features(
                 })?
             } else {
                 feature(
-                    &lowered.lineage.parameters,
+                    &lowered.lineage,
                     &item.feature,
                     item.id,
                     index,
@@ -1092,13 +1100,17 @@ fn serialize_features(
             let body = if item.suppressed {
                 None
             } else if record["operation"] == "new_body" {
-                if lowered.lineage.body_counter_unavailable {
+                let allocated = lowered.lineage.body_counter.step_maker(
+                    Some(item.feature.id.clone()),
+                    std::iter::empty(),
+                    false,
+                );
+                let [body] = allocated.as_slice() else {
                     return Err(refuse(
-                        "SolidCraft body counter is unavailable after a pattern that allocates bodies",
+                        "SolidCraft body counter is unavailable after a feature that allocates bodies",
                     ));
-                }
-                lowered.lineage.body_counter += 1;
-                let body = format!("Body{}", lowered.lineage.body_counter);
+                };
+                let body = body.clone();
                 lowered.lineage.active_bodies.push(body.clone());
                 if let Some(result) = independent {
                     lowered.lineage.body_ids.insert(result.body.clone(), body.clone());
@@ -1110,24 +1122,10 @@ fn serialize_features(
                         scope,
                         lowered.configuration.as_ref(),
                         &position,
+                        &write.ctx.policy().limits,
                     ) {
-                        for record in &state.records().bodies {
-                            lowered.lineage.body_ids.entry(record.id.clone()).or_insert_with(|| body.clone());
-                        }
-                        for (entity, entry) in state.names() {
-                            if let (
-                                cadmpeg_ir::design::refs::EntityRef::Body(id),
-                                Some(cadmpeg_ir::design::names::TopoName::Generated {
-                                    kind: cadmpeg_ir::design::names::NameKind::Body,
-                                    feature,
-                                    ..
-                                }),
-                            ) = (entity, &entry.name)
-                            {
-                                if feature == &item.feature.id {
-                                    lowered.lineage.body_ids.entry(id.clone()).or_insert_with(|| body.clone());
-                                }
-                            }
+                        if let Some(made) = made_body(&state, &item.feature.id, &lowered.lineage.body_ids) {
+                            lowered.lineage.body_ids.entry(made.clone()).or_insert_with(|| body.clone());
                         }
                     }
                 }
@@ -1253,7 +1251,7 @@ fn serialize_features(
                 if let Some(&component) = item.feature.component.as_ref().and_then(|id| assembly.components.get(id)).filter(|&&id| id != 0) {
                     record["component"] = json!(component);
                     if !item.suppressed {
-                        for id in before + 1..=lowered.lineage.body_counter {
+                        for id in before + 1..=lowered.lineage.body_counter.last() {
                             body_components.insert(format!("Body{id}"), component);
                         }
                     }
@@ -1305,56 +1303,37 @@ fn document(
 }
 
 fn check_marker_picks(
-    value: &Value,
+    value: &dyn ErasedSerialize,
     omitted: &BTreeMap<&str, &FeatureId>,
     lineage: &super::lower::Lineage,
 ) -> Result<(), CodecError> {
-    match value {
-        Value::String(value) => {
-            if let Some(id) = omitted.get(value.as_str()) {
-                lineage.require_feature(id)?;
-            }
-        }
-        Value::Object(fields) => {
-            for child in fields.values() {
-                check_marker_picks(child, omitted, lineage)?;
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                check_marker_picks(item, omitted, lineage)?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
+    let mut named = BTreeSet::new();
+    string_values(value, &mut |text| named.extend(omitted.get(text)))?;
+    named
+        .into_iter()
+        .try_for_each(|id| lineage.require_feature(id))
 }
 
-fn final_current(ir: &CadIr, lowered: &LoweredDesign, position: &Position) -> bool {
-    let Some(scope) = ir.design.scopes.iter().find(|scope| {
-        Some(&scope.definition) == lowered.scope.as_ref()
-            && scope.active_configuration == lowered.configuration
-    }) else {
-        return false;
-    };
-    let mut results = ir.current_results_at(scope, std::slice::from_ref(position));
-    results.any(|result| {
-        let CurrentResult::Stated(current) = result else {
-            return false;
+/// The timeline of `lowered` as the shared planner reads it.
+fn planned<'a>(
+    ir: &'a CadIr,
+    lowered: &'a LoweredDesign,
+    omitted: &BTreeSet<FeatureId>,
+) -> Option<Timeline<'a>> {
+    let configuration = lowered.configuration.as_ref();
+    let steps = lowered.features.iter().map(|item| {
+        let feature = &item.feature.id;
+        let effect = if item.rolled_back {
+            Effect::RolledBack
+        } else if omitted.contains(feature) {
+            Effect::Keeps
+        } else {
+            Effect::of(ir, feature, configuration)
         };
-        if current.status != EvaluationStatus::Current
-            || !current.poses.is_empty()
-            || current.bodies.is_empty()
-            || current.bodies.len() != ir.geometry.bodies.len()
-        {
-            return false;
-        }
-        let mut bodies: BTreeSet<_> = current.bodies.iter().collect();
-        ir.geometry
-            .bodies
-            .iter()
-            .all(|body| bodies.remove(&body.id))
-    })
+        Step { feature, effect }
+    });
+    let scope = lowered.scope.as_ref()?;
+    Some(Timeline::new(ir, scope, configuration, steps.collect()))
 }
 
 fn assembly_body_groups<'a>(
@@ -1406,7 +1385,7 @@ fn assembly_imports(
     write: &FeatureWrite<'_>,
     body_components: &mut BTreeMap<String, u64>,
     failure: Option<&CodecError>,
-) -> Result<SerializedFeatures, CodecError> {
+) -> Result<WrittenTimeline, CodecError> {
     if lowered.features.iter().any(|item| item.rolled_back) {
         return Err(refuse("assembly STEP import cannot preserve rollback"));
     }
@@ -1423,7 +1402,11 @@ fn assembly_imports(
     }
     if let Some(last) = lowered.features.last() {
         let at = Position::After(Member::Feature(last.feature.id.clone()));
-        if !final_current(ir, lowered, &at) {
+        let current = lowered
+            .scope
+            .as_ref()
+            .is_some_and(|scope| current_is_after(ir, scope, lowered.configuration.as_ref(), &at));
+        if !current {
             return Err(refuse(
                 "assembly STEP import requires the final current body set",
             ));
@@ -1436,7 +1419,6 @@ fn assembly_imports(
         &cadmpeg_ir::identity_namespace!("solidcraft", "design", "feature"),
         cadmpeg_ir::identity_key!("import"),
     );
-    let mut imports = Vec::new();
     let mut records = Vec::new();
     let mut blobs = Vec::new();
     body_components.clear();
@@ -1444,6 +1426,9 @@ fn assembly_imports(
     lowered.lineage.sketches.clear();
     for (component, product) in groups {
         let id = cadmpeg_core::decode::u64_from_index(records.len()) + 1;
+        let counter = crate::body_counter::BodyCounter::from_count(
+            cadmpeg_core::decode::u64_from_index(body_components.len()),
+        );
         let mut import = super::stored::import(
             write.ctx,
             &super::stored::StoredRequest {
@@ -1458,16 +1443,12 @@ fn assembly_imports(
                 tessellations: &[],
                 native_options: &BTreeMap::new(),
                 has_later_features: false,
-                body_counter: cadmpeg_core::decode::u64_from_index(body_components.len()),
+                body_counter: &counter,
                 encoding: write.encoding,
                 step_exporter: write.exporter,
             },
         )?;
         import.record["component"] = json!(component);
-        imports.push(format!(
-            "Import{id} (component {component}, {})",
-            product.id
-        ));
         for (body, name) in import.bodies.into_iter().zip(import.names) {
             body_components.insert(name.clone(), component);
             lowered.lineage.body_ids.insert(body, name);
@@ -1475,31 +1456,74 @@ fn assembly_imports(
         records.push(import.record);
         blobs.extend(import.blob);
     }
+    let mut freezes = Vec::new();
     if let Some(reason) = failure {
-        let trigger = &lowered.features[write.failed_at.get()].feature;
-        let id = &trigger.id;
-        let name = trigger.name.as_deref().unwrap_or("");
-        let kind = operation_kind(&trigger.definition.operation);
-        let frozen = lowered
-            .features
-            .iter()
-            .filter(|item| write.emits_record(item))
-            .map(|item| item.feature.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let imports = imports.join(", ");
-        lowered.lineage.losses.borrow_mut().push(
-            SolidcraftLossCode::WriterHistoryStepFallback.note(format!(
-                "The writer refused feature {id} name {name} operation {kind}. {reason}. The STEP imports {imports} freeze feature ids {frozen}."
-            )),
-        );
+        let at = write.failed_at.get();
+        let trigger = &lowered.features[at].feature;
+        let boundary = planned(ir, lowered, &write.omitted).and_then(|plan| plan.at_end(Some(at)));
+        if let Some(boundary) = boundary {
+            let targets = records.iter().filter_map(record_name).collect();
+            freezes.push(freeze(&lowered.lineage, trigger, reason, targets, boundary));
+        } else {
+            let effect = "The STEP imports hold the bodies.";
+            let loss = refused_feature(trigger, reason, effect);
+            lowered.lineage.losses.borrow_mut().push(loss);
+        }
     }
-    Ok(SerializedFeatures {
+    Ok(WrittenTimeline {
+        frozen_imports: records.len(),
         records,
-        sources: Vec::new(),
         blobs,
-        stored_imports: 0,
+        cut: lowered.features.len(),
+        freezes,
+        ..WrittenTimeline::default()
     })
+}
+
+/// The feature records of the document, and what became of the timeline.
+#[derive(Default)]
+struct WrittenTimeline {
+    records: Vec<Value>,
+    blobs: Vec<super::import::Blob>,
+    /// The STEP imports that hold the results of features.
+    frozen_imports: usize,
+    stored_imports: usize,
+    /// The number of features that one import before the others replaces.
+    cut: usize,
+    emitted: BTreeMap<FeatureId, Vec<NonBlankString>>,
+    freezes: Vec<FreezeCut>,
+}
+
+/// Reports that the STEP imports `targets` hold the results that `boundary`
+/// freezes, because the writer refused `trigger`.
+fn freeze(
+    lineage: &super::lower::Lineage,
+    trigger: &Feature,
+    reason: &CodecError,
+    targets: Vec<NonBlankString>,
+    boundary: Boundary,
+) -> FreezeCut {
+    let imports: Vec<_> = targets.iter().map(NonBlankString::as_str).collect();
+    let ids: Vec<_> = boundary.frozen().iter().map(FeatureId::as_str).collect();
+    lineage.losses.borrow_mut().push(refused_feature(
+        trigger,
+        reason,
+        &format!(
+            "The STEP imports {} freeze feature ids {}.",
+            imports.join(", "),
+            ids.join(", ")
+        ),
+    ));
+    boundary.written_as(targets)
+}
+
+fn refused_feature(feature: &Feature, reason: &CodecError, effect: &str) -> LossNote {
+    SolidcraftLossCode::WriterHistoryStepFallback.note(format!(
+        "The writer refused feature {} name {} operation {}. {reason}. {effect}",
+        feature.id,
+        feature.name.as_deref().unwrap_or(""),
+        operation_kind(&feature.definition.operation)
+    ))
 }
 
 struct IndependentResult<'a> {
@@ -1594,9 +1618,7 @@ fn independent_bodies<'a>(
             return Err(ambiguous());
         }
         for state in &scope.current {
-            let (Position::After(Member::Feature(feature)), [body]) =
-                (&state.at, state.bodies.as_slice())
-            else {
+            let (Some(feature), [body]) = (state.at.feature(), state.bodies.as_slice()) else {
                 return Err(ambiguous());
             };
             if state.status != EvaluationStatus::Current
@@ -1811,31 +1833,6 @@ fn build_document(
             "nested rollback cannot be represented by one SolidCraft marker",
         ));
     }
-    let params: Vec<_> = lowered
-        .parameters
-        .iter()
-        .map(|parameter| {
-            let mut record =
-                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
-            let inferred_unit = || {
-                let expression = parameter.expression.trim();
-                if expression.parse::<f64>().is_ok() {
-                    return Some("");
-                }
-                ["mm", "cm", "in", "ft", "rad", "deg", "m"]
-                    .into_iter()
-                    .find(|unit| {
-                        expression
-                            .strip_suffix(unit)
-                            .is_some_and(|number| number.trim().parse::<f64>().is_ok())
-                    })
-            };
-            if let Some(unit) = parameter.unit.or_else(inferred_unit) {
-                record["unit"] = json!(unit);
-            }
-            record
-        })
-        .collect();
     let has_assembly = !assembly.component_records.is_empty()
         || !assembly.occurrence_records.is_empty()
         || assembly.has_omissions();
@@ -1844,46 +1841,6 @@ fn build_document(
         .losses
         .borrow_mut()
         .extend(assembly.omission_losses(ir, &lowered.features));
-    if lowered.features.is_empty() && !has_assembly {
-        if ir.geometry.bodies.is_empty()
-            || ir
-                .geometry
-                .bodies
-                .iter()
-                .any(|body| body.kind != cadmpeg_ir::topology::BodyKind::Solid)
-        {
-            return Err(refuse(
-                "the model has no feature history or exportable solid bodies",
-            ));
-        }
-        let (record, blob) = super::import::record(ir, encoding, 1, "Import1", &[], step_exporter)?;
-        let name = ir
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("document_name"))
-            .map_or(DEFAULT_NAME, String::as_str);
-        let mut losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
-        losses.extend(cadmpeg_ir::codec::write::stale_current_geometry(
-            ir,
-            <crate::SolidcraftEncoder as cadmpeg_ir::codec::write::EncoderBackend>::NAME,
-        ));
-        let lowering = lowering_report(ir, [], [])?;
-        return Ok(BuiltDocument {
-            document: json!({
-                "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
-                "name": name, "units": "mm", "params": params, "features": [record],
-                "marker": null, "appearances": {"bodies": {}}
-            }),
-            blob: blob.into_iter().collect(),
-            frozen_imports: 1,
-            stored_imports: 0,
-            feature_outcomes: None,
-            sketches: std::collections::BTreeSet::new(),
-            omissions: Omissions::default(),
-            losses,
-            lowering,
-        });
-    }
     let is_joint =
         |feature: &Feature| matches!(feature.definition.operation, FeatureOperation::Joint(_));
     let suppressed = omit_suppressed_features(&assembly, &mut lowered)?;
@@ -1912,10 +1869,11 @@ fn build_document(
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
             let name = item.feature.name.as_deref().unwrap_or("Joint");
-            let mut record =
+            let (mut record, loss) =
                 super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
                     placements.get(id).copied().flatten()
                 })?;
+            lowered.lineage.losses.borrow_mut().extend(loss);
             record["suppressed"] = json!(item.suppressed);
             joints.push(record);
             joint_targets
@@ -1931,12 +1889,7 @@ fn build_document(
             if suppressed.contains(&feature.id) {
                 continue;
             }
-            let references = cadmpeg_core::serde_erase::json::to_value((
-                &feature.definition,
-                &feature.placement,
-                &feature.driven_by,
-            ))
-            .map_err(|error| refuse(error.to_string()))?;
+            let references = (&feature.definition, &feature.placement, &feature.driven_by);
             check_marker_picks(&references, &ids, &lowered.lineage)?;
         }
     }
@@ -1952,314 +1905,85 @@ fn build_document(
         encoding,
         exporter: step_exporter,
     };
-    let initial_losses = lowered.lineage.losses.borrow().len();
-    let serialized = serialize_features(ir, &mut lowered, &write, &assembly, &mut body_components);
-    let holds_no_body = assembly.has_omissions() && !assembly.holds_bodies(ir);
-    let needs_import = !holds_no_body
-        && (lowered.features.is_empty()
-            || (!ir.geometry.bodies.is_empty()
-                && serialized
-                    .as_ref()
-                    .is_ok_and(|done| done.records.is_empty())));
-    let mut emitted: BTreeMap<FeatureId, Vec<NonBlankString>> = BTreeMap::new();
-    let mut freeze = Vec::new();
-    let (records, blob, frozen_imports, cut, stored_imports) = match serialized {
-        Err(error) if write.independent.is_some() => return Err(error),
-        result if has_assembly && (result.is_err() || needs_import) => {
-            let failure = match result {
-                Err(error @ CodecError::NotImplemented(_))
-                    if step_exporter.is_some()
-                        && !ir.geometry.bodies.is_empty()
-                        && !holds_no_body =>
-                {
-                    Some(error)
-                }
-                Err(error) => return Err(error),
-                Ok(_) if step_exporter.is_none() => {
-                    return Err(refuse("assembly bodies require a STEP exporter"));
-                }
-                Ok(_) => None,
-            };
-            lowered.lineage.losses.borrow_mut().truncate(initial_losses);
-            let done = assembly_imports(
-                ir,
-                written_body_groups(ir, &assembly)?,
-                &mut lowered,
-                &write,
-                &mut body_components,
-                failure.as_ref(),
-            )?;
-            let count = done.records.len();
-            if failure.is_some() {
-                let targets = done
-                    .records
-                    .iter()
-                    .map(record_name)
-                    .collect::<Option<Vec<_>>>();
-                let trigger = lowered
-                    .features
-                    .get(write.failed_at.get())
-                    .map(|item| item.feature.id.clone());
-                if let (Some(targets), Some(trigger)) = (targets, trigger) {
-                    freeze.push(FreezeCut {
-                        targets,
-                        trigger,
-                        frozen: lowered
-                            .features
-                            .iter()
-                            .filter(|item| write.emits_record(item))
-                            .map(|item| item.feature.id.clone())
-                            .collect(),
-                        downstream: Vec::new(),
-                    });
-                }
-            }
-            (done.records, done.blobs, count, lowered.features.len(), 0)
-        }
-        Ok(done) => {
-            if has_assembly && !ir.geometry.bodies.is_empty() {
-                let mut produced = BTreeMap::<u64, usize>::new();
-                for body in &lowered.lineage.active_bodies {
-                    let component = body_components.get(body).copied().unwrap_or(0);
-                    *produced.entry(component).or_default() += 1;
-                }
-                let groups = written_body_groups(ir, &assembly)?;
-                if assembly.has_omissions() {
-                    let surplus = produced.iter().find(|(component, count)| {
-                        groups
-                            .get(*component)
-                            .map_or(0, |product| product.bodies.len())
-                            < **count
-                    });
-                    if let Some((component, _)) = surplus {
-                        return Err(refuse(format!(
-                            "component {component} makes a body that it does not own"
-                        )));
-                    }
-                }
-                for (component, product) in groups {
-                    if produced.get(&component).copied().unwrap_or(0) < product.bodies.len() {
-                        return Err(refuse(format!(
-                            "component {} has bodies without a producing feature",
-                            product.id
-                        )));
-                    }
-                }
-            }
-            emitted = emitted_names(&done.sources, &done.records);
-            for item in lowered
-                .features
-                .iter()
-                .filter(|item| write.freezes_independent(item))
-            {
-                let trigger = &item.feature.id;
-                let targets = emitted
-                    .remove(trigger)
-                    .ok_or_else(|| refuse("missing independent import"))?;
-                let target = targets
-                    .first()
-                    .ok_or_else(|| refuse("unnamed independent import"))?;
-                let kind = operation_kind(&item.feature.definition.operation);
-                lowered.lineage.losses.borrow_mut().push(
-                    SolidcraftLossCode::WriterHistoryStepFallback.note(format!(
-                        "Feature {trigger} operation {kind} has no serializer. The STEP import {target} freezes its independent result."
-                    )),
-                );
-                freeze.push(FreezeCut {
-                    targets,
-                    trigger: trigger.clone(),
-                    frozen: vec![trigger.clone()],
-                    downstream: Vec::new(),
-                });
-            }
-            (
-                done.records,
-                done.blobs,
-                freeze.len(),
-                0,
-                done.stored_imports,
-            )
-        }
-        Err(native_err) => {
-            let trigger_at = failed_at.get();
-            let (trigger_id, trigger_name, trigger_kind) =
-                lowered.features.get(trigger_at).map_or_else(
-                    || ("unknown".to_owned(), None, "unknown".to_owned()),
-                    |item| {
-                        (
-                            item.feature.id.to_string(),
-                            item.feature.name.clone(),
-                            operation_kind(&item.feature.definition.operation),
-                        )
-                    },
-                );
-            let reason = native_err.to_string();
-            let mut result = None;
-            let template = std::cell::OnceCell::new();
-            'cuts: for cut in failed_at.get()..lowered.features.len() {
-                if lowered.features[cut].rolled_back {
-                    break;
-                }
-                let Some(scope) = lowered.scope.as_ref() else {
-                    break;
-                };
-                let after = lowered.features[cut + 1..].iter().take_while(|item| {
-                    !item.rolled_back
-                        && ir
-                            .is_stateless(&item.feature.id, lowered.configuration.as_ref())
-                            .unwrap_or(false)
-                });
-                let positions: Vec<_> = std::iter::once(&lowered.features[cut])
-                    .chain(after)
-                    .map(|item| Position::After(Member::Feature(item.feature.id.clone())))
-                    .collect();
-                let state = ir
-                    .usable_state_at(
-                        scope,
-                        lowered.configuration.as_ref(),
-                        &positions,
-                        &cadmpeg_core::decode::ResourceLimits::default(),
-                    )
-                    .map_err(CodecError::ResourceLimit)?
-                    .map(|(_, state)| state);
-                let use_current = cut + positions.len() == lowered.features.len()
-                    && !lowered.features.iter().any(|item| item.rolled_back)
-                    && positions
-                        .last()
-                        .is_some_and(|last| final_current(ir, &lowered, last));
-                let admitted = state
-                    .as_ref()
-                    .filter(|s| {
-                        !s.records().bodies.is_empty()
-                            && s.poses().is_empty()
-                            && s.instance_bodies().is_empty()
-                    })
-                    .map(cadmpeg_ir::design::edit::state_view::ResolvedState::records);
-                for topology in admitted
-                    .into_iter()
-                    .chain(use_current.then_some(&ir.geometry))
-                {
-                    let names: Vec<_> = (1..=topology.bodies.len())
-                        .map(|i| format!("Body{i}"))
-                        .collect();
-                    let Ok(base) = template.get_or_init(|| super::lower::lower(ir)) else {
-                        break 'cuts;
-                    };
-                    let mut trial = super::lower::LoweredDesign {
-                        scope: base.scope.clone(),
-                        configuration: base.configuration.clone(),
-                        parameters: base.parameters.clone(),
-                        features: base.features.clone(),
-                        lineage: super::lower::Lineage {
-                            parameters: base.lineage.parameters.clone(),
-                            losses: base.lineage.losses.clone(),
-                            body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
-                            active_bodies: names.clone(),
-                            ..Default::default()
-                        },
-                    };
-                    for (body, name) in topology.bodies.iter().zip(&names) {
-                        trial.lineage.body_ids.insert(body.id.clone(), name.clone());
-                    }
-                    for (index, item) in trial.features.iter_mut().enumerate().skip(cut + 1) {
-                        item.id = cadmpeg_core::decode::u64_from_index(index - cut + 1);
-                        trial
-                            .lineage
-                            .features
-                            .insert(item.feature.id.clone(), item.id);
-                    }
-                    for item in &trial.features {
-                        if write.omitted.contains(&item.feature.id) {
-                            omit_marker(item, &mut trial.lineage, &assembly);
-                        }
-                    }
-                    body_components.clear();
-                    write.start = cut + 1;
-                    if let Ok(downstream) =
-                        serialize_features(ir, &mut trial, &write, &assembly, &mut body_components)
+    let timeline = if lowered.features.is_empty() && !has_assembly {
+        history_free(ir, &mut lowered, &write)?
+    } else {
+        let initial_losses = lowered.lineage.losses.borrow().len();
+        let result = serialize_features(ir, &mut lowered, &write, &assembly, &mut body_components);
+        let holds_no_body = assembly.has_omissions() && !assembly.holds_bodies(ir);
+        let needs_import = !holds_no_body
+            && (lowered.features.is_empty()
+                || (!ir.geometry.bodies.is_empty()
+                    && result.as_ref().is_ok_and(|done| done.records.is_empty())));
+        match result {
+            Err(error) if write.independent.is_some() => return Err(error),
+            result if has_assembly && (result.is_err() || needs_import) => {
+                let failure = match result {
+                    Err(error @ CodecError::NotImplemented(_))
+                        if step_exporter.is_some()
+                            && !ir.geometry.bodies.is_empty()
+                            && !holds_no_body =>
                     {
-                        let boundary = super::import::boundary_ir(ir, topology, scope);
-                        let Ok((import, blob)) = super::import::record(
-                            &boundary,
-                            encoding,
-                            1,
-                            "Import1",
-                            &names,
-                            step_exporter,
-                        ) else {
-                            continue;
-                        };
-                        let Some(import_name) = record_name(&import) else {
-                            continue;
-                        };
-                        let frozen_ids: Vec<_> = lowered.features[..=cut]
-                            .iter()
-                            .filter(|item| write.emits_record(item))
-                            .map(|item| item.feature.id.clone())
-                            .collect();
-                        let frozen = frozen_ids
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let name = trigger_name.as_deref().unwrap_or("");
-                        trial.lineage.losses.borrow_mut().push(
-                            crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.note(
-                                format!(
-                                    "feature {trigger_id} name {name} operation {trigger_kind} refused: {reason}; cut boundary {}; frozen feature ids {frozen} subsumed into Import1",
-                                    cut + 1
-                                ),
-                            ),
-                        );
-                        emitted = emitted_names(&downstream.sources, &downstream.records);
-                        freeze.push(FreezeCut {
-                            targets: vec![import_name],
-                            trigger: lowered
-                                .features
-                                .get(trigger_at)
-                                .unwrap_or(&lowered.features[cut])
-                                .feature
-                                .id
-                                .clone(),
-                            frozen: frozen_ids,
-                            downstream: lowered.features[cut + 1..]
-                                .iter()
-                                .map(|item| item.feature.id.clone())
-                                .collect(),
-                        });
-                        let mut records = vec![import];
-                        records.extend(downstream.records);
-                        let mut blobs = blob.into_iter().collect::<Vec<_>>();
-                        blobs.extend(downstream.blobs);
-                        lowered = trial;
-                        result = Some((records, blobs, 1, cut + 1, downstream.stored_imports));
-                        break 'cuts;
+                        Some(error)
                     }
-                }
+                    Err(error) => return Err(error),
+                    Ok(_) if step_exporter.is_none() => {
+                        return Err(refuse("assembly bodies require a STEP exporter"));
+                    }
+                    Ok(_) => None,
+                };
+                lowered.lineage.losses.borrow_mut().truncate(initial_losses);
+                assembly_imports(
+                    ir,
+                    written_body_groups(ir, &assembly)?,
+                    &mut lowered,
+                    &write,
+                    &mut body_components,
+                    failure.as_ref(),
+                )?
             }
-            result.ok_or(native_err)?
+            Ok(done) => {
+                if has_assembly && !ir.geometry.bodies.is_empty() {
+                    require_owned_bodies(ir, &assembly, &lowered.lineage, &body_components)?;
+                }
+                live_timeline(&lowered, &write, done)?
+            }
+            Err(error) => {
+                let (trial, timeline) = prefix_cut(
+                    ir,
+                    &lowered,
+                    &mut write,
+                    &assembly,
+                    &mut body_components,
+                    error,
+                )?;
+                lowered = trial;
+                timeline
+            }
         }
     };
     let marker = lowered
         .features
         .iter()
-        .skip(cut)
+        .skip(timeline.cut)
         .filter(|item| write.emits_record(item))
         .position(|item| item.rolled_back)
-        .map(|index| index + frozen_imports);
+        .map(|index| index + timeline.frozen_imports);
     let name = ir
         .source
         .as_ref()
         .and_then(|source| source.attributes.get("document_name"))
         .map_or(DEFAULT_NAME, String::as_str);
+    let appearances = super::assembly::appearances(ir, &lowered.lineage);
+    lowered.lineage.losses.get_mut().extend(appearances.loss);
     let mut document = json!({
         "format": format!("{}{CURRENT_FORMAT}", crate::document::FORMAT_PREFIX),
         "name": name,
         "units": "mm",
-        "params": params,
-        "features": records,
+        "params": parameter_records(&lowered.parameters),
+        "features": timeline.records,
         "marker": marker,
-        "appearances": super::assembly::body_appearances(ir, &lowered.lineage.body_ids),
+        "appearances": appearances.record,
     });
     if !assembly.component_records.is_empty() {
         document["components"] = json!(assembly.component_records);
@@ -2276,40 +2000,39 @@ fn build_document(
     if !joints.is_empty() {
         document["assembly"] = json!({"joints": joints});
     }
-    let imported = frozen_imports > 0;
-    let feature_outcomes =
-        (!lowered.features.is_empty() && (imported || stored_imports > 0)).then(|| {
-            let live = lowered.features[cut..]
-                .iter()
-                .filter(|item| {
-                    !item.rolled_back
-                        && !item.suppressed
-                        && !write.omitted.contains(&item.feature.id)
-                        && !write.freezes_independent(item)
-                        && !matches!(
-                            item.feature.definition.operation,
-                            FeatureOperation::Stored { .. }
-                        )
-                })
-                .count();
-            let subsumed = freeze.iter().map(|boundary| boundary.frozen.len()).sum();
-            outcome_note(live, frozen_imports, subsumed, stored_imports)
-        });
+    let imports = (timeline.frozen_imports, timeline.stored_imports);
+    let feature_outcomes = (!lowered.features.is_empty() && imports != (0, 0)).then(|| {
+        let live = lowered.features[timeline.cut..]
+            .iter()
+            .filter(|item| {
+                !item.rolled_back
+                    && !item.suppressed
+                    && !write.omitted.contains(&item.feature.id)
+                    && !write.freezes_independent(item)
+                    && !matches!(
+                        item.feature.definition.operation,
+                        FeatureOperation::Stored { .. }
+                    )
+            })
+            .count();
+        let subsumed = timeline.freezes.iter().map(|cut| cut.frozen().len()).sum();
+        outcome_note(live, imports.0, subsumed, imports.1)
+    });
     let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
     let lowering = lowering_report(
         ir,
         lowered.features.iter().map(|item| {
             let id = &item.feature.id;
-            let targets = emitted.get(id).or_else(|| joint_targets.get(id));
+            let targets = timeline.emitted.get(id).or_else(|| joint_targets.get(id));
             (&item.feature, targets.cloned())
         }),
-        freeze,
+        timeline.freezes,
     )?;
     Ok(BuiltDocument {
         document,
-        blob,
-        frozen_imports,
-        stored_imports,
+        blob: timeline.blobs,
+        frozen_imports: timeline.frozen_imports,
+        stored_imports: timeline.stored_imports,
         feature_outcomes,
         sketches: lowered.lineage.sketches.keys().cloned().collect(),
         omissions: Omissions {
@@ -2323,9 +2046,258 @@ fn build_document(
                 .map(|sketch| sketch.id.clone())
                 .collect(),
         },
+        appearances: appearances.coverage,
         losses,
         lowering,
     })
+}
+
+fn parameter_records(parameters: &[super::lower::LoweredParameter]) -> Vec<Value> {
+    parameters
+        .iter()
+        .map(|parameter| {
+            let mut record =
+                json!({"name": parameter.name, "expr": parameter.expression, "model": false});
+            let inferred_unit = || {
+                let expression = parameter.expression.trim();
+                if expression.parse::<f64>().is_ok() {
+                    return Some("");
+                }
+                ["mm", "cm", "in", "ft", "rad", "deg", "m"]
+                    .into_iter()
+                    .find(|unit| {
+                        expression
+                            .strip_suffix(unit)
+                            .is_some_and(|number| number.trim().parse::<f64>().is_ok())
+                    })
+            };
+            if let Some(unit) = parameter.unit.or_else(inferred_unit) {
+                record["unit"] = json!(unit);
+            }
+            record
+        })
+        .collect()
+}
+
+fn body_names(topology: &Topology) -> Vec<String> {
+    (1..=topology.bodies.len())
+        .map(|index| format!("Body{index}"))
+        .collect()
+}
+
+/// One STEP import of the solids of a model without features.
+fn history_free(
+    ir: &CadIr,
+    lowered: &mut LoweredDesign,
+    write: &FeatureWrite<'_>,
+) -> Result<WrittenTimeline, CodecError> {
+    let bodies = &ir.geometry.bodies;
+    if bodies.is_empty() || bodies.iter().any(|body| body.kind != BodyKind::Solid) {
+        return Err(refuse(
+            "the model has no feature history or exportable solid bodies",
+        ));
+    }
+    let names = body_names(&ir.geometry);
+    let (record, blob) =
+        super::import::record(ir, write.encoding, 1, IMPORT_NAME, &names, write.exporter)?;
+    let ids = bodies.iter().map(|body| body.id.clone());
+    lowered.lineage.body_ids.extend(ids.zip(names));
+    lowered
+        .lineage
+        .losses
+        .get_mut()
+        .extend(cadmpeg_ir::codec::write::stale_current_geometry(
+            ir,
+            <crate::SolidcraftEncoder as cadmpeg_ir::codec::write::EncoderBackend>::NAME,
+        ));
+    Ok(WrittenTimeline {
+        records: vec![record],
+        blobs: blob.into_iter().collect(),
+        frozen_imports: 1,
+        ..WrittenTimeline::default()
+    })
+}
+
+/// Refuses a component whose written features make another number of bodies
+/// than it owns.
+fn require_owned_bodies(
+    ir: &CadIr,
+    assembly: &AssemblyPlan,
+    lineage: &super::lower::Lineage,
+    body_components: &BTreeMap<String, u64>,
+) -> Result<(), CodecError> {
+    let mut produced = BTreeMap::<u64, usize>::new();
+    for body in &lineage.active_bodies {
+        let component = body_components.get(body).copied().unwrap_or(0);
+        *produced.entry(component).or_default() += 1;
+    }
+    let groups = written_body_groups(ir, assembly)?;
+    if assembly.has_omissions() {
+        let surplus = produced.iter().find(|(component, count)| {
+            groups
+                .get(*component)
+                .map_or(0, |product| product.bodies.len())
+                < **count
+        });
+        if let Some((component, _)) = surplus {
+            return Err(refuse(format!(
+                "component {component} makes a body that it does not own"
+            )));
+        }
+    }
+    for (component, product) in groups {
+        if produced.get(&component).copied().unwrap_or(0) < product.bodies.len() {
+            return Err(refuse(format!(
+                "component {} has bodies without a producing feature",
+                product.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The timeline of `done`, in which each independent result without a record
+/// is an import.
+fn live_timeline(
+    lowered: &LoweredDesign,
+    write: &FeatureWrite<'_>,
+    done: SerializedFeatures,
+) -> Result<WrittenTimeline, CodecError> {
+    let mut emitted = emitted_names(&done.sources, &done.records);
+    let mut freezes = Vec::new();
+    for item in lowered
+        .features
+        .iter()
+        .filter(|item| write.freezes_independent(item))
+    {
+        let id = &item.feature.id;
+        let targets = emitted
+            .remove(id)
+            .filter(|targets| !targets.is_empty())
+            .ok_or_else(|| refuse("missing independent import"))?;
+        freezes.push(freeze(
+            &lowered.lineage,
+            &item.feature,
+            &refuse("the operation has no serializer"),
+            targets,
+            Boundary::around(id),
+        ));
+    }
+    Ok(WrittenTimeline {
+        records: done.records,
+        blobs: done.blobs,
+        frozen_imports: freezes.len(),
+        stored_imports: done.stored_imports,
+        cut: 0,
+        emitted,
+        freezes,
+    })
+}
+
+/// The timeline in which one STEP import holds the first usable state from the
+/// refused feature on, and the features after that state are written, as the
+/// design that states them.
+fn prefix_cut(
+    ir: &CadIr,
+    lowered: &LoweredDesign,
+    write: &mut FeatureWrite<'_>,
+    assembly: &AssemblyPlan,
+    body_components: &mut BTreeMap<String, u64>,
+    native_err: CodecError,
+) -> Result<(LoweredDesign, WrittenTimeline), CodecError> {
+    let trigger = write.failed_at.get();
+    let mut later = BTreeMap::new();
+    let template = std::cell::OnceCell::new();
+    let ctx = write.ctx;
+    if let (Some(scope), Some(plan)) = (&lowered.scope, planned(ir, lowered, &write.omitted)) {
+        for candidate in plan.boundaries(trigger, &ctx.policy().limits) {
+            let (boundary, stored) = candidate.map_err(CodecError::ResourceLimit)?;
+            let (topology, end) = (stored.topology(), boundary.end());
+            let names = body_names(topology);
+            let Ok(base) = template.get_or_init(|| super::lower::lower(ir)) else {
+                return Err(native_err);
+            };
+            let mut trial = super::lower::LoweredDesign {
+                scope: base.scope.clone(),
+                configuration: base.configuration.clone(),
+                parameters: base.parameters.clone(),
+                features: base.features.clone(),
+                lineage: super::lower::Lineage {
+                    parameters: base.lineage.parameters.clone(),
+                    losses: base.lineage.losses.clone(),
+                    body_counter: crate::body_counter::BodyCounter::from_count(
+                        cadmpeg_core::decode::u64_from_index(names.len()),
+                    ),
+                    active_bodies: names.clone(),
+                    ..Default::default()
+                },
+            };
+            for (body, name) in topology.bodies.iter().zip(&names) {
+                trial.lineage.body_ids.insert(body.id.clone(), name.clone());
+            }
+            for (index, item) in trial.features.iter_mut().enumerate().skip(end) {
+                item.id = cadmpeg_core::decode::u64_from_index(index - end + 2);
+                trial
+                    .lineage
+                    .features
+                    .insert(item.feature.id.clone(), item.id);
+            }
+            for item in &trial.features {
+                if write.omitted.contains(&item.feature.id) {
+                    omit_marker(item, &mut trial.lineage, assembly);
+                }
+            }
+            body_components.clear();
+            write.start = end;
+            let written = serialize_features(ir, &mut trial, write, assembly, body_components);
+            let downstream = match written {
+                Ok(downstream) => downstream,
+                Err(CodecError::ResourceLimit(limit)) => {
+                    return Err(CodecError::ResourceLimit(limit));
+                }
+                Err(error) => {
+                    let at = write.failed_at.get();
+                    let refused = &lowered.features[at].feature;
+                    later.entry(at).or_insert_with(|| {
+                        refused_feature(refused, &error, "It moves the cut behind it.")
+                    });
+                    continue;
+                }
+            };
+            let imported = super::import::boundary_ir(ir, topology, scope);
+            let Ok((import, blob)) = super::import::record(
+                &imported,
+                write.encoding,
+                1,
+                IMPORT_NAME,
+                &names,
+                write.exporter,
+            ) else {
+                continue;
+            };
+            let freezes = vec![freeze(
+                &trial.lineage,
+                &lowered.features[trigger].feature,
+                &native_err,
+                record_name(&import).into_iter().collect(),
+                boundary,
+            )];
+            let passed = later.into_iter().filter(|(at, _)| *at < end);
+            let losses = trial.lineage.losses.get_mut();
+            losses.extend(passed.map(|(_, loss)| loss));
+            let timeline = WrittenTimeline {
+                emitted: emitted_names(&downstream.sources, &downstream.records),
+                records: std::iter::once(import).chain(downstream.records).collect(),
+                blobs: blob.into_iter().chain(downstream.blobs).collect(),
+                frozen_imports: 1,
+                stored_imports: downstream.stored_imports,
+                cut: end,
+                freezes,
+            };
+            return Ok((trial, timeline));
+        }
+    }
+    Err(native_err)
 }
 
 fn coverage(
@@ -2334,6 +2306,7 @@ fn coverage(
     sketches: &std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
     omissions: &Omissions,
     assembly_written: bool,
+    appearances: ArenaDisposition,
 ) -> ArenaDispositions {
     use ArenaDisposition::{Omitted, Reported, Written};
     let represented = |id: &cadmpeg_ir::design::ids::SketchId| {
@@ -2385,8 +2358,8 @@ fn coverage(
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
-        appearances: Omitted,
-        appearance_bindings: Omitted,
+        appearances,
+        appearance_bindings: appearances,
         attributes: Omitted,
         pmi: Omitted,
         presentation_layers: Omitted,
@@ -2514,6 +2487,7 @@ pub(super) fn write(
         feature_outcomes,
         sketches,
         omissions,
+        appearances,
         losses,
         lowering,
     } = build_document(ctx, input.ir, encoding, step_exporter)?;
@@ -2551,8 +2525,8 @@ pub(super) fn write(
     let mut body = ExportBody::new(
         bytes,
         EntityCensus {
-            basis: CensusBasis::IrArenas,
             counts: input.ir.census(),
+            ..EntityCensus::new(CensusBasis::IrArenas)
         },
         WritePath::Synthesized { consumption },
         ArenaCoverage::Declared(coverage(
@@ -2561,6 +2535,7 @@ pub(super) fn write(
             &sketches,
             &omissions,
             document.get("components").is_some() || document.get("occurrences").is_some(),
+            appearances,
         )),
         NativeDispositions::dropped("is not written by SolidCraft generation"),
     );
@@ -2875,27 +2850,22 @@ mod tests {
             resolved: Some(vec![EntityRef::Body(id)]),
             resolution: None,
         };
-        let target = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick(body1.id.clone())]).unwrap()),
-            native: None,
-        };
-        let tools = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick(body2.id.clone())]).unwrap()),
-            native: None,
-        };
+        let target = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick(body1.id.clone())]).unwrap()),
+        );
+        let tools = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick(body2.id.clone())]).unwrap()),
+        );
         design::push_feature(
             &mut ir,
             "Combine",
             FeatureOperation::Combine(Box::new(Combine {
                 target: Some(target),
-                tools,
                 op: Some(BooleanOp::Cut),
                 tools_after: Some(ToolDisposition::Kept),
-                new_component: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Combine::new(tools)
             })),
         );
         let scope = ir.design.scopes[0].definition.clone();
@@ -2907,28 +2877,28 @@ mod tests {
         earlier.removed.push(RecordRef::Body(body2.id));
         ir.design.evaluations = vec![
             Evaluation {
-                id: "synthetic:test:evaluation#earlier".try_into().unwrap(),
-                scope: scope.clone(),
-                configuration: None,
-                of: Evaluated::State(Position::After(Member::Feature(first))),
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base: StateBase::Evaluation(later.clone()),
                     delta: earlier,
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    "synthetic:test:evaluation#earlier".try_into().unwrap(),
+                    scope.clone(),
+                    Evaluated::State(Position::After(Member::Feature(first))),
+                    EvaluationStatus::Current,
+                )
             },
             Evaluation {
-                id: later,
-                scope,
-                configuration: None,
-                of: Evaluated::State(Position::After(Member::Feature(second))),
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base: StateBase::Empty,
                     delta: full,
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    later,
+                    scope,
+                    Evaluated::State(Position::After(Member::Feature(second))),
+                    EvaluationStatus::Current,
+                )
             },
         ];
         let (output, _, _, _, _) = document(
@@ -2970,6 +2940,7 @@ mod tests {
             ))),
             value,
             reversed,
+            ..ConstructionInput::new()
         }
     }
 
@@ -2977,12 +2948,7 @@ mod tests {
         design::push_feature(
             ir,
             "Plane",
-            FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(plane),
-                link: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(plane)))),
         );
     }
 
@@ -3189,66 +3155,56 @@ mod tests {
         design::push_feature(
             &mut ir,
             "SplitPlane",
-            FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(construction(
-                    vec![plane_input(
-                        Relation::Offset,
-                        xz_origin(),
-                        Some(ScalarDimension::Length(split_x)),
-                        None,
-                    )],
-                    Some(split_frame.clone()),
-                )),
-                link: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(construction(
+                vec![plane_input(
+                    Relation::Offset,
+                    xz_origin(),
+                    Some(ScalarDimension::Length(split_x)),
+                    None,
+                )],
+                Some(split_frame.clone()),
+            ))))),
         );
         design::push_feature(
             &mut ir,
             "SplitFace1",
-            FeatureOperation::Split(Box::new(Split {
-                mode: SplitMode::ByTools {
-                    targets: Some(Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(
-                            Members::new(vec![Picked {
-                                target: PickTarget::Entity(TopoName::Generated {
-                                    kind: NameKind::Face,
-                                    feature: design::feature_id("Extrude1"),
-                                    role: Some(GenerationRole::End),
-                                    generator: None,
-                                    index: None,
-                                }),
-                                context: None,
-                                native: None,
-                                domain: None,
-                                witness: Some(witness_at([20.0, 15.0, 10.0])),
-                                resolved: None,
-                                resolution: None,
-                            }])
-                            .unwrap(),
-                        ),
-                        native: None,
-                    }),
-                    tools: SplitTool::Plane(Box::new(construction(
-                        vec![plane_input(
-                            Relation::Coincident,
-                            PickTarget::Datum {
-                                feature: design::feature_id("SplitPlane"),
-                                part: None,
-                            },
-                            None,
-                            None,
-                        )],
-                        Some(split_frame),
-                    ))),
-                    method: Some(SplitMethod::Intersect),
-                    kept: Some(Kept::All { form: None }),
-                },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+                targets: Some(Selection::new(
+                    Anchor::Input,
+                    Picks::Named(
+                        Members::new(vec![Picked {
+                            target: PickTarget::Entity(TopoName::Generated {
+                                kind: NameKind::Face,
+                                feature: design::feature_id("Extrude1"),
+                                role: Some(GenerationRole::End),
+                                generator: None,
+                                index: None,
+                            }),
+                            context: None,
+                            native: None,
+                            domain: None,
+                            witness: Some(witness_at([20.0, 15.0, 10.0])),
+                            resolved: None,
+                            resolution: None,
+                        }])
+                        .unwrap(),
+                    ),
+                )),
+                tools: SplitTool::Plane(Box::new(construction(
+                    vec![plane_input(
+                        Relation::Coincident,
+                        PickTarget::Datum {
+                            feature: design::feature_id("SplitPlane"),
+                            part: None,
+                        },
+                        None,
+                        None,
+                    )],
+                    Some(split_frame),
+                ))),
+                method: Some(SplitMethod::Intersect),
+                kept: Some(Kept::All { form: None }),
+            }))),
         );
         design::push_sketch(
             &mut ir,
@@ -3403,18 +3359,13 @@ mod tests {
         design::push_feature(
             &mut ir,
             "Split",
-            FeatureOperation::Split(Box::new(Split {
-                mode: SplitMode::Mutual {
-                    elements: Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(Members::new(Vec::<Picked>::new()).unwrap()),
-                        native: None,
-                    },
-                    kept: None,
-                },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            FeatureOperation::Split(Box::new(Split::new(SplitMode::Mutual {
+                elements: Selection::new(
+                    Anchor::Input,
+                    Picks::Named(Members::new(Vec::<Picked>::new()).unwrap()),
+                ),
+                kept: None,
+            }))),
         );
         assert!(refusal(document(&ir, Encoding::Json, None)).contains("not a split by tools"));
     }
@@ -3434,19 +3385,17 @@ mod tests {
         use cadmpeg_ir::design::ops::body::{
             Pattern, PatternInstances, PatternMethod, PatternSeeds,
         };
-        FeatureOperation::Pattern(Box::new(Pattern {
-            seeds: PatternSeeds::Features {
+        FeatureOperation::Pattern(Box::new(Pattern::new(
+            PatternSeeds::Features {
                 features: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
                 method: Some(PatternMethod::Identical),
             },
-            layout: x_layout(
+            x_layout(
                 count,
                 Dimension::Literal(Length::new(pitch).expect("pitch")),
             ),
-            instances: PatternInstances::Implicit(Vec::new()),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+            PatternInstances::Implicit(Vec::new()),
+        )))
     }
 
     fn x_layout(
@@ -3456,22 +3405,18 @@ mod tests {
         use cadmpeg_ir::design::ops::shared::{
             LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
         };
-        PatternLayout::Linear(LinearLayout {
-            first: LinearRun {
-                direction: along(UnitVector3::X_AXIS),
-                run: PatternRun {
-                    spacing: Spacing::Pitch {
-                        count: Some(count),
-                        pitch: Some(pitch),
-                    },
-                    sides: None,
-                    seed: None,
-                    increments: Vec::new(),
+        PatternLayout::Linear(LinearLayout::new(LinearRun {
+            direction: along(UnitVector3::X_AXIS),
+            run: PatternRun {
+                spacing: Spacing::Pitch {
+                    count: Some(count),
+                    pitch: Some(pitch),
                 },
+                sides: None,
+                seed: None,
+                increments: Vec::new(),
             },
-            second: None,
-            seed_only: None,
-        })
+        }))
     }
 
     fn translate(seed: &str) -> FeatureOperation {
@@ -3479,21 +3424,21 @@ mod tests {
             TransformBodies, TransformMode, TransformStep, Transformation,
         };
         FeatureOperation::TransformBodies(Box::new(TransformBodies {
-            bodies: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
-            transformation: Transformation {
-                steps: vec![TransformStep::Components {
-                    frame: None,
-                    delta: [
-                        Some(Dimension::Literal(Length::new(30.0).expect("x"))),
-                        Some(Dimension::Literal(Length::new(0.0).expect("y"))),
-                        Some(Dimension::Literal(Length::new(0.0).expect("z"))),
-                    ],
-                }],
-                resolved: None,
-            },
             mode: Some(TransformMode::Move),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..TransformBodies::new(
+                design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
+                Transformation {
+                    steps: vec![TransformStep::Components {
+                        frame: None,
+                        delta: [
+                            Some(Dimension::Literal(Length::new(30.0).expect("x"))),
+                            Some(Dimension::Literal(Length::new(0.0).expect("y"))),
+                            Some(Dimension::Literal(Length::new(0.0).expect("z"))),
+                        ],
+                    }],
+                    ..Transformation::new()
+                },
+            )
         }))
     }
 
@@ -3688,7 +3633,9 @@ mod tests {
             pitch: Some(Dimension::Literal(Length::ZERO)),
         };
         design::push_feature(&mut ir, "Pattern1", operation);
-        assert!(refusal(document(&ir, Encoding::Json, None)).contains("unsupported"));
+        assert!(
+            refusal(document(&ir, Encoding::Json, None)).contains("unresolved pattern direction")
+        );
     }
 
     #[test]
@@ -3799,6 +3746,7 @@ mod tests {
     mod lowering;
     mod native_unlock;
     mod profile_correctness;
+    mod record_rules;
     mod split_face_pattern;
     mod stale_import;
     mod stored_base;

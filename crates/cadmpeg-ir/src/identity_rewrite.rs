@@ -1,20 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Direct field implementations for the typed identity rewrite contract.
-
-macro_rules! one_zero_enum {
-    ($type:ty; { $($variant:ident $(($($tuple:ident),*))? $({$($field:ident),*})?),* $(,)? }) => {
-        impl crate::one_zero::OneZero for $type {
-            fn one_zero(&mut self) {
-                match self {
-                    $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
-                        $($(crate::one_zero::OneZero::one_zero($tuple);)*)?
-                        $($(crate::one_zero::OneZero::one_zero($field);)*)?
-                    },)*
-                }
-            }
-        }
-    };
-}
+//! What a CADIR record states about itself: its arena, and the walks over its
+//! identities and numbers, which `#[derive(Identities)]` fills in.
 
 macro_rules! one_zero_wrapper {
     ($type:ty) => {
@@ -247,5 +233,34 @@ macro_rules! rewrite_enum {
         rewrite_enum_identity!($type, [$($generic $(: $bound)?),*]; {
             $($variant $(($($tuple),*))? $({$($field),*})?),*
         });
+    };
+}
+
+/// Registers a record of the model with its arena kind and its `id`.
+macro_rules! entity_schema {
+    ($type:ty, $kind:ident) => {
+        impl crate::schema::sealed::Entity for $type {}
+        impl crate::schema::EntitySchema for $type {
+            const KIND: crate::schema::EntityKind = crate::schema::EntityKind::$kind;
+
+            fn identity(&self) -> &str {
+                self.id.as_str()
+            }
+        }
+    };
+}
+
+/// Registers a record of the design or the process with its arena kind and
+/// the member or method that identifies it.
+macro_rules! arena_record {
+    ($type:ty, $kind:ident, $($identity:tt)+) => {
+        impl crate::schema::sealed::Arena for $type {}
+        impl crate::schema::ArenaRecord for $type {
+            const KIND: crate::schema::EntityKind = crate::schema::EntityKind::$kind;
+
+            fn record_identity(&self) -> &str {
+                self.$($identity)+.as_str()
+            }
+        }
     };
 }

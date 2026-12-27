@@ -21,14 +21,13 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{FaceId, ProductDefinitionId};
 use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::appearance::SelectedFaces;
+use crate::classes;
 use crate::container::scene_tree::Symbol;
-use crate::decode::ModelingGraphScope;
 use crate::families::stored_elements::StoredElement;
 use crate::formula::record::{Parameter, Program, Table};
 use crate::ids::neutral_history_id;
@@ -38,12 +37,12 @@ use crate::native::feature_tree::{feature_container_id, BODY_CLASSES};
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::{named_value, StoredValue};
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::operation::Record as OperationRecord;
 use crate::pmi::geometric_tolerance::aspect::SelectedTargets;
-use crate::sketch::record::ConstraintRecord;
+use crate::sketch_record::ConstraintRecord;
 
 mod binding;
-pub(crate) mod classes;
 pub(crate) mod current;
 mod datums;
 mod definitions;
@@ -60,6 +59,8 @@ mod selections;
 mod sketches;
 mod tree;
 mod unbuilt;
+
+pub(crate) type SelectedFaces = BTreeMap<String, Vec<FaceId>>;
 
 pub(crate) struct Records<'a, 'n> {
     pub(crate) named: &'a NamedRecords<'n>,

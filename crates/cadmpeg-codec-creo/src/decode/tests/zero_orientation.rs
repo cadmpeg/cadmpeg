@@ -3,7 +3,6 @@
 
 use crate::decode::analytic::equations::CarrierEquation;
 use crate::decode::analytic::equations::ConeEquation;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::equations::SphereEquation;
 use crate::decode::analytic::equations::TorusEquation;
 use crate::decode::analytic::planes::solve_carriers;
@@ -12,10 +11,8 @@ use crate::decode::operation::RevolutionAxis;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::geometry::section_arc_geometry;
 use crate::decode::sketch_transfer::identity::materialized_saved_section_external_ids;
-use crate::decode::surfaces::intersection_candidates::axis_containing_plane_torus_circle_candidates;
-use crate::decode::surfaces::intersection_candidates::coaxial_cone_torus_circle_candidates;
 use crate::decode::surfaces::intersection_resolve::resolve_curve_candidates;
-use crate::decode::surfaces::intersection_resolve::select_unique_curve_candidate;
+use crate::decode::surfaces::intersections::carrier_intersection_components;
 use crate::decode::sweep::nurbs::interpolation_spline_surface;
 use crate::decode::sweep::nurbs::placed_section_nurbs;
 use crate::decode::sweep::nurbs::saved_spline_nurbs;
@@ -25,6 +22,7 @@ use crate::decode::sweep::pcurves::revolution_profile_boundary_pcurve;
 use crate::decode::sweep::pcurves::revolved_brep_surface;
 use crate::decode::sweep::pcurves::RevolutionBoundary;
 use crate::decode::sweep::surfaces::revolved_nurbs_surface;
+use crate::plane::PlaneEquation;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::surface_row;
@@ -132,11 +130,9 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
         }),
         offset: 10,
     };
-    let nurbs = crate::decode::with_service_context(|ctx| {
-        saved_spline_nurbs(ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new())
-    })
-    .expect("test spline allocation")
-    .expect("clamped interpolation spline");
+    let nurbs = crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &spline))
+        .expect("test spline allocation")
+        .expect("clamped interpolation spline");
     let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
     for (parameter, expected) in [(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)] {
         let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(admission, &nurbs, parameter)
@@ -154,10 +150,10 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(matches!(
         crate::decode::with_service_context(
             |ctx| saved_spline_sketch_geometry(
-                ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new()
+                ctx, &spline
             )
         ) .expect("test spline allocation"),
-        Some(SectionGeometry::Nurbs { curve }) if curve.degree() == 3
+        Ok(SectionGeometry::Nurbs { curve }) if curve.degree() == 3
     ));
     let definition = crate::feature::definitions::FeatureDefinition {
         identity: crate::feature::definitions::DefinitionIdentity::Parsed {
@@ -215,8 +211,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert_eq!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &definition,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &definition
         ))
         .expect("test spline allocation"),
         BTreeSet::from([42])
@@ -225,22 +220,14 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     let mut incomplete = spline;
     incomplete.declared_point_count = Some(4);
     assert!(
-        crate::decode::with_service_context(|ctx| saved_spline_nurbs(
-            ctx,
-            &incomplete,
-            &mut crate::lane_refusal::LaneRefusals::new()
-        ))
-        .expect("test spline allocation")
-        .is_none()
+        crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &incomplete))
+            .expect("test spline allocation")
+            .is_err()
     );
     assert!(
-        crate::decode::with_service_context(|ctx| saved_spline_sketch_geometry(
-            ctx,
-            &incomplete,
-            &mut crate::lane_refusal::LaneRefusals::new()
-        ))
-        .expect("test spline allocation")
-        .is_none()
+        crate::decode::with_service_context(|ctx| saved_spline_sketch_geometry(ctx, &incomplete))
+            .expect("test spline allocation")
+            .is_err()
     );
 
     let mut duplicate_saved_id = definition.clone();
@@ -255,8 +242,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &duplicate_saved_id,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &duplicate_saved_id
         ))
         .expect("test spline allocation")
         .is_empty()
@@ -288,8 +274,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &ambiguous_external_id,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &ambiguous_external_id
         ))
         .expect("test spline allocation")
         .is_empty()
@@ -305,8 +290,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert_eq!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &incomplete_segment_table,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &incomplete_segment_table
         ))
         .expect("test spline allocation"),
         BTreeSet::from([42])
@@ -331,11 +315,9 @@ fn a_long_saved_spline_interpolates_its_points() {
         }),
         offset: 10,
     };
-    let nurbs = crate::decode::with_service_context(|ctx| {
-        saved_spline_nurbs(ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new())
-    })
-    .expect("test spline allocation")
-    .expect("clamped interpolation spline");
+    let nurbs = crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &spline))
+        .expect("test spline allocation")
+        .expect("clamped interpolation spline");
     for parameter in [0.0, 0.5, 549.0, 1098.75, 1099.0] {
         let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
@@ -798,22 +780,19 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 2.0,
     });
-    let candidates = coaxial_cone_torus_circle_candidates(cone, secant_torus);
+    let candidates = carrier_intersection_components(cone, secant_torus);
     assert_eq!(candidates.len(), 2);
-    assert!(resolve_curve_candidates(
-        coaxial_cone_torus_circle_candidates(cone, secant_torus),
-        None,
-    )
-    .is_none());
+    assert!(
+        resolve_curve_candidates(carrier_intersection_components(cone, secant_torus), None,)
+            .is_none()
+    );
     let upper_parameter = f64::midpoint(1.0, 7.0_f64.sqrt());
     let upper_radius = 2.0 + upper_parameter;
-    assert!(matches!(select_unique_curve_candidate(
-            candidates,
-            [
+    assert!(matches!(resolve_curve_candidates(
+            candidates, Some([
                 [upper_radius, 0.0, upper_parameter],
                 [0.0, upper_radius, upper_parameter],
-            ],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_cone_torus_circle"))
+            ])), Some((Solved(Circle(circle_curve)), "coaxial_cone_torus_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
@@ -840,7 +819,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 5.0,
         minor_radius: 3.0 / 2.0_f64.sqrt(),
     });
-    let tangent_candidates = coaxial_cone_torus_circle_candidates(cone, tangent_torus);
+    let tangent_candidates = carrier_intersection_components(cone, tangent_torus);
     assert!(
         matches!(tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "coaxial_cone_torus_circle")]
                 if {
@@ -858,7 +837,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
                 })
     );
     assert!(resolve_curve_candidates(
-        coaxial_cone_torus_circle_candidates(cone, tangent_torus),
+        carrier_intersection_components(cone, tangent_torus),
         Some([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
     )
     .is_none());
@@ -869,7 +848,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 2.0,
     });
-    assert!(coaxial_cone_torus_circle_candidates(cone, shifted_torus).is_empty());
+    assert!(carrier_intersection_components(cone, shifted_torus).is_empty());
 }
 
 #[test]
@@ -885,11 +864,11 @@ fn axis_containing_plane_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 1.0,
     });
-    let candidates = axis_containing_plane_torus_circle_candidates(plane, torus);
+    let candidates = carrier_intersection_components(plane, torus);
     assert_eq!(candidates.len(), 2);
     assert!(resolve_curve_candidates(candidates.clone(), None).is_none());
     assert!(
-        matches!(select_unique_curve_candidate(candidates, [[4.0, 0.0, 0.0], [3.0, 0.0, 1.0]]), Some((
+        matches!(resolve_curve_candidates(candidates, Some([[4.0, 0.0, 0.0], [3.0, 0.0, 1.0]])), Some((
                     Solved(Circle(circle_curve)),
                     "axis_containing_plane_torus_meridian_circle",
                 )) if {
@@ -919,7 +898,7 @@ fn axis_containing_plane_torus_components_support_edges_and_vertices() {
         origin: [0.0, 0.5, 0.0],
         normal: [0.0, 1.0, 0.0],
     });
-    assert!(axis_containing_plane_torus_circle_candidates(offset_plane, torus).is_empty());
+    assert!(carrier_intersection_components(offset_plane, torus).is_empty());
 }
 
 mod nurbs_boundaries;

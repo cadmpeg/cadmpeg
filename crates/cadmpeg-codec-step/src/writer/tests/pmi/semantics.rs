@@ -3,8 +3,8 @@
 
 use super::{
     annotation, charged, cube, face, faces, id, is, json, parse, read, references, round_trips,
-    target, write, BTreeMap, BTreeSet, CadIr, PmiAnnotation, PmiDefinition, StepLossCode,
-    StepSchema, Value, EDITIONS,
+    target, write, BTreeMap, CadIr, PmiAnnotation, PmiDefinition, StepLossCode, StepSchema, Value,
+    EDITIONS,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, Deviations, Tolerance};
 use cadmpeg_ir::pmi::{PmiDimension, PmiQuantity};
@@ -501,23 +501,15 @@ fn a_bound_nominal_uses_the_active_configuration_cache() {
     overrides.parameters.insert(
         parameter_id.clone(),
         ParameterOverride {
-            expression: None,
             value: Some(number(20.0)),
+            ..ParameterOverride::new()
         },
     );
-    ir.design.configurations.push(DesignConfiguration {
-        id: configuration,
-        scope: definition,
-        name: None,
-        position: None,
-        parent: None,
-        comment: None,
+    ir.design.configurations.push(DesignConfiguration::new(
+        configuration,
+        definition,
         overrides,
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    });
+    ));
     for expected in [20.0, 30.0] {
         ir.design.configurations[0]
             .overrides

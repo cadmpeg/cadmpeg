@@ -18,7 +18,6 @@ use cadmpeg_ir::pmi::TextStyle;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::shape::MILLIMETRES_PER_METRE;
 use super::walk::{Instance, Record, Shell, TextFont, UserDataKind, WalkError, Walker};
 use crate::dialect::Grammar;
 
@@ -259,12 +258,20 @@ impl DecodedFont {
         let style = TextStyle {
             height: self.height_mm.and_then(PositiveLength::new),
             font_family: self.family.clone(),
+            ..TextStyle::new()
         };
         (!style.is_empty()).then_some(style)
     }
 }
 
-pub(super) fn apply_text_font(font: &TextFont<'_>, version: (u16, u16), base: &mut DecodedFont) {
+/// Applies a font record to `base`. `unit_scale` is the millimetres per unit of
+/// the space that the text stands in.
+pub(super) fn apply_text_font(
+    font: &TextFont<'_>,
+    version: (u16, u16),
+    unit_scale: f64,
+    base: &mut DecodedFont,
+) {
     let mut view = View::over_retained(font.operands);
     let enabled = font.mask & font.value;
     if enabled & 1 != 0 {
@@ -285,7 +292,7 @@ pub(super) fn apply_text_font(font: &TextFont<'_>, version: (u16, u16), base: &m
             && size.is_finite()
             && size > 0.0
         {
-            base.height_mm = Some(f64::from(size) * MILLIMETRES_PER_METRE);
+            base.height_mm = Some(f64::from(size) * unit_scale);
         }
     }
     if enabled & 4 != 0 && view.take(5).is_none() {

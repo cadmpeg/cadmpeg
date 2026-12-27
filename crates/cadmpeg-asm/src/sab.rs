@@ -255,11 +255,21 @@ impl SymStr {
     /// Intern `s` against the static ASM/ACIS identifier table or box it.
     #[must_use]
     pub fn intern(s: &str) -> Self {
-        if let Some(static_str) = static_ident(s) {
+        if let Some(static_str) = static_ident_bytes(s.as_bytes()) {
             Self(SymInner::Static(static_str))
         } else {
             Self(SymInner::Owned(Box::from(s)))
         }
+    }
+
+    /// Intern raw UTF-8 identifier bytes against the static ASM/ACIS table
+    /// without running UTF-8 validation on known static ASCII hits.
+    pub fn intern_bytes(bytes: &[u8]) -> Result<Self, std::str::Utf8Error> {
+        if let Some(static_str) = static_ident_bytes(bytes) {
+            return Ok(Self(SymInner::Static(static_str)));
+        }
+        let text = std::str::from_utf8(bytes)?;
+        Ok(Self(SymInner::Owned(Box::from(text))))
     }
 
     /// Borrow as `&str`.
@@ -273,106 +283,168 @@ impl SymStr {
     }
 }
 
+#[inline]
 fn static_ident(s: &str) -> Option<&'static str> {
-    match s {
-        "nubs" => Some("nubs"),
-        "nurbs" => Some("nurbs"),
-        "full" => Some("full"),
-        "summary" => Some("summary"),
-        "forward" => Some("forward"),
-        "reversed" => Some("reversed"),
-        "forward_v" => Some("forward_v"),
-        "reversed_v" => Some("reversed_v"),
-        "single" => Some("single"),
-        "double" => Some("double"),
-        "unknown" => Some("unknown"),
-        "in" => Some("in"),
-        "out" => Some("out"),
-        "both" => Some("both"),
-        "free" => Some("free"),
-        "connected" => Some("connected"),
-        "unconnected" => Some("unconnected"),
-        "open" => Some("open"),
-        "closed" => Some("closed"),
-        "periodic" => Some("periodic"),
-        "non_periodic" => Some("non_periodic"),
-        "null_bs" => Some("null_bs"),
-        "nil" => Some("nil"),
-        "null" => Some("null"),
-        "none" => Some("none"),
-        "T" => Some("T"),
-        "F" => Some("F"),
-        "I" => Some("I"),
-        "true" => Some("true"),
-        "false" => Some("false"),
-        "exactcur" => Some("exactcur"),
-        "intcur" => Some("intcur"),
-        "lawintcur" => Some("lawintcur"),
-        "parcur" => Some("parcur"),
-        "projcur" => Some("projcur"),
-        "compcur" => Some("compcur"),
-        "surfintcur" => Some("surfintcur"),
-        "ss_int_cur" => Some("ss_int_cur"),
-        "pcur" => Some("pcur"),
-        "spl_sur" => Some("spl_sur"),
-        "rot_sur" => Some("rot_sur"),
-        "skin_sur" => Some("skin_sur"),
-        "sweep_sur" => Some("sweep_sur"),
-        "offset_sur" => Some("offset_sur"),
-        "blend_sur" => Some("blend_sur"),
-        "pipe_sur" => Some("pipe_sur"),
-        "cone" => Some("cone"),
-        "plane" => Some("plane"),
-        "sphere" => Some("sphere"),
-        "torus" => Some("torus"),
-        "straight" => Some("straight"),
-        "ellipse" => Some("ellipse"),
-        "helix" => Some("helix"),
-        "helix_cur" => Some("helix_cur"),
-        "bs2" => Some("bs2"),
-        "bs3" => Some("bs3"),
-        "same" => Some("same"),
-        "opposite" => Some("opposite"),
-        "positive" => Some("positive"),
-        "negative" => Some("negative"),
-        "approx" => Some("approx"),
-        "exact" => Some("exact"),
-        "manifold" => Some("manifold"),
-        "non_manifold" => Some("non_manifold"),
-        "solid" => Some("solid"),
-        "sheet" => Some("sheet"),
-        "body" => Some("body"),
-        "lump" => Some("lump"),
-        "shell" => Some("shell"),
-        "subshell" => Some("subshell"),
-        "face" => Some("face"),
-        "loop" => Some("loop"),
-        "wire" => Some("wire"),
-        "coedge" => Some("coedge"),
-        "edge" => Some("edge"),
-        "vertex" => Some("vertex"),
-        "point" => Some("point"),
-        "transform" => Some("transform"),
-        "wcs" => Some("wcs"),
-        "eyepoint" => Some("eyepoint"),
-        "curve" => Some("curve"),
-        "surface" => Some("surface"),
-        "attrib" => Some("attrib"),
-        "entity" => Some("entity"),
-        "copy" => Some("copy"),
-        "merge" => Some("merge"),
-        "split" => Some("split"),
-        "delete" => Some("delete"),
-        "create" => Some("create"),
-        "modify" => Some("modify"),
-        "delta" => Some("delta"),
-        "state" => Some("state"),
-        "history" => Some("history"),
-        "default" => Some("default"),
-        "all" => Some("all"),
-        "any" => Some("any"),
-        "u" => Some("u"),
-        "v" => Some("v"),
+    static_ident_bytes(s.as_bytes())
+}
+
+fn static_ident_bytes(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        b"nubs" => Some("nubs"),
+        b"nurbs" => Some("nurbs"),
+        b"ref" => Some("ref"),
+        b"full" => Some("full"),
+        b"summary" => Some("summary"),
+        b"forward" => Some("forward"),
+        b"reversed" => Some("reversed"),
+        b"forward_v" => Some("forward_v"),
+        b"reversed_v" => Some("reversed_v"),
+        b"forward_u" => Some("forward_u"),
+        b"reversed_u" => Some("reversed_u"),
+        b"single" => Some("single"),
+        b"double" => Some("double"),
+        b"unknown" => Some("unknown"),
+        b"in" => Some("in"),
+        b"out" => Some("out"),
+        b"both" => Some("both"),
+        b"free" => Some("free"),
+        b"connected" => Some("connected"),
+        b"unconnected" => Some("unconnected"),
+        b"open" => Some("open"),
+        b"closed" => Some("closed"),
+        b"open_u" => Some("open_u"),
+        b"open_v" => Some("open_v"),
+        b"closed_u" => Some("closed_u"),
+        b"closed_v" => Some("closed_v"),
+        b"periodic" => Some("periodic"),
+        b"periodic_u" => Some("periodic_u"),
+        b"periodic_v" => Some("periodic_v"),
+        b"non_periodic" => Some("non_periodic"),
+        b"singular_u" => Some("singular_u"),
+        b"singular_v" => Some("singular_v"),
+        b"non_singular" => Some("non_singular"),
+        b"null_bs" => Some("null_bs"),
+        b"nullbs" => Some("nullbs"),
+        b"nil" => Some("nil"),
+        b"null" => Some("null"),
+        b"none" => Some("none"),
+        b"T" => Some("T"),
+        b"F" => Some("F"),
+        b"I" => Some("I"),
+        b"true" => Some("true"),
+        b"false" => Some("false"),
+        b"exactcur" => Some("exactcur"),
+        b"exact_int_cur" => Some("exact_int_cur"),
+        b"intcur" => Some("intcur"),
+        b"lawintcur" => Some("lawintcur"),
+        b"law_int_cur" => Some("law_int_cur"),
+        b"parcur" => Some("parcur"),
+        b"par_int_cur" => Some("par_int_cur"),
+        b"projcur" => Some("projcur"),
+        b"proj_int_cur" => Some("proj_int_cur"),
+        b"compcur" => Some("compcur"),
+        b"comp_int_cur" => Some("comp_int_cur"),
+        b"surfintcur" => Some("surfintcur"),
+        b"surf_int_cur" => Some("surf_int_cur"),
+        b"int_int_cur" => Some("int_int_cur"),
+        b"ss_int_cur" => Some("ss_int_cur"),
+        b"subset_int_cur" => Some("subset_int_cur"),
+        b"subsetintcur" => Some("subsetintcur"),
+        b"blend_int_cur" => Some("blend_int_cur"),
+        b"bldcur" => Some("bldcur"),
+        b"spring_int_cur" => Some("spring_int_cur"),
+        b"blndsprngcur" => Some("blndsprngcur"),
+        b"off_int_cur" => Some("off_int_cur"),
+        b"offintcur" => Some("offintcur"),
+        b"offset_int_cur" => Some("offset_int_cur"),
+        b"offsetintcur" => Some("offsetintcur"),
+        b"off_surf_int_cur" => Some("off_surf_int_cur"),
+        b"offsurfintcur" => Some("offsurfintcur"),
+        b"para_silh_int_cur" => Some("para_silh_int_cur"),
+        b"parasil" => Some("parasil"),
+        b"skin_int_cur" => Some("skin_int_cur"),
+        b"d5c2_cur" => Some("d5c2_cur"),
+        b"surfcur" => Some("surfcur"),
+        b"exp_par_cur" => Some("exp_par_cur"),
+        b"exppc" => Some("exppc"),
+        b"pcur" => Some("pcur"),
+        b"spl_sur" => Some("spl_sur"),
+        b"rot_sur" => Some("rot_sur"),
+        b"rot_spl_sur" => Some("rot_spl_sur"),
+        b"skin_sur" => Some("skin_sur"),
+        b"skin_spl_sur" => Some("skin_spl_sur"),
+        b"sweep_sur" => Some("sweep_sur"),
+        b"sweep_spl_sur" => Some("sweep_spl_sur"),
+        b"offset_sur" => Some("offset_sur"),
+        b"off_spl_sur" => Some("off_spl_sur"),
+        b"blend_sur" => Some("blend_sur"),
+        b"var_blend_spl_sur" => Some("var_blend_spl_sur"),
+        b"rb_blend_spl_sur" => Some("rb_blend_spl_sur"),
+        b"chamfer_spl_sur" => Some("chamfer_spl_sur"),
+        b"loft_spl_sur" => Some("loft_spl_sur"),
+        b"net_spl_sur" => Some("net_spl_sur"),
+        b"pipe_sur" => Some("pipe_sur"),
+        b"pipe_spl_sur" => Some("pipe_spl_sur"),
+        b"cone" => Some("cone"),
+        b"plane" => Some("plane"),
+        b"sphere" => Some("sphere"),
+        b"torus" => Some("torus"),
+        b"straight" => Some("straight"),
+        b"ellipse" => Some("ellipse"),
+        b"helix" => Some("helix"),
+        b"helix_cur" => Some("helix_cur"),
+        b"helix_int_cur" => Some("helix_int_cur"),
+        b"bs2" => Some("bs2"),
+        b"bs3" => Some("bs3"),
+        b"same" => Some("same"),
+        b"opposite" => Some("opposite"),
+        b"positive" => Some("positive"),
+        b"negative" => Some("negative"),
+        b"approx" => Some("approx"),
+        b"exact" => Some("exact"),
+        b"manifold" => Some("manifold"),
+        b"non_manifold" => Some("non_manifold"),
+        b"solid" => Some("solid"),
+        b"sheet" => Some("sheet"),
+        b"body" => Some("body"),
+        b"lump" => Some("lump"),
+        b"shell" => Some("shell"),
+        b"subshell" => Some("subshell"),
+        b"face" => Some("face"),
+        b"loop" => Some("loop"),
+        b"wire" => Some("wire"),
+        b"coedge" => Some("coedge"),
+        b"edge" => Some("edge"),
+        b"vertex" => Some("vertex"),
+        b"point" => Some("point"),
+        b"transform" => Some("transform"),
+        b"wcs" => Some("wcs"),
+        b"eyepoint" => Some("eyepoint"),
+        b"curve" => Some("curve"),
+        b"surface" => Some("surface"),
+        b"attrib" => Some("attrib"),
+        b"entity" => Some("entity"),
+        b"copy" => Some("copy"),
+        b"merge" => Some("merge"),
+        b"split" => Some("split"),
+        b"delete" => Some("delete"),
+        b"create" => Some("create"),
+        b"modify" => Some("modify"),
+        b"delta" => Some("delta"),
+        b"state" => Some("state"),
+        b"history" => Some("history"),
+        b"default" => Some("default"),
+        b"all" => Some("all"),
+        b"any" => Some("any"),
+        b"u" => Some("u"),
+        b"v" => Some("v"),
+        b"interior" => Some("interior"),
+        b"exterior" => Some("exterior"),
+        b"coincident" => Some("coincident"),
+        b"tangent" => Some("tangent"),
+        b"normal" => Some("normal"),
+        b"null_surface" => Some("null_surface"),
+        b"null_curve" => Some("null_curve"),
         _ => None,
     }
 }
@@ -1052,6 +1124,20 @@ impl<'a> RawIdent<'a> {
         self.utf8(self.bytes)
     }
 
+    #[inline]
+    pub(crate) fn intern(&self) -> Result<SymStr, StreamError> {
+        SymStr::intern_bytes(self.bytes).map_err(|error| StreamError {
+            format: StreamFormat::Binary,
+            offset: self.offset + error.valid_up_to(),
+            reason: format!("payload for tag {:#04x} is not valid UTF-8", self.tag),
+        })
+    }
+
+    #[inline]
+    pub(crate) fn is_bspline_marker(&self) -> bool {
+        self.bytes == b"nubs" || self.bytes == b"nurbs"
+    }
+
     fn interned(&self) -> Result<Option<(&'a str, u32)>, StreamError> {
         let Some(split) = self.bytes.len().checked_sub(5) else {
             return Ok(None);
@@ -1377,7 +1463,7 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
 
 struct NameTable<'a> {
     enabled: bool,
-    entries: crate::brep::FastMap<u32, &'a str>,
+    entries: crate::fast_hash::FastMap<u32, &'a str>,
 }
 
 impl<'a> NameTable<'a> {
@@ -1724,6 +1810,7 @@ pub(crate) struct RecordScanner<'b> {
     parts: Vec<&'b str>,
     embedded: Vec<&'b str>,
     name: String,
+    header_len: u16,
 }
 
 impl<'b> RecordScanner<'b> {
@@ -1753,12 +1840,19 @@ impl<'b> RecordScanner<'b> {
             parts: Vec::new(),
             embedded: Vec::new(),
             name: String::new(),
+            header_len: 0,
         })
     }
 
     /// The name of the record that the last [`Self::scan`] read.
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Byte length of the record header up to the first payload byte when the
+    /// header ended with an `Ident` and fit in `u16`, else `0`.
+    pub(crate) const fn header_len(&self) -> u16 {
+        self.header_len
     }
 
     /// Read the record at `start`, giving its payload to `sink`.
@@ -1771,6 +1865,7 @@ impl<'b> RecordScanner<'b> {
         self.parts.clear();
         self.embedded.clear();
         self.name.clear();
+        self.header_len = 0;
         let mut pos = start;
         let mut depth = 0usize;
         let mut name_done = false;
@@ -1803,6 +1898,9 @@ impl<'b> RecordScanner<'b> {
                     name_done = true;
                     if self.parts.first() == Some(&"delta_state") {
                         return Ok(RecordScan::HistoryBoundary);
+                    }
+                    if let Ok(len) = u16::try_from(pos - start) {
+                        self.header_len = len;
                     }
                     continue;
                 }
@@ -2675,7 +2773,7 @@ fn frame_impl_wide<const WIDE: bool>(
     let mut index = 0usize;
     let mut names = NameTable {
         enabled: intern_names,
-        entries: crate::brep::FastMap::default(),
+        entries: crate::fast_hash::FastMap::default(),
     };
 
     let mut name_parts: Vec<&str> = Vec::with_capacity(8);

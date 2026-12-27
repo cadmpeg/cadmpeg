@@ -17,8 +17,8 @@ use cadmpeg_f3d_native::history_records::CachedRecordArchive;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition,
 };
-use cadmpeg_ir::index::FastBuildHasher;
-use std::collections::{BTreeMap, BTreeSet};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
@@ -461,23 +461,24 @@ fn bind_with_source(
         let versions = walker.versions();
         stats.full_records += versions.len();
         if let Some(index) = newer_index {
-            let changed: Slots = views[index]
-                .changes
-                .iter()
-                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
-                .filter(|slot| {
-                    match (
-                        binder.live_record_at(*slot),
-                        versions
-                            .get(*slot)
-                            .and_then(|revision| source.get(revision)),
-                    ) {
-                        (Some(current), Some(next)) => !current.same_identity(next),
-                        (None, None) => false,
-                        _ => true,
-                    }
-                })
-                .collect();
+            let changed: Slots = sorted_slots(
+                views[index]
+                    .changes
+                    .iter()
+                    .map(|change| change.slot())
+                    .filter(|slot| {
+                        match (
+                            binder.live_record_at(*slot),
+                            versions
+                                .get(*slot)
+                                .and_then(|revision| source.get(revision)),
+                        ) {
+                            (Some(current), Some(next)) => !current.same_identity(next),
+                            (None, None) => false,
+                            _ => true,
+                        }
+                    }),
+            );
             stats.steps += 1;
             let (older_rows, newer_rows) = match binder.incremental(
                 ctx,
@@ -676,7 +677,14 @@ fn same_tokens(left: &[Token], right: &[Token]) -> bool {
             .all(|(left, right)| same_token(left, right))
 }
 
-type Slots = BTreeSet<i64>;
+type Slots = Vec<i64>;
+
+fn sorted_slots(slots: impl IntoIterator<Item = i64>) -> Slots {
+    let mut out: Vec<i64> = slots.into_iter().collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
 
 fn sorted_mark_i64(slots: &MarkSet<SlotId>, interner: &SlotInterner) -> Vec<i64> {
     let mut out: Vec<i64> = slots.items().iter().map(|&id| interner.slot(id)).collect();
@@ -2665,23 +2673,24 @@ fn plan_steps_parallel(
             versions.apply_undo(&states[index]);
             stats.full_records += versions.len();
             let left = work_left.checked_sub(total_work)?;
-            let changed: Slots = states[index]
-                .changes
-                .iter()
-                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
-                .filter(|slot| {
-                    match (
-                        binder.live_record_at(*slot),
-                        versions
-                            .get(*slot)
-                            .and_then(|revision| source.get(revision)),
-                    ) {
-                        (Some(current), Some(next)) => !current.same_identity(next),
-                        (None, None) => false,
-                        _ => true,
-                    }
-                })
-                .collect();
+            let changed: Slots = sorted_slots(
+                states[index]
+                    .changes
+                    .iter()
+                    .map(|change| change.slot())
+                    .filter(|slot| {
+                        match (
+                            binder.live_record_at(*slot),
+                            versions
+                                .get(*slot)
+                                .and_then(|revision| source.get(revision)),
+                        ) {
+                            (Some(current), Some(next)) => !current.same_identity(next),
+                            (None, None) => false,
+                            _ => true,
+                        }
+                    }),
+            );
             stats.steps += 1;
             let diff: Vec<(i64, Option<i64>)> = changed
                 .iter()
@@ -2760,23 +2769,24 @@ fn plan_steps_serial(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'_>) -
         stats.full_records += versions.len();
         let left = work_left - total_work;
         let cost = if let Some(index) = newer_index {
-            let changed: Slots = states[index]
-                .changes
-                .iter()
-                .filter_map(|change| change.new_ref().or_else(|| change.old_ref()))
-                .filter(|slot| {
-                    match (
-                        binder.live_record_at(*slot),
-                        versions
-                            .get(*slot)
-                            .and_then(|revision| source.get(revision)),
-                    ) {
-                        (Some(current), Some(next)) => !current.same_identity(next),
-                        (None, None) => false,
-                        _ => true,
-                    }
-                })
-                .collect();
+            let changed: Slots = sorted_slots(
+                states[index]
+                    .changes
+                    .iter()
+                    .map(|change| change.slot())
+                    .filter(|slot| {
+                        match (
+                            binder.live_record_at(*slot),
+                            versions
+                                .get(*slot)
+                                .and_then(|revision| source.get(revision)),
+                        ) {
+                            (Some(current), Some(next)) => !current.same_identity(next),
+                            (None, None) => false,
+                            _ => true,
+                        }
+                    }),
+            );
             stats.steps += 1;
             let diff: Vec<(i64, Option<i64>)> = changed
                 .iter()
@@ -3034,7 +3044,7 @@ fn try_bind_parallel(
     env: &ParallelBindEnv<'_>,
     planned: Planned,
 ) -> Option<Statistics> {
-    const WAVE_RECORD_BUDGET: usize = 200_000;
+    const WAVE_RECORD_BUDGET: u64 = 200_000;
     let ParallelBindEnv {
         source,
         bytes,
@@ -3123,19 +3133,14 @@ fn try_bind_parallel(
     let mut traces: Vec<StepFork> = Vec::with_capacity(total_plans);
     let mut remaining_plans = plans;
     while !remaining_plans.is_empty() {
-        let mut wave_records = 0usize;
-        let mut wave_len = 0usize;
-        for plan in &remaining_plans {
-            let count = plan.decoded_record_count();
-            let Some(next_records) = wave_records.checked_add(count) else {
-                break;
-            };
-            if wave_len > 0 && next_records > WAVE_RECORD_BUDGET {
-                break;
-            }
-            wave_records = next_records;
-            wave_len += 1;
-        }
+        let wave_len = cadmpeg_core::decode::wave_ranges(
+            &remaining_plans,
+            usize::MAX,
+            WAVE_RECORD_BUDGET,
+            |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
+        )
+        .next()
+        .map_or(0, |wave| wave.len());
         let rest = remaining_plans.split_off(wave_len);
         let wave = std::mem::replace(&mut remaining_plans, rest);
         let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =
@@ -3931,11 +3936,12 @@ impl<'a, 'w> Binder<'a, 'w> {
     fn resolution_changes(&mut self, changed: &Slots, versions: &FastMap<i64, i64>) -> Slots {
         let ids = self.intern_slots(changed.iter().copied()).unwrap();
         self.resolution_changes_into(&ids, versions);
-        self.expanded_scratch
-            .items()
-            .iter()
-            .map(|&id| self.interner.slot(id))
-            .collect()
+        sorted_slots(
+            self.expanded_scratch
+                .items()
+                .iter()
+                .map(|&id| self.interner.slot(id)),
+        )
     }
 
     fn ensure_def_starts(&mut self) {
@@ -4001,12 +4007,12 @@ impl<'a, 'w> Binder<'a, 'w> {
             #[cfg(test)]
             {
                 let reference = self.resolution_changes_full_set(changed, versions);
-                let actual: Slots = self
-                    .expanded_scratch
-                    .items()
-                    .iter()
-                    .map(|&id| self.interner.slot(id))
-                    .collect();
+                let actual: Slots = sorted_slots(
+                    self.expanded_scratch
+                        .items()
+                        .iter()
+                        .map(|&id| self.interner.slot(id)),
+                );
                 assert_eq!(actual, reference);
             }
             return;
@@ -4091,8 +4097,8 @@ impl<'a, 'w> Binder<'a, 'w> {
             }
             ci += 1;
         }
-        let mut out: Slots = changed.iter().map(|&id| self.interner.slot(id)).collect();
-        let mut users: BTreeMap<i64, Slots> = BTreeMap::new();
+        let mut out: FastSet<i64> = changed.iter().map(|&id| self.interner.slot(id)).collect();
+        let mut users: FastMap<i64, Vec<i64>> = FastMap::default();
         let resolution = |references: &[Option<usize>], defs: &[(i64, usize)]| -> Vec<_> {
             references
                 .iter()
@@ -4111,7 +4117,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 out.insert(slot);
             }
             for &(owner, _) in before.iter().chain(&after).flatten() {
-                users.entry(owner).or_default().insert(slot);
+                users.entry(owner).or_default().push(slot);
             }
         }
         let mut pending: Vec<_> = out.iter().copied().collect();
@@ -4122,7 +4128,7 @@ impl<'a, 'w> Binder<'a, 'w> {
                 }
             }
         }
-        out
+        sorted_slots(out)
     }
 
     fn rebuild_units(&mut self) {

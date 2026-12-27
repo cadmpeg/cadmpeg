@@ -7,7 +7,7 @@
 //! does not read stays unresolved and adds `sheet-metal.base-tab-unread`.
 //! Stored lengths are metres; the design states millimetres.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -23,17 +23,17 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 
-use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{
-    entity_pick_filter, is, slot, FeatureSlots, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
-};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::{entity_pick_filter, nonnegative_length, positive_length, slot, FeatureSlots};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{tab_profiles, BASE_TAB_FUNCTION, INSERT_BEND_FUNCTION, TAB_FUNCTION};
+use crate::slots::ScalarSlot::{Double, Measure};
+use crate::slots::{is, SIDE_AGAINST, SIDE_ALONG};
+use crate::units::MM_PER_M;
 use cadmpeg_ir::design::ops::sheet_metal::RadiusSide;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
@@ -107,85 +107,81 @@ fn decode_key(key: u32) -> Option<TableKey> {
 
 struct Table {
     sheet_metal: Variables,
-    density: Option<(f64, u16)>,
+    /// The density and its unit type, or why its record does not read.
+    density: Result<Option<(f64, u16)>, String>,
+    /// Why each other record that does not read is left out.
+    unread: Vec<String>,
 }
 
 fn read_table(bytes: &[u8]) -> Result<Table, String> {
-    let count = View::u32_le_at(bytes, header::COUNT)
-        .ok_or_else(|| "the table has no record count".to_owned())?;
     let version = View::u32_le_at(bytes, header::VERSION)
         .ok_or_else(|| "the table has no version".to_owned())?;
     if version != header::VERSION_VALUE {
         return Err(format!("the table version {version} is not 1"));
     }
-    let count = usize::try_from(count).map_err(|_| "the record count is too large".to_owned())?;
-    let body = bytes
-        .len()
-        .checked_sub(header::LEN)
-        .ok_or_else(|| "the table is shorter than its header".to_owned())?;
-    if count > body / record::LEN {
-        return Err(format!(
-            "the table states {count} record(s) and holds {body} byte(s) of records"
+    let count = View::u32_le_at(bytes, header::COUNT)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(|| "the table has no record count".to_owned())?;
+    let (rows, _) = bytes[header::LEN..].as_chunks::<{ record::LEN }>();
+    let mut table = Table {
+        sheet_metal: [None; SLOTS],
+        density: Ok(None),
+        unread: Vec::new(),
+    };
+    if count > rows.len() {
+        table.unread.push(format!(
+            "the table states {count} record(s) and holds {}",
+            rows.len()
         ));
     }
-    let mut found: Variables = [None; SLOTS];
-    let mut density = None;
-    let mut seen_physical = 0_u32;
-    for ordinal in 0..count {
-        let at = header::LEN + ordinal * record::LEN;
-        let _index = View::u32_le_at(bytes, at + record::INDEX)
-            .ok_or_else(|| "a record is truncated".to_owned())?;
-        let key = View::u32_le_at(bytes, at + record::KEY)
-            .ok_or_else(|| "a record is truncated".to_owned())?;
-        let object = View::u32_le_at(bytes, at + record::OBJECT)
-            .ok_or_else(|| "a record is truncated".to_owned())?;
-        let unit = View::u16_le_at(bytes, at + record::UNIT)
-            .ok_or_else(|| "a record is truncated".to_owned())?;
-        let reserved = View::u16_le_at(bytes, at + record::RESERVED)
-            .ok_or_else(|| "a record is truncated".to_owned())?;
-        let Some(decoded_key) = decode_key(key) else {
-            return Err(format!("record {ordinal} does not match the record layout"));
-        };
-        if object == 0 || !UNIT_TYPES.contains(&unit) || reserved != record::RESERVED_VALUE {
-            return Err(format!("record {ordinal} does not match the record layout"));
-        }
-        let value = View::f64_le_at(bytes, at + record::VALUE)
-            .filter(|value| value.is_finite())
-            .ok_or_else(|| format!("record {ordinal} does not hold a finite value"))?;
-        match decoded_key {
-            TableKey::Physical(id) => {
-                let bit = 1_u32 << id;
-                if seen_physical & bit != 0 {
-                    return Err(format!("physical key {key:#x} is listed twice"));
-                }
-                seen_physical |= bit;
-                if id == PHYS_DENSITY {
-                    density = Some((value, unit));
+    let mut seen_physical = BTreeSet::new();
+    for (ordinal, row) in rows.iter().take(count).enumerate() {
+        let key = View::u32_le_at(row, record::KEY).and_then(decode_key);
+        let value = table_value(row).ok_or_else(|| format!("record {ordinal} does not read"));
+        match (key, value) {
+            (Some(TableKey::Physical(PHYS_DENSITY)), value) => {
+                if seen_physical.insert(PHYS_DENSITY) {
+                    table.density = value.map(Some);
+                } else {
+                    table.unread.push("the density is listed twice".to_owned());
                 }
             }
-            TableKey::SheetMetal(id) => {
-                let Some(slot) = found.get_mut(id) else {
-                    continue;
-                };
-                if slot.replace(value).is_some() {
-                    return Err(format!("sheet-metal key {key:#x} is listed twice"));
+            (_, Err(reason)) => table.unread.push(reason),
+            (None, Ok(_)) => table
+                .unread
+                .push(format!("record {ordinal} has an unknown key")),
+            (Some(TableKey::Physical(id)), Ok(_)) => {
+                if !seen_physical.insert(id) {
+                    table
+                        .unread
+                        .push(format!("the physical variable {id} is listed twice"));
                 }
             }
-            TableKey::Other => {}
+            (Some(TableKey::SheetMetal(id)), Ok((value, _))) => match &mut table.sheet_metal[id] {
+                Some(_) => table
+                    .unread
+                    .push(format!("the sheet-metal variable {id} is listed twice")),
+                slot => *slot = Some(value),
+            },
+            (Some(TableKey::Other), Ok(_)) => {}
         }
     }
-    Ok(Table {
-        sheet_metal: found,
-        density,
-    })
+    Ok(table)
 }
 
-fn variables(bytes: &[u8]) -> Result<Variables, String> {
-    read_table(bytes).map(|table| table.sheet_metal)
+/// The finite value and the unit type of a record with the stored layout.
+fn table_value(row: &[u8]) -> Option<(f64, u16)> {
+    let unit = View::u16_le_at(row, record::UNIT)?;
+    let value = View::f64_le_at(row, record::VALUE)?;
+    (View::u32_le_at(row, record::OBJECT)? != 0
+        && UNIT_TYPES.contains(&unit)
+        && View::u16_le_at(row, record::RESERVED)? == record::RESERVED_VALUE
+        && value.is_finite())
+    .then_some((value, unit))
 }
 
 pub(crate) fn density(bytes: &[u8]) -> Result<Option<f64>, String> {
-    match read_table(bytes)?.density {
+    match read_table(bytes)?.density? {
         None => Ok(None),
         Some((density, UNIT_DENSITY)) => Ok(Some(density)),
         Some(_) => Err("the density record has another unit type".into()),
@@ -194,10 +190,6 @@ pub(crate) fn density(bytes: &[u8]) -> Result<Option<f64>, String> {
 
 fn millimetres(metres: f64) -> Option<Length> {
     Length::new(metres * MM_PER_M)
-}
-
-fn positive(metres: f64) -> Option<Dimension<PositiveLength>> {
-    PositiveLength::new(metres * MM_PER_M).map(Dimension::Literal)
 }
 
 fn option_key(name: &str) -> Option<CodecName> {
@@ -212,13 +204,13 @@ fn rule(
     let Some(thickness) = values[THICKNESS] else {
         return Ok(None);
     };
-    let thickness = positive(thickness)
-        .ok_or_else(|| format!("the material thickness {thickness} is not positive"))?;
-    let radius = values[BEND_RADIUS]
-        .and_then(|metres| NonNegativeLength::new(metres * MM_PER_M))
-        .map(Dimension::Literal);
-    let width = values[RELIEF_WIDTH].and_then(positive);
-    let depth = values[RELIEF_LENGTH].and_then(positive);
+    let thickness = positive_length(thickness, "material thickness")?;
+    let radius =
+        values[BEND_RADIUS].and_then(|metres| nonnegative_length(metres, "bend radius").ok());
+    let relief =
+        |index: usize| values[index].and_then(|metres| positive_length(metres, "relief size").ok());
+    let width = relief(RELIEF_WIDTH);
+    let depth = relief(RELIEF_LENGTH);
     let mut unstated = Vec::new();
     if let (None, Some(value)) = (&radius, values[BEND_RADIUS]) {
         losses.push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(format!(
@@ -240,10 +232,9 @@ fn rule(
         }
     }
     let relief = (width.is_some() || depth.is_some()).then_some(Relief {
-        shape: None,
         width,
-        width_ratio: None,
         depth,
+        ..Relief::new()
     });
     let method = values[BEND_METHOD];
     let allowance = match (method, values[NEUTRAL_FACTOR]) {
@@ -313,19 +304,20 @@ fn rule(
         }
     }
     Ok(Some(SheetMetalRule {
-        id: rule_id(),
-        scope: scope.clone(),
-        name: None,
         thickness: Some(thickness),
-        bend: BendSpec {
-            radius_side: radius.is_some().then_some(RadiusSide::Inside),
-            radius,
-            relief,
-        },
         allowance,
         native_options,
         source_settings,
-        native_ref: None,
+        ..SheetMetalRule::new(
+            rule_id(),
+            scope.clone(),
+            BendSpec {
+                radius_side: radius.is_some().then_some(RadiusSide::Inside),
+                radius,
+                relief,
+                ..BendSpec::new()
+            },
+        )
     }))
 }
 
@@ -350,7 +342,16 @@ pub(crate) fn project_rule<'a>(
         }
     };
     let mut notes = Vec::new();
-    match variables(stream.window()).and_then(|values| rule(&values, definition, &mut notes)) {
+    let table = read_table(stream.window());
+    if let Ok(Table { unread, .. }) = &table {
+        if !unread.is_empty() {
+            losses.push(SolidEdgeLossCode::SheetMetalRuleUnread.note(format!(
+                "records of the {STREAM} stream are left out: {}",
+                unread.join("; ")
+            )));
+        }
+    }
+    match table.and_then(|table| rule(&table.sheet_metal, definition, &mut notes)) {
         Ok(Some(rule)) => {
             ctx.charge_entities(1, "project Solid Edge sheet-metal rule")?;
             losses.extend(notes);
@@ -387,8 +388,7 @@ fn wall(
     };
     let slots = FeatureSlots::new(cluster, types, object, end);
     let thickness = slots.scalar(thickness_after, "thickness", Double)?;
-    let thickness =
-        positive(thickness).ok_or_else(|| format!("the thickness {thickness} is not positive"))?;
+    let thickness = positive_length(thickness, "thickness")?;
     let side_raw = slots.scalar(side_after, "side", Double)?;
     let mut native_options = BTreeMap::new();
     let side = if is_tab {
@@ -404,7 +404,8 @@ fn wall(
         return Err(format!("the side value {side_raw} is not 1 or 2"));
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Wall {
+        native_options,
+        ..SheetMetal::new(SheetMetalKind::Wall {
             profile: selection,
             thickness: Some(thickness),
             side,
@@ -413,10 +414,7 @@ fn wall(
                 .sheet_metal_rules
                 .first()
                 .map(|rule| rule.id.clone()),
-        },
-        allowance: None,
-        native_options,
-        source_settings: BTreeMap::new(),
+        })
     })))
 }
 
@@ -530,14 +528,12 @@ fn insert_bend(
         _ => return Err("the insert-bend profile states more than one line".to_owned()),
     };
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let radius_metres = slots.scalar(
+    let radius = slots.scalar(
         crate::layout::insert_bend_slots::RADIUS,
         "bend radius",
         Double,
     )?;
-    let radius = NonNegativeLength::new(radius_metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the bend radius {radius_metres} is not non-negative"))?;
+    let radius = nonnegative_length(radius, "bend radius")?;
     let angle_rad = slots.scalar(
         crate::layout::insert_bend_slots::ANGLE,
         "bend angle",
@@ -595,19 +591,19 @@ fn insert_bend(
             Err(reason) => unread_options.push(format!("{name}: {reason}")),
         }
     }
-    let line = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    let line = Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::new(vec![Picked::new(PickTarget::SketchEntity(
                 line_entity.id.clone(),
             ))])
             .map_err(|_| "the bend line selection is invalid".to_owned())?,
         ),
-        native: None,
-    };
+    );
     Ok((
         FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::Bend {
+            native_options,
+            ..SheetMetal::new(SheetMetalKind::Bend {
                 line,
                 angle: Some(angle),
                 radius: Some(radius),
@@ -616,10 +612,7 @@ fn insert_bend(
                 zone: None,
                 line_face: None,
                 fixed_side: None,
-            },
-            allowance: None,
-            native_options,
-            source_settings: BTreeMap::new(),
+            })
         })),
         unread_options,
     ))
@@ -677,4 +670,4 @@ pub(crate) mod hem;
 pub(crate) mod unfold;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -8,15 +8,16 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::disjoint_set::{root, union_to_least};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
-use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE, V3};
+use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{
     MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, NESTING_BBOX_SLACK_MM,
     PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
 };
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, dot, sub};
 
 const RAY_DIRECTIONS: [V3; 3] = [
     [0.371_5, 0.516_3, 0.770_1],
@@ -66,40 +67,19 @@ pub(super) struct Rewrite {
     pub(super) reversed_components: usize,
 }
 
-fn find(parent: &mut [u32], item: u32) -> Result<u32, MeshBrepError> {
-    let mut root = item;
-    while *parent.slot(to_usize(root)?)? != root {
-        root = *parent.slot(to_usize(root)?)?;
-    }
-    let mut walk = item;
-    while *parent.slot(to_usize(walk)?)? != root {
-        let next = *parent.slot(to_usize(walk)?)?;
-        *parent.slot_mut(to_usize(walk)?)? = root;
-        walk = next;
-    }
-    Ok(root)
-}
-
 pub(super) fn components(mesh: &Mesh, twin: &[u32]) -> Result<Nesting, MeshBrepError> {
     let count = mesh.tris.len();
-    let mut parent: Vec<u32> = (0..count).map(to_u32).collect::<Result<_, _>>()?;
+    let mut parent: Vec<usize> = (0..count).collect();
     for (he, &other) in twin.iter().enumerate() {
         if other != NONE {
-            let (a, b) = (
-                find(&mut parent, to_u32(he / 3)?)?,
-                find(&mut parent, to_u32(to_usize(other)? / 3)?)?,
-            );
-            if a != b {
-                *parent.slot_mut(to_usize(a.max(b))?)? = a.min(b);
-            }
+            union_to_least(&mut parent, he / 3, to_usize(other)? / 3);
         }
     }
     let mut component_of: Vec<u32> = (0..count).map(|_| NONE).collect();
     let mut index_of_root: Vec<u32> = (0..count).map(|_| NONE).collect();
     let mut list: Vec<Component> = Vec::new();
     for t in 0..count {
-        let root = to_usize(find(&mut parent, to_u32(t)?)?)?;
-        let slot = index_of_root.slot_mut(root)?;
+        let slot = index_of_root.slot_mut(root(&mut parent, t))?;
         if *slot == NONE {
             *slot = to_u32(list.len())?;
             list.push(Component {

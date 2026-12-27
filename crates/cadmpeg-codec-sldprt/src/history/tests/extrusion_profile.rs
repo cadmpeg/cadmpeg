@@ -204,7 +204,6 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
         .find(|feature| feature.name.as_deref() == Some("Boss"))
         .unwrap();
     let native = crate::test_support::native::sldprt_native(ir);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     for (slot, through_all) in [("0", true), ("1", false)] {
         let lane = native
             .feature_input_lanes
@@ -212,12 +211,10 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
             .find(|lane| lane.configuration.as_deref() == Some(slot))
             .unwrap();
         let ends = crate::resolved_features::terminations::extrusion_end_specs(
-            &ctx,
             &native.feature_histories,
             std::slice::from_ref(lane),
-            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
-        )
-        .unwrap();
+            &crate::design_read::WalkedStartTags::default(),
+        );
         let end = ends
             .get(
                 feature

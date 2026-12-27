@@ -75,6 +75,64 @@ fn definition_record(
 }
 
 #[test]
+fn instance_definition_record_crc_covers_empty_direct_range() {
+    for archive in [
+        ArchiveVersion::V5,
+        ArchiveVersion::V6,
+        ArchiveVersion::V7,
+        ArchiveVersion::V8,
+    ] {
+        let valid_record = definition_record(archive, [0x61; 16], 2, 0.001, 2, 0.001);
+        let valid_doc = bytes::document_with_definitions(
+            &archive.value().to_string(),
+            archive,
+            std::slice::from_ref(&valid_record),
+            &[],
+        );
+        let scan = crate::container::scan_owned(valid_doc).expect("valid definition record");
+        assert!(
+            !scan.warnings.iter().any(|warning| {
+                warning.code == Some(RhinoLossCode::IntegrityFailure)
+                    && warning.message.contains("0x20008076")
+            }),
+            "empty direct-range CRC must be accepted: {:?}",
+            scan.warnings
+        );
+        assert_eq!(scan.definitions.definitions.len(), 1);
+
+        // Replace the outer record CRC with a CRC computed over the nested class chunk body.
+        let mut wrong_crc_record = valid_record;
+        let outer =
+            crate::chunks::chunk_at(&wrong_crc_record, 0, wrong_crc_record.len(), archive, false)
+                .expect("outer instance-definition record chunk");
+        assert!(
+            !outer.body().is_empty(),
+            "nested class chunk must be nonempty"
+        );
+        let body_crc = crc32fast::hash(&wrong_crc_record[outer.body()]);
+        assert_ne!(body_crc, crc32fast::hash(&[]));
+        wrong_crc_record[outer.body().end..outer.body().end + 4]
+            .copy_from_slice(&body_crc.to_le_bytes());
+
+        let wrong_doc = bytes::document_with_definitions(
+            &archive.value().to_string(),
+            archive,
+            &[wrong_crc_record],
+            &[],
+        );
+        let wrong_scan = crate::container::scan_owned(wrong_doc).expect("scans with CRC warning");
+        assert!(
+            wrong_scan.warnings.iter().any(|warning| {
+                warning.code == Some(RhinoLossCode::IntegrityFailure)
+                    && warning.message.contains("0x20008076")
+            }),
+            "CRC covering nested class chunk must fail validation: {:?}",
+            wrong_scan.warnings
+        );
+    }
+}
+
+#[test]
 fn unit_scale_admission_preserves_redundant_bits_and_rejects_invalid_custom_scales() {
     for archive in [
         ArchiveVersion::V5,

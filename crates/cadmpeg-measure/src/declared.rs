@@ -151,18 +151,20 @@ pub(crate) fn findings_from_rows(
                     }
                 }
                 Finding {
-                    rule: cadmpeg_ir::rule_name!("measure/declared.declared-not-compared"),
-                    check: Check::DeclaredMeasure,
-                    severity: Severity::Warning,
-                    message: format!(
-                        "declared {} {} is not compared ({}): {}",
-                        quantity_description(measure),
-                        declared_text(&measure.quantity),
-                        unmeasured.code,
-                        unmeasured.message
-                    ),
                     entity: Some(measure.id.to_string()),
                     related,
+                    ..Finding::new(
+                        Check::DeclaredMeasure,
+                        cadmpeg_ir::rule_name!("measure/declared.declared-not-compared"),
+                        Severity::Warning,
+                        format!(
+                            "declared {} {} is not compared ({}): {}",
+                            quantity_description(measure),
+                            declared_text(&measure.quantity),
+                            unmeasured.code,
+                            unmeasured.message
+                        ),
+                    )
                 }
             }
         };
@@ -677,6 +679,59 @@ fn declared_text(quantity: &DeclaredQuantity) -> String {
             format!("({}, {}, {}) mm", point.x, point.y, point.z)
         }
     }
+}
+
+/// Both orientation findings ([`findings`]) and declared-measure findings
+/// ([`crate::declared_findings`]) in a single measurement pass over `ir`.
+///
+/// A body that `ir.model.declared_measures` references is measured once, for
+/// the comparison and for the orientation checks. The pass of the other bodies
+/// measures the edges and faces that its own pass did not finish, so that a
+/// declared measure never hides a check.
+pub fn check_findings(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    options: MeasureOptions,
+) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    check_findings_inner(ctx, ir, None, options)
+}
+
+/// [`check_findings`] reusing a prebuilt [`cadmpeg_ir::index::ModelIndex`]
+/// for `ir` instead of constructing a second index.
+pub fn check_findings_with_index<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: &cadmpeg_ir::index::ModelIndex<'ir>,
+    options: MeasureOptions,
+) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    check_findings_inner(ctx, ir, Some(index), options)
+}
+
+fn check_findings_inner<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    index: Option<&cadmpeg_ir::index::ModelIndex<'ir>>,
+    options: MeasureOptions,
+) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
+    let resolved = crate::declared::resolve_declared(ir);
+    let input = MeasureInput {
+        ir,
+        fidelity: None,
+        geometry_transferred: true,
+    };
+    let measurer = match index {
+        Some(index) => MeasureSession::with_index(input, options, index),
+        None => MeasureSession::new(input, options),
+    };
+    let (mut all, body_rows) = measurer
+        .combined_findings_and_rows(ctx, &resolved.scope)
+        .map_err(CodecError::ResourceLimit)?;
+    let rows: std::collections::BTreeMap<&str, &BodyMeasures> = body_rows
+        .iter()
+        .map(|row| (row.body().as_str(), row))
+        .collect();
+    all.extend(crate::declared::findings_from_rows(ir, resolved, &rows));
+    Ok(all)
 }
 
 #[cfg(test)]

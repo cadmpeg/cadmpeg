@@ -1134,7 +1134,7 @@ impl Structure<'_, '_> {
             self.index
                 .names
                 .get(&(document.clone(), element.clone(), name.into()))
-                == Some(&1)
+                == Some(&Some(()))
         });
         product.label = name.filter(|s| !s.trim().is_empty()).map(str::to_owned);
         let eid = text(instance, "elementId").map_err(Error::Decode)?;
@@ -1148,7 +1148,7 @@ impl Structure<'_, '_> {
             .and_then(Value::as_str)
             .is_none_or(|value| matches!(value, "" | "default"));
         let single_part =
-            part.is_some() && self.index.studios.get(&(document, element)) == Some(&1);
+            part.is_some() && self.index.studios.get(&(document, element)) == Some(&Some(()));
         let single_body = self.single_bodies.get(eid).and_then(Option::as_ref);
         let fetched = super::external::resolve(self.index.manifest, instance);
         let part_id = instance.get("partId").and_then(Value::as_str).unwrap_or("");
@@ -1210,12 +1210,11 @@ impl Structure<'_, '_> {
                             .representations
                             .get_or_insert_with(Vec::new)
                             .push(Representation {
-                                name: rep_name.clone(),
                                 content: Some(RepresentationContent::Listed(ListedContent {
                                     bodies: vec![body.clone()],
-                                    occurrences: Vec::new(),
-                                    features: Vec::new(),
+                                    ..ListedContent::new()
                                 })),
+                                ..Representation::new(rep_name.clone())
                             });
                         let rep = Some(RepresentationRef::Named(rep_name));
                         self.claimed

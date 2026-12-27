@@ -116,8 +116,10 @@ fn construction(
     work_plane: Option<u32>,
 ) -> cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction {
     cadmpeg_f3d_native::records::feature::mirror::DesignMirrorConstruction {
-        count_record_index: 11,
-        count_offset: 0,
+        count_record_index: Some(Located {
+            value: 11,
+            offset: 0,
+        }),
         stitch_tolerance: None,
         seed_group_record_index: 20,
         plane_group_record_index: 30,
@@ -286,10 +288,7 @@ pub(in crate::design_v11) fn placed_at(key: &str) -> OccurrencePath {
 }
 
 pub(in crate::design_v11) fn whole(definition: ProductDefinitionId) -> DefinitionRef {
-    DefinitionRef {
-        definition,
-        configuration: None,
-    }
+    DefinitionRef::new(definition)
 }
 
 /// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its

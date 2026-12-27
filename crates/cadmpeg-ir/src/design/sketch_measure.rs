@@ -107,7 +107,7 @@ impl Residual {
 }
 
 /// A line, bounded from `through` along `direction` where it has a length.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::New)]
 pub struct Straight {
     /// A point of the line, the start of a segment.
     pub through: Vector3,

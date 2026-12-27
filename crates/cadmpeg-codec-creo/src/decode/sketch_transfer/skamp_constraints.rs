@@ -42,10 +42,8 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
         .skamps
         .as_ref()
         .is_none_or(SolverSubtable::is_complete);
-    let mut skamp_id_counts = BTreeMap::<u32, usize>::new();
-    for skamp in relations.skamps() {
-        *skamp_id_counts.entry(skamp.id).or_default() += 1;
-    }
+    let unique_skamp_ids =
+        cadmpeg_core::decode::unique_keys(relations.skamps().iter().map(|skamp| skamp.id));
     let available_entities = if let Some(geometry) = geometry {
         let mut ids = std::collections::BTreeSet::new();
         for entity_id in relations
@@ -62,22 +60,22 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
     } else {
         section_entity_external_ids(definition)
     };
-    let mut equation_counts = std::collections::BTreeMap::new();
-    for triple in relations.triples() {
-        if let (Some(id), Some(_)) = (triple.skamp_id, triple.equation_id) {
-            *equation_counts.entry(id).or_insert(0usize) += 1;
-        }
-    }
+    let joined_once = cadmpeg_core::decode::unique_keys(
+        relations
+            .triples()
+            .iter()
+            .filter_map(|triple| triple.skamp_id.filter(|_| triple.equation_id.is_some())),
+    );
     let mut constraints = Vec::new();
     for skamp in relations.skamps() {
         let candidate = (|| {
-            let unique_skamp_id = complete_skamps && skamp_id_counts.get(&skamp.id) == Some(&1);
+            let unique_skamp_id = complete_skamps && unique_skamp_ids.contains(&skamp.id);
             let joined_equation = unique_skamp_id
                 && relations
                     .triples
                     .as_ref()
                     .is_none_or(SolverSubtable::is_complete)
-                && equation_counts.get(&skamp.id) == Some(&1);
+                && joined_once.contains(&skamp.id);
             let active = section_skamp_active(skamp.status);
             let native_constraint = || {
                 let mut entities = Vec::new();
@@ -201,7 +199,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             SectionRelationKind::CoincidentLoci { loci }
                         } else {
                             let directed = [(first, second), (second, first)];
-                            let point_on_curve = crate::decode::uniqueness::exactly_one(
+                            let point_on_curve = crate::uniqueness::exactly_one(
                                 directed.into_iter().filter_map(|(curve, point)| {
                                     Some((
                                         section_skamp_curve_entity(definition, sketch, curve)
@@ -213,7 +211,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             if let Some((entity, point)) = point_on_curve {
                                 SectionRelationKind::PointOnObject { point, entity }
                             } else {
-                                let point_coincidence = crate::decode::uniqueness::exactly_one(
+                                let point_coincidence = crate::uniqueness::exactly_one(
                                     directed.into_iter().filter_map(|(point, locus)| {
                                         Some([
                                             SketchLocus::Entity(point_entity(point)?),
@@ -229,13 +227,13 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             }
                         }
                     }
-                    (kind @ (1 | 2), [item]) => {
-                        match section_skamp_oriented_line(definition, sketch, item, geometry) {
-                            Some(entity) if kind == 1 => SectionRelationKind::Horizontal { entity },
-                            Some(entity) => SectionRelationKind::Vertical { entity },
-                            None => native_constraint(),
-                        }
-                    }
+                    (1 | 2, [item]) => SectionAxis::from_incidence(skamp.kind)
+                        .zip(section_skamp_oriented_line(
+                            definition, sketch, item, geometry,
+                        ))
+                        .map_or_else(native_constraint, |(fixed, entity)| {
+                            SectionRelationKind::fixed_line(fixed, entity)
+                        }),
                     (4, [first, second]) => {
                         if let Some([first, second]) = section_skamp_tangent_loci(
                             definition,
@@ -328,17 +326,13 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             },
                         }
                     }
-                    (kind @ (12 | 13), [item])
+                    (12 | 13, [item])
                         if item.sense == 0 && section_skamp_is_arc(definition, item) =>
                     {
                         let entity = sketch_entity_id(sketch, item.entity_id)?;
                         let first = SketchLocus::Start(entity.clone());
                         let second = SketchLocus::End(entity);
-                        let axis = if kind == 12 {
-                            SectionAxis::V
-                        } else {
-                            SectionAxis::U
-                        };
+                        let axis = section_skamp_same_coordinate_axis(skamp)?;
                         SectionRelationKind::SameCoordinate {
                             relation: SameCoordinate::try_new(first, second, axis).ok()?,
                         }

@@ -49,8 +49,8 @@ use cadmpeg_ir::geometry::{
     procedural_surfaces::ProceduralSurfaceDefinition,
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
@@ -864,9 +864,7 @@ fn unseeded_nurbs_surface_parameters_with_index_and_budget(
     fit_tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
-    let coarse = if let Some(domain) =
-        surface_parameter_domain_with_index(index, surface_id, geometry_budget.ctx)?
-    {
+    let coarse = if let Some(domain) = surface_parameter_domain_with_index(index, surface_id) {
         coarse_model_surface_parameters(index, surface_id, point, domain, geometry_budget)?
     } else {
         None
@@ -1164,11 +1162,7 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         let remaining = pending_sides_requiring_completion(ir, pending);
         let after = remaining.len();
         let opposite_available = || {
-            let mut lanes = BTreeMap::<&ProceduralCurveId, usize>::new();
-            for ((procedural_id, _), _) in &remaining {
-                *lanes.entry(procedural_id).or_default() += 1;
-            }
-            lanes.values().any(|missing| *missing == 1)
+            !cadmpeg_core::decode::unique_keys(remaining.iter().map(|((id, _), _)| id)).is_empty()
         };
         if (after >= before && (!first_wave || !(deferred || opposite_available())))
             || support_uv_budget_exhausted(support_budget)
@@ -2891,15 +2885,32 @@ fn attempt_support_uv_lane(
                     let candidate = match &surface.geometry {
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                             if let Some(seed) = seed {
-                                fit_nurbs_surface_parameter_locally(
-                                    geometry_budget.ctx,
-                                    nurbs,
-                                    *point,
-                                    Some(seed),
-                                    solve_tolerance,
-                                    geometry_budget,
-                                )?
-                                .map(|parameters| (parameters.get(), true))
+                                let tight = if origin == SeedOrigin::Decoded
+                                    && solve_tolerance > LINEAR_RESOLUTION_MM
+                                {
+                                    fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        LINEAR_RESOLUTION_MM,
+                                        geometry_budget,
+                                    )?
+                                } else {
+                                    None
+                                };
+                                let fitted = match tight {
+                                    Some(parameters) => Some(parameters),
+                                    None => fit_nurbs_surface_parameter_locally(
+                                        geometry_budget.ctx,
+                                        nurbs,
+                                        *point,
+                                        Some(seed),
+                                        solve_tolerance,
+                                        geometry_budget,
+                                    )?,
+                                };
+                                fitted.map(|parameters| (parameters.get(), true))
                             } else {
                                 unseeded_nurbs_surface_parameters_with_index_and_budget(
                                     model_index,
@@ -2925,16 +2936,7 @@ fn attempt_support_uv_lane(
                                 BlendSectionDomain::Canonical
                             };
                             let mut parameters =
-                            super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                                model_index,
-                                surface_id,
-                                *point,
-                                seed,
-                                solve_tolerance,
-                                geometry_budget,
-                            )?;
-                            if parameters.is_none() {
-                                parameters = super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
+                                super::swept::swept_surface_parameters_with_index_and_budget(
                                     model_index,
                                     surface_id,
                                     *point,
@@ -2942,7 +2944,6 @@ fn attempt_support_uv_lane(
                                     solve_tolerance,
                                     geometry_budget,
                                 )?;
-                            }
                             if parameters.is_none() && source_chart_available {
                                 if let Some((source_pcurve, source_surface)) =
                                     source_pcurve.zip(other_surface_id)
@@ -3046,7 +3047,7 @@ fn attempt_support_uv_lane(
                                     geometry_budget,
                                 )?;
                             }
-                            if parameters.is_none() {
+                            if parameters.is_none() && seed.is_none() {
                                 let mut uncached_grid = None;
                                 if !grids.contains(surface_id) {
                                     let grid = blend_surface_parameter_grid_with_index_and_budget(
@@ -3055,9 +3056,8 @@ fn attempt_support_uv_lane(
                                         0,
                                         geometry_budget,
                                     )?;
-                                    if origin == SeedOrigin::Decoded
-                                        && (!geometry_budget.exhausted()
-                                            || lane_geometry_budget.exhausted())
+                                    if !geometry_budget.exhausted()
+                                        || lane_geometry_budget.exhausted()
                                     {
                                         grids.insert(surface_id.clone(), grid);
                                     } else {
@@ -4989,11 +4989,9 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         if let Some(&coedge_index) = coedge_indices.get(&coedge_id) {
             let coedge = &mut ir.geometry.coedges[coedge_index];
             if coedge.pcurves.is_empty() {
-                coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
-                    pcurve: pcurve_id,
-                    isoparametric: None,
-                    parameter_range: None,
-                });
+                coedge
+                    .pcurves
+                    .push(cadmpeg_ir::topology::PcurveUse::new(pcurve_id));
             }
         }
     }
@@ -5218,8 +5216,8 @@ fn completed_pcurve_departure(
             _ => None,
         };
         Ok::<_, ResourceLimit>(Some(FootJet {
-            point,
             partials: tangent.map(|tangent| [tangent]),
+            ..FootJet::new(point)
         }))
     };
     let search = FootSearch {

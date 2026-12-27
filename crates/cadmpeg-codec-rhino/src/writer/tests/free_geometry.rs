@@ -121,15 +121,13 @@ fn angular_tolerance_just_above_pi_is_written_as_the_default() {
 #[test]
 fn free_curve_without_a_3dm_form_is_omitted_and_named() {
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#a").expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#a").expect("identity grammar"),
+        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(Point3::new(0.0, 0.0, 0.0))
                 .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.points.push(Point::new(
         PointId::mint("rhino:test:point#kept").expect("identity grammar"),
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
@@ -152,10 +150,9 @@ fn free_curve_without_a_3dm_form_is_omitted_and_named() {
 #[test]
 fn source_less_circle_round_trips_with_its_frame() {
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#circle").expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#circle").expect("identity grammar"),
+        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(1.0, 2.0, 3.0),
                 cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
@@ -164,8 +161,7 @@ fn source_less_circle_round_trips_with_its_frame() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let mut bytes = Vec::new();
     RhinoCodec
         .plan(
@@ -189,10 +185,9 @@ fn source_less_circle_round_trips_with_its_frame() {
 #[test]
 fn rational_nurbs_curve_round_trips_homogeneous_poles() {
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#nurbs").expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#nurbs").expect("identity grammar"),
+        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                 2,
                 vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -206,8 +201,7 @@ fn rational_nurbs_curve_round_trips_homogeneous_poles() {
             )
             .expect("valid rational curve"),
         )),
-        source_object: None,
-    });
+    ));
     let mut bytes = Vec::new();
     RhinoCodec
         .plan(
@@ -252,46 +246,48 @@ fn reversed_unclamped_nurbs_knots_are_native_canonical() {
 #[test]
 fn free_plane_and_rational_nurbs_surface_round_trip() {
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("rhino:test:surface#plane").expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(1.0, 2.0, 3.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("rhino:test:surface#nurbs").expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-            cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            cadmpeg_ir::ids::SurfaceId::mint("rhino:test:surface#plane").expect("identity grammar"),
+            cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(1.0, 2.0, 3.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        ));
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            cadmpeg_ir::ids::SurfaceId::mint("rhino:test:surface#nurbs").expect("identity grammar"),
+            cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
+                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                        1,
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        false,
+                    ),
+                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                        1,
+                        vec![2.0, 2.0, 5.0, 5.0],
+                        false,
+                    ),
+                    cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                        vec![
+                            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)],
+                            vec![Point3::new(3.0, 0.0, 1.0), Point3::new(3.0, 2.0, 1.0)],
+                        ],
+                        Some(vec![1.0, 0.75, 0.5, 1.0])
+                            .map(|values| values.chunks(2_usize).map(<[_]>::to_vec).collect()),
+                    ),
                     false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                    1,
-                    vec![2.0, 2.0, 5.0, 5.0],
-                    false,
-                ),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-                    vec![
-                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 2.0, 0.0)],
-                        vec![Point3::new(3.0, 0.0, 1.0), Point3::new(3.0, 2.0, 1.0)],
-                    ],
-                    Some(vec![1.0, 0.75, 0.5, 1.0])
-                        .map(|values| values.chunks(2_usize).map(<[_]>::to_vec).collect()),
-                ),
-                false,
-            )
-            .expect("valid rational surface"),
-        )),
-        source_object: None,
-    });
+                )
+                .expect("valid rational surface"),
+            )),
+        ));
     ir.finalize();
     let expected = ir
         .geometry
@@ -377,8 +373,6 @@ fn standalone_mesh_round_trips_across_archive_versions() {
         ])
         .expect("valid triangle group partition")
         .with_texture_coordinates(vec![cadmpeg_ir::tessellation::TextureCoordinates {
-            name: cadmpeg_core::text::NonBlankString::new("st").expect("a name"),
-            addressing: cadmpeg_ir::tessellation::TextureCoordinateAddressing::Vertex,
             values: vec![
                 cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     0.0, 0.5
@@ -386,8 +380,14 @@ fn standalone_mesh_round_trips_across_archive_versions() {
                 .expect("finite coordinates");
                 3
             ],
+            ..cadmpeg_ir::tessellation::TextureCoordinates::new(
+                cadmpeg_core::text::NonBlankString::new("st").expect("a name"),
+                cadmpeg_ir::tessellation::TextureCoordinateAddressing::Vertex,
+            )
         }])
-        .expect("one coordinate pair per vertex");
+        .expect("one coordinate pair per vertex")
+        .with_chordal_deflection(Some(0.5))
+        .expect("a deflection");
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.model.tessellations.len(), 1);
     assert_eq!(
@@ -400,7 +400,8 @@ fn standalone_mesh_round_trips_across_archive_versions() {
                 .kind()
                 .to_string()
         ) && loss.contains("triangle groups")
-            && loss.contains("texture coordinates")),
+            && loss.contains("texture coordinates")
+            && loss.contains("chordal deflection")),
         "{losses:?}"
     );
 }
@@ -628,15 +629,12 @@ fn point_cloud_body(kind: cadmpeg_ir::topology::BodyKind) -> CadIr {
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#cloud.1").expect("identity grammar"),
     ];
     ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-        id: body_id.clone(),
-        kind,
-        transform: None,
         name: Some("survey points".into()),
         color: Some(
             cadmpeg_ir::topology::Color::new(1.0, 0.0, 128.0 / 255.0, 1.0).expect("valid color"),
         ),
         visible: Some(false),
-        unstated: None,
+        ..cadmpeg_ir::topology::Body::new(body_id.clone(), kind)
     });
     ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
         region_id.clone(),
@@ -652,11 +650,9 @@ fn point_cloud_body(kind: cadmpeg_ir::topology::BodyKind) -> CadIr {
             vertex_ids.to_vec(),
         ));
     for (index, (vertex, point)) in vertex_ids.into_iter().zip(point_ids).enumerate() {
-        ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-            id: vertex,
-            point: point.clone(),
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(cadmpeg_ir::topology::Vertex::new(vertex, point.clone()));
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             point,
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(
@@ -703,13 +699,12 @@ fn the_object_of_a_body_on_a_hidden_layer_is_written_hidden() {
     ir.model
         .presentation_layers
         .push(cadmpeg_ir::presentation::PresentationLayer {
-            id: cadmpeg_ir::ids::LayerId::mint("cadir:model:layer#off").expect("identity grammar"),
-            name: "off".to_owned(),
-            parent: None,
-            description: None,
             visible: Some(false),
             items: [cadmpeg_ir::presentation::PresentationItem::Body { body }.into()].into(),
-            native_ref: None,
+            ..cadmpeg_ir::presentation::PresentationLayer::new(
+                cadmpeg_ir::ids::LayerId::mint("cadir:model:layer#off").expect("identity grammar"),
+                "off".to_owned(),
+            )
         });
     let (decoded, _) = super::written(&ir);
     assert_eq!(decoded.geometry.bodies[0].visible, Some(false));
@@ -878,10 +873,11 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
         SourceGeometryRole, SourceObjectAssociation,
     };
     let support = SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("iges"),
-        object_id: cadmpeg_core::nonblank_literal!("D1"),
         geometry_role: Some(SourceGeometryRole::Support),
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("iges"),
+            cadmpeg_core::nonblank_literal!("D1"),
+        )
     };
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
@@ -901,16 +897,17 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
         Some(support.clone()),
     ));
     ir.geometry.curves.push(Curve {
-        id: "test:model:curve#support"
-            .try_into()
-            .expect("synthetic support fixture is admitted"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .expect("synthetic support fixture is admitted"),
-            cadmpeg_ir::units::UnitVector3::X_AXIS,
-        ))),
-        parameter_range: None,
         source_object: Some(support),
+        ..Curve::new(
+            "test:model:curve#support"
+                .try_into()
+                .expect("synthetic support fixture is admitted"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    .expect("synthetic support fixture is admitted"),
+                cadmpeg_ir::units::UnitVector3::X_AXIS,
+            ))),
+        )
     });
     let plan = RhinoCodec
         .plan(EncodeInput::new(&ir, None))
@@ -945,10 +942,9 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
 #[test]
 fn free_curve_decodes_with_its_layer_and_display_and_rewrites() {
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#circle").expect("identity grammar"),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        cadmpeg_ir::ids::CurveId::mint("rhino:test:curve#circle").expect("identity grammar"),
+        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
@@ -957,8 +953,7 @@ fn free_curve_decodes_with_its_layer_and_display_and_rewrites() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let write = |ir: &CadIr| {
         let mut bytes = Vec::new();
         RhinoCodec
@@ -1039,12 +1034,13 @@ fn free_composite_of_lines(
         .iter()
         .map(|(key, origin, direction, domain)| Curve {
             parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(*domain),
-            id: CurveId::mint(format!("rhino:test:curve#{key}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(*origin, *direction)
-                    .expect("a line"),
-            )),
-            source_object: None,
+            ..Curve::new(
+                CurveId::mint(format!("rhino:test:curve#{key}")).expect("identity grammar"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(*origin, *direction)
+                        .expect("a line"),
+                )),
+            )
         })
         .collect::<Vec<_>>();
     let segments = curves
@@ -1057,12 +1053,13 @@ fn free_composite_of_lines(
         .collect::<Vec<_>>();
     let joined = Curve {
         parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(range),
-        id: CurveId::mint("rhino:test:curve#joined").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-            segments: CompositeCurveSegments::try_from(segments).expect("segments"),
-            self_intersect: None,
-        }),
-        source_object: None,
+        ..Curve::new(
+            CurveId::mint("rhino:test:curve#joined").expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments: CompositeCurveSegments::try_from(segments).expect("segments"),
+                self_intersect: None,
+            }),
+        )
     };
     let mut ir = CadIr::empty();
     ir.geometry.curves.extend(curves);
@@ -1240,10 +1237,11 @@ fn composite_whose_pieces_do_not_join_is_written_as_its_pieces() {
         [0.0, 2.0],
     );
     ir.geometry.curves[1].source_object = Some(cadmpeg_ir::SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("iges"),
-        object_id: cadmpeg_core::nonblank_literal!("D1"),
         geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Support),
-        instance_path: Vec::new(),
+        ..cadmpeg_ir::SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("iges"),
+            cadmpeg_core::nonblank_literal!("D1"),
+        )
     });
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.geometry.curves.len(), 2, "{losses:?}");

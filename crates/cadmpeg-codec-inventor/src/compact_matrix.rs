@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::assembly::constraints::MM_PER_CM;
 use crate::reader::Cursor;
+use crate::units::MM_PER_CM;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;

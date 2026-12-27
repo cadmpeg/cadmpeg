@@ -8,7 +8,7 @@
 //! through `M` exactly, because every pcurve type is closed under affine
 //! maps. The surface-type sections below derive `M` from §8.4 to §8.8.
 
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, dot, norm, scale, sub};
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::analytic::{
@@ -22,7 +22,6 @@ use cadmpeg_ir::geometry::pcurve::{HarmonicPcurve, LinePcurve, PcurveGeometry, P
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::eval::{dot, norm, scale, sub};
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 
 /// Neutral length unit per metre (§8.21).
@@ -271,6 +270,7 @@ fn torus_chart(torus: &super::model::Torus) -> Result<SurfaceChart, CarrierRefus
     require(
         perpendicular(torus.major_cos, torus.major_sin)
             && perpendicular(torus.major_cos, torus.axis)
+            && perpendicular(torus.major_sin, torus.axis)
             && equal_length(torus.major_cos, torus.major_sin),
         "torus major vectors are not a circle frame",
     )?;

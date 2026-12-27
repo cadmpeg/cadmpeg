@@ -12,11 +12,11 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::units::FiniteVector;
 
 use super::curve::CurveChart;
-use super::placement::Placement;
 use super::surface::canal::{CanalChart, CanalSupport, SupportChart};
 use super::surface::procedural::ProceduralChart;
 use super::surface::Chart;
 use super::{Carrier, Shape};
+use crate::cached_values::Placement;
 use crate::failure::{Measure, MeasureFailure};
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
@@ -30,15 +30,15 @@ impl<'ir> Carrier<'ir> {
     ) -> Measure<Self> {
         let carrier = Self::resolve_procedural(owners, surface, body, true)?;
         if matches!(carrier.shape, Shape::Unsupported { .. }) && !carrier.implicit_outer {
-            if let Some((geometry, fit)) = owners
+            if let Some(fit) = owners
                 .sampled
                 .and_then(|items| items.get(surface.id.as_str()))
             {
-                let mut sampled = Self::resolve_geometry(surface, geometry, body)?;
+                let mut sampled = Self::resolve_geometry(surface, fit.geometry(), body)?;
                 sampled.chain.insert(0, "procedural:sampled".to_owned());
                 sampled.kind = SurfaceKind::Procedural;
                 sampled.leaf = None;
-                sampled.fit = *fit;
+                sampled.fit = fit.error();
                 return Ok(sampled);
             }
         }

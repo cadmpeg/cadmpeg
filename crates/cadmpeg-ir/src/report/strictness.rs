@@ -14,7 +14,7 @@ use super::loss::{LossKind, LossNote, BARE_SHARED_CODES};
 use super::{check::Finding, Severity};
 
 /// The report entries on which a caller refuses an operation.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct Strictness {
     /// Refuse an entry whose code pins a strict floor its severity reaches.
     /// A decode at `Container` depth is exempt.

@@ -7,7 +7,7 @@
 //! stream.
 #![deny(clippy::disallowed_methods)]
 
-use crate::scalar;
+use cadmpeg_core::bytes::assemble_f64_be;
 use cadmpeg_core::decode::View;
 
 /// Structural token bytes ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#22-structural-tokens)).
@@ -15,6 +15,8 @@ pub(crate) mod token {
     pub(crate) const NAMED_RECORD: u8 = 0xe0;
     pub(crate) const ARRAY_OPEN: u8 = 0xf8;
     pub(crate) const SCALAR_BODY: u8 = 0xf9;
+    /// The header of a `local_sys` body: four rows of three slots.
+    pub(crate) const LOCAL_SYSTEM_PREFIX: [u8; 3] = [SCALAR_BODY, 4, 3];
     pub(crate) const ENTITY_REF: u8 = 0xf7;
     pub(crate) const ARRAY_CLOSE: u8 = 0xfb;
     pub(crate) const COMPOUND_CLOSE: u8 = 0xe3;
@@ -253,6 +255,12 @@ pub(crate) fn compact_int(data: &[u8], offset: usize) -> (u32, usize) {
     }
 }
 
+/// Whether the bytes are exactly one complete entity reference.
+pub(crate) fn is_entity_reference(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&token::ENTITY_REF)
+        && reference_id(bytes, 1).is_ok_and(|(_, end)| end == bytes.len())
+}
+
 pub(crate) fn reference_id(data: &[u8], offset: usize) -> Result<(u32, usize), &'static str> {
     let Some(&head) = data.get(offset) else {
         return Err("reference id is truncated");
@@ -321,7 +329,7 @@ pub(crate) fn short_form_float(data: &[u8], offset: usize) -> Option<(f64, usize
     }
     // Reconstructed IEEE-754 bytes, not a contiguous file window: byte0 comes
     // from the prefix table, then XX and a fill derived from YY.
-    Some((scalar::be_f64(ieee), offset + 3))
+    Some((assemble_f64_be(ieee), offset + 3))
 }
 
 pub(crate) struct Cursor<'a> {

@@ -339,6 +339,16 @@ the record grammar does not identify one construction.
 
 **Need.** A record with a double other than `-1.0` shows what the field holds. **Settling specimen:** an Alibre part whose fillet edge curve has a nonzero tolerance.
 
+### GC-5471. Support block without a surface kind in the compact rolling-ball form
+
+**Question.** Can a support entry of the compact rolling-ball form store a NURBS block with no outer surface-kind identifier, and is that block the support cache of its slot?
+
+**Known.** `asm.md` §6.6 "The compact `rb_blend_spl_sur`, `rbblnsur`, `pipe_spl_sur`" gives the support entry: the label, an outer surface-kind identifier, and the surface. In the authored streams that we examined, the identifier after a `blend_support_surface` or `blendsupsur` label is `spline`, `cone`, `torus`, or `plane`, and no NURBS block directly follows the label. `compact_rolling_ball_head` in `nurbs/blend.rs` reads such a block as the support of its slot. A NURBS block is a complete surface, and the entry has no other surface.
+
+**Need.** A compact `rb_blend_spl_sur` or `pipe_spl_sur` record with a NURBS block directly after a support label. If the block is the support, the blend surface touches it along the contact track at the distance of the stored radius from the spine curve. If the record has a different meaning for the block, the support slot must stay unresolved.
+
+**Note.** The unit test `a_compact_blend_keeps_a_bare_spline_support` in `nurbs/proc_curve/tests.rs` constructs this form. It tests the rule of the reader; it is not evidence for the form.
+
 ### GC-4065. Zero tolerance stored in a legacy `tvertex-vertex` record
 
 **Question.** What does a tolerance value of `0` in a save-format 600 `tvertex-vertex` record state?

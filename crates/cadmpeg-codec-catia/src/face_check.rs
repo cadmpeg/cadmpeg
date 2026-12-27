@@ -15,11 +15,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{NonNegativeReal, PositiveLength};
 
 use crate::display_mesh::TopologyIndex;
+use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::Carriers;
 use crate::face_family::FaceFamilies;
 use crate::loss::CatiaLossCode;
-use crate::mesh_owner::{group_vertices, points_on_carrier};
 use crate::surface_distance::vertex_rounding;
+use crate::surfacic_mesh::group_vertices;
 
 const LOOP_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
 
@@ -254,13 +255,12 @@ mod tests {
             rows: vec![row(0.0), row(10.0)],
         };
         let support = SurfaceId::mint("catia:test:surface#support").expect("surface");
-        ir.geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::new(axis(), axis(), poles, false).expect("support"),
             )),
-            source_object: None,
-        });
+        ));
         let owner = ir.geometry.surfaces[0].id.clone();
         ir.geometry.surfaces[0].geometry =
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });

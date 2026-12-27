@@ -3148,17 +3148,11 @@ fn cage_entries_of_other_owners<'a>(
     {
         return None;
     }
-    let mut claims = FastMap::<String, Vec<(u64, &FormSerializer)>>::default();
+    let mut claims = FastMap::default();
     for (&surface, entries) in &serializers.entries {
         for serializer in entries {
-            claims
-                .entry(format!(
-                    "{folder}{}{}",
-                    crate::tsm::ENTRY_MARKER,
-                    serializer.name
-                ))
-                .or_default()
-                .push((surface, serializer));
+            let entry = format!("{folder}{}{}", crate::tsm::ENTRY_MARKER, serializer.name);
+            cadmpeg_core::decode::insert_unique(&mut claims, entry, (surface, serializer));
         }
     }
     let mut cage_surfaces = FastSet::default();
@@ -3166,12 +3160,10 @@ fn cage_entries_of_other_owners<'a>(
         .iter()
         .filter(|entry| crate::tsm::is_cage_entry(folder, &entry.name))
         .map(|entry| {
-            let [(surface, serializer)] = claims.get(&entry.name)?.as_slice() else {
-                return None;
-            };
+            let (surface, serializer) = (*claims.get(&entry.name)?)?;
             (serializer.valid
                 && types.serializers.contains(&serializer.record)
-                && cage_surfaces.insert(*surface))
+                && cage_surfaces.insert(surface))
             .then_some(entry.name.as_str())
         })
         .collect()
@@ -3339,12 +3331,7 @@ impl FormRecordTypes {
                     .registered
                     .entry(entity)
                     .and_modify(|old| {
-                        if old.is_some_and(|previous| {
-                            !meta.types[previous]
-                                .type_guid
-                                .as_str()
-                                .eq_ignore_ascii_case(guid)
-                        }) {
+                        if old.is_some_and(|previous| !meta.types[previous].is_type(guid)) {
                             *old = None;
                         }
                     })
@@ -3355,10 +3342,7 @@ impl FormRecordTypes {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)
                     && design_type.module
                         == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && design_type.base_type_guid.value().is_some_and(|base| {
-                        base.as_str()
-                            .eq_ignore_ascii_case("CB844AB6-240D-4FC9-9C9F-3679DC896D6F")
-                    })
+                    && design_type.has_base("CB844AB6-240D-4FC9-9C9F-3679DC896D6F")
                 {
                     for entity in entities {
                         match u32::try_from(entity) {

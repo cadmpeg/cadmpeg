@@ -3,13 +3,15 @@
 use crate::feature::mirror::{MirrorIndex, Property, IDENTITY};
 use crate::feature::tests::{reference, reference_list, segment, test_header, test_label};
 use crate::feature::{
-    history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, PmDcPatternFamily, PmDcPatternFeature, PmDcWorkPlane,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
+    PmDcPatternFeature, PmDcWorkPlane,
 };
 use crate::feature::{
     PmDcFeaturePropertyPayload, PmDcPatternFeaturePayload, PmDcWorkPlanePayload,
     MIRROR_FEATURE_TYPE, WORK_PLANE_TYPE,
 };
+use crate::label::{ClassId, PmDcFeatureLabel};
+use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransform;
 use cadmpeg_core::serde_erase::json;
@@ -819,7 +821,6 @@ impl Fixture {
             }],
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
             display_units: crate::design::DocumentDisplayUnits::default(),
         };
         let sketch = crate::sketch::SketchInventory {

@@ -68,7 +68,7 @@ pub struct ManifestEntry {
 }
 
 /// A fragment and its reproduction contract.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 #[non_exhaustive]
 pub struct Bundle {
     /// A normal CADIR document with its fragment flag set.
@@ -86,7 +86,7 @@ pub struct Bundle {
 }
 
 /// Reproduction metadata stored beside a CADIR document.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BundleMetadata {

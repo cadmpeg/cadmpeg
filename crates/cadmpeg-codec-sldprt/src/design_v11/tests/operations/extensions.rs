@@ -1,5 +1,6 @@
 //! The edges, the end and the method of surface extensions and untrimmed surfaces.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -34,16 +35,13 @@ fn stated(
     let lane = &native.feature_input_lanes[0];
     let mut exact = ExactProfiles::default();
     let up_to = end.is_some();
-    exact.insert_extensions(
-        &lane.id,
-        vec![WalkedExtension {
-            at,
-            edges,
-            up_to,
-            own_faces,
-        }],
-    );
-    exact.insert_entities(&lane.id, vec![(at + 1, end)]);
+    walk_of(&mut exact, &lane.id).extensions = vec![WalkedExtension {
+        at,
+        edges,
+        up_to,
+        own_faces,
+    }];
+    walk_of(&mut exact, &lane.id).entities = vec![(at + 1, end)];
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);

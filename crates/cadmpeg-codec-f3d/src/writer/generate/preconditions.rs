@@ -930,28 +930,26 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
     let mut unreachable = BTreeSet::new();
     let mut other_owner = BTreeSet::new();
     let typed = typed_sketch_indices(native);
-    let mut typed_uses = BTreeMap::<u32, usize>::new();
-    for record_index in native
-        .sketch_points
-        .iter()
-        .map(|record| record.record_index)
-        .chain(
-            native
-                .sketch_curve_identities
-                .iter()
-                .map(|record| record.record_index),
-        )
-        .chain(
-            native
-                .sketch_relations
-                .iter()
-                .map(|record| record.record_index),
-        )
-        .chain(native.sketch_texts.iter().map(|record| record.record_index))
-    {
-        *typed_uses.entry(record_index).or_default() += 1;
-    }
-    let shared = |record_index: u32| typed_uses.get(&record_index).is_some_and(|uses| *uses > 1);
+    let shared_typed = cadmpeg_core::decode::repeated_keys(
+        native
+            .sketch_points
+            .iter()
+            .map(|record| record.record_index)
+            .chain(
+                native
+                    .sketch_curve_identities
+                    .iter()
+                    .map(|record| record.record_index),
+            )
+            .chain(
+                native
+                    .sketch_relations
+                    .iter()
+                    .map(|record| record.record_index),
+            )
+            .chain(native.sketch_texts.iter().map(|record| record.record_index)),
+    );
+    let shared = |record_index: u32| shared_typed.contains(&record_index);
     let shared_records = native
         .sketch_points
         .iter()
@@ -985,13 +983,11 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
         .iter()
         .filter(|header| !own.contains(header.id.as_str()))
         .collect::<Vec<_>>();
-    let mut stub_uses = BTreeMap::<u32, usize>::new();
-    for header in &stubs {
-        *stub_uses.entry(header.record_index).or_default() += 1;
-    }
+    let shared_stubs =
+        cadmpeg_core::decode::repeated_keys(stubs.iter().map(|header| header.record_index));
     let shared_headers = stubs
         .iter()
-        .filter(|header| stub_uses[&header.record_index] > 1)
+        .filter(|header| shared_stubs.contains(&header.record_index))
         .map(|header| header.id.clone())
         .collect::<BTreeSet<_>>();
     let curve_indices = native
@@ -1019,10 +1015,12 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             .filter(|ty| matches(ty))
             .count()
     };
-    let mut paired = BTreeMap::<u32, usize>::new();
-    for point in &native.sketch_points {
-        *paired.entry(point.paired_reference).or_default() += 1;
-    }
+    let paired_once = cadmpeg_core::decode::unique_keys(
+        native
+            .sketch_points
+            .iter()
+            .map(|point| point.paired_reference),
+    );
     let mut geometry_owners = BTreeMap::new();
     for point in &native.sketch_points {
         let id = point.id.clone();
@@ -1053,10 +1051,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
         if let Some(owner) = point.owner_reference {
             geometry_owners.insert(point.record_index, owner);
             let containers = registrations(owner, &|design_type: &SegmentType| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID)
+                design_type.is_type(crate::design::decode::sketch::SKETCH_CONTAINER_TYPE_GUID)
             });
             if containers != 1 {
                 owner_types.insert(id);
@@ -1066,7 +1061,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
         let companion = point.paired_reference;
         if companion == point.record_index
             || typed.contains(&companion)
-            || paired.get(&companion) != Some(&1)
+            || !paired_once.contains(&companion)
             || registrations(companion, &|design_type: &SegmentType| {
                 design_type
                     .is_registered_as(crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE)

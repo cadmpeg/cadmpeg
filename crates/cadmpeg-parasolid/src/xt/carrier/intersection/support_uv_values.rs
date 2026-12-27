@@ -79,6 +79,9 @@ impl SupportUvValues {
     pub(super) fn packing(&self) -> SupportUvPacking {
         self.packing
     }
+    pub(super) fn row_count(&self) -> usize {
+        self.values.len() / self.packing.width()
+    }
     /// The stored scalars in source order.
     pub fn values(&self) -> &[FiniteReal] {
         &self.values

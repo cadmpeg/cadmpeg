@@ -10,10 +10,10 @@ use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{declared, from_object};
-use super::selections::{compact_component_reference_list, COMPACT_EDGE_VECTOR_MARKER};
-use super::sheet_classes::{BEND_CLASS, HEM_CLASS};
+use super::selections::{compact_component_reference_list, component_vector_markers};
 use super::terminations::compact_surface_selection_value;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{BEND_CLASS, HEM_CLASS};
 
 const CHAIN_CLASS: &str = "moHemEdgeChain_c";
 const ELEMENT_CLASS: &str = "moHemEdgeChainElement_c";
@@ -177,11 +177,7 @@ fn edge(lane: &FeatureInputLane, window: Range<usize>) -> Option<Edge> {
     if element < chain || View::u16_le_at(payload, chain)? != 1 {
         return None;
     }
-    let marker = element
-        + memchr::memmem::find(
-            payload.get(element..window.end)?,
-            &COMPACT_EDGE_VECTOR_MARKER,
-        )?;
+    let marker = component_vector_markers(payload, element..window.end).next()?;
     let references = compact_component_reference_list(payload, marker, false)?;
     let count = View::u32_le_at(payload, marker.checked_sub(COUNT_BEFORE_MARKER)?)?;
     if u32::try_from(references.len()) != Ok(count) {

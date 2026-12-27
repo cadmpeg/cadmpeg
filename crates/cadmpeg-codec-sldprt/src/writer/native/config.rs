@@ -7,10 +7,11 @@ use cadmpeg_core::CodecError;
 use crate::layout::atom_data;
 
 use super::archive::{Archive, ClassMap};
-use super::block::{block, block_close, block_open, named, named_with, Schema, Tail, TAIL};
+use super::block::{block, block_close, block_open, named, named_with, node, Schema, Tail, TAIL};
 use super::detailing::{Detail, DETAILING_14000};
+use super::nodes::{self, Node};
 use super::tree::{unit_component, PartRefs};
-use super::{ids, Body, Facts, FILETIME, PLANE_HALF_EXTENT, TIME_STAMP, VERSION};
+use super::{Body, Facts, FILETIME, PLANE_HALF_EXTENT, TIME_STAMP, VERSION};
 
 const PART_HEAD_WORD: u32 = 0x100;
 
@@ -206,7 +207,7 @@ pub(super) fn config(facts: &Facts<'_>) -> Result<(Vec<u8>, ClassMap, PartRefs),
     a.zeros(THREAD_DATA_ZEROS);
     a.u32s(&THREAD_DATA_WORDS);
     a.object("moPrtExplViewManager_c");
-    named(&mut a, None, Schema::Plain, ids::EXPLODED_VIEWS);
+    named(&mut a, None, Schema::Plain, nodes::EXPLODED_VIEWS.id);
     block(&mut a, Tail { word64: 0, ..TAIL });
     a.zeros(8);
     a.bytes(&[0xff; 8]);
@@ -504,7 +505,7 @@ fn material(a: &mut Archive, bodies: usize) {
     a.u8(0);
     a.object("uoModelData_c");
     a.zeros(6);
-    let count = a.count32(bodies, "body count");
+    let count = a.count(bodies, "body count");
     a.u32(count);
     a.u32(u32::from(bodies != 0));
     if bodies != 0 {
@@ -527,7 +528,7 @@ fn body_record(a: &mut Archive, facts: &Facts<'_>, body: &Body, document: &mut O
     unit_component(a, body.id);
     a.object("moFaceRef_c");
     a.u32s(&[1, 0, 1, 0, 0]);
-    a.bytes(&FACE_REF_MARKER);
+    a.bytes(&crate::layout::identity_reference_header::MARKER_VALUE);
     a.u16(0);
     a.object("moSimpleSurfIdRep_c");
     a.u16(0);
@@ -546,11 +547,6 @@ fn body_record(a: &mut Archive, facts: &Facts<'_>, body: &Body, document: &mut O
     a.u32(0);
     index
 }
-
-/// The 16 bytes every face and edge reference header holds (§2.3).
-const FACE_REF_MARKER: [u8; 16] = [
-    0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
-];
 
 /// The part's own document as a `moExtObject_c` (§2.3): its path and name,
 /// u16 `2`, a byte, a u32, three empty `CString` values, eighteen bytes,
@@ -588,7 +584,7 @@ fn relations(a: &mut Archive) {
             Detail::Run(length) => a.zeros(length),
             Detail::Text(text) => a.cstring(text),
             Detail::UnitNames(names) => {
-                let count = a.count32(names.len(), "unit name count");
+                let count = a.count(names.len(), "unit name count");
                 a.u32(count);
                 for name in names {
                     a.cstring(name);
@@ -617,9 +613,7 @@ const DETAIL_STEP_UNIT: Unit = Unit {
 /// One light of the environment folder: the feature and its own fields
 /// (§2.3).
 struct Light {
-    class: &'static str,
-    name: &'static str,
-    id: u32,
+    node: Node,
     colour: [f64; 3],
     flags: [u32; 5],
     switched: u32,
@@ -628,18 +622,14 @@ struct Light {
 
 const LIGHTS: [Light; 3] = [
     Light {
-        class: "moAmbientLight_c",
-        name: "Ambient",
-        id: ids::AMBIENT,
+        node: nodes::AMBIENT,
         colour: [0.3, 0.0, 0.0],
         flags: [0x00ff_ffff, 0, 1, 0, 1],
         switched: 1,
         direction: None,
     },
     Light {
-        class: "moDirectionLight_c",
-        name: "Directional1",
-        id: ids::DIRECTIONAL_1,
+        node: nodes::DIRECTIONAL_1,
         colour: [0.0, 0.4, 0.4],
         flags: [0x00ff_ffff, 0, 1, 0, 1],
         switched: 0,
@@ -650,9 +640,7 @@ const LIGHTS: [Light; 3] = [
         ]),
     },
     Light {
-        class: "moDirectionLight_c",
-        name: "Directional2",
-        id: ids::DIRECTIONAL_2,
+        node: nodes::DIRECTIONAL_2,
         colour: [0.02, 0.5, 0.4],
         flags: [0x00ff_ffff, 0, 0, 0, 1],
         switched: 0,
@@ -668,18 +656,11 @@ const LIGHT_NAME: &str = "UnNamed";
 const AMBIENT_NAME: &str = "Ambient-1";
 
 fn environment(a: &mut Archive) -> u32 {
-    let index = a.object("moEnvFolder_c");
-    named(
-        a,
-        Some("Lights, Cameras and Scene"),
-        Schema::Plain,
-        ids::LIGHTS,
-    );
-    let lights = a.count16(LIGHTS.len(), "light count");
+    let index = node(a, &nodes::LIGHTS, Schema::Plain);
+    let lights = a.count(LIGHTS.len(), "light count");
     block_open(a, lights);
     for light in &LIGHTS {
-        a.object(light.class);
-        named(a, Some(light.name), Schema::Geometric, light.id);
+        node(a, &light.node, Schema::Geometric);
         block(a, Tail { word64: 0, ..TAIL });
         a.f64s(&light.colour);
         a.u32s(&light.flags);

@@ -45,8 +45,7 @@ pub(super) fn pad() -> cadmpeg_ir::CadIr {
                 container: None,
             },
         ))),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }];
     design::push_constraint(
         &mut ir,

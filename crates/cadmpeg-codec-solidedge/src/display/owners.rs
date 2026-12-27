@@ -51,16 +51,18 @@ pub(crate) fn state(
             ("owner-body-key", AttributeValue::Integer(owner.into())),
         ] {
             ir.model.attributes.push(SourceAttribute {
-                id: AttributeId::compose(
-                    &cadmpeg_ir::identity_namespace!("solidedge", "display", "mesh-owner"),
-                    cadmpeg_ir::ids::IdentityKey::encode_key_text(&format!(
-                        "{}:{name}",
-                        mesh.tessellation.as_str()
-                    )),
-                ),
-                target: AttributeTarget::Tessellation(mesh.tessellation.clone()).into(),
-                name: name.to_owned(),
                 values: vec![Some(value)],
+                ..SourceAttribute::new(
+                    AttributeId::compose(
+                        &cadmpeg_ir::identity_namespace!("solidedge", "display", "mesh-owner"),
+                        cadmpeg_ir::ids::IdentityKey::encode_key_text(&format!(
+                            "{}:{name}",
+                            mesh.tessellation.as_str()
+                        )),
+                    ),
+                    AttributeTarget::Tessellation(mesh.tessellation.clone()).into(),
+                    name.to_owned(),
+                )
             });
         }
     }

@@ -42,14 +42,15 @@ pub(crate) struct DesignRead {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) values: ConfigurationValues,
     pub(crate) sketches: Vec<Sketch>,
+    pub(crate) sketch_supports: HashMap<String, String>,
     pub(crate) sketch_entities: Vec<SketchEntity>,
     pub(crate) sketch_texts: Vec<SketchText>,
     pub(crate) sketch_constraints: Vec<SketchConstraint>,
     pub(crate) spatial_sketches: Vec<SpatialSketch>,
     pub(crate) spatial_sketch_entities: Vec<SpatialSketchEntity>,
     pub(crate) spatial_sketch_constraints: Vec<SpatialSketchConstraint>,
-    pub(crate) flag_fields: HashMap<String, crate::resolved_features::suppression::WalkedFields>,
-    pub(crate) walked_starts: crate::resolved_features::extrusion_start::WalkedStartTags,
+    pub(crate) flag_fields: HashMap<String, crate::carchive::WalkedFields>,
+    pub(crate) walked_starts: crate::design_read::WalkedStartTags,
 }
 
 impl DesignRead {
@@ -84,4 +85,12 @@ impl DesignRead {
             )
             .collect()
     }
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct WalkedStartTags {
+    pub(crate) tags: std::collections::HashMap<String, Vec<u16>>,
+    pub(crate) ends: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    pub(crate) starts: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
+    pub(crate) types: std::collections::HashMap<String, Vec<(usize, u32)>>,
 }

@@ -271,13 +271,14 @@ pub(crate) fn project(
             charge_unnamed(body, named, true, losses);
         }
         evaluations.push(Evaluation {
-            id,
-            scope: scope.clone(),
-            configuration: None,
-            of: Evaluated::State(position),
-            status: EvaluationStatus::Current,
             content: Some(StateContent { base, delta }),
             native_ref: native_record_id(native_ref),
+            ..Evaluation::new(
+                id,
+                scope.clone(),
+                Evaluated::State(position),
+                EvaluationStatus::Current,
+            )
         });
         records = &state.geometry;
     }

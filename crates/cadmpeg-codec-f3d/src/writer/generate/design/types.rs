@@ -168,7 +168,7 @@ pub(super) const COLLECTION_COMPANION: TypeRow = row(
     "CommonData",
 );
 pub(super) const COMPONENT_AGGREGATE: TypeRow = row(
-    "E03784ED-5E19-4E14-B9F2-3B07017018CD",
+    cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
     "42054630-20A0-40E1-B969-CFE9E742F5C9",
     23,
     "Fusion",

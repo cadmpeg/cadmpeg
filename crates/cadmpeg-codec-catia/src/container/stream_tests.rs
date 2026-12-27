@@ -48,7 +48,7 @@ fn fragmented_e5_stream_follows_the_logical_extent_order() {
     let body = super::outer_body_range(&data).expect("bounded outer body");
     let select = |outer: Option<&InnerDir>| {
         crate::test_support::with_service_context(|ctx| {
-            super::select_e5_records(ctx, &data, outer, Some(&body), &[])
+            crate::families::scan::select_e5_records(ctx, &data, outer, Some(&body), &[])
         })
         .expect("service resource budget")
         .expect("coherent record walk")

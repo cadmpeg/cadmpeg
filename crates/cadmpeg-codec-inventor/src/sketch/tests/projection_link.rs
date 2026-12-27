@@ -74,7 +74,7 @@ fn add_projection_link(
         });
         inventory.selector_sources.push(Located::new(
             selector,
-            RecordTypeId::from_bytes(crate::feature::edge_selection::SELECTOR_TYPE),
+            RecordTypeId::from_bytes(crate::sketch::projection::SELECTOR_TYPE),
             cadmpeg_ir::identity_key!("segment"),
             30,
         ));

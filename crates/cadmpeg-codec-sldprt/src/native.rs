@@ -19,6 +19,7 @@ use crate::records::{
 };
 
 use crate::resolved_features::feature_sources::FeatureIndex;
+use crate::resolved_features::selections;
 
 pub(crate) const SLDPRT_ARENA_NAMES: &[&str] = &[
     "configurations",
@@ -575,17 +576,10 @@ impl SldprtNative {
             lane.surface_selections = children(&surface_selections_by_parent, &lane.id);
             lane.surface_selections.sort_by_key(|left| left.ordinal);
             check_lane(lane, &feature_ids)?;
-            for record in &lane.body_selections {
-                if body_selection_disagrees_with_payload(lane, record) {
-                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                        "feature-input body selection {} disagrees with its payload",
-                        record.id
-                    )));
-                }
-            }
+            check_body_selections(&native.feature_histories, lane)?;
             let lane_features = LazyCell::new(|| FeatureIndex::for_lane(&features, lane));
             for record in &lane.edge_selections {
-                if edge_selection_disagrees_with_payload(ctx, lane, record, &lane_features)? {
+                if edge_selection_disagrees_with_payload(lane, record, &lane_features) {
                     return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                         "feature-input edge selection {} disagrees with its payload",
                         record.id
@@ -612,7 +606,7 @@ impl SldprtNative {
                 }
             }
             for record in &lane.surface_selections {
-                if surface_selection_disagrees_with_payload(ctx, lane, record, &lane_features)? {
+                if surface_selection_disagrees_with_payload(lane, record, &lane_features) {
                     return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                         "feature-input surface selection {} disagrees with its payload",
                         record.id
@@ -677,20 +671,11 @@ impl SldprtNative {
                     record.id
                 )));
             }
-            for record in &lane.body_selections {
-                if body_state_ids_disagree_with_payload(lane, record)
-                    || body_selection_disagrees_with_payload(lane, record)
-                {
-                    return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                        "feature-input body selection {} has inconsistent ownership",
-                        record.id
-                    )));
-                }
-            }
+            check_body_selections(&self.feature_histories, lane)?;
             let lane_features =
                 LazyCell::new(|| FeatureIndex::for_lane(features.iter().copied(), lane));
             for record in &lane.edge_selections {
-                if edge_selection_disagrees_with_payload(ctx, lane, record, &lane_features)? {
+                if edge_selection_disagrees_with_payload(lane, record, &lane_features) {
                     return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                         "feature-input edge selection {} has inconsistent ownership",
                         record.id
@@ -698,7 +683,7 @@ impl SldprtNative {
                 }
             }
             for record in &lane.surface_selections {
-                if surface_selection_disagrees_with_payload(ctx, lane, record, &lane_features)? {
+                if surface_selection_disagrees_with_payload(lane, record, &lane_features) {
                     return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                         "feature-input surface selection {} has inconsistent ownership",
                         record.id
@@ -717,6 +702,8 @@ impl SldprtNative {
                     .or_default()
                     .push(entity);
             }
+            let handles =
+                crate::resolved_features::relation_table::LaneHandles::new(&lane.native_payload);
             for scalar in &lane.scalars {
                 let resolved_operands =
                     crate::resolved_features::operands::resolve_scalar_operand_markers(
@@ -726,6 +713,7 @@ impl SldprtNative {
                             .flatten()
                             .copied(),
                         &scalar.operands,
+                        &handles,
                     );
                 for (operand, resolved) in scalar.operands.iter().zip(resolved_operands) {
                     if let Some(entity_ref) = operand.entity_ref.as_deref() {
@@ -931,51 +919,36 @@ fn generated_surface_identities_disagree_with_payload(
         != crate::resolved_features::selections::generated_surface_identities(lane)?)
 }
 
-fn body_state_ids_disagree_with_payload(
+fn check_body_selections(
+    histories: &[FeatureHistory],
     lane: &FeatureInputLane,
-    record: &FeatureInputBodySelection,
-) -> bool {
-    crate::resolved_features::selections::compact_body_state_ids_for_selection(lane, record)
-        != record.body_state_ids
-}
-
-fn body_selection_disagrees_with_payload(
-    lane: &FeatureInputLane,
-    record: &FeatureInputBodySelection,
-) -> bool {
-    let selection = match usize::try_from(record.offset) {
-        Ok(offset) => crate::resolved_features::selections::compact_body_selection_at(
-            &lane.native_payload,
-            offset,
-        ),
-        Err(_) => None,
-    };
-    selection.as_ref() != Some(&record.local_body_ids)
-        || crate::resolved_features::selections::compact_body_retention_mode_for_selection(
-            lane, record,
-        ) != record.mode
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    if lane.body_selections == selections::compact_body_selections(histories, lane)? {
+        return Ok(());
+    }
+    Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+        "feature-input lane {} body selections disagree with its payload",
+        lane.id
+    )))
 }
 
 fn edge_selection_disagrees_with_payload(
-    ctx: &DecodeContext<'_>,
     lane: &FeatureInputLane,
     record: &FeatureInputEdgeSelection,
     features: &FeatureIndex<'_>,
-) -> Result<bool, cadmpeg_ir::NativeConvertError> {
-    use crate::resolved_features::selections;
-
+) -> bool {
     let payload = &lane.native_payload;
     let Ok(offset) = usize::try_from(record.offset) else {
-        return Ok(true);
+        return true;
     };
-    if selections::compact_edge_selection_at(ctx, payload, offset)?.as_ref()
+    if selections::compact_edge_selection_at(payload, offset).as_ref()
         != Some(&record.local_edge_ids)
     {
-        return Ok(true);
+        return true;
     }
-    let path = selections::CompactEdgePath::at(ctx, payload, offset)?;
+    let path = selections::CompactEdgePath::at(payload, offset);
     if path.components(payload, offset).unwrap_or_default() != record.components {
-        return Ok(true);
+        return true;
     }
     let owner = selections::edge_owners::resolve_path(
         &path,
@@ -984,28 +957,26 @@ fn edge_selection_disagrees_with_payload(
         &record.feature_ref,
     )
     .into_feature();
-    Ok(owner != record.terminal_feature_ref
+    owner != record.terminal_feature_ref
         || selections::compact_edge_producer_features(
             &record.components,
             features,
             &record.feature_ref,
             owner.as_deref(),
-        ) != record.producer_feature_refs)
+        ) != record.producer_feature_refs
 }
 
 fn surface_selection_disagrees_with_payload(
-    ctx: &DecodeContext<'_>,
     lane: &FeatureInputLane,
     record: &FeatureInputSurfaceSelection,
     features: &FeatureIndex<'_>,
-) -> Result<bool, cadmpeg_ir::NativeConvertError> {
+) -> bool {
     let matches_payload = match usize::try_from(record.offset) {
         Ok(offset) => crate::resolved_features::selections::surface_reference_matches_at(
-            ctx,
             &lane.native_payload,
             offset,
             &record.components,
-        )?,
+        ),
         Err(_) => false,
     };
     let selector_matches = record.endpoint_selector().is_none_or(|selector| {
@@ -1015,7 +986,7 @@ fn surface_selection_disagrees_with_payload(
             .and_then(|offset| View::u32_le_at(&lane.native_payload, offset))
             == Some(selector)
     });
-    Ok(!matches_payload
+    !matches_payload
         || !selector_matches
         || crate::resolved_features::component_paths::surface_selection_producer_features(
             &record.components,
@@ -1032,7 +1003,7 @@ fn surface_selection_disagrees_with_payload(
                 )
             }
             Err(_) => None,
-        } != record.terminal_feature_ref)
+        } != record.terminal_feature_ref
 }
 
 fn group_by_parent<'a, T>(
@@ -1127,7 +1098,7 @@ fn relation_instance_shape_valid(
                 .operands
                 .iter()
                 .map(|operand| (operand.kind, operand.entity_index)))
-            || (record.family == crate::records::FeatureInputRelationFamily::CircleDiameter
+            || (record.family == crate::classification::FeatureInputRelationFamily::CircleDiameter
                 && matches!(record.operands.as_slice(), [first, _]
                     if matches!(scalar.operands.as_slice(), [candidate]
                         if candidate.kind == first.kind
@@ -1190,7 +1161,7 @@ fn repeated_circle_display_shape_valid(
         },
         None => (record.scalar_refs(), None),
     };
-    if record.family != crate::records::FeatureInputRelationFamily::CircleDiameter
+    if record.family != crate::classification::FeatureInputRelationFamily::CircleDiameter
         || record.display_scalar_ref().is_some()
         || run.len() < 2
         || record.operands.len() != 1

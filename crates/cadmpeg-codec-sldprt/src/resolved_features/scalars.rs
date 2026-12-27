@@ -8,10 +8,10 @@ use super::{
     is_class_token, scalar_header_end, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER,
     SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
-use crate::carchive::declaration::schema_one_declarations;
+use crate::declaration::schema_one_declarations;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
-    FeatureInputOperandKind, FeatureInputScalar,
+    FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
@@ -25,6 +25,22 @@ use crate::layout::feature_input_padded_scalar_cell as padded;
 use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
 use crate::sole::unanimous;
+
+/// The scalars that state a dimension, of those that hold its name: the driving
+/// ones, or the native ones where none drives.
+pub(crate) fn stating<T>(
+    mut scalars: Vec<T>,
+    role: impl Fn(&T) -> FeatureInputScalarRole,
+) -> Vec<T> {
+    let drives = |scalar: &T| role(scalar) == FeatureInputScalarRole::Driving;
+    let stating = if scalars.iter().any(drives) {
+        FeatureInputScalarRole::Driving
+    } else {
+        FeatureInputScalarRole::Native
+    };
+    scalars.retain(|scalar| role(scalar) == stating);
+    scalars
+}
 
 /// The start of a counted UTF-16 string.
 const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
@@ -738,31 +754,14 @@ impl<'a> LaneObjects<'a> {
     }
 }
 
-pub(crate) fn feature_object_name<'a>(
-    feature: &Feature,
-    lane: &'a FeatureInputLane,
-) -> Option<&'a FeatureInputName> {
-    if let Some(source_id) = feature.source_value() {
-        let mut matches = lane
-            .names
-            .iter()
-            .filter(|name| name.object_id.and_then(ObjectId::value) == Some(source_id));
-        if let Some(first) = matches.next() {
-            let others = matches.collect::<Vec<_>>();
-            if others.is_empty() {
-                return Some(first);
-            }
-            let mut named = std::iter::once(first)
-                .chain(others)
-                .filter(|name| name.value == feature.name);
-            let found = named.next()?;
-            return named.next().is_none().then_some(found);
-        }
-    }
-    let mut matches = lane.names.iter().filter(|name| name.value == feature.name);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
-}
+/// A stream with the index of its object names.
+pub(crate) type NamedLane<'a> = (&'a FeatureInputLane, FeatureObjectNames<'a>);
 
+pub(crate) fn named_lanes(lanes: &[FeatureInputLane]) -> Vec<NamedLane<'_>> {
+    lanes
+        .iter()
+        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
+        .collect()
+}
 #[cfg(test)]
 mod scalars_tests;

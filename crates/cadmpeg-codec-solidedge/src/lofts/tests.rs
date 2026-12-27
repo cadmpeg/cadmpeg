@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::swept::{Loft, SectionForm};
 use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::PickTarget;
 
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::sketches::sketch_id;
 use crate::test_support::decode;
 use crate::test_support::legacy;
@@ -206,17 +206,20 @@ fn profiles_in_an_operand_list_are_assumed_guides() {
 }
 
 #[test]
-fn operands_without_an_end_marker_leave_the_loft_unresolved() {
+fn operands_without_an_end_marker_leave_the_guides_unread() {
     let result = decode(legacy::loft_document(
         &two_sections(),
         &[],
         GuideForm::Unended,
     ));
-    assert!(matches!(
-        operation(&result),
-        FeatureOperation::Unresolved { .. }
-    ));
+    let loft = loft(&result);
+    assert_eq!(loft.sections.len(), 2);
+    assert!(loft.guides.is_empty());
     assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }
 
 fn edge_proxy_bytes(with_edge: bool) -> Vec<u8> {

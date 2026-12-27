@@ -15,9 +15,11 @@
 pub mod acis_header;
 mod analytic;
 pub mod asm_header;
+mod binary_stream;
 pub mod brep;
 pub mod dialect;
 pub mod edit;
+mod fast_hash;
 pub mod history;
 pub mod ids;
 pub mod kernel_header;
@@ -28,6 +30,7 @@ pub mod sab;
 pub mod sat;
 
 pub mod stream_error;
+pub mod units;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

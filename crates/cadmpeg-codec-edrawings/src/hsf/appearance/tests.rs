@@ -3,6 +3,7 @@
 //! polarity, face/mesh sub-segment colours, occurrence overrides, textures,
 //! HSF 18.00 image headers, shell UV decoding, and display states.
 
+use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
 use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget, TextureAssetId};
@@ -1244,10 +1245,9 @@ fn face_colours_for_body0(ir: &CadIr, is_assembly: bool) -> Vec<Option<[u8; 3]>>
 
     let body0 = &ir.geometry.bodies[0];
     let path = is_assembly.then(|| {
-        OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(ir.model.occurrences[0].id.clone()),
-            configuration: None,
-        }])
+        OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            ir.model.occurrences[0].id.clone(),
+        ))])
     });
     let body_regions: std::collections::BTreeSet<_> = ir
         .geometry
@@ -1389,10 +1389,12 @@ fn intern_image_asset_charges_before_copying_bytes() {
     let raw_pixels = [1_u8; 16];
     let image = ParsedImage {
         offset: 0,
-        name: "raw".to_owned(),
-        compression: 0,
-        data: &raw_pixels,
-        alpha: None,
+        image: crate::hsf::walk::Image {
+            name: b"raw",
+            compression: 0,
+            data: &raw_pixels,
+            alpha: None,
+        },
         reopened_id: None,
     };
     let mut admitted = 0_u64;
@@ -1431,10 +1433,12 @@ fn rollback_assets_since_resets_running_entity_total() {
     let jpg = sample_jpeg(5);
     let image = ParsedImage {
         offset: 1,
-        name: "img".to_owned(),
-        compression: 2,
-        data: &jpg,
-        alpha: None,
+        image: crate::hsf::walk::Image {
+            name: b"img",
+            compression: 2,
+            data: &jpg,
+            alpha: None,
+        },
         reopened_id: None,
     };
     let asset = app_ctx
@@ -1508,12 +1512,11 @@ fn locked_node_without_colour_keeps_sub_transparency_over_body_colour() {
         let body0 = &ir.geometry.bodies[0];
         let path = as_assembly.then(|| {
             cadmpeg_ir::design::selection::OccurrencePath(vec![
-                cadmpeg_ir::design::selection::PathStep {
-                    occurrence: cadmpeg_ir::design::selection::StepRef::Occurrence(
+                cadmpeg_ir::design::selection::PathStep::new(
+                    cadmpeg_ir::design::selection::StepRef::Occurrence(
                         ir.model.occurrences[0].id.clone(),
                     ),
-                    configuration: None,
-                },
+                ),
             ])
         });
         let regions: std::collections::BTreeSet<_> = ir
@@ -1639,4 +1642,207 @@ fn library_body_defined_in_inactive_config_builds_with_appearance_in_active_conf
         .count();
     assert_eq!(blue_faces, 3);
     assert!(validate_neutral(ir).expect("validate").is_ok());
+}
+
+#[test]
+fn a_later_channel_does_not_change_the_diffuse_text_colour() {
+    let text = b"diffuse color=(r=1 g=0 b=0), specular color=(r=0 g=1 b=0)";
+    let mut seg = SegmentAppearance::default();
+    apply_material_record(
+        &Material {
+            mask: 0x1,
+            diffuse: Some(MaterialValue::Text(text)),
+            specular: None,
+            mirror: None,
+            transmission: None,
+            emission: None,
+            gloss: None,
+            index: None,
+        },
+        &mut seg,
+    );
+    assert_eq!(seg.material.diffuse_rgb, Some([1.0, 0.0, 0.0]));
+}
+
+fn two_parts_with_a_node_material(xml: &str) -> CadIr {
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("assempart0").open("part");
+    s.open("/include library/shared/body0");
+    for _ in 0..6 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.include("/include library/shared/body0");
+    s.close().close();
+    s.open("assempart1").open("part");
+    s.include("/include library/shared/body0");
+    s.close().close();
+    s.close().close().close().close().close();
+    s.separator();
+    emit_box_shells(&mut s, 0, &[]);
+    s.separator().trailer_and_end();
+    let model = emodel_with("19.10", &[], &zlib_stored(&s.into_bytes()), &[]);
+    decode_bytes(&archive(&[
+        RawEntry::stored("eModel", &model),
+        RawEntry::stored("materials.xml", xml.as_bytes()),
+    ]))
+}
+
+#[test]
+fn a_node_that_states_only_a_material_name_binds_it() {
+    let ir = two_parts_with_a_node_material(
+        r#"<Materials>
+  <Entity name="config0/sheet0/view0/3dmodel/includes/assempart0"><Material><RVAppearanceProps MaterialName="Steel"/></Material></Entity>
+</Materials>"#,
+    );
+    let occurrence = AppearanceTarget::Occurrence(ir.model.occurrences[0].id.clone());
+    let binding = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .find(|binding| binding.target.entity == occurrence)
+        .expect("the occurrence takes the material name");
+    let appearance = ir
+        .model
+        .appearances
+        .iter()
+        .find(|appearance| appearance.id == binding.appearance)
+        .unwrap();
+    assert_eq!(appearance.name.as_deref(), Some("Steel"));
+}
+
+#[test]
+fn appearances_that_differ_in_one_field_stay_apart() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::appearance::{BumpMap, TextureRef};
+    use cadmpeg_ir::scalar::Length;
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let base = resolve_appearance(
+        LayerInputs::default(),
+        vec![TextureRef {
+            paths: vec!["a".to_owned()],
+            ..TextureRef::new(
+                TextureAssetId::Guid(cadmpeg_core::nonblank_const!("t")),
+                "generic_diffuse".to_owned(),
+                "UnifiedBitmapSchema".to_owned(),
+                super::build_texture_mapping(None, None, &mut BTreeMap::default()),
+            )
+        }],
+    );
+    let mut bumped = base.clone();
+    bumped.textures[0].bump = Some(BumpMap {
+        depth: Length::new(2.0),
+        ..BumpMap::new()
+    });
+    let mut moved = base.clone();
+    moved.textures[0].paths = vec!["b".to_owned()];
+    let mut ir = CadIr::empty();
+    let mut admitted = 0;
+    let mut emitter = super::Emitter {
+        appearance_cache: BTreeMap::default(),
+        asset_cache: BTreeMap::default(),
+        style_cache: HashMap::default(),
+        texture_notes: BTreeMap::default(),
+        next_binding: 0,
+        next_asset: 0,
+    };
+    let ids = [&base, &bumped, &moved, &base].map(|resolved| {
+        emitter
+            .intern_appearance(&ctx, &mut ir, resolved, &mut admitted)
+            .unwrap()
+    });
+    assert_eq!(ir.model.appearances.len(), 3);
+    assert_eq!(ids[0], ids[3]);
+}
+
+fn decode_with_losses(bytes: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let outcome = EdrawingsCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode succeeds");
+    (outcome.ir().clone(), outcome.report().losses.clone())
+}
+
+fn textured_sub_with_untextured_sibling(textured_missing_uv: bool) -> Vec<u8> {
+    let jpg = sample_jpeg(7);
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    s.colour([200, 200, 200]);
+    s.open("body0sub0");
+    s.colour([200, 200, 200]);
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.open("body0sub1");
+    s.colour([200, 200, 200]);
+    texture_def(&mut s, "tex_a", "img_a");
+    image_record(&mut s, "img_a", &jpg);
+    s.material("diffuse texture=(tex_a)");
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close().close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close().close();
+    s.separator();
+    let uv_tail = box_uv_tail();
+    for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+        let Item::Shell { points, strips } = item else {
+            continue;
+        };
+        let tail: &[u8] = if idx >= 3 && !(textured_missing_uv && idx == 5) {
+            &uv_tail
+        } else {
+            &[]
+        };
+        s.shell_with_tail(u32::try_from(idx).unwrap(), &points, &strips, tail);
+    }
+    s.separator().trailer_and_end();
+    part_package(&s.into_bytes())
+}
+
+#[test]
+fn untextured_sub_segment_shells_without_uvs_do_not_charge_texture_reduced() {
+    let (ir, losses) = decode_with_losses(&textured_sub_with_untextured_sibling(false));
+    let kind = crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind();
+    assert!(
+        !losses.iter().any(|l| l.code == kind),
+        "unexpected texture-reduced loss: {losses:?}"
+    );
+    let tess = &ir.model.tessellations[0];
+    assert_eq!(tess.texture_coordinates().len(), 1);
+    assert_eq!(tess.texture_assignments().len(), 1);
+    assert_eq!(tess.texture_assignments()[0].triangles.len(), 6);
+}
+
+#[test]
+fn textured_sub_segment_shell_without_uvs_still_charges_texture_reduced() {
+    let (ir, losses) = decode_with_losses(&textured_sub_with_untextured_sibling(true));
+    let kind = crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind();
+    let note = losses
+        .iter()
+        .find(|l| l.code == kind)
+        .expect("expected texture-reduced loss for textured shell missing UVs");
+    assert!(
+        note.message
+            .contains("1 shells of textured bodies had no readable texture coordinates"),
+        "unexpected message: {}",
+        note.message
+    );
+    assert_eq!(ir.model.tessellations[0].texture_assignments().len(), 1);
 }

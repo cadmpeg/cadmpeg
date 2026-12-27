@@ -1391,8 +1391,8 @@ fn project_assembly_joint(
         cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion::kind,
     );
     if compact_as_built
-        && (motion.is_none_or(|motion| motion.limits.is_none())
-            || matches!(kind, JointMotion::Native(_)))
+        && motion.is_none_or(|motion| motion.limits.is_none())
+        && !matches!(kind, JointMotion::Native(_))
     {
         return Err(CodecError::NotImplemented(
             "As-built joint motion is unresolved".into(),
@@ -2849,7 +2849,7 @@ mod tests {
     }
 
     #[test]
-    fn joint_motion_selects_the_projected_joint_kind() {
+    fn joint_motion_selects_the_joint_kind_also_of_a_compact_as_built_joint() {
         use cadmpeg_ir::design::construction::FrameAxis;
         use cadmpeg_ir::design::ops::shared::JointMotion;
 
@@ -3183,6 +3183,43 @@ mod tests {
                 assert_eq!(at(projection, depth), std::slice::from_ref(&undecoded));
             }
         }
+
+        let mut compact = scopes.clone();
+        compact
+            .last_mut()
+            .unwrap()
+            .try_edit(|draft| {
+                let DesignScopePayload::Assemble(alignment) = &draft.payload else {
+                    panic!("an Assemble payload");
+                };
+                draft.payload = DesignScopePayload::AsBuilt(alignment.clone());
+                crate::design::test_support::lengthen_scope_frame(draft, 355);
+                draft.reference_count_offset = draft.byte_offset
+                    + cadmpeg_core::decode::u64_from_index(
+                        crate::layout::assembly_as_built_scope_378::REFERENCE_COUNT,
+                    );
+                draft.reference_members =
+                    cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(
+                        (20..27).collect(),
+                    );
+                draft.layout_fixture_references();
+                draft.feature_ordinal_offset = draft.paired_byte_offset - 76;
+            })
+            .unwrap();
+        assert!(super::compact_placement_as_built_scope(
+            compact.last().unwrap()
+        ));
+        let projection = super::project_assembly_joints(
+            &compact,
+            &[],
+            &crate::design::components::ComponentInserts::default(),
+            &[DesignJointMotion {
+                limits: None,
+                ..motion(&[6, 7], [0, 0])
+            }],
+        );
+        assert!(matches!(kind(&projection), JointMotion::Native(_)));
+        assert_eq!(at(projection, DecodeDepth::Geometry), [undecoded]);
     }
 
     #[test]

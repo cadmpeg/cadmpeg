@@ -18,10 +18,14 @@ use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
-use crate::curves::{
-    decode_embedded_curve_2d, error, exact_nurbs, points_coincident, DecodedCurve, GeometryError,
+use crate::class_wrapper::{
+    parse_class_wrapper_with_userdata, userdata_records, UserdataDescriptor, UserdataSource,
 };
-use crate::objects::{parse_class_wrapper_with_userdata, UserdataDescriptor};
+use crate::curves::{decode_embedded_curve_2d, points_coincident};
+use crate::decoded_curve::DecodedCurve;
+use crate::geometry_error::error;
+use crate::geometry_error::GeometryError;
+use crate::nurbs_join::exact_nurbs;
 use crate::settings::{interval, point, vector, MillimeterScale};
 use crate::wire::Uuid;
 
@@ -119,12 +123,12 @@ pub(crate) fn decode(
     let profile_start = reader.position();
     let profile = decode_embedded_curve_2d(expand.ctx(), data, &mut reader, scale, archive, 1)?;
     let profile_range = profile_start..reader.position();
-    let path_from = crate::wire::scaled_point(point(&mut reader)?.0.get(), scale)
+    let path_from = crate::settings::scaled_point(point(&mut reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(reader.position(), "scaled extrusion path is invalid"))
         })?
         .get();
-    let path_to = crate::wire::scaled_point(point(&mut reader)?.0.get(), scale)
+    let path_to = crate::settings::scaled_point(point(&mut reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(reader.position(), "scaled extrusion path is invalid"))
         })?
@@ -174,7 +178,7 @@ pub(crate) fn decode(
         if let Some(range) = cache_range {
             payload_children.push(range);
         }
-        match read_mesh_cache(
+        let parsed = read_mesh_cache(
             expand,
             data,
             &mut reader,
@@ -185,19 +189,14 @@ pub(crate) fn decode(
             },
             mesh_budget,
             &mut warnings,
-        ) {
-            Ok(meshes) => meshes,
-            Err(error @ GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(_))) => {
-                return Err(error);
-            }
-            Err(cache_error) => {
-                warnings.push(format_args!("extrusion mesh cache dropped: {cache_error}"));
-                reader.skip(reader.remaining())?;
-                Vec::new()
-            }
+        );
+        let meshes = warnings.optional(parsed, None, "extrusion mesh cache dropped")?;
+        if meshes.is_none() {
+            reader.skip(reader.remaining())?;
         }
+        meshes
     } else {
-        match read_v5_mesh_cache(
+        let parsed = read_v5_mesh_cache(
             expand,
             data,
             ExtrusionFormat {
@@ -208,19 +207,10 @@ pub(crate) fn decode(
             userdata,
             mesh_budget,
             &mut warnings,
-        ) {
-            Ok(meshes) => meshes,
-            Err(error @ GeometryError::Codec(cadmpeg_core::CodecError::ResourceLimit(_))) => {
-                return Err(error);
-            }
-            Err(cache_error) => {
-                warnings.push(format_args!(
-                    "V5 extrusion mesh cache dropped: {cache_error}"
-                ));
-                Vec::new()
-            }
-        }
-    };
+        );
+        warnings.optional(parsed, None, "V5 extrusion mesh cache dropped")?
+    }
+    .unwrap_or_default();
     for mesh in &meshes {
         warnings.extend(mesh.warnings.iter().cloned());
     }
@@ -803,14 +793,13 @@ fn read_v5_mesh_cache(
         writer_version,
         scale,
     } = format;
-    let Some(cache) = userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|value| {
-            value.class_uuid == ON_V5_EXTRUSION_DISPLAY_MESH_CACHE
-                && value.item_uuid == ON_V5_EXTRUSION_DISPLAY_MESH_CACHE
-        })
-    else {
+    let Some(cache) = userdata_records(
+        userdata,
+        ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+        ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+        UserdataSource::Any,
+    )
+    .next() else {
         return Ok(Vec::new());
     };
 
@@ -961,14 +950,14 @@ pub(crate) mod tests {
         ExtrusionFormat, ANONYMOUS, ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
     };
     use crate::chunks::ArchiveVersion;
-    use crate::curves::DecodedCurve;
-    use crate::curves::GeometryError;
+    use crate::class_wrapper::UserdataDescriptor;
     use crate::curves::COINCIDENCE_ABSOLUTE_TOLERANCE;
+    use crate::decoded_curve::DecodedCurve;
+    use crate::geometry_error::GeometryError;
     use crate::layout::anonymous_version_prefix as anon_ver;
     use crate::layout::long_chunk_header_wide as long_wide;
     use crate::layout::uuid_wire_form as uuid_wire;
     use crate::loss::Diagnostics;
-    use crate::objects::UserdataDescriptor;
     use crate::settings::MillimeterScale;
     use crate::test_support::class_userdata;
     use crate::test_support::test_dump::{
@@ -1405,7 +1394,7 @@ pub(crate) mod tests {
         assert!(
             matches!(
                 error,
-                crate::curves::GeometryError::Malformed(
+                crate::geometry_error::GeometryError::Malformed(
                     crate::chunks::FramingError::Structural { ref message, .. }
                 ) if message.contains("not a supported curve")
             ),
@@ -1446,7 +1435,7 @@ pub(crate) mod tests {
         assert!(
             matches!(
                 error,
-                crate::curves::GeometryError::Malformed(
+                crate::geometry_error::GeometryError::Malformed(
                     crate::chunks::FramingError::Structural { ref message, .. }
                 ) if message.contains("requires closed profile")
             ),
@@ -1458,8 +1447,8 @@ pub(crate) mod tests {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         curve: &DecodedCurve,
         offset: usize,
-    ) -> Result<i8, crate::curves::GeometryError> {
-        let curve = crate::curves::exact_nurbs(curve, offset)?.curve;
+    ) -> Result<i8, crate::geometry_error::GeometryError> {
+        let curve = crate::nurbs_join::exact_nurbs(curve, offset)?.curve;
         exact_orientation(ctx, &curve, offset)
     }
 
@@ -1494,7 +1483,7 @@ pub(crate) mod tests {
             -1
         );
         let mut off_plane = decoded_polygon(false, true);
-        let crate::curves::DecodedCurve::Leaf {
+        let crate::decoded_curve::DecodedCurve::Leaf {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
             ..
         } = &mut off_plane
@@ -1518,7 +1507,7 @@ pub(crate) mod tests {
         assert!(
             matches!(
                 error,
-                crate::curves::GeometryError::Malformed(
+                crate::geometry_error::GeometryError::Malformed(
                     crate::chunks::FramingError::Structural { ref message, .. }
                 ) if message.contains("not in the XY plane")
             ),
@@ -1585,7 +1574,7 @@ pub(crate) mod tests {
             assert!(
                 matches!(
                     error,
-                    crate::curves::GeometryError::Malformed(
+                    crate::geometry_error::GeometryError::Malformed(
                         crate::chunks::FramingError::Structural { ref message, .. }
                     ) if message.contains(cause)
                 ),

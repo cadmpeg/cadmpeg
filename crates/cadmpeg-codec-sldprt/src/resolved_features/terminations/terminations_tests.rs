@@ -6,8 +6,8 @@ mod body_path_boundary;
 mod vertex_positions;
 
 use super::super::selections::compact_surface_selections;
-use super::super::selections::COMPACT_EDGE_VECTOR_MARKER;
 use super::{enrich_history_combine_selections, enrich_history_extrusion_terminations};
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName};
@@ -19,7 +19,7 @@ use crate::test_support::records::input_name;
 use std::collections::BTreeMap;
 
 fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local_id: u32) {
-    payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+    payload[marker..marker + 16].copy_from_slice(&MARKER_VALUE);
     payload[marker + 18..marker + 22].copy_from_slice(&[token, 0x80, 0, 0]);
     payload[marker + 22..marker + 34].fill(fill);
     payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
@@ -27,7 +27,6 @@ fn put_edge_vector(payload: &mut [u8], marker: usize, token: u8, fill: u8, local
 
 #[test]
 fn extrusion_termination_stops_before_the_following_profile_object() {
-    let identity_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut payload = vec![0; 520];
     let anchor = 100;
     set_fields(
@@ -76,18 +75,10 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
         ..feature_lane("lane#7", payload)
     };
 
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane.native_payload,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
     enrich_history_extrusion_terminations(
-        &ctx,
         &mut histories,
         std::slice::from_ref(&lane),
-        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        &crate::design_read::WalkedStartTags::default(),
     )
     .unwrap();
 
@@ -99,7 +90,7 @@ fn extrusion_termination_stops_before_the_following_profile_object() {
         histories[0].features[0].properties.get("Face"),
         Some(&"sldprt:feature-input:single-face-ref:7:220".to_string())
     );
-    let selections = compact_surface_selections(&identity_ctx, &histories, &lane).unwrap();
+    let selections = compact_surface_selections(&histories, &lane, &mut Vec::new()).unwrap();
     assert_eq!(selections.len(), 1);
     assert_eq!(selections[0].offset, 220);
 }
@@ -171,18 +162,10 @@ fn two_direction_blind_end_spec_sets_the_second_termination() {
     };
     let resolve = |native_payload: Vec<u8>| {
         let (mut histories, lane) = extrusion_lane(native_payload);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &lane.native_payload,
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .unwrap();
         enrich_history_extrusion_terminations(
-            &ctx,
             &mut histories,
             std::slice::from_ref(&lane),
-            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+            &crate::design_read::WalkedStartTags::default(),
         )
         .unwrap();
         assert_eq!(histories[0].features[0].parameters["D1"], "5mm");
@@ -215,7 +198,7 @@ fn combine_lane(id: &str, start: usize, bodies: [u32; 3]) -> FeatureInputLane {
         let marker = start + 100 * index;
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
-        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        payload[marker..marker + 16].copy_from_slice(&MARKER_VALUE);
         payload[marker + 18..marker + 20].copy_from_slice(&0x8032u16.to_le_bytes());
         payload[marker + 22..marker + 34].copy_from_slice(&[1; 12]);
         payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
@@ -263,7 +246,7 @@ fn enrich_combine_uses_outermost_body_paths() {
     for (marker, local_id) in [(100usize, 1u32), (200, 2), (300, 3)] {
         payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
         payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
-        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        payload[marker..marker + 16].copy_from_slice(&MARKER_VALUE);
         set_fields(&mut payload[marker..], "@16 00 00 u16:0x8032 @22 01*12");
         payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
     }
