@@ -148,7 +148,7 @@ pub(super) fn placed_axis(
         else {
             continue;
         };
-        let Some(point) = circle_centre(&centres, origin, direction) else {
+        let Some(point) = circle_centre(&centres, origin, axis.direction) else {
             continue;
         };
         match placed {
@@ -202,7 +202,7 @@ pub(super) fn unstated_axis(
             continue;
         }
         let points = lines.iter().map(|(point, _)| *point).collect::<Vec<_>>();
-        let Some(centre) = circle_centre(&points, start, along) else {
+        let Some(centre) = circle_centre(&points, start, UnitVector3::normalized(along)?) else {
             continue;
         };
         let Some(direction) = turn_sense(&groups, members, &lines, centre, along) else {
@@ -268,14 +268,8 @@ fn centre(surface: &SolvedSurfaceGeometry, direction: Vector3) -> Option<Point3>
     (axis.as_raw().cross(direction).norm() < EPS_PARALLEL_SINE).then(|| point.get())
 }
 
-fn circle_centre(points: &[Point3], origin: Point3, direction: Vector3) -> Option<Point3> {
-    let first = if direction.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let u = first.cross(direction).unit()?;
-    let v = direction.cross(u);
+fn circle_centre(points: &[Point3], origin: Point3, direction: UnitVector3) -> Option<Point3> {
+    let [u, v] = direction.derived_basis().map(Vector3::from);
     let mut planar: Vec<Point2> = Vec::new();
     for point in points {
         let offset = point.vector_from(origin);

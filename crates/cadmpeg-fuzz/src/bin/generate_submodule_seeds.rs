@@ -428,6 +428,8 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
         "minimal",
         &synthetic_plasticity_seed(),
     )?;
+    write_seed("seeds/dgn_codec", "minimal_v7", &synthetic_dgn_v7_seed())?;
+    write_seed("seeds/dgn_codec", "minimal_v8", &synthetic_dgn_v8_seed()?)?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1163,6 +1165,31 @@ fn synthetic_zw3d_seed() -> Vec<u8> {
     file[0x2FF] = b'\n';
     file.extend_from_slice(b"WINDOWSNT 0000 CGAT DMAT");
     file
+}
+
+fn synthetic_dgn_v7_seed() -> Vec<u8> {
+    let mut tcb = vec![0_u8; 1536];
+    let w0: u16 = (9 << 8) | 8;
+    let wtf: u16 = 766;
+    tcb[0..2].copy_from_slice(&w0.to_le_bytes());
+    tcb[2..4].copy_from_slice(&wtf.to_le_bytes());
+    tcb[1114..1116].copy_from_slice(&10_u16.to_le_bytes());
+    tcb[1118..1120].copy_from_slice(&1000_u16.to_le_bytes());
+    tcb[1120..1124].copy_from_slice(b"musu");
+    tcb.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+    tcb
+}
+
+fn synthetic_dgn_v8_seed() -> std::io::Result<Vec<u8>> {
+    synthetic_storage_cfb(
+        1,
+        [0_u8; 16],
+        &[
+            (1, "Dgn~H", NO_SECTOR, 2),
+            (2, "Dgn~Mf", NO_SECTOR, 3),
+            (3, "Dgn-Md", NO_SECTOR, NO_SECTOR),
+        ],
+    )
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {

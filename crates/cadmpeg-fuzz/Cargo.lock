@@ -119,6 +119,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dgn"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-dwg"
 version = "0.7.17"
 dependencies = [
@@ -165,7 +174,6 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-lower",
  "crc32fast",
- "flate2",
  "roxmltree",
  "serde",
  "serde_json",
@@ -421,7 +429,10 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "encoding_rs",
  "memchr",
+ "serde_json",
 ]
 
 [[package]]
@@ -497,6 +508,7 @@ dependencies = [
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-creo",
+ "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwg",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
