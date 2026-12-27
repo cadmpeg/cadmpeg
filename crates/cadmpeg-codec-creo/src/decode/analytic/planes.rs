@@ -838,15 +838,37 @@ pub(in crate::decode) fn fc05_cylinder_model_witness(
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
 ) -> super::equations::CylinderEquation {
-    let Some(reference) = fc05_reference_cylinder(scan, cylinder_id, legacy) else {
-        return legacy;
-    };
-    if fc05_tangent_plane_score(scan, cylinder_id, reference)
-        > fc05_tangent_plane_score(scan, cylinder_id, legacy)
-    {
-        reference
-    } else {
-        legacy
+    fc05_reference_cylinder(scan, cylinder_id, legacy).map_or(legacy, |reference| {
+        fc05_cylinder_by_stored_planes(scan, cylinder_id, legacy, reference).0
+    })
+}
+
+/// The position that more stored planes touch, and whether the choice is an assumption because
+/// two different positions have equal evidence.
+fn fc05_cylinder_by_stored_planes(
+    scan: &ContainerScan,
+    cylinder_id: u32,
+    legacy: super::equations::CylinderEquation,
+    reference: super::equations::CylinderEquation,
+) -> (super::equations::CylinderEquation, bool) {
+    let score = |cylinder| fc05_tangent_plane_score(scan, cylinder_id, cylinder);
+    match score(reference).cmp(&score(legacy)) {
+        std::cmp::Ordering::Greater => (reference, false),
+        std::cmp::Ordering::Less => (legacy, false),
+        std::cmp::Ordering::Equal => {
+            let scale = legacy
+                .origin
+                .into_iter()
+                .chain(reference.origin)
+                .map(f64::abs)
+                .fold(legacy.radius.max(1.0), f64::max);
+            let differ = legacy
+                .origin
+                .into_iter()
+                .zip(reference.origin)
+                .any(|(left, right)| (left - right).abs() > EPS_FC05_TANGENT_RESIDUAL * scale);
+            (legacy, differ)
+        }
     }
 }
 
@@ -899,15 +921,17 @@ fn fc05_reference_cylinder(
     })
 }
 
+/// The position of a cylinder that more solved planes touch, then more stored planes, and whether
+/// the choice is an assumption.
 pub(in crate::decode) fn fc05_cylinder_resolved_plane_witness(
     scan: &ContainerScan,
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> super::equations::CylinderEquation {
+) -> (super::equations::CylinderEquation, bool) {
     let Some(reference) = fc05_reference_cylinder(scan, cylinder_id, legacy) else {
-        return legacy;
+        return (legacy, false);
     };
     let mut plane_ids = BTreeSet::new();
     for row in scan
@@ -935,9 +959,11 @@ pub(in crate::decode) fn fc05_cylinder_resolved_plane_witness(
         }
     }
     match scores[1].cmp(&scores[0]) {
-        std::cmp::Ordering::Greater => reference,
-        std::cmp::Ordering::Less => legacy,
-        std::cmp::Ordering::Equal => fc05_cylinder_model_witness(scan, cylinder_id, legacy),
+        std::cmp::Ordering::Greater => (reference, false),
+        std::cmp::Ordering::Less => (legacy, false),
+        std::cmp::Ordering::Equal => {
+            fc05_cylinder_by_stored_planes(scan, cylinder_id, legacy, reference)
+        }
     }
 }
 

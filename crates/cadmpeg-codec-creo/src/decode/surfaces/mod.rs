@@ -491,18 +491,19 @@ pub(super) fn transfer_fc05_cap_circles(
             reference,
             axis_sign,
         );
-        let witness = crate::decode::analytic::planes::fc05_cylinder_resolved_plane_witness(
-            scan,
-            cylinder_id,
-            crate::decode::analytic::equations::CylinderEquation {
-                origin: legacy_frame.0,
-                axis: legacy_frame.1,
-                ref_direction: legacy_frame.2,
-                radius: circle.radius_mm,
-            },
-            ir,
-            source_carriers,
-        );
+        let (witness, position_assumed) =
+            crate::decode::analytic::planes::fc05_cylinder_resolved_plane_witness(
+                scan,
+                cylinder_id,
+                crate::decode::analytic::equations::CylinderEquation {
+                    origin: legacy_frame.0,
+                    axis: legacy_frame.1,
+                    ref_direction: legacy_frame.2,
+                    radius: circle.radius_mm,
+                },
+                ir,
+                source_carriers,
+            );
         let mut surface_origin = witness.origin;
         if let Some(frame) = pair_frame {
             surface_origin[axis_index.index()] = frame.origin[axis_index.index()];
@@ -573,6 +574,13 @@ pub(super) fn transfer_fc05_cap_circles(
                 object: format_args!("VisibGeom:{cylinder_id}"),
             },
         )?;
+        if position_assumed {
+            losses.push(crate::loss::CreoLossCode::CylinderPositionAssumed.note(format!(
+                "Cylinder {cylinder_id} has different positions in its cap circle at byte {} and in \
+                 its reference circle, and no plane decides; the cap circle is used",
+                circle.offset
+            )));
+        }
     }
     Ok(())
 }

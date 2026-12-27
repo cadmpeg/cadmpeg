@@ -141,13 +141,14 @@ fn resolved_adjacent_plane_selects_the_bound_reference_circle() {
         ref_direction: [1.0, 0.0, 0.0],
         radius: 1.0,
     };
-    let witness = fc05_cylinder_resolved_plane_witness(
+    let (witness, assumed) = fc05_cylinder_resolved_plane_witness(
         &scan,
         2,
         legacy,
         &ir,
         &crate::decode::source_carriers::SourceUnitCarriers::default(),
     );
+    assert!(!assumed);
     for (actual, expected) in witness.origin.into_iter().zip([1.0, 0.0, 0.5]) {
         assert!((actual - expected).abs() < 1.0e-12);
     }
@@ -196,7 +197,10 @@ fn a_cylinder_with_two_equal_positions_is_reported() {
     })
     .expect("transfer the cap circle");
     assert_eq!(ir.geometry.surfaces.len(), 1);
-    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&crate::loss::CreoLossCode::CylinderPositionAssumed.kind()]
+    );
 }
 
 fn stored_frame_branch_scan(with_pcurve: bool) -> crate::container::ContainerScan<'static> {
