@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The surface charts that the `b2`, `b3`, `b4` and `b5` records state with a
+//! The surface charts that the `b2`, `b3`, `b4`, `b5` and E5 records state with a
 //! complete frame. Each reader takes the scalars of one payload, without the
 //! lead byte that an object record puts before them.
+//!
+//! A `Payload` holds the scalars as they are stored, in one layout for all of
+//! these records. A `Chart` is what the `b2` and `b5` records admit. An E5 record
+//! has looser tolerances.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -13,7 +17,7 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
 
 use super::{
     angular_range_is_in_turn, azimuth_sense, cone_radius_at, periodic_angular_range_is_valid,
@@ -30,6 +34,119 @@ const ZERO_LENGTH_MM: f64 = 1.0e-12;
 /// How far a repeated length or angle of an axis-mask cylinder can depart from
 /// the one that it repeats.
 const REPEATED: f64 = 1.0e-9;
+
+/// The stored scalars of a cone chart.
+pub(crate) struct ConePayload {
+    pub(crate) origin: FinitePoint3,
+    /// The two radial directions and the axis.
+    pub(crate) frame: [FiniteVector3; 3],
+    pub(crate) radial_angle: f64,
+    pub(crate) reference_radius: FiniteReal,
+    pub(crate) angular_range: [f64; 2],
+    pub(crate) slant_range: [f64; 2],
+    pub(crate) angular_scale: f64,
+    pub(crate) slant_scale: FiniteReal,
+    pub(crate) slant_shift: FiniteReal,
+    /// The last two scalars. They have no known meaning in an E5 record.
+    angular_domain: Option<[f64; 2]>,
+}
+
+impl ConePayload {
+    pub(crate) fn read(payload: &[u8]) -> Option<Self> {
+        (payload.len() == 184).then_some(())?;
+        let mut c = Cursor::new_at(payload, 0)?;
+        Some(Self {
+            origin: c.point3()?,
+            frame: [c.vector3()?, c.vector3()?, c.vector3()?],
+            radial_angle: c.f64()?.get(),
+            reference_radius: c.f64()?,
+            angular_range: c.pair()?,
+            slant_range: c.pair()?,
+            angular_scale: c.f64()?.get(),
+            slant_scale: c.f64()?,
+            slant_shift: c.f64()?,
+            angular_domain: c.pair(),
+        })
+    }
+}
+
+/// The stored scalars of a sphere chart. The two radial directions and the pole
+/// have the length `radius`. A short record ends before the chart origin.
+pub(crate) struct SpherePayload {
+    pub(crate) center: FinitePoint3,
+    pub(crate) scaled_frame: [FiniteVector3; 3],
+    pub(crate) radius: PositiveLength,
+    azimuth_range: [f64; 2],
+    latitude_range: [f64; 2],
+    pub(crate) construction_radius: PositiveLength,
+    pub(crate) chart_origin: Option<FiniteReal>,
+    /// The chart origin that the ranges and the construction radius give.
+    pub(crate) expected_origin: f64,
+}
+
+impl SpherePayload {
+    pub(crate) fn read(payload: &[u8]) -> Option<Self> {
+        matches!(payload.len(), 144 | 152).then_some(())?;
+        let mut c = Cursor::new_at(payload, 0)?;
+        let center = c.point3()?;
+        let scaled_frame = [c.vector3()?, c.vector3()?, c.vector3()?];
+        let radius = PositiveLength::new(c.f64()?.get())?;
+        let azimuth_range = c.pair()?;
+        let latitude_range = c.pair()?;
+        let construction_radius = PositiveLength::new(c.f64()?.get())?;
+        let chart_origin = match payload.len() {
+            152 => Some(c.f64()?),
+            _ => None,
+        };
+        Some(Self {
+            center,
+            scaled_frame,
+            radius,
+            azimuth_range,
+            latitude_range,
+            construction_radius,
+            chart_origin,
+            expected_origin: sphere_chart_origin(
+                azimuth_range,
+                latitude_range,
+                construction_radius,
+            )?,
+        })
+    }
+}
+
+/// The stored scalars of a torus chart.
+pub(crate) struct TorusPayload {
+    center: FinitePoint3,
+    /// The two radial directions and the axis.
+    pub(crate) frame: [FiniteVector3; 3],
+    major_radius: PositiveLength,
+    minor_radius: PositiveLength,
+    /// The range and the domain of the major angle, then of the minor angle.
+    angles: [[f64; 2]; 4],
+    /// The major and the minor radius of the torus that gave the chart.
+    pub(crate) scales: [PositiveReal; 2],
+    major_shift: f64,
+}
+
+impl TorusPayload {
+    pub(crate) fn read(payload: &[u8]) -> Option<Self> {
+        (payload.len() == 200).then_some(())?;
+        let mut c = Cursor::new_at(payload, 0)?;
+        Some(Self {
+            center: c.point3()?,
+            frame: [c.vector3()?, c.vector3()?, c.vector3()?],
+            major_radius: PositiveLength::new(c.f64()?.get())?,
+            minor_radius: PositiveLength::new(c.f64()?.get())?,
+            angles: [c.pair()?, c.pair()?, c.pair()?, c.pair()?],
+            scales: [
+                PositiveReal::new(c.f64()?.get())?,
+                PositiveReal::new(c.f64()?.get())?,
+            ],
+            major_shift: c.f64()?.get(),
+        })
+    }
+}
 
 /// A cone in arc lengths along the azimuth and slant lengths. The slant is
 /// zero at `origin`, where the radius is `reference_radius`.
@@ -68,23 +185,26 @@ impl<Surface> ConeChart<Surface> {
         payload: &[u8],
         surface: impl FnOnce(Option<ConeSurface>) -> Option<Surface>,
     ) -> Option<Self> {
-        (payload.len() == 184).then_some(())?;
-        let mut c = Cursor::new_at(payload, 0)?;
-        let origin = c.point3()?;
-        let direction_x = RelaxedUnitVector3::new(c.vector3()?.get().into())?;
-        let direction_y = RelaxedUnitVector3::new(c.vector3()?.get().into())?;
-        let axis = RelaxedUnitVector3::new(c.vector3()?.get().into())?;
-        let radial_angle = PositiveAngle::new(c.f64()?.get())?;
-        let reference_radius = c.f64()?;
-        let angular_range = c.pair()?;
-        let [mut slant_start, slant_end] = c.pair()?;
+        let stored = ConePayload::read(payload)?;
+        let ConePayload {
+            origin,
+            frame,
+            reference_radius,
+            angular_range,
+            slant_range: [mut slant_start, slant_end],
+            slant_scale,
+            slant_shift,
+            ..
+        } = stored;
+        let [direction_x, direction_y, axis] =
+            frame.map(|direction| RelaxedUnitVector3::new(direction.get().into()));
+        let (direction_x, direction_y, axis) = (direction_x?, direction_y?, axis?);
+        let radial_angle = PositiveAngle::new(stored.radial_angle)?;
+        let angular_scale = PositiveReal::new(stored.angular_scale)?;
+        let angular_domain = stored.angular_domain?;
         if slant_start.abs() <= ZERO_LENGTH_MM {
             slant_start = 0.0;
         }
-        let angular_scale = PositiveReal::new(c.f64()?.get())?;
-        let slant_scale = c.f64()?;
-        let slant_shift = c.f64()?;
-        let angular_domain = c.pair()?;
         (slant_scale == FiniteReal::ONE
             && cone_angles_are_valid(radial_angle.get(), angular_range, angular_domain))
         .then_some(())?;
@@ -95,7 +215,7 @@ impl<Surface> ConeChart<Surface> {
         );
         let radius = cone_radius_at(reference_radius.get(), radial_angle.into(), slant_start);
         let half_angle = Angle::new(FRAC_PI_2 - radial_angle.get())?;
-        let stated = FinitePoint3::new(start).zip(radius).map(|(start, radius)| {
+        let solved = FinitePoint3::new(start).zip(radius).map(|(start, radius)| {
             ConeSurface::new(start, frame.into(), radius, PositiveReal::ONE, half_angle)
         });
         Some(Self {
@@ -110,7 +230,7 @@ impl<Surface> ConeChart<Surface> {
             angular_scale,
             slant_shift,
             angular_domain: IncreasingParameterInterval::new(angular_domain)?,
-            surface: surface(stated)?,
+            surface: surface(solved)?,
         })
     }
 }
@@ -186,25 +306,24 @@ pub(crate) struct SphereChart {
 
 impl SphereChart {
     pub(crate) fn read(pos: usize, payload: &[u8]) -> Option<Self> {
-        (payload.len() == 152).then_some(())?;
-        let mut c = Cursor::new_at(payload, 0)?;
-        let center = c.point3()?;
-        let scaled = [c.vector3()?, c.vector3()?, c.vector3()?];
-        let radius = PositiveLength::new(c.f64()?.get())?;
-        let azimuth_range = c.pair()?;
-        let latitude_range = c.pair()?;
-        let construction_radius = PositiveLength::new(c.f64()?.get())?;
-        let chart_origin = c.f64()?;
-        let expected = sphere_chart_origin(azimuth_range, latitude_range, construction_radius)?;
+        let SpherePayload {
+            center,
+            scaled_frame,
+            radius,
+            azimuth_range,
+            latitude_range,
+            construction_radius,
+            chart_origin,
+            expected_origin: expected,
+        } = SpherePayload::read(payload)?;
+        let chart_origin = chart_origin?;
         let rounding = (construction_radius.get()
             * (azimuth_range[0].abs() + azimuth_range[1].abs() + std::f64::consts::PI)
             + expected.abs())
             * f64::EPSILON;
         ((chart_origin.get() - expected).abs() <= rounding).then_some(())?;
-        let unit = |scaled: cadmpeg_ir::units::FiniteVector3| {
-            ExactHypotUnitVector3::from_scaled(scaled.get().into(), radius.get())
-        };
-        let [direction_x, direction_y, axis] = scaled.map(unit);
+        let [direction_x, direction_y, axis] = scaled_frame
+            .map(|scaled| ExactHypotUnitVector3::from_scaled(scaled.get().into(), radius.get()));
         let direction_y = direction_y?;
         Some(Self {
             pos,
@@ -243,20 +362,19 @@ pub(crate) struct TorusChart {
 
 impl TorusChart {
     pub(crate) fn read(pos: usize, payload: &[u8]) -> Option<Self> {
-        (payload.len() == 200).then_some(())?;
-        let mut c = Cursor::new_at(payload, 0)?;
-        let center = c.point3()?;
-        let direction_x = ExactUnitVector3::new(c.vector3()?.get().into())?;
-        let direction_y = ExactUnitVector3::new(c.vector3()?.get().into())?;
-        let axis = ExactUnitVector3::new(c.vector3()?.get().into())?;
-        let major_radius = PositiveLength::new(c.f64()?.get())?;
-        let minor_radius = PositiveLength::new(c.f64()?.get())?;
-        let [major_range, major_domain, minor_range, minor_domain] =
-            [c.pair()?, c.pair()?, c.pair()?, c.pair()?];
-        let major_scale = PositiveReal::new(c.f64()?.get())?;
-        let minor_scale = PositiveReal::new(c.f64()?.get())?;
+        let TorusPayload {
+            center,
+            frame,
+            major_radius,
+            minor_radius,
+            angles: [major_range, major_domain, minor_range, minor_domain],
+            scales: [major_scale, minor_scale],
+            major_shift,
+        } = TorusPayload::read(payload)?;
+        let [direction_x, direction_y, axis] =
+            frame.map(|direction| ExactUnitVector3::new(direction.get().into()));
+        let (direction_x, direction_y, axis) = (direction_x?, direction_y?, axis?);
         // A shift by a whole turn does not move a point.
-        let major_shift = c.f64()?.get();
         ((major_shift == 0.0 || major_shift == -TAU)
             && periodic_angular_range_is_valid(major_range, major_domain)
             && torus_tube_range_is_valid(

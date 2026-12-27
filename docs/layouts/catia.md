@@ -1610,7 +1610,7 @@ Parsed by:
 Spec §9 · layout: byte offsets · size: 153 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1649,7 +1649,7 @@ Parsed by:
 Spec §9 · layout: byte offsets · size: 185 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1675,7 +1675,7 @@ Unstated regions:
 Spec §9 · layout: byte offsets · size: 201 B
 
 Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+- `crates/cadmpeg-codec-catia/src/analytic/charts.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

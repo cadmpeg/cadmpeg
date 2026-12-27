@@ -52,7 +52,7 @@ fn fill(
             }
         }
         SheetMetalKind::Bend { line, .. } => {
-            *line = reach.records_or_unread(&operands.faces, Field::BendLine)?
+            *line = reach.records_or_unread(&operands.faces, Field::BendLine)?;
         }
         SheetMetalKind::Connect {
             between: ConnectBetween::Apart(sides),

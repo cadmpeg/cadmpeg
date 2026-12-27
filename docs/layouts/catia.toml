@@ -4451,7 +4451,7 @@ anchor = "mark1:i16le"
 
 [[record]]
 name = "e5_sphere"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "9"
 anchor = "A class-`0xcb` record of length 153 is a sphere."
@@ -4604,7 +4604,7 @@ anchor = "mark_v:f64le"
 
 [[record]]
 name = "e5_cone_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "9"
 anchor = "A class-`0xca` payload is 185 bytes"
@@ -4704,7 +4704,7 @@ note = "The final 16 bytes are unread."
 
 [[record]]
 name = "e5_torus_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "9"
 anchor = "A class-`0xcc` payload is 201 bytes"

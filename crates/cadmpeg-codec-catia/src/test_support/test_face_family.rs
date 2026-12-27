@@ -14,9 +14,9 @@ pub(crate) fn face_families(ir: &CadIr) -> FaceFamilies {
         if kind == "catia:point_run:" {
             let family = FaceFamily::PointRun { ordinal: ordinal() };
             families.record(face.id.clone(), family);
-        } else if let Some(population) = standard_population(kind) {
+        } else if let Some(scope) = standard_scope(kind) {
             let family = FaceFamily::Standard {
-                population,
+                population: stated_population(scope),
                 ordinal: ordinal(),
             };
             families.record(face.id.clone(), family);
@@ -24,15 +24,18 @@ pub(crate) fn face_families(ir: &CadIr) -> FaceFamilies {
     }
     for body in &ir.geometry.bodies {
         let (kind, _) = body.id.as_str().split_once("body#").expect("a body id");
-        if let Some(population) = standard_population(kind) {
-            families.record_standard_body(body.id.clone(), population.unwrap_or(0));
+        if let Some(scope) = standard_scope(kind) {
+            families.record_standard_body(body.id.clone(), stated_population(scope).unwrap_or(0));
         }
     }
     families
 }
 
-fn standard_population(kind: &str) -> Option<Option<u32>> {
-    let scope = kind.strip_prefix("catia:standard:")?;
-    let population = scope.strip_prefix("population-");
-    Some(population.map(|rest| rest.trim_end_matches('/').parse().expect("a population")))
+fn standard_scope(kind: &str) -> Option<&str> {
+    kind.strip_prefix("catia:standard:")
+}
+
+fn stated_population(scope: &str) -> Option<u32> {
+    let stated = scope.strip_prefix("population-")?;
+    Some(stated.trim_end_matches('/').parse().expect("a population"))
 }

@@ -647,27 +647,29 @@ struct CatiaConsolidatedConeWire {
     angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
 }
 
+impl CatiaConsolidatedCone {
+    pub(crate) fn is_valid(&self) -> bool {
+        crate::checked::UnitFrame3::beside_product(self.axis, self.direction_x, self.direction_y)
+            .is_some()
+            && crate::analytic::charts::cone_angles_are_valid(
+                self.radial_angle.get(),
+                self.angular_range.endpoints(),
+                self.angular_domain.endpoints(),
+            )
+            && crate::analytic::cone_radius_at(
+                self.reference_radius.get(),
+                self.radial_angle,
+                self.slant_range.lower(),
+            )
+            .is_some()
+    }
+}
+
 impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
     type Error = &'static str;
 
     fn try_from(wire: CatiaConsolidatedConeWire) -> Result<Self, Self::Error> {
-        if crate::checked::UnitFrame3::beside_product(wire.axis, wire.direction_x, wire.direction_y)
-            .is_none()
-            || !crate::analytic::charts::cone_angles_are_valid(
-                wire.radial_angle.get(),
-                wire.angular_range.endpoints(),
-                wire.angular_domain.endpoints(),
-            )
-            || crate::analytic::cone_radius_at(
-                wire.reference_radius.get(),
-                wire.radial_angle,
-                wire.slant_range.lower(),
-            )
-            .is_none()
-        {
-            return Err("invalid consolidated cone frame or chart");
-        }
-        Ok(Self {
+        let cone = Self {
             id: wire.id,
             byte_offset: wire.byte_offset,
             origin: wire.origin,
@@ -680,7 +682,10 @@ impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
             slant_range: wire.slant_range,
             angular_scale: wire.angular_scale,
             angular_domain: wire.angular_domain,
-        })
+        };
+        cone.is_valid()
+            .then_some(cone)
+            .ok_or("invalid consolidated cone frame or chart")
     }
 }
 

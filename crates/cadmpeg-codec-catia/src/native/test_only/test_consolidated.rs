@@ -160,20 +160,7 @@ pub(super) fn validate_consolidated_cones(
         cones,
         "consolidated:cone",
         |cone| (&cone.id, cone.byte_offset),
-        |cone| {
-            UnitFrame3::beside_product(cone.axis, cone.direction_x, cone.direction_y).is_none()
-                || !crate::analytic::charts::cone_angles_are_valid(
-                    cone.radial_angle.get(),
-                    cone.angular_range.endpoints(),
-                    cone.angular_domain.endpoints(),
-                )
-                || crate::analytic::cone_radius_at(
-                    cone.reference_radius.get(),
-                    cone.radial_angle,
-                    cone.slant_range.lower(),
-                )
-                .is_none()
-        },
+        |cone| !cone.is_valid(),
         |id| format!("consolidated cone `{id}` is structurally invalid"),
     )
 }
