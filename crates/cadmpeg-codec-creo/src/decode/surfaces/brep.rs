@@ -5236,7 +5236,10 @@ pub(in super::super) fn transfer_native_brep(
                         for (index, (geometry, range)) in pieces.into_iter().enumerate() {
                             let parameter_range =
                                 match range.map(cadmpeg_ir::units::FiniteVector::new) {
-                                    Some(None) => break,
+                                    Some(None) => {
+                                        pcurves.clear();
+                                        break;
+                                    }
                                     Some(range) => range,
                                     None => None,
                                 };
@@ -5267,6 +5270,7 @@ pub(in super::super) fn transfer_native_brep(
                                         *face_id,
                                         "a coordinate of its path has no finite value in millimetres",
                                     );
+                                    pcurves.clear();
                                     break;
                                 }
                                 ctx.charge_entities(1, "admit Creo model pcurves")?;

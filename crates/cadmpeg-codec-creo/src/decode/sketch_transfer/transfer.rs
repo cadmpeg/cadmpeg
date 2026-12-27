@@ -393,7 +393,12 @@ pub(in super::super) fn transfer_sketches(
         coverage.record_family_resolution(SketchSegmentFamily::Opaque, resolved_opaque);
         let unresolved = coverage
             .decoded_rows()
-            .saturating_sub(coverage.resolved_geometry());
+            .checked_sub(coverage.resolved_geometry())
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed(
+                    "resolved sketch segments exceed the decoded segments",
+                )
+            })?;
         if unresolved > unresolved_rows {
             unresolved_sketches.push(format!("{sketch_id} ({})", unresolved - unresolved_rows));
         }
