@@ -241,7 +241,7 @@ fn scale_curve_leaf(leaf: CurveLeafMut<'_>, scale: PositiveReal) -> Result<(), S
             .scale_points(scale)
             .map_err(ScaleRefusal::ControlPoints)?,
         CurveLeafMut::Polyline(value) => {
-            value.scale_points(scale).map_err(ScaleRefusal::Samples)?
+            value.scale_points(scale).map_err(ScaleRefusal::Samples)?;
         }
     }
     Ok(())
@@ -318,7 +318,7 @@ fn scale_surface_leaf(leaf: SurfaceLeafMut<'_>, scale: PositiveReal) -> Result<(
         }
         SurfaceLeafMut::Nurbs(value) => scale_nurbs_surface(value, scale)?,
         SurfaceLeafMut::Polygonal(value) => {
-            value.scale_points(scale).map_err(ScaleRefusal::Samples)?
+            value.scale_points(scale).map_err(ScaleRefusal::Samples)?;
         }
     }
     Ok(())

@@ -688,6 +688,7 @@ pub(crate) fn give_up(
     Ok(losses)
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum ReleaseMode {
     Drop,
     Unstate,

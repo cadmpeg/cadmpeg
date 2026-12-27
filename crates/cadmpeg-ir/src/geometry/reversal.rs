@@ -31,14 +31,11 @@ impl SolvedCurveGeometry {
     /// `None`, with the curve unchanged, for a composite curve, whose
     /// parameters its segments give, and for a curve that is not decoded.
     pub fn reverse_parameterization(&mut self) -> Option<()> {
-        if let Some(leaf) = self.leaf_mut() {
-            return reverse_leaf(leaf);
-        }
         match self {
             Self::Transformed(placed) => placed.basis.reverse_parameterization(),
             Self::Degenerate(_) => Some(()),
             Self::Composite { .. } | Self::Unknown { .. } => None,
-            _ => unreachable!(),
+            _ => self.leaf_mut().and_then(reverse_leaf),
         }
     }
 }
@@ -47,12 +44,9 @@ impl InlineCurve {
     /// Replaces the parameter `t` by `-t`, by the rules of
     /// [`SolvedCurveGeometry::reverse_parameterization`].
     pub fn reverse_parameterization(&mut self) -> Option<()> {
-        if let Some(leaf) = self.leaf_mut() {
-            return reverse_leaf(leaf);
-        }
         match self {
             Self::Transformed { basis, .. } => basis.reverse_parameterization(),
-            _ => unreachable!(),
+            _ => self.leaf_mut().and_then(reverse_leaf),
         }
     }
 }

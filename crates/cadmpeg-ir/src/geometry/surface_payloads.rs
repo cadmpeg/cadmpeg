@@ -1909,11 +1909,11 @@ struct LawSurfacePayloadWire {
     construction: Box<LawSurfaceConstruction>,
 }
 fn admit_boxed<W, A>(
-    raw: Box<W>,
+    raw: W,
     admit: impl FnOnce(W) -> Option<A>,
     message: &'static str,
 ) -> Result<Box<A>, ProceduralGeometryError> {
-    admit(*raw)
+    admit(raw)
         .map(Box::new)
         .ok_or(ProceduralGeometryError::Payload(message))
 }
@@ -1925,7 +1925,7 @@ impl LawSurfacePayload {
     ) -> Result<Self, ProceduralGeometryError> {
         Ok(Self {
             construction: admit_boxed(
-                construction,
+                *construction,
                 LawSurfaceConstruction::admit,
                 "law surface construction payload is invalid",
             )?,
@@ -1977,7 +1977,7 @@ impl SkinSurfacePayload {
     ) -> Result<Self, ProceduralGeometryError> {
         Ok(Self {
             construction: admit_boxed(
-                construction,
+                *construction,
                 SkinSurfaceConstruction::admit,
                 "skin surface construction payload is invalid",
             )?,
@@ -2032,7 +2032,7 @@ impl NetSurfacePayload {
     ) -> Result<Self, ProceduralGeometryError> {
         Ok(Self {
             construction: admit_boxed(
-                construction,
+                *construction,
                 NetSurfaceConstruction::admit,
                 "net surface construction payload is invalid",
             )?,
@@ -2147,7 +2147,7 @@ impl DeformableSurfacePayload {
     ) -> Result<Self, ProceduralGeometryError> {
         Ok(Self {
             construction: admit_boxed(
-                construction,
+                *construction,
                 DeformableSurfaceConstruction::admit,
                 "deformable surface construction payload is invalid",
             )?,
@@ -2201,7 +2201,7 @@ impl G2BlendSurfacePayload {
     ) -> Result<Self, ProceduralGeometryError> {
         Ok(Self {
             construction: admit_boxed(
-                construction,
+                *construction,
                 |c| c.admit().filter(|c| c.parameter_ranges.iter().all(ordered)),
                 "G2 blend construction payload is invalid",
             )?,
