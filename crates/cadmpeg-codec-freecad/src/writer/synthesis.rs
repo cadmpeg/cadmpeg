@@ -24,6 +24,7 @@ use cadmpeg_lower::lowering::lowering_report;
 use cadmpeg_lower::placed_bodies::placed_bodies;
 use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
+use super::reached::Reached;
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
 
@@ -349,7 +350,9 @@ fn synthesize(
         );
     }
     let unplaced: BTreeMap<_, _> = placed.kept.into_iter().collect();
-    let (shaped, _) = with_redrawn_pcurves(EvaluationAdmission::Write(ctx), placed.document)?;
+    let admission = EvaluationAdmission::Write(ctx);
+    let (mut shaped, _) = with_redrawn_pcurves(admission, placed.document)?;
+    Reached::of(admission, &shaped)?.state(&mut shaped);
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();

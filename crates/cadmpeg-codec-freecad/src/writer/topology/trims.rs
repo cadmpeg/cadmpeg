@@ -527,7 +527,10 @@ impl Shapes<'_, '_, '_, '_> {
                 let center = form.origin + radial.scale(offset);
                 let axis = radial.cross(form.z);
                 (
-                    format!("2 {} {radius:?}\n", axes_text(center, [axis, radial, form.z])),
+                    format!(
+                        "2 {} {radius:?}\n",
+                        axes_text(center, [axis, radial, form.z])
+                    ),
                     [low.0, high.0],
                 )
             }

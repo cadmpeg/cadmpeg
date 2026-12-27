@@ -11,6 +11,7 @@ mod brep;
 mod design;
 mod parametric;
 mod raw_member;
+mod reached;
 mod synthesis;
 pub(crate) mod target;
 mod topology;
