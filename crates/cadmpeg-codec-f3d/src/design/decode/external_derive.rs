@@ -12,8 +12,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
-use cadmpeg_f3d_native::bytes::Utf16Controls;
+use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view, Utf16Controls};
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 
 use super::meta::metadata_for_bulk_stream;

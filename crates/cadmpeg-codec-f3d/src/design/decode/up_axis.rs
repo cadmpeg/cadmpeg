@@ -22,7 +22,9 @@ use crate::layout::asset_settings_v0 as first_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_f3d_native::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, lp_utf16_bounded_view, TYPED_LOCAL_REFERENCE_LEN,
+};
 
 const RECORD_INDEX: u32 = 0;
 const PLAIN_REFERENCE_LEN: usize = 11;
