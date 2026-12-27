@@ -1754,7 +1754,7 @@ add a face. A finite extrusion and a partial turn have two ends. A full turn
 has none. When the counts agree, the decoder assumes that faces of the earlier
 body close the profile on its stated side. It states the native text
 `solidedge:open-profile-closure` with the value `earlier-faces` and charges
-`feature.open-profile-closure-assumed` (DR-TODO). The specific earlier faces
+`feature.open-profile-closure-assumed` (DR-5494). The specific earlier faces
 remain unresolved. A different count, an unread face list or an extent without
 a finite amount leaves the closure unresolved. The decoder keeps the profile,
 side and extent and reports the reason with
@@ -1780,7 +1780,7 @@ exceed the least coordinate along each axis.
 
 For an active protrusion or revolved protrusion with a stated open-profile
 side, the decoder assumes that this box encloses the body after the feature
-and charges `feature.body-box-assumed` (DR-TODO). The native points
+and charges `feature.body-box-assumed` (DR-5494). The native points
 `solidedge:body-box-min` and `solidedge:body-box-max` hold the corners in
 millimetres. The box is read independently of the face list. An unread box
 leaves these native points absent and keeps a readable closure.
