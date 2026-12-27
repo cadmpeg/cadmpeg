@@ -84,23 +84,24 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
     if regions.is_empty() {
         return Vec::new();
     }
+    let undecided = |error: &dyn std::fmt::Display| {
+        regions
+            .iter()
+            .map(|(region, _)| RegionShells {
+                region: region.id.clone(),
+                roles: ShellRoles::Undecided(format!("the shells were not measured: {error}")),
+            })
+            .collect()
+    };
     let arena = DecodeArena::new();
     let ctx = match DecodeContext::for_loaded_input(&arena, &DecodePolicy::service(), 0) {
         Ok(ctx) => ctx,
-        Err(error) => {
-            return regions
-                .into_iter()
-                .map(|(region, _)| RegionShells {
-                    region: region.id.clone(),
-                    roles: ShellRoles::Undecided(format!("the shells were not measured: {error}")),
-                })
-                .collect();
-        }
+        Err(error) => return undecided(&error),
     };
     let measured = measure_shells(ir, &ctx, regions.iter().flat_map(|(_, shells)| *shells));
     let mut meshes = ShellMeshes::new(ir, &ctx);
     let results: Vec<_> = regions
-        .into_iter()
+        .iter()
         .map(|(region, shells)| {
             let roles = match &measured {
                 Ok(measured) => roles(shells, measured, &mut meshes),
@@ -113,16 +114,10 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
         })
         .collect();
     drop(meshes);
-    if let Err(error) = ctx.finish_session() {
-        return results
-            .into_iter()
-            .map(|entry| RegionShells {
-                region: entry.region,
-                roles: ShellRoles::Undecided(format!("the shells were not measured: {error}")),
-            })
-            .collect();
+    match ctx.finish_session() {
+        Ok(()) => results,
+        Err(error) => undecided(&error),
     }
-    results
 }
 
 const CHORD_RATIO: f64 = 1e-2;
