@@ -22707,6 +22707,54 @@ source = "spec"
 anchor = "a flag byte, two i32 `-1` and six zero bytes"
 
 [[record]]
+name = "macro_mesh_vertex"
+kind = "byte"
+section = "2.3"
+anchor = "A vertex record is a little-endian u32 `3` and three little-endian f64, the coordinates in metres in the space of the model"
+size = 28
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/macro_meshes.rs"
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "A vertex record is a little-endian u32 `3` and three little-endian f64, the coordinates in metres in the space of the model"
+value = 3
+
+[[record.field]]
+name = "coordinates"
+offset = 4
+type = "f64[3]"
+source = "spec"
+anchor = "A vertex record is a little-endian u32 `3` and three little-endian f64, the coordinates in metres in the space of the model"
+
+[[record]]
+name = "macro_mesh_face"
+kind = "byte"
+section = "2.3"
+anchor = "A triangle record is a little-endian u32 `3` and three little-endian u32, the zero-based positions of its vertices"
+size = 16
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/macro_meshes.rs"
+
+[[record.field]]
+name = "count"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "A triangle record is a little-endian u32 `3` and three little-endian u32, the zero-based positions of its vertices"
+value = 3
+
+[[record.field]]
+name = "vertices"
+offset = 4
+type = "u32[3]"
+source = "spec"
+anchor = "A triangle record is a little-endian u32 `3` and three little-endian u32, the zero-based positions of its vertices"
+
+[[record]]
 name = "held_line"
 kind = "byte"
 section = "Extrusion feature objects"
