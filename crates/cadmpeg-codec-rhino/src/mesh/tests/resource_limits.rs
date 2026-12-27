@@ -4,8 +4,8 @@ use super::{
     v5_double_userdata_descriptor, with_expand_policy,
 };
 use crate::chunks::{ArchiveVersion, BoundedReader};
-use crate::curves::GeometryError;
 use crate::decode::with_expand_bytes;
+use crate::geometry_error::GeometryError;
 use crate::loss::Diagnostics;
 use crate::mesh::{read_buffer, MeshBudget, MeshBufferSpec};
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};

@@ -86,6 +86,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Siemens JT `.jt`                                   | L1    |
 | AutoCAD `.dwg`                                     | L0    |
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
+| Bentley MicroStation `.dgn`                        | L0    |
 | Plasticity `.plasticity`                           | L0    |
 
 <!-- /generated: ladder-table -->
@@ -454,11 +455,11 @@ Incomplete model-space coverage across analytic and spline carrier families bloc
 
 ### Read profile
 
-- **Container and versions (Partial):** Detects `#UGC:1`/`#UGC:2`, enumerates sections, distinguishes ND, DEPDB, and legacy `P_OBJECT` layouts, decodes compact integers/floats, expands Unix-compress streams, and retains `double_xar` dictionaries.
+- **Container and versions (Partial):** Detects `#UGC:1`/`#UGC:2` across `.prt`, `.asm`, and `.drw` files (including versioned suffixes detected by content magic, disambiguated from Siemens NX `.prt` and Solid Edge `.asm`), enumerates sections, distinguishes ND, DEPDB, and legacy `P_OBJECT` layouts, decodes compact integers/floats, expands Unix-compress streams, and retains `double_xar` dictionaries.
 - **Geometry and topology (Partial):** Transfers model-space ActDatums/VisibGeom planes, finite `MdlRefInfo` lines/circles, placed ND plane/torus/sphere instances, topology-bound cylinders, evaluated linear and rotational sweep carriers, analytic surface intersections, exact surface-chart pcurves, and connected B-rep topology for resolved base sweeps, full-turn revolutions, and uniquely solved analytic vertex components. Unresolved prototype templates stay attached as unknown carriers.
 - **Tessellation (Partial):** Complete `prim_tristripsetwithatt` position arrays transfer as triangle strips.
 - **Design intent (Partial):** Transfers ordered feature states, `AllFeatur` reference graphs, placed and unplaced section sketches with constraints and dimensions, curve-equation programs, helix semantics, and typed linear/rotational sweep, datum, draft, fill, merge, and protrusion/cut families.
-- **Product structure and metadata (Partial):** Model-name headers emit a root product definition; `NeuAsmSld` assembly rows emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Container attributes and coverage censuses transfer; materials and display attributes remain open.
+- **Product structure and metadata (Partial):** Model-name headers emit a root product definition (`Assembly` for `ASSEMBLY`, `Part` for parts, unset for `DRAWING`); `NeuAsmSld` assembly rows and legacy component features emit placed child occurrences referencing external `.asm`/`.prt` files (never opened). Drawing `Dwg_Models`, `Dwg_Objects`, `Dwg_Drawing`, and `DwgData` sections emit `DrawingSet`, `Sheet`, and `Template` records with millimetre sheet sizes and report external model references and untransferred views. Container attributes and coverage censuses transfer; materials and display attributes remain open.
 - **Write:** None.
 
 See [`formats/creo_prt.md`](formats/creo_prt.md), [`formats/creo_prt-coverage.md`](formats/creo_prt-coverage.md), and [`formats/creo_prt-open-items.md`](formats/creo_prt-open-items.md).
@@ -1101,6 +1102,31 @@ Content detection for 768-byte `Z3` and legacy `VX` preambles as well as `Z3****
 - **Write:** None.
 
 See [`formats/zw3d.md`](formats/zw3d.md) and [`formats/zw3d-open-items.md`](formats/zw3d-open-items.md).
+## Bentley MicroStation `.dgn`
+
+**Container and kernel:** Two binary container families: V7 (Intergraph Standard File Format, a flat little-endian element stream opening with a Type 9 Terminal Control Block) and V8 (Microsoft Compound File Binary storing zlib-compressed file headers, manifests, model headers, and chunked element streams alongside optional OLE property sets).
+
+<!-- generated: dialects dgn -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `dgn:v7`      | detected | none  |
+| `dgn:v8`      | detected | none  |
+| `dgn:unknown` | refused  | none  |
+
+<!-- /generated: dialects dgn -->
+
+Content detection across V7 and V8, V7 TCB parsing and bounded element-stream scanning, V8 CFB inspection, bounded header and model-header decompression, OLE summary/thumbnail extraction, and explicit pending losses establish L0. V7 graphic element geometry decoding and V8 chunked element (`Dgn^G`, `Dgn^C`, `Dgn^Nm`) decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **V7 (ISFF):** Detects Type 9 TCB headers with non-deleted, non-complex flags and validates trailing element framing. Extracts 2D/3D dimension flag, middle-endian working units (`sub_per_master`, `uor_per_sub`), ASCII unit labels, and VAX D-float global origin coordinates; scans element framing under a bounded work budget, reports missing EOF sentinels or truncated tails as `dgn/container.noncanonical`, reports caps as `dgn/body.scan-capped`, and reports pending graphic elements as `dgn/elements.decode-pending`.
+- **V8 (OLE2/CFB):** Detects DGN V8 compound directories via `Dgn~H`/`Dgn^H` or `Dgn~Mf` paired with DGN companion entries without colliding with other CFB CAD codecs. Inflates `Dgn~H`, `Dgn~Mf`, and `Dgn-Md/#<hex>/Dgn~Mh` under `DecodeContext` expansion bounds to extract model names, descriptions, and unit labels; reads `\x05SummaryInformation` and `\x05DocumentSummaryInformation` via the shared OLE property-set reader, converts `CF_DIB` thumbnails to embedded `image/bmp` assets, and reports `dgn/container.noncanonical`, `dgn/metadata.unreadable`, `dgn/preview.unreadable`, `dgn/elements.decode-pending`, and `dgn/models.decode-pending`.
+- **Write:** None.
+
+See [`formats/dgn.md`](formats/dgn.md) and [`formats/dgn-open-items.md`](formats/dgn-open-items.md).
 
 ## Plasticity `.plasticity`
 

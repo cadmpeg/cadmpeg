@@ -30,8 +30,8 @@ use super::native_bytes::{
     native_subident, native_surface_base, native_u16_string, native_vector,
 };
 use crate::writer::primitives::{native_bool, unique_knot_count};
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_asm::nurbs::support_chart::NativeChart;
+use cadmpeg_asm::units::LEN_TO_MM;
 
 const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
 
