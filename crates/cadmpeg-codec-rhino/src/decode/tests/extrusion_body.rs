@@ -2,7 +2,7 @@
 
 use crate::test_support::test_archive as support;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
-use cadmpeg_ir::topology::{BodyKind, Sense};
+use cadmpeg_ir::topology::{BodyKind, LoopBoundaryRole, Sense};
 
 fn decode(payload: &[u8]) -> DecodeResult {
     let record = support::object_record(0x10, support::EXTRUSION_CLASS, payload);
@@ -58,6 +58,17 @@ fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
                 assert_eq!(face.sense, sense);
                 let loops = geometry.loops.iter().filter(|loop_| loop_.face == face.id);
                 assert_eq!(loops.count(), 2);
+                let roles = face
+                    .loops
+                    .stated()
+                    .map(|id| (id.as_str().ends_with(".profile-0"), face.loop_role(id)));
+                assert_eq!(
+                    roles.collect::<Vec<_>>(),
+                    [
+                        (true, LoopBoundaryRole::Outer),
+                        (false, LoopBoundaryRole::Inner)
+                    ]
+                );
             }
         }
     }

@@ -3716,6 +3716,11 @@ fn stage_extrusion_body<'b>(
         if !extrusion.caps[cap] {
             continue;
         }
+        // The first profile is the outer one.
+        let mut loops = loops.into_iter();
+        let outer = loops
+            .next()
+            .ok_or_else(|| staging(&"the extrusion has no profile"))?;
         let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(
             extrusion.cap_normals[cap],
             extrusion.cap_u_axes[cap],
@@ -3749,7 +3754,7 @@ fn stage_extrusion_body<'b>(
                 shell_id.clone(),
                 surface,
                 face_sense(cap == 0),
-                cadmpeg_ir::topology::FaceLoops::unspecified(loops),
+                cadmpeg_ir::topology::FaceLoops::classified(outer, loops.collect()),
             )
         });
     }
