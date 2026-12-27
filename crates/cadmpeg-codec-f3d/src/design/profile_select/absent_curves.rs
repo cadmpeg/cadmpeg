@@ -12,7 +12,9 @@ use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, Track
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::counted_incidence::named_pieces::members_of_whole_curves;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
+use crate::design::geometry::{
+    arrangement_regions_matching_member_rings, entities_share_carrier, ProfileGeometryWork,
+};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
@@ -70,8 +72,9 @@ fn one_sided_curves<'a>(
 }
 
 /// Whether the curves can lie in pairs along cuts into the parts: a ring that
-/// runs along a cut and back lists one curve of a pair on each way.
-fn line_cuts(one_sided: &[(usize, &Entry)]) -> bool {
+/// runs along a cut and back lists one curve of a pair on each way, and it
+/// lists the curves around its part too.
+fn line_cuts(region: &StoredRegion, one_sided: &[(usize, &Entry)]) -> bool {
     let mut names = HashSet::new();
     let mut counts = BTreeMap::<usize, usize>::new();
     for (ring, entry) in one_sided {
@@ -80,36 +83,67 @@ fn line_cuts(one_sided: &[(usize, &Entry)]) -> bool {
         }
         *counts.entry(*ring).or_default() += 1;
     }
-    counts.values().all(|count| count % 2 == 0)
+    region
+        .further
+        .iter()
+        .flatten()
+        .enumerate()
+        .all(|(ring, stored)| {
+            counts
+                .get(&ring)
+                .is_none_or(|count| count % 2 == 0 && *count < stored.entries.len())
+        })
 }
 
-/// Whether the Sketch holds none of the curves, or holds them inside `area`.
+/// Whether each of the curves that the Sketch still holds lies inside `area`,
+/// along another one of its ring or, for want of one, in a pair with a lost
+/// curve of its ring.
 fn lie_inside(
     one_sided: &[(usize, &Entry)],
     area: &SketchProfileRegion,
     held: &HeldCurves<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<bool, CodecError> {
-    for (_, entry) in one_sided {
+    let mut rings = BTreeMap::<usize, (Vec<&SketchEntity>, usize)>::new();
+    for (ring, entry) in one_sided {
+        let (curves, lost) = rings.entry(*ring).or_default();
         if !held.holds(entry.primary_id) {
+            *lost += 1;
             continue;
         }
-        let middle = held
+        let curve = held
             .entity(entry)
             .and_then(|id| {
                 resolution
                     .profile_work
                     .find_entity(resolution.entities, &id)
             })
-            .and_then(|entity| Some(entity.geometry.whole_segment()?.middle()));
-        let Some(middle) = middle else {
+            .and_then(|entity| Some((entity, entity.geometry.whole_segment()?.middle())));
+        let Some((entity, middle)) = curve else {
             return Ok(false);
         };
+        curves.push(entity);
         if transition_check::is_inside(middle, area, held.sketch, resolution)? != Some(true) {
             return Ok(false);
         }
     }
-    Ok(true)
+    let runs_along = |curve: &SketchEntity, other: &SketchEntity| {
+        let reaches = |from: &SketchEntity, to: &SketchEntity| {
+            let segments = (from.geometry.whole_segment(), to.geometry.whole_segment());
+            matches!(segments, (Some(from), Some(to))
+                if from.distance(to.middle()) <= resolution.linear_tolerance)
+        };
+        curve.id() != other.id()
+            && entities_share_carrier(&[curve, other], resolution.linear_tolerance)
+            && (reaches(curve, other) || reaches(other, curve))
+    };
+    Ok(rings.values().all(|(curves, lost)| {
+        let alone = curves
+            .iter()
+            .filter(|curve| !curves.iter().any(|other| runs_along(curve, other)))
+            .count();
+        alone <= *lost
+    }))
 }
 
 struct StoredProfile<'a> {
@@ -648,7 +682,7 @@ pub(super) fn from_outlines(
             resolution.profile_work.set_assumed(assumed);
             outlined |= !region.further.is_empty();
             let one_sided = one_sided_curves(region, &held);
-            let outline = if line_cuts(&one_sided) {
+            let outline = if line_cuts(region, &one_sided) {
                 area(&region.first)?
             } else {
                 None

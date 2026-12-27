@@ -832,6 +832,41 @@ fn doubled_curves_along_a_cut_into_a_part_leave_the_outline() {
     }
 }
 
+#[test]
+fn two_held_curves_along_a_cut_lie_on_one_another() {
+    let both: [Stored; 2] = [(CUT, false, [1, 1]), (BACK, false, [1, 1])];
+    let cut: Segment = (CUT, (0.0, 5.0), (5.0, 5.0));
+    for form in [Form::Nested, Form::CurveSelection] {
+        let back: Segment = (BACK, (5.0, 5.0), (0.0, 5.0));
+        bind_cut(form, &[cut, back], &both).assert_outline(Some("{115}"));
+        for apart in [
+            (BACK, (5.0, 3.0), (0.0, 3.0)),
+            (BACK, (9.0, 5.0), (6.0, 5.0)),
+        ] {
+            bind_cut(form, &[cut, apart], &both).assert_native();
+        }
+    }
+}
+
+/// The outline does not hold the third part, whose ring has no curve of
+/// another one.
+#[test]
+fn a_ring_of_its_own_is_no_cut() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let apart: [Stored; 2] = [(CUT, false, [1, 1]), (BACK, false, [1, 1])];
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind(Case {
+            form,
+            loops: &[(true, &OUTLINE)],
+            parts: &[&LEFT_PART, &right, &apart],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+        .assert_native();
+    }
+}
+
 /// The outline of two picked parts closes without `SECOND`, which the Sketch
 /// lost with `DIVIDER`.
 #[test]
