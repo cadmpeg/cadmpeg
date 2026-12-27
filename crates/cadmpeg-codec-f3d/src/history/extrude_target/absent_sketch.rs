@@ -110,7 +110,12 @@ pub(crate) fn read(
             let extrusion = extrusions
                 .iter()
                 .find(|extrusion| extrusion.scope.id == selection.scope_id)?;
-            if extrusion.profile_places.is_some() {
+            // The states have the frame of the component that the Extrude works in.
+            let turns = extrusion
+                .profile_places
+                .as_ref()
+                .is_some_and(|places| component_turn::is_turned(places, selection.normal));
+            if turns {
                 return None;
             }
             Some((selection, extrusion, inputs.step(extrusion.scope)?))
