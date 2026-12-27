@@ -88,11 +88,7 @@ pub(crate) fn read_scope_histories(
             continue;
         }
         let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
-        if let Some(history_id) = scope
-            .base_feature_construction()
-            .and_then(|construction| {
-                suffixes_history(construction.body_entity_suffixes(), group, candidates)
-            })
+        if let Some(history_id) = stored_result_history(scope, group, candidates)
             .or_else(|| {
                 suffixes_history(derived_base_results(scope).into_iter(), group, candidates)
             })
@@ -487,6 +483,19 @@ fn confirms_results(
         .iter()
         .filter(|binding| results.contains(&binding.entity_suffix))
         .all(|binding| is_history_of_blob(&sole.id, binding.blob_name()))
+}
+
+fn stored_result_history<'h>(
+    scope: &DesignParameterScope,
+    body_bindings: &[&DesignBodyBinding],
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    let construction = scope.base_feature_construction()?;
+    suffixes_history(
+        construction.body_entity_suffixes(),
+        body_bindings,
+        candidates,
+    )
 }
 
 fn unique_suffix_history<'h>(
