@@ -55,6 +55,8 @@ const EVERYWHERE: Aabb2 = Aabb2 {
 /// Heights over the Sketch plane, the lower one first.
 type Span = [f64; 2];
 
+const ANY_HEIGHT: Span = [f64::NEG_INFINITY, f64::INFINITY];
+
 enum Height {
     Plane {
         at: Point2,
@@ -89,24 +91,46 @@ struct Sheet {
 
 enum Cover {
     Sheet(Sheet),
-    /// The box of a face whose height over a point is not read.
-    Unread(Aabb2),
+    /// A face that is not known to be over a point of its box.
+    Unread {
+        bounds: Aabb2,
+        heights: Heights,
+    },
+}
+
+/// The heights at which an unread face can meet the line through a point.
+enum Heights {
+    /// Its surface has one height over each point.
+    Surface(Height),
+    Within(Span),
+}
+
+impl Heights {
+    fn over(&self, point: Point2) -> Span {
+        match self {
+            Self::Surface(height) => [height.at(point); 2],
+            Self::Within(span) => *span,
+        }
+    }
 }
 
 /// What a face does to the line through one point.
 enum Meets {
     Beside,
     At(f64),
-    Unread,
+    /// It can meet the line, at no height outside the span.
+    Unread(Span),
 }
 
 impl Cover {
     fn meets(&self, point: Point2, tolerance: f64) -> Meets {
         match self {
-            Self::Unread(bounds) if bounds.contains(point) => Meets::Unread,
+            Self::Unread { bounds, heights } if bounds.contains(point) => {
+                Meets::Unread(heights.over(point))
+            }
             Self::Sheet(sheet) if sheet.bounds.expanded(tolerance).contains(point) => {
                 if sheet.sampled.iter().any(|bounds| bounds.contains(point)) {
-                    Meets::Unread
+                    Meets::Unread([sheet.height.at(point); 2])
                 } else if carrier_pieces_contain(&sheet.pieces, point, tolerance) {
                     Meets::At(sheet.height.at(point))
                 } else {
@@ -119,7 +143,7 @@ impl Cover {
 
     fn hides(&self) -> bool {
         match self {
-            Self::Unread(_) => true,
+            Self::Unread { .. } => true,
             Self::Sheet(sheet) => !sheet.sampled.is_empty(),
         }
     }
@@ -282,7 +306,7 @@ impl<'a> State<'a> {
             };
             return Some(Reading::Cover(self.sheet(face, height)));
         }
-        Some(Reading::Cover(self.unread(face)))
+        Some(Reading::Cover(self.unread(face, None)))
     }
 
     /// The faces of a body that are no side walls. `None` when one has no
@@ -301,21 +325,33 @@ impl<'a> State<'a> {
         Some(covers)
     }
 
-    fn unread(&self, face: i64) -> Cover {
-        let Some(envelope) = self.envelopes.get(&face).copied().flatten() else {
-            return Cover::Unread(EVERYWHERE);
-        };
+    /// A face that is not read, whose surface has the heights of `height`.
+    fn unread(&self, face: i64, height: Option<Height>) -> Cover {
+        let (bounds, span) = self.face_box(face).unwrap_or((EVERYWHERE, ANY_HEIGHT));
+        Cover::Unread {
+            bounds,
+            heights: height.map_or(Heights::Within(span), Heights::Surface),
+        }
+    }
+
+    /// The box of a face on the Sketch plane, and the heights of the face.
+    fn face_box(&self, face: i64) -> Option<(Aabb2, Span)> {
+        let envelope = self.envelopes.get(&face).copied().flatten()?;
         let mut corners = Vec::with_capacity(8);
+        let [mut low, mut high] = [f64::INFINITY, f64::NEG_INFINITY];
         for x in [envelope.low.x, envelope.high.x] {
             for y in [envelope.low.y, envelope.high.y] {
                 for z in [envelope.low.z, envelope.high.z] {
-                    corners.push(self.frame.project(Point3::new(x, y, z)));
+                    let corner = Point3::new(x, y, z);
+                    corners.push(self.frame.project(corner));
+                    let height = self.frame.height(corner);
+                    low = low.min(height);
+                    high = high.max(height);
                 }
             }
         }
-        Cover::Unread(
-            ring_bounds(&corners).map_or(EVERYWHERE, |bounds| bounds.expanded(self.tolerance)),
-        )
+        let bounds = ring_bounds(&corners)?.expanded(self.tolerance);
+        Some((bounds, [low, high]))
     }
 
     fn sheet(&self, face: i64, height: Height) -> Cover {
@@ -353,7 +389,7 @@ impl<'a> State<'a> {
                 bounds,
                 sampled,
             }),
-            None => self.unread(face),
+            None => self.unread(face, Some(height)),
         }
     }
 
@@ -444,7 +480,7 @@ impl Solids {
             let mut heights = Vec::new();
             for face in covers {
                 match face.cover.meets(point, tolerance) {
-                    Meets::Unread => return None,
+                    Meets::Unread(_) => return None,
                     Meets::At(height) => heights.push(height),
                     Meets::Beside => {}
                 }
@@ -531,10 +567,17 @@ enum Over {
     Changed(Vec<Span>),
     /// The material that the step leaves as it was.
     Same(Vec<Span>),
-    /// The faces that are read over a point where nothing changes under an
-    /// unread face: their heights, and whether each points along the Sketch
-    /// normal.
-    Beside(Vec<(f64, Option<bool>)>),
+    /// A point where nothing changes under an unread face.
+    Beside(Beside),
+}
+
+/// The faces that the step leaves as they were over a point.
+struct Beside {
+    /// The heights of the faces that are read, and whether each points along
+    /// the Sketch normal.
+    read: Vec<(f64, Option<bool>)>,
+    /// The heights at which the other faces can meet the line.
+    unread: Vec<Span>,
 }
 
 /// One end of a changed span.
@@ -695,7 +738,7 @@ impl Change {
         for (solids, is_after) in [(&self.before, false), (&self.after, true)] {
             for face in solids.faces().filter(|face| !held.contains(&face.face)) {
                 match face.cover.meets(point, tolerance) {
-                    Meets::Unread => return Ok(None),
+                    Meets::Unread(_) => return Ok(None),
                     Meets::At(height) => ends.push(End {
                         height,
                         up: face.up,
@@ -728,14 +771,17 @@ impl Change {
         if !spans.is_empty() {
             return Ok(Some(Over::Changed(joined_spans(spans, tolerance))));
         }
-        let beside = self
-            .after
-            .faces()
-            .filter_map(|face| match face.cover.meets(point, tolerance) {
-                Meets::At(height) => Some((height, face.up)),
-                Meets::Beside | Meets::Unread => None,
-            })
-            .collect::<Vec<_>>();
+        let mut beside = Beside {
+            read: Vec::new(),
+            unread: Vec::new(),
+        };
+        for face in self.after.faces() {
+            match face.cover.meets(point, tolerance) {
+                Meets::At(height) => beside.read.push((height, face.up)),
+                Meets::Unread(span) => beside.unread.push(span),
+                Meets::Beside => {}
+            }
+        }
         Ok(Some(Over::Beside(beside)))
     }
 
@@ -752,7 +798,7 @@ impl Change {
                     !without(&[reach], &air, tolerance).is_empty()
                 }
             }
-            Over::Beside(faces) => faces.iter().any(|&(height, up)| {
+            Over::Beside(beside) => beside.read.iter().any(|&(height, up)| {
                 let [low, high] = reach;
                 up.is_some_and(|up| {
                     let below = up != self.adds;
@@ -768,27 +814,32 @@ impl Change {
 
     /// Whether a picked region can hold the point of `over`. Where nothing
     /// changes under an unread face, the nearest read face on each side of
-    /// `reach` must have air towards it for a Cut, or material for a Join.
+    /// `reach` must have air towards it for a Cut, or material for a Join, and
+    /// no unread face can meet the line between the two.
     fn fits_picked(&self, over: &Over, reach: Span, tolerance: f64) -> bool {
-        let Over::Beside(faces) = over else {
+        let Over::Beside(Beside { read, unread }) = over else {
             return true;
         };
         let [low, high] = reach;
         let is_under = |height: f64| height <= low + tolerance;
         let is_above = |height: f64| height >= high - tolerance;
-        let under = faces
+        let under = read
             .iter()
             .filter(|(height, _)| is_under(*height))
             .max_by(|a, b| a.0.total_cmp(&b.0));
-        let above = faces
+        let above = read
             .iter()
             .filter(|(height, _)| is_above(*height))
             .min_by(|a, b| a.0.total_cmp(&b.0));
-        faces
-            .iter()
+        let (Some((under, under_up)), Some((above, above_up))) = (under, above) else {
+            return false;
+        };
+        let clear = |[from, to]: Span| to <= under + tolerance || from >= above - tolerance;
+        read.iter()
             .all(|(height, _)| is_under(*height) || is_above(*height))
-            && under.is_some_and(|(_, up)| *up == Some(!self.adds))
-            && above.is_some_and(|(_, up)| *up == Some(self.adds))
+            && *under_up == Some(!self.adds)
+            && *above_up == Some(self.adds)
+            && unread.iter().copied().all(clear)
     }
 }
 
