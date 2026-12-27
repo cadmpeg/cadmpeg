@@ -161,7 +161,7 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             id: super::super::entity_id(source).expect("entity identity"),
             sketch: sketch.clone(),
             curve: super::super::read_geometry(source, &index).expect("source geometry"),
-            construction: false,
+            construction: Some(false),
             native_ref: Some(source.id()),
             endpoint_refs: Vec::new(),
         })

@@ -19,6 +19,7 @@ use cadmpeg_ir::design::stated_relation::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::transform::Transform2;
+use cadmpeg_ir::units::UnitVector3;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,7 @@ use crate::reader::Cursor;
 use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
+use crate::units::MM_PER_CM;
 
 pub(crate) mod block;
 pub(crate) mod box_member;
@@ -180,15 +182,16 @@ fn line_endpoints(
     Some((start.map(FiniteReal::get), end.map(FiniteReal::get)))
 }
 
-fn has_unresolved_flags(entity: &PmDcSketchEntity) -> bool {
-    matches!(
-        entity.kind,
-        PmDcSketchEntityKind::Line { .. }
-            | PmDcSketchEntityKind::Circle { .. }
-            | PmDcSketchEntityKind::Ellipse { .. }
-            | PmDcSketchEntityKind::Spline { .. }
-    ) && !marks_construction(entity)
-        && entity.entity_flags & !resolved_curve_flags(entity) != 0
+/// `None` for a point, and for a curve that has a flag bit without a stated
+/// meaning and no bit that marks construction geometry.
+fn stated_construction(entity: &PmDcSketchEntity) -> Option<bool> {
+    let marked = marks_construction(entity);
+    let read = match entity.kind {
+        PmDcSketchEntityKind::Point { .. } => false,
+        PmDcSketchEntityKind::MemberCurve { .. } => true,
+        _ => marked || entity.entity_flags & !resolved_curve_flags(entity) == 0,
+    };
+    read.then_some(marked)
 }
 
 const EPS_SKETCH_BLOCK_PLACEMENT_RIGID: f64 = 1.0e-9;
@@ -794,6 +797,20 @@ pub(crate) struct PmDcDirectionPayload {
     pub(crate) parameter: FiniteReal,
     pub(crate) extension: Option<u32>,
     pub(crate) direction: [FiniteReal; 3],
+}
+
+impl PmDcDirectionPayload {
+    pub(crate) fn unit(&self) -> Option<UnitVector3> {
+        let [x, y, z] = self.direction.map(FiniteReal::get);
+        UnitVector3::normalized(Vector3::new(x, y, z))
+    }
+
+    /// Whether the record stores a direction and no other operand.
+    pub(crate) fn is_plain(&self) -> bool {
+        self.entity_flags == 0
+            && self.parameter.get() == 0.0
+            && self.extension.is_none_or(|value| value == 0)
+    }
 }
 
 pub(crate) fn inventory(
@@ -2115,7 +2132,7 @@ pub(crate) fn project(
             id: entity_id,
             sketch: sketch_id,
             curve,
-            construction: marks_construction(entity),
+            construction: stated_construction(entity),
             native_ref: Some(entity.id()),
             endpoint_refs: entity_endpoint_refs(entity, &raw_entities),
         };
@@ -2142,12 +2159,6 @@ pub(crate) fn project(
         .iter()
         .filter_map(|entity| entity.native_ref.as_deref().map(|native| (native, entity)))
         .collect::<HashMap<_, _>>();
-    let construction_unresolved = inventory
-        .entities
-        .iter()
-        .filter(|entity| has_unresolved_flags(entity))
-        .map(Located::id)
-        .collect::<HashSet<_>>();
     let mut read_sketches = Vec::new();
     let mut incomplete_sketch_ids = HashSet::new();
     let mut unresolved_sketches = 0usize;
@@ -2205,16 +2216,10 @@ pub(crate) fn project(
         if incomplete {
             incomplete_sketch_ids.insert(id.clone());
         }
-        let construction_unknown = |entity: &read::ReadEntity| {
-            entity
-                .native_ref
-                .as_deref()
-                .is_some_and(|native| construction_unresolved.contains(native))
-        };
         let profile_entities = referenced_entities
             .iter()
             .copied()
-            .filter(|entity| !construction_unknown(entity))
+            .filter(|entity| !entity.construction_unread())
             .collect::<Vec<_>>();
         let mut loops = build_profiles(&profile_entities);
         for &at in placed_by_sketch.get(&id).into_iter().flatten() {
@@ -2222,7 +2227,7 @@ pub(crate) fn project(
             loops.extend(build_profiles(
                 &placed
                     .iter()
-                    .filter(|entity| !construction_unknown(entity))
+                    .filter(|entity| !entity.construction_unread())
                     .collect::<Vec<_>>(),
             ));
         }
@@ -2574,13 +2579,7 @@ pub(crate) fn project(
         .count();
     let unresolved_construction = read_entities
         .iter()
-        .filter(|entity| {
-            closed_sketch_ids.contains(&entity.sketch)
-                && entity
-                    .native_ref
-                    .as_deref()
-                    .is_some_and(|native| construction_unresolved.contains(native))
-        })
+        .filter(|entity| closed_sketch_ids.contains(&entity.sketch) && entity.construction_unread())
         .count();
     let raw_by_id = inventory
         .entities
@@ -3277,7 +3276,7 @@ fn centers_coincide(first: &read::ReadEntity, second: &read::ReadEntity) -> bool
     let (Some(a), Some(b)) = (circular_center(first), circular_center(second)) else {
         return false;
     };
-    (a.u - b.u).hypot(a.v - b.v) <= EPS_SKETCH_ARC_END_ON_CIRCLE_CM * 10.0
+    (a.u - b.u).hypot(a.v - b.v) <= EPS_SKETCH_ARC_END_ON_CIRCLE_CM * MM_PER_CM
 }
 
 fn stated_relation<'a>(
@@ -3606,8 +3605,11 @@ fn place_nurbs_curve(
     curve
         .try_map_control_points(|_, point| {
             let placed = placement.apply_point(point.get());
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(placed.u * 10.0, placed.v * 10.0))
-                .ok_or(())
+            cadmpeg_ir::units::FinitePoint2::new(Point2::new(
+                placed.u * MM_PER_CM,
+                placed.v * MM_PER_CM,
+            ))
+            .ok_or(())
         })
         .ok()?;
     Some(PlanarCurve::Nurbs(curve))
@@ -3685,7 +3687,7 @@ fn read_placed_geometry(
             let center_cm = resolve_point(token, center.index())?;
             let stored_radius = radius.get();
             let center = cadmpeg_ir::units::FinitePoint2::new(neutral_point(center_cm))?;
-            let radius = cadmpeg_ir::scalar::PositiveLength::new(stored_radius * 10.0)?;
+            let radius = cadmpeg_ir::scalar::PositiveLength::new(stored_radius * MM_PER_CM)?;
             let curve = match (curve_ends(points)?, *state) {
                 (CurveEnds::Closed, CIRCLE_STATE_FULL) => {
                     cadmpeg_ir::design::ops::sketch::PlanarCurve::Circle { center, radius }
@@ -3791,8 +3793,8 @@ fn read_placed_geometry(
                     center: cadmpeg_ir::units::FinitePoint2::new(neutral_point(center))?,
                     major,
                     radii: [
-                        cadmpeg_ir::scalar::PositiveLength::new(axes.radii[0] * 10.0)?,
-                        cadmpeg_ir::scalar::PositiveLength::new(axes.radii[1] * 10.0)?,
+                        cadmpeg_ir::scalar::PositiveLength::new(axes.radii[0] * MM_PER_CM)?,
+                        cadmpeg_ir::scalar::PositiveLength::new(axes.radii[1] * MM_PER_CM)?,
                     ],
                     range,
                 },
@@ -3985,7 +3987,7 @@ fn ellipse_end_angle(
 }
 
 fn neutral_point(value: [FiniteReal; 2]) -> Point2 {
-    Point2::new(value[0].get() * 10.0, value[1].get() * 10.0)
+    Point2::new(value[0].get() * MM_PER_CM, value[1].get() * MM_PER_CM)
 }
 
 fn names_stored_center(
@@ -4113,13 +4115,7 @@ fn placement_axes(
     let [u_axis, _, normal] = placement.linear_columns();
     let u_axis = u_axis.get().unit()?;
     let normal = normal.get().unit()?;
-    let stored_direction = Vector3::new(
-        direction.direction[0].get(),
-        direction.direction[1].get(),
-        direction.direction[2].get(),
-    )
-    .unit()?;
-    if normal.dot(stored_direction) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10 {
+    if normal.dot(*direction.unit()?.as_raw()) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10 {
         return None;
     }
     let origin = placement.translation().get();
@@ -4144,7 +4140,7 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
     let mut curves = Vec::new();
     let mut ends = Vec::new();
     for (position, entity) in entities.iter().enumerate() {
-        if entity.construction || entity.is_point() {
+        if entity.is_construction() || entity.is_point() {
             continue;
         }
         let closed = matches!(
@@ -4327,7 +4323,7 @@ fn place_block_curves(
             id: block_curve_id(instance, curve)?,
             sketch: sketch.clone(),
             curve: read_curve,
-            construction: marks_construction(curve),
+            construction: stated_construction(curve),
             native_ref: Some(curve.id()),
             endpoint_refs: placed_endpoint_refs(curve, entities, placement),
         };

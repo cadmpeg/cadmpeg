@@ -763,6 +763,31 @@ pub(crate) enum Walked {
     Bounded,
 }
 
+/// The readers whose walk a local work limit can cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StateReader {
+    TreatmentEdges,
+    PlateEdges,
+    ContourAttachments,
+    StepEffects,
+}
+
+impl StateReader {
+    fn loss(self, features: usize) -> LossNote {
+        let read = match self {
+            Self::TreatmentEdges => {
+                "take the edges of the join over all stored records and not those of their input state"
+            }
+            Self::PlateEdges => "have sheet-metal input edges that no history state confirms",
+            Self::ContourAttachments => "have contour-flange attachment edges that stay unread",
+            Self::StepEffects => "have no known effect of their history step on the part solid",
+        };
+        crate::loss::InventorLossCode::FeatureInputStateBounded.note(format!(
+            "The walk over the history states reached the local work limit: {features} feature(s) {read}."
+        ))
+    }
+}
+
 pub(crate) struct Closed<'a> {
     pub(crate) views: Vec<DeltaStateView<'a>>,
     pub(crate) archived_ids: Vec<i64>,
@@ -772,6 +797,7 @@ pub(crate) struct Closed<'a> {
     frames: RefCell<Option<RecordArchiveFrames>>,
     archive: OnceCell<Option<HashMap<i64, Record>>>,
     subtypes: OnceCell<SubtypeTable>,
+    cut: RefCell<Vec<(StateReader, usize)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -810,7 +836,20 @@ impl<'a> Closed<'a> {
             frames: RefCell::new(Some(frames)),
             archive: OnceCell::new(),
             subtypes: OnceCell::new(),
+            cut: RefCell::default(),
         }
+    }
+
+    /// Records that a work limit left `features` features without the states
+    /// that `reader` needs.
+    pub(crate) fn note_cut(&self, reader: StateReader, features: usize) {
+        if features > 0 {
+            self.cut.borrow_mut().push((reader, features));
+        }
+    }
+
+    pub(crate) fn take_cut(&self) -> Vec<(StateReader, usize)> {
+        self.cut.take()
     }
 
     pub(crate) fn walk_back_to<'c>(
@@ -964,6 +1003,7 @@ fn read<'a>(
 pub(crate) struct Projection {
     pub(crate) records: Vec<FeatureHistoryState>,
     pub(crate) unread: Option<UnreadChain>,
+    pub(crate) cut: Vec<(StateReader, usize)>,
     pub(crate) schema_assumed: usize,
     pub(crate) bodies: super::history_bodies::Built,
     pub(crate) step_effects: BTreeMap<String, super::step_effects::StepEffect>,
@@ -974,6 +1014,7 @@ impl Projection {
         Self {
             records: Vec::new(),
             unread,
+            cut: Vec::new(),
             schema_assumed: 0,
             bodies: super::history_bodies::Built::default(),
             step_effects: BTreeMap::new(),
@@ -1026,6 +1067,7 @@ pub(crate) fn project(
     Ok(Projection {
         records,
         unread: None,
+        cut: closed.take_cut(),
         schema_assumed,
         bodies,
         step_effects,
@@ -1046,7 +1088,11 @@ pub(crate) fn unread_note(unread: Unread) -> LossNote {
 
 pub(crate) fn losses(projection: &Projection) -> Vec<LossNote> {
     use crate::loss::InventorLossCode;
-    let mut notes = Vec::new();
+    let mut notes = projection
+        .cut
+        .iter()
+        .map(|&(reader, features)| reader.loss(features))
+        .collect::<Vec<_>>();
     if projection.schema_assumed > 0 {
         notes.push(InventorLossCode::KernelHistoryTagSchemaAssumed.note(format!(
             "{} feature(s) retain a history state from a naming tag whose stored schema differs from the carrier schema, including features that the body check leaves unbound; the state assumes that the tag still names the feature.",
@@ -1113,6 +1159,10 @@ fn body_given_up(
             InventorLossCode::FeatureHistoryBodyNotClosed,
             "the body has an edge whose coedges do not close a solid or a sheet",
         ),
+        Unbuilt::NotClosed(Open::Rule) => (
+            InventorLossCode::FeatureHistoryBodyNotClosed,
+            "a record of the body breaks a rule of a closed topology",
+        ),
         Unbuilt::Unlinked => (
             InventorLossCode::FeatureHistoryBodyUnlinked,
             "the feature of the body is not projected",
@@ -1154,9 +1204,9 @@ fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
         )));
     }
     if outcome.not_closed() > 0 {
-        let [reference, kind, edge] = outcome.open;
+        let [reference, kind, edge, rule] = outcome.open;
         notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
-            "{} body(ies) of Split and Base features are not closed solids or sheets in their history state ({reference} with a reference outside the body, {kind} not a solid or sheet body with a face, {edge} with an edge whose coedges do not close a solid or a sheet); those bodies have no history body.",
+            "{} body(ies) of Split and Base features are not closed solids or sheets in their history state ({reference} with a reference outside the body, {kind} not a solid or sheet body with a face, {edge} with an edge whose coedges do not close a solid or a sheet, {rule} with a record that breaks a rule of a closed topology); those bodies have no history body.",
             outcome.not_closed()
         )));
     }

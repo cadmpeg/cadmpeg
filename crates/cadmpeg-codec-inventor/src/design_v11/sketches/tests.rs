@@ -129,7 +129,7 @@ fn add_entity(ir: &mut Fixture, name: &str, geometry: Geometry, construction: bo
         id: entity_id(name),
         sketch: sketch_id(),
         curve: crate::sketch::read::ReadCurve::geometric(curve),
-        construction,
+        construction: Some(construction),
         native_ref: Some(format!("inventor:pmdc:entity#{name}")),
         endpoint_refs: Vec::new(),
     });
@@ -309,7 +309,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
                 end: *end
             })
         );
-        assert_eq!(target.construction, Some(source.construction));
+        assert_eq!(target.construction, source.construction);
     }
     let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
         panic!("placed")
@@ -387,7 +387,7 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
                 start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
                 end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
             }),
-            construction: false,
+            construction: Some(false),
             native_ref: None,
             endpoint_refs: vec!["shared-start".into(), "shared-end".into()],
         })

@@ -16,8 +16,8 @@ use crate::kernel::KeyedCurve;
 use crate::rse::{RseInventory, SegmentDescriptor, SegmentKind};
 use crate::sketch::spline::{verify_endpoint_points, EPS_SPLINE_END_ON_POLE_CM};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
+use crate::units::MM_PER_CM;
 
-const MM_PER_CM: f64 = 10.0;
 const EPS_REFERENT_IN_PLANE_CM: f64 = 1.0e-6;
 const EPS_REFERENT_CLOSED_CM: f64 = 1.0e-6;
 

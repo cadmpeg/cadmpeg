@@ -798,7 +798,7 @@ impl<'a> ProfileIndex<'a> {
             .get(&(token, sketch_ordinal, name.associative_id))?
             .as_deref()?;
         let entity = self.by_id.get(id)?;
-        if entity.sketch != sketch.id || entity.construction {
+        if entity.sketch != sketch.id || entity.is_construction() {
             return None;
         }
         let Some(PlanarCurve::Nurbs(curve)) = &entity.curve.planar else {
@@ -945,7 +945,7 @@ impl<'a> ProfileIndex<'a> {
                 .get(&(token, sketch_ordinal, name.associative_id))?
                 .as_deref()?;
             let entity = *self.by_id.get(id)?;
-            if entity.sketch != sketch.id || entity.construction {
+            if entity.sketch != sketch.id || entity.is_construction() {
                 return None;
             }
             named.push((entity, edge));
@@ -987,7 +987,7 @@ impl<'a> ProfileIndex<'a> {
     ) -> Option<Piece<'a>> {
         let mut matched = None;
         for &entity in self.by_id.values() {
-            if entity.sketch != sketch.id || entity.construction {
+            if entity.sketch != sketch.id || entity.is_construction() {
                 continue;
             }
             if let Some(piece) = Piece::new(frame, entity, edge) {

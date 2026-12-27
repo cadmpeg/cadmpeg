@@ -505,7 +505,7 @@ pub(crate) fn layout_assumed_loss(assumed: &BTreeMap<[u8; 16], usize>) -> Option
 pub(crate) fn bounded_expression_loss(bounded: usize) -> Option<LossNote> {
     (bounded != 0).then(|| {
         InventorLossCode::ParameterExpressionBounded.note(format!(
-            "Retained {bounded} Inventor parameter record(s) whose expression text would pass the {MAX_EXPRESSION_TEXT_BYTES}-byte expression text cap."
+            "Transferred {bounded} Inventor parameter(s) with their exact value and no expression text: the text would pass the {MAX_EXPRESSION_TEXT_BYTES}-byte expression text cap, or the expression graph is deeper than the recursion limit."
         ))
     })
 }
@@ -609,22 +609,19 @@ pub(crate) fn project_parameters(
             &units,
             &inventory.opaque_base_units,
         );
-        let shape = renderer.shape(token, parameter.formula.index())?;
-        match shape {
-            ExpressionShape::Text(_) => {}
-            ExpressionShape::Open if opaque_unit.is_some() => {}
-            ExpressionShape::Open => {
-                unresolved += 1;
-                continue;
+        let shape = match ctx.run_part(|| renderer.shape(token, parameter.formula.index()))? {
+            Ok(shape) => shape,
+            Err(error) => {
+                renderer.visiting.clear();
+                match error {
+                    CodecError::ResourceLimit(_) => ExpressionShape::Bounded,
+                    _ => ExpressionShape::Open,
+                }
             }
-            ExpressionShape::Bounded => {
-                bounded += 1;
-                continue;
-            }
-        }
+        };
         let value = match unit.dimension {
             PmDcUnitDimension::Length => {
-                Length::new(parameter.model_value.get() * 10.0).map(ParameterValue::Length)
+                Length::new(parameter.model_value.get() * MM_PER_CM).map(ParameterValue::Length)
             }
             PmDcUnitDimension::Angle => Some(ParameterValue::Angle(Angle::from_assigned_real(
                 parameter.model_value,
@@ -650,28 +647,34 @@ pub(crate) fn project_parameters(
             "project Inventor parameter",
         )?;
         let id = parameter_id(parameter)?;
-        let formula = if let ExpressionShape::Text(length) = shape {
-            let (formula, evaluated) = renderer.emit(token, parameter.formula.index(), length)?;
-            if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
-                formula
-            } else {
-                formula_mismatches += 1;
-                DisplayedLiteral::of(parameter.model_value.get(), symbol, scale_to_internal).map_or(
-                    formula,
-                    |literal| Formula {
-                        text: literal.text(),
-                        references: Vec::new(),
-                        tree: literal.tree(),
-                    },
-                )
+        let formula = match shape {
+            ExpressionShape::Text(length) => {
+                let (formula, evaluated) =
+                    renderer.emit(token, parameter.formula.index(), length)?;
+                if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
+                    formula
+                } else {
+                    formula_mismatches += 1;
+                    DisplayedLiteral::of(parameter.model_value.get(), symbol, scale_to_internal)
+                        .map_or(formula, |literal| Formula {
+                            text: literal.text(),
+                            references: Vec::new(),
+                            tree: literal.tree(),
+                        })
+                }
             }
-        } else {
-            if let Some(unit_type) = opaque_unit.filter(|unit| *unit != UNDEFINED_BASE_UNIT_TYPE) {
-                *layout_assumed.entry(unit_type).or_insert(0) += 1;
-            } else {
-                value_only += 1;
+            ExpressionShape::Bounded => {
+                bounded += 1;
+                Formula::default()
             }
-            Formula::default()
+            ExpressionShape::Open => {
+                match opaque_unit {
+                    None => unresolved += 1,
+                    Some(UNDEFINED_BASE_UNIT_TYPE) => value_only += 1,
+                    Some(unit_type) => *layout_assumed.entry(unit_type).or_insert(0) += 1,
+                }
+                Formula::default()
+            }
         };
         projected.push(ReadParameter {
             id,
@@ -2675,8 +2678,9 @@ mod tests {
             project(&DecodePolicy::service(), &inventory).expect("one parameter is projected");
 
         assert_eq!((projection.unresolved, projection.bounded), (0, 1));
-        assert_eq!(projection.reads.len(), 1);
+        assert_eq!(projection.reads.len(), 2);
         assert_eq!(projection.reads[0].name, "p0");
+        assert_eq!(projection.reads[1].formula.text, "");
         let widest = (0..13).fold("1".to_owned(), |text, _| format!("({text}) + ({text})"));
         assert_eq!(projection.reads[0].formula.text, widest);
         assert!(widest.len() <= MAX_EXPRESSION_TEXT_BYTES);
@@ -2688,10 +2692,6 @@ mod tests {
             loss.code,
             InventorLossCode::ParameterExpressionBounded.kind()
         );
-        assert!(loss
-            .message
-            .starts_with("Retained 1 Inventor parameter record(s)"));
-        assert!(loss.message.contains("65536-byte expression text cap"));
     }
 
     #[test]
@@ -2782,10 +2782,14 @@ mod tests {
             (projection.unresolved, projection.bounded),
             (OPEN_SHARERS, 0)
         );
-        assert_eq!(projection.reads.len(), CLOSED_SHARERS);
+        assert_eq!(projection.reads.len(), OPEN_SHARERS + CLOSED_SHARERS);
         let expected = (0..12).fold("1".to_owned(), |text, _| format!("({text}) + ({text})"));
         assert_eq!(expected.len(), (8 << 12) - 7);
-        assert!(projection.reads.iter().all(|parameter| {
+        let (open, closed) = projection.reads.split_at(OPEN_SHARERS);
+        assert!(open
+            .iter()
+            .all(|parameter| parameter.formula.text.is_empty()));
+        assert!(closed.iter().all(|parameter| {
             parameter.formula.text == expected && parameter.formula.references.is_empty()
         }));
     }

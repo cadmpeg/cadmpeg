@@ -25,7 +25,7 @@ fn source_native_curves_keep_the_whole_sketch_profile_incomplete() {
             id: mint::<SketchEntityId>("inventor:design:sketch-entity#generated-7"),
             sketch: mint::<SketchId>("inventor:design:sketch#generated-2"),
             curve,
-            construction: false,
+            construction: Some(false),
             native_ref: Some(raw[2].id()),
             endpoint_refs: Vec::new(),
         }];

@@ -12,6 +12,7 @@ use super::{
 };
 use crate::label::ClassId;
 use crate::loss::InventorLossCode;
+use crate::units::point_mm;
 
 pub(crate) const CLASS_BYTES: [u8; 16] = [
     0xda, 0x14, 0x19, 0xb4, 0xd2, 0x11, 0xda, 0xd0, 0x60, 0x00, 0x12, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
@@ -347,11 +348,7 @@ fn axis_frame(
     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
     let sign = if reversed { -1.0 } else { 1.0 };
     let z = UnitVector3::normalized(Vector3::new(span[0] * sign, span[1] * sign, span[2] * sign))?;
-    let origin = FinitePoint3::new(Point3::new(
-        origin[0] * 10.0,
-        origin[1] * 10.0,
-        origin[2] * 10.0,
-    ))?;
+    let origin = FinitePoint3::new(point_mm(origin))?;
     let x = ReferenceRule::INVENTOR_COIL.direction(z);
     Some(Construction {
         resolved: Some(cadmpeg_ir::design::construction::FrameValue::from_axes(

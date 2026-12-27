@@ -770,8 +770,11 @@ fn loft_in(
                             &curve_points(0, tag.first_curve),
                             &curve_points(1, tag.last_curve),
                         )?;
-                        analytic_first.insert(tag.first_curve);
-                        analytic_last.insert(tag.last_curve);
+                        if !analytic_first.insert(tag.first_curve)
+                            || !analytic_last.insert(tag.last_curve)
+                        {
+                            return None;
+                        }
                     }
                 }
             }

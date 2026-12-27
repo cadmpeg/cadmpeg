@@ -20,6 +20,7 @@ use crate::label::{ClassId, PmDcFeatureLabel};
 use crate::pmdc::PmDcReference;
 use crate::record_identity::history_feature_id;
 use crate::sketch::PmDcTransform;
+use crate::units::point_mm;
 
 pub(crate) mod body_result;
 pub(crate) mod instance_map;
@@ -439,11 +440,7 @@ impl<'a> MirrorIndex<'a> {
         }
         let normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
-        let origin = FinitePoint3::new(Point3::new(
-            origin[0] * 10.0,
-            origin[1] * 10.0,
-            origin[2] * 10.0,
-        ))?;
+        let origin = FinitePoint3::new(point_mm(origin))?;
         let mirror_plane = MirrorPlane {
             origin,
             normal,

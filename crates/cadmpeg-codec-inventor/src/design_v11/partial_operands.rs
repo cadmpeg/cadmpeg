@@ -26,10 +26,7 @@ pub(super) struct Operands<'a, P> {
 
 impl<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<'a, P> {
     pub(super) fn record(&self, reference: PmDcReference) -> Option<&'a PmDcFeatureProperty> {
-        let ordinal = reference
-            .record_ordinal()
-            .filter(|_| reference.qualified())?;
-        (self.property)(ordinal).filter(|record| {
+        (self.property)(reference.record_ordinal()?).filter(|record| {
             record.identity.segment_token == self.source.identity.segment_token
                 && record.save_version_major == self.source.save_version_major()
         })
@@ -161,7 +158,7 @@ pub(super) fn project<'a, P>(
         };
         let mut options = native_options.clone();
         for (slot, reference) in source.properties.references().iter().enumerate() {
-            let Some(ordinal) = reference.record_ordinal().filter(|_| reference.qualified()) else {
+            let Some(ordinal) = reference.record_ordinal() else {
                 continue;
             };
             let key = cadmpeg_ir::design::names::CodecName::new(

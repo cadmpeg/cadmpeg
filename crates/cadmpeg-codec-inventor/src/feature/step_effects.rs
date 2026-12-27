@@ -17,7 +17,7 @@ use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 
-use super::history_states::{Binding, Closed, Cut, FeatureHistoryState};
+use super::history_states::{Binding, Closed, Cut, FeatureHistoryState, StateReader, Walked};
 use super::PmDcKernelEntityLink;
 use crate::kernel::ActiveCarrier;
 
@@ -206,7 +206,7 @@ pub(crate) fn classify(
 
     let work = WorkBudget::new(work_cap);
     let mut stepped: HashMap<u32, (&[EntityChange], Vec<Option<i64>>)> = HashMap::new();
-    closed.walk_back_to(oldest, |state| {
+    let walked = closed.walk_back_to(oldest, |state| {
         if !wanted.contains(&state.ordinal) {
             return Ok(());
         }
@@ -226,6 +226,12 @@ pub(crate) fn classify(
         stepped.insert(state.ordinal, (changes, after));
         Ok(())
     })?;
+    if walked == Walked::Bounded {
+        let unread = candidates
+            .iter()
+            .filter(|(_, ordinal)| !stepped.contains_key(ordinal));
+        closed.note_cut(StateReader::StepEffects, unread.count());
+    }
 
     let mut residual: Vec<(usize, u32, Vec<StepChange>)> = Vec::new();
     for (index, ordinal) in &candidates {
@@ -267,7 +273,7 @@ pub(crate) fn classify(
     }
     let work = WorkBudget::new(work_cap);
     let mut reach: HashMap<u32, HashSet<i64>> = HashMap::new();
-    closed.walk_back_to(oldest, |state| {
+    let walked = closed.walk_back_to(oldest, |state| {
         if !needed.contains(&state.ordinal) {
             return Ok(());
         }
@@ -282,6 +288,12 @@ pub(crate) fn classify(
         }
         Ok(())
     })?;
+    if walked == Walked::Bounded {
+        let unread = residual.iter().filter(|(_, ordinal, _)| {
+            !reach.contains_key(ordinal) || !reach.contains_key(&(ordinal - 1))
+        });
+        closed.note_cut(StateReader::StepEffects, unread.count());
+    }
 
     for (index, ordinal, steps) in residual {
         let (Some(reach_after), Some(reach_before)) =

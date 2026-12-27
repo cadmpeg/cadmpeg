@@ -218,8 +218,7 @@ fn resolve_first_group(feature: &mut FeatureRead) {
     };
     sets[0].edges = EdgeRead::Historical {
         edges: vec![InputEdge {
-            id: crate::feature::edge_selection::historical::edge_id("test", 7).expect("edge"),
-            selector: 7,
+            selector: crate::feature::edge_selection::historical::EdgeKey { item: 1, source: 7 },
             sample: crate::test_support::records::sample(),
         }],
         native: "test-collection".into(),

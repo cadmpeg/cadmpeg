@@ -1586,15 +1586,13 @@ fn decode_container<'a>(
         ));
         losses.extend(unresolved.extrusion_losses);
         losses.extend(unresolved.revolve_losses);
-        losses.extend(crate::feature::delete_face::native_losses(
-            &feature_inventory,
-            read,
+        losses.extend(crate::feature::delete_face::heal_loss(
+            &projected_operations,
         ));
         losses.extend(unresolved.edge_treatment_losses);
         losses.extend(unresolved.loft_losses);
         losses.extend(unresolved.split_losses);
-        losses.extend(unresolved.thicken_losses);
-        losses.extend(unresolved.bend_part_losses);
+        losses.extend(unresolved.operand_losses);
         losses.extend(unresolved.plate_losses);
         losses.extend(unresolved.mirror_losses);
         losses.extend(crate::feature::work_plane::native_losses(&history_nodes));
@@ -1678,7 +1676,7 @@ fn decode_container<'a>(
         }
         if unresolved.parameters != 0 {
             losses.push(InventorLossCode::ParameterGraphOpen.note(format!(
-                "Retained {} Inventor parameter record(s) whose unit or expression graph is not closed.",
+                "The unit or expression graph of {} Inventor parameter record(s) is not closed: a parameter whose unit resolves transfers with its exact value and no expression text, and the others are retained natively.",
                 unresolved.parameters
             )));
         }
@@ -1892,6 +1890,18 @@ fn decode_container<'a>(
                 )));
             }
             losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
+            losses.extend(InventorLossCode::AssemblyVisibilityUnread.counted(
+                assembly_inventory.visibility_unread,
+                |count| format!("{count} visibility record(s) of a schema-26 design view are not read; no component instance is stated as hidden."),
+            ));
+            losses.extend(InventorLossCode::AssemblyDesignViewUnmatched.counted(
+                assembly_projection.view_unmatched,
+                |count| format!("Retained {count} visibility record(s) in native records: the document does not name exactly one stored design-view representation as active, so no occurrence is stated as hidden."),
+            ));
+            losses.extend(InventorLossCode::AssemblyInstanceStateUnlinked.counted(
+                assembly_projection.state_unlinked,
+                |count| format!("Placed {count} component instance(s) by the transform of the instance record: the graphics placement that joins the state record is missing or ambiguous, so suppression and grounding are not known."),
+            ));
             losses.extend(suppression_assumed_loss(
                 assembly_projection.suppressed_flagged,
             ));
@@ -2551,8 +2561,7 @@ struct UnresolvedDesign {
     refused_surface_lofts: std::collections::HashSet<String>,
     whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -2675,8 +2684,7 @@ fn project_design(
             refused_surface_lofts: features.refused_surface_lofts,
             whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
-            thicken_losses: features.thicken_losses,
-            bend_part_losses: features.bend_part_losses,
+            operand_losses: features.operand_losses,
             plate_losses: features.plate_losses,
             mirror_losses: features.mirror_losses,
         },

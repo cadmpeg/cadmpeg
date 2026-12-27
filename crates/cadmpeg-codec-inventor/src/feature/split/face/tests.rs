@@ -392,7 +392,7 @@ fn sketch_face_fixture() -> (
             start: FinitePoint2::new(Point2::new(0.0, 0.0)).expect("start"),
             end: FinitePoint2::new(Point2::new(10.0, 0.0)).expect("end"),
         }),
-        construction: false,
+        construction: Some(false),
         native_ref: Some(raw_entity.id()),
         endpoint_refs: Vec::new(),
     };

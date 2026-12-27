@@ -363,6 +363,16 @@ fn a_sheet_has_border_edges_and_no_edge_with_more_than_two_uses() {
 }
 
 #[test]
+fn a_body_with_a_loop_that_does_not_go_round_is_not_closed() {
+    let mut geometry = cube();
+    geometry.coedges[0].next = geometry.coedges[0].id.clone();
+    assert!(matches!(
+        measure_cube(&geometry),
+        Err(Unbuilt::NotClosed(_))
+    ));
+}
+
+#[test]
 fn a_wire_body_is_not_closed() {
     let mut geometry = cube();
     geometry.bodies[0].kind = BodyKind::Wire;
@@ -510,6 +520,7 @@ fn a_second_named_body_gives_up_only_the_feature_that_cannot_keep_it() {
         schema_assumed: 0,
         records: records.to_vec(),
         unread: None,
+        cut: Vec::new(),
         bodies: built,
         step_effects: BTreeMap::new(),
     });

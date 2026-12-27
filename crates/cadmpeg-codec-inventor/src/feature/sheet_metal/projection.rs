@@ -15,7 +15,7 @@ use super::{
     refusal::{require, PlateError, PlateRefusal, Refuse},
     style::Style,
 };
-use crate::feature::edge_selection::historical;
+use crate::feature::edge_selection::historical::{self, EdgeKey};
 use crate::feature::maps::ProfileRead;
 use crate::feature::node::Node;
 use crate::feature::operation::{
@@ -209,21 +209,21 @@ fn historical_attachment(
         }) else {
             return Ok(None);
         };
-        for (item, selected) in selected {
-            let key = (token.to_owned(), selected);
-            if !selectors.insert(selected) {
+        for (item, source) in selected {
+            let Some(selected) =
+                EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))
+            else {
                 return Ok(None);
-            }
+            };
+            let key = (token.to_owned(), selected);
             let stored: Vec<_> = inventory
                 .edge_inputs
                 .selectors
                 .iter()
-                .filter(|selector| selector.source == selected)
+                .filter(|selector| selector.key() == Some(selected))
                 .collect();
             if let [selector] = stored.as_slice() {
-                if !selector.selects_item(item)
-                    || body.is_some_and(|body| !body.same_body(selector))
-                {
+                if body.is_some_and(|body| !body.same_body(selector)) {
                     return Ok(None);
                 }
                 body = Some(selector);
@@ -232,18 +232,16 @@ fn historical_attachment(
                 if stored.len() != 1 {
                     return Ok(None);
                 }
-                let Some(sample) = inventory.edge_inputs.geometry.get(&key) else {
+                let Some(sample) = inventory.edge_inputs.geometry.get(&(key.0, source)) else {
                     return Ok(None);
                 };
                 edges.push(InputEdge {
-                    id: historical::edge_id(token, selected)?,
                     selector: selected,
                     sample: sample.clone(),
                 });
                 continue;
             };
-            if item.record_ordinal() != Some(edge.item)
-                || !owners.insert(edge.owner)
+            if !owners.insert(edge.owner)
                 || !inventory
                     .edge_inputs
                     .historical_generators
@@ -252,7 +250,6 @@ fn historical_attachment(
                 return Ok(None);
             }
             edges.push(InputEdge {
-                id: historical::edge_id(token, selected)?,
                 selector: selected,
                 sample: edge.geometry.clone(),
             });
@@ -286,16 +283,19 @@ fn attachment(
 fn attachment_geometry(
     attachment: &EdgeRead,
     token: &str,
-    inputs: &[u32],
+    inputs: &[EdgeKey],
     inventory: &FeatureInventory,
 ) -> bool {
-    inputs.iter().all(|source| {
-        let key = (token.to_owned(), *source);
+    inputs.iter().all(|input| {
+        let key = (token.to_owned(), *input);
         match attachment {
             EdgeRead::Generated { .. } => true,
             EdgeRead::Historical { .. } => {
                 inventory.edge_inputs.historical.contains_key(&key)
-                    || inventory.edge_inputs.geometry.contains_key(&key)
+                    || inventory
+                        .edge_inputs
+                        .geometry
+                        .contains_key(&(key.0, input.source))
             }
             EdgeRead::Native(_) => false,
         }
@@ -556,15 +556,11 @@ fn plate_values(
         |reference| resolve_property(token, reference.index(), index),
         |reference| length_reference(token, reference.index(), index),
         |reference| {
-            let record = index
+            index
                 .directions
                 .get(&(token, reference.record_ordinal()?))?
-                .as_ref()?;
-            cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-                record.direction[0].get(),
-                record.direction[1].get(),
-                record.direction[2].get(),
-            ))
+                .as_ref()?
+                .unit()
         },
         cadmpeg_ir::units::UnitVector3::normalized(*axes.normal.as_raw())
             .refuse(PlateRefusal::Profile)?,
@@ -634,7 +630,7 @@ pub(in crate::feature) fn reject_unresolved_inputs(
                             .edge_inputs
                             .selectors
                             .iter()
-                            .filter(|selector| selector.source == edge.selector)
+                            .filter(|selector| selector.key() == Some(edge.selector))
                             .count()
                             == 1
                     });
@@ -688,12 +684,15 @@ fn historical_producers(
     for selected in selected {
         let key = (token.to_owned(), selected);
         if !inventory.edge_inputs.historical.contains_key(&key)
-            && inventory.edge_inputs.geometry.contains_key(&key)
+            && inventory
+                .edge_inputs
+                .geometry
+                .contains_key(&(key.0, selected.source))
             && inventory
                 .edge_inputs
                 .selectors
                 .iter()
-                .filter(|s| s.source == selected)
+                .filter(|selector| selector.key() == Some(selected))
                 .count()
                 == 1
         {

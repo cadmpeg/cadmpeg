@@ -44,6 +44,7 @@ use crate::label::PmDcFeatureLabel;
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::rse::{RseInventory, SegmentKind};
+use crate::units::MM_PER_CM;
 use names::{
     edge_name, edge_sketch_name, generated_name, sole, Axis, BodyNames, EntityKind, NameFamily,
     EDGE_NAME, EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
@@ -59,7 +60,6 @@ use records::{
     TEXT_TYPE, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
-const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
 const EDGE_SELECTOR_TAIL_LEN: usize = 13;
 const AXIS_SELECTOR_TAIL_LEN: usize = 12;
 /// The basic minor diameter of an ISO metric internal thread is its major
@@ -417,8 +417,7 @@ pub(crate) fn project(
                         .insert(ordinal, index_references.values().to_vec());
                 }
                 PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } => {
-                    let origin =
-                        origin.map(|coordinate| coordinate.get() * MILLIMETRES_PER_CENTIMETRE);
+                    let origin = origin.map(|coordinate| coordinate.get() * MM_PER_CM);
                     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
                     selections.axes.insert(
                         ordinal,
@@ -628,7 +627,7 @@ fn dimension(
         PmiQuantity::Length
     };
     let scale = if quantity == PmiQuantity::Length {
-        MILLIMETRES_PER_CENTIMETRE
+        MM_PER_CM
     } else {
         1.0
     };
@@ -783,7 +782,7 @@ fn note_options(scope: &Scope<'_, '_, '_>, value: &Value) -> NativeOptions {
         .into_iter()
         .filter_map(|(name, parameter, quantity)| {
             let scale = if quantity == PmiQuantity::Length {
-                MILLIMETRES_PER_CENTIMETRE
+                MM_PER_CM
             } else {
                 1.0
             };
@@ -801,9 +800,10 @@ fn note_options(scope: &Scope<'_, '_, '_>, value: &Value) -> NativeOptions {
 fn thread_verified(scope: &Scope<'_, '_, '_>, bore: u32, thread: &ThreadNote) -> bool {
     let minor = thread.diameter - METRIC_MINOR_PITCHES * thread.pitch;
     thread.untoleranced
-        && scope.parameters.get(&bore).is_some_and(|bore| {
-            (bore * MILLIMETRES_PER_CENTIMETRE - minor).abs() <= EPS_MINOR_DIAMETER_MM
-        })
+        && scope
+            .parameters
+            .get(&bore)
+            .is_some_and(|bore| (bore * MM_PER_CM - minor).abs() <= EPS_MINOR_DIAMETER_MM)
 }
 
 fn annotation_id(segment: &Segment<'_>, owner: u32) -> Result<PmiId, CodecError> {
@@ -1287,7 +1287,7 @@ fn decode_zone_modifiers(
         }
         ZONE_FLAG_PROJECTED => {
             if let Some(value) = second_value {
-                let length = PositiveLength::new(value * MILLIMETRES_PER_CENTIMETRE)?;
+                let length = PositiveLength::new(value * MM_PER_CM)?;
                 modifiers.push(ToleranceModifier::ProjectedZone {
                     length: Some(length),
                 });
@@ -1485,8 +1485,7 @@ fn read_row(
     let system_id = row_id(segment, &format!("{key}-datums"))?;
     let kind = characteristic(row.characteristic);
     let magnitude = scope.parameters.get(&row.magnitude).map(|value| {
-        PmiValue::new(value * MILLIMETRES_PER_CENTIMETRE, PmiQuantity::Length)
-            .and_then(PmiMagnitude::new)
+        PmiValue::new(value * MM_PER_CM, PmiQuantity::Length).and_then(PmiMagnitude::new)
     });
     let second_value = scope.parameters.get(&row.secondary[0]).copied();
     let third_value = scope.parameters.get(&row.secondary[1]).copied();

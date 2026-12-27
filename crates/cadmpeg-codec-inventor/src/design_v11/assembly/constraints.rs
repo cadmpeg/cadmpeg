@@ -51,7 +51,7 @@ use crate::assembly::constraints::{
 };
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
-use crate::units::MM_PER_CM;
+use crate::units::{point_mm, MM_PER_CM};
 
 const SENSE_TOLERANCE: f64 = 1e-6;
 const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
@@ -1029,7 +1029,7 @@ fn verify_line_plane(
 ) -> Result<(), Failure> {
     let (origin, normal) = placed_plane(plane)?;
     let (point, direction) = placed_line(line)?;
-    if direction.as_raw().dot(*normal.as_raw()).abs() > SENSE_TOLERANCE {
+    if direction.as_raw().dot(*normal.as_raw()).abs() > PARALLEL_SINE {
         return Err(not_satisfied(
             "the placed line is not parallel to the plane".to_owned(),
         ));
@@ -1308,12 +1308,8 @@ fn frame_value(
     y_axis: [f64; 3],
     z_axis: [f64; 3],
 ) -> Result<FrameValue, String> {
-    let origin = FinitePoint3::new(Point3::new(
-        origin[0] * MM_PER_CM,
-        origin[1] * MM_PER_CM,
-        origin[2] * MM_PER_CM,
-    ))
-    .ok_or_else(|| "the frame origin is not finite".to_owned())?;
+    let origin = FinitePoint3::new(point_mm(origin))
+        .ok_or_else(|| "the frame origin is not finite".to_owned())?;
     if !orthonormal(x_axis, y_axis, z_axis) {
         return Err("the frame axes are not a right-handed orthonormal frame".to_owned());
     }

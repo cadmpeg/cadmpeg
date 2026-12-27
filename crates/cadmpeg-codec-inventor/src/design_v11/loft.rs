@@ -66,9 +66,7 @@ pub(super) fn project(
                     continue;
                 };
                 for (index, reference) in references.iter().enumerate() {
-                    let Some(ordinal) =
-                        reference.record_ordinal().filter(|_| reference.qualified())
-                    else {
+                    let Some(ordinal) = reference.record_ordinal() else {
                         continue;
                     };
                     let Some(read) = parameter(ordinal) else {
@@ -318,9 +316,7 @@ fn section_condition<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>>(
     };
     if entity_link.index() == 0
         || (source_value != 1 && source_value != record.header.source_index)
-        || parameters
-            .iter()
-            .any(|reference| !reference.qualified() || reference.index() == 0)
+        || parameters.iter().any(|reference| reference.index() == 0)
     {
         return None;
     }

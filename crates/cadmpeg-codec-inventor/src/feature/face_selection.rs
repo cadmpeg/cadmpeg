@@ -25,6 +25,7 @@ use super::operation::{Operation, Operations};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{state_content_header, u32_list, PmDcReference};
 use crate::reader::Cursor;
+use crate::units::MM_PER_CM;
 
 pub(super) const SELECTOR_TYPE: [u8; 16] = [
     0x2c, 0x81, 0xaa, 0x03, 0xd2, 0x11, 0xff, 0x26, 0x00, 0x08, 0x1f, 0xbb, 0x32, 0xa3, 0xdc, 0x09,
@@ -129,7 +130,6 @@ pub(in crate::feature) enum Surface {
 
 const EPS_CYLINDER_SINE: f64 = 1e-9;
 const EPS_THREAD_DIAMETER_MM: f64 = 1e-6;
-const MM_PER_ARCHIVE_LENGTH: f64 = 10.0;
 const EPS_CONE_RATIO: f64 = 1e-9;
 
 pub(super) fn parse(
@@ -597,6 +597,7 @@ pub(crate) fn selection_sources<'a>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     MoveFace,
+    DeleteFace,
     Extrusion,
     Shell,
     Draft,
@@ -609,6 +610,7 @@ impl Kind {
     fn of(operation: &Operation) -> Option<Self> {
         match operation {
             Operation::MoveFaces { .. } => Some(Self::MoveFace),
+            Operation::DeleteFaces { .. } => Some(Self::DeleteFace),
             Operation::Shell { .. } => Some(Self::Shell),
             Operation::Draft { .. } => Some(Self::Draft),
             Operation::Thread { .. } => Some(Self::Thread),
@@ -632,7 +634,7 @@ fn thread_surface_admitted(surface: Surface, diameter: Option<f64>) -> bool {
             true
         }
         Surface::Cone { radius, .. } => diameter.is_none_or(|diameter| {
-            (2.0 * radius * MM_PER_ARCHIVE_LENGTH - diameter).abs() <= EPS_THREAD_DIAMETER_MM
+            (2.0 * radius * MM_PER_CM - diameter).abs() <= EPS_THREAD_DIAMETER_MM
         }),
         Surface::Plane | Surface::Other => false,
     }
@@ -650,8 +652,7 @@ fn thread_tolerance_used(surface: Surface, diameter: Option<f64>) -> bool {
     let cylinder = sine.abs() <= EPS_CYLINDER_SINE;
     (ratio.is_finite() && ratio != 1.0)
         || (cylinder && sine != 0.0)
-        || (cylinder
-            && diameter.is_some_and(|diameter| 2.0 * radius * MM_PER_ARCHIVE_LENGTH != diameter))
+        || (cylinder && diameter.is_some_and(|diameter| 2.0 * radius * MM_PER_CM != diameter))
 }
 
 fn thread_ratio_nonfinite(surface: Surface) -> bool {

@@ -5,7 +5,6 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext},
     CodecError,
 };
-use cadmpeg_ir::ids::HistoricalEdgeId;
 
 use super::operands;
 use crate::feature::node::Node;
@@ -62,26 +61,29 @@ pub(in crate::feature) fn project(
         })
         .ok_or_else(|| CodecError::malformed("Inventor attached plate lost its input selection"))?;
         let mut edges = Vec::new();
-        for source in selected {
-            let key = (token.to_owned(), source);
+        for selector in selected {
+            let key = (token.to_owned(), selector);
+            let geometry = || {
+                inventory
+                    .edge_inputs
+                    .geometry
+                    .get(&(token.to_owned(), selector.source))
+            };
             let sample = if historical {
                 inventory
                     .edge_inputs
                     .historical
                     .get(&key)
                     .map(|edge| &edge.geometry)
-                    .or_else(|| inventory.edge_inputs.geometry.get(&key))
+                    .or_else(geometry)
             } else {
-                inventory.edge_inputs.geometry.get(&key)
+                geometry()
             }
             .ok_or_else(|| {
                 CodecError::malformed("Inventor attachment has no stored edge geometry")
             })?;
-            let edge = HistoricalEdgeId::mint(format!("inventor:input-edge#{token}-{source}"))
-                .map_err(CodecError::malformed)?;
             edges.push(InputEdge {
-                id: edge,
-                selector: source,
+                selector,
                 sample: sample.clone(),
             });
         }

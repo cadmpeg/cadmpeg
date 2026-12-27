@@ -6,7 +6,10 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::{style::Style, Attachment, SheetMetalProperty};
-use crate::feature::edge_selection::{collection_items, historical};
+use crate::feature::edge_selection::{
+    collection_items,
+    historical::{self, EdgeKey},
+};
 use crate::feature::operation::operands::{BendControls, BendRelief, PlateSide};
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -661,7 +664,7 @@ pub(crate) fn attachment_list<'a>(
 pub(crate) fn selection_sources<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Option<Vec<u32>> {
+) -> Option<Vec<EdgeKey>> {
     let slot = selection_slot(source);
     let root = property(*source.properties.references().get(slot)?)?;
     let collections = if slot == JOINED_EDGE_SLOT {
@@ -674,11 +677,12 @@ pub(crate) fn selection_sources<'a>(
         if collection_items(&collection.kind)?.is_empty() {
             continue;
         }
-        for (_, source) in historical::selection_sources(collection, &property)? {
-            if sources.contains(&source) {
+        for (item, source) in historical::selection_sources(collection, &property)? {
+            let key = EdgeKey::new(item, source)?;
+            if sources.contains(&key) {
                 return None;
             }
-            sources.push(source);
+            sources.push(key);
         }
     }
     (!sources.is_empty()).then_some(sources)

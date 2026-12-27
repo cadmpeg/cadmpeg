@@ -10,14 +10,10 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, PickTarget, Picked, Picks, Selection, Witness,
-};
+use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::CadIr;
 
 use crate::design_v11::operations::edge_witness;
-use crate::feature::operation::operands::EdgeRead;
-use crate::feature::operation::{Operation, Operations};
 use crate::feature::sheet_metal::flange::{Flange, FlangeKind};
 use crate::feature::{FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind};
 use crate::pmdc::PmDcReference;
@@ -26,7 +22,6 @@ pub(crate) fn definition<'a>(
     parent: &Flange,
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-    witness: impl Fn(u32) -> Option<Witness>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
     if FlangeKind::of(parent) != Some(FlangeKind::Contour)
         || parent.identity.segment_token != source.identity.segment_token
@@ -93,7 +88,7 @@ pub(crate) fn definition<'a>(
                     revision,
                 ]),
             }),
-            witness: witness(edge.selector_source),
+            witness: edge.sample.as_ref().map(edge_witness),
             ..Picked::new(PickTarget::Native { within: None })
         });
     }
@@ -139,11 +134,7 @@ pub(crate) fn definition<'a>(
     }))))
 }
 
-pub(crate) fn project(
-    ir: &mut CadIr,
-    inventory: &FeatureInventory,
-    operations: &Operations,
-) -> Result<(), CodecError> {
+pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<(), CodecError> {
     let sources = unique_index(inventory.features.iter().map(|source| {
         (
             (
@@ -166,39 +157,29 @@ pub(crate) fn project(
         else {
             continue;
         };
-        let attachment = match operations.get(&source.id()) {
-            Some(Operation::AttachedPlate { attachment, .. }) => Some(attachment),
-            _ => None,
-        };
         let Some(index) = ir.design.features.iter().position(|feature| {
             feature
                 .native_ref
                 .as_ref()
                 .map(cadmpeg_ir::ids::Identity::as_str)
                 == Some(source.id().as_str())
-                && (attachment.is_some()
-                    || matches!(
-                        feature.definition.operation,
-                        FeatureOperation::Native { .. }
-                            | FeatureOperation::Unresolved {
-                                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
-                                ..
-                            }
-                    ))
+                && matches!(
+                    feature.definition.operation,
+                    FeatureOperation::Native { .. }
+                        | FeatureOperation::Unresolved {
+                            family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                            ..
+                        }
+                )
         }) else {
             continue;
         };
-        let Some(operation) = definition(
-            parent,
-            source,
-            |reference| {
-                properties
-                    .get(&(token, reference.record_ordinal()?))
-                    .and_then(Option::as_ref)
-                    .copied()
-            },
-            |selector| witness(attachment?, selector),
-        )?
+        let Some(operation) = definition(parent, source, |reference| {
+            properties
+                .get(&(token, reference.record_ordinal()?))
+                .and_then(Option::as_ref)
+                .copied()
+        })?
         else {
             continue;
         };
@@ -207,17 +188,6 @@ pub(crate) fn project(
         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     }
     Ok(())
-}
-
-fn witness(attachment: &EdgeRead, selector: u32) -> Option<Witness> {
-    let mut samples = attachment
-        .input_edges()
-        .iter()
-        .filter(|edge| edge.selector == selector);
-    match (samples.next(), samples.next()) {
-        (Some(edge), None) => Some(edge_witness(&edge.sample)),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

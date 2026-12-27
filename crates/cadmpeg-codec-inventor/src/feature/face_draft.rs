@@ -157,13 +157,7 @@ fn read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<Operation> 
         PmDcFeatureReferenceFamily::FeatureDimensions,
         index,
     )?;
-    let direction = super::resolve_direction(source, DIRECTION_SLOT, index)?;
-    let pull = cadmpeg_ir::units::UnitVector3::normalized(
-        direction
-            .direction
-            .map(cadmpeg_ir::scalar::FiniteReal::get)
-            .into(),
-    )?;
+    let pull = super::resolve_direction(source, DIRECTION_SLOT, index)?.unit()?;
     let faces = collection(
         source,
         FACES_SLOT,
