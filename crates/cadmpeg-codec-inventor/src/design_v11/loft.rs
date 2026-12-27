@@ -94,12 +94,8 @@ pub(super) fn project(
                 };
                 unread_sections += usize::from(!read);
                 sections.push(Section {
-                    form: SectionForm::Profile(profile),
-                    flip: None,
-                    seam: None,
                     condition: condition.clone(),
-                    trim_support: None,
-                    spine_point: None,
+                    ..Section::new(SectionForm::Profile(profile))
                 });
             }
             if sections.len() != partial.sections.len() {
@@ -112,11 +108,7 @@ pub(super) fn project(
                     continue;
                 };
                 read_rails += usize::from(read);
-                guides.push(Guide {
-                    path,
-                    tangency: None,
-                    influence: None,
-                });
+                guides.push(Guide::new(path));
             }
             if guides.len() != partial.rails.len() {
                 return Ok(None);
@@ -161,30 +153,22 @@ pub(super) fn project(
                 );
             }
             let operation = FeatureOperation::Loft(Box::new(Loft {
-                start: None,
                 sections,
-                end: None,
-                cross: Vec::new(),
                 spine,
                 guides,
-                correspondence: None,
-                shape: LoftShape {
-                    style: None,
-                    max_degree: None,
-                    rebuild: None,
-                    ruled: None,
-                    closed: partial.closed.then_some(Dimension::Literal(true)),
-                    relimit: None,
-                    merge_tangent_faces: None,
-                    smoothing: None,
-                    section_law: None,
-                },
-                output: SolidOutput {
-                    body: partial_body(source, inventory),
-                    boolean: Some(partial.boolean),
-                },
                 native_options: options,
                 source_settings: settings,
+                ..Loft::new(
+                    LoftShape {
+                        closed: partial.closed.then_some(Dimension::Literal(true)),
+                        ..LoftShape::new()
+                    },
+                    SolidOutput {
+                        body: partial_body(source, inventory),
+                        boolean: Some(partial.boolean),
+                        ..SolidOutput::new()
+                    },
+                )
             }));
             let retained = if unread_sections == 0 {
                 format!("Loft {} reads its section selections", source.id())

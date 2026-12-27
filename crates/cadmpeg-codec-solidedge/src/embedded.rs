@@ -229,8 +229,8 @@ impl Embedded<'_, '_> {
         for (occurrence, bodies) in shown {
             ctx.charge_entities(1, "project Solid Edge instance bodies")?;
             root.instance_bodies.push(InstanceBodies {
-                occurrence: std::iter::once(occurrence.clone()).collect(),
                 bodies,
+                ..InstanceBodies::new(std::iter::once(occurrence.clone()).collect())
             });
         }
         for body in &mut ir.geometry.bodies {

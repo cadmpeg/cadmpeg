@@ -715,8 +715,7 @@ fn a_shared_sketch_goes_in_before_its_user_and_moves_the_folders() {
     }
     let folder = |name: &str, first, last| Folder {
         name: Some(name.to_owned()),
-        first,
-        last,
+        ..Folder::new(first, last)
     };
     ir.design.containers.push(Container::Ordered {
         id: ContainerId::mint("test:model:container#timeline").unwrap(),

@@ -84,10 +84,7 @@ fn parameter_reference_and_feature_owner_keep_identity() {
     assert_eq!(text(p).text, "$0 / 2");
     assert_eq!(
         text(p).refs,
-        vec![ParameterRef {
-            target: RefTarget::Parameter(width.id),
-            through: None
-        }]
+        vec![ParameterRef::new(RefTarget::Parameter(width.id))]
     );
 }
 
@@ -104,10 +101,7 @@ fn source_expression_retains_text_references_and_cache() {
             dialect: ExpressionDialect::Inventor,
             tokens: vec![
                 ExpressionToken::Text("isolate(".into()),
-                ExpressionToken::Reference(ParameterRef {
-                    target: RefTarget::Parameter(width.id),
-                    through: None
-                }),
+                ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(width.id))),
                 ExpressionToken::Text("; mm; ul)".into())
             ],
             unplaced: Vec::new(),
@@ -152,10 +146,9 @@ fn a_formula_past_the_depth_of_an_expression_keeps_its_source_text() {
             dialect: ExpressionDialect::Inventor,
             tokens: vec![
                 ExpressionToken::Text(dashes),
-                ExpressionToken::Reference(ParameterRef {
-                    target: RefTarget::Parameter(width.id.clone()),
-                    through: None
-                }),
+                ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(
+                    width.id.clone()
+                ))),
             ],
             unplaced: Vec::new(),
         })

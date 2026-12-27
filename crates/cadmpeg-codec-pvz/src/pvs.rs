@@ -43,6 +43,10 @@ mod family {
     pub(super) const PROPERTY_SET: u8 = 0x2a;
     /// Property (§3.13).
     pub(super) const PROPERTY: u8 = 0x2b;
+    /// Appearance palette container (§3.12).
+    pub(super) const APPEARANCE_PALETTE: u8 = 0x2e;
+    /// Appearance palette entry (§3.12).
+    pub(super) const PALETTE_ENTRY: u8 = 0x2f;
 }
 
 /// Stream types of the directory (§3.3).
@@ -181,6 +185,17 @@ pub(crate) struct Property {
     pub(crate) value: Rc<str>,
 }
 
+/// One appearance palette entry from a structure-stream `0x2e` element (§3.12).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PaletteEntry {
+    /// Type `0x04`: three `f32` values.
+    Rgb([f32; 3]),
+    /// Type `0x05`: six `f32` values.
+    Six([f32; 6]),
+    /// Type `0x15`: ten `f32` values.
+    Ten([f32; 10]),
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Structure {
     pub(crate) definitions: Vec<Definition>,
@@ -191,6 +206,8 @@ pub(crate) struct Structure {
 #[derive(Debug, Default)]
 pub(crate) struct Residue {
     elements: BTreeMap<u8, usize>,
+    /// Typed `0x2f` entries parsed from root-level `0x2e` palettes (§3.12).
+    pub(crate) palette: Vec<PaletteEntry>,
     /// Typed definitions with bytes after the name atom (§3.7).
     definition_attributes: usize,
     /// Occurrences with placement flags or extension bytes (§3.9).
@@ -223,6 +240,7 @@ impl Residue {
             *self.xml_elements.entry(name).or_default() += count;
         }
         self.definition_attributes += other.definition_attributes;
+        self.palette.extend(other.palette);
         self.occurrence_attributes += other.occurrence_attributes;
         self.occurrences_undecoded += other.occurrences_undecoded;
         self.bounds += other.bounds;
@@ -244,10 +262,33 @@ impl Residue {
                 )
                 .collect::<Vec<_>>()
                 .join(", ");
+            let palette_note = if self.palette.is_empty() {
+                String::new()
+            } else {
+                let rgb = self
+                    .palette
+                    .iter()
+                    .filter(|entry| matches!(entry, PaletteEntry::Rgb(_)))
+                    .count();
+                let six = self
+                    .palette
+                    .iter()
+                    .filter(|entry| matches!(entry, PaletteEntry::Six(_)))
+                    .count();
+                let ten = self
+                    .palette
+                    .iter()
+                    .filter(|entry| matches!(entry, PaletteEntry::Ten(_)))
+                    .count();
+                format!(
+                    "; {} typed 0x2f entries decoded (0x04 x{rgb}, 0x05 x{six}, 0x15 x{ten})",
+                    self.palette.len()
+                )
+            };
             losses.push(PvzLossCode::StructureElementUndecoded.note(format!(
                 "structure elements outside the decoded model were not transferred: {families} \
                  (appearance palettes, illustrations, groups, and occurrence attributes; \
-                 PVZ-06, PVZ-07, PVZ-08)"
+                 PVZ-06, PVZ-07, PVZ-08){palette_note}"
             )));
         }
         if self.definition_attributes > 0 {

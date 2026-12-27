@@ -8,7 +8,7 @@ use cadmpeg_ir::unknown::part::Cause;
 
 use super::super::MAX_OCCURRENCES;
 use crate::loss::StepLossCode;
-use crate::reader::Lost;
+use crate::lost::Lost;
 use crate::test_support::has_loss;
 
 fn given_up(exchange: &crate::parse::Exchange) -> Vec<(u64, Cause, String)> {

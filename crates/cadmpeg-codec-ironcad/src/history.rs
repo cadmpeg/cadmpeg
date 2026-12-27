@@ -217,8 +217,16 @@ fn confirm_whole_part(
     };
     let removes = first
         .as_ref()
-        .and_then(|first| swept(&part.shapes[first.source]))
-        .is_some_and(|swept| swept.removes);
+        .is_some_and(|first| match &part.shapes[first.source].shape {
+            Shape::Sweep {
+                swept: Some(swept), ..
+            } => swept.removes,
+            Shape::Loft {
+                removes: Some(removes),
+            } => *removes,
+            Shape::Shell { .. } => true,
+            _ => false,
+        });
     let complete = first
         .as_ref()
         .is_some_and(|first| first.boundary.covers(result.faces, result.bodies));
@@ -230,7 +238,11 @@ fn confirm_whole_part(
 fn swept(shape: &FeatureObject) -> Option<&Swept> {
     match &shape.shape {
         Shape::Sweep { swept, .. } => swept.as_ref(),
-        Shape::EdgeTreatment { .. } | Shape::Part | Shape::Other => None,
+        Shape::EdgeTreatment { .. }
+        | Shape::Loft { .. }
+        | Shape::Shell { .. }
+        | Shape::Part
+        | Shape::Other => None,
     }
 }
 
@@ -246,9 +258,17 @@ fn verify(
     let record = &records[record_at];
     let (shape, definition) = (&part.shapes[at], &part.shapes[source]);
     let swept = swept(definition);
+    let known_solid = match &definition.shape {
+        Shape::Part => Some(None),
+        Shape::Loft {
+            removes: Some(removes),
+        } => Some(Some(*removes)),
+        Shape::Shell { thickness: Some(_) } if at != 0 => Some(Some(true)),
+        _ => None,
+    };
     let Some(placement) = shape
         .placement
-        .filter(|_| swept.is_some() || definition.shape == Shape::Part)
+        .filter(|_| swept.is_some() || known_solid.is_some())
     else {
         return Ok(None);
     };
@@ -277,9 +297,13 @@ fn verify(
     let PartResult { faces, bodies } = *result;
     let on_part = match swept {
         Some(swept) => boundary.meets(faces, bodies, swept.removes),
-        None => {
-            boundary.meets(faces, bodies, false) || (at != 0 && boundary.meets(faces, bodies, true))
-        }
+        None => match known_solid.flatten() {
+            Some(removes) => boundary.meets(faces, bodies, removes),
+            None => {
+                boundary.meets(faces, bodies, false)
+                    || (at != 0 && boundary.meets(faces, bodies, true))
+            }
+        },
     };
     if !on_part || !boundary.goes_through(faces, bodies) {
         return Ok(None);
@@ -563,6 +587,34 @@ fn native_operation(shape: &Shape) -> Result<FeatureOperation, CodecError> {
                     native_options,
                     source_settings: NativeOptions::new(),
                 },
+            }
+        }
+        Shape::Loft { removes } => {
+            let mut native_options = NativeOptions::new();
+            if let Some(removes) = *removes {
+                native_options.insert(
+                    name("removes")?,
+                    NativeOption::Bool(Dimension::Literal(removes)),
+                );
+            }
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Loft,
+                native_options,
+                source_settings: NativeOptions::new(),
+            }
+        }
+        Shape::Shell { thickness } => {
+            let mut native_options = NativeOptions::new();
+            if let Some(thickness) = thickness.and_then(Length::new) {
+                native_options.insert(
+                    name("thickness")?,
+                    NativeOption::Length(Dimension::Literal(thickness)),
+                );
+            }
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Shell,
+                native_options,
+                source_settings: NativeOptions::new(),
             }
         }
         Shape::Part => FeatureOperation::native(name("part")?),
