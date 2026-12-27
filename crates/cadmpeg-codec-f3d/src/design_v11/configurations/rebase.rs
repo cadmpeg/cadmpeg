@@ -116,12 +116,14 @@ pub(crate) fn rebased(ir: &CadIr) -> Option<Rebased> {
                         taken.expression.as_ref().map(|_| ParameterOverride {
                             expression: previous.cloned(),
                             value: link.value.clone(),
+                            ..ParameterOverride::new()
                         })
                     }
                     None => {
                         let previous = ParameterOverride {
                             expression: taken.expression.as_ref().and(previous.cloned()),
                             value: values.get(taken.id).cloned(),
+                            ..ParameterOverride::new()
                         };
                         if previous.expression.is_some() || previous.value.is_some() {
                             carried.insert(taken.id);
@@ -254,10 +256,9 @@ pub(crate) fn rebased_features(ir: &CadIr) -> Option<CadIr> {
             let inherited = resolved(&chain).features;
             let previous = states(Some(&record.id)).unwrap_or_default();
             let mut state = |id: &FeatureId, over: FeatureStateOverride| {
-                let held = overrides.entry(id.clone()).or_insert(FeatureStateOverride {
-                    suppressed: None,
-                    definition: None,
-                });
+                let held = overrides
+                    .entry(id.clone())
+                    .or_insert(FeatureStateOverride::new());
                 held.suppressed = held.suppressed.or(over.suppressed);
                 if held.definition.is_none() {
                     held.definition = over.definition;
@@ -277,7 +278,7 @@ pub(crate) fn rebased_features(ir: &CadIr) -> Option<CadIr> {
                                     .and_then(|state| state.suppressed)
                                     .unwrap_or(false),
                             ),
-                            definition: None,
+                            ..FeatureStateOverride::new()
                         },
                     );
                 }
@@ -290,8 +291,8 @@ pub(crate) fn rebased_features(ir: &CadIr) -> Option<CadIr> {
                     state(
                         id,
                         FeatureStateOverride {
-                            suppressed: None,
                             definition: Some((*own).clone()),
+                            ..FeatureStateOverride::new()
                         },
                     );
                 }
@@ -433,7 +434,6 @@ fn taken<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
 
     use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
     use cadmpeg_ir::design::dimension::Dimension;
@@ -458,22 +458,13 @@ mod tests {
                 feature_id("Boss"),
                 FeatureStateOverride {
                     suppressed,
-                    definition: None,
+                    ..FeatureStateOverride::new()
                 },
             );
         }
         ir.design.configurations.push(DesignConfiguration {
-            unstated: None,
-            id: id(key),
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
-            position: None,
             parent: parent.map(id),
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            native_ref: None,
+            ..DesignConfiguration::new(id(key), ir.design.scopes[0].definition.clone(), overrides)
         });
         id(key)
     }
