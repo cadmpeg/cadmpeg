@@ -2051,7 +2051,7 @@ fn reject_jt<T>(
     document_id: &str,
     reason: &'static str,
 ) -> Result<Vec<T>, CodecError> {
-    unread.note(document_id, reason);
+    unread.note(document_id, reason.to_string());
     Ok(Vec::new())
 }
 
@@ -3498,14 +3498,14 @@ fn family_data_digest(family_data: &[u8]) -> Result<(u32, Sha256Digest), CodecEr
 }
 
 #[derive(Clone, Copy)]
-struct JtSceneDecoder<'a, 'b> {
-    ctx: &'a DecodeContext<'b>,
-    container: &'a Container<'b>,
+struct JtSceneDecoder<'a, 'ctx, 'c> {
+    ctx: &'a DecodeContext<'ctx>,
+    container: &'a Container<'c>,
     segments: &'a [DisplayJtSegment],
     documents: &'a [DisplayJtDocument],
 }
 
-impl<'a, 'b> JtSceneDecoder<'a, 'b> {
+impl<'a, 'ctx, 'c> JtSceneDecoder<'a, 'ctx, 'c> {
     fn decode_typed<P, R>(
         self,
         cache: &mut DisplayJtInflations,

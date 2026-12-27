@@ -425,10 +425,7 @@ fn note_display_jt_display_jt_indices(
             (
                 index.id.as_str(),
                 index.source_offset,
-                index
-                    .rows()
-                    .iter()
-                    .map(|row| (row.id.as_str(), row.source_offset)),
+                index.rows().map(|row| (row.id.as_str(), row.source_offset)),
             )
         },
     )
