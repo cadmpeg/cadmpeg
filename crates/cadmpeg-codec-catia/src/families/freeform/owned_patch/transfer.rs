@@ -83,8 +83,7 @@ fn matches_edge(a: &Use, b: &Use) -> Option<bool> {
 fn matches_edge_within(a: &Use, b: &Use, tolerance: f64) -> Option<bool> {
     let same = edge_alignment::edge_relation(a, b)?;
     let [first, second] = [a, b].map(|side| CurveGauge::new(&side.curve));
-    let at =
-        |side: &Use, f: f64| interval_parameter(side.curve.full_knot_endpoints(), f);
+    let at = |side: &Use, f: f64| interval_parameter(side.curve.full_knot_endpoints(), f);
     (0..=EDGE_SAMPLES)
         .all(|step| {
             let f = f64::from(step) / f64::from(EDGE_SAMPLES);
@@ -534,10 +533,8 @@ fn endpoint_witnesses(patches: &[Patch]) -> BTreeMap<usize, Vec<TrimEndpoint>> {
     let mut witnesses = BTreeMap::<_, Vec<_>>::new();
     for patch in patches {
         for side in &patch.sides {
-            for (&(vertex, _), parameter) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints())
+            for (&(vertex, _), parameter) in
+                side.vertices.iter().zip(side.curve.full_knot_endpoints())
             {
                 if let Some(point) = curve_point(&side.curve, parameter) {
                     witnesses.entry(vertex).or_default().push(TrimEndpoint {
@@ -779,11 +776,7 @@ fn centered_candidate(
         .chain([patch])
     {
         for side in &candidate.sides {
-            for (&(id, point), t) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints())
-            {
+            for (&(id, point), t) in side.vertices.iter().zip(side.curve.full_knot_endpoints()) {
                 if let Some(sites) = sites.get_mut(&id) {
                     sites.push(point);
                     sites.push(curve_point(&side.curve, t)?);
@@ -816,10 +809,8 @@ fn reconcile_admitted_vertices(
     let mut sites = BTreeMap::<usize, Vec<Point3>>::new();
     for &index in admitted {
         for side in &patches[index].sides {
-            for (&(vertex, point), parameter) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints())
+            for (&(vertex, point), parameter) in
+                side.vertices.iter().zip(side.curve.full_knot_endpoints())
             {
                 let sites = sites.entry(vertex).or_default();
                 sites.push(point);
@@ -1103,11 +1094,8 @@ fn append_component(
             tolerance,
             ..Edge::new(
                 edge_id,
-                EdgeCarrier::new(
-                    Some(curve),
-                    Some(side.curve.full_knot_endpoints()),
-                )
-                .map_err(CodecError::malformed)?,
+                EdgeCarrier::new(Some(curve), Some(side.curve.full_knot_endpoints()))
+                    .map_err(CodecError::malformed)?,
             )
         });
     }
@@ -1389,11 +1377,8 @@ fn append_wire_body(
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(GAP_MM),
             ..Edge::new(
                 edge_id.clone(),
-                EdgeCarrier::new(
-                    Some(curve_id),
-                    Some(edge.curve.full_knot_endpoints()),
-                )
-                .map_err(CodecError::malformed)?,
+                EdgeCarrier::new(Some(curve_id), Some(edge.curve.full_knot_endpoints()))
+                    .map_err(CodecError::malformed)?,
             )
         });
         edge_ids.push(edge_id);

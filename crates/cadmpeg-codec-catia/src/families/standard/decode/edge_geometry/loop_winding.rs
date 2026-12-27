@@ -194,9 +194,7 @@ pub(super) fn loop_edge(
     let range = match (arc.range, arcs, solved) {
         (Some(range), ..) => range,
         (None, Some(arcs), _) => shorter_arc(arcs),
-        (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => {
-            nurbs.full_knot_endpoints()
-        }
+        (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => nurbs.full_knot_endpoints(),
         _ => return Ok(None),
     };
     let other = arcs

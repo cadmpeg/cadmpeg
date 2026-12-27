@@ -6,7 +6,6 @@
 //! non-degenerate" where the IR is expected to hold geometry.
 
 use crate::math::portable::Portable;
-use crate::scalar::{sum, FiniteReal};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -87,16 +86,6 @@ impl Point3 {
         (self.x - other.x)
             .portable_hypot(self.y - other.y)
             .portable_hypot(self.z - other.z)
-    }
-
-    /// Squared Euclidean distance to another point (no square root).
-    #[inline]
-    pub fn distance_squared(self, other: Point3) -> f64 {
-        let delta = [self.x - other.x, self.y - other.y, self.z - other.z];
-        sum::finite_dot(delta, delta).map_or_else(
-            |_| delta[0].powi(2) + delta[1].powi(2) + delta[2].powi(2),
-            FiniteReal::get,
-        )
     }
 
     /// Displacement from `origin` to `self`, i.e. `self - origin`.

@@ -280,3 +280,13 @@ fn vector3_cross_single_component_cancellation_bit_identical() {
         );
     }
 }
+
+#[test]
+fn numerical_audit_squared_distance_accumulates_subnormal_squares() {
+    let component = 2.0_f64.powi(-538);
+    let point = Point3::new(component, component, component);
+    assert_eq!(
+        point.distance_squared(Point3::new(0.0, 0.0, 0.0)).to_bits(),
+        1
+    );
+}

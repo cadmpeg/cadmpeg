@@ -89,16 +89,6 @@ fn numerical_audit_translation_retains_finite_cancellation() {
 }
 
 #[test]
-fn numerical_audit_squared_distance_accumulates_subnormal_squares() {
-    let component = 2.0_f64.powi(-538);
-    let point = Point3::new(component, component, component);
-    assert_eq!(
-        point.distance_squared(Point3::new(0.0, 0.0, 0.0)).to_bits(),
-        1
-    );
-}
-
-#[test]
 fn point_is_finite_rejects_a_nonfinite_coordinate_in_any_slot() {
     assert!(Point3::new(1.0, -2.0, 3.0).is_finite());
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {

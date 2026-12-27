@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Dot and cross products, and unit vectors, that keep the finite range.
+//! Dot and cross products, squared distances, and unit vectors, that keep the finite range.
 
 use super::{power_of_two_bound, sum, FiniteReal};
-use crate::math::{power_of_two_product, Vector3};
+use crate::math::{power_of_two_product, Point3, Vector3};
+
+impl Point3 {
+    /// Squared Euclidean distance to another point (no square root).
+    #[inline]
+    pub fn distance_squared(self, other: Point3) -> f64 {
+        let delta = [self.x - other.x, self.y - other.y, self.z - other.z];
+        sum::finite_dot(delta, delta).map_or_else(
+            |_| delta[0].powi(2) + delta[1].powi(2) + delta[2].powi(2),
+            FiniteReal::get,
+        )
+    }
+}
 
 impl Vector3 {
     /// Dot product with another vector.
