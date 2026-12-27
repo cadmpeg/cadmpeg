@@ -37,15 +37,6 @@ fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
 
 fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document::Topology) {
     ir.design.evaluations.push(Evaluation {
-        id: format!("synthetic:test:evaluation#{feature}")
-            .try_into()
-            .unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            feature,
-        )))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -53,7 +44,16 @@ fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document
                 ..Default::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            format!("synthetic:test:evaluation#{feature}")
+                .try_into()
+                .unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                feature,
+            )))),
+            EvaluationStatus::Current,
+        )
     });
 }
 
@@ -114,9 +114,9 @@ fn append_body(
 fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
     Boolean::Apply {
         op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+        targets: Some(Targets::Selected(Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked {
                     target: PickTarget::Native { within: None },
                     context: None,
@@ -128,8 +128,7 @@ fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
                 }])
                 .unwrap(),
             ),
-            native: None,
-        })),
+        ))),
     }
 }
 
@@ -851,11 +850,11 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
     stale.design.scopes[0]
         .current
         .push(cadmpeg_ir::design::evaluation::CurrentState {
-            at: Position::After(Member::Feature(design::feature_id("Base"))),
-            status: EvaluationStatus::Stale,
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::CurrentState::new(
+                Position::After(Member::Feature(design::feature_id("Base"))),
+                EvaluationStatus::Stale,
+            )
         });
     assert!(matches!(
         document(&stale, Encoding::Json, Some(exporter())),

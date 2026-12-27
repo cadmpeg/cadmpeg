@@ -599,7 +599,7 @@ pub(crate) fn decode_evaluations(
                                 EntityRef::Body(id),
                                 NameEntry {
                                     name: Some(TopoName::made_body(maker_id, Some(*index))),
-                                    native: None,
+                                    ..NameEntry::new()
                                 },
                             );
                             *index += 1;
@@ -625,13 +625,13 @@ pub(crate) fn decode_evaluations(
         annotations.append(built)?;
         tally.merge(step_tally);
         evaluations.push(Evaluation {
-            id: eval_id,
-            scope: root.clone(),
-            configuration: None,
-            of: Evaluated::State(position),
-            status: EvaluationStatus::Current,
             content: Some(StateContent { base, delta }),
-            native_ref: None,
+            ..Evaluation::new(
+                eval_id,
+                root.clone(),
+                Evaluated::State(position),
+                EvaluationStatus::Current,
+            )
         });
         prev_bodies = next_bodies;
         prev_owners = next_owners;
@@ -714,13 +714,9 @@ fn mesh_body(
     });
     tessellations.push(tessellation);
     Ok(Body {
-        id,
-        kind: BodyKind::General,
-        transform: None,
         name: body.name.clone(),
         color: read.color.and_then(|[r, g, b]| Color::new(r, g, b, 1.0)),
-        visible: None,
-        unstated: None,
+        ..Body::new(id, BodyKind::General)
     })
 }
 

@@ -167,14 +167,11 @@ impl Inputs<'_> {
             "shell" => self.shell(record),
             "move" => self.motion(record),
             "remove" => Some(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                bodies: self.bodies(record.get("bodies")?)?,
                 retain: Some(Retention::DeleteSelected),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..DeleteBodies::new(self.bodies(record.get("bodies")?)?)
             }))),
             "combine" => Some(FeatureOperation::Combine(Box::new(Combine {
                 target: Some(self.bodies(record.get("target")?)?),
-                tools: self.bodies(record.get("tools")?)?,
                 op: Some(make::boolean_op(record)?),
                 tools_after: Some(
                     if record.get("keep_tools").and_then(Value::as_bool) == Some(true) {
@@ -183,9 +180,7 @@ impl Inputs<'_> {
                         ToolDisposition::Consumed
                     },
                 ),
-                new_component: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Combine::new(self.bodies(record.get("tools")?)?)
             }))),
             "scale" => self.scale(record),
             "pattern" => self.pattern(record),
@@ -196,7 +191,6 @@ impl Inputs<'_> {
             "split_body" => self.split(self.bodies(record.get("body")?)?, record),
             "split_face" => self.split(self.faces(record)?, record),
             "delete_face" => Some(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-                faces: self.faces(record)?,
                 heal: Some(
                     if record.get("heal").and_then(Value::as_bool) == Some(false) {
                         Heal::Open
@@ -204,19 +198,15 @@ impl Inputs<'_> {
                         Heal::Extend
                     },
                 ),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..DeleteFaces::new(self.faces(record)?)
             }))),
             "offset_face" => self.offset_face(record),
             "loft" => self.loft(record),
             "draft" => self.draft(record),
             "thread" => self.thread(record),
-            "construction_plane" => Some(FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(self.built_plane(record.get("plane")?)?),
-                link: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            }))),
+            "construction_plane" => Some(FeatureOperation::Datum(Box::new(Datum::new(
+                DatumElement::Plane(self.built_plane(record.get("plane")?)?),
+            )))),
             "construction_axis" => self.construction_axis(record),
             "sheet_contour" => self.sheet_contour(record),
             _ => None,
@@ -227,14 +217,10 @@ impl Inputs<'_> {
         let distance = bind::signed_length(self.scope, record.get("distance")?)?;
         Some(FeatureOperation::Offset(Box::new(Offset {
             sets: vec![OffsetSet {
-                faces: self.faces(record)?,
                 distance: Some(distance),
+                ..OffsetSet::new(self.faces(record)?)
             }],
-            result: OffsetResult::Move {},
-            join: None,
-            face_meeting: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Offset::new(OffsetResult::Move {})
         })))
     }
 
@@ -269,7 +255,7 @@ impl Inputs<'_> {
             "countersink" => Some(HoleHead::Countersink(Cone {
                 diameter: Some(self.positive(treatment.get("cs_diameter"))?),
                 angle: Some(self.interior_angle(treatment.get("cs_angle")?)?),
-                depth: None,
+                ..Cone::new()
             })),
             _ => return None,
         };
@@ -297,25 +283,19 @@ impl Inputs<'_> {
             }
         };
         Some(FeatureOperation::Hole(Box::new(Hole {
-            positions: HolePositions::Placed(vec![make::point(position)?]),
             start,
             direction: Some(make::direction(direction)?),
-            shape: HoleShape::Bore(Bore {
-                diameter: Some(diameter),
-                head,
-                taper: None,
-                bottom,
-                near_chamfer: None,
-                neck_chamfer: None,
-                far_chamfer: None,
-            }),
             extent: Some(extent),
-            standard: None,
-            thread: None,
             targets: Some(targets),
-            series: Vec::new(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Hole::new(
+                HolePositions::Placed(vec![make::point(position)?]),
+                HoleShape::Bore(Bore {
+                    diameter: Some(diameter),
+                    head,
+                    bottom,
+                    ..Bore::new()
+                }),
+            )
         })))
     }
 
@@ -345,12 +325,9 @@ impl Inputs<'_> {
                 axis.inputs = vec![a, b];
             }
         }
-        Some(FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Axis(axis),
-            link: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })))
+        Some(FeatureOperation::Datum(Box::new(Datum::new(
+            DatumElement::Axis(axis),
+        ))))
     }
 
     fn sheet_contour(&self, record: &Value) -> Option<FeatureOperation> {
@@ -378,8 +355,8 @@ impl Inputs<'_> {
                 Some(bind::signed_link(self.scope, value, Kind::Length).unwrap_or(literal))
             }
         };
-        Some(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::ContourFlange {
+        Some(FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+            SheetMetalKind::ContourFlange {
                 profile,
                 edges: None,
                 width: None,
@@ -387,16 +364,12 @@ impl Inputs<'_> {
                 thickness,
                 bend: BendSpec {
                     radius,
-                    radius_side: None,
-                    relief: None,
+                    ..BendSpec::new()
                 },
                 vertex_bends: Vec::new(),
                 rule: None,
             },
-            allowance: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })))
+        ))))
     }
 
     fn datum_plane(&self, reference: &Value) -> Option<Construction<kinds::Plane>> {
@@ -448,16 +421,14 @@ impl Inputs<'_> {
 
     fn split(&self, targets: Selection<Unordered>, record: &Value) -> Option<FeatureOperation> {
         let tool = self.datum_plane(record.get("plane")?)?;
-        Some(FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::ByTools {
+        Some(FeatureOperation::Split(Box::new(Split::new(
+            SplitMode::ByTools {
                 targets: Some(targets),
                 tools: SplitTool::Plane(Box::new(tool)),
                 method: Some(SplitMethod::Intersect),
                 kept: Some(Kept::All { form: None }),
             },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })))
+        ))))
     }
 
     fn draft(&self, record: &Value) -> Option<FeatureOperation> {
@@ -492,15 +463,12 @@ impl Inputs<'_> {
         Some(FeatureOperation::Draft(Box::new(Draft {
             sets: vec![DraftSet {
                 faces: Some(faces),
-                fixed: None,
                 angle,
+                ..DraftSet::new()
             }],
             pull,
             neutral: Some(make::plane(&frame)?),
-            parting: None,
-            steps: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Draft::new()
         })))
     }
 
@@ -517,10 +485,8 @@ impl Inputs<'_> {
                     .is_some_and(|size| size.starts_with(|digit: char| digit.is_ascii_digit())) =>
             {
                 Some(StandardSize {
-                    standard: make::text("metric")?,
-                    kind: None,
                     size: make::text(designation).map(Dimension::Literal),
-                    class: None,
+                    ..StandardSize::new(make::text("metric")?)
                 })
             }
             Some(designation) => {
@@ -535,20 +501,14 @@ impl Inputs<'_> {
             None => None,
         };
         Some(FeatureOperation::Thread(Box::new(Thread {
-            face,
-            start: None,
-            spec: ThreadSpec {
-                standard,
-                major_diameter: None,
-                minor_diameter: None,
-                pitch_diameter: None,
-                pitch: None,
-                hand: None,
-                length: None,
-                modeled: None,
-            },
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Thread::new(
+                face,
+                ThreadSpec {
+                    standard,
+                    ..ThreadSpec::new()
+                },
+            )
         })))
     }
 
@@ -568,15 +528,12 @@ impl Inputs<'_> {
                 edges: self.edges(record)?,
                 section: FilletSection {
                     size: Some(size),
-                    profile: None,
-                    weight: None,
+                    ..FilletSection::new()
                 },
                 spine: None,
                 hold: [None, None],
             }],
-            controls: BlendControls::default(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Fillet::new(BlendControls::default())
         })))
     }
 
@@ -597,17 +554,13 @@ impl Inputs<'_> {
         };
         Some(FeatureOperation::Chamfer(Box::new(Chamfer {
             sets: vec![ChamferSet {
-                edges: self.edges(record)?,
                 size: Some(size),
-                reference: None,
                 flip: Some(Dimension::Literal(
                     record.get("flip").and_then(Value::as_bool) == Some(true),
                 )),
-                measure: None,
+                ..ChamferSet::new(self.edges(record)?)
             }],
-            controls: BlendControls::default(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Chamfer::new(BlendControls::default())
         })))
     }
 
@@ -623,16 +576,11 @@ impl Inputs<'_> {
         };
         Some(FeatureOperation::Shell(Box::new(ShellFeature {
             bodies: record.get("body").and_then(|name| self.bodies(name)),
-            removed,
             thickness: Some(Thickness::OneSide {
                 value: Some(self.positive(record.get("thickness"))?),
                 side,
             }),
-            faces: Vec::new(),
-            join: None,
-            face_meeting: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..ShellFeature::new(removed)
         })))
     }
 
@@ -675,14 +623,14 @@ impl Inputs<'_> {
         };
         Some(FeatureOperation::TransformBodies(Box::new(
             TransformBodies {
-                bodies: self.bodies(record.get("bodies")?)?,
-                transformation: Transformation {
-                    steps,
-                    resolved: None,
-                },
                 mode: Some(mode),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..TransformBodies::new(
+                    self.bodies(record.get("bodies")?)?,
+                    Transformation {
+                        steps,
+                        ..Transformation::new()
+                    },
+                )
             },
         )))
     }
@@ -710,17 +658,17 @@ impl Inputs<'_> {
         let origin = sketch::numbers3(record.get("origin")).unwrap_or([0.0; 3]);
         Some(FeatureOperation::TransformBodies(Box::new(
             TransformBodies {
-                bodies: self.bodies(record.get("bodies")?)?,
-                transformation: Transformation {
-                    steps: vec![TransformStep::Scale {
-                        center: Some(Locus::Point(Box::new(make::point(origin)?))),
-                        factors: Some(factors),
-                    }],
-                    resolved: None,
-                },
                 mode: Some(TransformMode::Move),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..TransformBodies::new(
+                    self.bodies(record.get("bodies")?)?,
+                    Transformation {
+                        steps: vec![TransformStep::Scale {
+                            center: Some(Locus::Point(Box::new(make::point(origin)?))),
+                            factors: Some(factors),
+                        }],
+                        ..Transformation::new()
+                    },
+                )
             },
         )))
     }
@@ -757,13 +705,11 @@ impl Inputs<'_> {
     }
 
     fn patterned(&self, record: &Value, layout: PatternLayout) -> Option<FeatureOperation> {
-        Some(FeatureOperation::Pattern(Box::new(Pattern {
-            seeds: self.seeds(record)?,
+        Some(FeatureOperation::Pattern(Box::new(Pattern::new(
+            self.seeds(record)?,
             layout,
-            instances: PatternInstances::Implicit(Vec::new()),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })))
+            PatternInstances::Implicit(Vec::new()),
+        ))))
     }
 
     fn pattern(&self, record: &Value) -> Option<FeatureOperation> {
@@ -833,9 +779,9 @@ impl Inputs<'_> {
         };
         let seed_only = second.as_ref().map(|_| Dimension::Literal(false));
         Some(PatternLayout::Linear(LinearLayout {
-            first,
             second,
             seed_only,
+            ..LinearLayout::new(first)
         }))
     }
 
@@ -862,18 +808,16 @@ impl Inputs<'_> {
             axis = axis.map(|component| -component);
         }
         let span = super::linked_angle(self.scope, angle, total.abs())?;
-        Some(PatternLayout::Circular(CircularLayout {
-            axis: make::axis(origin, axis)?,
-            angular: PatternRun::new(
+        Some(PatternLayout::Circular(CircularLayout::new(
+            make::axis(origin, axis)?,
+            PatternRun::new(
                 Spacing::Span {
                     count: Some(count),
                     span: Some(span),
                 },
                 Some(sides),
             ),
-            radial: None,
-            orientation: None,
-        }))
+        )))
     }
 
     fn chain(&self, sketch: u64, curves: &Value) -> Option<Selection<Ordered>> {
@@ -930,13 +874,7 @@ impl Inputs<'_> {
             Some(plane) => plane,
             None => make::plane(&sketch::plane(reference, self.scope, self.planes, 0)?)?,
         };
-        self.patterned(
-            record,
-            PatternLayout::Mirror(MirrorLayout {
-                plane,
-                stitch_tolerance: None,
-            }),
-        )
+        self.patterned(record, PatternLayout::Mirror(MirrorLayout::new(plane)))
     }
 
     fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
@@ -983,26 +921,18 @@ impl Inputs<'_> {
             }
             None => None,
         };
-        Some(FeatureOperation::Sweep(Box::new(Sweep {
-            section: SweepSection::Profile(self.section(record)?),
-            path: self.path_curves(record)?,
-            controls: SweepControls {
+        Some(FeatureOperation::Sweep(Box::new(Sweep::new(
+            SweepSection::Profile(self.section(record)?),
+            self.path_curves(record)?,
+            SweepControls {
                 orientation: Some(orientation),
                 twist,
                 scaling,
+                ..SweepControls::new()
             },
-            guides: Vec::new(),
-            extent: None,
-            placement: None,
-            limits: SpineLimits {
-                start: None,
-                end: None,
-            },
-            transition: None,
-            output: make::output(record, self.bodies),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })))
+            SpineLimits::new(),
+            make::output(record, self.bodies),
+        ))))
     }
 
     /// A coil of a generated section. Its turn is right-handed about its
@@ -1047,33 +977,33 @@ impl Inputs<'_> {
             axis,
             cadmpeg_ir::units::reference::ReferenceRule::SOLIDCRAFT_COIL.direction(axis),
         )?);
-        Some(FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-            section: HelicalSection::Generated {
+        Some(FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
+            HelicalSection::Generated {
                 shape,
                 placement: Some(placement),
             },
-            helix: Helix {
-                placement: placed,
+            Helix {
                 start: Some(HelixStart::Radius {
                     radius: Some(RadialDimension::Diameter(diameter)),
                     angle: start,
                 }),
-                shape: HelixShape::Helix {
-                    law: Some(HelixLaw::PitchTurns {
-                        pitch: Some(pitch),
-                        turns: Some(
-                            bind::signed_link(self.scope, turns_expr, Kind::Unitless)
-                                .unwrap_or(Dimension::Literal(turns)),
-                        ),
-                    }),
-                    taper: None,
-                },
                 hand: Some(Dimension::Literal(hand)),
+                ..Helix::new(
+                    placed,
+                    HelixShape::Helix {
+                        law: Some(HelixLaw::PitchTurns {
+                            pitch: Some(pitch),
+                            turns: Some(
+                                bind::signed_link(self.scope, turns_expr, Kind::Unitless)
+                                    .unwrap_or(Dimension::Literal(turns)),
+                            ),
+                        }),
+                        taper: None,
+                    },
+                )
             },
             output,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })))
+        ))))
     }
 
     fn loft(&self, record: &Value) -> Option<FeatureOperation> {
@@ -1094,16 +1024,7 @@ impl Inputs<'_> {
             .get("sections")?
             .as_array()?
             .iter()
-            .map(|section| {
-                Some(Section {
-                    form: SectionForm::Profile(self.section(section)?),
-                    flip: None,
-                    seam: None,
-                    condition: None,
-                    trim_support: None,
-                    spine_point: None,
-                })
-            })
+            .map(|section| Some(Section::new(SectionForm::Profile(self.section(section)?))))
             .collect::<Option<Vec<_>>>()?;
         (sections.len() >= 2).then_some(())?;
         let guides = match record.get("rails") {
@@ -1112,11 +1033,9 @@ impl Inputs<'_> {
                 .as_array()?
                 .iter()
                 .map(|rail| {
-                    Some(Guide {
-                        path: self.chain(rail.get("sketch")?.as_u64()?, rail.get("curves")?)?,
-                        tangency: None,
-                        influence: None,
-                    })
+                    Some(Guide::new(
+                        self.chain(rail.get("sketch")?.as_u64()?, rail.get("curves")?)?,
+                    ))
                 })
                 .collect::<Option<Vec<_>>>()?,
         };
@@ -1126,27 +1045,16 @@ impl Inputs<'_> {
             ))
         };
         Some(FeatureOperation::Loft(Box::new(Loft {
-            start: None,
             sections,
-            end: None,
-            cross: Vec::new(),
-            spine: None,
             guides,
-            correspondence: None,
-            shape: LoftShape {
-                style: None,
-                max_degree: None,
-                rebuild: None,
-                ruled: flag("ruled"),
-                closed: flag("closed"),
-                relimit: None,
-                merge_tangent_faces: None,
-                smoothing: None,
-                section_law: None,
-            },
-            output: make::output(record, self.bodies),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Loft::new(
+                LoftShape {
+                    ruled: flag("ruled"),
+                    closed: flag("closed"),
+                    ..LoftShape::new()
+                },
+                make::output(record, self.bodies),
+            )
         })))
     }
 }
