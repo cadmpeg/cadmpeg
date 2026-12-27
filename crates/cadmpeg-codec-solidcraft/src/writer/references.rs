@@ -821,4 +821,66 @@ mod tests {
         };
         assert!(reason.contains("split"));
     }
+
+    #[test]
+    fn edge_resolver_skips_unusable_first_curve_and_frame_origin() {
+        use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
+        use cadmpeg_ir::geometry::{Curve, CurveKind, Edge, InlineCurve, LineCurve, Point};
+        use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::topology::{EdgeEnds, Vertex};
+        use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+        let mut ir = CadIr::empty();
+        let p0 = PointId::mint("test:p#0").unwrap();
+        let p1 = PointId::mint("test:p#1").unwrap();
+        let v0 = VertexId::mint("test:v#0").unwrap();
+        let v1 = VertexId::mint("test:v#1").unwrap();
+        let c0 = CurveId::mint("test:c#0").unwrap();
+        let e0 = EdgeId::mint("test:e#0").unwrap();
+        let line = LineCurve::new(
+            FinitePoint3::new(Point3::new(0.0, 0.0, 10.0)).unwrap(),
+            UnitVector3::X_AXIS,
+        );
+        ir.geometry.points.push(Point::new(
+            p0.clone(),
+            FinitePoint3::new(Point3::new(0.0, 0.0, 10.0)).unwrap(),
+        ));
+        ir.geometry.points.push(Point::new(
+            p1.clone(),
+            FinitePoint3::new(Point3::new(4.0, 0.0, 10.0)).unwrap(),
+        ));
+        ir.geometry.vertices.push(Vertex::new(v0.clone(), p0));
+        ir.geometry.vertices.push(Vertex::new(v1.clone(), p1));
+        ir.geometry
+            .curves
+            .push(Curve::new(c0.clone(), CurveKind::Line(line.clone())));
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds::new(v0, v1)),
+            ..Edge::new(e0.clone(), Some(c0))
+        });
+
+        let pick = Picked {
+            target: PickTarget::Native { within: None },
+            context: None,
+            native: None,
+            domain: None,
+            witness: Some(Witness {
+                point: None,
+                curves: vec![InlineCurve::Line(line)],
+                frame: Some(FrameValue {
+                    origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    x_axis: UnitVector3::X_AXIS,
+                    y_axis: UnitVector3::Y_AXIS,
+                    z_axis: UnitVector3::Z_AXIS,
+                }),
+                ..Witness::default()
+            }),
+            resolved: Some(vec![EntityRef::Edge(e0)].try_into().unwrap()),
+            resolution: None,
+        };
+        let lineage = Lineage::default();
+        let resolved = edge_resolver(&ir, &lineage)(&pick).unwrap();
+        assert_eq!(resolved.point, [2.0, 0.0, 10.0]);
+    }
 }

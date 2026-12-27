@@ -542,6 +542,85 @@ fn inactive_unsupported_constraint_is_skipped_and_active_is_refused() {
     assert!(encode(&ir).is_ok());
 }
 
+#[test]
+fn native_solidcraft_constraint_round_trips() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let doc = json!({
+        "format": "solidcraft/87",
+        "name": "NativeConstraint",
+        "units": "mm",
+        "params": [],
+        "features": [{
+            "id": 1,
+            "name": "Sketch1",
+            "suppressed": false,
+            "type": "sketch",
+            "plane": {"type": "origin", "name": "XY"},
+            "sketch": {
+                "points": [
+                    {"id": "p1", "pos": [0.0, 0.0]},
+                    {"id": "p2", "pos": [10.0, 0.0]},
+                    {"id": "p3", "pos": [10.0, 10.0]},
+                    {"id": "p4", "pos": [0.0, 10.0]}
+                ],
+                "curves": [
+                    {"id": "c1", "type": "line", "a": 0, "b": 1},
+                    {"id": "c2", "type": "line", "a": 1, "b": 2},
+                    {"id": "c3", "type": "line", "a": 2, "b": 3},
+                    {"id": "c4", "type": "line", "a": 3, "b": 0}
+                ],
+                "constraints": [
+                    {"id": "k1", "type": "arc_length", "c": 0, "value": 10.0}
+                ]
+            }
+        }]
+    });
+    let ir = crate::test_support::design_ir(&doc);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("solidcraft native constraint should regenerate without freezing");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    assert_eq!(written["features"][0]["type"], "sketch");
+    assert_eq!(
+        written["features"][0]["sketch"]["constraints"][0]["type"],
+        "arc_length"
+    );
+}
+
+#[test]
+fn inactive_constraint_names_the_omitted_constraint() {
+    use cadmpeg_ir::codec::write::{
+        target::TargetRequest, ArenaCoverage, ArenaDisposition, EncodeInput, Encoder,
+    };
+    use cadmpeg_ir::design::dimension::Dimension;
+    let mut ir = scenario_a_ir();
+    assert!(ir.design.sketch_constraints.len() >= 2);
+    let inactive_id = ir.design.sketch_constraints[0].id.clone();
+    ir.design.sketch_constraints[0].active = Some(Dimension::Literal(false));
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let report = plan.report();
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(inactive_id.as_str())),
+        "inactive constraint {inactive_id} not named in losses: {:?}",
+        report.losses
+    );
+    let ArenaCoverage::Declared(arenas) = &report.coverage else {
+        panic!("declared coverage");
+    };
+    assert_eq!(arenas.design.sketch_constraints, ArenaDisposition::Reported);
+}
+
 pub(super) fn scenario_c1_ir() -> cadmpeg_ir::document::CadIr {
     scenario_c_ir_inner(false)
 }

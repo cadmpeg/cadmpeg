@@ -1178,4 +1178,33 @@ mod tests {
             [false, true]
         );
     }
+
+    #[test]
+    fn unit_and_function_parameter_names_are_escaped() {
+        let mut ir = ir();
+        for reserved in ["m", "mm", "sin", "pi", "PI"] {
+            let mut parameter = ir.design.parameters[0].clone();
+            parameter.id = format!("test:lower:parameter#{reserved}")
+                .try_into()
+                .unwrap();
+            parameter.name = NonBlankString::new(reserved);
+            parameter.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                parse("1", &[], &[]).unwrap(),
+            )));
+            parameter.kind = Some(ValueKind::Quantity(Quantity::REAL));
+            parameter.unit = None;
+            ir.design.parameters.push(parameter);
+        }
+        let lowered = lower(&ir).unwrap();
+        for reserved in ["m", "mm", "sin", "pi", "PI"] {
+            let id: ParameterId = format!("test:lower:parameter#{reserved}")
+                .try_into()
+                .unwrap();
+            let written = &lowered.lineage.parameters[&id];
+            assert_ne!(
+                written, reserved,
+                "reserved word {reserved} was not escaped"
+            );
+        }
+    }
 }

@@ -630,4 +630,43 @@ mod tests {
             assert!(lower(&refused, &Lineage::default()).is_err());
         }
     }
+
+    #[test]
+    fn datum_plane_checks_in_plane_origin_and_x_axis() {
+        let ir = design::cube();
+        let ownership = PlaneOwnership {
+            non_root_component: false,
+            body_components: &BTreeMap::new(),
+        };
+        let coincident_with = |origin: [f64; 3], x_axis: UnitVector3| {
+            let value = PlaneValue {
+                origin: FinitePoint3::new(Point3::new(origin[0], origin[1], origin[2])).unwrap(),
+                normal: UnitVector3::Z_AXIS,
+                x_axis,
+            };
+            Construction::new(
+                vec![ConstructionInput::coincident(design::picked(
+                    PickTarget::Principal {
+                        entity: PrincipalEntity::XyPlane,
+                        container: None,
+                    },
+                ))],
+                Some(value),
+            )
+        };
+        let rotated = coincident_with([0.0, 0.0, 0.0], UnitVector3::Y_AXIS);
+        let lineage_rot = Lineage::default();
+        let res_rot = construction_plane_ref(&ir, &rotated, &lineage_rot, ownership);
+        assert!(
+            res_rot.is_err() || !lineage_rot.losses.borrow().is_empty(),
+            "rotated datum plane silently dropped x_axis"
+        );
+        let shifted = coincident_with([10.0, 0.0, 0.0], UnitVector3::X_AXIS);
+        let lineage_shift = Lineage::default();
+        let res_shift = construction_plane_ref(&ir, &shifted, &lineage_shift, ownership);
+        assert!(
+            res_shift.is_err() || !lineage_shift.losses.borrow().is_empty(),
+            "shifted datum plane silently dropped in-plane origin"
+        );
+    }
 }

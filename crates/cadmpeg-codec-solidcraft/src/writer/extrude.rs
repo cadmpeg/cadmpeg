@@ -516,3 +516,185 @@ pub(super) fn resolve_body<'a>(
     }
     Ok(resolved)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::construction::{
+        Construction, ConstructionInput, InputReference, InputRole, PlaneValue, Relation, Subject,
+    };
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
+
+    fn extrude_ir(doc: &Value) -> (CadIr, super::super::lower::LoweredDesign) {
+        let ir = crate::test_support::design_ir(doc);
+        let mut lowered = super::super::lower::lower(&ir).unwrap();
+        let sketch = &ir.design.sketches[0];
+        let sketch_item = &lowered.features[0];
+        let (written, entities) = super::super::sketch::record(
+            &super::super::sketch::SketchSource::new(&ir),
+            &sketch.id,
+            sketch_item.id,
+            sketch_item.feature.name.as_deref().unwrap_or("Sketch"),
+            false,
+            false,
+            &lowered.lineage,
+        )
+        .unwrap();
+        let _ = written;
+        lowered.lineage.sketches.insert(sketch.id.clone(), entities);
+        let frame = super::super::sketch::sketch_plane_frame(match &sketch.plane {
+            cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(p) => p,
+            _ => panic!("placed"),
+        })
+        .unwrap();
+        lowered
+            .lineage
+            .sketch_frames
+            .insert(sketch.id.clone(), frame);
+        (ir, lowered)
+    }
+
+    fn base_doc(extent: Value) -> Value {
+        json!({
+            "format": "solidcraft/87",
+            "name": "Ext",
+            "units": "mm",
+            "params": [],
+            "features": [
+                cadmpeg_test_support::solidcraft::rectangle(
+                    1,
+                    "Sketch",
+                    &json!({"type": "origin", "name": "XY"}),
+                    [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+                ),
+                {
+                    "id": 2,
+                    "name": "Extrude1",
+                    "type": "extrude",
+                    "sketch": 1,
+                    "profiles": {"type": "all"},
+                    "extent": extent,
+                    "operation": "new_body"
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn amount_and_through_all_writes_both_sides() {
+        let (ir, lowered) = extrude_ir(&base_doc(json!({
+            "distance2": "5 mm",
+            "through_all": true,
+            "direction": "positive"
+        })));
+        let item = &lowered.features[1];
+        let cadmpeg_ir::design::feature::FeatureOperation::Extrude(ext) =
+            &item.feature.definition.operation
+        else {
+            panic!("extrude");
+        };
+        let limits = ResourceLimits::default();
+        let written = record(&ir, &lowered.lineage, item, None, ext, &limits)
+            .expect("Amount + ThroughAll should write");
+        assert_eq!(written["extent"]["through_all"], true);
+        assert_eq!(written["extent"]["distance2"], "5 mm");
+    }
+
+    #[test]
+    fn live_start_plane_reports_baked_link_loss() {
+        let (ir, lowered) = extrude_ir(&base_doc(json!({
+            "distance": "10 mm",
+            "direction": "positive"
+        })));
+        let item = &lowered.features[1];
+        let cadmpeg_ir::design::feature::FeatureOperation::Extrude(ext) =
+            &item.feature.definition.operation
+        else {
+            panic!("extrude");
+        };
+        let mut ext = ext.as_ref().clone();
+        let pick = cadmpeg_test_support::design::picked(PickTarget::Principal {
+            entity: PrincipalEntity::XyPlane,
+            container: None,
+        });
+        ext.origin = Some(ExtrudeOrigin::Plane(Construction {
+            inputs: vec![ConstructionInput {
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Offset,
+                }),
+                reference: Some(InputReference::Picks(pick)),
+                ..ConstructionInput::new()
+            }],
+            after: vec![],
+            solution: None,
+            mode: None,
+            resolved: Some(PlaneValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 3.0)).unwrap(),
+                normal: UnitVector3::Z_AXIS,
+                x_axis: UnitVector3::X_AXIS,
+            }),
+            resolved_in: BTreeMap::new(),
+        }));
+        let limits = ResourceLimits::default();
+        let written = record(&ir, &lowered.lineage, item, None, &ext, &limits).unwrap();
+        assert_eq!(written["extent"]["start_offset"], "3 mm");
+        assert!(
+            !lowered.lineage.losses.borrow().is_empty(),
+            "baking a live start plane emitted zero losses"
+        );
+    }
+
+    #[test]
+    fn two_sided_extrude_rejects_zero_or_negative_amounts() {
+        let (ir, lowered) = extrude_ir(&base_doc(json!({
+            "distance": "5 mm",
+            "direction": "positive"
+        })));
+        let item = &lowered.features[1];
+        let cadmpeg_ir::design::feature::FeatureOperation::Extrude(ext) =
+            &item.feature.definition.operation
+        else {
+            panic!("extrude");
+        };
+        let limits = ResourceLimits::default();
+        for bad in [-2.0, 0.0] {
+            let mut ext = ext.as_ref().clone();
+            ext.span = Some(Span::Between {
+                start: Box::new(Limit::Amount(Dimension::Literal(Length::new(bad).unwrap()))),
+                end: Box::new(Limit::Amount(Dimension::Literal(Length::new(5.0).unwrap()))),
+            });
+            let res = record(&ir, &lowered.lineage, item, None, &ext, &limits);
+            assert!(
+                res.is_err(),
+                "two-sided extrude accepted start={bad}: {res:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reversed_symmetric_extrude_writes_symmetric() {
+        let (ir, lowered) = extrude_ir(&base_doc(json!({
+            "distance": "10 mm",
+            "direction": "symmetric",
+            "convention": "total_distance"
+        })));
+        let item = &lowered.features[1];
+        let cadmpeg_ir::design::feature::FeatureOperation::Extrude(ext) =
+            &item.feature.definition.operation
+        else {
+            panic!("extrude");
+        };
+        let mut ext = ext.as_ref().clone();
+        ext.direction = Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        });
+        let limits = ResourceLimits::default();
+        let written = record(&ir, &lowered.lineage, item, None, &ext, &limits)
+            .expect("reversed symmetric extrude should succeed");
+        assert_eq!(written["extent"]["direction"], "symmetric");
+    }
+}

@@ -182,3 +182,89 @@ fn a_hole_with_a_field_that_no_neutral_field_states_stays_native() {
         assert!(codes.contains(&SolidcraftLossCode::HistoryUndecoded.kind().to_string()));
     }
 }
+
+#[test]
+fn fillet_edge_radii_are_decoded_per_edge() {
+    let (operations, _) = dressed(&[json!({
+        "id": 3,
+        "name": "Fillet",
+        "type": "fillet",
+        "edges": [[10.0, 0.0, 5.0], [20.0, 5.0, 5.0]],
+        "edge_names": ["F2:side:c1|F2:top", "F2:side:c2|F2:top"],
+        "radius": "2 mm",
+        "edge_radii": ["2 mm", "5 mm"]
+    })]);
+    let op = &operations[2];
+    if op["kind"] == "fillet" {
+        let sets = op["value"]["sets"].as_array().unwrap();
+        assert_eq!(sets.len(), 2, "edge_radii collapsed into one set: {op}");
+    }
+}
+
+#[test]
+fn extrude_fillet_regenerates_after_stripping_source() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let document = json!({"format": "solidcraft/87", "name": "Regen", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [20.0, 0.0]},
+             {"id": "p3", "pos": [20.0, 10.0]}, {"id": "p4", "pos": [0.0, 10.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {"type": "all"},
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"},
+        {"id": 3, "name": "Fillet", "type": "fillet", "edges": [[10.0, 0.0, 5.0]],
+         "edge_names": ["F2:side:c1|F2:top"], "radius": "1 mm"}
+    ]});
+    let ir = crate::test_support::design_ir(&document);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("extrude + fillet should regenerate without source fidelity");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    assert_eq!(written["features"][2]["type"], "fillet");
+}
+
+#[test]
+fn sided_curves_profile_decodes_as_typed_or_reports_loss() {
+    let document = json!({"format": "solidcraft/87", "name": "Prof", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [20.0, 0.0]},
+             {"id": "p3", "pos": [20.0, 10.0]}, {"id": "p4", "pos": [0.0, 10.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {"type": "sided_curves", "loops": [[
+             {"curve": "c1", "side": "left"}, {"curve": "c2", "side": "left"},
+             {"curve": "c3", "side": "left"}, {"curve": "c4", "side": "left"}]]},
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    let kind = ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]["target"]
+        ["kind"]
+        .as_str()
+        .unwrap();
+    assert!(
+        kind != "native" || unread_selections(&codes) > 0,
+        "sided_curves decoded as native with zero selection.unread losses: {codes:?}"
+    );
+}

@@ -505,4 +505,58 @@ mod tests {
         assert_eq!(expression("w"), "30 mm");
         assert_eq!(expression("d"), "2 * w + 5 mm");
     }
+
+    #[test]
+    fn patching_drops_provenance_log_with_a_loss() {
+        let source = crate::test_support::container(
+            &rectangle(),
+            &[("provenance/log.cbor", b"\xa1\x61k\x01")],
+        );
+        let (mut ir, _, fidelity) = crate::SolidcraftCodec
+            .decode(&mut Cursor::new(&source), &design_options())
+            .unwrap()
+            .into_parts();
+        let width = ir
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| {
+                parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "w")
+            })
+            .unwrap()
+            .id
+            .clone();
+        ir.edit(&Strictness::default())
+            .unwrap()
+            .set_dimension(
+                &width,
+                Literal::Number {
+                    value: FiniteReal::new(25.0).unwrap(),
+                    unit: Unit::from(UnitSymbol::Mm),
+                },
+            )
+            .unwrap();
+        let plan = crate::test_support::encoder()
+            .plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(TargetRequest::Inherit))
+            .unwrap();
+        let losses = &plan.report().losses;
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.message.contains("provenance")),
+            "{losses:?}"
+        );
+        let mut out = Vec::new();
+        plan.write_to(&mut out).unwrap();
+        let members = crate::test_support::members(&out);
+        assert!(
+            members
+                .iter()
+                .all(|(name, _)| name != "provenance/log.cbor"),
+            "stale provenance/log.cbor was kept"
+        );
+    }
 }
