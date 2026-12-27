@@ -1,68 +1,121 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Regions without work for the step around which the stored rings run.
+//! Regions without work for the step that the stored rings pick or leave out.
 
-use super::{block, body, cells, names, regions_with_names, SketchProfileRegion};
+use super::{block, body, lines, names, regions_with_names, SketchProfileRegion};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profile_select::ring_names::RingNames;
+use crate::design::sketches::SketchEntityUse;
 use crate::test_support::extrusion::travel;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use std::collections::BTreeSet;
 
-const FIRST: [&str; 4] = ["bottom", "first", "left", "top"];
-const MIDDLE: [&str; 4] = ["bottom", "first", "second", "top"];
+/// A curve with its traversal flag, its piece ordinal, and its piece count.
+type Member = (&'static str, bool, [u32; 2]);
 
-/// The regions of a Cut that takes the middle cell, while the first one lies
-/// over air and the last one keeps its material. `shares` holds how much of a
-/// curve the rings name with the picked area on its left and on its right.
-fn cut(shares: &[(&str, [f64; 2])]) -> Option<BTreeSet<BTreeSet<String>>> {
-    let entities = cells();
+/// The rings of the first, second, and fourth of four cells. The bottom line
+/// runs from the first cell to the last one, the top line back, and the lines
+/// between the cells run upwards.
+const FIRST: [Member; 4] = [
+    ("bottom", false, [1, 2]),
+    ("one", false, [1, 1]),
+    ("top", false, [2, 2]),
+    ("left", false, [1, 1]),
+];
+const SECOND: [Member; 4] = [
+    ("bottom", false, [2, 3]),
+    ("two", false, [1, 1]),
+    ("top", false, [2, 3]),
+    ("one", true, [1, 1]),
+];
+const FOURTH: [Member; 4] = [
+    ("bottom", false, [2, 2]),
+    ("right", false, [1, 1]),
+    ("top", false, [1, 2]),
+    ("three", true, [1, 1]),
+];
+
+/// The regions of a Cut that takes the second and the fourth cell, while the
+/// first and the third one lie over air, with the number of regions that the
+/// rings rule out.
+fn cut(rings: &[[Member; 4]]) -> Option<(BTreeSet<BTreeSet<String>>, usize)> {
+    let entities = lines(&[
+        ("bottom", (0.0, 0.0), (12.0, 0.0)),
+        ("right", (12.0, 0.0), (12.0, 1.0)),
+        ("top", (12.0, 1.0), (0.0, 1.0)),
+        ("left", (0.0, 1.0), (0.0, 0.0)),
+        ("one", (3.0, 0.0), (3.0, 1.0)),
+        ("two", (6.0, 0.0), (6.0, 1.0)),
+        ("three", (9.0, 0.0), (9.0, 1.0)),
+    ]);
     let named = entities
         .iter()
         .map(|entity| (entity.id().clone(), entity.geometry.segment().unwrap()))
         .collect();
-    let shares = shares.iter().map(|(name, shares)| {
-        let id = SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap();
-        (id, *shares)
+    let parts = rings.iter().map(|ring| {
+        let entries = ring.iter().map(|(name, reversed, piece)| {
+            let entity = SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap();
+            let use_ = SketchEntityUse {
+                entity,
+                reversed: *reversed,
+            };
+            (use_, *piece)
+        });
+        entries.collect()
     });
-    let rings = RingNames::new(named, FastSet::default()).with_shares(shares.collect());
-    let states = [
-        body(&[block(10, [1.0, 3.0], -1.0, 2.0)]),
-        body(&[block(11, [2.0, 3.0], -1.0, 2.0)]),
+    let rings = RingNames::new(named, FastSet::default()).with_parts(parts.collect());
+    let blocks = [
+        block(10, [3.0, 6.0], -1.0, 2.0),
+        block(11, [9.0, 12.0], -1.0, 2.0),
     ];
+    let states = [&blocks[..], &[]].map(|blocks| (body(blocks), Vec::new()));
     let through = travel(
         DesignExtrudeOperation::Cut,
         TravelSides::One(TravelEnd::ThroughAll),
     );
-    let states = states.map(|topology| (topology, Vec::new()));
-    let (regions, _) = regions_with_names(&entities, states, &through, Some(&rings))?;
+    let (regions, ruled_out) = regions_with_names(&entities, states, &through, Some(&rings))?;
     let curves = regions.iter().map(|region| {
         let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
             panic!("trimmed region");
         };
         names(outer_boundary.as_slice())
     });
-    Some(curves.collect())
+    Some((curves.collect(), ruled_out))
 }
 
-/// The curves run counterclockwise around the three cells, and the lines
-/// between the cells run upwards.
+fn with_top_and_bottom(mut ring: [Member; 4], pieces: [[u32; 2]; 2]) -> [Member; 4] {
+    ring[0].2 = pieces[0];
+    ring[2].2 = pieces[1];
+    ring
+}
+
+/// The rings around the second and the fourth cell name pieces of the two long
+/// sides of the third one, and none of these pieces is at the third cell.
 #[test]
-fn a_region_over_air_is_picked_when_the_rings_name_most_of_its_sides() {
-    let both = [FIRST, MIDDLE].map(|cell| BTreeSet::from(cell.map(str::to_owned)));
-    let left = [1.0, 0.0];
-    let outer = ["bottom", "left", "top"].map(|name| (name, left));
-    let with = |further: (&'static str, [f64; 2])| [&outer[..], &[further]].concat();
-    assert_eq!(cut(&outer), Some(both.clone().into()));
-    assert_eq!(cut(&with(("first", left))), Some(both.clone().into()));
-    let half = [("bottom", [0.5, 0.0]), ("left", left), ("top", [0.5, 0.0])];
-    assert_eq!(cut(&half), None);
-    let half = [&half[..], &[("first", [0.0, 1.0])]].concat();
-    assert_eq!(cut(&half), None);
-    let half = [&half[..3], &[("first", [0.5, 0.0])]].concat();
-    assert_eq!(cut(&half), Some(both.into()));
-    let right = outer.map(|(name, _)| (name, [0.0, 1.0]));
-    assert_eq!(cut(&right), None);
+fn a_region_over_air_is_picked_when_the_rings_run_around_it() {
+    let cells = [FIRST, SECOND, FOURTH];
+    let picked = cells.map(|ring| BTreeSet::from(ring.map(|(name, ..)| name.to_owned())));
+    assert_eq!(cut(&cells), Some((BTreeSet::from(picked), 1)));
+}
+
+#[test]
+fn rings_that_run_around_no_region_over_air_state_no_profile() {
+    assert_eq!(cut(&[SECOND, FOURTH]), None);
     assert_eq!(cut(&[]), None);
+}
+
+/// The flags of the ring around the first cell give the area to its outside.
+#[test]
+fn a_region_that_the_rings_name_from_the_wrong_side_stays_open() {
+    let against = FIRST.map(|(name, reversed, piece)| (name, !reversed, piece));
+    assert_eq!(cut(&[against, SECOND, FOURTH]), None);
+}
+
+/// The long sides have another number of pieces in the ring than it counts, so
+/// only the short sides of the first cell are named.
+#[test]
+fn a_region_with_unread_long_sides_stays_open() {
+    let changed = with_top_and_bottom(FIRST, [[1, 3], [3, 3]]);
+    assert_eq!(cut(&[changed, SECOND, FOURTH]), None);
 }

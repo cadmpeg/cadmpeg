@@ -99,6 +99,12 @@ impl<'a> Side<'a> {
         }
     }
 
+    /// The parameter of the curve at the middle of its part.
+    pub(super) fn middle_parameter(&self) -> f64 {
+        let (_, low, high) = self.key;
+        f64::midpoint(f64::from_bits(low), f64::from_bits(high))
+    }
+
     pub(super) fn length(&self) -> f64 {
         self.parts
             .iter()
