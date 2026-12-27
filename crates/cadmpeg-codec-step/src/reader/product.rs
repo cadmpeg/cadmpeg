@@ -914,11 +914,7 @@ fn shape_bindings(
         let bodies = ownership.bodies(definition, representations, ctx)?;
         result.entry(definition).or_default().extend(bodies);
     }
-    OccurrencePlacements {
-        placements: result,
-        ambiguous,
-        competing,
-    }
+    Ok(result)
 }
 
 fn definition_unit_systems(
@@ -967,11 +963,7 @@ fn definition_unit_systems(
             );
         }
     }
-    OccurrencePlacements {
-        placements: result,
-        ambiguous,
-        competing,
-    }
+    Ok(result)
 }
 
 pub(super) fn definition_representations(
