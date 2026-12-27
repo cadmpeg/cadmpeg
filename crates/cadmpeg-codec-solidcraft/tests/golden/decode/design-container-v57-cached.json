@@ -9897,7 +9897,9 @@
       },
       "provenance": {}
     },
-    "codec_digests": {},
+    "codec_digests": {
+      "solidcraft_non_design_local_sha256": "3619dba31e1dba58b8935f51a90b80c9a0013a746cea06829012939c03525999"
+    },
     "content_digest": "a0b6fd4a16e13ef867e30a04d1ee69e598452643e37e0a1133cbd2179d102f71",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},

@@ -671,11 +671,17 @@ mod tests {
         let mut out = Vec::new();
         let report = clean.write_to(&mut out).unwrap();
         assert!(
+            crate::test_support::members(&out)
+                .iter()
+                .any(|(name, _)| name == "notes.txt"),
+            "parameter-only edit did not preserve notes.txt via patch path"
+        );
+        assert!(
             report
                 .losses
                 .iter()
-                .all(|l| l.code.to_string() != "export/edit.dropped"),
-            "unexpected dropped edit: {:?}",
+                .all(|l| l.code.to_string() != "export/source.dropped"),
+            "unexpected source.dropped on parameter-only edit: {:?}",
             report.losses
         );
 
@@ -697,9 +703,13 @@ mod tests {
                 .report()
                 .losses
                 .iter()
-                .any(|l| l.code.to_string().contains("edit.dropped")
-                    || l.message.contains("outside its records")
-                    || l.message.contains("keeps these records")),
+                .any(|l| l.code.to_string() == "export/source.dropped")
+                && dirty
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|l| l.code.to_string() == "export/arena.omitted"
+                        && l.message.contains("points")),
             "non-parameter edit was missed: {:?}",
             dirty.report().losses
         );
