@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{RegionId, ShellId};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::shell_volume::ShellVolume;
+use cadmpeg_ir::topology::shell_volume::{turn_about, ShellVolume};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::Annotations;
 
@@ -156,21 +156,12 @@ impl ClosedShell<'_> {
             self.bounds[0][axis] <= inner.bounds[0][axis]
                 && self.bounds[1][axis] >= inner.bounds[1][axis]
         });
-        boxed && self.turn_about(point) > INSIDE_TURN
-    }
-
-    /// The solid angle of the shell at `point`, in full turns.
-    fn turn_about(&self, point: Point3) -> f64 {
-        let half = self
-            .triangles()
-            .map(|triangle| {
-                let [a, b, c] = triangle.map(|[x, y, z]| Point3::new(x, y, z).vector_from(point));
-                let [la, lb, lc] = [a.norm(), b.norm(), c.norm()];
-                a.dot(b.cross(c))
-                    .atan2(la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb)
-            })
-            .sum::<f64>();
-        half / (2.0 * std::f64::consts::PI)
+        let turns = || {
+            self.triangles()
+                .map(|triangle| turn_about(triangle.map(Point3::from), point))
+                .sum::<f64>()
+        };
+        boxed && turns() > INSIDE_TURN
     }
 }
 

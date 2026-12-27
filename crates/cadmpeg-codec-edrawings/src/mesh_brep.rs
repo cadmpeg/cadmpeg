@@ -66,7 +66,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey};
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, sub};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -303,7 +303,7 @@ fn degenerate_as_stored(positions: &[[f64; 3]], [a, b, c]: [u32; 3]) -> bool {
     };
     match (corner(a), corner(b), corner(c)) {
         (Some(pa), Some(pb), Some(pc)) if a != b && b != c && a != c => {
-            cross(geom::sub(pb, pa), geom::sub(pc, pa))
+            cross(sub(pb, pa), sub(pc, pa))
                 .iter()
                 .all(|component| *component == 0.0)
         }
@@ -392,6 +392,7 @@ fn prepare_mesh(input: &MeshInput<'_>, tolerance: f64) -> Result<PreparedMesh, M
                 crack_tolerance,
                 &adjacency.open_he,
             )? {
+                mesh.dropped += tris.len() - merged.tris.len();
                 tris = merged.tris;
                 groups = merged.groups;
                 adjacency = adjacency::build(&tris)?;
