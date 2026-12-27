@@ -153,7 +153,7 @@ const EDGE_DOMAIN_ROUNDING: f64 = 1.0e-9;
 
 pub(super) fn nurbs_domain(curve: &Curve) -> Option<IncreasingParameterInterval> {
     match &curve.geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic() => {
             cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
         }
         _ => None,
