@@ -5719,7 +5719,7 @@ fn refine_nonlinear_solution(
             else {
                 return Ok(None);
             };
-            if solve_unique_affine_system(ctx, &mut rank_rows, variable_count)?.is_none() {
+            if unique_solution(&mut rank_rows, variable_count).is_none() {
                 return Ok(None);
             }
             return Ok(Some(point));
@@ -5742,7 +5742,7 @@ fn refine_nonlinear_solution(
         for (row, residual) in rows.iter_mut().zip(&residuals) {
             row.rhs = -residual.value;
         }
-        let Some(delta) = solve_unique_affine_system(ctx, &mut rows, variable_count)? else {
+        let Some(delta) = unique_solution(&mut rows, variable_count) else {
             return Ok(None);
         };
         let maximum_delta = delta.iter().map(|value| value.abs()).fold(0.0, f64::max);
@@ -5811,7 +5811,7 @@ fn refine_nonlinear_solution(
     else {
         return Ok(None);
     };
-    if solve_unique_affine_system(ctx, &mut rank_rows, variable_count)?.is_none() {
+    if unique_solution(&mut rank_rows, variable_count).is_none() {
         return Ok(None);
     }
     Ok(Some(point))
@@ -5823,11 +5823,11 @@ fn nonlinear_jacobian_rows(
     point: &[f64],
     residuals: &[SolveResidual],
     mut evaluate: impl FnMut(&[f64]) -> Result<Option<Vec<SolveResidual>>, cadmpeg_core::CodecError>,
-) -> Result<Option<Vec<AffineEquationRow>>, cadmpeg_core::CodecError> {
+) -> Result<Option<Vec<LinearRow>>, cadmpeg_core::CodecError> {
     let mut rows: Vec<_> = residuals
         .iter()
-        .map(|_| AffineEquationRow {
-            coefficients: Vec::new(),
+        .map(|_| LinearRow {
+            coefficients: BTreeMap::new(),
             rhs: 0.0,
         })
         .collect();
@@ -5866,7 +5866,7 @@ fn nonlinear_jacobian_rows(
             if !derivative.is_finite() {
                 return Ok(None);
             }
-            rows[row_index].coefficients.push(derivative);
+            rows[row_index].coefficients.insert(column, derivative);
         }
     }
     Ok(Some(rows))

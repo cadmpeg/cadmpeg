@@ -3371,7 +3371,7 @@ impl GatedComponents<'_, '_> {
                             .native_pcurves
                             .contains_key(&(half_edge.curve_id, face_key.source))
                         {
-                            records.push(pcurve_id(half_edge.curve_id, face_key.source)?.into());
+                            records.push(pcurve_id(half_edge.curve_id, face_key.source, 0)?.into());
                         }
                         records.extend(edge_records(half_edge.curve_id)?);
                     }
