@@ -88,6 +88,8 @@ pub(crate) mod conversions;
 
 pub(crate) mod corner_reliefs;
 
+mod curve_cells;
+
 pub(crate) mod curves;
 
 pub(crate) mod datums;

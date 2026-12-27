@@ -29,7 +29,6 @@ use std::ops::ControlFlow;
 
 use intcurve_recovery::{
     edge_endpoints_and_tolerance, edge_raw_range, recover_cacheless_intcurve, EdgeUseContext,
-    RecoveredCurve,
 };
 
 use crate::fast_hash::{FastMap, FastSet};
@@ -242,10 +241,7 @@ pub(super) fn keep_faces_and_carriers_dense(
                             ns.cache_fit_tolerance()
                                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                         );
-                        count_kind(
-                            &mut out.stats.other_record_kinds,
-                            super::stats::CACHED_SURFACE_UNTYPED,
-                        );
+                        super::stats::count_cached_surface(&mut out.stats, surf_rec, token_table);
                     }
                     surface_geo.insert(
                         surf_ref,
@@ -1007,23 +1003,16 @@ fn keep_recovered_curve(
         count_kind(&mut out.stats.procedural_curve_kinds, record.head());
         return Ok(());
     };
-    let curve = match recovered {
-        RecoveredCurve::Exact(curve) => curve,
-        RecoveredCurve::Approximated {
-            curve,
-            max_residual,
-        } => {
-            reach
-                .approximated_procedural_curves
-                .insert(index, max_residual);
-            curve
-        }
-    };
+    recovered.count_in(&mut out.stats);
+    if let Some(max_residual) = recovered.max_residual {
+        reach
+            .approximated_procedural_curves
+            .insert(index, max_residual);
+    }
     carriers.curve_geo.insert(
         index,
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(recovered.curve)),
     );
-    out.stats.nurbs_curves += 1;
     reach.mark_curve(pos);
     Ok(())
 }

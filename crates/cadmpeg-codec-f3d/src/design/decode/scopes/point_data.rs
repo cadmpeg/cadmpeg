@@ -12,8 +12,7 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointConstruction;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointInput;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRule;
-
-pub(in crate::design) const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PointDataVersion(u32);
@@ -64,6 +63,61 @@ pub(super) enum PointDataMember {
     Tangent,
 }
 
+/// The places of the members of a point-data record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct PointDataPlaces {
+    pub(super) parameters: usize,
+    pub(super) position: usize,
+    pub(super) reference_type: usize,
+    /// Absent before version 3.
+    pub(super) tangent: Option<usize>,
+    /// The input count. The inputs follow it.
+    pub(super) input_count: usize,
+}
+
+/// The places in the point-data record at `start`, whose paired header is at `end`.
+pub(super) fn point_data_places(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    version: PointDataVersion,
+) -> Option<PointDataPlaces> {
+    let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
+    let (_, payload_at) =
+        lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)?;
+    let mut places = PointDataPlaces::default();
+    let mut cursor = payload_prologue(bytes, payload_at, end)?;
+    for member in version.members() {
+        let at = cursor;
+        let width = match member {
+            PointDataMember::BoundingBoxIndex => 4,
+            PointDataMember::Parameters => {
+                places.parameters = at;
+                16
+            }
+            PointDataMember::PickPointParameter => {
+                take_reference(bytes.get(..end)?, &mut cursor)?;
+                continue;
+            }
+            PointDataMember::Position => {
+                places.position = at;
+                24
+            }
+            PointDataMember::ReferenceType => {
+                places.reference_type = at;
+                4
+            }
+            PointDataMember::Tangent => {
+                places.tangent = Some(at);
+                24
+            }
+        };
+        cursor = at.checked_add(width)?;
+    }
+    places.input_count = cursor;
+    Some(places)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PointDataLevel {
     parameters_at: usize,
@@ -80,32 +134,9 @@ fn point_data_level(
     version: PointDataVersion,
 ) -> Option<PointDataLevel> {
     let body = bytes.get(..end)?;
-    let mut cursor = payload_prologue(bytes, start, end)?;
-    let (mut parameters_at, mut position_at, mut reference_type_at) = (cursor, cursor, cursor);
-    for member in version.members() {
-        let at = cursor;
-        cursor = match member {
-            PointDataMember::BoundingBoxIndex => at.checked_add(4)?,
-            PointDataMember::Parameters => {
-                parameters_at = at;
-                at.checked_add(16)?
-            }
-            PointDataMember::PickPointParameter => {
-                take_reference(body, &mut cursor)?;
-                cursor
-            }
-            PointDataMember::Position => {
-                position_at = at;
-                at.checked_add(24)?
-            }
-            PointDataMember::ReferenceType => {
-                reference_type_at = at;
-                at.checked_add(4)?
-            }
-            PointDataMember::Tangent => at.checked_add(24)?,
-        };
-    }
-    let reference_type = View::u32_le_at(body, reference_type_at)?;
+    let places = point_data_places(bytes, start, end, version)?;
+    let mut cursor = places.input_count;
+    let reference_type = View::u32_le_at(body, places.reference_type)?;
     let arity = usize::try_from(View::u32_le_at(body, cursor)?).ok()?;
     cursor = cursor.checked_add(4)?;
     if arity == 0 || arity > end.checked_sub(cursor)? {
@@ -126,10 +157,10 @@ fn point_data_level(
         );
     }
     Some(PointDataLevel {
-        parameters_at,
-        position_at,
+        parameters_at: places.parameters,
+        position_at: places.position,
         reference_type,
-        reference_type_at,
+        reference_type_at: places.reference_type,
         inputs,
     })
 }
@@ -194,11 +225,6 @@ pub(super) fn exact_point_data<'a>(
             if stored.is_some_and(|(type_guid, _)| type_guid != POINT_DATA_TYPE_GUID) {
                 continue;
             }
-            let Some((_, payload_at)) =
-                lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)
-            else {
-                continue;
-            };
             let registered = stored.map(|(_, version)| PointDataVersion::new(version));
             let versions = match &registered {
                 Some(version) => version.as_slice(),
@@ -207,7 +233,7 @@ pub(super) fn exact_point_data<'a>(
             let mut unique_level = None;
             let mut ambiguous_level = false;
             for &version in versions {
-                if let Some(level) = point_data_level(bytes, payload_at, paired, version) {
+                if let Some(level) = point_data_level(bytes, start, paired, version) {
                     match &unique_level {
                         Some(previous) if previous != &level => {
                             ambiguous_level = true;

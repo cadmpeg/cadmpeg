@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-context resolution for `PRESENTATION_STYLE_BY_CONTEXT`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -124,11 +124,84 @@ pub(super) fn presentation_style_by_context_parts(record: &RawRecord) -> Option<
     Some((styles, context))
 }
 
+/// The `style_context` attribute of a `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`
+/// record, supporting both simple and external-mapping complex instances.
+pub(super) fn cdorsi_style_context(record: &RawRecord) -> Option<&Value> {
+    let partial = record.partial("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")?;
+    partial.parameters.last()
+}
+
 /// Occurrence chain resolved from a `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`
 /// context, together with STEP records decoded while resolving it.
 pub(super) struct ResolvedContext {
     pub(super) steps: Vec<OccurrenceId>,
     pub(super) claimed_records: Vec<u64>,
+}
+
+/// Resolves a `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM.style_context` list to
+/// a contiguous root-to-leaf occurrence chain.
+///
+/// Each element must be either a `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` or a
+/// `REPRESENTATION_RELATIONSHIP` referenced by a unique
+/// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`. Returns `Ok(None)` for empty lists,
+/// duplicate elements, non-reference entries, unsupported `style_context_select`
+/// members, ambiguous relationships, or broken parent-child chains.
+pub(super) fn resolve_cdorsi_context(
+    context_items: &[Value],
+    exchange: &Exchange,
+    cdsr_by_relationship: &BTreeMap<u64, Option<u64>>,
+    graph: &OccurrenceGraph<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<ResolvedContext>, CodecError> {
+    if context_items.is_empty() {
+        return Ok(None);
+    }
+    let mut steps = Vec::with_capacity(context_items.len());
+    let mut claimed_records = Vec::new();
+    let mut seen_contexts = BTreeSet::new();
+    let mut expected_owner: Option<&ProductDefinitionId> = None;
+    for item in context_items {
+        let Some(context_id) = item.reference() else {
+            return Ok(None);
+        };
+        if !seen_contexts.insert(context_id) {
+            return Ok(None);
+        }
+        let cdsr_id = if exchange.records().get(context_id).is_some_and(|record| {
+            record
+                .partial("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+                .is_some()
+        }) {
+            context_id
+        } else if let Some(Some(unique_cdsr)) = cdsr_by_relationship.get(&context_id) {
+            *unique_cdsr
+        } else {
+            return Ok(None);
+        };
+        let Some(resolved) = resolve_context_occurrence(cdsr_id, exchange, graph, ctx)? else {
+            return Ok(None);
+        };
+        for step in resolved.steps {
+            let Some(&prototype) = graph.prototypes.get(&step) else {
+                return Ok(None);
+            };
+            if let Some(expected) = expected_owner {
+                if graph.owners.get(&step).copied() != Some(expected) {
+                    return Ok(None);
+                }
+            }
+            expected_owner = Some(prototype);
+            steps.push(step);
+        }
+        claimed_records.extend(resolved.claimed_records);
+    }
+    if steps.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(ResolvedContext {
+        steps,
+        claimed_records,
+    }))
 }
 
 /// Resolves a `style_context` record to an admitted occurrence chain when it

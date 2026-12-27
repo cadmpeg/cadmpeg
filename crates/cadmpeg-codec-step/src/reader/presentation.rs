@@ -173,19 +173,19 @@ pub(super) fn decode(
                 layer_targets.insert(target);
                 continue;
             }
-            if let Some(occurrence_idx) = invisible_occurrence_index(
-                target,
-                exchange,
-                &occurrence_indices_by_id,
-                &cdsr_by_relationship,
-            ) {
-                hidden_occurrence_indices.insert(occurrence_idx);
-                if let Some(target_record) = exchange.records().get(target) {
-                    if cdorsi_has_no_color_style(target_record, exchange, ctx)? {
+            if let Some(target_record) = exchange.records().get(target) {
+                if cdorsi_has_no_color_style(target_record, exchange, ctx)? {
+                    if let Some(occurrence_idx) = invisible_occurrence_index(
+                        target,
+                        exchange,
+                        &occurrence_indices_by_id,
+                        &cdsr_by_relationship,
+                    ) {
+                        hidden_occurrence_indices.insert(occurrence_idx);
                         typed.insert(target);
+                        continue;
                     }
                 }
-                continue;
             }
             if exchange
                 .records()
@@ -200,6 +200,7 @@ pub(super) fn decode(
                 .records()
                 .get(target)
                 .is_some_and(super::drawing::is_supported_invisibility_target)
+                || super::drawing::is_saved_view(target, exchange)
             {
                 continue;
             }
@@ -314,14 +315,69 @@ pub(super) fn decode(
                 )
             })
             .filter(|value| !value.is_empty());
-        let mut items = Vec::new();
+        let mut items: Vec<InstanceTarget<PresentationItem>> = Vec::new();
+        let mut layer_occ_graph = None;
         for id in assigned_items.iter().filter_map(ValueExt::reference) {
-            append_presentation_items(id, exchange, topology, &entity_ids, &mut items);
+            if let Some(record) = exchange.records().get(id) {
+                if let Some(context_value) = context::cdorsi_style_context(record) {
+                    if let (Some(parts), Some(context_list)) =
+                        (styled_item_parts(record), context_value.list())
+                    {
+                        if let Some(target_id) = parts.target.reference() {
+                            let graph = layer_occ_graph
+                                .get_or_insert_with(|| context::OccurrenceGraph::of(ir));
+                            if let Some(resolved_ctx) = context::resolve_cdorsi_context(
+                                context_list,
+                                exchange,
+                                &cdsr_by_relationship,
+                                graph,
+                                ctx,
+                            )? {
+                                let mut raw_items = Vec::new();
+                                append_presentation_items(
+                                    target_id,
+                                    exchange,
+                                    topology,
+                                    &entity_ids,
+                                    &mut raw_items,
+                                );
+                                let mut resolved_any = false;
+                                for entity in raw_items {
+                                    if let Some(appearance_target) =
+                                        presentation_item_appearance_target(&entity)
+                                    {
+                                        let paths = context::resolve_target_paths(
+                                            &resolved_ctx.steps,
+                                            &appearance_target,
+                                            graph,
+                                            ctx,
+                                        )?;
+                                        for path in paths {
+                                            resolved_any = true;
+                                            items.push(InstanceTarget {
+                                                entity: entity.clone(),
+                                                path: Some(path),
+                                                state: None,
+                                            });
+                                        }
+                                    }
+                                }
+                                if resolved_any {
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut raw_items = Vec::new();
+            append_presentation_items(id, exchange, topology, &entity_ids, &mut raw_items);
+            items.extend(raw_items.into_iter().map(InstanceTarget::new));
         }
         ir.model.presentation_layers.push(PresentationLayer {
             description,
             visible: hidden_layer_ids.contains(&layer_id).then_some(false),
-            items: items.into_iter().map(InstanceTarget::new).collect(),
+            items: items.into_iter().collect(),
             ..PresentationLayer::new(
                 LayerId::from(ids::presentation(kind!("layer"), layer_id)),
                 name,
@@ -351,6 +407,7 @@ pub(super) fn decode(
             topology,
             entity_ids: &entity_ids,
             hidden_style_ids: &hidden_style_ids,
+            cdsr_by_relationship: &cdsr_by_relationship,
             ir,
             occurrence_graph: None,
             style_domains: BTreeMap::new(),
@@ -702,6 +759,7 @@ struct StyleResolver<'a, 'ir, 'ctx> {
     topology: &'a TopologyData,
     entity_ids: &'a EntityIds<'ir>,
     hidden_style_ids: &'a BTreeSet<u64>,
+    cdsr_by_relationship: &'a BTreeMap<u64, Option<u64>>,
     ir: &'ir CadIr,
     occurrence_graph: Option<context::OccurrenceGraph<'ir>>,
     style_domains: BTreeMap<u64, StyleDomain>,
@@ -767,6 +825,17 @@ impl StyleResolver<'_, '_, '_> {
             } else {
                 unscoped_refs.push(reference);
             }
+        }
+        if let Some(context_value) = context::cdorsi_style_context(style) {
+            self.resolve_cdorsi_style(
+                style_id,
+                parts.styles,
+                context_value,
+                target_step,
+                domain,
+                &mut resolved,
+            )?;
+            return Ok(resolved);
         }
         if context_style_ids.is_empty() {
             self.resolve_unscoped_style(
@@ -910,6 +979,186 @@ impl StyleResolver<'_, '_, '_> {
                 style_id,
                 &transferred_targets,
                 None,
+                self.exchange,
+                &mut self.suppressed_scopes,
+                self.ctx,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn resolve_cdorsi_style(
+        &mut self,
+        style_id: u64,
+        styles_value: &Value,
+        context_value: &Value,
+        target_step: u64,
+        domain: StyleDomain,
+        resolved: &mut ResolvedStyle,
+    ) -> Result<(), CodecError> {
+        let mut visited = BTreeSet::new();
+        if contains_null_style(styles_value, self.exchange, &mut visited, self.ctx)? {
+            return Ok(());
+        }
+        let mut style_references = Vec::new();
+        for reference in styles_value
+            .list()
+            .into_iter()
+            .flatten()
+            .flat_map(|value| references(value, self.ctx))
+        {
+            style_references.push(reference?);
+        }
+        let Some(context_list) = context_value.list() else {
+            resolved.give_ups.push(StyleGiveUp::UndecodedMessage(format!(
+                "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM #{style_id} has no style_context list; the source style record remains opaque"
+            )));
+            return Ok(());
+        };
+        let graph = self
+            .occurrence_graph
+            .get_or_insert_with(|| context::OccurrenceGraph::of(self.ir));
+        let Some(resolved_ctx) = context::resolve_cdorsi_context(
+            context_list,
+            self.exchange,
+            self.cdsr_by_relationship,
+            graph,
+            self.ctx,
+        )?
+        else {
+            resolved.give_ups.push(StyleGiveUp::UndecodedMessage(format!(
+                "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM #{style_id} has an unresolved or contradictory style_context; the source style record remains opaque"
+            )));
+            return Ok(());
+        };
+        let (color, color_claims) = resolve_style_color(
+            &style_references,
+            domain,
+            self.exchange,
+            &mut resolved.losses,
+            self.ctx,
+        )?;
+        let candidate = match color {
+            Some(ColorResolution::Candidate(candidate)) => candidate,
+            Some(ColorResolution::Ambiguous { .. }) => {
+                resolved.give_ups.push(StyleGiveUp::UndecodedLoss(
+                    StepLossCode::ConflictingScalarColors.note(format!(
+                        "STYLED_ITEM #{style_id} has distinct equal-precedence colors; no scalar color is selected and the source style graph remains retained"
+                    )),
+                ));
+                return Ok(());
+            }
+            None => {
+                resolved.give_ups.push(StyleGiveUp::UndecodedLoss(
+                    StepLossCode::DecodeWarning.note(format!(
+                        "STYLED_ITEM #{style_id} has no resolved surface color"
+                    )),
+                ));
+                return Ok(());
+            }
+        };
+        let mut set_claims = HashSet::new();
+        let target_steps = expand_style_targets(
+            target_step,
+            self.exchange,
+            &mut set_claims,
+            &mut BTreeSet::new(),
+            self.ctx,
+        )?;
+        let mut style_hidden_cached: Option<Option<bool>> =
+            self.hidden_style_ids.is_empty().then_some(None);
+        let mut transferred_paths = BTreeSet::new();
+        let mut transferred_targets = BTreeSet::new();
+        let mut any_supported_target = false;
+        let mut any_empty_target = false;
+        for (ordinal, step) in target_steps.into_iter().enumerate() {
+            let targets = appearance_targets(step, self.exchange, self.topology, self.entity_ids);
+            if targets
+                .iter()
+                .all(|target| matches!(target, AppearanceTarget::Unresolved))
+                && instance_is_lost(self.exchange, step)
+            {
+                resolved.appearances.push(candidate.clone());
+                resolved.drops.push(PlannedDrop {
+                    key: binding_identity_key(style_id, None, ordinal, 0, 0),
+                    target_step: step,
+                });
+                any_supported_target = true;
+                transferred_targets.insert(step);
+                continue;
+            }
+            if targets.is_empty() {
+                any_empty_target = true;
+                resolved
+                    .losses
+                    .push(StepLossCode::DecodeWarning.note(format!(
+                        "STYLED_ITEM #{style_id} targets unsupported item #{step}"
+                    )));
+                continue;
+            }
+            for (target_ordinal, target) in targets.into_iter().enumerate() {
+                let paths =
+                    context::resolve_target_paths(&resolved_ctx.steps, &target, graph, self.ctx)?;
+                if paths.is_empty() {
+                    continue;
+                }
+                any_supported_target = true;
+                for (path_ordinal, path) in paths.into_iter().enumerate() {
+                    if self
+                        .suppressed_scopes
+                        .get(&style_id)
+                        .is_some_and(|scope| scope.covers_target(step, Some(&path)))
+                    {
+                        continue;
+                    }
+                    let visible = if let Some(cached) = style_hidden_cached {
+                        cached
+                    } else {
+                        let computed = style_is_hidden(
+                            style_id,
+                            self.hidden_style_ids,
+                            self.exchange,
+                            &mut BTreeSet::new(),
+                            self.ctx,
+                        )?
+                        .then_some(false);
+                        style_hidden_cached = Some(computed);
+                        computed
+                    };
+                    transferred_paths.insert(path.clone());
+                    transferred_targets.insert(step);
+                    resolved.bindings.push(PlannedBinding {
+                        context_style_id: None,
+                        ordinal,
+                        path_ordinal,
+                        target_ordinal,
+                        target_step: step,
+                        target: target.clone(),
+                        path: Some(path),
+                        color: candidate.clone(),
+                        visible,
+                    });
+                }
+            }
+        }
+        if !any_supported_target {
+            if !any_empty_target {
+                resolved.give_ups.push(StyleGiveUp::UndecodedMessage(format!(
+                    "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM #{style_id} has a style_context that does not own its target item; the source style record remains opaque"
+                )));
+            }
+            return Ok(());
+        }
+        resolved.claims.push(style_id);
+        resolved.claims.extend(set_claims);
+        resolved.claims.extend(color_claims);
+        resolved.claims.push(candidate.id);
+        resolved.claims.extend(resolved_ctx.claimed_records);
+        for path in transferred_paths {
+            propagate_suppression(
+                style_id,
+                &transferred_targets,
+                Some(&path),
                 self.exchange,
                 &mut self.suppressed_scopes,
                 self.ctx,
@@ -1283,7 +1532,11 @@ fn binding_identity_key(
     target_ordinal: usize,
 ) -> IdentityKey {
     match context_style_id {
+        None if path_ordinal == 0 => IdentityKey::from(style_id)
+            .colon(ordinal)
+            .dash(target_ordinal),
         None => IdentityKey::from(style_id)
+            .colon(path_ordinal)
             .colon(ordinal)
             .dash(target_ordinal),
         Some(context_id) => IdentityKey::from(style_id)
@@ -1626,6 +1879,22 @@ fn appearance_targets(
     targets
 }
 
+fn presentation_item_appearance_target(item: &PresentationItem) -> Option<AppearanceTarget> {
+    Some(match item {
+        PresentationItem::Body { body } => AppearanceTarget::Body(body.clone()),
+        PresentationItem::Face { face } => AppearanceTarget::Face(face.clone()),
+        PresentationItem::Edge { edge } => AppearanceTarget::Edge(edge.clone()),
+        PresentationItem::Vertex { vertex } => AppearanceTarget::Vertex(vertex.clone()),
+        PresentationItem::Point { point } => AppearanceTarget::Point(point.clone()),
+        PresentationItem::Curve { curve } => AppearanceTarget::Curve(curve.clone()),
+        PresentationItem::Surface { surface } => AppearanceTarget::Surface(surface.clone()),
+        PresentationItem::Tessellation { tessellation } => {
+            AppearanceTarget::Tessellation(tessellation.clone())
+        }
+        _ => return None,
+    })
+}
+
 fn append_presentation_items(
     id: u64,
     exchange: &Exchange,
@@ -1770,6 +2039,20 @@ struct StyledItemParts<'a> {
 }
 
 fn styled_item_parts(record: &RawRecord) -> Option<StyledItemParts<'_>> {
+    if let Some(partial) = record
+        .partials
+        .iter()
+        .find(|partial| partial.name == "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")
+    {
+        let parameters = partial.parameters.as_slice();
+        if parameters.len() >= 5 {
+            return Some(StyledItemParts {
+                styles: &parameters[1],
+                target: &parameters[2],
+                overridden: Some(&parameters[3]),
+            });
+        }
+    }
     if let Some(partial) = record
         .partials
         .iter()

@@ -1,5 +1,4 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::shared_frames::zeros;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, UNFOLD_GUID};
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::sheet_metal_bend_line as line_layout;
@@ -9,6 +8,7 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -36,12 +36,7 @@ pub(super) fn scope_prefix<'a>(
         usize::try_from(end).ok()?,
     )?;
     view.skip(prefix::ZERO_RUN)?;
-    zeros(&mut view, prefix::EXTENSION - prefix::ZERO_RUN)?;
-    match view.u8()? {
-        0 => {}
-        1 if view.u32_le()? == 0 => {}
-        _ => return None,
-    }
+    skip_empty_prologue(&mut view)?;
     Some(view)
 }
 
@@ -158,7 +153,7 @@ fn unfold(
     let stationary_group = local(&mut view, types, Some(SELECTION_GUID))?;
     if [bend_group.value, settings.value, stationary_group.value]
         .iter()
-        .any(|id| !scope.reference_members().values().any(|value| value == id))
+        .any(|id| !scope.names_record(*id))
     {
         return None;
     }

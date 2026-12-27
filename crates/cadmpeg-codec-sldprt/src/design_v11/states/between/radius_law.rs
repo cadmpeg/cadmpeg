@@ -106,7 +106,7 @@ fn has_radii(
         return true;
     };
     let same = |one: f64, other: f64| (one - other).abs() <= LINEAR_RESOLUTION_MM;
-    (same(first, start) && same(last, end)) || (same(first, end) && same(last, start))
+    crate::sole::same_ends([first, last], [start, end], same)
 }
 
 fn chain(edges: &OrderedSelection) -> Option<Vec<BlendEdge>> {

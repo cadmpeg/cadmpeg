@@ -2,6 +2,7 @@
 //! Decode Rhino metadata and retain object records for later geometry phases.
 
 use crate::loss::Diagnostics;
+use cadmpeg_check::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
@@ -9,7 +10,6 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
@@ -52,7 +52,7 @@ fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
 }
 
 use crate::chunks::ArchiveVersion;
-use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
+use crate::class_wrapper::{userdata_records, UserdataSource};
 use crate::container::Scan;
 use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::{PartError, RhinoLossCode};
@@ -63,7 +63,7 @@ use crate::settings::MillimeterScale;
 use crate::views::layouts::Layouts;
 
 #[derive(Debug)]
-enum CandidateError {
+pub(crate) enum CandidateError {
     Admission(String),
     Validation(String),
     Codec(cadmpeg_core::CodecError),
@@ -88,6 +88,17 @@ impl From<crate::geometry_error::GeometryError> for CandidateError {
                 Self::Codec(error)
             }
             error => Self::Admission(error.to_string()),
+        }
+    }
+}
+
+impl From<CandidateError> for CodecError {
+    fn from(error: CandidateError) -> Self {
+        match error {
+            CandidateError::Codec(error) => error,
+            CandidateError::Admission(message) | CandidateError::Validation(message) => {
+                Self::malformed(message)
+            }
         }
     }
 }
@@ -358,13 +369,13 @@ struct InstanceDisplay {
 
 mod annotations;
 mod object_presentation;
-mod unplaced;
+pub(crate) mod unplaced;
 
 pub(crate) struct DecodeContext<'a> {
     token: NativeToken,
     scan: &'a Scan<'a>,
     expand: crate::mesh::MeshExpand<'a>,
-    session: cadmpeg_ir::draft::CommitSession<'a, CadIr>,
+    session: cadmpeg_check::draft::CommitSession<'a, CadIr>,
     annotations: cadmpeg_ir::Annotations,
     opaque_records: Vec<UnknownRecord>,
     statuses: Vec<Option<GeometryOutcome>>,
@@ -438,7 +449,7 @@ impl<'a> DecodeContext<'a> {
             token,
             scan,
             expand,
-            session: cadmpeg_ir::draft::CommitSession::new(ir, session, Some("rhino"))?,
+            session: cadmpeg_check::draft::CommitSession::new(ir, session, Some("rhino"))?,
             annotations: cadmpeg_ir::Annotations::default(),
             opaque_records: Vec::new(),
             statuses: Vec::new(),
@@ -614,7 +625,7 @@ impl<'a> DecodeContext<'a> {
         let appended = self.session.try_admit_append(
             candidate,
             annotations,
-            cadmpeg_ir::ANNOTATED_DRAFT,
+            cadmpeg_check::validate::admit::ANNOTATED_DRAFT,
             |validation, annotations| {
                 let validation = match validation {
                     Ok(report) => report,
@@ -716,6 +727,13 @@ impl<'a> DecodeContext<'a> {
                 continue;
             };
             if self.instance_selection.is_none() && self.is_definition_member(object) {
+                if is_annotation(object.class_uuid) {
+                    self.report.typed_losses.push(
+                        RhinoLossCode::ReferenceAnnotationNotPlaced.note(format_args!(
+                            "no placement of its definition holds object record {source_order}"
+                        )),
+                    );
+                }
                 continue;
             }
             self.record_presentation(&object.identity);
@@ -835,7 +853,7 @@ impl<'a> DecodeContext<'a> {
                                 Ok(Some(decoded)) => {
                                     proxy_transferred = self.commit_subd_surface(
                                         source_order,
-                                        key.clone(),
+                                        &key,
                                         decoded,
                                         scale != MillimeterScale::IDENTITY,
                                     )?;
@@ -872,56 +890,18 @@ impl<'a> DecodeContext<'a> {
                 scale,
                 self.archive(),
             );
-            let procedural_surface = crate::surfaces::is_procedural_class(object.class_uuid);
-            match decoded {
-                Ok(value) => {
-                    if self.commit_geometry(source_order, value)? {
-                        self.mark_decoded(source_order);
-                    } else if procedural_surface {
-                        self.scan_warning(
-                            source_order,
-                            format_args!("procedural surface candidate rejected by IR validation"),
-                        );
-                        self.commit_unknown_surface(source_order)?;
-                    } else {
-                        self.mark_failed(
-                            source_order,
-                            Cause::Undecoded,
-                            format_args!("simple geometry candidate was not committed"),
-                        );
-                    }
-                }
-                Err(crate::geometry_error::GeometryError::Codec(
-                    error @ CodecError::ResourceLimit(_),
-                )) => return Err(error),
-                Err(error) => {
-                    let future = matches!(
-                        error,
-                        crate::geometry_error::GeometryError::UnsupportedVersion { .. }
-                    );
-                    if procedural_surface || future {
-                        self.scan_warning(
-                            source_order,
-                            format_args!(
-                                "simple geometry {}: {error}",
-                                if procedural_surface {
-                                    "degraded and retained"
-                                } else {
-                                    "retained"
-                                }
-                            ),
-                        );
-                    }
-                    if procedural_surface {
-                        self.commit_unknown_surface(source_order)?;
-                    } else if !future {
-                        self.mark_failed(
-                            source_order,
-                            error.cause(),
-                            format_args!("simple geometry failed: {error}"),
-                        );
-                    }
-                }
+            let Some(value) = self.decoded_payload(source_order, "simple geometry", decoded)?
+            else {
+                continue;
+            };
+            if self.commit_geometry(source_order, value)? {
+                self.mark_decoded(source_order);
+            } else {
+                self.mark_failed(
+                    source_order,
+                    Cause::Undecoded,
+                    format_args!("simple geometry candidate was not committed"),
+                );
             }
         }
         Ok(())
@@ -946,14 +926,14 @@ impl<'a> DecodeContext<'a> {
         let Some(mut hatch) = self.decoded_payload(source_order, "hatch", decoded)? else {
             return Ok(());
         };
-        let duplicate_count =
-            duplicate_userdata_count(&object.userdata, crate::hatch::V5_HATCH_EXTRA);
-        if duplicate_count > 1 {
-            self.report.typed_losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
-                "hatch object at offset {} has {duplicate_count} matching userdata records; last valid serialized record wins",
-                object.range.start
-            )));
-        }
+        self.report
+            .typed_losses
+            .extend(crate::class_wrapper::repeated_userdata(
+                &object.userdata,
+                crate::hatch::V5_HATCH_EXTRA,
+                format_args!("hatch object at offset {}", object.range.start),
+                "last valid serialized record wins",
+            ));
         if let Err(errors) = crate::hatch::apply_userdata(
             self.scan.data,
             &object.userdata,
@@ -965,6 +945,12 @@ impl<'a> DecodeContext<'a> {
                 .class_uuid()
                 .unwrap_or_else(crate::wire::Uuid::nil);
             for error in errors {
+                if let crate::geometry_error::GeometryError::Codec(
+                    error @ CodecError::ResourceLimit(_),
+                ) = error
+                {
+                    return Err(error);
+                }
                 self.report.phase_warnings.push_coded(
                     RhinoLossCode::ObjectDecodeDiagnostic,
                     format_args!("{class}: hatch userdata extension failed: {error}"),
@@ -1087,23 +1073,11 @@ impl<'a> DecodeContext<'a> {
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let identity = &object.identity;
-        let polyedge = match crate::polyedge::decode(
-            self.expand,
-            object.class_data_range.clone(),
-            self.archive(),
-        ) {
-            Ok(value) => value,
-            Err(crate::chunks::FramingError::Resource(limit)) => {
-                return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("polyedge retained: {error}"),
-                );
-                return Ok(());
-            }
+        let decoded =
+            crate::polyedge::decode(self.expand, object.class_data_range.clone(), self.archive())
+                .map_err(crate::geometry_error::GeometryError::from);
+        let Some(polyedge) = self.decoded_payload(source_order, "polyedge", decoded)? else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
@@ -1373,17 +1347,18 @@ impl<'a> DecodeContext<'a> {
         self.scan.definitions.contains_member(identity.object_id)
     }
 
+    fn object_key<'k>(&'k self, identity: &'k crate::objects::SourceIdentity) -> &'k str {
+        self.instance_selection
+            .as_ref()
+            .map_or(identity.key.as_str(), |selected| selected.key.as_str())
+    }
+
     fn checked_object_key(
         &mut self,
         identity: &crate::objects::SourceIdentity,
         source_order: usize,
     ) -> std::option::Option<cadmpeg_ir::ids::IdentityKey> {
-        let value = if let Some(selected) = &self.instance_selection {
-            selected.key.as_str().to_owned()
-        } else {
-            identity.key.clone()
-        };
-        match IdentityKey::try_new(value) {
+        match IdentityKey::try_new(self.object_key(identity).to_owned()) {
             Ok(key) => Some(key),
             Err(error) => {
                 self.mark_failed(
@@ -1409,19 +1384,12 @@ impl<'a> DecodeContext<'a> {
     }
 
     fn record_presentation(&mut self, identity: &crate::objects::SourceIdentity) {
-        let path = self
-            .instance_selection
-            .as_ref()
-            .map_or_else(Vec::new, |selected| selected.path.clone());
         let presentation = object_presentation::ObjectPresentation {
             display: self.object_display(identity),
             layer_index: identity.layer.as_ref().map(|_| identity.layer_index),
         };
-        object_presentation::record(
-            &mut self.object_presentations,
-            (format!("{}", identity.object_id), path),
-            presentation,
-        );
+        let key = self.object_key(identity).to_owned();
+        self.object_presentations.insert(key, presentation);
     }
 
     fn object_display(&self, identity: &crate::objects::SourceIdentity) -> ObjectDisplay {
@@ -1500,14 +1468,16 @@ impl<'a> DecodeContext<'a> {
         self.instance_selection = original_selection;
         let refusal = match outcome {
             Ok(value) => {
-                let validation = self
-                    .session
-                    .admit_appended(&self.annotations, cadmpeg_ir::DRAFT_CORE)?;
+                let validation = self.session.admit_appended(
+                    &self.annotations,
+                    cadmpeg_check::validate::admit::DRAFT_CORE,
+                )?;
                 if validation
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
                 {
-                    self.geometry_transferred = true;
+                    self.geometry_transferred |= !original_model
+                        .same_state(&ModelCheckpoint::capture(self.session.document()));
                     let undo = std::mem::replace(&mut self.expansion_undo, outer_undo);
                     if let (Some(outer), Some(undo)) = (&mut self.expansion_undo, undo) {
                         outer.absorb(undo);
@@ -1708,6 +1678,9 @@ impl<'a> DecodeContext<'a> {
                 }
             };
             let member = &self.scan.objects[member_order];
+            if member.class_uuid().is_some_and(is_annotation) {
+                continue;
+            }
             if member
                 .class_uuid()
                 .is_some_and(crate::instances::is_reference_class)
@@ -1788,6 +1761,7 @@ impl<'a> DecodeContext<'a> {
 
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&point.id));
         }
+        let mut splined_circles = HashSet::new();
         for curve in before
             .added_mut::<Curve>(ir)
             .ok_or_else(|| "instance decode removed existing curves".to_string())?
@@ -1799,12 +1773,17 @@ impl<'a> DecodeContext<'a> {
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.pole_count(),
                 _ => 0,
             })?;
-            transform_curve(&mut curve.geometry, transform)?;
+            if transform_curve(&mut curve.geometry, transform)? {
+                splined_circles.insert(curve.id.clone());
+            }
 
             let id = curve.id.as_str().to_string();
             links.push(id);
 
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&curve.id));
+        }
+        if !splined_circles.is_empty() {
+            restate_circle_ranges(ir, before, &splined_circles)?;
         }
         let procedural_owners: std::collections::HashMap<String, cadmpeg_ir::ids::SurfaceId> =
             ir.geometry.surfaces[before.arena_len::<Surface>()..]
@@ -1931,7 +1910,7 @@ impl<'a> DecodeContext<'a> {
                 .procedural_surfaces
                 .truncate(procedural_surface_start);
             let mut admission =
-                cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+                cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
             for (owner, moved) in kept {
                 let id = moved.id.as_str().to_owned();
                 if admission
@@ -1988,7 +1967,7 @@ impl<'a> DecodeContext<'a> {
             Ok(Some(decoded)) => {
                 if self.commit_subd_surface(
                     source_order,
-                    key,
+                    &key,
                     decoded,
                     scale != MillimeterScale::IDENTITY,
                 )? {
@@ -2031,7 +2010,7 @@ impl<'a> DecodeContext<'a> {
     fn commit_subd_surface(
         &mut self,
         source_order: usize,
-        key: cadmpeg_ir::ids::IdentityKey,
+        key: &cadmpeg_ir::ids::IdentityKey,
         decoded: crate::subd::DecodedSubd,
         scaled: bool,
     ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -2065,18 +2044,11 @@ impl<'a> DecodeContext<'a> {
         surface.source_object = Some(self.source_association(identity)?);
         let display = self.object_display(identity);
         let surface_key = cadmpeg_ir::annotations::AnnotationKey::from(&surface.id);
-        let body_id = cadmpeg_ir::ids::BodyId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-            key.clone(),
-        );
-        let region_id = cadmpeg_ir::ids::RegionId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-            key.clone(),
-        );
-        let shell_id = cadmpeg_ir::ids::ShellId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-            key,
-        );
+        let WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        } = unplaced::object_body_ids(key);
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
             for derived in [
                 cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
@@ -2126,7 +2098,6 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<(), cadmpeg_core::CodecError> {
         let Some(scale) = self.neutral_scale() else {
             self.scan_unbound_unit_warning(source_order, "extrusion");
-            self.commit_unknown_surface(source_order)?;
             return Ok(());
         };
         let decoded = crate::extrusion::decode(
@@ -2141,31 +2112,20 @@ impl<'a> DecodeContext<'a> {
             &object.userdata,
             &mut self.mesh_budget,
         );
-        match decoded {
-            Ok(extrusion) => {
-                for warning in &extrusion.warnings {
-                    self.scan_diagnostic(source_order, warning);
-                }
-                if self.commit_extrusion(source_order, extrusion)? {
-                    self.mark_decoded(source_order);
-                } else {
-                    self.scan_warning(
-                        source_order,
-                        format_args!("extrusion candidate rejected atomically"),
-                    );
-                    self.commit_unknown_surface(source_order)?;
-                }
-            }
-            Err(crate::geometry_error::GeometryError::Codec(
-                error @ CodecError::ResourceLimit(_),
-            )) => return Err(error),
-            Err(error) => {
-                self.scan_warning(
-                    source_order,
-                    format_args!("extrusion degraded and retained: {error}"),
-                );
-                self.commit_unknown_surface(source_order)?;
-            }
+        let Some(extrusion) = self.decoded_payload(source_order, "extrusion", decoded)? else {
+            return Ok(());
+        };
+        for warning in &extrusion.warnings {
+            self.scan_diagnostic(source_order, warning);
+        }
+        if self.commit_extrusion(source_order, extrusion)? {
+            self.mark_decoded(source_order);
+        } else {
+            self.mark_failed(
+                source_order,
+                Cause::Undecoded,
+                format_args!("extrusion candidate was not committed"),
+            );
         }
         Ok(())
     }
@@ -2549,6 +2509,9 @@ impl<'a> DecodeContext<'a> {
         id: UnknownId,
         range: std::ops::Range<usize>,
     ) -> Result<UnknownRecord, cadmpeg_core::CodecError> {
+        self.expand
+            .ctx()
+            .charge_entities(1, "Rhino source record")?;
         self.retention.record(
             self.expand.ctx(),
             id,
@@ -2642,24 +2605,8 @@ impl<'a> DecodeContext<'a> {
                 if !self.charge_entities(source_order, 5)? {
                     return Ok(false);
                 }
-                let body_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::BodyId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-                        key.clone(),
-                    ))
-                }?;
-                let region_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                        key.clone(),
-                    ))
-                }?;
-                let shell_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                        key.clone(),
-                    ))
-                }?;
+                let ids = unplaced::object_body_ids(&key);
+                let body_id = ids.body.clone();
                 let point_id = {
                     Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::PointId::compose(
                         &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
@@ -2681,20 +2628,13 @@ impl<'a> DecodeContext<'a> {
                     .append_geometry_mut()?
                     .vertices
                     .push(Vertex::new(vertex_id.clone(), point_id.clone()));
-                let ids = WireBodyIds {
-                    body: body_id.clone(),
-                    region: region_id.clone(),
-                    shell: shell_id.clone(),
-                };
                 push_point_body(
                     self.session.append_geometry_mut()?,
-                    ids,
+                    ids.clone(),
                     vec![vertex_id.clone()],
                     display,
                 );
-                self.annotate_point_topology(
-                    &point_id, &vertex_id, &shell_id, &region_id, &body_id, scaled,
-                );
+                self.annotate_point_topology(&point_id, &vertex_id, &ids, scaled);
                 self.append_link(source_order, body_id.as_str())?;
             }
             crate::curves::DecodedGeometry::PointCloud(cloud) => {
@@ -2721,24 +2661,8 @@ impl<'a> DecodeContext<'a> {
                 if !self.charge_entities(source_order, entity_count)? {
                     return Ok(false);
                 }
-                let body_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::BodyId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-                        key.clone(),
-                    ))
-                }?;
-                let region_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                        key.clone(),
-                    ))
-                }?;
-                let shell_id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                        key.clone(),
-                    ))
-                }?;
+                let ids = unplaced::object_body_ids(&key);
+                let body_id = ids.body.clone();
 
                 let mut vertices = Vec::new();
 
@@ -2773,11 +2697,6 @@ impl<'a> DecodeContext<'a> {
                     );
                     return Ok(false);
                 }
-                let ids = WireBodyIds {
-                    body: body_id.clone(),
-                    region: region_id,
-                    shell: shell_id,
-                };
                 push_point_body(self.session.append_geometry_mut()?, ids, vertices, display);
                 let mut annotations =
                     AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
@@ -2831,7 +2750,8 @@ impl<'a> DecodeContext<'a> {
                                 curve: id,
                                 ends,
                                 key: &key,
-                                association: &association,
+                                ids: unplaced::object_body_ids(&key),
+                                association: Some(&association),
                                 display,
                             },
                         )
@@ -2896,7 +2816,7 @@ impl<'a> DecodeContext<'a> {
                         return self.commit_procedural_surface(
                             source_order,
                             key.as_str(),
-                            association,
+                            &association,
                             geometry,
                             definition,
                         );
@@ -2912,7 +2832,7 @@ impl<'a> DecodeContext<'a> {
         &mut self,
         source_order: usize,
         key: &str,
-        association: SourceObjectAssociation,
+        association: &SourceObjectAssociation,
         geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
         definition: crate::surfaces::DecodedProceduralSurface,
     ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -2930,7 +2850,7 @@ impl<'a> DecodeContext<'a> {
                         child,
                         CurveTreeSource {
                             key,
-                            association: &association,
+                            association,
                             path,
                         },
                     )
@@ -2938,39 +2858,14 @@ impl<'a> DecodeContext<'a> {
                 |error| CandidateError::Admission(error.to_string()),
             )?;
             let key = IdentityKey::try_new(key.to_owned()).map_err(|error| error.to_string())?;
-            let surface_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                    key.clone(),
-                ))
-            }?;
-            candidate.geometry.surfaces.push(Surface {
-                source_object: Some(association),
-                ..Surface::new(
-                    surface_id.clone(),
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(geometry)),
-                )
-            });
-            let procedural_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ProceduralSurfaceId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "procedural-surface"),
-                    key.clone(),
-                ))
-            }?;
-            candidate
-                .geometry
-                .add_procedural_surface(
-                    &surface_id,
-                    ProceduralSurface::new(procedural_id.clone(), ir_definition, None),
-                )
-                .map_err(|error| error.to_string())?;
-            for id in [
-                cadmpeg_ir::annotations::AnnotationKey::from(&surface_id),
-                cadmpeg_ir::annotations::AnnotationKey::from(&procedural_id),
-            ] {
-                set_exactness(candidate_annotations, id, Exactness::Derived);
-            }
-            Ok::<_, CandidateError>(vec![surface_id.to_string()])
+            let mut links = Vec::new();
+            push_procedural_surface(
+                candidate,
+                candidate_annotations,
+                &mut links,
+                procedural_surface_records(key, association, geometry, ir_definition),
+            )?;
+            Ok::<_, CandidateError>(links)
         });
         let links = match result {
             Ok(links) => links,
@@ -3019,10 +2914,13 @@ impl<'a> DecodeContext<'a> {
                     session,
                     candidate,
                     candidate_annotations,
-                    std::mem::replace(&mut boundary.start_curve, crate::decoded_curve::DecodedCurve::leaf(
-                        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-                        Diagnostics::new(),
-                    )),
+                    std::mem::replace(
+                        &mut boundary.start_curve,
+                        crate::decoded_curve::DecodedCurve::leaf(
+                            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                            Diagnostics::new(),
+                        ),
+                    ),
                     CurveTreeSource {
                         key: key.as_str(),
                         association: &association,
@@ -3034,51 +2932,52 @@ impl<'a> DecodeContext<'a> {
                     directrix: id,
                 });
             }
-            for (index, boundary) in boundaries.iter().enumerate() {
-                let surface_id = {  Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                    key.clone()
-                        .then(cadmpeg_ir::identity_key!(".lateral-"))
-                        .then(index),
-                )) }?;
-                let procedure_id = {  Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ProceduralSurfaceId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "procedural-surface"),
-                    key.clone()
-                        .then(cadmpeg_ir::identity_key!(".lateral-"))
-                        .then(index),
-                )) }?;
-                candidate.geometry.surfaces.push(Surface { source_object: Some(association.clone()), ..Surface::new(surface_id.clone(), SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                        boundary.boundary.lateral.clone(),
-                    ))) });
-                candidate
-                    .geometry
-                    .add_procedural_surface(&surface_id, cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                            boundary.directrix.clone(),
-                            None,
-                            extrusion.direction,
-                            None,
-                            None,
-                        )
-                        .map_err(|error| CandidateError::Admission(error.to_string())).map(|admitted_payload| ProceduralSurface::new(
-                                procedure_id.clone(),
-                                ProceduralSurfaceDefinition::Extrusion(admitted_payload),
-                                None,
-                            ))
-                        ?)
-                    .map_err(|error| error.to_string())?;
-                annotate_derived(candidate_annotations, &surface_id);
-                annotate_derived(candidate_annotations, &procedure_id);
-                links.push(surface_id.to_string());
-            }
-            if extrusion.caps[0] || extrusion.caps[1] {
-                links.push(stage_extrusion_caps(
+            let mut laterals = Vec::new();
+            for (index, committed) in boundaries.iter().enumerate() {
+                let lateral_key = key
+                    .clone()
+                    .then(cadmpeg_ir::identity_key!(".lateral-"))
+                    .then(index);
+                let lateral = committed.boundary.lateral.clone();
+                let Some(direction) = extrusion.direction else {
+                    let surface = nurbs_surface_record(lateral_key, &association, lateral);
+                    annotate_derived(candidate_annotations, &surface.id);
+                    links.push(surface.id.to_string());
+                    laterals.push(surface.id.clone());
+                    candidate.geometry.surfaces.push(surface);
+                    continue;
+                };
+                let construction =
+                    cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                        committed.directrix.clone(),
+                        None,
+                        direction,
+                        None,
+                        None,
+                    )
+                    .map_err(|error| CandidateError::Admission(error.to_string()))?;
+                let records = procedural_surface_records(
+                    lateral_key,
+                    &association,
+                    lateral,
+                    ProceduralSurfaceDefinition::Extrusion(construction),
+                );
+                laterals.push(push_procedural_surface(
                     candidate,
                     candidate_annotations,
-                    key.as_str(),
+                    &mut links,
+                    records,
+                )?);
+            }
+            if extrusion.caps[0] || extrusion.caps[1] {
+                links.push(stage_extrusion_body(
+                    candidate,
+                    candidate_annotations,
+                    &key,
                     &association,
                     &display,
                     &extrusion,
-                    &boundaries,
+                    boundaries.iter().zip(laterals),
                 )?);
             }
             for (index, mut mesh) in extrusion.meshes.into_iter().enumerate() {
@@ -3113,68 +3012,11 @@ impl<'a> DecodeContext<'a> {
         Ok(true)
     }
 
-    fn commit_unknown_surface(
-        &mut self,
-        source_order: usize,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        let Some(object) = self.scan.objects.get(source_order) else {
-            return Ok(());
-        };
-        let Some(identity) = object.identity() else {
-            return Ok(());
-        };
-        let Some(unknown) = self
-            .session
-            .unknowns()
-            .get(source_order)
-            .map(|record| record.id().clone())
-        else {
-            return Ok(());
-        };
-        let Some(key) = self.checked_object_key(identity, source_order) else {
-            return Ok(());
-        };
-        let id = cadmpeg_ir::ids::SurfaceId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-            key,
-        );
-        let association = self.source_association(identity)?;
-        let validation = self.validate_candidate_fallible(|candidate, candidate_annotations| {
-            candidate.geometry.surfaces.push(Surface {
-                source_object: Some(association),
-                ..Surface::new(
-                    id.clone(),
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                        record: Some(unknown.clone()),
-                    }),
-                )
-            });
-            set_exactness(candidate_annotations, &id, Exactness::Unknown);
-            Ok::<_, CandidateError>(id.to_string())
-        });
-        match validation {
-            Ok(link) => {
-                self.append_link(source_order, &link)?;
-            }
-            Err(CandidateError::Codec(error)) => return Err(error),
-            Err(findings) => {
-                self.mark_failed(
-                    source_order,
-                    Cause::Undecoded,
-                    format_args!("unknown surface validation rejected candidate: {findings}"),
-                );
-            }
-        }
-        Ok(())
-    }
-
     fn annotate_point_topology(
         &mut self,
         point: &cadmpeg_ir::ids::PointId,
         vertex: &cadmpeg_ir::ids::VertexId,
-        shell: &cadmpeg_ir::ids::ShellId,
-        region: &cadmpeg_ir::ids::RegionId,
-        body: &cadmpeg_ir::ids::BodyId,
+        ids: &WireBodyIds,
         scaled: bool,
     ) {
         let point_exactness = if scaled {
@@ -3185,9 +3027,9 @@ impl<'a> DecodeContext<'a> {
         set_exactness(&mut self.annotations, point, point_exactness);
         for id in [
             cadmpeg_ir::annotations::AnnotationKey::from(vertex),
-            cadmpeg_ir::annotations::AnnotationKey::from(shell),
-            cadmpeg_ir::annotations::AnnotationKey::from(region),
-            cadmpeg_ir::annotations::AnnotationKey::from(body),
+            cadmpeg_ir::annotations::AnnotationKey::from(&ids.shell),
+            cadmpeg_ir::annotations::AnnotationKey::from(&ids.region),
+            cadmpeg_ir::annotations::AnnotationKey::from(&ids.body),
         ] {
             set_exactness(&mut self.annotations, id, Exactness::Derived);
         }
@@ -3218,12 +3060,13 @@ impl<'a> DecodeContext<'a> {
         let key = cadmpeg_ir::annotations::AnnotationKey::from(&mesh.tessellation.id);
         let mut tessellation = mesh.tessellation;
         tessellation.source_object = Some(self.source_association(identity)?);
+        let display = self.object_display(identity);
         self.mesh_bodies.insert(
             id.clone(),
             MeshBody {
                 name: cadmpeg_core::text::NonBlankString::new(identity.name.clone()),
-                color: identity.own_color.map(color),
-                visible: self.object_display(identity).visible,
+                color: display.color,
+                visible: display.visible,
             },
         );
         self.session
@@ -3499,14 +3342,6 @@ impl<'a> DecodeContext<'a> {
     }
 }
 
-fn duplicate_userdata_count(userdata: &[UserdataDescriptor], class: crate::wire::Uuid) -> usize {
-    userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|value| value.class_uuid == class)
-        .count()
-}
-
 #[cfg(test)]
 fn append_record_links(ir: &mut CadIr, unknown: &UnknownId, links: &[String]) {
     let mut unknowns = ir
@@ -3571,7 +3406,7 @@ fn validation_findings(report: &cadmpeg_ir::report::check::ValidationReport) -> 
     format!("{}", ValidationFindings(selected))
 }
 
-trait ExactnessTarget {
+pub(crate) trait ExactnessTarget {
     fn set(&mut self, key: cadmpeg_ir::annotations::AnnotationKey, exactness: Exactness);
 }
 
@@ -3604,187 +3439,172 @@ fn set_exactness(
     annotations.set(key.into(), exactness);
 }
 
+/// Whether a class states an annotation, a dimension, or a detail view. These
+/// stand on the document or on a page, so no placement of a definition holds
+/// them.
+fn is_annotation(class: crate::wire::Uuid) -> bool {
+    crate::annotations::supported_class(class)
+        || crate::dimensions::supported_class(class)
+        || class == crate::detail::CLASS
+}
+
+/// The surface record of a procedural surface and its construction record.
+/// Both have `key` in their namespace.
+fn procedural_surface_records(
+    key: IdentityKey,
+    association: &SourceObjectAssociation,
+    geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    definition: ProceduralSurfaceDefinition,
+) -> (Surface, ProceduralSurface) {
+    let surface = nurbs_surface_record(key.clone(), association, geometry);
+    let id = cadmpeg_ir::ids::ProceduralSurfaceId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "procedural-surface"),
+        key,
+    );
+    (surface, ProceduralSurface::new(id, definition, None))
+}
+
+fn nurbs_surface_record(
+    key: IdentityKey,
+    association: &SourceObjectAssociation,
+    geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
+) -> Surface {
+    Surface {
+        source_object: Some(association.clone()),
+        ..Surface::new(
+            cadmpeg_ir::ids::SurfaceId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                key,
+            ),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(geometry)),
+        )
+    }
+}
+
+/// Adds a procedural surface to a candidate, and its two records to the links
+/// of the object.
+fn push_procedural_surface(
+    candidate: &mut CadIr,
+    annotations: &mut impl ExactnessTarget,
+    links: &mut Vec<String>,
+    (surface, procedure): (Surface, ProceduralSurface),
+) -> Result<cadmpeg_ir::ids::SurfaceId, CandidateError> {
+    let id = surface.id.clone();
+    annotate_derived(annotations, &id);
+    annotate_derived(annotations, &procedure.id);
+    links.extend([id.to_string(), procedure.id.to_string()]);
+    candidate.geometry.surfaces.push(surface);
+    candidate
+        .geometry
+        .add_procedural_surface(&id, procedure)
+        .map_err(|error| error.to_string())?;
+    Ok(id)
+}
+
 struct CommittedExtrusionBoundary<'a> {
     boundary: &'a crate::extrusion::ExtrusionBoundary,
     directrix: cadmpeg_ir::ids::CurveId,
 }
 
-fn stage_extrusion_caps(
+/// The body of a capped extrusion: one shell of a lateral face for each profile
+/// and a face for each cap. Two caps close it to a solid.
+fn stage_extrusion_body<'b>(
     ir: &mut CadIr,
     annotations: &mut impl ExactnessTarget,
-    key: &str,
+    key: &IdentityKey,
     association: &SourceObjectAssociation,
     display: &ObjectDisplay,
     extrusion: &crate::extrusion::DecodedExtrusion,
-    boundaries: &[CommittedExtrusionBoundary<'_>],
+    profiles: impl Iterator<
+        Item = (
+            &'b CommittedExtrusionBoundary<'b>,
+            cadmpeg_ir::ids::SurfaceId,
+        ),
+    >,
 ) -> Result<String, CandidateError> {
-    let key = IdentityKey::try_new(key.to_owned()).map_err(|error| error.to_string())?;
-    let body_id = {
-        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::BodyId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-            key.clone().then(cadmpeg_ir::identity_key!(".caps")),
-        ))
-    }?;
-    let mut region_ids = Vec::new();
-    for cap in 0..2 {
-        if !extrusion.caps[cap] {
-            continue;
-        }
-
-        let cap_key = key
-            .clone()
+    let staging = |error: &dyn std::fmt::Display| {
+        CandidateError::Admission(format!("extrusion body staging: {error}"))
+    };
+    let WireBodyIds {
+        body: body_id,
+        region: region_id,
+        shell: shell_id,
+    } = unplaced::object_body_ids(key);
+    let cap_key = |cap: usize| {
+        key.clone()
             .then(cadmpeg_ir::identity_key!(".cap-"))
-            .then(cap);
-        let region_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                cap_key.clone(),
-            ))
-        }?;
-        let shell_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                cap_key.clone(),
-            ))
-        }?;
-        let surface_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                cap_key.clone(),
-            ))
-        }?;
-        let face_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::FaceId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "face"),
-                cap_key.clone(),
-            ))
-        }?;
-        let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(
-            extrusion.cap_normals[cap],
-            extrusion.cap_u_axes[cap],
-        )
-        .ok_or_else(|| {
-            "extrusion cap staging: PlaneSurface.normal/u_axis must form an orthonormal frame"
-                .to_string()
-        })?;
-        let origin =
-            cadmpeg_ir::units::FinitePoint3::new(extrusion.cap_origins[cap]).ok_or_else(|| {
-                "extrusion cap staging: PlaneSurface.origin must be finite".to_string()
-            })?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(association.clone()),
-            ..Surface::new(
-                surface_id.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
-                )),
-            )
-        });
-        let mut loop_ids = Vec::new();
-        for (profile, committed) in boundaries.iter().enumerate() {
-            let boundary = committed.boundary;
-
-            let suffix = key
-                .clone()
-                .then(cadmpeg_ir::identity_key!(".cap-"))
-                .then(cap)
+            .then(cap)
+    };
+    let first_coedge = ir.geometry.coedges.len();
+    let mut cap_loops = [Vec::new(), Vec::new()];
+    for (profile, (committed, surface)) in profiles.enumerate() {
+        let boundary = committed.boundary;
+        let lateral_key = key
+            .clone()
+            .then(cadmpeg_ir::identity_key!(".lateral-"))
+            .then(profile);
+        let profile_range = cadmpeg_ir::eval::nurbs_curve_parameter_domain(&boundary.start_nurbs)
+            .ok_or_else(|| staging(&"the profile has no domain"))?
+            .endpoints();
+        let mut vertices = Vec::new();
+        let mut rims = Vec::new();
+        for (cap, pcurve) in [&boundary.start_pcurve, &boundary.end_pcurve]
+            .into_iter()
+            .enumerate()
+        {
+            let suffix = cap_key(cap)
                 .then(cadmpeg_ir::identity_key!(".profile-"))
                 .then(profile);
-            let curve_id = if cap == 0 {
+            let curve = if cap == 0 {
                 committed.directrix.clone()
             } else {
-                let id = {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::CurveId::compose(
-                        &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
-                        suffix.clone(),
-                    ))
-                }?;
-                ir.geometry.curves.push(Curve {
-                    source_object: Some(association.clone()),
-                    ..Curve::new(
-                        id.clone(),
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                            boundary.end_nurbs.clone(),
-                        )),
-                    )
-                });
-                annotate_derived(annotations, &id);
-                id
-            };
-            let endpoint = if cap == 0 {
-                boundary.start_nurbs.control_points().first().copied()
-            } else {
-                boundary.end_nurbs.control_points().first().copied()
-            };
-            let Some(endpoint) = endpoint else {
-                return Err(format!(
-                    "extrusion cap staging: cap {cap} profile {profile} has no endpoint"
+                push_derived_curve(
+                    ir,
+                    annotations,
+                    suffix.clone(),
+                    boundary.end_nurbs.clone(),
+                    association,
                 )
-                .into());
             };
-            let point_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::PointId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
-                    suffix.clone(),
-                ))
-            }?;
-            let vertex_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::VertexId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
-                    suffix.clone(),
-                ))
-            }?;
-            let edge_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::EdgeId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "edge"),
-                    suffix.clone(),
-                ))
-            }?;
-            let loop_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::LoopId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "loop"),
-                    suffix.clone(),
-                ))
-            }?;
-            let coedge_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::CoedgeId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "coedge"),
-                    suffix.clone(),
-                ))
-            }?;
-            let pcurve_id = {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::PcurveId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "pcurve"),
-                    suffix.clone(),
-                ))
-            }?;
-            let pcurve = if cap == 0 {
-                &boundary.start_pcurve
-            } else {
-                &boundary.end_pcurve
-            };
-            let degree = usize::try_from(pcurve.degree).map_err(|error| {
-                format!(
-                    "extrusion cap staging: pcurve degree {}: {error}",
-                    pcurve.degree
+            let point = cadmpeg_ir::ids::PointId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
+                suffix.clone(),
+            );
+            let vertex = cadmpeg_ir::ids::VertexId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
+                suffix.clone(),
+            );
+            annotate_derived(annotations, &point);
+            annotate_derived(annotations, &vertex);
+            ir.geometry.points.push(Point::new(
+                point.clone(),
+                boundary.seam[cap],
+                Some(association.clone()),
+            ));
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
+            let edge = cadmpeg_ir::ids::EdgeId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "edge"),
+                suffix.clone(),
+            );
+            annotate_derived(annotations, &edge);
+            ir.geometry.edges.push(Edge {
+                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                    vertex.clone(),
+                    vertex.clone(),
+                )),
+                ..Edge::new(
+                    edge.clone(),
+                    cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some(profile_range))
+                        .map_err(|error| staging(&error))?,
                 )
-            })?;
-            let end_index = degree.checked_add(1)
-                .and_then(|order| pcurve.knots.len().checked_sub(order))
-                .ok_or_else(|| format!(
-                    "extrusion cap staging: pcurve knot count {} cannot supply degree {degree} support",
-                    pcurve.knots.len()
-                ))?;
-            let parameter_range = pcurve
-                .knots
-                .get(degree)
-                .copied()
-                .zip(pcurve.knots.get(end_index).copied())
-                .map(|(start, end)| [start, end])
-                .ok_or_else(|| format!(
-                    "extrusion cap staging: pcurve parameter range indexes {degree} and {end_index} exceed knot count {}",
-                    pcurve.knots.len()
-                ))?;
+            });
+            vertices.push(vertex);
+            rims.push(edge.clone());
+            if !extrusion.caps[cap] {
+                continue;
+            }
             let nurbs = PcurveNurbs::from_lanes(
                 pcurve.degree,
                 pcurve.knots.clone(),
@@ -3792,127 +3612,265 @@ fn stage_extrusion_caps(
                 pcurve.weights.clone(),
                 pcurve.periodic,
             )
-            .map_err(|error| format!("extrusion cap staging: {error}"))?;
-            let carrier =
-                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some(parameter_range))
-                    .map_err(|error| format!("extrusion cap staging: {error}"))?;
-            ir.geometry.points.push(Point::new(
-                point_id.clone(),
-                endpoint,
-                Some(association.clone()),
-            ));
-            ir.geometry
-                .vertices
-                .push(Vertex::new(vertex_id.clone(), point_id.clone()));
-            ir.geometry.edges.push(Edge {
-                ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                    vertex_id.clone(),
-                    vertex_id.clone(),
-                )),
-                ..Edge::new(edge_id.clone(), carrier)
-            });
-            ir.geometry.pcurves.push(Pcurve {
-                id: pcurve_id.clone(),
-                geometry: PcurveGeometry::Nurbs { nurbs },
-                metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
-                    None,
-                    Some(
-                        cadmpeg_ir::units::FiniteVector::new(parameter_range).ok_or_else(|| {
-                            format!(
-                                "extrusion cap staging: {}",
-                                cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_PARAMETER_RANGE
-                            )
-                        })?,
-                    ),
-                    None,
-                ),
-            });
-            ir.geometry.coedges.push(Coedge {
-                pcurves: vec![cadmpeg_ir::topology::PcurveUse {
-                    parameter_range: if cap == 0 {
-                        Some(
-                            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-                                parameter_range[1],
-                                parameter_range[0],
-                            ])
-                            .map_err(|error| format!("extrusion cap staging: {error}"))?,
-                        )
-                    } else {
-                        None
-                    },
-                    ..cadmpeg_ir::topology::PcurveUse::new(pcurve_id.clone())
-                }],
-                ..Coedge::new(
-                    coedge_id.clone(),
-                    loop_id.clone(),
-                    edge_id.clone(),
-                    coedge_id.clone(),
-                    if cap == 0 {
-                        Sense::Reversed
-                    } else {
-                        Sense::Forward
-                    },
-                )
-            });
-            ir.geometry.loops.push(Loop {
-                id: loop_id.clone(),
-                face: face_id.clone(),
-                boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                    cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
-                        .map_err(|error| format!("extrusion cap staging: {error}"))?,
-                ),
-            });
-            loop_ids.push(loop_id.clone());
-            for id in [
-                cadmpeg_ir::annotations::AnnotationKey::from(&point_id),
-                cadmpeg_ir::annotations::AnnotationKey::from(&vertex_id),
-                cadmpeg_ir::annotations::AnnotationKey::from(&edge_id),
-                cadmpeg_ir::annotations::AnnotationKey::from(&pcurve_id),
-                cadmpeg_ir::annotations::AnnotationKey::from(&coedge_id),
-                cadmpeg_ir::annotations::AnnotationKey::from(&loop_id),
-            ] {
-                annotate_derived(annotations, id);
-            }
+            .map_err(|error| staging(&error))?;
+            let face = cadmpeg_ir::ids::FaceId::compose(
+                &cadmpeg_ir::identity_namespace!("rhino", "object", "face"),
+                cap_key(cap),
+            );
+            let use_ = ExtrusionUse {
+                key: suffix.clone(),
+                edge,
+                pcurve: PcurveGeometry::Nurbs { nurbs },
+                range: profile_range,
+                against: cap == 0,
+            };
+            cap_loops[cap].push(push_extrusion_loop(
+                ir,
+                annotations,
+                suffix,
+                face,
+                vec![use_],
+            )?);
         }
+
+        let path_range = crate::extrusion::PATH_RANGE;
+        let [path_start, path_end] = path_range;
+        let seam_line = NurbsCurve::from_lanes(
+            1,
+            cadmpeg_ir::geometry::nurbs::linear_knots(path_range),
+            boundary.seam.map(FinitePoint3::get).to_vec(),
+            None,
+            false,
+        )
+        .map_err(|error| staging(&error))?;
+        let seam_curve = push_derived_curve(
+            ir,
+            annotations,
+            lateral_key.clone().then(cadmpeg_ir::identity_key!(".seam")),
+            seam_line,
+            association,
+        );
+        let seam = cadmpeg_ir::ids::EdgeId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "edge"),
+            lateral_key.clone().then(cadmpeg_ir::identity_key!(".seam")),
+        );
+        annotate_derived(annotations, &seam);
+        ir.geometry.edges.push(Edge {
+            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                vertices[0].clone(),
+                vertices[1].clone(),
+            )),
+            ..Edge::new(
+                seam.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(seam_curve), Some(path_range))
+                    .map_err(|error| staging(&error))?,
+            )
+        });
+        let [profile_start, profile_end] = profile_range;
+        let along_profile = (Point2::new(1.0, 0.0), profile_range);
+        let along_path = (Point2::new(0.0, 1.0), path_range);
+        let mut uses = Vec::new();
+        for (index, (edge, origin, (direction, range), against)) in [
+            (&rims[0], Point2::new(0.0, path_start), along_profile, false),
+            (&seam, Point2::new(profile_end, 0.0), along_path, false),
+            (&rims[1], Point2::new(0.0, path_end), along_profile, true),
+            (&seam, Point2::new(profile_start, 0.0), along_path, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            uses.push(ExtrusionUse {
+                key: lateral_key
+                    .clone()
+                    .then(cadmpeg_ir::identity_key!(".side-"))
+                    .then(index),
+                edge: edge.clone(),
+                pcurve: PcurveGeometry::Line(
+                    cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction)
+                        .map_err(|error| staging(&error))?,
+                ),
+                range,
+                against,
+            });
+        }
+        let face = cadmpeg_ir::ids::FaceId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "face"),
+            lateral_key.clone(),
+        );
+        let boundary_loop = push_extrusion_loop(ir, annotations, lateral_key, face.clone(), uses)?;
+        annotate_derived(annotations, &face);
         ir.geometry.faces.push(Face {
             color: display.color,
             ..Face::new(
-                face_id.clone(),
+                face,
                 shell_id.clone(),
-                surface_id.clone(),
-                if cap == 0 {
-                    Sense::Reversed
-                } else {
-                    Sense::Forward
-                },
-                cadmpeg_ir::topology::FaceLoops::unspecified(loop_ids),
+                surface,
+                Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::unspecified(vec![boundary_loop]),
             )
         });
-        annotate_derived(annotations, &surface_id);
-        annotate_derived(annotations, &face_id);
-        ir.geometry
-            .shells
-            .push(Shell::new(shell_id.clone(), region_id.clone()));
-        ir.geometry.regions.push(Region::new(
-            region_id.clone(),
-            body_id.clone(),
-            vec![shell_id.clone()],
-        ));
-        annotate_derived(annotations, &shell_id);
-        annotate_derived(annotations, &region_id);
-        region_ids.push(region_id);
     }
-    if region_ids.is_empty() {
-        return Err("extrusion cap staging: no enabled caps".to_string().into());
+    for (cap, loops) in cap_loops.into_iter().enumerate() {
+        if !extrusion.caps[cap] {
+            continue;
+        }
+        // The first profile is the outer one.
+        let mut loops = loops.into_iter();
+        let outer = loops
+            .next()
+            .ok_or_else(|| staging(&"the extrusion has no profile"))?;
+        let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(
+            extrusion.cap_normals[cap],
+            extrusion.cap_u_axes[cap],
+        )
+        .ok_or_else(|| staging(&"the cap normal and U axis form no orthonormal frame"))?;
+        let origin = FinitePoint3::new(extrusion.cap_origins[cap])
+            .ok_or_else(|| staging(&"the cap origin is not finite"))?;
+        let surface = cadmpeg_ir::ids::SurfaceId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+            cap_key(cap),
+        );
+        let face = cadmpeg_ir::ids::FaceId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "face"),
+            cap_key(cap),
+        );
+        annotate_derived(annotations, &surface);
+        annotate_derived(annotations, &face);
+        ir.geometry.surfaces.push(Surface {
+            source_object: Some(association.clone()),
+            ..Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
+                )),
+            )
+        });
+        ir.geometry.faces.push(Face {
+            color: display.color,
+            ..Face::new(
+                face,
+                shell_id.clone(),
+                surface,
+                face_sense(cap == 0),
+                cadmpeg_ir::topology::FaceLoops::classified(outer, loops.collect()),
+            )
+        });
     }
+    cadmpeg_ir::topology::radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
+    annotate_derived(annotations, &shell_id);
+    annotate_derived(annotations, &region_id);
+    annotate_derived(annotations, &body_id);
+    ir.geometry
+        .shells
+        .push(Shell::new(shell_id.clone(), region_id.clone()));
+    ir.geometry
+        .regions
+        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
     ir.geometry.bodies.push(Body {
         name: display.name.clone(),
         color: display.color,
         visible: display.visible,
-        ..Body::new(body_id.clone(), BodyKind::Sheet)
+        ..Body::new(
+            body_id.clone(),
+            if extrusion.caps == [true, true] {
+                BodyKind::Solid
+            } else {
+                BodyKind::Sheet
+            },
+        )
     });
-    annotate_derived(annotations, &body_id);
     Ok(body_id.to_string())
+}
+
+fn push_derived_curve(
+    ir: &mut CadIr,
+    annotations: &mut impl ExactnessTarget,
+    key: IdentityKey,
+    curve: NurbsCurve,
+    association: &SourceObjectAssociation,
+) -> cadmpeg_ir::ids::CurveId {
+    let id = cadmpeg_ir::ids::CurveId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
+        key,
+    );
+    annotate_derived(annotations, &id);
+    ir.geometry.curves.push(Curve {
+        source_object: Some(association.clone()),
+        ..Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        )
+    });
+    id
+}
+
+/// One use of an edge in a loop of an extrusion body, over `range` of its
+/// pcurve.
+struct ExtrusionUse {
+    key: IdentityKey,
+    edge: cadmpeg_ir::ids::EdgeId,
+    pcurve: PcurveGeometry,
+    range: [f64; 2],
+    against: bool,
+}
+
+fn push_extrusion_loop(
+    ir: &mut CadIr,
+    annotations: &mut impl ExactnessTarget,
+    key: IdentityKey,
+    face: cadmpeg_ir::ids::FaceId,
+    uses: Vec<ExtrusionUse>,
+) -> Result<cadmpeg_ir::ids::LoopId, CandidateError> {
+    let loop_id = cadmpeg_ir::ids::LoopId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "loop"),
+        key,
+    );
+    let mut ring = Vec::new();
+    for use_ in uses {
+        let coedge = cadmpeg_ir::ids::CoedgeId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "coedge"),
+            use_.key.clone(),
+        );
+        let pcurve = cadmpeg_ir::ids::PcurveId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "pcurve"),
+            use_.key,
+        );
+        annotate_derived(annotations, &coedge);
+        annotate_derived(annotations, &pcurve);
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve.clone(),
+            geometry: use_.pcurve,
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
+                None,
+                cadmpeg_ir::units::FiniteVector::new(use_.range),
+                None,
+            ),
+        });
+        ir.geometry.coedges.push(Coedge {
+            pcurves: vec![
+                cadmpeg_ir::topology::PcurveUse::over(pcurve, use_.range, use_.against)
+                    .map_err(|error| error.to_string())?,
+            ],
+            ..Coedge::new(
+                coedge.clone(),
+                loop_id.clone(),
+                use_.edge,
+                coedge.clone(),
+                face_sense(use_.against),
+            )
+        });
+        ring.push(coedge);
+    }
+    annotate_derived(annotations, &loop_id);
+    ir.geometry.loops.push(Loop {
+        id: loop_id.clone(),
+        face,
+        boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
+            cadmpeg_ir::topology::LoopRing::new(ring, Vec::new())
+                .map_err(|error| error.to_string())?,
+        ),
+    });
+    Ok(loop_id)
 }
 
 #[derive(Debug)]
@@ -4076,7 +4034,7 @@ fn stage_brep_carriers(
     } = input;
     let mut staged = BrepDraft::default();
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(staged.draft.geometry_mut());
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(staged.draft.geometry_mut());
     let mut c3 = HashMap::new();
     let mut surfaces = HashMap::new();
     let mut child_cause = None;
@@ -4372,12 +4330,7 @@ pub(crate) fn stage_brep(
     )?;
     staged.warnings.append(&mut pcurve_warnings);
     staged.draft.geometry_mut().pcurves = pcurves;
-    let body_id = {
-        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::BodyId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-            key.clone(),
-        ))
-    }?;
+    let body_id = unplaced::object_body_ids(&key).body;
     let mut vertex_ids = Vec::new();
 
     for (index, vertex) in raw.vertices.iter().enumerate() {
@@ -4426,7 +4379,10 @@ pub(crate) fn stage_brep(
             ))
         }?;
         let curve = c3.get(&resolved.edges[index].curve);
-        let range = edge_param_range(edge, curve.map(|curve| &curve.arcs));
+        let range = curve.map_or_else(
+            || edge.proxy_domain.0.get(),
+            |curve| spline_range(edge.proxy_domain, &curve.arcs),
+        );
         let vertices = edge_vertices(edge, &resolved.edges[index]);
         staged.draft.geometry_mut().edges.push(Edge {
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
@@ -4466,9 +4422,12 @@ pub(crate) fn stage_brep(
         )?);
     }
     if grouping.fallback {
-        staged.warnings.push(format_args!(
-            "Brep 3.3 region topology was not representable; incidence-derived shells used"
-        ));
+        staged.warnings.push_coded(
+            RhinoLossCode::TopologyBrepFallback,
+            format_args!(
+                "Brep 3.3 region topology was not representable; incidence-derived shells used"
+            ),
+        );
     }
     let mut face_ids = Vec::new();
     let mut pending_faces = Vec::new();
@@ -4491,14 +4450,7 @@ pub(crate) fn stage_brep(
         }?;
         pending_faces.push((
             id.clone(),
-            {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                    key.clone()
-                        .then(cadmpeg_ir::identity_key!(".component-"))
-                        .then(component),
-                ))
-            }?,
+            brep_shell_id(&key, component, grouping.fallback),
             surface,
             face_sense(face.reversed_surface),
             face.color.map(color),
@@ -4571,23 +4523,17 @@ pub(crate) fn stage_brep(
             };
             written_trims[*trim_index] = true;
             let mut pcurves = Vec::new();
-            if let Some(pcurve) = pcurve {
-                let [start, end] = trim.proxy_domain.0.get();
-                let endpoints = if trim.proxy_reversed == face_reversed {
-                    [start, end]
-                } else {
-                    [end, start]
-                };
-                let parameter_range = Some(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(endpoints)
-                        .map_err(|error| {
-                            crate::geometry_error::error(trim.source_range.start, error.to_string())
-                        })?,
+            if let Some((pcurve, range)) = pcurve {
+                pcurves.push(
+                    cadmpeg_ir::topology::PcurveUse::over(
+                        pcurve,
+                        range,
+                        trim.proxy_reversed != face_reversed,
+                    )
+                    .map_err(|error| {
+                        crate::geometry_error::error(trim.source_range.start, error.to_string())
+                    })?,
                 );
-                pcurves.push(cadmpeg_ir::topology::PcurveUse {
-                    parameter_range,
-                    ..cadmpeg_ir::topology::PcurveUse::new(pcurve)
-                });
             }
             staged.draft.geometry_mut().coedges.push(Coedge {
                 pcurves,
@@ -4640,22 +4586,8 @@ pub(crate) fn stage_brep(
 
     for (component, shell) in grouping.shells.iter().enumerate() {
         let region_label = shell.region;
-        let region_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                key.clone()
-                    .then(cadmpeg_ir::identity_key!(".slot-"))
-                    .then(region_label),
-            ))
-        }?;
-        let shell_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                key.clone()
-                    .then(cadmpeg_ir::identity_key!(".component-"))
-                    .then(component),
-            ))
-        }?;
+        let region_id = brep_region_id(&key, region_label, grouping.fallback);
+        let shell_id = brep_shell_id(&key, component, grouping.fallback);
         let mut shell_faces = Vec::new();
         for index in &shell.faces {
             shell_faces.push(face_ids[*index].clone());
@@ -4713,33 +4645,66 @@ pub(crate) fn stage_brep(
         staged.links.push(format!("{}", surface.id));
     }
     staged.links.push(format!("{body_id}"));
-    let derived_ids = {
+    let (derived_ids, inferred_ids) = {
         let geometry = staged.draft.geometry();
-        let mut ids = Vec::new();
+        let mut derived = Vec::new();
+        let mut inferred = Vec::new();
         macro_rules! append_ids {
-            ($field:ident) => {
+            ($target:expr, $field:ident) => {
                 for value in &geometry.$field {
-                    ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&value.id));
+                    $target.push(cadmpeg_ir::annotations::AnnotationKey::from(&value.id));
                 }
             };
         }
-        append_ids!(bodies);
-        append_ids!(regions);
-        append_ids!(shells);
-        append_ids!(faces);
-        append_ids!(loops);
-        append_ids!(coedges);
-        append_ids!(edges);
-        append_ids!(vertices);
-        append_ids!(points);
-        append_ids!(pcurves);
-        ids
+        append_ids!(derived, bodies);
+        if grouping.fallback {
+            append_ids!(inferred, regions);
+            append_ids!(inferred, shells);
+        } else {
+            append_ids!(derived, regions);
+            append_ids!(derived, shells);
+        }
+        append_ids!(derived, faces);
+        append_ids!(derived, loops);
+        append_ids!(derived, coedges);
+        append_ids!(derived, edges);
+        append_ids!(derived, vertices);
+        append_ids!(derived, points);
+        append_ids!(derived, pcurves);
+        (derived, inferred)
     };
     for id in derived_ids {
         staged.draft.exactness(id, Exactness::Derived);
     }
+    for id in inferred_ids {
+        staged.draft.exactness(id, Exactness::Inferred);
+    }
     scale_plane_pcurves(&mut staged, scale)?;
     Ok(staged)
+}
+
+fn brep_shell_id(key: &IdentityKey, component: usize, fallback: bool) -> cadmpeg_ir::ids::ShellId {
+    let prefix = if fallback {
+        cadmpeg_ir::identity_key!(".incidence-component-")
+    } else {
+        cadmpeg_ir::identity_key!(".component-")
+    };
+    cadmpeg_ir::ids::ShellId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
+        key.clone().then(prefix).then(component),
+    )
+}
+
+fn brep_region_id(key: &IdentityKey, region: usize, fallback: bool) -> cadmpeg_ir::ids::RegionId {
+    let prefix = if fallback {
+        cadmpeg_ir::identity_key!(".incidence-")
+    } else {
+        cadmpeg_ir::identity_key!(".slot-")
+    };
+    cadmpeg_ir::ids::RegionId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
+        key.clone().then(prefix).then(region),
+    )
 }
 
 fn face_loops(
@@ -4853,11 +4818,11 @@ fn scale_plane_pcurves(
     Ok(())
 }
 
-fn edge_param_range(edge: &crate::brep::RawBrepEdge, arcs: Option<&CoordinateArcs>) -> [f64; 2] {
-    edge.proxy_domain
+fn spline_range(domain: crate::settings::Interval, arcs: &CoordinateArcs) -> [f64; 2] {
+    domain
         .0
         .get()
-        .map(|parameter| arcs.map_or(parameter, |arcs| arcs.spline_parameter(parameter)))
+        .map(|parameter| arcs.spline_parameter(parameter))
 }
 
 fn edge_vertices(
@@ -4888,7 +4853,7 @@ fn coedge_sense(reversed_3d: bool, edge_proxy_reversed: bool, face_reversed: boo
 }
 
 fn stage_brep_procedural_surface(
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
     staged: &mut BrepDraft,
     index: usize,
     geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -4911,36 +4876,21 @@ fn stage_brep_procedural_surface(
         },
         |error| crate::geometry_error::GeometryError::unpositioned(error.to_string()),
     )?;
-    let surface_id = {
-        Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::SurfaceId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-            key.clone()
-                .then(cadmpeg_ir::identity_key!(".slot-"))
-                .then(index),
-        ))
-    }?;
-    staged.draft.geometry_mut().surfaces.push(Surface {
-        source_object: Some(context.association.clone()),
-        ..Surface::new(
-            surface_id.clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(geometry)),
-        )
-    });
-    let procedural_id = cadmpeg_ir::ids::ProceduralSurfaceId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "object", "procedural-surface"),
+    let (surface, procedure) = procedural_surface_records(
         key.then(cadmpeg_ir::identity_key!(".slot-")).then(index),
+        context.association,
+        geometry,
+        definition,
     );
-    procedural_admission
-        .add_surface(
-            staged.draft.geometry_mut(),
-            &surface_id,
-            ProceduralSurface::new(procedural_id.clone(), definition, None),
-        )?
-        .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))?;
+    let surface_id = surface.id.clone();
     staged.draft.exactness(&surface_id, Exactness::Derived);
-    staged.draft.exactness(&procedural_id, Exactness::Derived);
+    staged.draft.exactness(&procedure.id, Exactness::Derived);
     staged.links.push(surface_id.to_string());
-    staged.links.push(procedural_id.to_string());
+    staged.links.push(procedure.id.to_string());
+    staged.draft.geometry_mut().surfaces.push(surface);
+    procedural_admission
+        .add_surface(staged.draft.geometry_mut(), &surface_id, procedure)?
+        .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))?;
     Ok(surface_id)
 }
 
@@ -4966,7 +4916,8 @@ fn stage_curve_tree(
 }
 
 struct DecodedPcurves {
-    ids: HashMap<usize, cadmpeg_ir::ids::PcurveId>,
+    /// The pcurve of each trim, and the part of it that the trim uses.
+    ids: HashMap<usize, (cadmpeg_ir::ids::PcurveId, [f64; 2])>,
     values: Vec<Pcurve>,
     warnings: Diagnostics,
 }
@@ -4995,7 +4946,7 @@ fn decode_pcurves(
         }
     };
 
-    let mut decoded_slots = HashMap::<usize, Option<NurbsCurve>>::new();
+    let mut decoded_slots = HashMap::<usize, Option<(NurbsCurve, CoordinateArcs)>>::new();
     for (index, trim) in raw.trims.iter().enumerate() {
         if trim.trim_type == crate::brep::RawTrimKind::PointOnSurface {
             continue;
@@ -5007,48 +4958,43 @@ fn decode_pcurves(
         let nurbs = match decoded_slots.entry(trim_curve) {
             Entry::Occupied(slot) => slot.into_mut(),
             Entry::Vacant(slot) => {
-                let decoded =
-                    (|| -> Result<crate::nurbs_join::NurbsJoin, crate::geometry_error::GeometryError> {
-                        let child =
-                            raw.c2
-                                .get(trim_curve)
-                                .and_then(Option::as_ref)
-                                .ok_or_else(|| {
-                                    crate::geometry_error::error(
-                                        trim.source_range.start,
-                                        "trim C2 slot missing",
-                                    )
-                                })?;
-                        let decoded = child.decode_2d(ctx, data, archive)?;
-                        let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref()
-                        else {
-                            return Err(crate::geometry_error::error(
-                                trim.source_range.start,
-                                "C2 child is not a curve",
-                            ));
-                        };
-                        append_curve_warnings(
-                            ctx,
-                            &mut warnings,
-                            curve,
-                            format_args!("trim {index}"),
-                        )?;
-                        crate::nurbs_join::exact_nurbs(curve, trim.source_range.start)
-                    })();
+                let decoded = (|| -> Result<_, crate::geometry_error::GeometryError> {
+                    let child =
+                        raw.c2
+                            .get(trim_curve)
+                            .and_then(Option::as_ref)
+                            .ok_or_else(|| {
+                                crate::geometry_error::error(
+                                    trim.source_range.start,
+                                    "trim C2 slot missing",
+                                )
+                            })?;
+                    let decoded = child.decode_2d(ctx, data, archive)?;
+                    let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref() else {
+                        return Err(crate::geometry_error::error(
+                            trim.source_range.start,
+                            "C2 child is not a curve",
+                        ));
+                    };
+                    append_curve_warnings(ctx, &mut warnings, curve, format_args!("trim {index}"))?;
+                    let joined = crate::nurbs_join::exact_nurbs(curve, trim.source_range.start)?;
+                    Ok((joined, curve.arcs()))
+                })();
                 let joined = warnings.optional(
                     decoded,
                     crate::loss::RhinoLossCode::TrimPcurveDropped,
                     format_args!("trim {index} C2 omitted"),
                 )?;
-                slot.insert(joined.map(|joined| {
+                slot.insert(joined.map(|(joined, arcs)| {
                     warnings.append_prefixed(joined.warnings, format_args!("trim {index}"));
-                    joined.curve
+                    (joined.curve, arcs)
                 }))
             }
         };
-        let Some(nurbs) = nurbs else {
+        let Some((nurbs, arcs)) = nurbs else {
             continue;
         };
+        let range = spline_range(trim.proxy_domain, arcs);
         let surface = resolved
             .loops
             .get(trim_refs.loop_index)
@@ -5113,7 +5059,7 @@ fn decode_pcurves(
         let nurbs = match surface {
             Some(surface) => surface
                 .chart
-                .restate(ctx, nurbs, trim.proxy_domain.0.get())
+                .restate(ctx, nurbs, range)
                 .map_err(cadmpeg_core::CodecError::from)?,
             None => Some(nurbs),
         };
@@ -5129,12 +5075,12 @@ fn decode_pcurves(
             geometry: PcurveGeometry::Nurbs { nurbs },
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 Some(trim.proxy_reversed),
-                Some(trim.proxy_domain.0),
+                cadmpeg_ir::units::FiniteVector::new(range),
                 trim_refs.parameter_tolerance.fit(),
             ),
         });
 
-        ids.insert(index, id);
+        ids.insert(index, (id, range));
     }
     Ok(DecodedPcurves {
         ids,
@@ -5465,7 +5411,7 @@ fn transform_decoded_curve(
             .iter_mut()
             .try_for_each(|(_, child)| transform_decoded_curve(child, transform)),
         crate::decoded_curve::DecodedCurve::Leaf { geometry, .. } => {
-            transform_curve(geometry, transform)
+            transform_curve(geometry, transform).map(|_| ())
         }
     }
 }
@@ -5478,10 +5424,37 @@ fn placed_finite_point(transform: Transform, point: FinitePoint3) -> Result<Fini
         .ok_or_else(|| NON_FINITE_PLACEMENT.to_string())
 }
 
+/// Moves the range of each new edge on one of `circles` from the angle of the
+/// circle to the parameter of the spline that the circle became.
+fn restate_circle_ranges(
+    ir: &mut CadIr,
+    before: &ModelCheckpoint,
+    circles: &HashSet<cadmpeg_ir::ids::CurveId>,
+) -> Result<(), ReferenceFailure> {
+    let turn = crate::nurbs_join::full_turn(0)
+        .map_err(|error| ReferenceFailure::Semantic(error.to_string()))?;
+    let edges = before
+        .added_mut::<Edge>(ir)
+        .ok_or_else(|| "instance decode removed existing edges".to_string())?;
+    for edge in edges {
+        if !edge.curve().is_some_and(|curve| circles.contains(curve)) {
+            continue;
+        }
+        if let Some(range) = edge.param_range() {
+            let range = range.get().map(|angle| turn.parameter_from_even(angle));
+            let range =
+                cadmpeg_ir::topology::ParameterInterval::new(range).map_err(ToString::to_string)?;
+            edge.set_param_range(Some(range));
+        }
+    }
+    Ok(())
+}
+
+/// Places a curve, and states whether a circle became a spline.
 fn transform_curve(
     geometry: &mut CurveGeometry,
     transform: Transform,
-) -> Result<(), ReferenceFailure> {
+) -> Result<bool, ReferenceFailure> {
     let refused = |message: &str| ReferenceFailure::Semantic(message.to_owned());
     let not_convertible =
         || refused("analytic curve family has no exact general-affine instance conversion");
@@ -5522,8 +5495,10 @@ fn transform_curve(
         }
         (None, _) => return Err(not_convertible()),
     };
+    let splined = matches!(solved, SolvedCurveGeometry::Circle(_))
+        && matches!(placed, SolvedCurveGeometry::Nurbs(_));
     *geometry = CurveGeometry::Solved(placed);
-    Ok(())
+    Ok(splined)
 }
 
 fn place_procedural_surface(

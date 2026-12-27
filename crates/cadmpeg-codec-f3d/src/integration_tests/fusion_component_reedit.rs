@@ -28,7 +28,7 @@ fn features_made_on_a_component_after_a_later_one_stay_in_that_component() {
         include_bytes!("../../../../corpus/f3d/component_reedit_after_later_component.f3d")
             .to_vec(),
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let components = components(result.ir());
     let component = |name: &str| {

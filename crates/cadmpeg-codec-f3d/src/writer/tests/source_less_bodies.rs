@@ -479,7 +479,7 @@ fn generated_source_less_writes_two_independent_cube_bodies() {
             .rows()[0][3],
         30.0
     );
-    let report = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
+    let report = cadmpeg_check::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
@@ -554,17 +554,34 @@ fn generated_source_less_writes_typed_asm_history_graph() {
         f3d_native(preambleless_round_trip.ir()).asm_histories[0].history_entry_count(),
         None
     );
-    {
-        let mut native = f3d_native_mut(&mut source_less);
-        if let Some(preamble) = &mut native.asm_histories[0].preamble {
-            preamble.stream_size = 3;
-        }
-    }
+    let with_preamble = |edit: fn(&mut cadmpeg_f3d_native::history_records::AsmPreamble)| {
+        let mut edited = source_less.clone();
+        edit(
+            f3d_native_mut(&mut edited).asm_histories[0]
+                .preamble
+                .as_mut()
+                .expect("the history states its preamble"),
+        );
+        edited
+    };
+    let other_size = round_trip::write_and_decode(
+        &with_preamble(|preamble| preamble.stream_size = 3),
+        "a preamble that does not name the head state writes",
+        "a preamble that does not name the head state reads back",
+    );
+    assert_eq!(
+        f3d_native(other_size.ir())
+            .asm_histories
+            .iter()
+            .map(|history| (history.stream_size(), history.states()[0].state_id))
+            .collect::<Vec<_>>(),
+        [(Some(3), expected.states()[0].state_id)]
+    );
     crate::test_support::assert_written_with_loss(
-        &source_less,
+        &with_preamble(|preamble| preamble.history_entry_count = -1),
         None,
         "export/native.records-omitted",
-        "head state_id == stream_size and nonnegative history_entry_count",
+        "coherent doubly linked state chain",
     );
     let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let [actual] = crate::test_support::history::with_state_children(&encoded, round_trip.ir())

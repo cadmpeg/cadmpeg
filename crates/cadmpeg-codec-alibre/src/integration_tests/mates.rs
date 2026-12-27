@@ -182,7 +182,6 @@ fn selection(connector: &JointConnector) -> &OrderedSelection {
         selection
     }
     match connector {
-        JointConnector::Entity(selection) => selection,
         JointConnector::Axis(axis) => first(axis),
         JointConnector::Plane(plane) => first(plane),
         other => panic!("a connector on picks, found {other:?}"),
@@ -242,7 +241,26 @@ const BACK: &str = "[{512,0,1,0,3,BF}]";
 
 fn check_face(result: &DecodeResult, connector: &JointConnector, name: &str, element: &str) {
     check(result, connector, name, element);
-    assert!(matches!(connector, JointConnector::Entity(_)), "{element}");
+    match connector {
+        JointConnector::Plane(plane) => {
+            let value = plane.resolved.as_ref().expect("a resolved plane");
+            let (normal, origin) = (value.normal.as_raw(), value.origin.get());
+            let outward = if element == FRONT { -1.0 } else { 1.0 };
+            near([normal.x, normal.y, normal.z], [0.0, 0.0, outward], element);
+            assert!(
+                element == BACK && origin.z > 0.0 || element == FRONT && origin.z.abs() < 1e-9,
+                "{element}: {origin:?}"
+            );
+        }
+        JointConnector::Axis(axis) => {
+            let direction = axis.resolved.as_ref().expect("a resolved axis");
+            assert!(
+                (direction.direction.as_raw().z.abs() - 1.0).abs() < 1e-9,
+                "{element}"
+            );
+        }
+        other => panic!("{element}: a plane or an axis, found {other:?}"),
+    }
     assert!(
         matches!(pick(connector).target, PickTarget::Entity(_)),
         "{element}: {:?}",

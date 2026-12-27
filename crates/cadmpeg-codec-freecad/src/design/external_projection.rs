@@ -23,10 +23,10 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::sketch_curve::SketchCurve;
 
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::native::PropertyRecord;
 use crate::product::ParentMap;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 /// Minimum projected segment length in millimetres treated as a line rather
 /// than a degenerate point.

@@ -325,6 +325,9 @@ pub(crate) fn quantity(dimension: PmDcUnitDimension) -> Quantity {
         PmDcUnitDimension::Length => Quantity::LENGTH,
         PmDcUnitDimension::Angle => Quantity::ANGLE,
         PmDcUnitDimension::Dimensionless => Quantity::REAL,
+        PmDcUnitDimension::Force => crate::design::FORCE_QUANTITY,
+        PmDcUnitDimension::Mass => crate::design::MASS_QUANTITY,
+        PmDcUnitDimension::Time => crate::design::TIME_QUANTITY,
     }
 }
 

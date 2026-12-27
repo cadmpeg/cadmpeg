@@ -31,15 +31,13 @@ fn model(faces: &[(usize, &[usize])]) -> Topology {
                     });
                 let coedge: CoedgeId = id("coedge", geometry.coedges.len());
                 coedges.push(coedge.clone());
-                geometry.coedges.push(Coedge {
-                    id: coedge.clone(),
-                    owner_loop: id("loop", index),
-                    edge: id("edge", edge),
-                    radial_next: coedge,
-                    sense: Sense::Forward,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                geometry.coedges.push(Coedge::new(
+                    coedge.clone(),
+                    id("loop", index),
+                    id("edge", edge),
+                    coedge,
+                    Sense::Forward,
+                ));
             }
         }
         let boundary = match ring {
@@ -58,28 +56,23 @@ fn model(faces: &[(usize, &[usize])]) -> Topology {
             face: id("face", index),
             boundary,
         }));
-        geometry.faces.push(Face {
-            id: id("face", index),
-            shell: id("shell", *shell),
-            surface: id::<SurfaceId>("surface", index),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(loops),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        geometry.faces.push(Face::new(
+            id("face", index),
+            id("shell", *shell),
+            id::<SurfaceId>("surface", index),
+            Sense::Forward,
+            FaceLoops::unspecified(loops),
+        ));
     }
     geometry.edges = edges
         .iter()
         .enumerate()
         .map(|(index, [start, end])| Edge {
-            id: id::<EdgeId>("edge", index),
-            carrier: EdgeCarrier::Free,
             ends: Some(EdgeEnds::new(
                 id::<VertexId>("vertex", *start),
                 id("vertex", *end),
             )),
-            tolerance: None,
+            ..Edge::new(id::<EdgeId>("edge", index), EdgeCarrier::Free)
         })
         .collect();
     let shells = faces.iter().map(|(shell, _)| shell + 1).max().unwrap_or(0);

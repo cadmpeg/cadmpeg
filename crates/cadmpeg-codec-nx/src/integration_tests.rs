@@ -72,10 +72,13 @@ mod current_bodies;
 mod declared_bodies;
 mod deltas_source;
 mod dialect;
+mod edge_picks;
 mod enlarge;
 mod extract_face;
+mod extrude_spans;
 mod intersection;
 mod nurbs;
+mod operation_order;
 mod part_tolerances;
 mod skin_classes;
 mod swp104;
@@ -728,7 +731,7 @@ fn document_pipeline_retains_configurations_attributes_external_links_and_opaque
             );
         }
     }
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
         document.ir(),
         document.source_fidelity(),
     )

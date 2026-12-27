@@ -172,8 +172,7 @@ fn read_regions(
     }
     let work = ProfileGeometryWork::new();
     let scope_histories = HashMap::new();
-    let mut resolution =
-        planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
+    let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
     resolution.profile_curves = &selections;
     let own = crate::test_support::with_decode_context(|ctx| {
         let scoped = ExtrudeProfileResolution {
