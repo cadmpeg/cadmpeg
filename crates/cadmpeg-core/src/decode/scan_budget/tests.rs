@@ -249,3 +249,57 @@ fn scan_zstd_frame_of_many_compressed_blocks_is_complete_at_default_limits() {
     assert_eq!(output, plain);
     assert_eq!(consumed, compressed.len());
 }
+
+#[test]
+fn scan_space_id_overflow_reports_unsupported_and_latches_stop_reason() {
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    budget.next_space.set(usize::MAX);
+    let view_err = budget
+        .view(b"")
+        .expect_err("next_space overflow must be refused");
+    assert!(
+        matches!(view_err, StopReason::Unsupported(_)),
+        "expected Unsupported for exhausted space IDs, got {view_err:?}"
+    );
+    assert_eq!(budget.stop_reason(), Some(view_err));
+
+    let other = ScanBudget::new(ScanLimits::default(), &clock);
+    let mut reader = ScanReader::source(
+        View::over_space(b"a", SpaceId::from_index(usize::MAX)),
+        &other,
+    );
+    let observe_err = reader
+        .take(1)
+        .expect_err("observing SpaceId::MAX must be refused");
+    assert!(
+        matches!(observe_err, StopReason::Unsupported(_)),
+        "expected Unsupported when observing SpaceId::MAX, got {observe_err:?}"
+    );
+    assert_eq!(other.stop_reason(), Some(observe_err));
+}
+
+#[test]
+fn scan_inflate_releases_state_and_unused_step_bytes_from_retained() {
+    use std::io::Write;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(b"hi").expect("compress small payload");
+    let small = encoder.finish().expect("finish zlib");
+
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(
+        ScanLimits {
+            retained_bytes: 200 * 1024,
+            ..ScanLimits::default()
+        },
+        &clock,
+    );
+    for round in 0..3 {
+        let (output, consumed) = budget
+            .inflate(View::over_retained(&small), InflateFraming::Zlib)
+            .unwrap_or_else(|err| panic!("inflate round {round} failed: {err:?}"));
+        assert_eq!(output, b"hi");
+        assert_eq!(consumed, small.len());
+    }
+    assert_eq!(budget.retained.get(), 6);
+}
