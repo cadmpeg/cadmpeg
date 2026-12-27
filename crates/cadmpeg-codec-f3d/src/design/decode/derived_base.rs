@@ -10,22 +10,28 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::zeros_in;
-use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
+use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{
     is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
-    BODY_REFERENCE_LEN, REPEAT_FROM_END, TYPE_GUID,
+    BODY_REFERENCE_LEN, CONTEXT_TYPE_GUID, REPEAT_FROM_END, TYPE_GUID,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
-use std::collections::HashSet;
+use cadmpeg_ir::report::loss::LossNote;
+use std::collections::{BTreeMap, HashSet};
 
 use super::component_items::{local, names_any, registered};
+use super::external_derive::EXTERNAL_DERIVE_TYPE;
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame};
 use super::scopes::shared_frames::zero_run_end;
+use crate::loss::F3dLossCode;
 
 const MIRROR_COMPONENT: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
 const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
+
+/// The versions of the scope type whose frames store the owner after the body run.
+const RUN_VERSIONS: [u32; 6] = [2, 3, 6, 7, 8, 10];
 
 pub(crate) fn mark_derived_base_owners(
     scan: &ContainerScan,
@@ -96,10 +102,19 @@ pub(crate) fn mark_derived_base_owners(
     Ok(())
 }
 
+/// The timeline items that a body run can name as its owner.
+struct RunOwners {
+    mirrors: HashSet<u64>,
+    derives: HashSet<u64>,
+    /// The derived base scopes of one of [`RUN_VERSIONS`].
+    scopes: HashSet<u64>,
+}
+
 pub(crate) fn mark_derived_base_runs(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-) -> Result<(), CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
+    let mut losses = Vec::new();
     for entry in scan
         .entries
         .iter()
@@ -123,12 +138,22 @@ pub(crate) fn mark_derived_base_runs(
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
-        let mirrors = meta
-            .types
-            .iter()
-            .filter(|row| registered(row, MIRROR_COMPONENT, &[0]))
-            .flat_map(|row| row.entities.values().copied())
-            .collect::<HashSet<_>>();
+        let entities = |admits: &dyn Fn(&SegmentTypeData) -> bool| {
+            meta.types
+                .iter()
+                .filter(|row| admits(row))
+                .flat_map(|row| row.entities.values().copied())
+                .collect::<HashSet<_>>()
+        };
+        let owners = RunOwners {
+            mirrors: entities(&|row| registered(row, MIRROR_COMPONENT, &[0])),
+            derives: entities(&|row| {
+                row.module == DESIGN_MODULE_FUSION
+                    && (row.is_type(EXTERNAL_DERIVE_TYPE) || row.is_type(CONTEXT_TYPE_GUID))
+            }),
+            scopes: entities(&|row| registered(row, TYPE_GUID, &RUN_VERSIONS)),
+        };
+        let mut derived = BTreeMap::<u32, Vec<u32>>::new();
         let view = scan
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed(format_args!("entry {} not found", entry.name)))?;
@@ -140,20 +165,48 @@ pub(crate) fn mark_derived_base_runs(
                 continue;
             };
             if let Some(frame) = view.child(start, end) {
-                mark_run(scope, frame.window(), start, &mirrors);
+                if let Some(owner) = mark_run(scope, frame.window(), start, &owners) {
+                    derived.entry(owner).or_default().push(scope.record_index);
+                }
             }
         }
+        losses.extend(derived.into_iter().map(|(owner, scopes)| {
+            let scopes = scopes
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            F3dLossCode::FeatureDerivedBaseOwnerAssumed.note(format!(
+                "{stream}: the derived base scopes {scopes} are read as scopes of the derive record {owner}, which the reference after their body references names (DR-122)."
+            ))
+        }));
     }
-    Ok(())
+    Ok(losses)
 }
 
-fn mark_run(scope: &mut DesignParameterScope, frame: &[u8], start: usize, mirrors: &HashSet<u64>) {
-    scope.derived_base_run =
-        derived_base_run(frame, start).filter(|run| mirrors.contains(&u64::from(run.owner.value)));
+/// Reads the body run of `scope`. Returns its owner where that is a derive record.
+fn mark_run(
+    scope: &mut DesignParameterScope,
+    frame: &[u8],
+    start: usize,
+    owners: &RunOwners,
+) -> Option<u32> {
+    let mirrors = &owners.mirrors;
+    let derives = scope.derived_base_owner.is_none()
+        && owners.scopes.contains(&u64::from(scope.record_index));
+    let mut derive = None;
+    scope.derived_base_run = derived_base_run(frame, start).filter(|run| {
+        let owner = u64::from(run.owner.value);
+        if derives && owners.derives.contains(&owner) {
+            derive = Some(run.owner.value);
+        }
+        derive.is_some() || mirrors.contains(&owner)
+    });
     scope.component_unread = scope.derived_base_run.is_none()
         && scope.derived_base_owner.is_none()
         && can_change_bodies(scope)
         && names_any(frame, mirrors);
+    derive
 }
 
 fn derived_base_run(frame: &[u8], start: usize) -> Option<DesignDerivedBaseRun> {

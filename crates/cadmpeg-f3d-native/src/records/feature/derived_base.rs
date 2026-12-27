@@ -77,13 +77,24 @@ pub fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     u32::try_from(source.owner_record.value).ok()
 }
 
-pub fn derived_base_owners<'a>(
+/// The saved result bodies of the scopes that name each owner. `None` where
+/// no result body of one of them is read.
+pub fn owned_results<'a>(
     scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
-) -> std::collections::HashSet<(&'a str, u32)> {
-    scopes
-        .into_iter()
-        .filter_map(|scope| crate::ids::native_stream(&scope.id).zip(named_owner(scope)))
-        .collect()
+) -> std::collections::HashMap<(&'a str, u32), Option<Vec<u64>>> {
+    let mut owned = std::collections::HashMap::<_, Option<Vec<u64>>>::new();
+    for scope in scopes {
+        let Some(key) = crate::ids::native_stream(&scope.id).zip(named_owner(scope)) else {
+            continue;
+        };
+        let results = derived_base_results(scope);
+        let held = owned.entry(key).or_insert_with(|| Some(Vec::new()));
+        match held {
+            Some(held) if !results.is_empty() => held.extend(results),
+            _ => *held = None,
+        }
+    }
+    owned
 }
 
 fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {

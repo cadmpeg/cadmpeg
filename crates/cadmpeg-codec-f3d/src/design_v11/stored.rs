@@ -85,18 +85,7 @@ pub(super) fn base(
     if count == 0 {
         return None;
     }
-    let suffixes = stored
-        .body_entity_suffixes()
-        .map(|suffix| {
-            i64::try_from(suffix).map_or_else(
-                |_| {
-                    cadmpeg_core::text::NonBlankString::new(suffix.to_string())
-                        .map(|value| NativeOption::Text(Dimension::Literal(value)))
-                },
-                |value| Some(NativeOption::Integer(Dimension::Literal(value))),
-            )
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let suffixes = consumed::suffix_list(stored.body_entity_suffixes())?;
     source.unread.push(UNREAD_BODIES);
     Some(FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(
@@ -106,7 +95,7 @@ pub(super) fn base(
         marker: None,
         native_options: moved_options(stored.moved_bodies())
             .into_iter()
-            .chain([(consumed::suffix_option(), NativeOption::List(suffixes))])
+            .chain([(consumed::suffix_option(), suffixes)])
             .collect(),
         source_settings: NativeOptions::new(),
     })

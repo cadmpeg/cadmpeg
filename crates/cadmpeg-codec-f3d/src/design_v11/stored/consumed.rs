@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Base Features whose bodies a later timeline item consumes (§5.10).
+//! Stored features whose bodies the states give: Base Features whose bodies a
+//! later timeline item consumes, and derives whose scopes store the bodies (§5.10).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
@@ -15,8 +17,9 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::queries::state_view::StateBodies;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, Exactness};
 
+use super::super::exactness::{Mark, MarkOwner};
 use super::super::state_picks::refresh_native_loss;
 use super::super::states::Scope;
 use super::UNREAD_BODIES;
@@ -24,8 +27,26 @@ use crate::loss::F3dLossCode;
 
 pub(in crate::design_v11) type PairBodies = BTreeMap<(String, u64), Option<BodyId>>;
 
+/// The operand that the link of a derive of components leaves unread until the
+/// states give the bodies.
+pub(in crate::design_v11) const UNREAD_RESULTS: &str =
+    "the bodies of the derived base scopes that name the derive record";
+
+/// The message that `feature` leaves the bodies `operand` unread.
+pub(in crate::design_v11) fn unread_bodies(feature: &FeatureId, operand: &str) -> String {
+    format!("feature {feature}: the design operation does not state {operand}.")
+}
+
+/// A feature whose bodies are restated.
+struct Rest {
+    /// The native options that it keeps.
+    options: BTreeSet<String>,
+    /// Whether it is a link, which leaves other operands unread.
+    linked: bool,
+}
+
 #[derive(Default)]
-pub(crate) struct Restated(BTreeMap<FeatureId, BTreeSet<String>>);
+pub(crate) struct Restated(BTreeMap<FeatureId, Rest>);
 
 impl Restated {
     pub(crate) fn note(
@@ -35,13 +56,20 @@ impl Restated {
         cleared: &mut BTreeSet<FeatureId>,
     ) {
         let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
-        for (id, remaining) in &self.0 {
-            refresh_native_loss(losses, id, remaining);
-            let message =
-                format!("feature {id}: the design operation does not state {UNREAD_BODIES}.");
+        for (id, Rest { options, linked }) in &self.0 {
+            refresh_native_loss(losses, id, options);
+            let operand = if *linked {
+                UNREAD_RESULTS
+            } else {
+                UNREAD_BODIES
+            };
+            let message = unread_bodies(id, operand);
             losses.retain(|loss| loss.code != omitted || loss.message != message);
+            if *linked {
+                continue;
+            }
             incomplete.remove(id);
-            if remaining.is_empty() {
+            if options.is_empty() {
                 cleared.insert(id.clone());
             }
         }
@@ -53,6 +81,7 @@ pub(in crate::design_v11) fn restate(
     ir: &mut CadIr,
     scope: &Scope,
     pairs: &PairBodies,
+    marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Restated, CodecError> {
     let mut restated = Restated::default();
@@ -65,14 +94,21 @@ pub(in crate::design_v11) fn restate(
     } in found.into_iter().rev()
     {
         let operation = &mut ir.design.features[index].definition.operation;
-        let FeatureOperation::Native {
-            native_options,
-            source_settings,
-            ..
-        } = operation
-        else {
-            continue;
+        let (native_options, source_settings, origin) = match operation {
+            FeatureOperation::Native {
+                native_options,
+                source_settings,
+                ..
+            } => (native_options, source_settings, StoredOrigin::Base {}),
+            FeatureOperation::Stored {
+                native_options,
+                source_settings,
+                origin,
+                ..
+            } => (native_options, source_settings, origin.clone()),
+            _ => continue,
         };
+        let linked = matches!(origin, StoredOrigin::Linked(_));
         let mut native_options = std::mem::take(native_options);
         native_options.remove(&suffix_option());
         let remaining: BTreeSet<String> = native_options
@@ -82,7 +118,7 @@ pub(in crate::design_v11) fn restate(
         *operation = FeatureOperation::Stored {
             bodies: Some(bodies),
             tessellations: Vec::new(),
-            origin: StoredOrigin::Base {},
+            origin,
             source_settings: std::mem::take(source_settings),
             native_options,
         };
@@ -91,7 +127,20 @@ pub(in crate::design_v11) fn restate(
                 "feature {id}: no body-map pair names {suffixes}; the state after the feature adds as many other bodies, which are read as its results (DR-4190)"
             )));
         }
-        restated.0.insert(id, remaining);
+        if linked {
+            marks.push(Mark {
+                owner: MarkOwner::Feature(id.clone()),
+                field: "value.bodies".to_owned(),
+                exactness: Exactness::Inferred,
+            });
+        }
+        restated.0.insert(
+            id,
+            Rest {
+                options: remaining,
+                linked,
+            },
+        );
     }
     Ok(restated)
 }
@@ -206,12 +255,32 @@ fn selected(
     Some((bodies, assumed))
 }
 
-pub(super) fn suffix_option() -> CodecName {
+pub(in crate::design_v11) fn suffix_option() -> CodecName {
     cadmpeg_ir::codec_name!("f3d:body_entity_suffixes")
 }
 
+pub(in crate::design_v11) fn suffix_list(
+    suffixes: impl IntoIterator<Item = u64>,
+) -> Option<NativeOption> {
+    suffixes
+        .into_iter()
+        .map(|suffix| {
+            i64::try_from(suffix).map_or_else(
+                |_| {
+                    NonBlankString::new(suffix.to_string())
+                        .map(|value| NativeOption::Text(Dimension::Literal(value)))
+                },
+                |value| Some(NativeOption::Integer(Dimension::Literal(value))),
+            )
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(NativeOption::List)
+}
+
 pub(in crate::design_v11) fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
-    let FeatureOperation::Native { native_options, .. } = operation else {
+    let (FeatureOperation::Native { native_options, .. }
+    | FeatureOperation::Stored { native_options, .. }) = operation
+    else {
         return None;
     };
     let NativeOption::List(values) = native_options.get(&suffix_option())? else {

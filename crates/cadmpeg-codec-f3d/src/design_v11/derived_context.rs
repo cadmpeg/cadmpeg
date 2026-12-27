@@ -24,11 +24,12 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, Exactness};
 
 use super::exactness::{Mark, MarkOwner};
+use super::stored::consumed;
 use super::timeline::Projected;
 use crate::loss::F3dLossCode;
 use crate::xref::message_name;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::derived_base::derived_base_owners;
+use cadmpeg_f3d_native::records::feature::derived_base::owned_results;
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSourceKind,
 };
@@ -347,9 +348,11 @@ pub(super) fn linked(
     }
 }
 
-/// State the timeline item of each derive record without a derived base scope
-/// as a link that stores no bodies, and add it to `incomplete`. The item of a record
-/// that a derived base scope of `scopes` names as its owner stays native.
+/// State the timeline item of each derive record that names no derived base scope
+/// as a link, and add it to `incomplete`. The link stores no bodies where no scope of
+/// `scopes` names the record as its owner. Otherwise it names the result bodies of
+/// these scopes for [`super::stored::consumed::restate`], and the item stays native
+/// where the results of one of them are not read.
 pub(super) fn link_items(
     documents: &mut BTreeMap<String, Projected>,
     contexts: &Contexts<'_>,
@@ -357,7 +360,7 @@ pub(super) fn link_items(
     (marks, incomplete): (&mut Vec<Mark>, &mut BTreeSet<FeatureId>),
     losses: &mut Vec<LossNote>,
 ) {
-    let owners = derived_base_owners(scopes);
+    let owned = owned_results(scopes);
     for projected in documents.values_mut() {
         for feature in &mut projected.features {
             let FeatureOperation::Native {
@@ -368,23 +371,40 @@ pub(super) fn link_items(
             else {
                 continue;
             };
-            let Some(context) = projected
-                .items
-                .get(&feature.id)
-                .and_then(|(stream, record)| {
-                    let key = (stream.as_str(), u32::try_from(*record).ok()?);
-                    contexts.get(&key).filter(|_| !owners.contains(&key))
-                })
-                .filter(|context| context.record.scopes.is_empty())
+            let Some((context, results)) =
+                projected
+                    .items
+                    .get(&feature.id)
+                    .and_then(|(stream, record)| {
+                        let key = (stream.as_str(), u32::try_from(*record).ok()?);
+                        let context = contexts
+                            .get(&key)
+                            .filter(|context| context.record.scopes.is_empty())?;
+                        Some((context, owned.get(&key)))
+                    })
             else {
                 continue;
             };
+            let mut native_options = native_options.clone();
+            let bodies = match results {
+                None => None,
+                Some(Some(results)) => {
+                    if let Some(suffixes) = consumed::suffix_list(results.iter().copied()) {
+                        native_options.insert(consumed::suffix_option(), suffixes);
+                    }
+                    losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(
+                        consumed::unread_bodies(&feature.id, consumed::UNREAD_RESULTS),
+                    ));
+                    Some(Vec::new())
+                }
+                Some(None) => continue,
+            };
             let link = linked(context.record, &[]);
             feature.definition.operation = FeatureOperation::Stored {
-                bodies: None,
+                bodies,
                 tessellations: Vec::new(),
                 origin: link.origin,
-                native_options: native_options.clone(),
+                native_options,
                 source_settings: source_settings.clone(),
             };
             incomplete.insert(feature.id.clone());

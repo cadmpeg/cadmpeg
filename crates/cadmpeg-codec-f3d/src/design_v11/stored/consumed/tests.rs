@@ -36,7 +36,7 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
         });
     }
     let mut found = Vec::new();
-    let restated = restate(&ctx, ir, scope, &held, &mut found).unwrap();
+    let restated = restate(&ctx, ir, scope, &held, &mut Vec::new(), &mut found).unwrap();
     let mut losses = losses();
     restated.note(&mut losses, &mut BTreeSet::new(), &mut BTreeSet::new());
     losses.extend(found);

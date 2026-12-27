@@ -851,6 +851,9 @@ pub(crate) enum F3dLossCode {
     /// body in it. Records are read as naming one
     /// document, one of several definitions as that document, or none.
     FeatureDerivedSourceAssumed,
+    /// The reference after the body references of a derived base scope is read
+    /// as the derive record that owns the scope.
+    FeatureDerivedBaseOwnerAssumed,
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
@@ -2021,6 +2024,7 @@ impl F3dLossCode {
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
             Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
             Self::FeatureDerivedSourceAssumed => "feature.derived-source-assumed",
+            Self::FeatureDerivedBaseOwnerAssumed => "feature.derived-base-owner-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
             Self::FeatureSurfaceExtendMethodUnresolved => {
@@ -3003,6 +3007,7 @@ impl F3dLossCode {
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
             | Self::FeatureDerivedSourceAssumed
+            | Self::FeatureDerivedBaseOwnerAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3781,6 +3786,7 @@ impl F3dLossCode {
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
             | Self::FeatureDerivedSourceAssumed
+            | Self::FeatureDerivedBaseOwnerAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
