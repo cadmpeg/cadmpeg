@@ -5,6 +5,7 @@ use cadmpeg_container::compound::ledger::undecoded_streams;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::report::loss::LossNote;
@@ -105,20 +106,6 @@ impl<'a> AlibreContainer<'a> {
         self.snapshot.open(ctx, entry)
     }
 
-    /// The stream `name`, or `None` where the document can do without it: it
-    /// is absent or does not open. A resource limit ends the decode.
-    pub(crate) fn optional_stream(
-        &self,
-        ctx: &DecodeContext<'a>,
-        name: &str,
-    ) -> Result<Option<View<'a>>, CodecError> {
-        match self.stream(ctx, name) {
-            Ok(stream) => Ok(Some(stream)),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(None),
-        }
-    }
-
     /// The document GUID that the `VERSION` stream states, in upper case: the
     /// first GUID after the first bar of the stream. `None` when the stream is
     /// absent or states none.
@@ -126,8 +113,7 @@ impl<'a> AlibreContainer<'a> {
         &self,
         ctx: &DecodeContext<'a>,
     ) -> Result<Option<String>, CodecError> {
-        Ok(self
-            .optional_stream(ctx, VERSION_STREAM)?
+        Ok(readable(self.stream(ctx, VERSION_STREAM))?
             .and_then(|view| version_document_guid(view.window())))
     }
 

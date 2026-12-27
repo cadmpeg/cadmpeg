@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferMeasure, ChamferSize, Fillet, FilletProfile, FilletSet,
     FilletSize,
 };
+use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, PickDomain, Picks, Selection, SelectionRule,
 };
@@ -514,7 +515,6 @@ pub(super) fn hole(
         DepthTo, HoleBottom, HoleHead, HolePositions, HoleShape,
     };
     use cadmpeg_ir::design::ops::shared::Limit;
-    use cadmpeg_ir::design::options::Targets;
     if value.standard.is_some()
         || value.thread.is_some()
         || !value.series.is_empty()
@@ -522,16 +522,15 @@ pub(super) fn hole(
     {
         return Err(refuse("hole options are unsupported"));
     }
-    let target = match &value.targets {
+    // A hole without a read target is in the only body, or it is refused below.
+    let stated = value.targets.as_ref().filter(|targets| {
+        !matches!(targets, Targets::Selected(body)
+            if body.at == Anchor::Input && body.picks == Picks::Unread)
+    });
+    let target = match super::body_ops::targets(lineage, stated)?.as_deref() {
         None => None,
-        Some(targets) if *targets == Targets::unread(Anchor::Input) => None,
-        Some(Targets::Selected(selection)) => {
-            match super::body_ops::bodies(lineage, selection)?.as_slice() {
-                [body] => Some(body.clone()),
-                _ => return Err(refuse("hole requires one target body")),
-            }
-        }
-        Some(Targets::All) => return Err(refuse("hole targets every body")),
+        Some([body]) => Some(body.clone()),
+        Some(_) => return Err(refuse("hole requires one target body")),
     };
     let HolePositions::Placed(positions) = &value.positions else {
         return Err(refuse("hole positions are unsupported"));

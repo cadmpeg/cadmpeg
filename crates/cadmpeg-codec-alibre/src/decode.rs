@@ -10,6 +10,7 @@ use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -131,9 +132,8 @@ pub(crate) fn decode_part<'a>(
         },
         None => None,
     };
-    let own_version = container
-        .optional_stream(ctx, VERSION_STREAM)?
-        .and_then(crate::references::version);
+    let own_version =
+        readable(container.stream(ctx, VERSION_STREAM))?.and_then(crate::references::version);
     let expected_version_kind = if history
         .as_ref()
         .is_some_and(|h| h.parameters.iter().any(|p| p.name == "AD_Thickness"))
@@ -147,19 +147,19 @@ pub(crate) fn decode_part<'a>(
         .is_some_and(|record| record.is_carried_version(expected_version_kind));
     let prop_meta = parsed_part
         .as_ref()
-        .zip(container.optional_stream(ctx, PROPERTIES_STREAM)?)
+        .zip(readable(container.stream(ctx, PROPERTIES_STREAM))?)
         .and_then(|(part, stream)| {
             crate::properties::read_and_verify(stream, part, DocumentKind::Part)
         });
     let light_config_carried = parsed_part
         .as_ref()
-        .zip(container.optional_stream(ctx, LIGHT_CONFIGURATION_STREAM)?)
+        .zip(readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?)
         .is_some_and(|(part, stream)| {
             crate::light_config::is_carried(stream, part, DocumentKind::Part)
         });
     let hole_carried = history
         .as_ref()
-        .zip(container.optional_stream(ctx, HOLE_STREAM)?)
+        .zip(readable(container.stream(ctx, HOLE_STREAM))?)
         .is_some_and(|(history, stream)| crate::hole_stream::is_carried(stream, history));
     let step_props = parsed_part
         .as_ref()
@@ -182,9 +182,7 @@ pub(crate) fn decode_part<'a>(
             .map(crate::presentation::read)
             .unwrap_or_default(),
     };
-    let autograph = container
-        .optional_stream(ctx, AUTOGRAPH_STREAM)?
-        .and_then(Autograph::parse);
+    let autograph = readable(container.stream(ctx, AUTOGRAPH_STREAM))?.and_then(Autograph::parse);
     let autograph_read = autograph.is_some();
     let face_source = facts.wants_elements.then(|| autograph.clone()).flatten();
     let mut decoded = from_kernel(
@@ -204,8 +202,7 @@ pub(crate) fn decode_part<'a>(
         facts.elements.datums.extend(faces.datums);
         facts.elements.refused = faces.refused;
     }
-    let parameters_carried = container
-        .optional_stream(ctx, PARAMETER_STREAM)?
+    let parameters_carried = readable(container.stream(ctx, PARAMETER_STREAM))?
         .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
     let carried: Vec<&str> = [
         (AUTOGRAPH_STREAM, autograph_read),

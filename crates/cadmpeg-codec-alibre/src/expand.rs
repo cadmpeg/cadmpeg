@@ -8,6 +8,7 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
@@ -193,13 +194,10 @@ pub(crate) fn decode_assembly<'a>(
     }
     facts.configurations = configurations::stated(&part);
     let own = own_reference(ctx, container)?;
-    let prop_meta = container
-        .optional_stream(ctx, PROPERTIES_STREAM)?
-        .and_then(|stream| {
-            crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly)
-        });
-    let light_config_carried = container
-        .optional_stream(ctx, LIGHT_CONFIGURATION_STREAM)?
+    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?.and_then(|stream| {
+        crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly)
+    });
+    let light_config_carried = readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?
         .is_some_and(|stream| {
             crate::light_config::is_carried(stream, &part, DocumentKind::Assembly)
         });
@@ -222,9 +220,8 @@ pub(crate) fn decode_assembly<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    let constituents = container
-        .optional_stream(ctx, CONSTITUENTS_STREAM)?
-        .and_then(references::constituents);
+    let constituents =
+        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.and_then(references::constituents);
     let mut carried = Vec::new();
     if constituents
         .as_deref()
@@ -487,9 +484,7 @@ fn own_reference<'a>(
     ctx: &DecodeContext<'a>,
     container: &AlibreContainer<'a>,
 ) -> Result<Option<references::Record>, CodecError> {
-    Ok(container
-        .optional_stream(ctx, VERSION_STREAM)?
-        .and_then(references::version))
+    Ok(readable(container.stream(ctx, VERSION_STREAM))?.and_then(references::version))
 }
 
 fn reference_losses(

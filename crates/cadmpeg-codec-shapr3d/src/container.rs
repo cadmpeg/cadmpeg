@@ -7,6 +7,7 @@ use cadmpeg_core::container::{
     ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -72,19 +73,14 @@ pub(crate) fn detect_whole(
             Err(_) => Ok(Confidence::No),
         };
     }
-    let snapshot = match ArchiveSnapshot::new(ctx, root) {
-        Ok(snapshot) => snapshot,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Confidence::No),
+    let Some(snapshot) = readable(ArchiveSnapshot::new(ctx, root))? else {
+        return Ok(Confidence::No);
     };
     let Some(entry) = snapshot.entry(WORKSPACE_MEMBER) else {
         return Ok(Confidence::No);
     };
-    match probe_workspace_header(ctx, root, entry) {
-        Ok(_) => Ok(Confidence::High),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(Confidence::No),
-    }
+    let header = readable(probe_workspace_header(ctx, root, entry))?;
+    Ok(header.map_or(Confidence::No, |_| Confidence::High))
 }
 
 pub(crate) fn open<'a>(
