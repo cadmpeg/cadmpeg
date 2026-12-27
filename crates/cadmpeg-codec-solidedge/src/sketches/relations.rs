@@ -90,7 +90,7 @@ impl RelationCtx<'_, '_> {
                             .and_then(Shape::of_planar)
                     }),
                 Operand::Frame(entity) => Shape::of_frame(*entity),
-                _ => None,
+                Operand::Model(_) => None,
             },
             None,
             &dimensions::SavedGeometry,

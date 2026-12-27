@@ -31,7 +31,7 @@ fn dimension_doc(
     members.extend(
         extra
             .iter()
-            .filter(|(_, class, _)| *class == "CLSID_JDim")
+            .filter(|(_, class, _)| matches!(*class, "CLSID_JDim" | "CLSID_JLine2d"))
             .map(|(member, _, _)| *member),
     );
     objects.extend(extra);
