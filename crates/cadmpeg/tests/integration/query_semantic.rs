@@ -122,10 +122,7 @@ fn neutral(text: &str, refs: &[ParameterRef], measures: &[Measure]) -> Expressio
 }
 
 fn reference(key: &str) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id("parameter", key)),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id("parameter", key)))
 }
 
 fn length_parameter(
@@ -226,15 +223,7 @@ fn root_part(key: &str, label: &str) -> ProductDefinition {
 }
 
 fn solid(key: &str) -> Body {
-    Body {
-        unstated: None,
-        id: id("body", key),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-    }
+    Body::new(id("body", key), BodyKind::Solid)
 }
 
 fn with_bodies(base: StateBase, keys: &[&str]) -> StateContent {
@@ -754,16 +743,17 @@ fn dependents_follow_what_an_edit_invalidates() {
     let dir = tempfile::tempdir().unwrap();
     let mut document = dependents_document();
     document.design.evaluations.push(Evaluation {
-        id: id("evaluation", "stored"),
-        scope: id("product-definition", "part"),
         configuration: Some(id("configuration", "alt")),
-        of: Evaluated::State(after("base")),
-        status: EvaluationStatus::Current,
         content: Some(with_bodies(
             StateBase::Evaluation(id("evaluation", "pad")),
             &["stored"],
         )),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", "stored"),
+            id("product-definition", "part"),
+            Evaluated::State(after("base")),
+            EvaluationStatus::Current,
+        )
     });
     let path = save(dir.path(), "stored.cadir.json", document);
     let file = path.to_str().unwrap();
@@ -878,8 +868,8 @@ fn params_document() -> CadIr {
     wide.parameters.insert(
         depth,
         ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Number(real(45.0))),
+            ..ParameterOverride::new()
         },
     );
     let mut document = CadIr::empty();
@@ -943,7 +933,7 @@ fn features_document() -> CadIr {
         pad,
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let container_id: ContainerId = id("container", "timeline");
@@ -983,13 +973,14 @@ fn features_document() -> CadIr {
         configuration("off", &scope, "Off", off),
     ];
     document.design.evaluations = vec![Evaluation {
-        id: id("evaluation", "pad"),
-        scope: scope.clone(),
         configuration: Some(id("configuration", "base")),
-        of: Evaluated::State(after("pad")),
-        status: EvaluationStatus::Current,
         content: Some(with_bodies(StateBase::Empty, &["pad"])),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", "pad"),
+            scope.clone(),
+            Evaluated::State(after("pad")),
+            EvaluationStatus::Current,
+        )
     }];
     document.design.scopes = vec![scope_of(
         scope,
@@ -1041,31 +1032,33 @@ fn history_document() -> CadIr {
     let e1: EvaluationId = id("evaluation", "e1");
     document.design.evaluations = vec![
         Evaluation {
-            id: id("evaluation", "e0"),
-            scope: scope.clone(),
             configuration: Some(base.clone()),
-            of: Evaluated::Tool(id("feature", "f1")),
-            status: EvaluationStatus::Failed,
-            content: None,
-            native_ref: None,
+            ..Evaluation::new(
+                id("evaluation", "e0"),
+                scope.clone(),
+                Evaluated::Tool(id("feature", "f1")),
+                EvaluationStatus::Failed,
+            )
         },
         Evaluation {
-            id: e1.clone(),
-            scope: scope.clone(),
             configuration: Some(alt),
-            of: Evaluated::State(after("f1")),
-            status: EvaluationStatus::Current,
             content: Some(with_bodies(StateBase::Empty, &["h1"])),
-            native_ref: None,
+            ..Evaluation::new(
+                e1.clone(),
+                scope.clone(),
+                Evaluated::State(after("f1")),
+                EvaluationStatus::Current,
+            )
         },
         Evaluation {
-            id: id("evaluation", "e2"),
-            scope: scope.clone(),
             configuration: Some(base.clone()),
-            of: Evaluated::State(after("f2")),
-            status: EvaluationStatus::Current,
             content: Some(with_bodies(StateBase::Evaluation(e1), &["h2", "h3"])),
-            native_ref: None,
+            ..Evaluation::new(
+                id("evaluation", "e2"),
+                scope.clone(),
+                Evaluated::State(after("f2")),
+                EvaluationStatus::Current,
+            )
         },
     ];
     document.design.scopes = vec![scope_of(
@@ -1073,14 +1066,11 @@ fn history_document() -> CadIr {
         vec![container_id],
         Some(base),
         vec![CurrentState {
-            at: after("f1"),
             bodies: ["c1", "c2", "c3"]
                 .into_iter()
                 .map(|key| id::<BodyId>("body", key))
                 .collect(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(after("f1"), EvaluationStatus::Current)
         }],
     )];
     document
@@ -1198,48 +1188,42 @@ fn dependents_document() -> CadIr {
     ];
     document.design.evaluations = vec![
         Evaluation {
-            id: id("evaluation", "base"),
-            scope: scope.clone(),
             configuration: Some(id("configuration", "alt")),
-            of: Evaluated::State(after("base")),
-            status: EvaluationStatus::Current,
             content: Some(with_bodies(StateBase::Empty, &["base"])),
-            native_ref: None,
+            ..Evaluation::new(
+                id("evaluation", "base"),
+                scope.clone(),
+                Evaluated::State(after("base")),
+                EvaluationStatus::Current,
+            )
         },
         Evaluation {
-            id: id("evaluation", "pad"),
-            scope: scope.clone(),
             configuration: Some(id("configuration", "alt")),
-            of: Evaluated::State(after("pad")),
-            status: EvaluationStatus::Current,
             content: Some(with_bodies(StateBase::Empty, &["pad"])),
-            native_ref: None,
+            ..Evaluation::new(
+                id("evaluation", "pad"),
+                scope.clone(),
+                Evaluated::State(after("pad")),
+                EvaluationStatus::Current,
+            )
         },
     ];
     document.design.scopes = vec![scope_of(
         scope,
         vec![container_id],
         Some(id("configuration", "base")),
-        vec![CurrentState {
-            at: after("pad"),
-            bodies: Vec::new(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
-        }],
+        vec![CurrentState::new(after("pad"), EvaluationStatus::Current)],
     )];
     document
 }
 
 fn length_measure(at: Position) -> Measure {
     Measure {
-        kind: MeasureKind::Length,
-        of: MeasureTarget::Selection(Selection {
-            at: Anchor::Pinned(at),
-            picks: Picks::Unread,
-            native: None,
-        }),
         cached: Some(real(1.0)),
+        ..Measure::new(
+            MeasureKind::Length,
+            MeasureTarget::Selection(Selection::new(Anchor::Pinned(at), Picks::Unread)),
+        )
     }
 }
 
@@ -1411,10 +1395,7 @@ fn assembly_config_overrides_a_parent_selected_subassembly_configuration() {
         arm_occurrence,
         OccurrenceDesign {
             configuration: Some(ConfigurationRef::Local(arm_default.clone())),
-            arrangements: Vec::new(),
-            flexible: None,
-            grounded: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
     document.design.scopes[1].active_configuration = Some(arm_default);
@@ -1627,14 +1608,10 @@ fn nested_compact_assembly() -> CadIr {
         arm.id.clone(),
         OccurrenceOverride {
             nested: vec![NestedOverride {
-                path: OccurrencePath(vec![PathStep {
-                    occurrence: StepRef::Occurrence(bolt.id.clone()),
-                    configuration: None,
-                }]),
-                transform: None,
                 suppressed: Some(true),
-                visible: None,
-                representation: None,
+                ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                    bolt.id.clone(),
+                ))]))
             }],
             ..OccurrenceOverride::default()
         },
@@ -1721,15 +1698,7 @@ fn nested_history() -> CadIr {
 }
 
 fn stored_evaluation(key: &str, scope: ProductDefinitionId, of: Evaluated) -> Evaluation {
-    Evaluation {
-        id: id("evaluation", key),
-        scope,
-        configuration: None,
-        of,
-        status: EvaluationStatus::Current,
-        content: None,
-        native_ref: None,
-    }
+    Evaluation::new(id("evaluation", key), scope, of, EvaluationStatus::Current)
 }
 
 fn arrangement_suppressed_pad() -> CadIr {
@@ -1743,7 +1712,7 @@ fn arrangement_suppressed_pad() -> CadIr {
         pad,
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let mut document = CadIr::empty();
@@ -1757,13 +1726,14 @@ fn arrangement_suppressed_pad() -> CadIr {
     document.design.arrangements = vec![arrangement(scope.clone(), overrides)];
     document.design.configurations = vec![base];
     document.design.evaluations = vec![Evaluation {
-        id: id("evaluation", "pad"),
-        scope: scope.clone(),
         configuration: Some(id("configuration", "base")),
-        of: Evaluated::State(after("pad")),
-        status: EvaluationStatus::Stale,
         content: Some(with_bodies(StateBase::Empty, &["pad"])),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", "pad"),
+            scope.clone(),
+            Evaluated::State(after("pad")),
+            EvaluationStatus::Stale,
+        )
     }];
     document.design.scopes = vec![scope_of(
         scope,
@@ -1786,25 +1756,24 @@ fn active_arrangement_document() -> CadIr {
         ParameterOverride {
             expression: Some(neutral("7[mm]", &[], &[])),
             value: Some(ParameterValue::Number(real(7.0))),
+            ..ParameterOverride::new()
         },
     );
     overrides.features.insert(
         pad,
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     overrides.features.insert(
         tip,
         FeatureStateOverride {
-            suppressed: None,
-            definition: Some(FeatureDefinition {
-                operation: FeatureOperation::Spreadsheet(id("spreadsheet", "rules")),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            }),
+            definition: Some(FeatureDefinition::new(FeatureOperation::Spreadsheet(id(
+                "spreadsheet",
+                "rules",
+            )))),
+            ..FeatureStateOverride::new()
         },
     );
     let mut scope_record = scope_of(scope.clone(), vec![container_id], None, Vec::new());
@@ -1844,17 +1813,8 @@ fn active_arrangement_document() -> CadIr {
 
 fn arrangement(scope: ProductDefinitionId, overrides: Overrides) -> Arrangement {
     Arrangement {
-        id: id("arrangement", "posed"),
-        scope,
         name: Some(NonBlankString::new("Posed").unwrap()),
-        kind: None,
-        configuration: None,
-        overrides,
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        unstated: None,
-        native_ref: None,
+        ..Arrangement::new(id("arrangement", "posed"), scope, overrides)
     }
 }
 
