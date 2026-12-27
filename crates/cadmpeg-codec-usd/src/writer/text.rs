@@ -1180,6 +1180,7 @@ pub(super) fn push_real(out: &mut String, value: f64) {
     push_float(out, value);
 }
 
+#[cfg(test)]
 pub(super) fn real32(value: f32) -> String {
     let mut out = String::new();
     push_real32(&mut out, value);

@@ -18,7 +18,7 @@ pub(crate) const SURFACE_IDS: &[&str] = &[
     "ND_standard_surface_surfaceshader_100",
     "ND_UsdPreviewSurface_surfaceshader",
 ];
-/// The MaterialX surface shaders whose inputs the model reads.
+/// The `MaterialX` surface shaders whose inputs the model reads.
 pub(crate) const MATERIALX_SURFACES: &[&str] = &[
     OPEN_PBR_SURFACE,
     "ND_standard_surface_surfaceshader",
