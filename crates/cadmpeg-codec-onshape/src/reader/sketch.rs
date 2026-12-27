@@ -1285,9 +1285,7 @@ fn constraint_row(
             if !on_sketch_origin([u, v]) {
                 return Err("the model origin lies off the sketch origin".into());
             }
-            if f64::midpoint(a.u, b.u).abs() > POINT_U_TOLERANCE
-                || f64::midpoint(a.v, b.v).abs() > POINT_V_TOLERANCE
-            {
+            if !on_sketch_origin([f64::midpoint(a.u, b.u), f64::midpoint(a.v, b.v)]) {
                 return Err(
                     "the line centered on the origin is not centered in the solved sketch".into(),
                 );
