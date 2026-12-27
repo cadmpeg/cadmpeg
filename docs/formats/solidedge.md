@@ -3817,6 +3817,7 @@ terminal zero byte. After the name, these slots hold object identifiers:
 | ---: | --- |
 | 40 | source feature |
 | 68 | face topology proxy |
+| 96 | side `Double Value Object` |
 | 124 | distance dimension |
 
 The source must have class `CLSID_JMPart` or `CLSID_JMConstruction`.
@@ -3827,10 +3828,13 @@ charges `feature.construction-offset-unread`. The feature has unstated
 members when an operand is unresolved or the face selection is incomplete
 (§7.6). An incomplete face selection charges `feature.selection-unread`. The
 reader retains the source and proxy as a native selection. It reads the
-dimension in metres as the offset distance along the surface normals and
-the operation as a copy offset. This reading charges
-`feature.construction-offset-assumed`: the output closure remains unresolved,
-and so does face membership when the face selection is incomplete.
+dimension in metres as the offset distance and the operation as a copy
+offset. Side `1` offsets the faces against their outward normals. The decoder
+reads side `2` along them, as the extent side of §6.2. A distance of zero
+copies the faces in place, and the side then has no effect. When the side does
+not read, the decoder states the offset along the outward normals. This reading
+charges `feature.construction-offset-assumed`: the output closure remains
+unresolved, and so does face membership when the face selection is incomplete.
 
 A construction object with the counted ASCII function name
 `JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold
