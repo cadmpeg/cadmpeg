@@ -317,7 +317,7 @@ impl AxisMaskCylinder {
         use crate::layout::b2_axis_mask_cylinder_header as header;
         let mask = *payload.get(header::ZERO_MASK)?;
         (mask >> 6 == 0).then_some(())?;
-        let origin = Cursor::new_at(payload, header::ORIGIN)?.point3()?;
+        let origin = Cursor::new_at(payload, 0)?.point3()?;
         let mut view = View::over_retained(payload);
         view.seek(header::LEN)?;
         let mut components = [0.0; 6];

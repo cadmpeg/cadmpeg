@@ -548,9 +548,8 @@ mod tests {
 
     #[test]
     fn an_offset_of_an_offset_lies_at_the_sum_of_the_distances() {
-        use cadmpeg_ir::geometry::procedural_surfaces::{
-            OffsetSurfaceConstruction, ProceduralSurfaceDefinition,
-        };
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
         use cadmpeg_ir::geometry::{ProceduralSurface, Surface};
         use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
         use cadmpeg_ir::scalar::FiniteReal;
