@@ -2,6 +2,7 @@
 //! Decode the boundary-settings record a `SurfacePatch` scope references once
 //! per boundary component.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::feature::surface_ops::{
@@ -157,10 +158,9 @@ pub(super) fn surface_patch_selection(
     let mut cursor = parsed!(start.checked_add(prefix::LEN));
     let settings = parsed!(local_references(ctx, frame, &mut cursor, settings_count)?);
     let (zero_run, count_at, interior_len) = interior;
-    if !zero_bytes(
+    if !zeros_in(
         frame,
-        parsed!(cursor.checked_add(zero_run)),
-        parsed!(cursor.checked_add(count_at)),
+        parsed!(cursor.checked_add(zero_run))..parsed!(cursor.checked_add(count_at)),
     ) {
         return Ok(None);
     }
@@ -171,10 +171,9 @@ pub(super) fn surface_patch_selection(
     cursor = parsed!(cursor.checked_add(interior_len));
     let interior_groups = parsed!(local_references(ctx, frame, &mut cursor, interior_count)?);
     let (zero_run, tool_len) = tool;
-    if !zero_bytes(
+    if !zeros_in(
         frame,
-        parsed!(cursor.checked_add(zero_run)),
-        parsed!(cursor.checked_add(tool_len)),
+        parsed!(cursor.checked_add(zero_run))..parsed!(cursor.checked_add(tool_len)),
     ) {
         return Ok(None);
     }
@@ -185,12 +184,6 @@ pub(super) fn surface_patch_selection(
         interior_groups,
         tool_body,
     }))
-}
-
-fn zero_bytes(frame: &[u8], start: usize, end: usize) -> bool {
-    frame
-        .get(start..end)
-        .is_some_and(|run| run.iter().all(|byte| *byte == 0))
 }
 
 fn local_reference(frame: &[u8], cursor: &mut usize) -> Option<u32> {

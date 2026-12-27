@@ -18,13 +18,13 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 
 use super::contour_controls::Reader;
 use super::{option_key, positive, VariableObjects};
-use crate::extents::ScalarSlot::Measure;
 use crate::extents::{named_of_class, optional_slot, profile_selection, slot, FeatureSlots};
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::attached_contour_slots as slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS};
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::ScalarSlot::Measure;
 
 const FUNCTION: &str = "JMContourFlangeFunction";
 const EPS_ATTACHMENT: f64 = 1e-6;

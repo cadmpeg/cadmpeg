@@ -46,18 +46,19 @@
 //! [`DialectMatch`] even though no decode report exists.
 
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::parse::schema_identifier::split_schema_identifier;
 use crate::parse::Exchange;
 use cadmpeg_core::dialect::{Admission, DialectId, DialectLayers, DialectMatch, Grammar};
+use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
 
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
 use self::registry_ids::{
-    FORMAT, STEP_AP242, STEP_AP242_BO_MODEL_XML, STEP_AP242_DOMAIN_MODEL_XML, STEP_AP242_E2,
-    STEP_PART26_HDF5, STEP_PART28_XML, STEP_UNKNOWN,
+    FORMAT, STEP_AP203_E1, STEP_AP203_E2, STEP_AP214, STEP_AP242, STEP_AP242_BO_MODEL_XML,
+    STEP_AP242_DOMAIN_MODEL_XML, STEP_AP242_E1, STEP_AP242_E2, STEP_AP242_E3, STEP_PART26_HDF5,
+    STEP_PART28_XML, STEP_UNKNOWN,
 };
 
 const DECLARED_FILE_SCHEMA_IDENTIFIER: &str = "file_schema_identifier";
@@ -364,13 +365,13 @@ pub(crate) fn schema_edition_loss(
 /// schema/unit/context agreement, conflict policy, and retention of both source
 /// graphs.
 pub(crate) fn refuse_alternate_encoding(bytes: &[u8]) -> Result<(), CodecError> {
-    let encoding = if crate::codec::is_part26_hdf5(bytes) {
+    let encoding = if crate::encodings::is_part26_hdf5(bytes) {
         AlternateEncoding::Part26Hdf5
-    } else if crate::codec::is_part28_xml(bytes) {
+    } else if crate::encodings::is_part28_xml(bytes) {
         AlternateEncoding::Part28Xml
-    } else if crate::codec::is_ap242_bo_model_xml(bytes) {
+    } else if crate::encodings::is_ap242_bo_model_xml(bytes) {
         AlternateEncoding::Ap242BoModelXml
-    } else if crate::codec::is_ap242_domain_model_xml(bytes) {
+    } else if crate::encodings::is_ap242_domain_model_xml(bytes) {
         AlternateEncoding::Ap242DomainModelXml
     } else {
         return Ok(());
@@ -379,6 +380,160 @@ pub(crate) fn refuse_alternate_encoding(bytes: &[u8]) -> Result<(), CodecError> 
         dialects: Box::new(DialectLayers::of(encoding.refused_match())),
         message: encoding.refusal_message().into(),
     })
+}
+
+/// STEP application-protocol targets supported by the Part 21 writer.
+///
+/// The AP242 edition number and the long-form schema revision are distinct:
+/// editions 1, 2, and 3 use long-form revisions 1, 3, and 4 respectively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StepSchema {
+    /// AP203 edition 1 `CONFIG_CONTROL_DESIGN`.
+    Ap203Edition1,
+    /// AP203 edition 2 modular long form.
+    Ap203Edition2,
+    /// AP214 `AUTOMOTIVE_DESIGN`.
+    Ap214,
+    /// AP242 edition 1 modular long form.
+    Ap242Edition1,
+    /// AP242 edition 2 modular long form.
+    Ap242Edition2,
+    /// AP242 edition 3 modular long form.
+    Ap242Edition3,
+}
+
+macro_rules! writer_vocabulary {
+    ($(#[$all_meta:meta])* $count:literal; $($variant:ident),+ $(,)?) => {
+        $(#[$all_meta])*
+        pub(crate) const ALL: [Self; $count] = [$(Self::$variant),+];
+        pub(crate) const TARGETS: &'static [TargetDescriptor] = &[
+            $(Self::$variant.descriptor()),+
+        ];
+        pub(crate) const fn from_target_index(index: usize) -> Option<Self> {
+            if index < Self::ALL.len() {
+                Some(Self::ALL[index])
+            } else {
+                None
+            }
+        }
+    };
+}
+
+impl StepSchema {
+    writer_vocabulary!(
+        /// Every schema the Part 21 writer can emit, and so every row of the
+        /// synthesis catalog. The same invocation projects the generic encoder
+        /// catalog, so adding a typed schema cannot omit its target descriptor.
+        /// Every row names the exact `FILE_SCHEMA` declaration this enum writes;
+        /// AP214 is the cross-format default.
+        6;
+        Ap203Edition1,
+        Ap203Edition2,
+        Ap214,
+        Ap242Edition1,
+        Ap242Edition2,
+        Ap242Edition3,
+    );
+
+    pub(crate) const DEFAULT_INDEX: usize = 2;
+    pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
+
+    /// Exact schema identifier written in `FILE_SCHEMA`.
+    pub const fn file_schema(self) -> &'static str {
+        match self {
+            Self::Ap203Edition1 => "CONFIG_CONTROL_DESIGN",
+            Self::Ap203Edition2 => "AP203_CONFIGURATION_CONTROLLED_3D_DESIGN_OF_MECHANICAL_PARTS_AND_ASSEMBLIES_MIM_LF { 1 0 10303 403 2 1 2 }",
+            Self::Ap214 => "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+            Self::Ap242Edition1 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }",
+            Self::Ap242Edition2 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 3 1 4 }",
+            Self::Ap242Edition3 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }",
+        }
+    }
+
+    pub(crate) const fn id(self) -> DialectId {
+        match self {
+            Self::Ap203Edition1 => STEP_AP203_E1,
+            Self::Ap203Edition2 => STEP_AP203_E2,
+            Self::Ap214 => STEP_AP214,
+            Self::Ap242Edition1 => STEP_AP242_E1,
+            Self::Ap242Edition2 => STEP_AP242_E2,
+            Self::Ap242Edition3 => STEP_AP242_E3,
+        }
+    }
+
+    /// The typed write-target catalog row for this schema.
+    #[must_use]
+    pub const fn descriptor(self) -> TargetDescriptor {
+        let aliases = match self {
+            Self::Ap203Edition1 => &["ap203e1"].as_slice(),
+            Self::Ap203Edition2 => &["ap203e2"].as_slice(),
+            Self::Ap214 => &["ap214"].as_slice(),
+            Self::Ap242Edition1 => &["ap242e1"].as_slice(),
+            Self::Ap242Edition2 => &["ap242e2"].as_slice(),
+            Self::Ap242Edition3 => &["ap242e3"].as_slice(),
+        };
+        TargetDescriptor {
+            id: self.id(),
+            aliases,
+        }
+    }
+
+    pub(crate) const fn supports_tessellation(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    pub(crate) const fn supports_semantic_pmi(self) -> bool {
+        self.supports_tessellation()
+    }
+
+    /// Whether the schema holds `cartesian_transformation_operator_3d`.
+    pub(crate) const fn supports_operator_3d(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    pub(crate) const fn supports_visibility(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    /// Whether the schema holds `document_file` and the assignments that link
+    /// an external file to product data.
+    pub(crate) const fn supports_external_files(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    pub(crate) const fn application_protocol(self) -> (&'static str, &'static str, i32) {
+        match self {
+            Self::Ap203Edition1 => (
+                "configuration controlled 3d designs of mechanical parts and assemblies",
+                "config_control_design",
+                1994,
+            ),
+            Self::Ap203Edition2 => (
+                "configuration controlled 3d designs of mechanical parts and assemblies",
+                "ap203_configuration_controlled_3d_design_of_mechanical_parts_and_assemblies",
+                2011,
+            ),
+            Self::Ap214 => ("automotive design", "automotive_design", 2000),
+            Self::Ap242Edition1 => (
+                "managed model based 3d engineering",
+                "ap242_managed_model_based_3d_engineering",
+                2014,
+            ),
+            Self::Ap242Edition2 => (
+                "managed model based 3d engineering",
+                "ap242_managed_model_based_3d_engineering",
+                2020,
+            ),
+            Self::Ap242Edition3 => (
+                "managed model based 3d engineering",
+                "ap242_managed_model_based_3d_engineering",
+                2022,
+            ),
+        }
+    }
 }
 
 #[cfg(test)]

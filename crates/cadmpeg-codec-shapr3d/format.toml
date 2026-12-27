@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "shapr3d"
+name = "Shapr3D"
+scopes = ["shapr", "shapr3d"]
+codec = "Shapr3dCodec"
+extensions = ["shapr"]

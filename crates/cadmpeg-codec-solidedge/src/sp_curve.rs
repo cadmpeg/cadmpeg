@@ -15,12 +15,11 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_parasolid::geometry::nurbs::{self, BCurve};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
+use cadmpeg_parasolid::xt::carrier::offset::{model_support_parameters, solved_surface_parameters};
 
 use crate::carrier;
 use crate::carrier::Nodes;
 use crate::geometry;
-
-const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 pub(crate) const FIT_TOLERANCE_MM: f64 = 1.0e-4;
 
@@ -58,11 +57,7 @@ pub(crate) fn locate<'a>(
             if basis.kind() != kind::SP_CURVE {
                 return None;
             }
-            let range = (stated.kind() == kind::TRIMMED_CURVE)
-                .then(|| Some([stated.real("parm_1")?, stated.real("parm_2")?]))
-                .flatten()
-                .map(|[a, b]| [a.min(b), a.max(b)])
-                .filter(|[low, high]| low.is_finite() && high.is_finite() && low < high);
+            let range = geometry::trim_limits(*stated).map(ascending);
             Some((basis, stated.index(), range))
         })
 }
@@ -78,36 +73,41 @@ pub(crate) fn edge_sample(
     if basis.kind() != kind::SP_CURVE {
         return Ok(None);
     }
-    let range = if source.kind() == kind::TRIMMED_CURVE {
-        let Some([a, b]) = source
-            .real("parm_1")
-            .zip(source.real("parm_2"))
-            .map(|(a, b)| [a, b])
-        else {
-            return Ok(None);
-        };
-        if !a.is_finite() || !b.is_finite() || a == b {
-            return Ok(None);
-        }
-        Some([a.min(b), a.max(b)])
-    } else {
-        None
-    };
+    let range = geometry::trim_limits(source).map(ascending);
+    if source.kind() == kind::TRIMMED_CURVE && range.is_none() {
+        return Ok(None);
+    }
     sample(ctx, nodes, basis, range, target, model)
 }
 
-fn ir_parameters(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<FinitePoint2> {
-    let point = match surface {
-        SolvedSurfaceGeometry::Plane(_) => Point2::new(uv.u * MM_PER_METRE, uv.v * MM_PER_METRE),
-        SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
-            Point2::new(uv.u, uv.v * MM_PER_METRE)
-        }
-        SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Nurbs(_) => uv,
-        _ => return None,
-    };
-    FinitePoint2::new(point)
+pub(crate) fn ascending([a, b]: [f64; 2]) -> [f64; 2] {
+    [a.min(b), a.max(b)]
+}
+
+/// The curve that `sp` states in the serialized parameters of its surface.
+fn stored_pcurve(nodes: &Nodes<'_>, sp: Node<'_>) -> Option<PcurveNurbs> {
+    match nurbs::b_curve_of(nodes, *nodes.get(&sp.pointer("b_curve")?)?)? {
+        BCurve::Planar(curve) => Some(curve),
+        BCurve::Spatial(_) => None,
+    }
+}
+
+/// The curve of `sp` in the parameters of the model surface `surface`. Absent
+/// when that surface has no parameter map.
+pub(crate) fn model_pcurve(
+    nodes: &Nodes<'_>,
+    sp: Node<'_>,
+    index: &ModelIndex<'_>,
+    surface: &SurfaceId,
+) -> Option<PcurveNurbs> {
+    let mut pcurve = stored_pcurve(nodes, sp)?;
+    pcurve
+        .try_map_control_points_in_place(|point| {
+            let uv = point.get();
+            model_support_parameters(index, surface, [uv.u, uv.v]).ok_or(())
+        })
+        .ok()?;
+    Some(pcurve)
 }
 
 pub(crate) fn sample(
@@ -122,17 +122,15 @@ pub(crate) fn sample(
         .pointer("surface")
         .and_then(|index| nodes.get(&index).copied())
         .and_then(|node| carrier::surface(nodes, node));
-    let Some(BCurve::Planar(stored)) = sp
-        .pointer("b_curve")
-        .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| nurbs::b_curve_of(nodes, node))
-    else {
-        return Ok(None);
-    };
-    let mut pcurve = stored;
     if let Some(SurfaceGeometry::Solved(support)) = support {
+        let Some(mut pcurve) = stored_pcurve(nodes, sp) else {
+            return Ok(None);
+        };
         if pcurve
-            .try_map_control_points_in_place(|point| ir_parameters(&support, point.get()).ok_or(()))
+            .try_map_control_points_in_place(|point| {
+                let uv = point.get();
+                solved_surface_parameters(&support, [uv.u, uv.v]).ok_or(())
+            })
             .is_err()
         {
             return Ok(None);
@@ -142,20 +140,9 @@ pub(crate) fn sample(
     let Some((index, surface)) = model else {
         return Ok(None);
     };
-    if pcurve
-        .try_map_control_points_in_place(|point| {
-            let uv = point.get();
-            cadmpeg_parasolid::xt::carrier::offset::model_support_parameters(
-                index,
-                surface,
-                [uv.u, uv.v],
-            )
-            .ok_or(())
-        })
-        .is_err()
-    {
+    let Some(pcurve) = model_pcurve(nodes, sp, index, surface) else {
         return Ok(None);
-    }
+    };
     sample_polyline(ctx, &pcurve, range, target, true, |uv| {
         let point =
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(
@@ -202,12 +189,7 @@ pub(crate) fn sample_on_chart_blend(
     let Some(base) = base else {
         return Ok(None);
     };
-    let Some(BCurve::Planar(stored)) = sp
-        .pointer("b_curve")
-        .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| nurbs::b_curve_of(nodes, node))
-        .filter(|curve| !matches!(curve, BCurve::Planar(curve) if curve.weights().is_some()))
-    else {
+    let Some(stored) = stored_pcurve(nodes, sp).filter(|curve| curve.weights().is_none()) else {
         return Ok(None);
     };
     let Some([low, high]) = active_range(&stored, range) else {
@@ -475,7 +457,7 @@ fn sample_polyline(
 
 #[cfg(test)]
 mod tests {
-    use super::{ir_parameters, nearest_station, polyline, FIT_TOLERANCE_MM, MAX_SAMPLE_POINTS};
+    use super::{nearest_station, polyline, FIT_TOLERANCE_MM, MAX_SAMPLE_POINTS};
     const TARGET_MM: f64 = 5.0e-6;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
@@ -518,7 +500,10 @@ mod tests {
 
     fn map(surface: &SolvedSurfaceGeometry, mut pcurve: PcurveNurbs) -> PcurveNurbs {
         pcurve
-            .try_map_control_points_in_place(|point| ir_parameters(surface, point.get()).ok_or(()))
+            .try_map_control_points_in_place(|point| {
+                let uv = point.get();
+                super::solved_surface_parameters(surface, [uv.u, uv.v]).ok_or(())
+            })
             .expect("mapped");
         pcurve
     }

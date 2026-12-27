@@ -8,11 +8,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
 
 use super::{code_of, millimetres, option_key, VariableObjects};
-use crate::extents::ScalarSlot::Double;
 use crate::extents::{optional_slot, slot, FeatureSlots};
 use crate::layout::{attached_contour_slots as attached, contour_slots as base, standard_relation};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::ScalarSlot::Double;
 
 pub(super) struct Reader<'a, 'b> {
     pub(super) cluster: &'a Cluster<'b>,

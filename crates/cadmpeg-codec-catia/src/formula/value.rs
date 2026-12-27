@@ -4,8 +4,8 @@
 use std::num::NonZeroI8;
 
 use cadmpeg_ir::design::dimension::ParameterRef;
-use cadmpeg_ir::design::edit::{evaluate, kind_value};
 use cadmpeg_ir::design::expr::Node;
+use cadmpeg_ir::design::expr_eval::{evaluate, kind_value};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 

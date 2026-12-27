@@ -24,13 +24,16 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 
 use super::{code_of, millimetres, option_key};
-use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{named, slot, FeatureSlots};
+use crate::extents::{slot, FeatureSlots};
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::{
+    named,
+    ScalarSlot::{Double, Measure},
+};
 
 const FUNCTION: &str = "JMCloseCornerAssocFunction";
 

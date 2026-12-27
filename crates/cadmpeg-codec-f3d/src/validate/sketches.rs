@@ -18,16 +18,8 @@ pub(super) fn validate_sketch_placements(ctx: &Ctx<'_, '_>, findings: &mut Vec<F
         .design_types
         .iter()
         .filter(|registration| {
-            registration
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case("5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF")
-                && registration.version == 4
-                && registration.module == "Geometry"
-                && registration.base_type_guid.value().is_some_and(|base| {
-                    base.as_str()
-                        .eq_ignore_ascii_case("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
-                })
+            registration.is_registered_as(("5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF", 4, "Geometry"))
+                && registration.has_base("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
         })
         .flat_map(|registration| {
             registration

@@ -75,12 +75,12 @@ fn decode(
         bound,
     ))
 }
-fn edge() -> Option<EdgeSpec> {
-    Some(EdgeSpec {
+fn edge() -> EdgeSpec {
+    EdgeSpec {
         start: [0.0, 0.0, 0.0],
         direction: [0.0, -1.0, 0.0],
         length: 0.04,
-    })
+    }
 }
 fn sheet(result: &DecodeResult) -> &SheetMetal {
     let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
@@ -121,7 +121,7 @@ fn attached_contour_states_edge_width_radius_and_relief_dimensions() {
     ] {
         let mut slots = slots();
         set(&mut slots, 348, Slot::Double(code));
-        let result = decode(&slots, edge(), false, &[]);
+        let result = decode(&slots, Some(edge()), false, &[]);
         let SheetMetalKind::ContourFlange {
             edges: Some(_),
             width: Some(_),
@@ -155,7 +155,7 @@ fn attached_contour_explicit_method_selects_only_its_value_and_keeps_the_overrid
         let mut slots = slots();
         set(&mut slots, 912, Slot::Double(f64::from(code)));
         set(&mut slots, after, Slot::Double(0.012));
-        let result = decode(&slots, edge(), true, &[]);
+        let result = decode(&slots, Some(edge()), true, &[]);
         integer(&result, "bend_method", i64::from(code));
         assert!(option(&result, name).is_some());
         assert!(loss(&result, "sheet-metal.bend-value-unstated"));
@@ -166,7 +166,7 @@ fn attached_contour_document_values_require_the_exact_relation_target() {
     for variable in [1006, 9999] {
         let result = decode(
             &slots(),
-            edge(),
+            Some(edge()),
             true,
             &[(376, variable), (404, 1007), (912, 1013), (292, 1008)],
         );
@@ -189,7 +189,7 @@ fn attached_contour_zero_relief_is_native_and_negative_relief_is_incomplete() {
     for (value, incomplete) in [(0.0, false), (-0.001, true)] {
         let mut slots = slots();
         set(&mut slots, 404, Slot::Double(value));
-        let result = decode(&slots, edge(), false, &[]);
+        let result = decode(&slots, Some(edge()), false, &[]);
         assert_eq!(
             result.ir().design.features[0].unstated.is_some(),
             incomplete
@@ -216,7 +216,7 @@ fn attached_contour_miter_and_corner_treatment_keep_native_controls() {
         for treatment in [176, 177] {
             set(&mut slots, 828, Slot::Double(f64::from(treatment)));
             set(&mut slots, 884, Slot::Double(0.0015));
-            let result = decode(&slots, edge(), false, &[]);
+            let result = decode(&slots, Some(edge()), false, &[]);
             integer(&result, "miter_position", i64::from(position));
             integer(&result, "corner_treatment", i64::from(treatment));
             assert!(matches!(
@@ -248,7 +248,7 @@ fn attached_contour_invalid_options_keep_readable_siblings_and_charge_losses() {
     ] {
         let mut slots = slots();
         set(&mut slots, at, Slot::Double(value));
-        let result = decode(&slots, edge(), false, &[]);
+        let result = decode(&slots, Some(edge()), false, &[]);
         assert!(loss(&result, "sheet-metal.contour-flange-unread"), "{at}");
         assert_eq!(
             result.ir().design.features[0].unstated,
@@ -265,7 +265,7 @@ fn attached_contour_missing_method_or_selected_value_is_incomplete() {
     for (at, value) in [(912, Slot::Empty), (292, Slot::Empty)] {
         let mut slots = slots();
         set(&mut slots, at, value);
-        let result = decode(&slots, edge(), true, &[]);
+        let result = decode(&slots, Some(edge()), true, &[]);
         assert!(loss(&result, "sheet-metal.contour-flange-unread"));
         assert_eq!(
             result.ir().design.features[0].unstated,
@@ -306,7 +306,7 @@ fn attached_contour_inactive_relief_dimensions_and_absent_corner_treatment_are_p
     set(&mut slots, 376, Slot::Empty);
     set(&mut slots, 404, Slot::Empty);
     set(&mut slots, 828, Slot::Empty);
-    let result = decode(&slots, edge(), false, &[]);
+    let result = decode(&slots, Some(edge()), false, &[]);
     let SheetMetalKind::ContourFlange { bend, .. } = &sheet(&result).kind else {
         panic!("expected contour flange");
     };
@@ -332,7 +332,7 @@ fn attached_contour_refuses_each_unread_active_miter_field_and_keeps_the_other_e
             (684, Slot::Double(0.25)),
         ]);
         set(&mut slots, at, Slot::Empty);
-        let result = decode(&slots, edge(), false, &[]);
+        let result = decode(&slots, Some(edge()), false, &[]);
         assert!(loss(&result, "sheet-metal.contour-flange-unread"));
         assert_eq!(
             result.ir().design.features[0].unstated,
@@ -359,7 +359,7 @@ fn attached_contour_unread_profile_or_missing_first_edge_stays_unresolved() {
     assert!(loss(&result, "sheet-metal.contour-flange-unread"));
     let mut slots = slots;
     set(&mut slots, 96, Slot::Double(1.0));
-    let result = decode(&slots, edge(), false, &[]);
+    let result = decode(&slots, Some(edge()), false, &[]);
     assert!(matches!(
         result.ir().design.features[0].definition.operation,
         FeatureOperation::Unresolved { .. }

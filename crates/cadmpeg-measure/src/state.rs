@@ -18,7 +18,7 @@ use crate::session::{body_boxes, MeasureError};
 /// body row's `visible` rests on the body record alone.
 ///
 /// The call moves `records` and copies no part of the design of `ir`.
-/// [`ResolvedStateView::into_records`](cadmpeg_ir::design::edit::state_view::ResolvedStateView::into_records)
+/// [`ResolvedStateView::into_records`](cadmpeg_ir::queries::state_view::ResolvedStateView::into_records)
 /// gives the records of a state.
 #[must_use]
 pub fn state_document(ir: &CadIr, records: Topology) -> CadIr {
@@ -38,7 +38,7 @@ pub fn state_document(ir: &CadIr, records: Topology) -> CadIr {
 /// Each box is in the space of the state's records with the state's
 /// [`Body::transform`](cadmpeg_ir::topology::Body::transform) applied. An
 /// occurrence placement moves no box, and neither does an entry of
-/// [`ResolvedStateView::poses`](cadmpeg_ir::design::edit::state_view::ResolvedStateView::poses),
+/// [`ResolvedStateView::poses`](cadmpeg_ir::queries::state_view::ResolvedStateView::poses),
 /// which replaces an occurrence placement. A reader that compares placed
 /// instances composes those placements itself.
 pub fn state_body_boxes(ir: &CadIr, records: Topology) -> Result<Vec<BodyBox>, MeasureError> {

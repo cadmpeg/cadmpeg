@@ -34,7 +34,7 @@ use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, DecodeArena, DecodeContext, DecodeTrace, DepthGuard,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 /// Byte length above which a revision keeps no chunk descriptors; structural
 /// queries on it stream through an [`ArchiveLease`] instead.
@@ -379,6 +379,13 @@ impl RawSabArchive {
             archive: self.key,
             revision: RevisionId::from_index(index),
         })
+    }
+
+    /// The checked handle of `revision` where its record carries `slot`.
+    #[must_use]
+    pub fn key_at_slot(&self, revision: i64, slot: i64) -> Option<ArchiveRecordKey> {
+        self.record_key(revision)
+            .filter(|&key| self.slot_of(key).map(SlotId::get) == Some(slot))
     }
 
     /// Validate stream revision identifiers into a batch owned by this

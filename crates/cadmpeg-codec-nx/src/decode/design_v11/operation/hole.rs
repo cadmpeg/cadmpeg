@@ -10,7 +10,6 @@ use cadmpeg_ir::design::ops::dressup::{
     Bore, Cone, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{NonzeroVector3, UnitVector3};
@@ -92,8 +91,8 @@ pub(super) fn state(
                 mark_dim_bound(bound, operation, &csink_angle);
                 *head = Some(HoleHead::Countersink(Cone {
                     diameter: head_dia,
-                    depth: None,
                     angle: Some(csink_angle),
+                    ..Cone::new()
                 }));
             }
         };
@@ -246,35 +245,25 @@ pub(super) fn state(
     };
 
     let mut stated = Stated::partly_read(FeatureOperation::Hole(Box::new(Hole {
-        positions,
-        start: None,
         direction,
-        shape: HoleShape::Bore(Bore {
-            diameter,
-            head,
-            taper: None,
-            bottom,
-            near_chamfer: hole.near_chamfer.map(chamfer),
-            neck_chamfer: None,
-            far_chamfer: hole.far_chamfer.map(chamfer),
-        }),
         extent,
-        standard: None,
-        thread: None,
-        targets: None,
-        series: Vec::new(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Hole::new(
+            positions,
+            HoleShape::Bore(Bore {
+                diameter,
+                head,
+                bottom,
+                near_chamfer: hole.near_chamfer.map(chamfer),
+                far_chamfer: hole.far_chamfer.map(chamfer),
+                ..Bore::new()
+            }),
+        )
     })));
     stated.bound = bound;
     stated
 }
 
-const CONE: Cone = Cone {
-    diameter: None,
-    depth: None,
-    angle: None,
-};
+const CONE: Cone = Cone::new();
 
 fn head(head: HeadRecord) -> Option<HoleHead> {
     Some(match head {

@@ -452,12 +452,39 @@ pub enum DesignFixedChamferParameters {
         /// Setback on the second incident face.
         second: DesignFixedChamferDistance,
     },
+    /// A setback distance and the angle of the bevel in radians.
+    DistanceAngle {
+        /// Setback distance.
+        distance: DesignFixedChamferDistance,
+        /// Bevel angle in radians.
+        angle: DesignFixedChamferDistance,
+    },
+    /// Two lanes that no specification of the scope names together.
+    Unnamed {
+        /// Lane with ordinal zero.
+        first: DesignFixedChamferDistance,
+        /// Lane with ordinal one.
+        second: DesignFixedChamferDistance,
+    },
 }
 
-/// One fixed Chamfer distance lane and its source provenance.
+impl DesignFixedChamferParameters {
+    /// The lanes in the order of the variant's fields.
+    pub fn lanes(&self) -> [Option<&DesignFixedChamferDistance>; 2] {
+        match self {
+            Self::EqualDistance { distance } => [Some(distance), None],
+            Self::TwoDistances { first, second } | Self::Unnamed { first, second } => {
+                [Some(first), Some(second)]
+            }
+            Self::DistanceAngle { distance, angle } => [Some(distance), Some(angle)],
+        }
+    }
+}
+
+/// One fixed Chamfer lane and its source provenance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignFixedChamferDistance {
-    /// Distance in source centimetres.
+    /// Distance in source centimetres, or angle in radians.
     pub value: PositiveReal,
     /// Referenced scalar record.
     pub record_index: u32,

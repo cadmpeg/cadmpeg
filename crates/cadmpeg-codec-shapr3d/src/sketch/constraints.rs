@@ -129,14 +129,12 @@ pub(super) fn make_constraint(
         );
     }
     SketchConstraint {
-        id: ids::constraint_id(controller_key, "k", raw_id),
-        sketch: sketch_id.clone(),
-        relation,
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
         source_settings,
-        native_ref: None,
+        ..SketchConstraint::new(
+            ids::constraint_id(controller_key, "k", raw_id),
+            sketch_id.clone(),
+            relation,
+        )
     }
 }
 
@@ -796,16 +794,11 @@ pub(super) fn coincidence_constraint(
     a: Operand<Planar>,
     b: Operand<Planar>,
 ) -> SketchConstraint<Planar> {
-    SketchConstraint {
-        id: ids::constraint_id(controller_key, "cpp", &format!("{group_idx}-{pair_idx}")),
-        sketch: sketch_id.clone(),
-        relation: SketchRelation::Coincident { a, b },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }
+    SketchConstraint::new(
+        ids::constraint_id(controller_key, "cpp", &format!("{group_idx}-{pair_idx}")),
+        sketch_id.clone(),
+        SketchRelation::Coincident { a, b },
+    )
 }
 
 pub(super) fn broken_coincidence_constraint(
@@ -820,18 +813,16 @@ pub(super) fn broken_coincidence_constraint(
         NativeOption::Bool(Dimension::Literal(true)),
     );
     SketchConstraint {
-        id: ids::constraint_id(controller_key, "cppb", &group_idx.to_string()),
-        sketch: sketch_id.clone(),
-        relation: SketchRelation::Native {
-            kind: cadmpeg_core::nonblank_const!("shapr3d:coincidence-group"),
-            operands,
-            values: Vec::new(),
-        },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
         source_settings,
-        native_ref: None,
+        ..SketchConstraint::new(
+            ids::constraint_id(controller_key, "cppb", &group_idx.to_string()),
+            sketch_id.clone(),
+            SketchRelation::Native {
+                kind: cadmpeg_core::nonblank_const!("shapr3d:coincidence-group"),
+                operands,
+                values: Vec::new(),
+            },
+        )
     }
 }
 
@@ -841,16 +832,11 @@ pub(super) fn fixed_point_constraint(
     point_key: &str,
     operand: Operand<Planar>,
 ) -> SketchConstraint<Planar> {
-    SketchConstraint {
-        id: ids::constraint_id(controller_key, "lock", point_key),
-        sketch: sketch_id.clone(),
-        relation: SketchRelation::Fixed { of: operand },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }
+    SketchConstraint::new(
+        ids::constraint_id(controller_key, "lock", point_key),
+        sketch_id.clone(),
+        SketchRelation::Fixed { of: operand },
+    )
 }
 
 pub(super) fn origin_operand() -> Operand<Planar> {

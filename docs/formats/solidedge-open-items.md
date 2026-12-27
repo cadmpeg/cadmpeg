@@ -936,3 +936,11 @@ not read. Base contour offset 292 stores `57`.
 Compare the proxy references and persistent names. Save a contour flange
 with one end's miter side changed, then its cut type changed. Compare the
 end fields and the corner gap with unequal bend angles.
+
+### DR-5426. `Attachments` stream of a drawing
+
+**Question.** Does a drawing store the root stream `Attachments`, and does it hold the site records of an assembly?
+
+**Known.** An assembly stores the stream (§9.3). The decoder asks for the stream in each document type and accepts its absence, so a drawing view whose link does not read states a definition without a path when the stream is absent.
+
+**Need.** Save a drawing with views of two model documents and compare its root streams with those of an assembly of the same documents.

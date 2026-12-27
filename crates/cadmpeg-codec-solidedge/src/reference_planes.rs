@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 
-use crate::feature_list::{feature_id, feature_indices, Kind, Listed, ListedIndex};
+use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex};
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -286,7 +286,7 @@ fn typed_parallel_offset(
             Picked::new(target),
         ))),
         value: Some(ScalarDimension::Length(Dimension::Literal(offset))),
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let ref_normal = if flipped_ref {
         parent_plane.normal.reversed()
@@ -349,10 +349,9 @@ pub(crate) fn project(
                     };
                     let assumed = typed.is_none();
                     feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                        element: DatumElement::Plane(typed.unwrap_or(plane)),
-                        link: None,
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
+                        ..Datum::new(DatumElement::Plane(typed.unwrap_or(plane)))
                     }));
                     if !unread.is_empty() {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -380,16 +379,11 @@ pub(crate) fn project(
                     .get(&feature_id(entry.object))
                     .and_then(|&i| ir.design.features.get_mut(i))
                 {
-                    if let Some(kind) =
-                        CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "ReferencePlaneObject")
-                    {
-                        feature.definition.operation = FeatureOperation::Native {
-                            kind,
-                            marker: None,
-                            native_options: stored_options(cluster, types, entry.object),
-                            source_settings: BTreeMap::new(),
-                        };
-                    }
+                    keep_native(
+                        feature,
+                        REF_PLANE_CLASS,
+                        stored_options(cluster, types, entry.object),
+                    );
                 }
                 losses.push(
                     SolidEdgeLossCode::FeaturePlaneUnread
@@ -688,7 +682,7 @@ mod tests {
     fn parallel_offset_from_principal_and_listed_datum_planes_projects_typed_offset() {
         use crate::psm::SpaceMap;
         use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
-        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, OperationFamily};
+        use cadmpeg_ir::design::feature::OperationFamily;
 
         let objects = [
             // Base XY (33) and Solid Edge Front XZ (35, normal (0, -1, 0)).
@@ -814,25 +808,8 @@ mod tests {
                 suppressed: Some(false),
             })
             .collect();
-        let mut ir = CadIr::empty();
-        for &id in &[100, 101, 102, 103] {
-            ir.design.features.push(Feature {
-                id: feature_id(id),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::unresolved(OperationFamily::Datum),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
-        }
+        let datum = || FeatureOperation::unresolved(OperationFamily::Datum);
+        let mut ir = crate::test_support::design_of([100, 101, 102, 103].map(|id| (id, datum())));
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
 

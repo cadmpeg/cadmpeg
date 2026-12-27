@@ -32,6 +32,7 @@ pub use general_tolerance::{AngularGeneral, GeneralTolerance, LinearGeneral, Lin
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProductDefinitionKind {
     /// A part document's definition, or a `FreeCAD` `App::Part`.
     Part,
@@ -50,6 +51,7 @@ pub enum ProductDefinitionKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ProductDefinition {
     /// Globally unique definition identity.
     pub id: ProductDefinitionId,
@@ -176,6 +178,8 @@ pub struct ProductDefinition {
     )]
     pub native_ref: Option<Identity>,
 }
+
+entity_schema!(ProductDefinition, ProductDefinition);
 
 impl ProductDefinition {
     /// A definition with the given storage and nothing else stated.
@@ -325,6 +329,7 @@ pub(crate) fn unplaced_definitions(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct GeneratedFrom {
     /// The factory definition, of `External` storage where its file was not
     /// read. `None` where the member's own record names no factory.
@@ -349,6 +354,7 @@ pub struct GeneratedFrom {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Storage {
     /// Stored in the file of the definition that places it.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -375,6 +381,9 @@ pub enum Storage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ExternalDocument {
     /// The document's path.
     #[serde(
@@ -446,6 +455,7 @@ impl ExternalDocument {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Occurrence {
     /// Globally unique occurrence identity.
     pub id: OccurrenceId,
@@ -507,6 +517,8 @@ pub struct Occurrence {
     )]
     pub native_ref: Option<Identity>,
 }
+
+entity_schema!(Occurrence, Occurrence);
 
 impl Occurrence {
     /// An occurrence of `prototype` at `transform`, with nothing else stated.
@@ -655,6 +667,7 @@ pub fn relist<I: Ord + Clone>(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct InstanceBodies {
     /// The instance, by its path from the owning definition.
     pub occurrence: OccurrencePath,
@@ -711,8 +724,6 @@ cadmpeg_core::named_optional_field!(
     "default_representation"
 );
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef, "configuration");
-
-mod identity_rewrite;
 
 mod instance;
 pub use instance::{decisive_path, instance_bodies, InstanceState};
