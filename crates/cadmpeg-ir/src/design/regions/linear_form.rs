@@ -47,6 +47,23 @@ impl Side {
         }
     }
 
+    /// The side of all `values` together, by the rule of [`Self::of`].
+    pub fn of_values(values: impl IntoIterator<Item = f64>, tolerance: f64) -> Self {
+        values
+            .into_iter()
+            .map(|value| Self::of([value; 2], tolerance))
+            .fold(Self::On, Self::and)
+    }
+
+    /// Whether the one sign is positive. `None` for no sign and for both.
+    pub fn positive(self) -> Option<bool> {
+        match self {
+            Self::Positive => Some(true),
+            Self::Negative => Some(false),
+            Self::On | Self::Both => None,
+        }
+    }
+
     /// The side of the curves of both sides together.
     #[must_use]
     pub fn and(self, other: Self) -> Self {
@@ -90,6 +107,23 @@ impl LinearForm {
         let gradient = Vector3::from(frame.z_axis).cross(direction);
         let offset = frame.origin.get().vector_from(origin);
         Self::on_plane(frame, gradient.dot(offset), gradient)
+    }
+
+    /// Like [`Self::toward_normal`], after normalizing `direction` and checking
+    /// orthogonality to `frame`'s normal (and optionally in-plane origin offset).
+    pub fn toward_normal_in_plane(
+        frame: &FrameValue,
+        origin: Point3,
+        direction: Vector3,
+        dir_tol: f64,
+        plane_tol: Option<f64>,
+    ) -> Option<Self> {
+        let direction = direction.unit()?;
+        let normal = Vector3::from(frame.z_axis);
+        let in_plane = plane_tol
+            .is_none_or(|tol| origin.vector_from(frame.origin.get()).dot(normal).abs() <= tol);
+        (direction.dot(normal).abs() <= dir_tol && in_plane)
+            .then(|| Self::toward_normal(frame, origin, direction))
     }
 
     /// The distance along `travel` from a point of the plane of `frame` to the
@@ -182,6 +216,21 @@ impl LinearForm {
     pub fn side(self, curve: &PlanarCurve, tolerance: f64) -> Option<Side> {
         let side = Side::of(self.range(curve)?, tolerance);
         (side != Side::Both || !matches!(curve, PlanarCurve::Nurbs(_))).then_some(side)
+    }
+
+    /// The [`Self::side`] of `curves` together; a point bounds nothing. `None`
+    /// where a curve has no side.
+    pub fn side_over<'a>(
+        self,
+        curves: impl IntoIterator<Item = &'a PlanarCurve>,
+        tolerance: f64,
+    ) -> Option<Side> {
+        curves
+            .into_iter()
+            .filter(|curve| !matches!(curve, PlanarCurve::Point(_)))
+            .try_fold(Side::On, |side, curve| {
+                Some(side.and(self.side(curve, tolerance)?))
+            })
     }
 
     /// The least and the greatest value on `points`. `None` for no point.

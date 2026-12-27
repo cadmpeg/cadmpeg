@@ -80,6 +80,11 @@ const EPS_AXIS_UNIT: f64 = 1e-6;
 const EPS_ON_AXIS: f64 = 1e-9;
 const EPS_FULL_TURN: f64 = 1e-9;
 const DRAFT_HEADER_TAG: u32 = 0x3;
+
+const FULL_TURN_SENSE: &str = "the full-turn profile shows no single side of the axis; positive rotation is assumed for side 2 and negative rotation for side 1; an edit to a partial angle requires a side choice";
+
+const SIDE_OF_OTHER_CURVES: &str =
+    "a profile curve shows no side of the axis; the side of the other curves is assumed for it";
 const DRAFT_TREATMENT_CODE: f64 = 173.0;
 const DRAFT_CODE_HEADER_AFTER_NAME: usize = 448;
 const DRAFT_CODE_MARK_AFTER_NAME: usize = 452;
@@ -351,27 +356,6 @@ fn key_point_limit(
     }))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PlaneOrder {
-    Stored,
-    Reversed,
-    Unproved,
-}
-
-fn plane_order(low: f64, high: f64) -> Option<PlaneOrder> {
-    let above = high > EPS_LIMIT_DISTANCE;
-    let below = low < -EPS_LIMIT_DISTANCE;
-    if !low.is_finite() || !high.is_finite() {
-        return Some(PlaneOrder::Unproved);
-    }
-    match (above, below) {
-        (true, false) => Some(PlaneOrder::Stored),
-        (false, true) => Some(PlaneOrder::Reversed),
-        (true, true) => Some(PlaneOrder::Unproved),
-        (false, false) => None,
-    }
-}
-
 /// The pick of the end operand of extent kind `15`, and the loss of its
 /// reading. A whole-body pick is named by its body identifier and resolves
 /// through `keys` (§7.6).
@@ -500,14 +484,21 @@ fn between_planes(
                 include(range);
             }
         }
-        let order = plane_order(low, high).ok_or("the limiting planes coincide in the profile")?;
-        let note = (order == PlaneOrder::Unproved).then(|| {
+        let side = if low.is_finite() && high.is_finite() {
+            Side::of([low, high], EPS_LIMIT_DISTANCE)
+        } else {
+            Side::Both
+        };
+        if side == Side::On {
+            return Err("the limiting planes coincide in the profile".into());
+        }
+        let note = (side == Side::Both).then(|| {
             SolidEdgeLossCode::FeatureLimitOrderAssumed.note(format!(
                 "feature object {:#x}: the profile curves do not establish the order of the limiting planes; the extent is assumed to run from the stored start plane to the stored end plane",
                 object.id
             ))
         });
-        (Limit::ToPlane(plane), order == PlaneOrder::Reversed, note)
+        (Limit::ToPlane(plane), side == Side::Negative, note)
     } else {
         let face = named_of_class(
             cluster,
@@ -666,11 +657,7 @@ fn extrude(
     let span = if is(kind, KIND_KEY_POINT) {
         let limit = key_point_limit(cluster, types, object, end)?;
         if both {
-            Span::Symmetric {
-                amount: None,
-                measure: None,
-                limit: Some(Box::new(limit)),
-            }
+            Span::symmetric_limit(limit)
         } else {
             Span::one_side(limit)
         }
@@ -683,7 +670,7 @@ fn extrude(
         .ok_or_else(|| format!("the extent kind {kind} is not 13, 14, 16 or 72"))?;
         match (limit, both) {
             (Limit::Amount(amount), true) => Span::symmetric(amount, SymmetricMeasure::Total),
-            (limit, true) => Span::between(limit.clone(), limit),
+            (limit, true) => Span::each_side(limit),
             (limit, false) => Span::one_side(limit),
         }
     };
@@ -803,23 +790,33 @@ pub(crate) fn axis_length_at(
     View::f64_le_at(found.bytes, ref_axis::LENGTH).filter(|&value| value.is_finite() && value > 0.0)
 }
 
-fn towards_normal(axis: &AxisValue, profile: &Profile, full_turn: bool) -> Result<f64, String> {
+/// The sign of a turn that carries `profile` toward its normal, and the reason
+/// where that sign is an assumption.
+fn towards_normal(
+    axis: &AxisValue,
+    profile: &Profile,
+    full_turn: bool,
+) -> Result<(f64, Option<&'static str>), String> {
     let sense = LinearForm::toward_normal(
         &profile.frame,
         axis.origin.get(),
         Vector3::from(axis.direction),
     );
-    let side = profile
-        .curves
-        .iter()
-        .filter_map(|curve| sense.side(curve, EPS_ON_AXIS))
-        .fold(Side::On, Side::and);
+    let whole = sense.side_over(&profile.curves, EPS_ON_AXIS);
+    let side = whole.unwrap_or_else(|| {
+        let curves = profile.curves.iter();
+        curves
+            .filter_map(|curve| sense.side(curve, EPS_ON_AXIS))
+            .fold(Side::On, Side::and)
+    });
+    let open = whole.is_none().then_some(SIDE_OF_OTHER_CURVES);
     match side {
-        Side::Positive => Ok(1.0),
-        Side::Negative => Ok(-1.0),
-        Side::Both if full_turn => Ok(1.0),
+        Side::Positive => Ok((1.0, open)),
+        Side::Negative => Ok((-1.0, open)),
+        Side::Both if full_turn => Ok((1.0, Some(FULL_TURN_SENSE))),
+        Side::On if full_turn && open.is_some() => Ok((1.0, Some(FULL_TURN_SENSE))),
         Side::Both => Err("the profile lies on both sides of the axis".to_owned()),
-        Side::On => Err("the profile has no point off the axis".to_owned()),
+        Side::On => Err("the profile shows no point off the axis".to_owned()),
     }
 }
 
@@ -853,25 +850,21 @@ fn revolve(
         let total = Dimension::Literal(
             Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
         );
-        (Span::symmetric(total, SymmetricMeasure::Total), false)
+        (Span::symmetric(total, SymmetricMeasure::Total), None)
     } else {
         let full_turn = is(angle, std::f64::consts::TAU);
-        let (towards, assumed) = match towards_normal(&axis, profile, false) {
-            Ok(sign) => (sign, false),
-            Err(_) if full_turn => (towards_normal(&axis, profile, true)?, true),
-            Err(reason) => return Err(reason),
-        };
+        let (towards, assumed) = towards_normal(&axis, profile, full_turn)?;
         let sign = if against { -towards } else { towards };
         let turn = Dimension::Literal(
             Angle::new(sign * angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
         );
         (Span::one_side(Limit::Amount(turn)), assumed)
     };
-    if sense_assumed {
-        losses.push(SolidEdgeLossCode::FeatureRevolveSenseAssumed.note(format!(
-            "feature object {:#x}: the full-turn profile crosses the axis; positive rotation is assumed for side 2 and negative rotation for side 1; an edit to a partial angle requires a side choice",
-            object.id
-        )));
+    if let Some(reason) = sense_assumed {
+        losses.push(
+            SolidEdgeLossCode::FeatureRevolveSenseAssumed
+                .note(format!("feature object {:#x}: {reason}", object.id)),
+        );
     }
     let operation = FeatureOperation::Revolve(Box::new(Revolve {
         profile: selection,

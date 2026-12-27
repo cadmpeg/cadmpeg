@@ -3729,11 +3729,7 @@ impl MirrorAxis {
 
     fn side(&self, polyline: &[Point2]) -> Option<bool> {
         let left = LinearForm::left_of(self.origin, [self.direction.u, self.direction.v]);
-        match Side::of(left.hull(polyline.iter().copied())?, self.tolerance) {
-            Side::Positive => Some(true),
-            Side::Negative => Some(false),
-            Side::On | Side::Both => None,
-        }
+        Side::of(left.hull(polyline.iter().copied())?, self.tolerance).positive()
     }
 }
 
