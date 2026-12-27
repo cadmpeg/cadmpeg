@@ -703,7 +703,7 @@ fn seekable_encoder_matches_the_write_only_fallback() {
     )
     .expect("the retained Document.xml reads")
     .expect("the decoded schema-4 baseline is preserved");
-    crate::writer::write_seekable(&ctx, &mut streamed, &resolution).expect("seekable writer");
+    crate::writer::write_seekable(&ctx, &mut streamed, &resolution, None).expect("seekable writer");
 
     assert_eq!(streamed.into_inner(), staged);
 }

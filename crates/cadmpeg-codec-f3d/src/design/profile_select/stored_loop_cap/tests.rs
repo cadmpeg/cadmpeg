@@ -22,7 +22,7 @@ fn xy_sketch() -> Sketch {
     empty_sketch(SketchId::mint("synthetic:test:sketch#stored-loop-cap").unwrap())
 }
 
-fn divided_rectangle() -> Vec<SketchEntity> {
+pub(in crate::design::profile_select) fn divided_rectangle() -> Vec<SketchEntity> {
     let sketch = xy_sketch();
     [
         ("bottom", (0.0, 0.0), (2.0, 0.0)),
@@ -206,4 +206,4 @@ fn a_reversed_coincident_boundary_curve_uses_the_certified_interval() {
 
 mod lacking_parts;
 mod slits;
-mod stale;
+pub(crate) mod stale;

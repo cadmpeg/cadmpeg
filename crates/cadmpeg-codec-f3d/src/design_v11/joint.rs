@@ -176,6 +176,41 @@ impl<'a> Places<'a> {
         Some(chain.into_iter().rev().collect())
     }
 
+    /// Each path from `owner` to `occurrence`, through every placement of the
+    /// definitions between them. `None` where there are more than `limit`.
+    pub(super) fn every_path(
+        &self,
+        occurrence: &'a OccurrenceId,
+        owner: &ProductDefinitionId,
+        limit: usize,
+    ) -> Option<Vec<OccurrencePath>> {
+        let mut paths = Vec::new();
+        let mut open = vec![vec![occurrence]];
+        while let Some(chain) = open.pop() {
+            let holder = *self.owners.get(*chain.last()?)?;
+            if holder == owner {
+                paths.push(chain.into_iter().rev().cloned().collect::<OccurrencePath>());
+            } else {
+                for placement in self
+                    .occurrences
+                    .iter()
+                    .filter(|placement| placement.prototype == *holder)
+                {
+                    if !chain.contains(&&placement.id) {
+                        let mut longer = chain.clone();
+                        longer.push(&placement.id);
+                        open.push(longer);
+                    }
+                }
+            }
+            if paths.len().checked_add(open.len())? > limit {
+                return None;
+            }
+        }
+        paths.sort();
+        Some(paths)
+    }
+
     pub(super) fn named(
         &self,
         keys: &[DesignOccurrenceKey],
@@ -1132,15 +1167,7 @@ impl<'a> Site<'_, 'a> {
                         .map_or(joint.as_str(), |joint| joint.scope.as_str());
                     format!("its coupled joint {named} has no design feature")
                 })?;
-                Ok::<_, String>(Picked {
-                    target: PickTarget::Feature(feature.clone()),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                })
+                Ok::<_, String>(Picked::new(PickTarget::Feature(feature.clone())))
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Selection::new(

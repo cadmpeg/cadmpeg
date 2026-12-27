@@ -15,7 +15,6 @@ use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::body_reach::{
     has_solved_geometry, is_self_contained, BodyIndex, UsedRecord,
 };
@@ -643,7 +642,7 @@ fn read_kind_from_legacy(
     Ok(ctx
         .scratch(input_bytes, |scratch| {
             let kind = topology.bodies.first().map(|body| body.kind);
-            let valid = cadmpeg_ir::admit_closed_topology(scratch, *topology)?;
+            let valid = cadmpeg_check::validate::admit::admit_closed_topology(scratch, *topology)?;
             Ok(kind.filter(|_| valid).ok_or(Unbuilt::Undecoded))
         })?
         .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
@@ -690,7 +689,7 @@ fn read_kind_from_lease(
     Ok(ctx
         .scratch(input_bytes, |scratch| {
             let kind = topology.bodies.first().map(|body| body.kind);
-            let valid = cadmpeg_ir::admit_closed_topology(scratch, *topology)?;
+            let valid = cadmpeg_check::validate::admit::admit_closed_topology(scratch, *topology)?;
             Ok(kind.filter(|_| valid).ok_or(Unbuilt::Undecoded))
         })?
         .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
@@ -726,24 +725,9 @@ fn extract(
     if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Extract::NotClosed);
     }
-    let mut topology = geometry.subset(|id| reached.contains(id));
-    for surface in &mut topology.surfaces {
-        surface.source_object = None;
-        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
-            if let Some(cache) = cache.take() {
-                surface.geometry = SurfaceGeometry::Solved(cache);
-            }
-        }
-    }
-    for curve in &mut topology.curves {
-        curve.source_object = None;
-        if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
-            if let Some(cache) = cache.take() {
-                curve.geometry = CurveGeometry::Solved(cache);
-            }
-        }
-    }
-    Ok(Extract::Nest(Box::new(topology)))
+    Ok(Extract::Nest(Box::new(
+        geometry.solved_subset(|id| reached.contains(id)),
+    )))
 }
 
 #[cfg(test)]

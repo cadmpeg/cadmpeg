@@ -55,15 +55,15 @@ fn surface_law_admission_preserves_the_depth_boundary() {
             operands: vec![expression],
         };
     }
-    let construction = |expression| LawSurfaceConstruction {
-        parameter_ranges: None,
-        primary: LawFormula::Named {
-            name: cadmpeg_core::nonblank_literal!("test"),
-            variables: vec![expression],
-        },
-        additional: Vec::new(),
-        tail: LawSurfaceTail::Historical {},
-        discontinuities: std::array::from_fn(|_| Vec::new()),
+    let construction = |expression| {
+        LawSurfaceConstruction::new(
+            LawFormula::Named {
+                name: cadmpeg_core::nonblank_literal!("test"),
+                variables: vec![expression],
+            },
+            LawSurfaceTail::Historical {},
+            std::array::from_fn(|_| Vec::new()),
+        )
     };
     let law = |expression| {
         crate::geometry::surface_payloads::LawSurfacePayload::try_new(Box::new(construction(

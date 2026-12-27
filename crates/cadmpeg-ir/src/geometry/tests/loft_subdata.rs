@@ -7,9 +7,8 @@ use cadmpeg_core::serde_erase::json;
 
 fn row(parameters: [f64; 2], columns: Vec<[f64; 2]>) -> LoftSubdataRow {
     LoftSubdataRow {
-        parameters,
         columns,
-        extra: None,
+        ..LoftSubdataRow::new(parameters)
     }
 }
 

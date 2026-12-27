@@ -31,7 +31,7 @@ fn write_report(dir: &Path, extra_points: usize) -> (PathBuf, PathBuf) {
         document.geometry.points.push(point);
     }
     document.finalize();
-    let mut finding = cadmpeg_ir::validate_neutral(&document)
+    let mut finding = cadmpeg_check::validate::validate_neutral(&document)
         .expect("neutral validation")
         .findings
         .into_iter()

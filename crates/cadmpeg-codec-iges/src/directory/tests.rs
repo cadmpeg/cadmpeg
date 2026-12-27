@@ -47,7 +47,8 @@ fn blank_directory_status_defaults_to_zero_fields() {
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_lossless(&result);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -71,7 +72,8 @@ fn decode_treats_subordinate_switch_three_as_physically_dependent() {
         native.arenas()["directions"][0].fields().unwrap()["physically_dependent"],
         true
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -163,7 +165,9 @@ fn unreadable_directory_metadata_preserves_independent_point_geometry() {
             .losses
             .iter()
             .any(|loss| loss.code == IgesLossCode::DirectoryMetadataUnreadable.kind()));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+            .unwrap()
+            .is_ok());
     }
 }
 

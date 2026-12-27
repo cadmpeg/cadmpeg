@@ -114,7 +114,7 @@ impl FootAxis {
     }
 
     #[inline]
-    fn admit(self, value: ExtendedReal) -> Option<FiniteReal> {
+    pub(super) fn admit(self, value: ExtendedReal) -> Option<FiniteReal> {
         match self {
             Self::Free => value.finite(),
             Self::Within(domain) => Some(domain.project(value)),
@@ -480,8 +480,8 @@ pub fn stored_curve_foot(
         };
         let tangent = finite_or_refusal(decode::curve_tangent(ctx, curve, parameter))?;
         Ok(Some(FootJet {
-            point,
             partials: tangent.map(|tangent| [tangent]),
+            ..FootJet::new(point)
         }))
     })
 }
@@ -870,16 +870,13 @@ pub fn bounded_pcurve_foot(
         };
         let tangent = finite_or_refusal(lifted.tangent)?;
         let Some(partials) = partials_at(uv)? else {
-            return Ok(point_at(uv)?.map(|point| FootJet {
-                point,
-                partials: None,
-            }));
+            return Ok(point_at(uv)?.map(FootJet::new));
         };
         Ok(Some(FootJet {
-            point: partials.point,
             partials: tangent
                 .and_then(|tangent| partials.along(tangent))
                 .map(|lifted| [lifted]),
+            ..FootJet::new(partials.point)
         }))
     })
 }

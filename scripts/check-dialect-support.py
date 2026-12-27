@@ -52,8 +52,11 @@ EVALUATIONS_REL = Path("docs") / "evaluations.toml"
 
 ROW_KEYS = frozenset({"dialect", "read", "write", "refusal", "reason"})
 REQUIRED_ROW_KEYS = ("dialect", "read", "write")
-FORMAT_KEYS = frozenset({"level", "scored"})
+FORMAT_KEYS = frozenset({"level", "scored", "inapplicable", "extras"})
 REQUIRED_FORMAT_KEYS = ("level", "scored")
+EXTRA_KEYS = frozenset({"read_geometry", "read_design", "write_geometry", "write_design"})
+EXTRA_VALUES = frozenset({"partial", "full"})
+CAPABILITY_RANK = {"none": 0, "partial": 1, "full": 2}
 EVALUATION_KEYS = frozenset({"dialect", "date", "level", "files", "result"})
 REQUIRED_EVALUATION_KEYS = ("dialect", "date", "level", "files", "result")
 PATH_LIKE = re.compile(r"(?:[/\\]|(?:^|\s)\.\.?(?:[/\\]|$)|\b[A-Za-z]:[/\\])")
@@ -199,8 +202,10 @@ def check_unknown_dispositions(
             )
 
 
-def check_formats(value: object, known: set[str], failures: list[str]) -> dict[str, tuple[int, list[str]]]:
-    """Validate owner-declared levels and scored cuts."""
+def check_formats(
+    value: object, known: set[str], failures: list[str]
+) -> dict[str, tuple[int, list[str], tuple[int, ...], dict[str, str]]]:
+    """Validate owner-declared levels, scored cuts, inapplicable levels, and extras."""
     if not _is_table(value):
         failures.append("format: must be a table")
         return {}
@@ -209,7 +214,7 @@ def check_formats(value: object, known: set[str], failures: list[str]) -> dict[s
         failures.append(f"format.{format_id}: unknown codec format")
     for format_id in sorted(codec_formats - set(value)):
         failures.append(f"format.{format_id}: missing format block")
-    checked: dict[str, tuple[int, list[str]]] = {}
+    checked: dict[str, tuple[int, list[str], tuple[int, ...], dict[str, str]]] = {}
     for format_id in sorted(codec_formats & set(value)):
         block = value[format_id]
         label = f"format.{format_id}"
@@ -243,8 +248,44 @@ def check_formats(value: object, known: set[str], failures: list[str]) -> dict[s
                     failures.append(f"{label}: scored dialect {entry} belongs to another format")
                 else:
                     valid_scored.append(entry)
+        inapplicable: tuple[int, ...] = ()
+        if "inapplicable" in block:
+            raw_inapp = block["inapplicable"]
+            if not isinstance(raw_inapp, list) or not raw_inapp:
+                failures.append(f"{label}: inapplicable must be a non-empty list of levels")
+            else:
+                parsed: list[int] = []
+                valid_items = True
+                for item in raw_inapp:
+                    if not isinstance(item, int) or isinstance(item, bool) or not 0 <= item <= 9:
+                        failures.append(f"{label}: inapplicable level must be an integer from 0 through 9")
+                        valid_items = False
+                    else:
+                        parsed.append(item)
+                if valid_items:
+                    if len(set(parsed)) != len(parsed) or parsed != sorted(parsed):
+                        failures.append(f"{label}: inapplicable levels must be strictly ascending without duplicates")
+                    else:
+                        inapplicable = tuple(parsed)
+        extras: dict[str, str] = {}
+        if "extras" in block:
+            raw_extras = block["extras"]
+            if not _is_table(raw_extras) or not raw_extras:
+                failures.append(f"{label}: extras must be a non-empty table")
+            else:
+                for key, val in sorted(raw_extras.items()):
+                    if key not in EXTRA_KEYS:
+                        failures.append(f"{label}: unknown extra {key}")
+                    elif not isinstance(val, str) or val not in EXTRA_VALUES:
+                        failures.append(f"{label}: extras.{key} must be one of partial, full")
+                    else:
+                        extras[key] = val
+        if 4 in inapplicable and 6 in inapplicable:
+            for key in ("read_design", "write_design"):
+                if key in extras:
+                    failures.append(f"{label}: extras.{key} contradicts inapplicable levels [4, 6]")
         if level is not None:
-            checked[format_id] = (level, valid_scored)
+            checked[format_id] = (level, valid_scored, inapplicable, extras)
     return checked
 
 
@@ -294,14 +335,29 @@ def check_evaluations(value: object, known: set[str], failures: list[str]) -> di
     return levels
 
 
+def _base_capabilities(level: int, writes: bool, no_design: bool) -> dict[str, str]:
+    return {
+        "read_geometry": "full" if level >= 3 else "partial" if level == 2 else "none",
+        "read_design": "none" if no_design else "full" if level >= 4 else "none",
+        "write_geometry": "full" if level >= 9 else "partial" if writes else "none",
+        "write_design": "none" if no_design else "full" if level >= 9 else "none",
+    }
+
+
 def check_declared_levels(
-    formats: dict[str, tuple[int, list[str]]],
+    formats: dict[str, tuple[int, list[str], tuple[int, ...], dict[str, str]]],
     reads: dict[str, object],
+    writes: dict[str, object],
     evaluations: dict[str, list[int]],
     failures: list[str],
 ) -> None:
-    """Reject scored rows that cannot back an owner-declared format level."""
-    for format_id, (level, scored) in sorted(formats.items()):
+    """Reject scored rows or extras that contradict dialect dispositions or base levels."""
+    writable_formats = {
+        dialect_id.partition(":")[0]
+        for dialect_id, write in writes.items()
+        if write in {"verified", "emitted"}
+    }
+    for format_id, (level, scored, inapplicable, extras) in sorted(formats.items()):
         for dialect_id in scored:
             read = reads.get(dialect_id)
             if read == "refused":
@@ -309,6 +365,19 @@ def check_declared_levels(
             elif read == "unclassified-recovered" and dialect_id not in evaluations:
                 failures.append(
                     f"{format_id}: scored unclassified-recovered dialect {dialect_id} requires an evaluation"
+                )
+        has_write = format_id in writable_formats
+        no_design = 4 in inapplicable and 6 in inapplicable
+        base = _base_capabilities(level, has_write, no_design)
+        for key, val in sorted(extras.items()):
+            if key in ("write_geometry", "write_design") and not has_write:
+                failures.append(
+                    f"format.{format_id}: extras.{key} = {val} requires at least one verified or emitted write dialect"
+                )
+                continue
+            if CAPABILITY_RANK[val] <= CAPABILITY_RANK[base[key]]:
+                failures.append(
+                    f"format.{format_id}: extras.{key} = {val} duplicates or downgrades base capability {base[key]}"
                 )
 
 
@@ -500,7 +569,7 @@ def check(root: Path) -> tuple[list[str], str]:
 
     check_totality(known, covered, failures)
     check_unknown_dispositions(identity, reads, failures)
-    check_declared_levels(formats, reads, evaluations, failures)
+    check_declared_levels(formats, reads, writes, evaluations, failures)
     scored = sum(n for value, n in tally.items() if value in READ_SCORES)
     fixture_total = sum(len(paths) for paths in domains.values())
     summary = (

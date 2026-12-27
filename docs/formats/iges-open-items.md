@@ -147,7 +147,7 @@ from a conformant file.
 
 **Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image, no verified closed curved-surface preimage, and no planar model-space image, or encloses zero area at the sampling resolution?
 
-**Known.** `iges.md` describes how the decoder orients closed parameter-space images (including images unwrapped across integer-period jumps along closed support axes), open parameter-space images closing along a verified degenerate pole, planar model-space images, verified curved-surface model-space preimages, and turning boundaries on single-periodic analytic, NURBS, and procedural supports. For any remaining open, seam-turning, off-surface, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
+**Known.** `iges.md` describes how the decoder orients closed parameter-space images (including images unwrapped across integer-period jumps along closed support axes), open parameter-space images closing along a verified degenerate pole, planar model-space images, verified curved-surface model-space preimages (including loops visiting a single collapsed pole isocurve on a surface closed on exactly one axis), and turning boundaries on single-periodic analytic, NURBS, and procedural supports. For any remaining open, seam-turning, off-surface, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
 
 **Need.** Controlled Type 144 faces with open, single-turning, or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
 
@@ -223,7 +223,7 @@ from a conformant file.
 
 **Question.** Which support and free geometry does the semantic writer withhold on the topology path?
 
-**Known.** The writer withholds a standalone edge whose curve is support geometry and charges `iges/writer.support-edge-not-represented` (`writer.rs:1086`). It withholds unowned free vertices and free geometry that cannot be written and charges `iges/writer.free-geometry-omitted` (`writer.rs:788,1136,1372,2941,3701`, `writer/degrade.rs:139,174`). It withholds free edges and curves that duplicate a written carrier and charges `iges/writer.duplicate-carrier-omitted` (`writer.rs:3119,3125`). `iges.md` states the withheld-parent rule.
+**Known.** The writer withholds a standalone edge whose curve is support geometry and charges `iges/writer.support-edge-not-represented` (`writer.rs:1148`). It withholds free geometry that cannot be written, and the free vertices that end a withheld duplicate edge, and charges `iges/writer.free-geometry-omitted` (`writer.rs:944,1200,1409,2398`, `writer/degrade.rs:200,263`). It writes every other free point beside the faces as a Type 116. It withholds free edges and curves that duplicate a written carrier and charges `iges/writer.duplicate-carrier-omitted` (`writer.rs:3192,3198`). `iges.md` states the withheld-parent rule.
 
 **Need.** Topology-path writes must establish which support and free geometry is withheld and which is written.
 
