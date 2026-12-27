@@ -887,13 +887,13 @@ impl DesignComponentOccurrence {
             && self.stands_at(other.pose())
     }
 
-    /// Whether this occurrence stands at `placement`. An occurrence that
-    /// stores no matrix stands at the identity.
+    /// Whether this occurrence stands at `placement`.
     pub fn stands_at(&self, placement: SketchPlacementMatrix) -> bool {
         self.pose().agrees_with(placement)
     }
 
-    fn pose(&self) -> SketchPlacementMatrix {
+    /// The placement of this occurrence: the identity when it stores no matrix.
+    pub fn pose(&self) -> SketchPlacementMatrix {
         self.transform()
             .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value)
     }

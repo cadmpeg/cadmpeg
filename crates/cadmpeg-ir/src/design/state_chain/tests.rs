@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{ArenaChains, Chain, ChainWalk, StateLink};
 use crate::design::evaluation::{Evaluation, StateBase};
-use crate::validate::design::fixture::{document, id};
+use crate::test_support::design::{document, id};
 
 fn chains(links: &[StateLink]) -> Vec<Chain> {
     let mut walk = ChainWalk::new(links);

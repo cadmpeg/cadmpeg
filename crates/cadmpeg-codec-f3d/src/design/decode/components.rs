@@ -1802,9 +1802,14 @@ pub(crate) struct StreamComponents {
 }
 
 impl StreamComponents {
+    /// The definition that the stream names as its root component.
+    pub(crate) fn stated_root(&self) -> Option<&ComponentDefinition> {
+        self.roots.get(&self.root_component?)
+    }
+
     pub(crate) fn root(&self) -> Option<&ComponentDefinition> {
         match self.root_component {
-            Some(root) => self.roots.get(&root),
+            Some(_) => self.stated_root(),
             None if self.roots.len() == 1 => self.roots.values().next(),
             None => None,
         }

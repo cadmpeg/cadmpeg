@@ -423,7 +423,8 @@ fn the_model_curve_on_the_support_replaces_an_out_of_domain_parameter_curve() {
         );
         let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
         assert!(coedge.pcurves.is_empty());
-        let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the model");
+        let validation =
+            cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -830,8 +831,8 @@ fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
             "parameters={parameters} losses={:#?}",
             result.report().losses
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -868,7 +869,8 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
         .message
         .split_whitespace()
         .any(|word| word == face.id.as_str()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         !validation.findings.iter().any(|finding| finding
             .rule
@@ -1137,7 +1139,8 @@ fn decode_uses_model_curve_when_type_142_prefers_it() {
     let losses = &result.report().losses;
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, IgesLossCode::BoundaryPcurveDisagrees.kind());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1159,7 +1162,8 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1247,7 +1251,8 @@ fn decode_preserves_two_uses_and_periodic_images_of_a_cylinder_seam() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1277,7 +1282,8 @@ fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1799,7 +1805,8 @@ fn decode_recovers_absolute_angle_pcurves_on_revolution_with_circular_arc_genera
         reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
         0
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1833,7 +1840,8 @@ fn decode_recovers_wrapped_absolute_angle_pcurves_on_revolution_with_circular_ar
         reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
         0
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

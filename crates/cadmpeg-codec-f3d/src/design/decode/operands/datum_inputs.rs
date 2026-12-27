@@ -89,6 +89,27 @@ pub(crate) struct DatumInputRecords<'a> {
     pub(crate) types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
 }
 
+impl<'a> DatumInputRecords<'a> {
+    fn reader<'c>(
+        self,
+        ctx: &'a DecodeContext<'c>,
+        (stream, entry): (&'a str, &str),
+        (bytes, records): (&'a [u8], &'a IndexedRecordOffsets),
+        headers: &'a HashMap<(&'a str, u32), &'a DesignRecordHeader>,
+    ) -> Reader<'a, 'c> {
+        Reader {
+            ctx,
+            bytes,
+            records,
+            stream,
+            types: stream_types_by_entity(self.types, entry),
+            headers,
+            recipes: self.recipes,
+            sketch_points: self.sketch_points,
+        }
+    }
+}
+
 pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -136,16 +157,8 @@ pub(crate) fn read(
             continue;
         };
         let records = scan.design_record_offsets(&entry.name)?;
-        let reader = Reader {
-            ctx,
-            bytes: scan.entry_bytes(&entry.name)?,
-            records: &records,
-            stream,
-            types: stream_types_by_entity(inputs.types, &entry.name),
-            headers: &headers,
-            recipes: inputs.recipes,
-            sketch_points: inputs.sketch_points,
-        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let reader = inputs.reader(ctx, (stream, &entry.name), (bytes, &records), &headers);
         let names = if scope.extrude_prologue().is_some() {
             reader.limits(&limits)?
         } else {
@@ -192,16 +205,8 @@ pub(crate) fn limit_vertices(
             continue;
         };
         let records = scan.design_record_offsets(&entry.name)?;
-        let reader = Reader {
-            ctx,
-            bytes: scan.entry_bytes(&entry.name)?,
-            records: &records,
-            stream,
-            types: stream_types_by_entity(inputs.types, &entry.name),
-            headers: &headers,
-            recipes: inputs.recipes,
-            sketch_points: inputs.sketch_points,
-        };
+        let bytes = scan.entry_bytes(&entry.name)?;
+        let reader = inputs.reader(ctx, (stream, &entry.name), (bytes, &records), &headers);
         if !reader.registered(member.value, RECIPE_GUID) {
             continue;
         }

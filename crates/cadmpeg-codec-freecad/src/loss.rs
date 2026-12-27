@@ -29,6 +29,8 @@ pub(crate) enum FreecadLossCode {
     WriterIntervalAssumed,
     WriterPlaneAssumed,
     WriterLineLengthAssumed,
+    EdgePcurveAgreementSampled,
+    EdgePcurveSampledToBspline,
     DrawingViewAxisNotTransferred,
     ViewGeometryNotStored,
     ViewGeometryNotTransferred,
@@ -144,6 +146,8 @@ impl FreecadLossCode {
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::WriterLineLengthAssumed => "writer.line-length-assumed",
+            Self::EdgePcurveAgreementSampled => "geometry.edge-pcurve-agreement-sampled",
+            Self::EdgePcurveSampledToBspline => "geometry.edge-pcurve-sampled-to-bspline",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -295,6 +299,8 @@ impl FreecadLossCode {
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
             | Self::WriterLineLengthAssumed
+            | Self::EdgePcurveAgreementSampled
+            | Self::EdgePcurveSampledToBspline
             | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -394,6 +400,9 @@ impl FreecadLossCode {
             Self::WriterRecordOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
+            Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
+                LossTaxonomy::GeometryAgreementSampled
+            }
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -545,6 +554,8 @@ mod tests {
                 "writer.interval-assumed",
                 "writer.plane-assumed",
                 "writer.line-length-assumed",
+                "geometry.edge-pcurve-agreement-sampled",
+                "geometry.edge-pcurve-sampled-to-bspline",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",

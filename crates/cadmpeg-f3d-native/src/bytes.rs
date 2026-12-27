@@ -429,12 +429,29 @@ pub fn is_guid_prefix(value: &str) -> bool {
     value.get(..36).is_some_and(is_guid_hyphenated)
 }
 
+/// Append `count` as the little-endian `u32` that precedes a run of `what`.
+pub fn push_count(out: &mut Vec<u8>, count: usize, what: &str) -> Result<(), CodecError> {
+    let count = u32::try_from(count)
+        .map_err(|_| CodecError::malformed(format_args!("F3D {what} count exceeds u32")))?;
+    out.extend_from_slice(&count.to_le_bytes());
+    Ok(())
+}
+
+pub fn push_lp_text(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
+    push_count(out, value.len(), "text byte")?;
+    out.extend_from_slice(value.as_bytes());
+    Ok(())
+}
+
+pub fn push_lp_utf16(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
+    push_count(out, value.encode_utf16().count(), "UTF-16 code-unit")?;
+    out.extend(value.encode_utf16().flat_map(u16::to_le_bytes));
+    Ok(())
+}
+
 pub fn lp_utf16_bytes(value: &str) -> Result<Vec<u8>, CodecError> {
-    let units: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let count = u32::try_from(units.len() / 2)
-        .map_err(|_| CodecError::malformed("f3d UTF-16 code-unit count exceeds u32"))?;
-    let mut out = count.to_le_bytes().to_vec();
-    out.extend(units);
+    let mut out = Vec::new();
+    push_lp_utf16(&mut out, value)?;
     Ok(out)
 }
 
