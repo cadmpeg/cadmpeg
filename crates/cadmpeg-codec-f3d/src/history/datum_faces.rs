@@ -109,7 +109,8 @@ pub(crate) fn bind_datum_face_history(
                 .get(history)
                 .filter(|_| named_blobs)
                 .and_then(|held| historical_brep_source(&held.id))
-                .and_then(cadmpeg_core::text::percent_decoded);
+                .and_then(cadmpeg_core::text::percent_decoded)
+                .filter(|name| cadmpeg_asm::ids::is_valid_brep_namespace(name));
             let in_blob = |faces: Vec<FaceId>| -> Result<Vec<FaceId>, CodecError> {
                 let Some(source) = &source else {
                     return Ok(faces);

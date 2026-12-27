@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, InputReference,
+    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, InputReference, InputRole,
     PlaneValue, Relation, ScalarDimension,
 };
 use cadmpeg_ir::design::dimension::Dimension;
@@ -20,6 +20,8 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
+use crate::history::datum_inputs::DATUM_INPUT_LINE_SINE;
+
 use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};
 
 pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId, f64> {
@@ -32,34 +34,25 @@ pub(super) fn evaluated(parameters: &[DesignParameter]) -> HashMap<&ParameterId,
         .collect()
 }
 
-/// The direction of the solved `axis` whose one input is a face that it is
-/// normal to.
-pub(super) fn normal_axis(axis: &Construction<kinds::Axis>) -> Option<UnitVector3> {
-    let [input] = axis.inputs.as_slice() else {
-        return None;
-    };
-    let normal = input
-        .role
-        .as_ref()
-        .is_some_and(|role| matches!(role.relation, Relation::Perpendicular));
-    axis.resolved
-        .as_ref()
-        .filter(|_| normal)
-        .map(|solved| solved.direction)
+/// Whether an input of `role` is a face that the datum is normal to.
+pub(super) fn is_normal(role: Option<&InputRole>) -> bool {
+    role.is_some_and(|role| matches!(role.relation, Relation::Perpendicular))
 }
 
 impl FeatureWalker<'_, '_> {
-    /// Whether `resolved` is a plane face whose normal does not run along the
-    /// solved axis that the face is normal to.
+    /// Whether `resolved` is a plane face whose normal runs along the solved
+    /// axis that the face is normal to in no stored state.
     pub(super) fn turns_from_datum(&self, resolved: &[EntityRef]) -> bool {
         let (Some(direction), [EntityRef::Face(face)]) = (self.datum_face_normal, resolved) else {
             return false;
         };
-        let sine = self.angular_tolerance.portable_sin();
+        let turned = |normal: &UnitVector3| {
+            parallel::directions(direction, *normal, DATUM_INPUT_LINE_SINE).is_none()
+        };
         self.states
             .topo
-            .face_oriented_plane(face)
-            .is_some_and(|(_, normal)| parallel::directions(direction, normal, sine).is_none())
+            .stored_plane_normals(face)
+            .is_some_and(|normals| !normals.is_empty() && normals.iter().all(turned))
     }
 
     pub(super) fn datum_recipe_faces(

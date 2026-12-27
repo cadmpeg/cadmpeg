@@ -9,7 +9,6 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
-use self::datum_faces::normal_axis;
 use self::tail_slots::{TailBodies, TailSlot};
 use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
 use super::exactness::{self, Mark, MarkOwner};
@@ -2622,6 +2621,11 @@ impl<'a> ScopeStates<'a> {
             }
         }
 
+        topo.stored.push(base.geometry);
+        let contents = scope_evals.iter().filter_map(|eval| eval.content.as_ref());
+        topo.stored
+            .extend(contents.map(|content| &content.delta.records));
+
         let limits = cadmpeg_core::decode::ResourceLimits::default();
         let mut chains = cadmpeg_ir::queries::state_view::StateChains::new(
             scope_evals.iter().copied(),
@@ -3181,8 +3185,8 @@ struct FeatureWalker<'a, 'b> {
     scope_record_index: u32,
     asm_move_face_slots: bool,
     datum_element: bool,
-    /// The direction of the solved axis that the face of its one input is
-    /// normal to.
+    /// The direction of the solved axis that the face of the input is normal
+    /// to.
     datum_face_normal: Option<UnitVector3>,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
@@ -4465,12 +4469,16 @@ impl FeatureWalker<'_, '_> {
             if let Some(InputReference::Picks(picks)) = &mut input.reference {
                 let is_datum = at == "element.value" || at.starts_with("element.value.");
                 self.datum_element = is_datum;
+                let axis = self
+                    .datum_face_normal
+                    .take_if(|_| !datum_faces::is_normal(input.role.as_ref()));
                 self.selection(
                     &format!("{at}.inputs.{index}.reference.value"),
                     picks,
                     expected,
                 );
                 self.datum_element = false;
+                self.datum_face_normal = self.datum_face_normal.or(axis);
                 if is_datum {
                     self.unresolved_picks(
                         F3dLossCode::FeatureDatumElementUnresolved,
@@ -5348,7 +5356,8 @@ impl FeatureWalker<'_, '_> {
                     }
                     DatumElement::Axis(axis) => {
                         self.settle_axis_faces(axis);
-                        self.datum_face_normal = normal_axis(axis);
+                        self.datum_face_normal =
+                            axis.resolved.as_ref().map(|solved| solved.direction);
                         self.construction("element.value", axis, ExpectedKind::Any);
                         self.datum_face_normal = None;
                     }
