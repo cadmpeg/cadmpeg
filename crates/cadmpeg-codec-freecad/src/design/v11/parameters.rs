@@ -238,22 +238,20 @@ pub(super) fn project(
             )
         };
         projected.push(DesignParameter {
-            id: parameter.id.clone(),
-            scope: definition.clone(),
             owner: owner.clone(),
             position: owner.is_some().then_some(position).flatten(),
             name,
             kind,
             unit,
-            definition: parameter_definition,
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
             native_options,
             source_settings,
             native_ref: parameter.native_ref.clone().and_then(native_record_id),
+            ..DesignParameter::new(
+                parameter.id.clone(),
+                definition.clone(),
+                parameter_definition,
+            )
         });
     }
     projected.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1023,10 +1021,7 @@ fn translated(
     let catalog = context.catalog;
     let owner = catalog.owner_object(parameter);
     let operand = |id: &ParameterId| {
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         let kind = match context.values.get(id) {
             Some(value) => value.kind.stated(),
             None => catalog

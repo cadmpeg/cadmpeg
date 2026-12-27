@@ -39,10 +39,9 @@ pub fn bare_binding(
 pub fn in_one_instance(entity: AppearanceTarget) -> InstanceTarget<AppearanceTarget> {
     let occurrence = OccurrenceId::mint("test:model:occurrence#one").expect("valid identity");
     InstanceTarget {
-        path: Some(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence),
-            configuration: None,
-        }])),
+        path: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            occurrence,
+        ))])),
         ..entity.into()
     }
 }

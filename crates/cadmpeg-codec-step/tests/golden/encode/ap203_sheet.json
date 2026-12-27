@@ -64,7 +64,7 @@
               "namespace": "step"
             }
           },
-          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: 'step:data:surface#28'",
+          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: step:data:surface#28",
           "severity": "info"
         },
         {
@@ -154,7 +154,7 @@
               "namespace": "step"
             }
           },
-          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: 'step:data:surface#28'",
+          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: step:data:surface#28",
           "severity": "info"
         },
         {
@@ -232,7 +232,7 @@
               "namespace": "step"
             }
           },
-          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: 'step:data:surface#28'",
+          "message": "1 construction-only geometry carrier(s) were not written; the written geometry does not depend on them: step:data:surface#28",
           "severity": "info"
         },
         {

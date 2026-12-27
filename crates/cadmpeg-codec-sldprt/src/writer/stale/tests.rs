@@ -37,15 +37,12 @@ fn stale_current_state_marks_active_configuration() {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         unproduced: BTreeSet::new(),
-        current: vec![CurrentState {
-            at: Position::After(Member::Feature(mint::<cadmpeg_ir::design::ids::FeatureId>(
+        current: vec![CurrentState::new(
+            Position::After(Member::Feature(mint::<cadmpeg_ir::design::ids::FeatureId>(
                 "test:design:feature#one",
             ))),
-            bodies: Vec::new(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Stale,
-            native_ref: None,
-        }],
+            EvaluationStatus::Stale,
+        )],
         unstated: None,
     });
     let states = super::StaleStates::of(&ir, &[], &[]);

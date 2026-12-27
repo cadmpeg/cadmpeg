@@ -356,7 +356,7 @@ fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
 fn only_canal<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
 ) -> crate::canonical::surface::canal::CanalChart<'ir> {
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::surface::Chart;
     use crate::canonical::Carrier;
 
@@ -472,8 +472,8 @@ fn last_curve_loop<'ir>(
     use crate::boundary::piece::{CoedgeUse, Piece};
     use crate::boundary::{LoopKind, ResolvedLoop};
     use crate::budget::PassAllowance;
+    use crate::cached_values::Placement;
     use crate::canonical::curve::CurveChart;
-    use crate::canonical::placement::Placement;
     use crate::context::Eval;
     use crate::report::UvSource;
 
@@ -834,9 +834,9 @@ pub(crate) fn ruled_cube() -> cadmpeg_ir::CadIr {
         let curves = [-10.0, 10.0].map(|side| {
             let id = CurveId::mint(format!("test:model:curve#rail-{index}-{side}")).unwrap();
             let poles = [-10.0, 10.0].map(|along| origin.translated(u, along).translated(v, side));
-            ir.geometry.curves.push(Curve {
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            ir.geometry.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                     NurbsCurve::new(
                         1,
                         vec![-10.0, -10.0, 10.0, 10.0],
@@ -845,9 +845,7 @@ pub(crate) fn ruled_cube() -> cadmpeg_ir::CadIr {
                     )
                     .unwrap(),
                 )),
-                parameter_range: None,
-                source_object: None,
-            });
+            ));
             id
         });
         let construction =
@@ -905,7 +903,7 @@ fn with_canal(
     check: impl FnOnce(&crate::canonical::surface::canal::CanalChart<'_>, &crate::context::Eval<'_, '_>),
 ) {
     use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::surface::Chart;
     use crate::canonical::Carrier;
     use crate::context::Eval;

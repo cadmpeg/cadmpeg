@@ -271,10 +271,8 @@ pub(super) fn restatement(
                 motion: JointMotion::Planar { axis: FrameAxis::Z },
                 axes: None,
                 offset: JointOffset {
-                    x: None,
-                    y: None,
                     z: Some(length(distance, true)?),
-                    angle: None,
+                    ..JointOffset::new()
                 },
                 limits: Vec::new(),
                 drives: Vec::new(),

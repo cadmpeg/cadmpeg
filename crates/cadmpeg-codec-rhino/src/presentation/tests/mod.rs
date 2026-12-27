@@ -742,6 +742,7 @@ fn texture_file_reference_checksum_warning_is_located() {
 fn dimension_style_and_pbr_and_v5_extra_check_anonymous_crcs() {
     use crate::presentation::{
         parse_dimension_style, parse_physically_based_material, parse_v5_dimension_style_extra,
+        DimensionStyleStamp,
     };
 
     // 1. Physically based material (leaf anonymous chunk).
@@ -864,7 +865,10 @@ fn dimension_style_and_pbr_and_v5_extra_check_anonymous_crcs() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &valid_dimstyle,
         0..valid_dimstyle.len(),
-        ArchiveVersion::V8,
+        DimensionStyleStamp {
+            archive: ArchiveVersion::V8,
+            writer_version: None,
+        },
         crate::settings::MillimeterScale::IDENTITY,
         0,
         &mut warnings,
@@ -879,7 +883,10 @@ fn dimension_style_and_pbr_and_v5_extra_check_anonymous_crcs() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &bad_dimstyle,
         0..bad_dimstyle.len(),
-        ArchiveVersion::V8,
+        DimensionStyleStamp {
+            archive: ArchiveVersion::V8,
+            writer_version: None,
+        },
         crate::settings::MillimeterScale::IDENTITY,
         0,
         &mut bad_warnings,
@@ -1126,4 +1133,84 @@ fn a_negative_minor_mapping_channel_is_undecoded() {
     )
     .expect_err("negative minor");
     assert_eq!(error.cause(), cadmpeg_ir::unknown::part::Cause::Undecoded);
+}
+
+#[test]
+fn archive_60_minor_0_dimstyle_omits_arrow_block_uuids_at_or_below_cutoff() {
+    // Build a minor-0 dimension style body truncated right after arrow_types
+    // (dropping the three 16-byte arrow-block UUIDs and everything after minor 0).
+    let attr = model_attributes_status_chunk([1, 1, 1, 1, 1], "dim60", &[]);
+    let attr_len = attr.len();
+    let full = dimension_style_with_attributes(attr, 0, &[]);
+    let outer = crate::chunks::chunk_at(&full, 0, full.len(), ArchiveVersion::V6, false)
+        .expect("outer dimstyle");
+    let raw_body = &full[outer.body().start + 8..outer.body().end];
+    let arrow_marker: Vec<u8> = [82_u32, 83, 84]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let end = raw_body
+        .windows(arrow_marker.len())
+        .position(|window| window == arrow_marker)
+        .expect("arrow_types marker")
+        + arrow_marker.len();
+    let truncated = crate::test_support::test_dump::anonymous_chunk_excluding(
+        ArchiveVersion::V6,
+        0,
+        &raw_body[..end],
+        std::slice::from_ref(&(0..attr_len)),
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    let mut warnings = crate::loss::Diagnostics::new();
+    let parsed = crate::presentation::parse_dimension_style(
+        &ctx,
+        &truncated,
+        0..truncated.len(),
+        crate::presentation::DimensionStyleStamp {
+            archive: ArchiveVersion::V6,
+            writer_version: Some(2_348_833_437),
+        },
+        crate::settings::MillimeterScale::IDENTITY,
+        0,
+        &mut warnings,
+    )
+    .expect("archive-60 minor-0 dimstyle at cutoff omits arrow block UUIDs");
+    let value = cadmpeg_core::serde_erase::json::to_value(&parsed).expect("json record");
+    assert!(
+        value["controls"].get("arrow_block_uuids").is_none(),
+        "{value:?}"
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    for (label, archive, writer_version) in [
+        (
+            "post-cutoff archive 60",
+            ArchiveVersion::V6,
+            Some(2_348_833_438),
+        ),
+        ("unstamped archive 60", ArchiveVersion::V6, None),
+        (
+            "archive 70 at cutoff",
+            ArchiveVersion::V7,
+            Some(2_348_833_437),
+        ),
+    ] {
+        assert!(
+            crate::presentation::parse_dimension_style(
+                &ctx,
+                &truncated,
+                0..truncated.len(),
+                crate::presentation::DimensionStyleStamp {
+                    archive,
+                    writer_version,
+                },
+                crate::settings::MillimeterScale::IDENTITY,
+                0,
+                &mut crate::loss::Diagnostics::new(),
+            )
+            .is_err(),
+            "{label} must require arrow block UUIDs"
+        );
+    }
 }

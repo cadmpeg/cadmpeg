@@ -475,10 +475,7 @@ pub(crate) fn state(
                 )?;
                 let delta_names = StateDelta::entries_between(&state_names, &base_names);
                 selections.push((feature.clone(), snapshot.selection_ids));
-                let state = StateRef {
-                    configuration: None,
-                    of: of.clone(),
-                };
+                let state = StateRef::new(of.clone());
                 rebound.extend(
                     snapshot
                         .renamed
@@ -488,11 +485,6 @@ pub(crate) fn state(
                 );
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
-                    id,
-                    scope: design.scope.clone(),
-                    configuration: None,
-                    of,
-                    status: source.status(payload.owner),
                     content: Some(StateContent {
                         base: reference,
                         delta: StateDelta {
@@ -503,6 +495,7 @@ pub(crate) fn state(
                         },
                     }),
                     native_ref: native_record_id(payload.payload.property.clone()),
+                    ..Evaluation::new(id, design.scope.clone(), of, source.status(payload.owner))
                 });
                 base = Some(Base {
                     chain,
@@ -568,10 +561,7 @@ pub(crate) fn state(
             }
             ctx.charge_entities(1, "state a FreeCAD tool body")?;
             let of = Evaluated::Tool(feature.clone());
-            let state = StateRef {
-                configuration: None,
-                of: of.clone(),
-            };
+            let state = StateRef::new(of.clone());
             rebound.extend(
                 topology
                     .bodies
@@ -584,11 +574,6 @@ pub(crate) fn state(
             );
             payload_states.insert(key.clone());
             evaluations.push(Evaluation {
-                id: evaluation_id(key)?,
-                scope: design.scope.clone(),
-                configuration: None,
-                of,
-                status: source.status(payload.owner),
                 content: Some(StateContent {
                     base: StateBase::Empty,
                     delta: StateDelta {
@@ -597,6 +582,12 @@ pub(crate) fn state(
                     },
                 }),
                 native_ref: native_record_id(payload.payload.property.clone()),
+                ..Evaluation::new(
+                    evaluation_id(key)?,
+                    design.scope.clone(),
+                    of,
+                    source.status(payload.owner),
+                )
             });
         }
     }
@@ -722,11 +713,11 @@ fn name_occurrence(
     };
     let entity = mint_entity(occurrence.indexed_name, id)?;
     entries.entry(entity).or_insert(NameEntry {
-        name: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("fcstd"),
             value: NativeNameValue::Text(text),
         }),
+        ..NameEntry::new()
     });
     Ok(())
 }
@@ -2125,7 +2116,10 @@ fn restate_references(
     ir.place_targets_in_states(|id| {
         let (id, state) = rebound.get(id)?;
         let id = Some(id.as_str());
-        Some(InState { state, id })
+        Some(InState {
+            id,
+            ..InState::new(state)
+        })
     })?;
     // The presentation records of a shape that no state holds stay in the GUI
     // document and the shape's side entry.

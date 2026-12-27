@@ -25,8 +25,9 @@ pub(crate) fn scope_bytes<'a>(
     scan: &ContainerScan<'a>,
     scope: &DesignParameterScope,
 ) -> Option<(String, View<'a>)> {
-    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = cadmpeg_core::text::percent_decoded(stream)?;
+    let entry = cadmpeg_f3d_native::ids::stream_entry_name(
+        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
+    )?;
     let bytes = scan.entry_view(&entry)?;
     Some((entry, bytes))
 }

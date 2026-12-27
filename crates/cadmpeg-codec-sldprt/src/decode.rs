@@ -19,7 +19,6 @@
 use crate::assembly::root_definition_id;
 use crate::brep::site::append_topology_record_losses;
 use crate::brep::site::bind_opaque_geometry;
-use crate::codec_digests::brep_digest;
 use crate::container::active_configuration_position;
 use crate::container::order_partition_streams;
 use crate::native::SldprtNative;
@@ -69,6 +68,7 @@ use crate::parasolid::StreamHeader;
 use crate::records::{ObjectId, SketchInputEntity};
 use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes;
+use crate::writer::digests::{brep_digest, LocalDigest};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
@@ -139,6 +139,35 @@ fn decode_scanned(
     token: NativeToken,
     scan: ScannedPart<'_, '_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
+    if container::is_drawing(&scan) {
+        let decode_digest = Sha256Digest::digest(scan.source_image);
+        let classification = crate::dialect::classify_layers(&scan)?;
+        let mut source_losses = Vec::new();
+        let source = source_meta(&scan, &classification, None, None, &mut source_losses)?;
+        let output = crate::drawing::decode(
+            ctx,
+            &scan,
+            &classification,
+            source,
+            root_definition_id(),
+            source_losses,
+        )?;
+        let mut annotations = Annotations::default();
+        let mut unknowns = Vec::new();
+        preserve_source_image(ctx, &scan, &mut annotations, &mut unknowns)?;
+        let mut retention = retention::Retention::default();
+        retention.give_up(output.given_up);
+        let decoded = decode_result(
+            ctx,
+            decode_digest,
+            output.ir,
+            output.body,
+            annotations,
+            unknowns,
+            retention,
+        )?;
+        return Ok((decoded, output.read));
+    }
     let assembly = crate::assembly::read(ctx, &scan)?;
     let placed_virtual = assembly
         .as_ref()
@@ -148,6 +177,7 @@ fn decode_scanned(
     let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
     if let Some(assembly) = assembly {
         assembly.apply(ctx, token, &mut decoded)?;
+        repoint_assembly_cam_setups(&mut decoded);
     }
     let current = if !ctx.wants(Product::ModelingHistory) && part {
         decoded
@@ -510,6 +540,34 @@ fn append_mesh_body_losses(
         report
             .losses
             .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
+    }
+}
+
+pub(crate) fn repoint_assembly_cam_setups(decoded: &mut Decoded) {
+    let Some(root) = decoded
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .map(|definition| definition.id.clone())
+    else {
+        return;
+    };
+    let part_root = root_definition_id();
+    if root == part_root {
+        return;
+    }
+    let mut repointed = false;
+    for setup in &mut decoded.ir.process.setups {
+        if setup.scope == part_root {
+            setup.scope = root.clone();
+            repointed = true;
+        }
+    }
+    if repointed {
+        // discarded-value: calling scope_entry ensures the assembly root has a design scope for the repointed CAM setup
+        let _ = decoded.ir.scope_entry(&root);
     }
 }
 
@@ -1001,26 +1059,27 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
         .iter()
         .flat_map(|history| &history.features);
     let unclassed_by_source = unclassed_features_by_source(features.clone());
-    let source_counts = count_keys(
+    let unique_sources = cadmpeg_core::decode::unique_keys(
         features
             .clone()
             .filter_map(super::records::Feature::source_value),
     );
-    let binding_counts = count_keys(
+    let unique_bindings = cadmpeg_core::decode::unique_keys(
         features
             .clone()
             .filter_map(|feature| feature.source_value().zip(feature.input_class.as_deref())),
     );
-    let named_binding_counts = count_keys(native.feature_input_lanes.iter().flat_map(|lane| {
-        let names = FeatureObjectNames::new(&lane.names);
-        features.clone().filter_map(move |feature| {
-            feature
-                .input_class
-                .as_deref()
-                .zip(names.of(feature))
-                .map(|(class, name)| (lane.id.as_str(), name.id.as_str(), class))
-        })
-    }));
+    let unique_named_bindings =
+        cadmpeg_core::decode::unique_keys(native.feature_input_lanes.iter().flat_map(|lane| {
+            let names = FeatureObjectNames::new(&lane.names);
+            features.clone().filter_map(move |feature| {
+                feature
+                    .input_class
+                    .as_deref()
+                    .zip(names.of(feature))
+                    .map(|(class, name)| (lane.id.as_str(), name.id.as_str(), class))
+            })
+        }));
     native
         .feature_input_lanes
         .iter()
@@ -1039,8 +1098,8 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
         })
         .filter(|(lane, class, name)| {
             let source_bound = name.object_id.and_then(ObjectId::value).is_some_and(|id| {
-                source_counts.get(&id).copied() == Some(1)
-                    && (binding_counts.get(&(id, class.name.as_str())).copied() == Some(1)
+                unique_sources.contains(&id)
+                    && (unique_bindings.contains(&(id, class.name.as_str()))
                         || native_object_class(&class.name)
                             .feature()
                             .is_some_and(|expected| {
@@ -1051,10 +1110,11 @@ fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative)
                                 })
                             }))
             });
-            let name_bound = named_binding_counts
-                .get(&(lane.id.as_str(), name.id.as_str(), class.name.as_str()))
-                .copied()
-                == Some(1);
+            let name_bound = unique_named_bindings.contains(&(
+                lane.id.as_str(),
+                name.id.as_str(),
+                class.name.as_str(),
+            ));
             !(source_bound || name_bound)
         })
         .count()
@@ -1207,7 +1267,7 @@ fn multiply_projected_sketch_relation_records(
             }
         }
     }
-    let projection_counts = count_keys(
+    cadmpeg_core::decode::repeated_keys(
         read.sketch_constraints
             .iter()
             .filter_map(|constraint| constraint.native_ref.as_deref())
@@ -1227,11 +1287,8 @@ fn multiply_projected_sketch_relation_records(
                     .filter_map(|constraint| constraint.native_ref.as_deref()),
             )
             .filter(|native_ref| native_relation_ids.contains(native_ref)),
-    );
-    projection_counts
-        .values()
-        .filter(|count| **count > 1)
-        .count()
+    )
+    .len()
 }
 
 fn conflicting_display_reference(
@@ -4884,22 +4941,16 @@ fn assign_configuration_bodies(
             configuration.bodies = None;
         }
     }
-    let mut source_counts = BTreeMap::<u32, usize>::new();
-    for source_index in configurations
-        .iter()
-        .filter_map(|configuration| configuration.source_index)
-    {
-        if let Some(count) = source_counts.get_mut(&source_index) {
-            *count += 1;
-        } else {
-            source_counts.insert(source_index, 1);
-        }
-    }
+    let sources = cadmpeg_core::decode::unique_index(
+        configurations
+            .iter()
+            .filter_map(|configuration| Some((configuration.source_index?, ()))),
+    );
     for configuration in &mut *configurations {
         let Some(source_index) = configuration.source_index else {
             continue;
         };
-        if source_counts.get(&source_index) == Some(&1) {
+        if sources.get(&source_index) == Some(&Some(())) {
             if let Some(bodies) = partition_map.remove(&source_index) {
                 configuration.bodies =
                     Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
@@ -4923,7 +4974,7 @@ fn assign_configuration_bodies(
                     .ok()
                     .and_then(|index| container::manifest_configuration_name(scan, index))
             })
-            .filter(|_| !source_counts.contains_key(&source_index))
+            .filter(|_| !sources.contains_key(&source_index))
             .map_or_else(|| format!("Config-{source_index}"), str::to_owned);
         let ordinal = match configurations
             .iter()
@@ -4985,20 +5036,10 @@ pub(crate) fn stamp_local_digests(
     ir: &mut CadIr,
 ) -> Result<(), CodecError> {
     ir.finalize();
-    let brep_hash = brep_digest(ctx, ir.tolerances, &mut ir.geometry, &ir.model)?;
-    let tolerance_hash = crate::writer::linear_tolerance_local_sha256(ir)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("brep_local_sha256"),
-            brep_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_const!(
-                crate::codec_digests::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE
-            ),
-            tolerance_hash,
-        );
-    }
+    let mut stamped = vec![(
+        LocalDigest::Brep,
+        brep_digest(ctx, ir.tolerances, &mut ir.geometry, &ir.model)?,
+    )];
     let has_swobjects_semantics = ir.model.attributes.iter().any(|attribute| {
         attribute.id.as_str().starts_with("sldprt:metadata:")
             && !crate::metadata::is_saved_property_attribute(attribute)
@@ -5007,49 +5048,29 @@ pub(crate) fn stamp_local_digests(
         .appearances
         .iter()
         .any(|appearance| appearance.schema.as_deref() == Some("moVisualProperties_c"));
-    if has_swobjects_semantics {
-        match (
-            crate::writer::swobjects_local_sha256(ctx, ir),
-            crate::writer::swobjects_material_local_sha256(ctx, ir),
-        ) {
-            (Ok(swobjects_hash), Ok(material_hash)) => {
-                let identity_hash =
-                    crate::writer::swobjects_metadata_identity_local_sha256(ctx, ir)?;
-                if let Some(source) = &mut ir.source {
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::codec_digests::SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        swobjects_hash,
-                    );
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::codec_digests::SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        material_hash,
-                    );
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::codec_digests::SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        identity_hash,
-                    );
-                }
+    for digest in LocalDigest::ALL {
+        let states = match digest {
+            LocalDigest::Brep => false,
+            LocalDigest::LinearTolerance => true,
+            LocalDigest::Pmi => ir.model.pmi.iter().any(crate::swift::supplies),
+            LocalDigest::Swobjects
+            | LocalDigest::SwobjectsMaterial
+            | LocalDigest::SwobjectsMetadataIdentity => has_swobjects_semantics,
+        };
+        if states {
+            match digest.of(ctx, ir) {
+                Ok(hash) => stamped.push((digest, hash)),
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                // A record without a canonical form is one no patch can compare.
+                Err(_) => {}
             }
-            (Err(error @ CodecError::ResourceLimit(_)), _)
-            | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-            _ => {}
         }
     }
-    if ir.model.pmi.iter().any(crate::swift::supplies) {
-        if let Ok(hash) = crate::writer::pmi_local_sha256(ir) {
-            if let Some(source) = &mut ir.source {
-                source.attributes.insert(
-                    cadmpeg_core::nonblank_const!(crate::codec_digests::PMI_LOCAL_DIGEST_ATTRIBUTE),
-                    hash,
-                );
-            }
-        }
+    if let Some(source) = &mut ir.source {
+        let stamped = stamped.into_iter();
+        source
+            .attributes
+            .extend(stamped.map(|(digest, hash)| (digest.key(), hash)));
     }
     Ok(())
 }
@@ -5087,7 +5108,7 @@ impl crate::writer::RetainedImage<'_> {
 
 #[cfg(test)]
 mod digest_tests {
-    use crate::codec_digests::brep_local_sha256;
+    use crate::writer::digests::{brep_digest, brep_local_sha256};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -5099,13 +5120,11 @@ mod digest_tests {
     fn named_body_document() -> CadIr {
         let mut ir = CadIr::empty();
         ir.geometry.bodies.push(Body {
-            id: mint::<BodyId>("synthetic:test:id#digest-body"),
-            kind: BodyKind::default(),
-            transform: None,
             name: Some("digest body".to_owned()),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(
+                mint::<BodyId>("synthetic:test:id#digest-body"),
+                BodyKind::default(),
+            )
         });
         ir
     }
@@ -5129,8 +5148,7 @@ mod digest_tests {
             DecodeContext::from_root_bytes(b"digest", &arena, &DecodePolicy::service()).unwrap();
         let mut ir = named_body_document();
         let original = ir.geometry.bodies[0].clone();
-        crate::codec_digests::brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model)
-            .unwrap();
+        brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model).unwrap();
         assert_eq!(ir.geometry.bodies[0], original);
     }
 
@@ -5151,8 +5169,7 @@ mod digest_tests {
         ));
         let original = ir.clone();
         let CodecError::ResourceLimit(limit) =
-            crate::codec_digests::brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model)
-                .unwrap_err()
+            brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model).unwrap_err()
         else {
             panic!("digest must refuse recursion");
         };

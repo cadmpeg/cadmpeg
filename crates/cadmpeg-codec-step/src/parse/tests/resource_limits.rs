@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Nesting follows the session depth; value-node limits omit the bounded item.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
@@ -104,8 +104,9 @@ fn with_one_reference(
         let references = [ReferenceEntry {
             name: ReferenceName::Value(2),
             uri: "#a".into(),
+            span: 0..0,
         }];
-        let omitted = BTreeSet::new();
+        let omitted = BTreeMap::new();
         let mut resolver =
             ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx);
         resolver.limits.remaining_nodes = nodes;
@@ -202,17 +203,20 @@ fn omitted_reference_items_past_the_discard_allowance_are_skipped() {
             ReferenceEntry {
                 name: ReferenceName::Value(1),
                 uri: "#big".into(),
+                span: 0..0,
             },
             ReferenceEntry {
                 name: ReferenceName::Value(2),
                 uri: "#big".into(),
+                span: 0..0,
             },
             ReferenceEntry {
                 name: ReferenceName::Value(3),
                 uri: "#small".into(),
+                span: 0..0,
             },
         ];
-        let omitted = BTreeSet::new();
+        let omitted = BTreeMap::new();
         let mut resolver =
             ReferenceResolver::new(&references, &anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx);
         resolver.limits.remaining_nodes = 10;
@@ -379,7 +383,8 @@ fn payload_copied_by_an_omitted_item_stays_charged() {
     with_service_context(b"", |_, ctx| {
         let mut anchors = doubling_anchor_values(4);
         anchors.insert("s".into(), Value::String(b"ABCD".to_vec().into()));
-        let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
+        let omitted = BTreeMap::new();
+        let mut resolver = AnchorResolver::new(&anchors, &omitted, EXPANDED_PAYLOAD_BASE, ctx);
         let allowance = resolver.limits.payload.remaining;
         resolver.limits.remaining_nodes = 10;
         let mut item = [Value::Resource("#s".into()), Value::Resource("#a4".into())];

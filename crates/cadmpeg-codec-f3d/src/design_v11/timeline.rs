@@ -603,25 +603,10 @@ struct ItemTypes<'a>(HashMap<u64, &'a str>);
 
 impl<'a> ItemTypes<'a> {
     fn new(types: &'a [SegmentType], stream: &str) -> Self {
-        let prefix = document_prefix(stream);
-        let Some(entry) = stream
-            .strip_prefix("f3d:")
-            .and_then(|local| local.strip_prefix(prefix))
-            .and_then(cadmpeg_core::text::percent_decoded)
-        else {
+        let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
             return Self(HashMap::new());
         };
-        let rows = types.iter().filter(|design_type| {
-            native_stream(design_type.id()).is_some_and(|scope| {
-                document_prefix(scope) == prefix
-                    && scope
-                        .strip_prefix("f3d:")
-                        .and_then(|local| local.strip_prefix(prefix))
-                        .is_some_and(|encoded| {
-                            crate::design::decode::meta::encoded_meta_matches_bulk(encoded, &entry)
-                        })
-            })
-        });
+        let rows = crate::design::decode::meta::bulk_stream_types(types, &entry);
         Self(
             crate::metastream::sole_types(rows.map(|row| &**row))
                 .into_iter()

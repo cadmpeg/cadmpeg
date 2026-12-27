@@ -396,15 +396,13 @@ fn project_radial_pairs(pairs: &[[u64; 2]], slots: &[Option<u32>]) -> (Vec<[u32;
             ])
         })
         .collect();
-    let mut targets = BTreeMap::new();
-    for pair in candidates.iter().flatten() {
-        *targets.entry(pair[1]).or_insert(0usize) += 1;
-    }
+    let unique_targets =
+        cadmpeg_core::decode::unique_keys(candidates.iter().flatten().map(|pair| pair[1]));
     let mut resolved = Vec::new();
     let mut unresolved = 0;
     for pair in candidates {
         match pair {
-            Some(pair) if targets.get(&pair[1]) == Some(&1) => resolved.push(pair),
+            Some(pair) if unique_targets.contains(&pair[1]) => resolved.push(pair),
             _ => unresolved += 1,
         }
     }

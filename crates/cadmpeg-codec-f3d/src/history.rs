@@ -567,10 +567,8 @@ fn decode_state_children(
 }
 
 pub(crate) fn history_stream(history_id: &str) -> Option<String> {
-    let (stream, _) = history_id
-        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)?
-        .rsplit_once(":asm-history#")?;
-    cadmpeg_core::text::percent_decoded(stream)
+    let (stream, _) = history_id.rsplit_once(":asm-history#")?;
+    cadmpeg_f3d_native::ids::stream_entry_name(stream)
 }
 
 pub(crate) fn restore_state_children(
