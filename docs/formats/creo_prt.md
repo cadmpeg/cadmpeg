@@ -8197,7 +8197,8 @@ The meaning of this attribute and of `ref_type = 0x027b` is open item AS-06,
 and attaching such a value charges `assembly.configuration-name-assumed`.
 
 `e1`, `e2`, and `e3` are the child x, y, and z axes in assembly coordinates.
-They form a right-handed orthonormal frame. `origin` is the child origin in
+They form an orthonormal frame, which is left-handed for a mirrored component.
+`origin` is the child origin in
 assembly coordinates and uses the assembly length unit. The placement maps a
 child point `p` to `origin + p.x * e1 + p.y * e2 + p.z * e3`. This is the
 solved placement of the component; the table does not store the placement
@@ -8206,7 +8207,7 @@ constraints.
 The key of the occurrence that a row places holds the row's `id`. When an
 earlier row stores the same `id`, the key also holds the offset of the row.
 
-A row whose frame is not a proper rigid placement is given up by the id of
+A row whose frame is not a rigid placement is given up by the id of
 the occurrence that it places. When a row does not match the row grammar, the
 reader gives up the bytes from that row to the end of the section as a
 `component-rows` part (§10). When a `NeuAsmSld` section holds a `members`
@@ -8296,8 +8297,8 @@ names the child model file. The second form names an instance of the family
 table of the model `generic`: the occurrence references the model file of
 `generic` and has `instance` as its configuration.
 
-The first three rows of `local_sys` are a rotation matrix in row-major order,
-and its columns are the child x, y, and z axes in assembly coordinates. The
+The first three rows of `local_sys` are a rotation or mirror matrix in row-major
+order, and its columns are the child x, y, and z axes in assembly coordinates. The
 fourth row is the child origin in assembly coordinates. For the slots
 `s0 .. s11`:
 
@@ -8307,7 +8308,7 @@ origin = (s9, s10, s11)
 ```
 
 The placement then follows the rule of the `members` table. The occurrence key
-and the rejection of a frame that is not a proper rigid placement also follow
+and the rejection of a frame that is not a rigid placement also follow
 that table.
 
 A component whose `placed_flag` is not `1` transfers as an occurrence without a
@@ -8333,7 +8334,7 @@ give-up is one entry.
 | `component-rows` part | A row holds a value form that the decoder does not read: a frame-slot token that §9.1 does not list, a `tha_ref` value other than `e1`, or an empty name or a name with a control character (§9). | `record.undecoded` |
 | `component-table` part | A `members` field opens no table array that the reader reads, its section holds more than one `members` field, or another `NeuAsmSld` section also holds a component table (§9). | `record.undecoded` |
 | `feature-table-rows` part | A feature table declares more rows than the reader decodes. | `record.undecoded` |
-| Placed occurrence | The row frame is not a proper rigid placement (§9). | `record.unreadable` |
+| Placed occurrence | The row frame is not a rigid placement (§9). | `record.unreadable` |
 | Legacy type-1, type-2, type-5, type-6, type-7, type-9, or type-11 value row | A scalar row without continuation rows holds text that breaks the scalar grammar of its type, or an array whose element runs all read has run counts that do not sum to the product of its extents (§1). | `record.unreadable` |
 | Legacy type-1, type-2, type-5, type-6, type-7, type-9, or type-11 value row | A scalar row has continuation rows, a type-2 or type-6 array header has no element rows, an element row holds text that the decoder does not read, a run-count product is larger than the decoder index width, or a real word decodes to a non-finite value (§1). A `[1]` array and its direct element rows give one entry. | `record.undecoded` |
 | Legacy type-3, type-4, or type-10 scalar value row | The row uses an undefined continuation form. | `record.undecoded` |

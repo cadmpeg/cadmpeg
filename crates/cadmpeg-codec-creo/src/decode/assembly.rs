@@ -172,7 +172,7 @@ pub(super) fn transfer_assembly_members(
         GivenUpRecord::new(
             occurrence,
             Cause::Unreadable,
-            "the component row stores a frame that is not a proper rigid placement; the \
+            "the component row stores a frame that is not a rigid placement; the \
              occurrence does not transfer",
         )
         .loss()
@@ -311,8 +311,13 @@ fn member_document(member: &Member) -> Option<String> {
     (member.name == member.family_name).then(|| format!("{kind}:{}", member.name))
 }
 
+const EPS_COMPONENT_FRAME: f64 = 1.0e-9;
+
 fn member_transform(frame: &[f64; 12]) -> Option<Transform> {
     let [x0, x1, x2, y0, y1, y2, z0, z1, z2, o0, o1, o2] = *frame;
     let transform = Transform::affine([[x0, y0, z0, o0], [x1, y1, z1, o1], [x2, y2, z2, o2]])?;
-    transform.is_proper_rigid().then_some(transform)
+    transform
+        .rigid_mirrored(EPS_COMPONENT_FRAME)
+        .is_some()
+        .then_some(transform)
 }
