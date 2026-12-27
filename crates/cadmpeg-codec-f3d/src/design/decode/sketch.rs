@@ -244,10 +244,20 @@ pub(crate) fn decode_sketch_placements(
         .iter()
         .filter_map(|placement| Some((native_stream(&placement.id)?, placement.entity_id.suffix())))
         .collect::<HashSet<_>>();
+    let placing_scopes = out
+        .iter()
+        .filter_map(|placement| {
+            Some((native_stream(&placement.id)?, placement.scope_record_index?))
+        })
+        .collect::<HashSet<_>>();
     losses.extend(scopes.iter().filter_map(|scope| {
-        let suffix = scope.sketch_entity()?.entity_id.suffix();
+        let stream = native_stream(&scope.id)?;
+        let has_placement = match scope.sketch_entity() {
+            Some(binding) => placed.contains(&(stream, binding.entity_id.suffix())),
+            None => placing_scopes.contains(&(stream, scope.record_index)),
+        };
         (design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Sketch)
-            && !placed.contains(&(native_stream(&scope.id)?, suffix)))
+            && !has_placement)
         .then(|| {
             crate::loss::F3dLossCode::SketchPlacementUnprojected.note(format!(
                 "Sketch scope {} names no placement frame of its sketch, or more than one, so the sketch has no placement.",
