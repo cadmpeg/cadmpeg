@@ -14,6 +14,7 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 
 use crate::ids::IdScope;
 use crate::loss::NxLossCode;
@@ -442,8 +443,7 @@ fn scale_placement_transform(
 mod tests {
     use cadmpeg_ir::transform::Transform;
 
-    use super::{scale_placement_transform, ExternalFilenames};
-    use crate::report::NxLossCode;
+    use super::{scale_placement_transform, ExternalFilenames, NxLossCode};
 
     #[test]
     fn repeated_directories_resolve_by_one_exact_basename() {
