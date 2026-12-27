@@ -111,6 +111,7 @@ struct Box3dItem {
     min: [f64; 3],
     max: [f64; 3],
     tolerance: f64,
+    tol_scale: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +119,7 @@ struct Box3dNode {
     min: [f64; 3],
     max: [f64; 3],
     max_tol: f64,
+    max_tol_scale: f64,
     subtree_count: usize,
     kind: NodeKind,
 }
@@ -199,13 +201,13 @@ impl OwnerIndex {
                 }
             }
             if let Some((min, max, tol_scale)) = world_bounds_3d(solved, body_transform) {
-                let tolerance = candidate.tolerance * tol_scale;
-                if tolerance.is_finite() {
+                if candidate.tolerance.is_finite() && tol_scale.is_finite() {
                     bounded_items.push(Box3dItem {
                         candidate_index,
                         min,
                         max,
-                        tolerance,
+                        tolerance: candidate.tolerance,
+                        tol_scale,
                     });
                 } else {
                     fallback.push(candidate_index);
@@ -358,6 +360,7 @@ impl OwnerIndex {
                         node.min,
                         node.max,
                         node.max_tol,
+                        node.max_tol_scale,
                         p0_world,
                         quantization_tolerance,
                     ) {
@@ -375,6 +378,7 @@ impl OwnerIndex {
                                     item.min,
                                     item.max,
                                     item.tolerance,
+                                    item.tol_scale,
                                     p0_world,
                                     quantization_tolerance,
                                 ) {
@@ -440,6 +444,10 @@ impl OwnerIndex {
                 pruned = pruned.checked_add(cluster.items.len())?;
                 continue;
             };
+            let Some(bound) = upper_bound else {
+                out.extend(cluster.items.iter().map(|item| item.candidate_index));
+                continue;
+            };
             let local_p0 = if cluster.identity_inverse {
                 p0_world
             } else {
@@ -453,15 +461,36 @@ impl OwnerIndex {
             let p_u = local_vec.dot(cluster.u);
             let p_v = local_vec.dot(cluster.v);
             let p_norm = local_vec.norm();
-            let finite_p = local_p0.is_finite()
+            let finite_query = local_p0.is_finite()
                 && p_u.is_finite()
                 && p_v.is_finite()
                 && p_norm.is_finite()
-                && p_norm < INDEXED_SCALE_LIMIT;
-            if finite_p && cluster.min_r > 0.0 {
+                && p_norm < INDEXED_SCALE_LIMIT
+                && bound.is_finite()
+                && quantization_tolerance.is_finite();
+            if !finite_query {
+                out.extend(cluster.items.iter().map(|item| item.candidate_index));
+                continue;
+            }
+            let limit = bound + quantization_tolerance;
+            if !limit.is_finite() {
+                out.extend(cluster.items.iter().map(|item| item.candidate_index));
+                continue;
+            }
+            // Only apply axis-normal filtering when `upper_bound` keeps `across`
+            // strictly positive, so `normal_perturb / across_lb` covers axis drift.
+            let root = cluster.nodes[0];
+            let rounding_margin = cyl_margin(
+                cluster.max_eps,
+                p_norm,
+                root.max_o_norm,
+                cluster.max_origin_norm,
+                root.max_r,
+            );
+            let across_lb = cluster.min_r - (limit + rounding_margin);
+            if across_lb.is_finite() && across_lb > 0.0 {
                 let normal_perturb =
-                    ROUNDING_ULPS * f64::EPSILON * (p_norm + cluster.max_origin_norm)
-                        / cluster.min_r;
+                    ROUNDING_ULPS * f64::EPSILON * (p_norm + cluster.max_origin_norm) / across_lb;
                 let dot_limit = CYLINDER_NORMAL_AXIS_DOT_LIMIT
                     + cluster.max_eps
                     + ROUNDING_ULPS * f64::EPSILON
@@ -474,15 +503,6 @@ impl OwnerIndex {
                     continue;
                 }
             }
-            let Some(bound) = upper_bound else {
-                out.extend(cluster.items.iter().map(|item| item.candidate_index));
-                continue;
-            };
-            if !(finite_p && bound.is_finite()) {
-                out.extend(cluster.items.iter().map(|item| item.candidate_index));
-                continue;
-            }
-            let limit = bound + quantization_tolerance;
             stack.clear();
             stack.push(0_usize);
             while let Some(node_idx) = stack.pop() {
@@ -839,18 +859,21 @@ fn build_box3d_node(
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     let mut max_tol = 0.0_f64;
+    let mut max_tol_scale = 1.0_f64;
     for item in &items[start..start + len] {
         for axis in 0..3 {
             min[axis] = min[axis].min(item.min[axis]);
             max[axis] = max[axis].max(item.max[axis]);
         }
         max_tol = max_tol.max(item.tolerance);
+        max_tol_scale = max_tol_scale.max(item.tol_scale);
     }
     let idx = nodes.len();
     nodes.push(Box3dNode {
         min,
         max,
         max_tol,
+        max_tol_scale,
         subtree_count: len,
         kind: NodeKind::Leaf { start, len },
     });
@@ -880,8 +903,18 @@ fn build_box3d_node(
     idx
 }
 
-fn box3d_may_contain(min: [f64; 3], max: [f64; 3], tol: f64, point: Point3, q_tol: f64) -> bool {
-    let eff = tol.max(q_tol);
+fn box3d_may_contain(
+    min: [f64; 3],
+    max: [f64; 3],
+    tol: f64,
+    tol_scale: f64,
+    point: Point3,
+    q_tol: f64,
+) -> bool {
+    if !tol.is_finite() || !q_tol.is_finite() || !tol_scale.is_finite() {
+        return true;
+    }
+    let eff = tol.max(q_tol) * tol_scale;
     if !eff.is_finite() {
         return true;
     }
@@ -1101,10 +1134,23 @@ mod tests {
             "expected strong pruning on 32 parallel cylinders, got {hits:?}"
         );
         assert!(hits.windows(2).all(|pair| pair[0] < pair[1]));
-        // Verify approximate normal filter rejects a normal aligned with the cylinder axis.
+        // Verify approximate normal filter rejects an axis-aligned normal when `across_lb > 0`,
+        // but skips filtering when `upper_bound` is `None`, allows `across <= 0`, or `q_tol` is NaN.
         let axis_vec = *base_cyl.frame().axis().as_raw();
         let mut approx_hits = Vec::new();
         let pruned_aligned = index
+            .query_approx_candidates(
+                on_17,
+                axis_vec,
+                Some(0.01),
+                1.0e-5,
+                &mut scratch,
+                &mut approx_hits,
+            )
+            .expect("pruned count");
+        assert_eq!(pruned_aligned, 32);
+        assert!(approx_hits.is_empty());
+        let pruned_unbounded = index
             .query_approx_candidates(
                 on_17,
                 axis_vec,
@@ -1113,9 +1159,31 @@ mod tests {
                 &mut scratch,
                 &mut approx_hits,
             )
-            .expect("pruned count");
-        assert_eq!(pruned_aligned, 32);
-        assert!(approx_hits.is_empty());
+            .expect("unbounded pruned count");
+        assert_eq!(pruned_unbounded, 0);
+        assert_eq!(approx_hits.len(), 32);
+        index
+            .query_approx_candidates(
+                on_17,
+                axis_vec,
+                Some(1.0),
+                1.0e-5,
+                &mut scratch,
+                &mut approx_hits,
+            )
+            .expect("wide-bound pruned count");
+        assert!(approx_hits.contains(&17));
+        index
+            .query_approx_candidates(
+                on_17,
+                axis_vec,
+                Some(0.01),
+                f64::NAN,
+                &mut scratch,
+                &mut approx_hits,
+            )
+            .expect("nan-qtol pruned count");
+        assert_eq!(approx_hits.len(), 32);
         // Verify approximate query accepts a perpendicular normal and seeds cylinder #17.
         let seed = index.nearest_cylinder_seed(on_17, radial, &mut scratch);
         assert_eq!(seed, Some(17));
@@ -1516,10 +1584,20 @@ mod tests {
         }];
         let index = OwnerIndex::build(&candidates, &[None]);
         assert_eq!(index.bounded_3d.items.len(), 1);
+        let item = index.bounded_3d.items[0];
         assert!(
-            index.bounded_3d.items[0].tolerance >= 1.0 + 1.0e-9,
-            "stored tolerance {} must cover EPS_RIGID stretch",
-            index.bounded_3d.items[0].tolerance
+            item.tol_scale >= 1.0 + 1.0e-9,
+            "stored tol_scale {} must cover EPS_RIGID stretch",
+            item.tol_scale
         );
+        // Verify `q_tol > tolerance` is also stretched by `tol_scale`.
+        let q_tol = 2.0;
+        let stretched_pt = FinitePoint3::new(Point3::new(item.max[0] + q_tol + 1.0e-9, 0.0, 0.0))
+            .expect("stretched query");
+        let work = WorkBudget::new(100);
+        let mut scratch = QueryScratch::default();
+        let mut hits = Vec::new();
+        assert!(index.query_exact(stretched_pt, q_tol, &work, &mut scratch, &mut hits));
+        assert_eq!(hits, vec![0]);
     }
 }
