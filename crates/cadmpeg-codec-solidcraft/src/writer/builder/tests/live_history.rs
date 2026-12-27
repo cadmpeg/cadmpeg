@@ -145,6 +145,7 @@ fn a_design_that_states_no_result_keeps_its_bodies() {
         members: design::members(&mut unordered).iter().cloned().collect(),
     };
     let mut circular = design::cube();
+    add_native(&mut circular, "First", None);
     add_native(&mut circular, "Unsupported", None);
     let members: BTreeSet<_> = design::members(&mut circular).iter().cloned().collect();
     circular.design.containers[0] = Container::Unordered {
