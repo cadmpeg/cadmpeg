@@ -14,15 +14,17 @@ use cadmpeg_ir::design::names::{
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickResolution, PickTarget, Picked, Picks, Selection,
-    SetSelection, UnresolvedPick, UnresolvedPickReason,
+    Anchor, MemberOrder, Members, PickResolution, PickTarget, Picked, Picks, Selection,
+    UnresolvedPick, UnresolvedPickReason,
 };
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::topology::Graph;
 use serde_json::Value as JsonValue;
 
-use crate::names::{CallTable, HistoryNameTable, BODY_QUALIFIER, SELF_TAG_LEGACY, SELF_TAG_MODERN};
+use crate::names::{
+    json_i64_list, CallTable, HistoryNameTable, BODY_QUALIFIER, SELF_TAG_LEGACY, SELF_TAG_MODERN,
+};
 
 use super::ids::step_feature_id;
 
@@ -485,46 +487,39 @@ impl<'a> TopologyResolver<'a> {
         }
     }
 
+    fn topologies(&self) -> impl Iterator<Item = &PartitionTopology> {
+        let imported = self.imported_topologies.values().map(|(_, topo)| topo);
+        self.partitions.values().chain(imported)
+    }
+
     fn body_of_entity(&self, entity: &EntityRef) -> Option<BodyId> {
         match entity {
             EntityRef::Body(body_id) => Some(body_id.clone()),
-            EntityRef::Face(face_id) => self
-                .partitions
-                .values()
-                .chain(self.imported_topologies.values().map(|(_, t)| t))
-                .find_map(|topo| {
-                    topo.face_body.get(face_id).cloned().or_else(|| {
-                        topo.face_edges
-                            .contains_key(face_id)
-                            .then(|| topo.body_id.clone())
-                            .flatten()
-                    })
-                }),
+            EntityRef::Face(face_id) => self.topologies().find_map(|topo| {
+                topo.face_body.get(face_id).cloned().or_else(|| {
+                    topo.face_edges
+                        .contains_key(face_id)
+                        .then(|| topo.body_id.clone())
+                        .flatten()
+                })
+            }),
             EntityRef::Edge(edge_id) => self
-                .partitions
-                .values()
-                .chain(self.imported_topologies.values().map(|(_, t)| t))
+                .topologies()
                 .find_map(|topo| topo.edge_body.get(edge_id).cloned()),
             _ => None,
         }
     }
 
     fn topo_for_face(&self, face_id: &FaceId) -> Option<&PartitionTopology> {
-        self.partitions
-            .values()
-            .chain(self.imported_topologies.values().map(|(_, t)| t))
-            .find(|topo| {
-                topo.face_body.contains_key(face_id) || topo.face_edges.contains_key(face_id)
-            })
+        self.topologies().find(|topo| {
+            topo.face_body.contains_key(face_id) || topo.face_edges.contains_key(face_id)
+        })
     }
 
     fn topo_for_edge(&self, edge_id: &EdgeId) -> Option<&PartitionTopology> {
-        self.partitions
-            .values()
-            .chain(self.imported_topologies.values().map(|(_, t)| t))
-            .find(|topo| {
-                topo.edge_vertices.contains_key(edge_id) || topo.edge_body.contains_key(edge_id)
-            })
+        self.topologies().find(|topo| {
+            topo.edge_vertices.contains_key(edge_id) || topo.edge_body.contains_key(edge_id)
+        })
     }
 
     /// Resolve one `HistoryNames.NameID` against the indexed active partitions.
@@ -1397,56 +1392,26 @@ impl<'a> TopologyResolver<'a> {
         }
     }
 
-    /// Build an unordered [`SetSelection`] from a list of `HistoryNames.NameID`s.
-    pub(crate) fn build_set_selection(
+    /// Build a [`Selection`] from a list of `HistoryNames.NameID`s, with the
+    /// count of unresolved names.
+    pub(crate) fn build_selection<O: MemberOrder>(
         &self,
         names: &HistoryNameTable,
         raw_ids: &[u64],
         kind: TargetKind,
-    ) -> (SetSelection, usize) {
-        let (picks, unresolved) = self.build_dedup_picks(names, raw_ids, kind);
-        let selection = Members::new(picks).map_or_else(
-            |_| Selection::new(Anchor::Current, Picks::Unread),
-            |members| Selection::new(Anchor::Current, Picks::Named(members)),
-        );
-        (selection, unresolved)
-    }
-
-    /// Build an ordered [`OrderedSelection`] from a list of `HistoryNames.NameID`s.
-    pub(crate) fn build_ordered_selection(
-        &self,
-        names: &HistoryNameTable,
-        raw_ids: &[u64],
-        kind: TargetKind,
-    ) -> (OrderedSelection, usize) {
-        let (picks, unresolved) = self.build_dedup_picks(names, raw_ids, kind);
-        let selection = Members::new(picks).map_or_else(
-            |_| Selection::new(Anchor::Current, Picks::Unread),
-            |members| Selection::new(Anchor::Current, Picks::Named(members)),
-        );
-        (selection, unresolved)
-    }
-
-    fn build_dedup_picks(
-        &self,
-        names: &HistoryNameTable,
-        raw_ids: &[u64],
-        kind: TargetKind,
-    ) -> (Vec<Picked>, usize) {
+    ) -> (Selection<O>, usize) {
         let mut seen = BTreeSet::new();
-        let mut out = Vec::with_capacity(raw_ids.len());
+        let mut picks = Vec::with_capacity(raw_ids.len());
         let mut unresolved = 0;
         for &raw_id in raw_ids {
-            if !seen.insert(raw_id) {
-                continue;
+            if seen.insert(raw_id) {
+                let (pick, is_unresolved) = self.build_picked(names, raw_id, kind);
+                unresolved += usize::from(is_unresolved);
+                picks.push(pick);
             }
-            let (pick, is_unresolved) = self.build_picked(names, raw_id, kind);
-            if is_unresolved {
-                unresolved += 1;
-            }
-            out.push(pick);
         }
-        (out, unresolved)
+        let picks = Members::new(picks).map_or(Picks::Unread, Picks::Named);
+        (Selection::new(Anchor::Current, picks), unresolved)
     }
 }
 
@@ -1532,11 +1497,4 @@ fn push_unique_pair(map: &mut BTreeMap<i64, Vec<(i64, i64)>>, key: i64, pair: (i
     if !entries.contains(&pair) {
         entries.push(pair);
     }
-}
-
-fn json_i64_list(value: Option<&JsonValue>) -> Vec<i64> {
-    value
-        .and_then(JsonValue::as_array)
-        .map(|items| items.iter().filter_map(JsonValue::as_i64).collect())
-        .unwrap_or_default()
 }

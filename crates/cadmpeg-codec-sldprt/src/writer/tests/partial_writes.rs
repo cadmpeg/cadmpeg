@@ -325,6 +325,25 @@ fn a_mesh_the_display_list_cannot_hold_is_left_out_and_the_others_are_written() 
 }
 
 #[test]
+fn an_edge_on_an_offset_without_a_solved_form_is_written_as_a_fitted_curve() {
+    let mut ir = source_less_cube();
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
+    let losses = plan_losses(&ir);
+    let fitted = losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::SldprtLossCode::WriterEdgeCurvesFitted.kind())
+        .unwrap_or_else(|| panic!("{losses:#?}"));
+    assert!(fitted.message.contains(curve.as_str()), "{fitted:?}");
+    let back = encode_decode(&ir);
+    assert_eq!(back.geometry.faces.len(), 6);
+    assert!(back
+        .geometry
+        .edges
+        .iter()
+        .all(|edge| edge.curve().is_some()));
+}
+
+#[test]
 fn a_mesh_without_triangles_hides_no_mesh_behind_it() {
     let mut ir = cube_with_two_meshes();
     let empty = TessellationMesh::List {

@@ -1,7 +1,8 @@
-use super::{departure, refine, refine_on_model, Traced, MAX_MODEL_CHART_WORK, MAX_TRACE_POINTS};
+use super::{departure, refine, refine_on_model, Traced, MAX_MODEL_CHART_WORK};
 use crate::chart::Chart;
+use crate::polyline::MAX_POINTS;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
-use cadmpeg_ir::document::procedural::ProceduralAdmission;
+use cadmpeg_ir::document::procedural::ProceduralIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
@@ -184,8 +185,8 @@ fn refinement_stops_at_the_point_limit_and_states_the_departure() {
         .expect("evaluation")
         .expect("refined");
     let points = traced.curve.control_points().len();
-    assert!(points <= MAX_TRACE_POINTS);
-    assert!(points > MAX_TRACE_POINTS / 2);
+    assert!(points <= MAX_POINTS);
+    assert!(points > MAX_POINTS / 2);
     assert!(traced.departure > target);
     ctx.finish_session().expect("session");
 }
@@ -265,7 +266,7 @@ fn push_surface(ir: &mut CadIr, number: u64, definition: ProceduralSurfaceDefini
             cache: None,
         },
     ));
-    ProceduralAdmission::new(&ir.geometry)
+    ProceduralIndex::new(&ir.geometry)
         .add_surface(
             &mut ir.geometry,
             &owner,

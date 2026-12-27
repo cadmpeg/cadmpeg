@@ -359,6 +359,7 @@ pub(crate) enum SldprtLossCode {
     WriterBodiesOmitted,
     WriterFacesOmitted,
     WriterEdgeCurvesOmitted,
+    WriterEdgeCurvesFitted,
     WriterFaceNamesOmitted,
     WriterBodyNamesOmitted,
     WriterAppearanceFieldsOmitted,
@@ -508,6 +509,8 @@ pub(crate) enum SldprtLossCode {
     DesignBodyMateSideAssumed,
     /// A dimension takes a parameter of its name that no feature object holds.
     DesignLooseParameterAssumed,
+    /// A trim plane of a flex lies outside the bodies.
+    DesignFlexTrimNative,
     DesignInContextConfigurationAssumed,
     DesignSplitPiecesAssumed,
     /// The angles of a body move do not make its stored transform.
@@ -548,6 +551,8 @@ pub(crate) enum SldprtLossCode {
     /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
     DesignHelixFrameAssumed,
     DesignScaleCenterAssumed,
+    /// A sketch-driven pattern keeps two words of its object as native options.
+    DesignSketchPatternWordNative,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
@@ -560,6 +565,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint,
     /// A relation-table row of row flag `1`, which the design leaves out.
     DesignSketchRelationNotApplied,
+    /// A relation to an entity outside its sketch that the design does not name.
+    DesignSketchReferenceUnnamed,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -892,6 +899,7 @@ impl SldprtLossCode {
             Self::WriterBodiesOmitted => "writer.bodies-omitted",
             Self::WriterFacesOmitted => "writer.faces-omitted",
             Self::WriterEdgeCurvesOmitted => "writer.edge-curves-omitted",
+            Self::WriterEdgeCurvesFitted => "writer.edge-curves-fitted",
             Self::WriterFaceNamesOmitted => "writer.face-names-omitted",
             Self::WriterBodyNamesOmitted => "writer.body-names-omitted",
             Self::WriterAppearanceFieldsOmitted => "writer.appearance-fields-omitted",
@@ -1033,6 +1041,7 @@ impl SldprtLossCode {
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
             Self::DesignBodyMateSideAssumed => "design.body-mate-side-assumed",
             Self::DesignLooseParameterAssumed => "design.loose-parameter-assumed",
+            Self::DesignFlexTrimNative => "design.flex-trim-native",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
@@ -1058,6 +1067,7 @@ impl SldprtLossCode {
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
+            Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1077,6 +1087,7 @@ impl SldprtLossCode {
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
+            Self::DesignSketchReferenceUnnamed => "design.sketch-reference-unnamed",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1125,7 +1136,7 @@ impl SldprtLossCode {
             Self::WriterConfigurationIdentityAssigned => Severity::Warning,
             Self::WriterBodiesOmitted => Severity::Warning,
             Self::WriterFacesOmitted => Severity::Warning,
-            Self::WriterEdgeCurvesOmitted => Severity::Warning,
+            Self::WriterEdgeCurvesOmitted | Self::WriterEdgeCurvesFitted => Severity::Warning,
             Self::WriterFaceNamesOmitted => Severity::Warning,
             Self::WriterBodyNamesOmitted => Severity::Warning,
             Self::WriterAppearanceFieldsOmitted => Severity::Warning,
@@ -1444,6 +1455,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerAssumed
             | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
+            | Self::DesignFlexTrimNative
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
@@ -1469,6 +1481,7 @@ impl SldprtLossCode {
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
+            | Self::DesignSketchPatternWordNative
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1478,6 +1491,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
+            | Self::DesignSketchReferenceUnnamed
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1570,7 +1584,9 @@ impl SldprtLossCode {
             Self::WriterConfigurationIdentityAssigned => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodiesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterFacesOmitted => LossTaxonomy::GeometryNotTransferred,
-            Self::WriterEdgeCurvesOmitted => LossTaxonomy::GeometryNotTransferred,
+            Self::WriterEdgeCurvesOmitted | Self::WriterEdgeCurvesFitted => {
+                LossTaxonomy::GeometryNotTransferred
+            }
             Self::WriterFaceNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterBodyNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterAppearanceFieldsOmitted => LossTaxonomy::AppearanceReduced,
@@ -1707,6 +1723,7 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerAssumed
             | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
+            | Self::DesignFlexTrimNative
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
@@ -1732,6 +1749,7 @@ impl SldprtLossCode {
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
+            | Self::DesignSketchPatternWordNative
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1739,6 +1757,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
+            | Self::DesignSketchReferenceUnnamed
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -2301,6 +2320,7 @@ mod tests {
                 "writer.bodies-omitted",
                 "writer.faces-omitted",
                 "writer.edge-curves-omitted",
+                "writer.edge-curves-fitted",
                 "writer.face-names-omitted",
                 "writer.body-names-omitted",
                 "writer.appearance-fields-omitted",
@@ -2412,6 +2432,7 @@ mod tests {
                 "design.parameter-owner-assumed",
                 "design.body-mate-side-assumed",
                 "design.loose-parameter-assumed",
+                "design.flex-trim-native",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
                 "design.body-move-angles-differ",
@@ -2437,6 +2458,7 @@ mod tests {
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
                 "design.scale-center-assumed",
+                "design.sketch-pattern-word-native",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
@@ -2444,6 +2466,7 @@ mod tests {
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
+                "design.sketch-reference-unnamed",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

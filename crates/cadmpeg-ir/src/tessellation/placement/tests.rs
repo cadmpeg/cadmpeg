@@ -142,14 +142,16 @@ fn corner_data_turns_with_its_triangle() {
         .map(|u| FinitePoint2::new(crate::math::Point2::new(u, 0.0)).expect("finite"));
     let placed = tessellation_with(mesh, vec![channel])
         .with_texture_coordinates(vec![TextureCoordinates {
-            name: cadmpeg_core::text::NonBlankString::new("map".to_owned()).expect("a name"),
-            addressing: TextureCoordinateAddressing::Corner,
             values: coordinates.to_vec(),
+            ..TextureCoordinates::new(
+                cadmpeg_core::text::NonBlankString::new("map".to_owned()).expect("a name"),
+                TextureCoordinateAddressing::Corner,
+            )
         }])
         .expect("texture coordinates")
         .with_colors(Some(MeshColors {
-            addressing: ColorAddressing::Corner,
             values: vec![color(0.0), color(0.5), color(1.0)],
+            ..MeshColors::new(ColorAddressing::Corner)
         }))
         .expect("colours")
         .placed(mirror())

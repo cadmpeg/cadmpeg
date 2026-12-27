@@ -18,7 +18,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::{ParameterId, SketchId};
-use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NameKind, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{DeleteFaces, Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
@@ -55,8 +55,8 @@ use cadmpeg_ir::units::Tolerances;
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
     Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, Extrude as ExtrudeRecord,
-    ExtrudeForm, FaceOperand, Operation, PrimitiveMode, Revolve as RevolveRecord, Sphere,
-    Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
+    ExtrudeForm, FaceOperand, Operation, PickedEdge, PrimitiveMode, Revolve as RevolveRecord,
+    Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
 };
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
@@ -291,7 +291,7 @@ pub(super) fn state(
                     FilletSize::Radius(dim)
                 });
             let mut stated = fillet(FilletSet::Edges {
-                edges: unread(),
+                edges: picked_edges(value.edges.as_deref()),
                 section: FilletSection {
                     size,
                     ..FilletSection::new()
@@ -446,6 +446,34 @@ const fn unresolved(family: OperationFamily) -> Stated {
 
 fn unread<O: MemberOrder>() -> Selection<O> {
     Selection::new(Anchor::Input, Picks::Unread)
+}
+
+/// A selection of `edges` by the names of the faces beside them.
+fn picked_edges<O: MemberOrder>(edges: Option<&[PickedEdge]>) -> Selection<O> {
+    let Some(edges) = edges else {
+        return unread();
+    };
+    let picks = edges
+        .iter()
+        .map(|edge| {
+            Picked::new(PickTarget::Entity(TopoName::Bounded {
+                faces: edge
+                    .faces
+                    .iter()
+                    .map(|(feature, label)| TopoName::Generated {
+                        kind: NameKind::Face,
+                        feature: feature.clone(),
+                        role: None,
+                        generator: None,
+                        index: Some(*label),
+                    })
+                    .collect(),
+                ends: BTreeSet::new(),
+                index: Some(edge.number),
+            }))
+        })
+        .collect();
+    Selection::named(Anchor::Input, picks).unwrap_or_else(|_| unread())
 }
 
 fn input(role: Option<InputRole>, reference: InputReference) -> ConstructionInput {
@@ -666,33 +694,21 @@ fn thicken(
             let second_val = parameters
                 .unique(&resolved.second_offset_expression, Quantity::LENGTH)
                 .and_then(ParameterIndex::cached_number)?;
-            if second_val == 0.0 && first_val != 0.0 {
-                let (dim, negated) =
-                    parameters.positive_abs_length_dim(&resolved.first_offset_expression)?;
-                mark_dim_bound(&mut bound, operation, &dim);
-                Some(Thickness::OneSide {
-                    value: Some(dim),
-                    side: Some(if negated {
-                        WallSide::Inside
-                    } else {
-                        WallSide::Outside
-                    }),
-                })
-            } else if first_val == 0.0 && second_val != 0.0 {
-                let (dim, negated) =
-                    parameters.positive_abs_length_dim(&resolved.second_offset_expression)?;
-                mark_dim_bound(&mut bound, operation, &dim);
-                Some(Thickness::OneSide {
-                    value: Some(dim),
-                    side: Some(if negated {
-                        WallSide::Inside
-                    } else {
-                        WallSide::Outside
-                    }),
-                })
-            } else {
-                None
-            }
+            let offset = match (first_val == 0.0, second_val == 0.0) {
+                (false, true) => &resolved.first_offset_expression,
+                (true, false) => &resolved.second_offset_expression,
+                _ => return None,
+            };
+            let (dim, negated) = parameters.positive_abs_length_dim(offset)?;
+            mark_dim_bound(&mut bound, operation, &dim);
+            Some(Thickness::OneSide {
+                value: Some(dim),
+                side: Some(if negated {
+                    WallSide::Inside
+                } else {
+                    WallSide::Outside
+                }),
+            })
         });
     let mut stated = Stated::partly_read(FeatureOperation::Thicken(Box::new(Thicken {
         thickness,
@@ -950,37 +966,22 @@ fn extrude(
     });
     let span = value.limits.as_ref().and_then(|limits| match limits {
         ResolvedExtrudeLimits::Between { start, end } => {
-            let start = match start {
+            let mut limit = |end: &ResolvedExtrudeLimit, against: bool| match end {
                 ResolvedExtrudeLimit::Distance(name) => {
-                    let dim = parameters.length_dim(name, true)?;
+                    let dim = parameters.length_dim(name, against)?;
                     mark_dim_bound(&mut bound, operation, &dim);
-                    Limit::Amount(dim)
+                    Some(Limit::Amount(dim))
                 }
-                ResolvedExtrudeLimit::ThroughAll => Limit::ThroughAll,
-                ResolvedExtrudeLimit::Next => Limit::Next,
-                ResolvedExtrudeLimit::Selected => Limit::ToGeometry {
+                ResolvedExtrudeLimit::ThroughAll => Some(Limit::ThroughAll),
+                ResolvedExtrudeLimit::Next => Some(Limit::Next),
+                ResolvedExtrudeLimit::Selected => Some(Limit::ToGeometry {
                     target: unread(),
                     offset: None,
                     extend: None,
                     far: None,
-                },
+                }),
             };
-            let end = match end {
-                ResolvedExtrudeLimit::Distance(name) => {
-                    let dim = parameters.length_dim(name, false)?;
-                    mark_dim_bound(&mut bound, operation, &dim);
-                    Limit::Amount(dim)
-                }
-                ResolvedExtrudeLimit::ThroughAll => Limit::ThroughAll,
-                ResolvedExtrudeLimit::Next => Limit::Next,
-                ResolvedExtrudeLimit::Selected => Limit::ToGeometry {
-                    target: unread(),
-                    offset: None,
-                    extend: None,
-                    far: None,
-                },
-            };
-            Some(Span::between(start, end))
+            Some(Span::between(limit(start, true)?, limit(end, false)?))
         }
         ResolvedExtrudeLimits::SymmetricTotal(total_expression) => {
             let amount = parameters.nonzero_length_dim(total_expression)?;
@@ -1155,7 +1156,7 @@ fn chamfer(
     let mut stated = Stated::partly_read(FeatureOperation::Chamfer(Box::new(Chamfer {
         sets: vec![ChamferSet {
             size,
-            ..ChamferSet::new(unread())
+            ..ChamferSet::new(picked_edges(value.edges.as_deref()))
         }],
         ..Chamfer::new(BlendControls::default())
     })));

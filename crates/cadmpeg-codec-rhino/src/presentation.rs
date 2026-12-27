@@ -86,7 +86,7 @@ const HATCH_PATTERN: Uuid = Uuid::from_canonical([
 const LINETYPE: Uuid = Uuid::from_canonical([
     0x26, 0xf1, 0x0a, 0x24, 0x7d, 0x13, 0x4f, 0x05, 0x8f, 0xda, 0x8e, 0x36, 0x4d, 0xaf, 0x8e, 0xa6,
 ]);
-const DIMSTYLE: Uuid = Uuid::from_canonical([
+pub(crate) const DIMSTYLE: Uuid = Uuid::from_canonical([
     0x67, 0xaa, 0x51, 0xa5, 0x79, 0x1d, 0x4b, 0xec, 0x8a, 0xed, 0xd2, 0x3b, 0x46, 0x2b, 0x6f, 0x87,
 ]);
 const V5_DIMSTYLE: Uuid = Uuid::from_canonical([
@@ -552,6 +552,13 @@ impl DimensionControlEntries {
             }
         }
         Ok(())
+    }
+
+    fn get(&self, name: &str) -> Option<&serde_json::Value> {
+        self.0
+            .binary_search_by(|(key, _)| key.as_str().cmp(name))
+            .ok()
+            .map(|index| &self.0[index].1)
     }
 }
 
@@ -3802,6 +3809,139 @@ fn parse_dimension_style(
     })
 }
 
+/// Formatting fields explicitly overridden on a per-dimension `ON_DimStyle`
+/// override wrapper (bit indices match `ON_DimStyle::field` in
+/// `opennurbs_dimensionstyle.h:718-1018`, checked from `Index + 1 = 3` per
+/// `opennurbs_dimensionstyle.cpp:2986`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct DimStyleOverride {
+    pub(crate) text_height_mm: Option<cadmpeg_ir::scalar::PositiveLength>,
+    pub(crate) length_resolution: Option<u8>,
+    pub(crate) angle_resolution: Option<u8>,
+    pub(crate) prefix: Option<String>,
+    pub(crate) suffix: Option<String>,
+    pub(crate) dimension_scale: Option<cadmpeg_ir::scalar::PositiveReal>,
+    pub(crate) rounding: Option<FiniteReal>,
+    pub(crate) angular_rounding: Option<FiniteReal>,
+    pub(crate) angular_zero_suppression: Option<u32>,
+    pub(crate) zero_suppression: Option<u32>,
+    pub(crate) unapplied_override_count: usize,
+}
+
+pub(crate) fn parse_dimension_style_override(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+    range: Range<usize>,
+    archive: ArchiveVersion,
+    writer_version: Option<i64>,
+    scale: MillimeterScale,
+    source_offset: usize,
+) -> Result<DimStyleOverride, FramingError> {
+    let mut warnings = Diagnostics::new();
+    let record = parse_dimension_style(
+        ctx,
+        data,
+        range,
+        DimensionStyleStamp {
+            archive,
+            writer_version,
+        },
+        scale,
+        source_offset,
+        &mut warnings,
+    )?;
+    let DimensionStyleDetails::Modern { controls, .. } = record.details else {
+        return Ok(DimStyleOverride::default());
+    };
+    if !controls
+        .get("has_field_overrides")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Ok(DimStyleOverride::default());
+    }
+    let Some(bits) = controls
+        .get("field_override_bits")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Ok(DimStyleOverride::default());
+    };
+    let mut out = DimStyleOverride::default();
+    for (index, bit) in bits.iter().enumerate() {
+        if index < 3 || bit.as_u64().is_none_or(|value| value == 0) {
+            continue;
+        }
+        match index {
+            // ON_DimStyle::field::TextHeight
+            9 => match cadmpeg_ir::scalar::PositiveLength::new(record.text_height_mm) {
+                Some(height) => out.text_height_mm = Some(height),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::LengthResolution
+            12 => match u8::try_from(record.length_resolution) {
+                Ok(decimals) => out.length_resolution = Some(decimals),
+                Err(_) => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::AngleResolution
+            14 => match u8::try_from(record.angle_resolution) {
+                Ok(decimals) => out.angle_resolution = Some(decimals),
+                Err(_) => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::Prefix
+            21 => out.prefix = Some(record.prefix.clone()),
+            // ON_DimStyle::field::Suffix
+            22 => out.suffix = Some(record.suffix.clone()),
+            // ON_DimStyle::field::DimensionScale
+            59 => match controls
+                .get("dimension_scale")
+                .and_then(serde_json::Value::as_f64)
+                .and_then(cadmpeg_ir::scalar::PositiveReal::new)
+            {
+                Some(value) => out.dimension_scale = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::Round
+            71 => match controls
+                .get("rounding")
+                .and_then(serde_json::Value::as_f64)
+                .and_then(FiniteReal::new)
+            {
+                Some(value) => out.rounding = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::AngularRound
+            72 => match controls
+                .get("angular_rounding")
+                .and_then(serde_json::Value::as_f64)
+                .and_then(FiniteReal::new)
+            {
+                Some(value) => out.angular_rounding = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::AngleZeroSuppress
+            75 => match controls
+                .get("angular_zero_suppression")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+            {
+                Some(value) => out.angular_zero_suppression = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::ZeroSuppress
+            76 => match controls
+                .get("zero_suppression")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+            {
+                Some(value) => out.zero_suppression = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            _ => out.unapplied_override_count += 1,
+        }
+    }
+    Ok(out)
+}
+
 fn xform(reader: &mut BoundedReader<'_>) -> Result<[[FiniteReal; 4]; 4], FramingError> {
     let offset = reader.position();
     let mut rows = [[0.0; 4]; 4];
@@ -4345,8 +4485,7 @@ fn parse_text_style(
             "Rhino legacy text style description",
         )?;
         let face_bytes = reader.take(128)?;
-        let windows_logfont_name =
-            ctx.utf16le_lossy_text(face_bytes, 64, true, "Rhino legacy font face")?;
+        let windows_logfont_name = cadmpeg_core::decode::utf16le_lossy_text(face_bytes, 64, true)?;
         let named_description =
             !description.is_empty() && !description.eq_ignore_ascii_case("Default");
         let postscript_name = if named_description

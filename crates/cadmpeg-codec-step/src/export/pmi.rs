@@ -24,6 +24,7 @@ use crate::writer::{refs, string, Emitter, Ref};
 
 mod aspects;
 mod dimensions;
+mod general_tolerance;
 mod measures;
 mod notes;
 mod presentations;
@@ -69,6 +70,8 @@ struct Writer<'b, 'a> {
     assumed: HashSet<&'a str>,
     systems: HashSet<(Ref, String)>,
     text_property: Option<Ref>,
+    general_property: Option<Ref>,
+    general_written: HashSet<&'a str>,
     drawn: Vec<DrawingPlacement<'a>>,
 }
 
@@ -79,10 +82,18 @@ impl<'a> Builder<'a> {
         drawings: &Plan<'a>,
     ) -> Vec<DrawingPlacement<'a>> {
         let ir = self.ir;
-        if ir.model.pmi.is_empty() {
+        let has_general_tolerance = ir
+            .model
+            .product_definitions
+            .iter()
+            .any(|definition| definition.general_tolerance.is_some());
+        if ir.model.pmi.is_empty() && !has_general_tolerance {
             return Vec::new();
         }
         if !self.schema.supports_semantic_pmi() {
+            if ir.model.pmi.is_empty() {
+                return Vec::new();
+            }
             let schema = self.schema.file_schema();
             let (notes, others) = ir.model.pmi.iter().partition::<Vec<_>, _>(|annotation| {
                 matches!(annotation.definition, PmiDefinition::Note { .. })
@@ -105,6 +116,11 @@ impl<'a> Builder<'a> {
                     ),
                 );
             }
+            return Vec::new();
+        }
+        if ir.model.pmi.is_empty()
+            && !general_tolerance::supports_general_tolerance_rule(self.schema)
+        {
             return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
@@ -157,8 +173,11 @@ impl<'a> Builder<'a> {
             assumed: HashSet::new(),
             systems: HashSet::new(),
             text_property: None,
+            general_property: None,
+            general_written: HashSet::new(),
             drawn: Vec::new(),
         };
+        writer.emit_general_tolerances();
         writer.annotations(ir, drawings);
         writer.usages();
         let Writer {

@@ -125,8 +125,11 @@ impl<'a> DecodeContext<'a> {
             .ok_or_else(|| self.refuse_input_limit(0, "open companion file"))?;
         match companions.open(anchor, path, max) {
             Ok(companion) => {
-                self.budget
-                    .charge_input(u64_from_index(companion.bytes.len()), "open companion file")?;
+                self.budget.charge_for(
+                    super::budget::Charge::Input,
+                    u64_from_index(companion.bytes.len()),
+                    "open companion file",
+                )?;
                 let bytes = self.arena.alloc(companion.bytes.into_boxed_slice());
                 let space = self.allocate_space()?;
                 Ok(CompanionLoad::Loaded {

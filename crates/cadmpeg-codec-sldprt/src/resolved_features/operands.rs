@@ -1,10 +1,11 @@
 //! Scalar operand marker resolution over the link graph.
 
-use super::relation_table::{ArrayKind, LaneHandles};
+use super::relation_table::LaneHandles;
 use super::selections::{
     operand_accepts_marker, operand_allows_compatible_ordinal_fallback,
     operand_uses_compatible_ordinal,
 };
+use crate::design_read::relations::ArrayKind;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity, SketchInputKind,

@@ -101,6 +101,7 @@ pub mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
+mod offset_inversion;
 pub mod offset_nurbs;
 pub mod pole_box;
 mod pole_hull_bounds;
@@ -1851,8 +1852,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
                         return Err(limit);
                     }
                     return Ok::<_, ResourceLimit>(Some(foot::FootJet {
-                        point: finite_point(lanes.point),
                         partials: Some([finite_vector(tangent)]),
+                        ..foot::FootJet::new(finite_point(lanes.point))
                     }));
                 }
             }
@@ -1867,8 +1868,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
                     CurveDerivative::First,
                 ));
                 return Ok::<_, ResourceLimit>(Some(foot::FootJet {
-                    point,
                     partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+                    ..foot::FootJet::new(point)
                 }));
             }
         }
@@ -1885,8 +1886,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
             CurveDerivative::First,
         ));
         Ok::<_, ResourceLimit>(Some(foot::FootJet {
-            point,
             partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+            ..foot::FootJet::new(point)
         }))
     })?;
     Ok(Some(
@@ -5065,6 +5066,18 @@ fn model_curve_parameter_near_point_with_tolerance(
         return direct_curve_parameter_near_point(ctx, cache, point, seed, tolerance)
             .map_err(Into::into);
     }
+    if let Some(offset) = index
+        .procedural_curves_for_curve(curve_id.as_str(), crate::index::StandardIndex)
+        .and_then(|procedurals| procedurals.first())
+        .and_then(|procedural| procedural.definition().plane_offset())
+    {
+        let Some(seed) = FiniteReal::new(seed) else {
+            return Ok(None);
+        };
+        return offset_inversion::offset_parameter_near_point(
+            ctx, index, curve_id, offset, point, seed, tolerance,
+        );
+    }
     if !matches!(&curve.geometry, CurveGeometry::Procedural { .. }) {
         let Some(seed) = FiniteReal::new(seed) else {
             return Ok(None);
@@ -5267,8 +5280,8 @@ fn helix_parameter_near_point(
             return Ok(None);
         };
         Ok::<_, ResourceLimit>(Some(foot::FootJet {
-            point: differential.point,
             partials: finite_or_refusal(differential.tangent)?.map(|tangent| [tangent]),
+            ..foot::FootJet::new(differential.point)
         }))
     })?;
     Ok(foot

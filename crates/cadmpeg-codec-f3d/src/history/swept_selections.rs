@@ -65,44 +65,40 @@ enum StagedProfile {
     Regions { sketch: SketchId, count: usize },
 }
 
-pub(crate) fn read(
-    (extrusions, targets): (&[Extrusion<'_>], &Targets),
-    revolutions: &[Revolution<'_>],
-    sources: &Sources<'_>,
+pub(crate) fn read<'a>(
+    (extrusions, targets): (&'a [Extrusion<'a>], &Targets),
+    revolutions: &'a [Revolution<'a>],
+    sources: &'a Sources<'a>,
 ) -> Selected {
     let mut selected = Selected::default();
     let mut sketches = FastMap::default();
     for sketch in sources.sketches {
         sketches.entry(&sketch.id).or_insert(sketch);
     }
-    let mut pending = Vec::<PendingRegion<'_>>::new();
+    let mut pending = Vec::<PendingRegion<'a>>::new();
     let total = extrusions.len() + revolutions.len();
     let mut staged = Vec::with_capacity(total);
+    let mut stage = |profile: &'a ProfileRef| match profile.planar() {
+        Some(planar) => profile_staged(planar, sources, &sketches, &mut pending),
+        None => spatial_profile_curves(profile, sources.spatial_sketches).map(StagedProfile::Ready),
+    };
     for extrusion in extrusions {
-        let planar = extrusion.profile.planar();
-        let prof = match planar {
-            Some(planar) => profile_staged(planar, sources, &sketches, &mut pending),
-            None => spatial_profile_curves(&extrusion.profile, sources.spatial_sketches)
-                .map(StagedProfile::Ready),
-        };
         staged.push((
             extrusion.scope,
-            prof,
+            stage(&extrusion.profile),
             (None, None),
             extrusion.inferred,
-            face_pick(planar),
+            face_pick(extrusion.profile.planar()),
         ));
     }
     for revolution in revolutions {
-        let planar = revolution.profile.as_ref();
-        let prof =
-            planar.and_then(|planar| profile_staged(planar, sources, &sketches, &mut pending));
+        let profile = revolution.profile.as_ref();
         staged.push((
             revolution.scope,
-            prof,
+            profile.and_then(&mut stage),
             (revolution.axis.clone(), revolution.axis_sense),
             revolution.inferred,
-            face_pick(planar),
+            face_pick(profile.and_then(ProfileRef::planar)),
         ));
     }
     let resolve = |index: usize| {

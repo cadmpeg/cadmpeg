@@ -22,7 +22,12 @@ use cadmpeg_ir::CadIr;
 use crate::parameter::{Token, TokenValue};
 
 use super::{DirectoryColor, Entity, Presentation, Synthesis};
-use crate::entities::geometry::SourceObjectId;
+use crate::directory::stated_sequence;
+use crate::ids::{DirectoryId, KeyPart, Word};
+use crate::parameter::pointers::{
+    analytic_directions, CurveUses, ANALYTIC_LOCATION, BOUNDED_BOUNDARIES, CURVE_ON_SURFACE_PCURVE,
+    TRIMMED_INNER_BOUNDARIES, TRIMMED_OUTER_BOUNDARY,
+};
 
 const REGENERATED_NATIVE_ARENAS: &[&str] = &[
     "boundary_vertex_sewing",
@@ -254,30 +259,28 @@ impl<'a> Sources<'a> {
                 _ => {}
             }
         }
-        let object = |source: &Option<cadmpeg_ir::SourceObjectAssociation>| {
-            source
-                .as_ref()
-                .filter(|source| source.format == cadmpeg_ir::codec_id!("iges"))
-                .and_then(|source| SourceObjectId::parse(source.object_id.as_str()))
-                .map(SourceObjectId::sequence)
-        };
         let geometry = &ir.geometry;
         let objects = geometry
             .curves
             .iter()
-            .map(|curve| (curve.id.as_str(), object(&curve.source_object)))
-            .chain(
-                geometry
-                    .surfaces
-                    .iter()
-                    .map(|surface| (surface.id.as_str(), object(&surface.source_object))),
-            )
-            .chain(
-                geometry
-                    .points
-                    .iter()
-                    .map(|point| (point.id.as_str(), object(&point.source_object))),
-            )
+            .map(|curve| {
+                (
+                    curve.id.as_str(),
+                    super::source_sequence(curve.source_object.as_ref()),
+                )
+            })
+            .chain(geometry.surfaces.iter().map(|surface| {
+                (
+                    surface.id.as_str(),
+                    super::source_sequence(surface.source_object.as_ref()),
+                )
+            }))
+            .chain(geometry.points.iter().map(|point| {
+                (
+                    point.id.as_str(),
+                    super::source_sequence(point.source_object.as_ref()),
+                )
+            }))
             .filter_map(|(id, sequence)| Some((id, sequence?)))
             .collect();
         Self {
@@ -297,37 +300,38 @@ impl<'a> Sources<'a> {
         if let Some(sequence) = color_definition_sequence(id) {
             return Some(sequence);
         }
-        let id = model_id(id)?;
+        let id = crate::ids::decoded_source(id)?;
         if let Some(sequence) = self.objects.get(id.as_str()) {
             return Some(*sequence);
         }
         let (kind, key) = id.strip_prefix("iges:model:")?.split_once('#')?;
-        let pieces = key.split(':').collect::<Vec<_>>();
-        match (kind, pieces.as_slice()) {
-            ("pcurve", [face, boundary, segment, index])
-                if sequence_piece(face)
-                    .and_then(|face| self.pointers.get(&face))
-                    .is_some_and(|(entity_type, _)| matches!(entity_type, 143 | 144)) =>
-            {
-                let boundary = self.boundary(sequence_piece(face)?, boundary.parse().ok()?)?;
-                self.boundary_pcurve(boundary, segment.parse().ok()?, index.parse().ok()?)
-            }
-            ("pcurve", [.., loop_, use_, index]) => self.loop_pcurve(
-                sequence_piece(loop_)?,
-                use_.parse().ok()?,
-                index.parse().ok()?,
-            ),
+        let parts = KeyPart::all(key).collect::<Vec<_>>();
+        match (kind, parts.as_slice()) {
+            (
+                "pcurve",
+                [KeyPart::Directory(face), KeyPart::Number(boundary), KeyPart::Number(segment), KeyPart::Number(index)],
+            ) => self.boundary_pcurve(self.boundary(*face, *boundary)?, *segment, *index),
+            (
+                "pcurve",
+                [.., KeyPart::Directory(loop_), KeyPart::Number(use_), KeyPart::Number(index)],
+            ) => self.loop_pcurve(*loop_, *use_, *index),
             ("pcurve", _) => None,
-            ("loop", [face, boundary]) if boundary.parse::<usize>().is_ok() => {
-                match sequence_piece(face).and_then(|face| self.pointers.get(&face)) {
-                    Some((143 | 144, _)) => {
-                        self.boundary(sequence_piece(face)?, boundary.parse().ok()?)
-                    }
-                    _ => last_sequence(key),
-                }
+            ("loop", [KeyPart::Directory(face), KeyPart::Number(boundary)])
+                if matches!(self.pointers.get(face), Some((143 | 144, _))) =>
+            {
+                self.boundary(*face, *boundary)
             }
-            _ if ENDPOINT_SUFFIXES.iter().any(|suffix| key.ends_with(suffix)) => None,
-            _ => last_sequence(key),
+            (_, [.., KeyPart::Text(end)])
+                if [Word::Start, Word::End]
+                    .iter()
+                    .any(|word| word.text() == *end) =>
+            {
+                None
+            }
+            _ => parts.iter().rev().find_map(|part| match part {
+                KeyPart::Directory(sequence) => Some(*sequence),
+                _ => None,
+            }),
         }
     }
 
@@ -339,12 +343,12 @@ impl<'a> Sources<'a> {
     fn boundary(&self, face: u32, index: usize) -> Option<u32> {
         let (entity_type, record) = self.pointers.get(&face)?;
         let parameter = match entity_type {
-            143 => index.checked_add(4)?,
+            143 => index.checked_add(BOUNDED_BOUNDARIES)?,
             144 if integer(record, 2) == Some(1) => match index.checked_sub(1) {
-                None => 4,
-                Some(inner) => inner.checked_add(5)?,
+                None => TRIMMED_OUTER_BOUNDARY,
+                Some(inner) => inner.checked_add(TRIMMED_INNER_BOUNDARIES)?,
             },
-            144 => index.checked_add(5)?,
+            144 => index.checked_add(TRIMMED_INNER_BOUNDARIES)?,
             _ => return None,
         };
         pointer(record, parameter)
@@ -353,13 +357,8 @@ impl<'a> Sources<'a> {
     fn boundary_pcurve(&self, boundary: u32, segment: usize, index: usize) -> Option<u32> {
         let (entity_type, record) = self.pointers.get(&boundary)?;
         match entity_type {
-            141 => {
-                let (first, count) = nested_list(record, 5, segment, 2, 1)?;
-                (index < count)
-                    .then(|| pointer(record, first.checked_add(index)?))
-                    .flatten()
-            }
-            142 if segment == 0 && index == 0 => pointer(record, 3),
+            141 => use_pcurve(record, CurveUses::BOUNDARY, segment, index),
+            142 if segment == 0 && index == 0 => pointer(record, CURVE_ON_SURFACE_PCURVE),
             _ => None,
         }
     }
@@ -368,67 +367,8 @@ impl<'a> Sources<'a> {
         let (508, record) = self.pointers.get(&loop_)? else {
             return None;
         };
-        let (first, count) = nested_list(record, 2, use_, 4, 2)?;
-        (index < count)
-            .then(|| {
-                pointer(
-                    record,
-                    first.checked_add(1)?.checked_add(index.checked_mul(2)?)?,
-                )
-            })
-            .flatten()
+        use_pcurve(record, CurveUses::LOOP, use_, index)
     }
-}
-
-fn model_id(id: &str) -> Option<String> {
-    let mut id = id.to_owned();
-    loop {
-        if id.starts_with("iges:model:") {
-            return Some(id);
-        }
-        let rest = id.strip_prefix("iges:writer:")?;
-        let (kind, copied) = rest.split_once('#')?;
-        let copied = copied.rsplit_once('@').map_or(copied, |(copied, _)| copied);
-        let source = copied.replacen('/', "#", 1);
-        let source_kind = source
-            .strip_prefix("iges:model:")
-            .or_else(|| source.strip_prefix("iges:writer:"))?
-            .split_once('#')?
-            .0;
-        if source_kind != kind {
-            return None;
-        }
-        id = source;
-    }
-}
-
-const ENDPOINT_SUFFIXES: [&str; 4] = ["-start", "-end", ":start", ":end"];
-
-fn sequence_piece(piece: &str) -> Option<u32> {
-    SourceObjectId::parse(piece).map(SourceObjectId::sequence)
-}
-
-/// The last Directory sequence `D{n}` in a key, which names the entity the
-/// keyed record was decoded from: `D{186}:D{514}:D{510}` names the Type 510,
-/// and `bounded-plane-D{n}` the Type 108.
-fn last_sequence(key: &str) -> Option<u32> {
-    let bytes = key.as_bytes();
-    let mut found = None;
-    for (index, byte) in bytes.iter().enumerate() {
-        let starts_piece = index == 0 || matches!(bytes[index - 1], b':' | b'-');
-        if *byte != b'D' || !starts_piece {
-            continue;
-        }
-        let digits = bytes[index + 1..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
-        if digits == 0 {
-            continue;
-        }
-        found = key[index + 1..index + 1 + digits].parse().ok().or(found);
-    }
-    found
 }
 
 struct Held(BTreeMap<u32, BTreeSet<usize>>);
@@ -721,7 +661,7 @@ fn display_drops(
         let source = source.as_ref().and_then(|value| value.as_str());
         let holders = source
             .filter(|source| !drops.contains_key(*source))
-            .and_then(entity_sequence)
+            .and_then(DirectoryId::sequence)
             .and_then(|sequence| Some((sequence, held.0.get(&sequence)?)));
         let Some((sequence, holders)) = holders else {
             let reason = source
@@ -912,29 +852,12 @@ fn integer(parameters: &[Token], index: usize) -> Option<i64> {
 }
 
 fn pointer(parameters: &[Token], index: usize) -> Option<u32> {
-    integer(parameters, index)
-        .filter(|sequence| *sequence > 0)
-        .and_then(|sequence| u32::try_from(sequence).ok())
+    integer(parameters, index).and_then(stated_sequence)
 }
 
-fn nested_list(
-    parameters: &[Token],
-    start: usize,
-    item: usize,
-    count_offset: usize,
-    stride: usize,
-) -> Option<(usize, usize)> {
-    let list_at = |item_start: usize| {
-        let count_index = item_start.checked_add(count_offset)?;
-        let count = usize::try_from(integer(parameters, count_index)?).ok()?;
-        Some((count_index.checked_add(1)?, count))
-    };
-    let mut list = list_at(start)?;
-    for _ in 0..item {
-        let (first, count) = list;
-        list = list_at(first.checked_add(count.checked_mul(stride)?)?)?;
-    }
-    Some(list)
+fn use_pcurve(record: &[Token], uses: CurveUses, use_: usize, index: usize) -> Option<u32> {
+    let (start, count) = uses.nth(use_, |at| usize::try_from(integer(record, at)?).ok())?;
+    pointer(record, uses.pcurve(start, index).filter(|_| index < count)?)
 }
 
 struct AnalyticPointers {
@@ -943,19 +866,12 @@ struct AnalyticPointers {
 }
 
 fn analytic_surface_pointers(entity_type: i64, record: &[Token]) -> Option<AnalyticPointers> {
-    let directions: &[usize] = match entity_type {
-        190 => &[2, 3],
-        192 => &[2, 4],
-        194 | 198 => &[2, 5],
-        196 => &[3, 4],
-        _ => return None,
-    };
     Some(AnalyticPointers {
-        location: pointer(record, 1),
-        directions: directions
-            .iter()
-            .filter_map(|index| pointer(record, *index))
+        directions: analytic_directions(entity_type)?
+            .into_iter()
+            .filter_map(|index| pointer(record, index))
             .collect(),
+        location: pointer(record, ANALYTIC_LOCATION),
     })
 }
 
@@ -970,12 +886,8 @@ fn transformations_named(record: &NativeRecord) -> Vec<u32> {
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|reference| entity_sequence(reference.get("target")?.as_str()?));
+        .filter_map(|reference| DirectoryId::sequence(reference.get("target")?.as_str()?));
     pointer.into_iter().chain(references).collect()
-}
-
-fn entity_sequence(id: &str) -> Option<u32> {
-    id.strip_prefix("iges:entity:directory#")?.parse().ok()
 }
 
 fn is_name_form(record: &NativeRecord) -> bool {
@@ -1016,7 +928,7 @@ fn name_property_owners(namespace: &NativeNamespace) -> BTreeMap<u32, BTreeSet<u
                     });
             let Some(source) = record
                 .field("source_entity")
-                .and_then(|value| value.as_str().and_then(entity_sequence))
+                .and_then(|value| value.as_str().and_then(DirectoryId::sequence))
             else {
                 continue;
             };
@@ -1029,7 +941,7 @@ fn name_property_owners(namespace: &NativeNamespace) -> BTreeMap<u32, BTreeSet<u
                     .and_then(|value| value.as_array().cloned())
                     .unwrap_or_default()
                     .iter()
-                    .filter_map(|owner| entity_sequence(owner.as_str()?)),
+                    .filter_map(|owner| DirectoryId::sequence(owner.as_str()?)),
             );
         }
     }

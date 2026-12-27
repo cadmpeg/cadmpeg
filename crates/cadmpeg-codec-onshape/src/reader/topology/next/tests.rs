@@ -167,6 +167,7 @@ mod circular_profile {
             id: SketchEntityId::mint(format!("onshape:model:entity#{name}")).unwrap(),
             construction: false,
             endpoint_refs: Vec::new(),
+            conic: None,
             geometry,
         }
     }

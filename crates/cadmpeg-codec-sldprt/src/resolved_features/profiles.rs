@@ -70,8 +70,8 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
-    EllipseRadii, Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-    SketchGeometryKind, SketchPlacement, SketchProfiles, SketchTextSize,
+    EllipseRadii, ListRecord, Sketch, SketchEntity, SketchEntityUse, SketchGeometry,
+    SketchGeometryDefinition, SketchGeometryKind, SketchPlacement, SketchProfiles, SketchTextSize,
 };
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
@@ -207,6 +207,16 @@ impl ExactProfiles {
 
     pub(crate) fn turn_end(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
         self.word(lane, span, |walk| &walk.turn_ends)
+    }
+
+    /// The one flex whose data stands in `span` of the lane `lane`.
+    pub(crate) fn flex(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::flex::WalkedFlex> {
+        let flexes = self.walks.get(lane)?.flexes.iter();
+        sole::sole(flexes.filter(|flex| span.contains(&flex.at)))
     }
 
     pub(crate) fn surface_turn(
@@ -842,6 +852,18 @@ impl ExactProfiles {
 
     pub(crate) fn known_tags(&self, lane: &str) -> Option<&HashMap<u16, String>> {
         self.walks.get(lane).map(|walk| &walk.known_tags)
+    }
+
+    /// What the sketch record whose object pointer stands at `at` names outside its sketch, where
+    /// the walk of the lane read it.
+    pub(crate) fn projection(
+        &self,
+        lane: &str,
+        at: usize,
+    ) -> Option<&crate::carchive::reader::WalkedProjection> {
+        let projections = self.slice(lane, |walk| &walk.projections);
+        let index = projections.binary_search_by_key(&at, |projection| projection.at);
+        projections.get(index.ok()?)
     }
 
     pub(crate) fn walk_stop(&self, lane: &str) -> Option<crate::carchive::WalkStop> {
@@ -3358,6 +3380,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .with_endpoint_refs(endpoint_refs)
                     .with_center_ref(center_ref);
                 entity.helper = helper_record(&lane.native_payload, record_lists, offset, classes);
+                entity.list_record = Some(ListRecord {
+                    lane: lane_key.to_owned(),
+                    offset,
+                });
                 if listed.outside_profile {
                     outside_profile.insert(entity.id().clone());
                 }

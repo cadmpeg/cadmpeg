@@ -3878,6 +3878,9 @@ fn positional_dimension(
         Some(0x00) if cursor + 3 <= end => (ScalarLane::Undefined, cursor + 3),
         Some(0x01) if cursor + 4 <= end => (ScalarLane::Undefined, cursor + 4),
         Some(0x0e) => (ScalarLane::Value(-0.5), cursor + 1),
+        Some(0x12) if dimension_type == 0x0a => {
+            (ScalarLane::Value(std::f64::consts::FRAC_PI_2), cursor + 1)
+        }
         Some(0x18) => (ScalarLane::Value(0.0), cursor + 1),
         _ => decode_variable_scalar(payload, cursor, end, cache),
     };
