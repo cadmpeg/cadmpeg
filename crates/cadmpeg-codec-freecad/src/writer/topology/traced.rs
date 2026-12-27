@@ -183,5 +183,5 @@ pub(super) fn traced(
     if trace.nodes.len() >= MAX_NODES {
         return Ok(None);
     }
-    Ok(spline(&trace.nodes).map(PcurveGeometry::Nurbs))
+    Ok(spline(&trace.nodes).map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
