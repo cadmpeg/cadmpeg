@@ -11,8 +11,13 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::stated_relation::Statement;
+use cadmpeg_ir::eval::sketch_offset::EndFrames;
+use cadmpeg_ir::eval::{nurbs_pcurve_contains_point, SpanBasis};
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::super::swept::Context;
 use super::agreement::{agrees, Reach};
@@ -21,7 +26,7 @@ use super::sizes::LENGTH;
 use super::{Out, Reader};
 use crate::carchive::reader::{WalkedEntity, WalkedProjection};
 use crate::design_read::relations::{ArrayKind, RowRelations};
-use crate::resolved_features::relation_table::{OFFSET_EDGE, SKETCH_OFFSET};
+use crate::resolved_features::relation_table::{EQUAL_TANGENT, OFFSET_EDGE, SKETCH_OFFSET};
 
 /// The end of the id of the second relation of a coradial row.
 const EQUAL_TAIL: &str = "equal";
@@ -29,6 +34,10 @@ const EQUAL_TAIL: &str = "equal";
 /// The largest difference between an offset dimension and the distance of two curves, in
 /// millimetres.
 const EPS_OFFSET_MM: f64 = 1.0e-6;
+/// The largest sine of the angle between the tangents at the ends of a spline and of its offset.
+const WIDEST_TANGENT_SINE: f64 = 1.0e-6;
+/// The places of a spline that show whether it is a piece of another one.
+const PIECE_SAMPLES: u32 = 32;
 
 /// The code of a row whose first entity is the projection of the second.
 const USE_EDGE: u32 = 32;
@@ -251,8 +260,8 @@ fn relation(code: u32, operands: Vec<(ArrayKind, Operand<Planar>)>) -> Option<St
             b: stored.next(),
         }),
         // The tangency of two lines says nothing that a design states (`sldprt.md` §2).
-        (6, [Line, Line]) => None,
-        (6, [first, second]) if *first != Point && *second != Point => {
+        (6 | EQUAL_TANGENT, [Line, Line]) => None,
+        (6 | EQUAL_TANGENT, [first, second]) if *first != Point && *second != Point => {
             one(SketchRelation::Tangent {
                 a: stored.next()?,
                 b: stored.next()?,
@@ -332,7 +341,7 @@ fn relation(code: u32, operands: Vec<(ArrayKind, Operand<Planar>)>) -> Option<St
 /// The signed distance of `result` from `source` along the left normal of `source`, in
 /// millimetres, where the two are parallel lines or circles and arcs of one center.
 fn offset_distance(source: &PlanarCurve, result: &PlanarCurve) -> Option<f64> {
-    use PlanarCurve::{Arc, Circle, Line};
+    use PlanarCurve::{Arc, Circle, Line, Nurbs};
     match (source, result) {
         (
             Line { start, end },
@@ -367,8 +376,55 @@ fn offset_distance(source: &PlanarCurve, result: &PlanarCurve) -> Option<f64> {
             let apart = (center.u - other.u).hypot(center.v - other.v);
             (apart <= EPS_OFFSET_MM).then(|| radius.get() - result.get())
         }
+        (Nurbs(source), Nurbs(result)) => spline_offset(source, result),
         _ => None,
     }
+}
+
+/// The distance of `result` from `source` as [`offset_distance`] states it: that of their ends, or
+/// `0` where one is a piece of the other.
+fn spline_offset(source: &PcurveNurbs, result: &PcurveNurbs) -> Option<f64> {
+    let frames = EndFrames::of_clamped(source).zip(EndFrames::of_clamped(result));
+    let apart = frames
+        .and_then(|(source, result)| source.offset_to(&result, EPS_OFFSET_MM, WIDEST_TANGENT_SINE));
+    let one_curve = || piece_of(result, source) || piece_of(source, result);
+    apart
+        .map(FiniteReal::get)
+        .or_else(|| one_curve().then_some(0.0))
+}
+
+/// Whether `piece` runs along `whole`.
+fn piece_of(piece: &PcurveNurbs, whole: &PcurveNurbs) -> bool {
+    let poles = |curve: &PcurveNurbs| match curve.pole_rows() {
+        PcurveNurbsPoles::Polynomial { points } => Some(
+            points
+                .iter()
+                .copied()
+                .map(FinitePoint2::get)
+                .collect::<Vec<_>>(),
+        ),
+        PcurveNurbsPoles::Rational { .. } => None,
+    };
+    let (Some(own), Some(other)) = (poles(piece), poles(whole)) else {
+        return false;
+    };
+    let Some(domain) = nurbs_pcurve_parameter_domain(piece.degree(), piece.knots(), own.len())
+    else {
+        return false;
+    };
+    let [low, high] = domain.endpoints();
+    (0..=PIECE_SAMPLES).all(|sample| {
+        let at = low + (high - low) * f64::from(sample) / f64::from(PIECE_SAMPLES);
+        let basis = SpanBasis::at(piece.knots(), own.len(), at);
+        let place =
+            basis.and_then(|basis| basis.blend(|index| own.get(index).copied().map(Into::into)));
+        place.is_some_and(|[u, v]| {
+            let (degree, knots) = (whole.degree(), whole.knots());
+            let place = Point2::new(u, v);
+            nurbs_pcurve_contains_point(degree, knots, &other, None, place, EPS_OFFSET_MM)
+                == Some(true)
+        })
+    })
 }
 
 impl Reader<'_> {
@@ -625,6 +681,27 @@ mod tests {
             Some(-3.0)
         );
         assert_eq!(offset_distance(&circle(0.0, 2.0), &circle(1.0, 5.0)), None);
+    }
+
+    #[test]
+    fn a_piece_of_a_spline_is_its_offset_of_no_distance() {
+        let spline = |poles: [[f64; 2]; 3], knots: [f64; 2]| {
+            let points = poles.map(|[u, v]| Point2::new(u, v)).to_vec();
+            let [low, high] = knots;
+            let knots = vec![low, low, low, high, high, high];
+            let poles = PcurveNurbsPoles::Polynomial { points };
+            PcurveNurbs::new(2, knots, poles, false).expect("a spline")
+        };
+        // (t, t (1 - t)) times 100, its half, and its copy 5 mm above it.
+        let whole = spline([[0.0, 0.0], [50.0, 50.0], [100.0, 0.0]], [0.0, 1.0]);
+        let half = spline([[0.0, 0.0], [25.0, 25.0], [50.0, 25.0]], [0.0, 1.0]);
+        let above = spline([[0.0, 5.0], [50.0, 55.0], [100.0, 5.0]], [0.0, 1.0]);
+        assert_eq!(spline_offset(&whole, &half), Some(0.0));
+        assert_eq!(spline_offset(&half, &whole), Some(0.0));
+        assert_eq!(spline_offset(&whole, &above), None);
+        let level = spline([[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]], [0.0, 1.0]);
+        let left = spline([[0.0, 5.0], [50.0, 5.0], [100.0, 5.0]], [0.0, 1.0]);
+        assert_eq!(spline_offset(&level, &left), Some(5.0));
     }
 
     #[test]

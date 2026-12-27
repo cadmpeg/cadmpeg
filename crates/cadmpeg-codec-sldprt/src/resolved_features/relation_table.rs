@@ -103,6 +103,12 @@ impl RelationRow {
             });
             operands = named.collect::<Option<_>>()?;
         }
+        // The class map of the lane holds no wide tag; the walk reads its class.
+        for (operand, (class, _)) in operands.iter_mut().zip(&row.operands) {
+            if matches!(operand.tag, HandleTag::Wide(_)) && class_kind(class).is_some() {
+                operand.tag = HandleTag::Declared(class.clone());
+            }
+        }
         let code = View::u32_le_at(payload, row.at)?;
         let sizes = |offset: &&WalkedOffset| {
             if !offset.applied {
@@ -752,7 +758,7 @@ const DIRECTION_TOLERANCE: f64 = 1e-7;
 
 /// The codes of rows that the design states with operands outside the sketch, and those of its own
 /// rows that [`typed_definition`] does not type.
-const ROW_CODES: [u32; 20] = [
+const ROW_CODES: [u32; 21] = [
     4,
     5,
     6,
@@ -773,12 +779,35 @@ const ROW_CODES: [u32; 20] = [
     32,
     40,
     SKETCH_OFFSET,
+    EQUAL_TANGENT,
 ];
 /// The codes of rows whose second curve is the offset of the first.
 pub(crate) const OFFSET_EDGE: u32 = 16;
 pub(crate) const SKETCH_OFFSET: u32 = 47;
 
-const TYPED_CODES: [u32; 14] = [4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 25, 26, 27, 28];
+/// The code of a tangency at the end that two curves share.
+pub(crate) const EQUAL_TANGENT: u32 = 62;
+/// The code between a curve that an intersection makes and a piece of it.
+const INTERSECTION: u32 = 56;
+
+const TYPED_CODES: [u32; 16] = [
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    11,
+    12,
+    13,
+    14,
+    25,
+    26,
+    27,
+    28,
+    INTERSECTION,
+    EQUAL_TANGENT,
+];
 
 struct Resolved<'a> {
     kind: Option<ArrayKind>,
@@ -907,7 +936,7 @@ fn typed_definition(
         (5, [Line]) => Some(Def::Vertical { entity: entity(0)? }),
         (4 | 25, [Point, Point]) => same_coordinate(SketchCoordinateAxis::V),
         (5 | 26, [Point, Point]) => same_coordinate(SketchCoordinateAxis::U),
-        (6, [Line | Arc, Arc] | [Arc, Line]) => Some(Def::Tangent {
+        (6 | EQUAL_TANGENT, [Line | Arc, Arc] | [Arc, Line]) => Some(Def::Tangent {
             first: entity(0)?,
             second: entity(1)?,
         }),
@@ -919,7 +948,7 @@ fn typed_definition(
             first: entity(0)?,
             second: entity(1)?,
         }),
-        (27, [Line, Line]) => Some(Def::Collinear {
+        (27 | INTERSECTION, [Line, Line]) => Some(Def::Collinear {
             first: entity(0)?,
             second: entity(1)?,
         }),
@@ -927,7 +956,7 @@ fn typed_definition(
             first: entity(0)?,
             second: entity(1)?,
         }),
-        (28, [Arc, Arc]) => Some(Def::Coradial {
+        (28 | INTERSECTION, [Arc, Arc]) => Some(Def::Coradial {
             first: entity(0)?,
             second: entity(1)?,
         }),

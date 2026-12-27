@@ -1405,7 +1405,10 @@ fn dimension_groups(reader: &mut Reader<'_>, walked: &mut WalkedSketch) -> Res<u
                 .is_some_and(|index| !reader.known.contains_key(&index));
             if !unknown && !isdim(reader, reader.p)? {
                 if reader.zeros(reader.p, 8) && reader.ffs(reader.p + 8, 4) {
-                    walked.rows.push(core(reader, gi)?);
+                    walked.rows.push(WalkedRow {
+                        place: Some((gi, usize::from(i))),
+                        ..core(reader, gi)?
+                    });
                     ndims += 1;
                     continue;
                 }
