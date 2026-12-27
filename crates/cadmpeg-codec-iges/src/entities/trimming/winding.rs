@@ -7,7 +7,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::nurbs::bezier::value;
-use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -349,18 +349,10 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     })
 }
 
-fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => Some(nurbs.knots().to_vec()),
-        SolvedCurveGeometry::Transformed(placed) => corner_parameters(placed.basis()),
-        _ => None,
-    }
-}
-
-fn nurbs_knots(geometry: &SolvedCurveGeometry) -> Option<&[f64]> {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs.knots()),
-        SolvedCurveGeometry::Transformed(placed) => nurbs_knots(placed.basis()),
+/// The spline under every placement of `geometry`.
+fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
+    match geometry.unplaced() {
+        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs),
         _ => None,
     }
 }
@@ -370,7 +362,11 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
     const MAX_CURVED_SAMPLES: usize = 512;
     const TARGET_CURVED_SAMPLES: usize = 256;
 
-    let Some(knots) = geometry.solved().and_then(nurbs_knots) else {
+    let Some(knots) = geometry
+        .solved()
+        .and_then(underlying_nurbs)
+        .map(NurbsCurve::knots)
+    else {
         return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
     };
     let mut breaks = vec![range[0]];
@@ -424,7 +420,12 @@ fn model_curve_points(
     let parameters = if subdivide_lines {
         curved_model_parameters(geometry, range)
     } else {
-        match geometry.solved().and_then(corner_parameters) {
+        let corners = geometry
+            .solved()
+            .and_then(underlying_nurbs)
+            .filter(|nurbs| nurbs.degree() == 1)
+            .map(|nurbs| nurbs.knots().to_vec());
+        match corners {
             Some(corners) => std::iter::once(range[0])
                 .chain(
                     corners
@@ -800,7 +801,7 @@ fn solved_closed_axes(
     resolution: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<[Option<f64>; 2], CodecError> {
-    let SolvedSurfaceGeometry::Nurbs(nurbs) = support else {
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = support.unplaced() else {
         return Ok(support.parameter_periods());
     };
     let mut lengths = [None, None];

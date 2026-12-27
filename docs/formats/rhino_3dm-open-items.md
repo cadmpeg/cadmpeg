@@ -156,39 +156,6 @@ before typed admission.
 settle future suffix field semantics. Opaque retention and refusal are settled
 CADIR decisions, not evidence that a future suffix has been characterized.
 
-### QA-02. Nested anonymous CRC admission
-
-**Question.** Which owner validates each CRC-bearing nested anonymous chunk
-before transferring its fields?
-
-**Known.** Section 4.1 gives nested CRC-bearing chunks independent boundaries.
-The generic userdata reader checks its header and wrapper ranges at
-`class_wrapper.rs:249`, excluding the anonymous payload child. The individual
-owners now validate the nested anonymous chunks for `ON_UserStringList`
-(entries and list excluding entries), `ON_PerObjectMeshParameters` (inner
-mesh chunk and outer chunk excluding inner), `ON__LayerExtensions`
-(per-viewport entries and outer chunk excluding entries), the shared settings
-helper `anonymous_payload` (plugin references, earth anchor, IO settings,
-SubD display parameters, and settings-attributes page units), `detail.rs` and
-`views.rs::read_detail` (boundary, outer excluding view state and boundary,
-and view state excluding its parsed child chunks), and the SubD mesh proxy
-reader (two SHA-1 chunks and outer excluding embedded SubD and SHA-1 chunks).
-The rendering-attributes reader also validates each mapping channel and the
-parent mapping chunk excluding its channels.
-By contrast, the shared presentation helper (`anonymous`) at
-`presentation.rs:1438` (material, texture, linetype, dimension-style, and
-other class-data children) and the clipping-plane surface reader at
-`surfaces.rs:283-395` still omit anonymous-chunk CRC checks.
-
-**Need.** The remaining nested anonymous-chunk readers (`presentation.rs` and
-`surfaces.rs`) must validate the CRC-bearing anonymous chunks they admit and
-route a mismatch through that owner's warning, drop, or opaque-retention rule.
-
-**Note.** A stale material-texture or clipping-plane CRC can still produce its
-typed child without an integrity finding. The generic userdata and parent
-record checks do not replace the nested checks because their CRC ranges exclude
-complete children.
-
 ### QA-05. Archive OpenNURBS version gates that owners do not apply
 
 **Question.** Which record owners must read the archive OpenNURBS version
@@ -515,42 +482,6 @@ identity, and a duplicated integer index withholds each ambiguous object
 binding. The answer preserves each
 serialized identity and represents the collision explicitly, or withholds the
 ambiguous archive-reference binding without manufacturing a replacement index.
-
-### QA-13. Instance-definition record CRC coverage
-
-**Question.** Which direct byte ranges does a
-`TCODE_INSTANCE_DEFINITION_RECORD` CRC cover?
-
-**Known.** The record is a CRC-bearing table record whose body contains a
-complete nested OpenNURBS class chunk. OpenNURBS writes that child between
-`BeginWrite3dmChunk(TCODE_INSTANCE_DEFINITION_RECORD, 0)` and
-`EndWrite3dmChunk()` at
-`opennurbs_archive.cpp:11778-11791`. Section 4.1
-excludes complete nested chunks from a container CRC. The class-owning
-table-record branch in `container.rs:474-495` supplies an empty direct range,
-and it includes `TCODE_INSTANCE_DEFINITION_RECORD` at `container.rs:486`, so
-the record CRC covers only the empty direct range and excludes the nested
-class chunk.
-
-**Need.** A witness whose nested class chunk is nonempty and whose record CRC
-is the CRC of its empty direct range.
-
-### QA-14. Failed candidate admission leaves native-record links behind
-
-**Question.** What state can a failed Rhino candidate admission change?
-
-**Known.** `decode.rs:620-669` stages each candidate in a separate `CadIr`
-with a sparse annotation transaction and commits it through
-`try_admit_append`, appending source links (`append_link` at `decode.rs:561`)
-after admission. During instance expansion, `drop_expansion_links`
-(`decode.rs:1652`, called at `decode.rs:2087`) removes links to omitted
-procedural carriers. The open half is whether any other rejected candidate or
-history projection can leave an object record linked to a rolled-back entity
-and surface as a `native_links` error at final validation.
-
-**Need.** Candidate admission must be atomic across the model, annotations,
-and native unknown records. A failure witness must assert that both the staged
-entity and every link to it are absent after rollback.
 
 ### QA-15. Error-severity decode losses do not fail `cadmpeg check`
 

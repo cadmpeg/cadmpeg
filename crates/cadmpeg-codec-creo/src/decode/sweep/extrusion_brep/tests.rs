@@ -158,8 +158,9 @@ fn closed_extrusion_reaches_brep_admission() {
     assert!(diagnostics.rejected_extrusion_bodies.is_empty());
 }
 
-#[test]
-fn concentric_saved_circles_extrude_as_a_ring() {
+/// The body of a section of two saved circles, each with its center on the
+/// first axis and its radius, and the reasons for refused bodies.
+fn extruded_circles(circles: [(f64, f64); 2]) -> (CadIr, Vec<String>) {
     let (mut scan, mut ir, _) = admitted_extrusion_fixture();
     scan.features.entity_tables[0] = feature_entity_table(
         7,
@@ -177,14 +178,14 @@ fn concentric_saved_circles_extrude_as_a_ring() {
         row.kind = crate::surface::SurfaceKind::Cylinder;
     }
     let sketch_id = mint::<SketchId>("creo:model:sketch#7");
-    let circle = |radius| {
+    let circle = |(center, radius)| {
         SectionGeometry::circle(
-            Point2::new(1.0, 2.0),
+            Point2::new(center, 2.0),
             cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
         )
         .expect("circle")
     };
-    let geometries = [(11, circle(1.0)), (12, circle(3.0))];
+    let geometries = [(11, circle(circles[0])), (12, circle(circles[1]))];
     let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
     let count = crate::decode::with_service_context(|ctx| {
         let chains = crate::decode::sketch::geometry::saved_profile_chains(&sketch_id, &geometries);
@@ -204,8 +205,16 @@ fn concentric_saved_circles_extrude_as_a_ring() {
         )
     })
     .expect("admitted transfer");
-    assert_eq!(count, 1);
-    assert!(diagnostics.rejected_extrusion_bodies.is_empty());
+    assert_eq!(count, ir.geometry.bodies.len());
+    let reasons = diagnostics.rejected_extrusion_bodies.into_iter();
+    (ir, reasons.map(|(_, reason)| reason).collect())
+}
+
+#[test]
+fn concentric_saved_circles_extrude_as_a_ring() {
+    let (ir, reasons) = extruded_circles([(1.0, 1.0), (1.0, 3.0)]);
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(reasons, [""; 0]);
     let mut loops = ir
         .geometry
         .faces
@@ -215,6 +224,70 @@ fn concentric_saved_circles_extrude_as_a_ring() {
     loops.sort_unstable();
     assert_eq!(loops.len(), 4);
     assert_eq!(loops[2..], [2, 2]);
+}
+
+#[test]
+fn a_profile_set_without_one_outer_profile_names_the_refused_body() {
+    for (circles, reason) in [
+        ([(0.0, 2.0), (2.0, 2.0)], "meet away from a shared end"),
+        ([(0.0, 1.0), (9.0, 1.0)], "no one profile contains"),
+    ] {
+        let (ir, reasons) = extruded_circles(circles);
+        assert!(ir.geometry.bodies.is_empty());
+        assert_eq!(reasons.len(), 1);
+        assert!(reasons[0].contains(reason), "{}", reasons[0]);
+    }
+}
+
+#[test]
+fn an_extrusion_without_a_closed_section_or_an_extent_names_the_refused_body() {
+    let refused = |scan: &crate::container::ContainerScan<'_>, mut ir: CadIr, section| {
+        let mut diagnostics = crate::decode::surfaces::brep::BrepTransferDiagnostics::default();
+        let count = crate::decode::with_service_context(|ctx| {
+            super::transfer_resolved_extrusion_breps(
+                ctx,
+                scan,
+                &mut ir,
+                &mut AnnotationBuilder::new(),
+                &mut diagnostics,
+                &mut carriers(section),
+            )
+        })
+        .expect("admitted transfer");
+        assert_eq!(count, 0);
+        let mut reasons = diagnostics.rejected_extrusion_bodies.into_iter();
+        let (body, reason) = reasons.next().expect("a refused body");
+        assert!(body.as_str().contains('7') && reasons.next().is_none());
+        reason
+    };
+    let (scan, ir, mut section) = admitted_extrusion_fixture();
+    section.curves[1].stored.geometry =
+        SectionGeometry::line(Point2::new(1.0, 0.0), Point2::new(1.0, 0.5)).expect("line");
+    assert!(refused(&scan, ir, section).contains("closed chain"));
+
+    let (scan, _, section) = admitted_extrusion_fixture();
+    assert!(refused(&scan, CadIr::empty(), section).contains("extent"));
+
+    let (mut scan, ir, section) = admitted_extrusion_fixture();
+    scan.features.entity_tables[0].entries.pop();
+    assert!(refused(&scan, ir, section).contains("generated side surfaces"));
+
+    let (scan, ir, mut section) = admitted_extrusion_fixture();
+    section.curves[1].stored.geometry = SectionGeometry::Nurbs {
+        curve: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(1.0, 0.0),
+                Point2::new(f64::MAX, f64::MAX),
+                Point2::new(1.0, 1.0),
+            ],
+            None,
+            false,
+        )
+        .expect("spline"),
+    };
+    assert!(!refused(&scan, ir, section).is_empty());
 }
 
 #[test]

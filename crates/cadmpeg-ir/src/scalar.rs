@@ -231,6 +231,8 @@ impl From<UnitBinary32> for f32 {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "i64", into = "i64")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct PositiveI64(i64);
 
 one_zero_wrapper!(PositiveI64);
@@ -1333,5 +1335,3 @@ impl NonZeroReal {
 }
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

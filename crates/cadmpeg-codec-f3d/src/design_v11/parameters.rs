@@ -409,25 +409,19 @@ fn record(
         );
     }
     DesignParameter {
-        id: parameter.id.clone(),
-        scope,
         owner: owner.cloned().map(ParameterOwner::Feature),
-        position: None,
         name: Some(name),
         kind: Some(kind),
         unit,
-        definition: ParameterDefinition::Unset,
         value,
         display: parameter.display.map(|display| match display {
             Display::Diameter => DimensionDisplay::Diameter,
             Display::Radius => DimensionDisplay::Radius,
         }),
-        tolerance: None,
-        decimals: None,
         comment: parameter.comment.clone(),
-        native_options: NativeOptions::new(),
         source_settings,
         native_ref: native_record_id(parameter.record.clone()),
+        ..DesignParameter::new(parameter.id.clone(), scope, ParameterDefinition::Unset)
     }
 }
 

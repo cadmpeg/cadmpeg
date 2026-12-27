@@ -460,14 +460,13 @@ fn with_wrapped_sphere(
     let wrapped = SurfaceId::mint("test:model:surface#wrapped").expect("identity grammar");
     let construction =
         ProceduralSurfaceId::mint("test:model:surface-construction#wrapped").expect("identity");
-    ir.geometry.surfaces.push(Surface {
-        id: wrapped.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        wrapped.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         wrap(sphere.clone()),

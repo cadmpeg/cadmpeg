@@ -5,6 +5,7 @@
 //! scalar, pole, and knot values and leaves record framing, counts, and
 //! references unchanged.
 
+use crate::stored::IR_TO_NATIVE;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -114,7 +115,7 @@ impl<'a> StreamPatch<'a> {
         let Some(SolvedCurveGeometry::Nurbs(old)) = curve.geometry.solved() else {
             return Ok(false);
         };
-        Ok(patch_nurbs_curve(self.stream, curve.pos, old, new, 0.001)?.is_some())
+        Ok(patch_nurbs_curve(self.stream, curve.pos, old, new, IR_TO_NATIVE)?.is_some())
     }
 }
 

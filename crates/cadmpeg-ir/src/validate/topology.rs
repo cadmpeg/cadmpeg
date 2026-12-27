@@ -395,8 +395,8 @@ pub(super) fn check_references_with<'ir>(
     }
     let mut triangle_groups: HashMap<
         &str,
-        HashSet<&str, crate::index::FastBuildHasher>,
-        crate::index::FastBuildHasher,
+        HashSet<&str, crate::identity_hash::FastBuildHasher>,
+        crate::identity_hash::FastBuildHasher,
     > = HashMap::default();
     for binding in &ir.model.appearance_bindings {
         use crate::appearance::AppearanceTarget;

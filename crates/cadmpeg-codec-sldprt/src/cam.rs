@@ -229,7 +229,7 @@ fn transfer_member(
         id: SetupId::mint(format!("sldprt:process:setup#{ordinal}")).map_err(|error| {
             cadmpeg_core::CodecError::malformed(format_args!("CAM setup identity: {error}"))
         })?,
-        scope: crate::decode::root_definition_id(),
+        scope: crate::assembly::root_definition_id(),
         name: None,
         job: None,
         axes: None,

@@ -27,6 +27,8 @@ use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 /// [`crate::codec_name!`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct CodecName(String);
 
 one_zero_wrapper!(CodecName);
@@ -148,6 +150,7 @@ macro_rules! codec_name {
 /// A byte string, written in RFC 4648 base64.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Base64Bytes(pub Vec<u8>);
 
 impl Serialize for Base64Bytes {
@@ -236,6 +239,7 @@ impl From<BTreeMap<EntityRef, NameEntry>> for NameTable {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct NameEntry {
     /// The structured name. `None` where no feature of the document produced
     /// the entity, or where the source name names no feature.
@@ -258,6 +262,9 @@ pub struct NameEntry {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct NativeName {
     /// The codec whose source states the name.
     pub codec: CodecId,
@@ -287,6 +294,9 @@ impl NativeName {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum NativeNameValue {
     /// A text name.
     Text(NonBlankString),
@@ -300,6 +310,9 @@ pub enum NativeNameValue {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct InstanceIndex(pub Vec<i32>);
 
 /// A structured name: the meaning of an entity and a discriminator among
@@ -315,6 +328,7 @@ pub struct InstanceIndex(pub Vec<i32>);
     deny_unknown_fields,
     from = "TopoNameWire"
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TopoName {
     /// An entity that a feature generates.
     Generated {
@@ -713,6 +727,7 @@ impl From<TopoNameWire> for TopoName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum NameKind {
     /// A body.
     Body,
@@ -735,6 +750,7 @@ pub enum NameKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SplitSide {
     /// The positive side of an oriented splitting plane or face normal.
     Positive,
@@ -761,6 +777,7 @@ pub enum SplitSide {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Generator {
     /// A sketch curve or a sketch point.
     SketchEntity(SketchEntityId),
@@ -781,6 +798,9 @@ pub enum Generator {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum GenerationRole {
     /// The cap of a swept solid at the end of the span against the sweep's
     /// direction.

@@ -51,7 +51,7 @@ fn numerical_followup_equal_length_tangency_keeps_its_single_coordinate() {
         second: [3, 4],
         equation_id: 7,
         offset: 0,
-        active: true,
+        active: Some(true),
     }];
     let expected: BTreeMap<SectionCoordinateVariable, Option<f64>> =
         BTreeMap::from([((3, SectionAxis::U), Some(0.0))]);
@@ -77,7 +77,7 @@ fn equal_length_tangency_u(
         second: [3, 4],
         equation_id: 7,
         offset: 0,
-        active: true,
+        active: Some(true),
     }];
     super::section_equal_length_coordinate_values(&constraints, &coordinates)
 }

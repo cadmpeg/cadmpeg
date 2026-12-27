@@ -1,5 +1,6 @@
 //! Tests for the `scalars` module.
 
+use crate::sole::sole;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
 use crate::test_support::records::feature_lane;
@@ -42,10 +43,34 @@ fn indexed_feature_names_preserve_precedence_and_ambiguity() {
 
 #[test]
 fn indexed_feature_objects_match_the_linear_scans() {
-    use super::{feature_object_name, FeatureObjects};
+    use super::FeatureObjects;
     use crate::records::{
         Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
     };
+    fn feature_object_name<'a>(
+        feature: &Feature,
+        lane: &'a FeatureInputLane,
+    ) -> Option<&'a FeatureInputName> {
+        if let Some(source_id) = feature.source_value() {
+            let mut matches = lane
+                .names
+                .iter()
+                .filter(|name| name.object_id.and_then(ObjectId::value) == Some(source_id));
+            if let Some(first) = matches.next() {
+                let others = matches.collect::<Vec<_>>();
+                if others.is_empty() {
+                    return Some(first);
+                }
+                let mut named = std::iter::once(first)
+                    .chain(others)
+                    .filter(|name| name.value == feature.name);
+                let found = named.next()?;
+                return named.next().is_none().then_some(found);
+            }
+        }
+        sole(lane.names.iter().filter(|name| name.value == feature.name))
+    }
+
     const PAYLOAD_LEN: usize = 2_100;
     let mut state = 0x2545_f491_u64;
     let mut next = |bound: u64| {

@@ -176,36 +176,26 @@ fn emit_sphere(
     let surf_id = mint_id::<cadmpeg_ir::ids::SurfaceId>(scope, "surface#0")?;
 
     let sphere = SphereSurface::try_new(center, axis, ref_dir, radius)?;
-    topology.surfaces.push(Surface {
-        id: surf_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
-        source_object: None,
-    });
-    topology.faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: surf_id,
-        sense: Sense::Forward,
-        loops: FaceLoops::Unspecified { loops: Vec::new() },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    topology.surfaces.push(Surface::new(
+        surf_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
+    ));
+    topology.faces.push(Face::new(
+        face_id.clone(),
+        shell_id.clone(),
+        surf_id,
+        Sense::Forward,
+        FaceLoops::Unspecified { loops: Vec::new() },
+    ));
     topology
         .shells
         .push(Shell::new(shell_id.clone(), region_id.clone()));
     topology
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    topology.bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    topology
+        .bodies
+        .push(Body::new(body_id.clone(), BodyKind::Solid));
     Ok(body_id)
 }
 
@@ -236,46 +226,35 @@ fn emit_hemisphere(
     let plane = PlaneSurface::try_new(center, neg_axis, ref_dir)?;
     let circle = CircleCurve::try_new(center, axis, ref_dir, radius)?;
 
-    topology.surfaces.push(Surface {
-        id: surf_sph.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
-        source_object: None,
-    });
-    topology.surfaces.push(Surface {
-        id: surf_cap.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-        source_object: None,
-    });
-    topology.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-        parameter_range: None,
-        source_object: None,
-    });
-    topology.edges.push(Edge {
-        id: edge_id.clone(),
-        carrier: EdgeCarrier::Curve(curve_id),
-        ends: None,
-        tolerance: None,
-    });
-    topology.coedges.push(Coedge {
-        id: coedge_sph.clone(),
-        owner_loop: loop_sph.clone(),
-        edge: edge_id.clone(),
-        radial_next: coedge_cap.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
-    topology.coedges.push(Coedge {
-        id: coedge_cap.clone(),
-        owner_loop: loop_cap.clone(),
-        edge: edge_id,
-        radial_next: coedge_sph.clone(),
-        sense: Sense::Reversed,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+    topology.surfaces.push(Surface::new(
+        surf_sph.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
+    ));
+    topology.surfaces.push(Surface::new(
+        surf_cap.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+    ));
+    topology.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
+    topology
+        .edges
+        .push(Edge::new(edge_id.clone(), EdgeCarrier::Curve(curve_id)));
+    topology.coedges.push(Coedge::new(
+        coedge_sph.clone(),
+        loop_sph.clone(),
+        edge_id.clone(),
+        coedge_cap.clone(),
+        Sense::Forward,
+    ));
+    topology.coedges.push(Coedge::new(
+        coedge_cap.clone(),
+        loop_cap.clone(),
+        edge_id,
+        coedge_sph.clone(),
+        Sense::Reversed,
+    ));
     let ring_sph = LoopRing::new(vec![coedge_sph], Vec::new()).map_err(|e| format!("{e:?}"))?;
     let ring_cap = LoopRing::new(vec![coedge_cap], Vec::new()).map_err(|e| format!("{e:?}"))?;
     topology.loops.push(Loop {
@@ -288,45 +267,33 @@ fn emit_hemisphere(
         face: face_cap.clone(),
         boundary: LoopBoundary::Ring(ring_cap),
     });
-    topology.faces.push(Face {
-        id: face_sph.clone(),
-        shell: shell_id.clone(),
-        surface: surf_sph,
-        sense: Sense::Forward,
-        loops: FaceLoops::Unspecified {
+    topology.faces.push(Face::new(
+        face_sph.clone(),
+        shell_id.clone(),
+        surf_sph,
+        Sense::Forward,
+        FaceLoops::Unspecified {
             loops: vec![loop_sph],
         },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    topology.faces.push(Face {
-        id: face_cap.clone(),
-        shell: shell_id.clone(),
-        surface: surf_cap,
-        sense: Sense::Forward,
-        loops: FaceLoops::Unspecified {
+    ));
+    topology.faces.push(Face::new(
+        face_cap.clone(),
+        shell_id.clone(),
+        surf_cap,
+        Sense::Forward,
+        FaceLoops::Unspecified {
             loops: vec![loop_cap],
         },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     topology
         .shells
         .push(Shell::new(shell_id.clone(), region_id.clone()));
     topology
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    topology.bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    topology
+        .bodies
+        .push(Body::new(body_id.clone(), BodyKind::Solid));
     Ok(body_id)
 }
 
@@ -372,51 +339,38 @@ fn emit_cone(
     topology
         .points
         .push(Point::new(apex_pt_id.clone(), apex_pos, None));
-    topology.vertices.push(Vertex {
-        id: apex_v_id.clone(),
-        point: apex_pt_id,
-        tolerance: None,
-    });
-    topology.surfaces.push(Surface {
-        id: surf_cone.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)),
-        source_object: None,
-    });
-    topology.surfaces.push(Surface {
-        id: surf_cap.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-        source_object: None,
-    });
-    topology.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-        parameter_range: None,
-        source_object: None,
-    });
-    topology.edges.push(Edge {
-        id: edge_id.clone(),
-        carrier: EdgeCarrier::Curve(curve_id),
-        ends: None,
-        tolerance: None,
-    });
-    topology.coedges.push(Coedge {
-        id: coedge_cone.clone(),
-        owner_loop: loop_base.clone(),
-        edge: edge_id.clone(),
-        radial_next: coedge_cap.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
-    topology.coedges.push(Coedge {
-        id: coedge_cap.clone(),
-        owner_loop: loop_cap.clone(),
-        edge: edge_id,
-        radial_next: coedge_cone.clone(),
-        sense: Sense::Reversed,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+    topology
+        .vertices
+        .push(Vertex::new(apex_v_id.clone(), apex_pt_id));
+    topology.surfaces.push(Surface::new(
+        surf_cone.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)),
+    ));
+    topology.surfaces.push(Surface::new(
+        surf_cap.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+    ));
+    topology.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
+    topology
+        .edges
+        .push(Edge::new(edge_id.clone(), EdgeCarrier::Curve(curve_id)));
+    topology.coedges.push(Coedge::new(
+        coedge_cone.clone(),
+        loop_base.clone(),
+        edge_id.clone(),
+        coedge_cap.clone(),
+        Sense::Forward,
+    ));
+    topology.coedges.push(Coedge::new(
+        coedge_cap.clone(),
+        loop_cap.clone(),
+        edge_id,
+        coedge_cone.clone(),
+        Sense::Reversed,
+    ));
     let ring_cone = LoopRing::new(vec![coedge_cone], Vec::new()).map_err(|e| format!("{e:?}"))?;
     let ring_cap = LoopRing::new(vec![coedge_cap], Vec::new()).map_err(|e| format!("{e:?}"))?;
     topology.loops.push(Loop {
@@ -437,45 +391,33 @@ fn emit_cone(
         face: face_cap.clone(),
         boundary: LoopBoundary::Ring(ring_cap),
     });
-    topology.faces.push(Face {
-        id: face_cone.clone(),
-        shell: shell_id.clone(),
-        surface: surf_cone,
-        sense: Sense::Forward,
-        loops: FaceLoops::Unspecified {
+    topology.faces.push(Face::new(
+        face_cone.clone(),
+        shell_id.clone(),
+        surf_cone,
+        Sense::Forward,
+        FaceLoops::Unspecified {
             loops: vec![loop_base, loop_apex],
         },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    topology.faces.push(Face {
-        id: face_cap.clone(),
-        shell: shell_id.clone(),
-        surface: surf_cap,
-        sense: Sense::Forward,
-        loops: FaceLoops::Unspecified {
+    ));
+    topology.faces.push(Face::new(
+        face_cap.clone(),
+        shell_id.clone(),
+        surf_cap,
+        Sense::Forward,
+        FaceLoops::Unspecified {
             loops: vec![loop_cap],
         },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     topology
         .shells
         .push(Shell::new(shell_id.clone(), region_id.clone()));
     topology
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    topology.bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    topology
+        .bodies
+        .push(Body::new(body_id.clone(), BodyKind::Solid));
     Ok(body_id)
 }
 
@@ -757,11 +699,7 @@ pub(crate) fn emit_locus_9(
     let region_id = mint_id::<RegionId>(scope, "region#0")?;
     let shell_id = mint_id::<ShellId>(scope, "shell#0")?;
     topology.points.push(Point::new(pt_id.clone(), pos, None));
-    topology.vertices.push(Vertex {
-        id: v_id.clone(),
-        point: pt_id,
-        tolerance: None,
-    });
+    topology.vertices.push(Vertex::new(v_id.clone(), pt_id));
     topology.push_wire_body(
         WireBodyIds {
             body: body_id.clone(),
@@ -818,11 +756,7 @@ pub(crate) fn emit_poly3d_25(
         let pt_id = mint_id::<PointId>(scope, "point#0")?;
         let v_id = mint_id::<VertexId>(scope, "vertex#0")?;
         topology.points.push(Point::new(pt_id.clone(), pos, None));
-        topology.vertices.push(Vertex {
-            id: v_id.clone(),
-            point: pt_id,
-            tolerance: None,
-        });
+        topology.vertices.push(Vertex::new(v_id.clone(), pt_id));
         topology.push_wire_body(
             WireBodyIds {
                 body: body_id.clone(),
@@ -849,12 +783,10 @@ pub(crate) fn emit_poly3d_25(
     let polyline =
         PolylineCurve::from_checked_samples(PolylineSamples::Unparameterized { points }, None)
             .map_err(|e| format!("{e:?}"))?;
-    topology.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
-        parameter_range: None,
-        source_object: None,
-    });
+    topology.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+    ));
     let ends = if closed {
         None
     } else {
@@ -866,23 +798,13 @@ pub(crate) fn emit_poly3d_25(
         let v1 = mint_id::<VertexId>(scope, "vertex#1")?;
         topology.points.push(Point::new(pt0.clone(), p0, None));
         topology.points.push(Point::new(pt1.clone(), p1, None));
-        topology.vertices.push(Vertex {
-            id: v0.clone(),
-            point: pt0,
-            tolerance: None,
-        });
-        topology.vertices.push(Vertex {
-            id: v1.clone(),
-            point: pt1,
-            tolerance: None,
-        });
+        topology.vertices.push(Vertex::new(v0.clone(), pt0));
+        topology.vertices.push(Vertex::new(v1.clone(), pt1));
         Some(EdgeEnds::new(v0, v1))
     };
     topology.edges.push(Edge {
-        id: edge_id.clone(),
-        carrier: EdgeCarrier::Curve(curve_id),
         ends,
-        tolerance: None,
+        ..Edge::new(edge_id.clone(), EdgeCarrier::Curve(curve_id))
     });
     topology.push_wire_body(
         WireBodyIds {
@@ -1011,17 +933,13 @@ pub(crate) fn emit_nurbs_wire_111(
         };
         let curve_id = mint_id::<CurveId>(scope, &format!("curve#{i}"))?;
         let edge_id = mint_id::<EdgeId>(scope, &format!("edge#{i}"))?;
-        topology.curves.push(Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            parameter_range: None,
-            source_object: None,
-        });
+        topology.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        ));
         topology.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: EdgeCarrier::Curve(curve_id),
             ends,
-            tolerance: None,
+            ..Edge::new(edge_id.clone(), EdgeCarrier::Curve(curve_id))
         });
         edges.push(edge_id);
     }
@@ -1124,11 +1042,10 @@ pub(crate) fn emit_nurbs_surface_113(
     let face_id = mint_id::<FaceId>(scope, "face#0")?;
     let surf_id = mint_id::<cadmpeg_ir::ids::SurfaceId>(scope, "surface#0")?;
 
-    topology.surfaces.push(Surface {
-        id: surf_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-        source_object: None,
-    });
+    topology.surfaces.push(Surface::new(
+        surf_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+    ));
 
     let mut loop_ids = Vec::new();
     let mut pcurve_counter = 0_usize;
@@ -1257,23 +1174,18 @@ pub(crate) fn emit_nurbs_surface_113(
                 metadata: PcurveMetadata::default(),
             });
             topology.edges.push(Edge {
-                id: edge_id.clone(),
-                carrier: EdgeCarrier::Free,
                 ends: Some(EdgeEnds::new(v_start, v_end)),
-                tolerance: None,
+                ..Edge::new(edge_id.clone(), EdgeCarrier::Free)
             });
             topology.coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: edge_id,
-                radial_next: coedge_id.clone(),
-                sense: Sense::Forward,
-                pcurves: vec![PcurveUse {
-                    pcurve: pcurve_id,
-                    isoparametric: None,
-                    parameter_range: None,
-                }],
-                use_curve: None,
+                pcurves: vec![PcurveUse::new(pcurve_id)],
+                ..Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    edge_id,
+                    coedge_id.clone(),
+                    Sense::Forward,
+                )
             });
             ring_coedges.push(coedge_id);
         }
@@ -1286,35 +1198,26 @@ pub(crate) fn emit_nurbs_surface_113(
         loop_ids.push(loop_id);
     }
 
-    topology.faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: surf_id,
-        sense: if mirrored {
+    topology.faces.push(Face::new(
+        face_id.clone(),
+        shell_id.clone(),
+        surf_id,
+        if mirrored {
             Sense::Reversed
         } else {
             Sense::Forward
         },
-        loops: FaceLoops::Unspecified { loops: loop_ids },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        FaceLoops::Unspecified { loops: loop_ids },
+    ));
     topology
         .shells
         .push(Shell::new(shell_id.clone(), region_id.clone()));
     topology
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-    topology.bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    topology
+        .bodies
+        .push(Body::new(body_id.clone(), BodyKind::Sheet));
     Ok((body_id, skipped_trims))
 }
 
@@ -1386,11 +1289,7 @@ fn push_vertex(
     let pt_id = mint_id::<PointId>(scope, &format!("point#{idx}"))?;
     let v_id = mint_id::<VertexId>(scope, &format!("vertex#{idx}"))?;
     topology.points.push(Point::new(pt_id.clone(), pos, None));
-    topology.vertices.push(Vertex {
-        id: v_id.clone(),
-        point: pt_id,
-        tolerance: None,
-    });
+    topology.vertices.push(Vertex::new(v_id.clone(), pt_id));
     Ok(v_id)
 }
 

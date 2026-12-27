@@ -114,7 +114,7 @@ impl Projection<'_, '_, '_> {
                 Vec::new(),
                 PmiDefinition::Dimension(dimension),
             );
-            annotation.name = self.name();
+            annotation.name = crate::presentation::named(self.site.name);
             annotation.native_ref = cadmpeg_ir::native::native_record_id(self.site.record);
             semantics.push(dimension_id);
             annotations.push(annotation);
@@ -140,7 +140,7 @@ impl Projection<'_, '_, '_> {
         match annotations.first_mut() {
             Some(dimension) => dimension.native_options = self.measured.into_map(),
             None => {
-                shown.name = (!self.site.name.trim().is_empty()).then(|| self.site.name.to_owned());
+                shown.name = crate::presentation::named(self.site.name);
                 shown.native_options.append(&mut self.measured.into_map());
             }
         }
@@ -150,10 +150,6 @@ impl Projection<'_, '_, '_> {
             derived_nominal,
             losses: self.losses,
         })
-    }
-
-    fn name(&self) -> Option<String> {
-        (!self.site.name.trim().is_empty()).then(|| self.site.name.to_owned())
     }
 
     fn unstated(&mut self, what: &'static str) {

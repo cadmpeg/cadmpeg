@@ -15,6 +15,8 @@ use cadmpeg_codec_alibre::AlibreCodec;
 use cadmpeg_codec_3dxml::ThreeDxmlCodec;
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
+#[cfg(feature = "catiav4")]
+use cadmpeg_codec_catiav4::CatiaV4Codec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
 #[cfg(feature = "dgn")]
@@ -169,6 +171,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(PlasticityCodec),
         #[cfg(feature = "dgn")]
         Box::new(DgnCodec),
+        #[cfg(feature = "catiav4")]
+        Box::new(CatiaV4Codec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

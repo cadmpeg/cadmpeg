@@ -3,6 +3,7 @@
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
     external_derive_result as result,
@@ -109,10 +110,7 @@ pub(super) fn results(frame: &[u8], record_index: u32) -> Option<(usize, usize)>
         || !tag.bytes().all(|byte| byte.is_ascii_digit())
         || after_tag.checked_add(4)? != HEADER_LEN
         || View::u32_le_at(frame, after_tag)? != record_index
-        || frame
-            .get(HEADER_LEN..prefix::RESULT_MARKER)?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(frame, HEADER_LEN..prefix::RESULT_MARKER)
         || *frame.get(prefix::RESULT_MARKER)? != prefix::RESULT_MARKER_VALUE
     {
         return None;
