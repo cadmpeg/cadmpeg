@@ -94,9 +94,10 @@ impl<'a> BodyFaces<'a> {
         let Some(edge) = self.records.edges(edge_id.as_str()) else {
             return false;
         };
-        let Some([lo, hi]) = edge.param_range() else {
+        let Some(range) = edge.param_range() else {
             return true;
         };
+        let [lo, hi] = range.get();
         let Some(curve) = edge
             .curve()
             .and_then(|id| self.records.curves(id.as_str()))

@@ -112,33 +112,24 @@ pub(super) fn add_missing_axes(
         let Some(value) = construction.resolved.as_ref() else {
             continue;
         };
-        let Some(sketch_id) = (match &revolve.profile.picks {
+        let Some(sketch) = (match &revolve.profile.picks {
             Picks::Named(members) => {
                 members
                     .as_slice()
                     .first()
                     .and_then(|pick| match &pick.target {
-                        PickTarget::Sketch(id) => Some(id),
-                        PickTarget::SketchEntity(entity) => {
-                            target.design.sketches.iter().find_map(|s| {
-                                s.entities
-                                    .iter()
-                                    .any(|item| &item.id == entity)
-                                    .then_some(&s.id)
-                            })
+                        PickTarget::Sketch(id) => {
+                            sketches.items.iter_mut().find(|item| item.sketch == id)
                         }
+                        PickTarget::SketchEntity(entity) => sketches
+                            .items
+                            .iter_mut()
+                            .find(|item| item.entities.contains_key(entity)),
                         _ => None,
                     })
             }
             _ => None,
         }) else {
-            continue;
-        };
-        let Some(sketch) = sketches
-            .items
-            .iter_mut()
-            .find(|item| item.sketch == sketch_id)
-        else {
             continue;
         };
         let Some([u, v, n]) = sketch.origin_plane().map(|plane| plane.axes()) else {
