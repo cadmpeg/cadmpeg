@@ -203,6 +203,7 @@ fn operation(name: &str) -> FeatureOperation {
             source_settings: BTreeMap::new(),
         },
         _ if name.starts_with("mesh") => native("Base Mesh Feature"),
+        _ if name.starts_with("form") => family(OperationFamily::Form),
         _ => family(OperationFamily::Extrude),
     }
 }

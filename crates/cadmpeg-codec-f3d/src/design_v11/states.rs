@@ -4584,6 +4584,23 @@ impl<'r> Reader<'r, '_> {
         }
     }
 
+    /// Whether `feature` makes T-spline bodies. The tail of a computed one can
+    /// equal that of an item that was never computed.
+    fn is_form(&self, feature: &FeatureId, configuration: Option<&ConfigurationId>) -> bool {
+        self.ir
+            .feature_definition_in(feature, configuration)
+            .is_ok_and(|definition| {
+                matches!(
+                    definition.operation,
+                    FeatureOperation::Form(_)
+                        | FeatureOperation::Unresolved {
+                            family: OperationFamily::Form,
+                            ..
+                        }
+                )
+            })
+    }
+
     fn entry(
         &self,
         member: &'r Member,
@@ -4602,7 +4619,9 @@ impl<'r> Reader<'r, '_> {
         let context = role == Role::Context;
         let role = match role.settled(tail.map(|tail| tail.state.is_some())) {
             Role::Geometry
-                if !histories.is_empty() && tail.is_some_and(|tail| tail.uncomputed()) =>
+                if !histories.is_empty()
+                    && tail.is_some_and(|tail| tail.uncomputed())
+                    && !self.is_form(feature, configuration) =>
             {
                 Role::Uncomputed
             }

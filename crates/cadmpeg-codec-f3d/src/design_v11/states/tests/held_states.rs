@@ -365,19 +365,19 @@ fn an_active_item_without_a_state_id_or_a_current_result_holds_the_stored_histor
         no_result_offset: 0,
         envelope_offset: None,
     };
-    let item = feature_id("b");
-    let named = |losses: &[LossNote], code: F3dLossCode| {
-        losses
-            .iter()
-            .any(|loss| loss.code == code.kind() && loss.message.contains(item.as_str()))
-    };
-    let read = |stored: Tail<'static>| {
-        let (design, losses) = between_with_tail("b", Some(stored));
+    let read = |name: &str, stored: Tail<'static>| {
+        let item = feature_id(name);
+        let named = |losses: &[LossNote], code: F3dLossCode| {
+            losses
+                .iter()
+                .any(|loss| loss.code == code.kind() && loss.message.contains(item.as_str()))
+        };
+        let (design, losses) = between_with_tail(name, Some(stored));
         assert!(losses
             .iter()
             .all(|loss| loss.code != F3dLossCode::HistoryStatePosesAssumed.kind()));
         (
-            removed_bodies(&design, "b"),
+            removed_bodies(&design, name),
             named(&losses, F3dLossCode::HistoryStateHeld),
             named(&losses, F3dLossCode::HistoryStateUnread),
         )
@@ -386,7 +386,8 @@ fn an_active_item_without_a_state_id_or_a_current_result_holds_the_stored_histor
         flags: Some(flags(false, true, false)),
         ..tail(None, None)
     };
-    assert_eq!(read(uncomputed), (Some(1), true, false));
+    assert_eq!(read("b", uncomputed), (Some(1), true, false));
+    assert_eq!(read("form", uncomputed), (None, false, true));
     for other in [
         tail(None, None),
         Tail {
@@ -406,7 +407,7 @@ fn an_active_item_without_a_state_id_or_a_current_result_holds_the_stored_histor
             ..uncomputed
         },
     ] {
-        assert_eq!(read(other), (None, false, true));
+        assert_eq!(read("b", other), (None, false, true));
     }
 }
 
