@@ -145,3 +145,35 @@ fn parameter_scope_chunked_parallel_matches_single_stream_parse() {
         assert_eq!(parallel.losses, serial.losses);
     });
 }
+
+#[test]
+fn a_frame_length_inside_a_payload_does_not_make_two_envelopes_differ() {
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    let result = crate::test_support::native_fixture::decode_full(include_bytes!(
+        "../../../../../../../corpus/f3d/chamfer_mixed_sets.f3d"
+    ));
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let stored = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.chamfer_sets().is_some())
+        .expect("a chamfer with sets");
+    let compare =
+        |edit: fn(&mut cadmpeg_f3d_native::records::feature::chamfer_set::DesignChamferSet)| {
+            let mut other = stored.clone();
+            let DesignScopePayloadMut::Chamfer(chamfer) = other.payload_mut() else {
+                panic!("a chamfer")
+            };
+            edit(&mut chamfer.sets.as_mut().unwrap().sets[0]);
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            super::compare_scope_variant_payloads(&ctx, stored, &other).unwrap()
+        };
+    assert!(matches!(
+        compare(|set| set.frame_length += 1),
+        super::EnvelopeComparison::Equivalent
+    ));
+    assert!(matches!(
+        compare(|set| set.tangent_chain = !set.tangent_chain),
+        super::EnvelopeComparison::Different
+    ));
+}

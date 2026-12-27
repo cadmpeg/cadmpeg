@@ -180,10 +180,13 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     reference_members: &[u32],
 ) -> Result<DesignExtrudePrologue, Refusal> {
     let mut refusal = Refusal::default();
+    let Some(reference_count) = reference_count_at.checked_sub(start) else {
+        return Err(refusal);
+    };
     let frame = ScopeFrame {
         classes: (class_tag, paired_class_tag),
         length: canonical_frame_length,
-        reference_count: reference_count_at.saturating_sub(start),
+        reference_count,
         references: reference_members.len(),
     };
     exact_plain_extrude_prologue(
