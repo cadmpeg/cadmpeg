@@ -182,8 +182,8 @@ fn a_pattern_direction_takes_no_identity_from_a_repeated_selector() {
             .iter()
             .find_map(DesignParameterScope::rectangular_pattern_construction)
             .and_then(|construction| construction.directions().first())
+            .copied()
             .expect("a pattern direction")
-            .clone()
     };
     let stored = direction(&read(archive).0);
     assert!(stored.selection_identity.is_some());
