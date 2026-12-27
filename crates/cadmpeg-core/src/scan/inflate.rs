@@ -19,6 +19,25 @@ pub enum InflateFraming {
     Zstd,
 }
 
+struct RetainedLease<'a> {
+    budget: &'a ScanBudget<'a>,
+    bytes: u64,
+}
+
+impl RetainedLease<'_> {
+    fn keep(&mut self, bytes: u64) {
+        self.bytes -= bytes.min(self.bytes);
+    }
+}
+
+impl Drop for RetainedLease<'_> {
+    fn drop(&mut self) {
+        if self.bytes > 0 {
+            self.budget.release_retained(self.bytes);
+        }
+    }
+}
+
 impl ScanBudget<'_> {
     /// Inflates an acquired member in bounded steps and returns consumed input.
     pub fn inflate(
@@ -31,6 +50,10 @@ impl ScanBudget<'_> {
             return Ok((bytes, source.window().len()));
         }
         self.retain(INFLATE_STATE_BYTES)?;
+        let _state = RetainedLease {
+            budget: self,
+            bytes: INFLATE_STATE_BYTES,
+        };
         let mut decoder = Decompress::new(matches!(framing, InflateFraming::Zlib));
         let mut input = source;
         let mut output = Vec::new();
@@ -38,8 +61,13 @@ impl ScanBudget<'_> {
             self.check()?;
             let capacity = usize::try_from(self.expansion_available().min(u64_from_index(CHUNK)))
                 .map_err(|_| StopReason::ExpandedBytes)?;
-            self.expand(u64_from_index(capacity))?;
-            self.retain(u64_from_index(capacity))?;
+            let reserved = u64_from_index(capacity);
+            self.expand(reserved)?;
+            self.retain(reserved)?;
+            let mut step = RetainedLease {
+                budget: self,
+                bytes: reserved,
+            };
             let mut chunk = [0; CHUNK];
             let before_in = decoder.total_in();
             let before_out = decoder.total_out();
@@ -62,6 +90,8 @@ impl ScanBudget<'_> {
                 .or_else(|_| output.try_reserve_exact(produced))
                 .map_err(|_| StopReason::RetainedBytes)?;
             output.extend_from_slice(&chunk[..produced]);
+            step.keep(u64_from_index(produced));
+            drop(step);
             if status == Status::StreamEnd {
                 return Ok((
                     output,
