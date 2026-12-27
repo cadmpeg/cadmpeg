@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component occurrences that a Remove takes out of the product.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
@@ -705,8 +706,7 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
         relation,
         form,
         state,
-        other_prefix: start != PREFIX_ZEROS.end
-            || record.get(PREFIX_ZEROS)?.iter().any(|byte| *byte != 0),
+        other_prefix: start != PREFIX_ZEROS.end || !zeros_in(record, PREFIX_ZEROS),
     })
 }
 

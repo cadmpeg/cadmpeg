@@ -53,10 +53,7 @@ fn removed_pieces(
 ) -> Option<Vec<DesignSurfaceTrimPiece>> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let header = bytes.get(start..)?.get(..scope_header::LEN)?;
-    if header[scope_header::ZERO_RUN..scope_header::PROPERTY_FLAG]
-        .iter()
-        .any(|byte| *byte != 0)
-    {
+    if !zeros_in(header, scope_header::ZERO_RUN..scope_header::PROPERTY_FLAG) {
         return None;
     }
     let mut view = View::over_retained(bytes);

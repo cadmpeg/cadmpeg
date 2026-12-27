@@ -109,3 +109,33 @@ fn a_sketch_scope_without_a_readable_placement_is_reported() {
     assert_eq!(native.design_sketch_placements.len() + 1, count);
     assert!(reports(&losses, code), "{losses:#?}");
 }
+
+#[test]
+fn a_class_tag_inside_another_record_is_no_unread_feature() {
+    const UNREGISTERED: u32 = 0x00fe_dcba;
+    let archive = include_bytes!("../../../../corpus/f3d/timeline_position_suppressed.f3d");
+    let (native, losses) = read(archive);
+    let code = F3dLossCode::PositionEnvelopeUnparsed;
+    assert!(!reports(&losses, code), "{losses:#?}");
+    let at = usize::try_from(
+        scope(&native, "Position")
+            .expect("a position")
+            .byte_offset(),
+    );
+    let at = at.unwrap();
+    let (kept, losses) = read(&crate::test_support::zip_fixture::with_member(
+        archive,
+        DESIGN,
+        |payload| {
+            let mut edited = payload.to_vec();
+            for _ in 0..2 {
+                edited.extend(&payload[at..at + 7]);
+                edited.extend(UNREGISTERED.to_le_bytes());
+                edited.extend([0; 21]);
+            }
+            edited
+        },
+    ));
+    assert!(scope(&kept, "Position").is_some());
+    assert!(!reports(&losses, code), "{losses:#?}");
+}

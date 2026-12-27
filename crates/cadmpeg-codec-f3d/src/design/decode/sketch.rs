@@ -2045,10 +2045,7 @@ fn decode_admitted_sketch_relation(
     let Some(mut parsed) = parse_classed_sketch_relation(payload, class)? else {
         return Ok(None);
     };
-    if payload
-        .get(parsed.parsed_end..)
-        .is_none_or(|padding| padding.iter().any(|byte| *byte != 0))
-    {
+    if !zeros_in(payload, parsed.parsed_end..payload.len()) {
         return Ok(None);
     }
     let final_byte = parsed.final_byte;
@@ -2090,11 +2087,10 @@ pub(crate) fn sketch_pattern_state(relation: &SketchRelation) -> Option<SketchPa
     };
     let parsed = parse_classed_sketch_relation(relation.raw_bytes(), class).ok()??;
     if parsed.state != relation.definition.state()
-        || relation
-            .raw_bytes()
-            .get(parsed.parsed_end..)?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(
+            relation.raw_bytes(),
+            parsed.parsed_end..relation.raw_bytes().len(),
+        )
     {
         return None;
     }
@@ -3091,10 +3087,7 @@ fn indexed_text_suffix(payload: &[u8], at: usize) -> Option<u32> {
         || View::u32_le_at(payload, at.checked_add(4)?)? != 256
         || View::u32_le_at(payload, at.checked_add(8)?)? != 0
         || View::u32_le_at(payload, at.checked_add(12)?)? != 0
-        || payload
-            .get(at.checked_add(16)?..at.checked_add(18)?)?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(payload, at.checked_add(16)?..at.checked_add(18)?)
     {
         return None;
     }
@@ -3372,10 +3365,7 @@ fn decode_sketch_point_members(
     let state = *payload.get(cursor.checked_add(8)?)?;
     let reserved_zero_count = if class_version == 8 { 8 } else { 12 };
     let floats_at = cursor.checked_add(9 + reserved_zero_count)?;
-    if payload
-        .get(cursor + 9..floats_at)?
-        .iter()
-        .any(|byte| *byte != 0)
+    if !zeros_in(payload, cursor + 9..floats_at)
         || View::f32_le_at(payload, floats_at) != Some(1.0)
         || View::f32_le_at(payload, floats_at + 4) != Some(1.0)
         || payload.get(floats_at + 8..floats_at + 13) != Some(&[0, 1, 0, 0, 0][..])

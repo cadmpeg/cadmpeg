@@ -2086,28 +2086,26 @@ fn compare_scope_variant_payloads(
 }
 
 /// Whether a field of a decoded record states where or in which frame a value
-/// is stored, not the value. A bare `offset` can also be a stored distance.
+/// is stored, not the value. A record states a position as an unsigned integer
+/// and a stored distance as a real number, alone or in a carrier, so the value
+/// of an `offset` field says which of the two it is.
 fn states_place(key: &str, value: &serde_json::Value) -> bool {
-    let names_place = |name: &str| {
-        key.strip_suffix(name)
-            .is_some_and(|head| head.is_empty() || head.ends_with('_'))
-    };
-    match key {
-        "offset" => value.is_u64(),
-        "offsets" => value
-            .as_array()
-            .is_some_and(|offsets| offsets.iter().all(serde_json::Value::is_u64)),
-        "prefix_end" | "start_frame_end" => true,
-        _ => [
-            "offset",
-            "offsets",
-            "class_tag",
-            "frame_length",
-            "tail_length",
-        ]
-        .into_iter()
-        .any(names_place),
+    fn is_position(value: &serde_json::Value) -> bool {
+        value.is_null()
+            || value.is_u64()
+            || value
+                .as_array()
+                .is_some_and(|positions| positions.iter().all(is_position))
     }
+    let named = |names: &[&str]| {
+        names.iter().any(|name| {
+            key.strip_suffix(name)
+                .is_some_and(|head| head.is_empty() || head.ends_with('_'))
+        })
+    };
+    matches!(key, "prefix_end" | "start_frame_end")
+        || named(&["class_tag", "frame_length", "tail_length"])
+        || (named(&["offset", "offsets"]) && is_position(value))
 }
 
 fn strip_scope_variant_provenance(
@@ -2325,30 +2323,25 @@ fn unparsed_rigid_group_frame(
         start
             .checked_add(ordinary::PATHLESS_LOCATOR_REFERENCE)?
             .checked_add(prologue_shift)?,
-    ) || bytes
-        .get(
-            start
-                .checked_add(ordinary::ZERO_RUN_33)?
-                .checked_add(prologue_shift)?
-                ..start
-                    .checked_add(ordinary::LOCATOR_COUNT)?
-                    .checked_add(prologue_shift)?,
-        )?
-        .iter()
-        .any(|byte| *byte != 0)
-        || (0..members).any(|member| !target(first + member * stride))
+    ) || !zeros_in(
+        bytes,
+        start
+            .checked_add(ordinary::ZERO_RUN_33)?
+            .checked_add(prologue_shift)?
+            ..start
+                .checked_add(ordinary::LOCATOR_COUNT)?
+                .checked_add(prologue_shift)?,
+    ) || (0..members).any(|member| !target(first + member * stride))
         || !target(joint)
         || crate::design::decode::text::fixed_guid_end(bytes, joint.checked_add(stride)?)?
             .checked_add(ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150)?
             != table
-        || bytes
-            .get(
-                start
-                    .checked_add(ordinary::ZERO_RUN_150)?
-                    .checked_add(shift)?..table,
-            )?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(
+            bytes,
+            start
+                .checked_add(ordinary::ZERO_RUN_150)?
+                .checked_add(shift)?..table,
+        )
         || View::u32_le_at(bytes, table)? != 0
     {
         return None;
@@ -2840,10 +2833,7 @@ fn parse_registered_parameter_scope(
                 )?
                 .checked_add(guid_padding)?
                     != count_at
-                || bytes
-                    .get(count_at.checked_sub(guid_padding)?..count_at)?
-                    .iter()
-                    .any(|byte| *byte != 0)
+                || !zeros_in(bytes, count_at.checked_sub(guid_padding)?..count_at)
                 || count_at.checked_add(4)? != reference_table_end
                 || View::u32_le_at(bytes, count_at)? != 0
             {

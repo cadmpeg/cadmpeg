@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -216,10 +217,7 @@ fn read_construction(
 }
 
 fn prologue_start(prefix: &[u8]) -> ReadResult<usize> {
-    let zeros = prefix
-        .get(header_layout::LEN..flagged_layout::EXTENSION_FLAG)
-        .ok_or(ReadError::Form)?;
-    if zeros.iter().any(|byte| *byte != 0) {
+    if !zeros_in(prefix, header_layout::LEN..flagged_layout::EXTENSION_FLAG) {
         return Err(ReadError::Form);
     }
     match prefix.get(flagged_layout::EXTENSION_FLAG) {

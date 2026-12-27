@@ -933,8 +933,7 @@ fn instance_references_omit_only_the_seed(
         let &[start] = records.offsets(record_index) else {
             return None;
         };
-        let zeros = bytes.get(start + instance::ZERO_RUN..start + instance::KEY)?;
-        if zeros.iter().any(|byte| *byte != 0)
+        if !zeros_in(bytes, start + instance::ZERO_RUN..start + instance::KEY)
             || marked_record_reference(bytes, start + instance::PAYLOAD) != Some(payload)
             || next_indexed_record_offset(bytes, start + instance::ZERO_RUN)
                 != Some(start + instance::LEN)
@@ -1281,8 +1280,7 @@ fn exact_rigid_transform_candidates(
         let offset = start + hit;
         let zero_lanes_valid = (0..3).all(|lane| {
             let at = offset + 96 + lane * 8;
-            bytes[at..at + 7].iter().all(|byte| *byte == 0)
-                && (bytes[at + 7] == 0 || bytes[at + 7] == 0x80)
+            zeros_in(bytes, at..at + 7) && (bytes[at + 7] == 0 || bytes[at + 7] == 0x80)
         });
         if !zero_lanes_valid {
             continue;

@@ -413,9 +413,8 @@ fn linked_component_binding(
     let reference_len = 1 + 8 + COMPONENT_BINDING_LINK_RESERVED_LEN;
     let reference = |at: usize, target: &dyn Fn(u64) -> bool| {
         let entity = View::u64_le_at(bytes, at.checked_add(1)?)?;
-        let reserved = bytes.get(at.checked_add(9)?..at.checked_add(reference_len)?)?;
-        (bytes.get(at) == Some(&1) && target(entity) && reserved.iter().all(|byte| *byte == 0))
-            .then_some(entity)
+        let reserved = at.checked_add(9)?..at.checked_add(reference_len)?;
+        (bytes.get(at) == Some(&1) && target(entity) && zeros_in(bytes, reserved)).then_some(entity)
     };
     if marker > 0 && bytes.get(marker - 1) == Some(&1) {
         return None;
@@ -522,7 +521,7 @@ pub(crate) fn decode_component_naming_spaces(
                 };
                 if bytes[marker] != 1
                     || (marker > 0 && bytes[marker - 1] == 1)
-                    || !bytes[marker + 9..uuid_offset].iter().all(|byte| *byte == 0)
+                    || !zeros_in(bytes, marker + 9..uuid_offset)
                 {
                     continue;
                 }

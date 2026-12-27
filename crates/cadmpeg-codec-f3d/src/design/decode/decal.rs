@@ -6,6 +6,7 @@ use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::zero_run_end;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::next_indexed_record_offset;
@@ -198,7 +199,7 @@ fn parse_decal_scope_prefix(
     let header = bytes.get(scope_at + 11..scope_at + layout.asset_reference())?;
     if layout.extended() {
         let code_at = decal_extended_scope::EXTRA_CODE - 11;
-        if header.get(..code_at)?.iter().any(|byte| *byte != 0)
+        if !zeros_in(header, 0..code_at)
             || View::u32_le_at(header, code_at)? != decal_extended_scope::EXTRA_CODE_VALUE
             || *header.get(decal_extended_scope::ZERO - 11)? != 0
         {

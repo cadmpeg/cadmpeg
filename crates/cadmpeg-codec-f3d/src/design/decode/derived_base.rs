@@ -2,6 +2,7 @@
 //! The owner record that a `Derived Base Feature` frame names.
 
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::{
     derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
     derived_base_owner_reference as owner,
@@ -209,10 +210,7 @@ pub(crate) fn derived_base_source(frame: &[u8], start: usize) -> Option<DesignDe
     }
     let read = |at: usize, trailing: usize| {
         if frame.get(at.checked_sub(1)?) != Some(&1)
-            || frame
-                .get(at.checked_add(8)?..at.checked_add(8 + trailing)?)?
-                .iter()
-                .any(|byte| *byte != 0)
+            || !zeros_in(frame, at.checked_add(8)?..at.checked_add(8 + trailing)?)
         {
             return None;
         }

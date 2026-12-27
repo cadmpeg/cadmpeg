@@ -232,8 +232,7 @@ fn joined(
 fn step_carrier(bytes: &[u8], records: &IndexedRecordOffsets, step: u32) -> Option<u32> {
     let mut carriers = records.offsets(step).iter().filter_map(|start| {
         let frame = bytes.get(*start..)?;
-        let zeros = frame.get(header_layout::LEN..step_layout::REFERENCE_MARKER)?;
-        if zeros.iter().any(|byte| *byte != 0) {
+        if !zeros_in(frame, header_layout::LEN..step_layout::REFERENCE_MARKER) {
             return None;
         }
         local_target(

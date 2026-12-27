@@ -177,3 +177,56 @@ fn a_frame_length_inside_a_payload_does_not_make_two_envelopes_differ() {
         super::EnvelopeComparison::Different
     ));
 }
+
+#[test]
+fn another_stored_distance_makes_two_extrude_envelopes_differ() {
+    use cadmpeg_f3d_native::records::feature::fixed_parameters::{
+        DesignFixedExtrudeParameters, DesignFixedExtrudeScalar,
+    };
+    use cadmpeg_ir::scalar::FiniteReal;
+    type Lane = fn(&mut DesignFixedExtrudeParameters) -> &mut Option<DesignFixedExtrudeScalar>;
+    let result = crate::test_support::native_fixture::decode_full(include_bytes!(
+        "../../../../../../../corpus/f3d/extrude_from_face_bottom_minus5.f3d"
+    ));
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    let stored = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.extrude_prologue().is_some())
+        .expect("an extrude");
+    let with = |lane: Lane, stored_lane: Option<(f64, u64)>| {
+        let mut lanes = DesignFixedExtrudeParameters::default();
+        *lane(&mut lanes) = stored_lane.map(|(value, value_offset)| DesignFixedExtrudeScalar {
+            value: FiniteReal::new(value).unwrap(),
+            record_index: 7,
+            value_offset,
+        });
+        let mut scope = stored.clone();
+        scope.extrude_mut().unwrap().fixed_extrude_parameters = Some(lanes);
+        scope
+    };
+    let lanes: [(&str, Lane); 3] = [
+        ("profile_offset", |lanes| &mut lanes.profile_offset),
+        ("side_one_offset", |lanes| &mut lanes.side_one_offset),
+        ("side_two_offset", |lanes| &mut lanes.side_two_offset),
+    ];
+    for (name, lane) in lanes {
+        let first = with(lane, Some((0.5, 100)));
+        let compare = |other| {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            super::compare_scope_variant_payloads(&ctx, &first, &with(lane, other)).unwrap()
+        };
+        assert_eq!(
+            compare(Some((0.5, 900))),
+            super::EnvelopeComparison::Equivalent,
+            "{name} at another place"
+        );
+        for other in [Some((0.75, 100)), None] {
+            assert_eq!(
+                compare(other),
+                super::EnvelopeComparison::Different,
+                "{name} {other:?}"
+            );
+        }
+    }
+}

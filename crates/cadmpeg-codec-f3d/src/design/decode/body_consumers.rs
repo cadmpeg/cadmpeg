@@ -599,13 +599,12 @@ fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
             let Some(count_at) = guid_end.checked_add(zeros) else {
                 return false;
             };
-            let gap = record.get(guid_end..count_at);
             let Some(count) = View::u32_le_at(record, count_at) else {
                 return false;
             };
             let mut cursor = count_at + size_of::<u32>();
             count != 0
-                && gap.is_some_and(|gap| gap.iter().all(|byte| *byte == 0))
+                && zeros_in(record, guid_end..count_at)
                 && (0..count).all(|_| {
                     take_reference(record, &mut cursor)
                         .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)

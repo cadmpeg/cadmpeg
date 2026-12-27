@@ -1,4 +1,5 @@
 use super::assembly_operand_paths::{exact_position_operand_path, WIDE_PATH_LOCATOR_TYPE_GUID};
+use super::shared_frames::zeros;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
@@ -290,8 +291,8 @@ fn suffix_identity_at(bytes: &[u8], end: usize, operation_base: Option<u32>) -> 
         .find_map(|zeros| identity_before_zeros(bytes, end, *zeros))
 }
 
-fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize> {
-    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zeros)?;
+fn identity_before_zeros(bytes: &[u8], end: usize, zero_run: usize) -> Option<usize> {
+    let at = end.checked_sub(suffix::ZERO_TAIL - suffix::IDENTITY_LENGTH + zero_run)?;
     let mut tail = View::over_retained(bytes).child(at, end)?;
     if tail.u32_le()? != suffix::IDENTITY_LENGTH_VALUE {
         return None;
@@ -301,7 +302,8 @@ fn identity_before_zeros(bytes: &[u8], end: usize, zeros: usize) -> Option<usize
             return None;
         }
     }
-    (tail.take(zeros)?.iter().all(|byte| *byte == 0) && tail.is_empty()).then_some(at)
+    zeros(&mut tail, zero_run)?;
+    tail.is_empty().then_some(at)
 }
 
 pub(super) fn empty_reference_table_at(

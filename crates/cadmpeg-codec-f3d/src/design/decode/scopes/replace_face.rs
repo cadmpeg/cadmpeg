@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::shared_frames::zeros_in;
 use crate::design::decode::scopes::shared_frames::{marked_reference_run, MARKED_REFERENCE_LEN};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::replace_face_fixed_prefix as layout;
@@ -60,11 +61,7 @@ fn frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<ReplaceFac
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = usize::try_from(scope.reference_count_offset()).ok()?;
     let bytes = bytes.get(start..end)?;
-    if bytes
-        .get(layout::ZERO_RUN..layout::PREFIX_FLAG)?
-        .iter()
-        .any(|v| *v != 0)
-    {
+    if !zeros_in(bytes, layout::ZERO_RUN..layout::PREFIX_FLAG) {
         return None;
     }
     let (flagged_prefix_word, control_at, groups_at) = match *bytes.get(layout::PREFIX_FLAG)? {

@@ -441,9 +441,7 @@ fn short_constant_set(
         short::ZERO_RUN_AT_68..short::LEN,
     ];
     if frame[short::FORM_MARKER] != short::FORM_MARKER_VALUE
-        || zero_runs
-            .into_iter()
-            .any(|range| frame[range].iter().any(|&byte| byte != 0))
+        || zero_runs.into_iter().any(|range| !zeros_in(frame, range))
     {
         return None;
     }
