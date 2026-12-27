@@ -20,6 +20,7 @@ use cadmpeg_parasolid::xt::carrier::offset::{model_support_parameters, solved_su
 use crate::carrier;
 use crate::carrier::Nodes;
 use crate::geometry;
+use crate::polyline::{halve, Middle, MAX_POINTS};
 
 pub(crate) const FIT_TOLERANCE_MM: f64 = 1.0e-4;
 
@@ -406,8 +407,7 @@ fn sample_polyline(
 
 #[cfg(test)]
 mod tests {
-    use super::{nearest_station, polyline, FIT_TOLERANCE_MM};
-    use crate::polyline::MAX_POINTS;
+    use super::{nearest_station, polyline, FIT_TOLERANCE_MM, MAX_POINTS};
     const TARGET_MM: f64 = 5.0e-6;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;

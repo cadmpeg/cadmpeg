@@ -66,7 +66,7 @@ mod trace;
 mod units;
 mod variables;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::native::NativeToken;

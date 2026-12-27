@@ -220,17 +220,17 @@ fn allowance(method: f64, value: f64) -> Option<BendAllowance> {
     } else {
         return None;
     };
-    Some(BendAllowance::Equations(BendEquations::new(
-        BendQuantity::Allowance,
-        BendTableAngle::Deflection,
-        vec![AngleRange {
-            from: Angle::new(0.0)?,
-            from_inclusive: false,
-            to: Angle::new(std::f64::consts::TAU)?,
-            to_inclusive: true,
-            value: Expression::Neutral(Neutral(zone)),
-        }],
-    )))
+    let range = AngleRange {
+        from: Angle::new(0.0)?,
+        from_inclusive: false,
+        to: Angle::new(std::f64::consts::TAU)?,
+        to_inclusive: true,
+        value: Expression::Neutral(Neutral(zone)),
+    };
+    Some(BendAllowance::Equations(BendEquations {
+        ranges: vec![range],
+        ..BendEquations::new(BendQuantity::Allowance, BendTableAngle::Deflection)
+    }))
 }
 
 /// The rule that a feature without an own value follows.

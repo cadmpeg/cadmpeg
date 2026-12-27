@@ -439,7 +439,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
             id: 15,
             form: 2,
             flags: 0,
-            body: mirror_copy_list(&[(999, 30)]),
+            body: mirror_copy_list_body(&[(999, 30)]),
         },
         Object {
             id: 20,
