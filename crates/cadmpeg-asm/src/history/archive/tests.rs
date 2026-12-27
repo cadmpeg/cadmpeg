@@ -5,9 +5,9 @@ use super::*;
 use crate::brep::attributes::{attribute_next, attribute_owner};
 use crate::brep::carriers::StreamCarriers;
 use crate::history::{
-    archived_active_record_count, dense_record_archive, frame_state_records, inserted_record_count,
-    snapshot_revision_ids, DeltaStateView, EntityChange, StateRecordView, ACTIVE_DATA_END,
-    HISTORY_SECTION_END,
+    archived_active_record_count, dense_record_archive, frame_history_chain, frame_state_records,
+    inserted_record_count, snapshot_revision_ids, ChainFraming, DeltaStateView, EntityChange,
+    StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
 };
 use crate::kernel_header::RefWidth;
 use crate::nurbs::toks::{ReferenceReach as TokenReferenceReach, SubtypeTable};
@@ -1153,6 +1153,51 @@ fn review_discarded_boundary_records_do_not_leak_unmapped_refs() {
     put_plain(&mut bytes_b, width, HISTORY_SECTION_END, &[(REF, 999)]);
     let archive_b = build_archive(&bytes_b, width, 511);
     assert_eq!(archive_b.revision_count(), 2);
+}
+
+/// The snapshot of a history whose section and end records have the names of
+/// either kernel family (`asm.md` §3.2).
+#[test]
+fn the_records_around_a_snapshot_have_the_names_of_either_family() {
+    let width = RefWidth::Eight;
+    for family in ["ASM", "ACIS"] {
+        let history = |changes: &[(i64, i64)], snapshot: &[&str]| {
+            let mut bytes = Vec::new();
+            put_history_header(&mut bytes, width);
+            put_plain(&mut bytes, width, "asmheader", &[]);
+            put_plain(&mut bytes, width, "point", &[(REF, -1)]);
+            put_plain(
+                &mut bytes,
+                width,
+                &format!("Begin-of-{family}-History-Data"),
+                &[],
+            );
+            put_state(&mut bytes, width, (2, -1, -1, 0), changes);
+            for name in snapshot {
+                put_plain(&mut bytes, width, name, &[(REF, -1)]);
+            }
+            bytes
+        };
+        let revisions = |bytes: &[u8]| {
+            let framing = with_ctx(bytes, |ctx| frame_history_chain(ctx, bytes, width));
+            let ChainFraming::Framed(chain) = framing.expect("no operation error") else {
+                panic!("{family}: the chain frames");
+            };
+            let records = chain.states.iter().flat_map(|state| &state.records);
+            records.map(|record| record.revision_id).collect::<Vec<_>>()
+        };
+        let end = format!("End-of-{family}-data");
+        let section = format!("End-of-{family}-History-Section");
+
+        let archived = history(&[(2, 1)], &["point", &end]);
+        assert_eq!(revisions(&archived), [Some(2), None], "{family}");
+        let archive = build_archive(&archived, width, 530);
+        assert_eq!(archive.archived_ids(), 2..3, "{family}");
+
+        let insert_only = history(&[(-1, 1)], &[&section]);
+        let archive = build_archive(&insert_only, width, 531);
+        assert_eq!(archive.active_count(), 2, "{family}");
+    }
 }
 
 #[test]
