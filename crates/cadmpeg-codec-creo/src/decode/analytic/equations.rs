@@ -1425,12 +1425,14 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
     });
     let mut points = Vec::new();
     for root in real_polynomial_roots(ctx, &polynomial)? {
+        // The error of a root that is not certified spans every root, not a rounding.
+        let error = if root.certified { root.error } else { 0.0 };
         let point = std::array::from_fn(|index| {
             let offset = root.value * direction[index];
             let coordinate = line_origin[index] + offset;
-            let coordinate_bound = direction[index].abs() * root.error
+            let coordinate_bound = direction[index].abs() * error
                 + cancellation_bound(line_origin[index].abs() + offset.abs());
-            if (root.certified || root.stationary) && coordinate.abs() <= coordinate_bound {
+            if coordinate.abs() <= coordinate_bound {
                 return 0.0;
             }
             coordinate
