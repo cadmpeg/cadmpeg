@@ -435,6 +435,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/scdoc_codec", "minimal", &synthetic_scdoc_seed()?)?;
     write_seed("seeds/dxf_codec", "minimal", &synthetic_dxf_seed())?;
     write_seed("seeds/pln_codec", "minimal", &synthetic_pln_seed())?;
+    write_seed("seeds/slvs_codec", "minimal", &synthetic_slvs_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1244,6 +1245,45 @@ fn synthetic_wire_seed() -> Vec<u8> {
 
 fn synthetic_dxf_seed() -> Vec<u8> {
     b"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n11\n1.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n".to_vec()
+}
+
+fn synthetic_slvs_seed() -> Vec<u8> {
+    let mut out = b"\xb1\xb2\xb3SolveSpaceREVa\n\n".to_vec();
+    out.extend_from_slice(
+        br"Group.h.v=00000001
+Group.type=5000
+Group.name=#references
+Group.visible=1
+Group.suppress=0
+Group.remap={
+}
+Group.impFile=
+Group.impFileRel=
+AddGroup
+
+Entity.h.v=00010001
+Entity.type=2000
+Entity.construction=0
+Entity.actVisible=1
+AddEntity
+
+Entity.h.v=00010002
+Entity.type=2000
+Entity.construction=0
+Entity.actPoint.x=10.0
+Entity.actVisible=1
+AddEntity
+
+Entity.h.v=00010000
+Entity.type=11000
+Entity.construction=0
+Entity.point[0].v=00010001
+Entity.point[1].v=00010002
+Entity.actVisible=1
+AddEntity
+",
+    );
+    out
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {
