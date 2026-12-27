@@ -5,6 +5,7 @@ use cadmpeg_container::compound::ledger::undecoded_streams;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::report::loss::LossNote;
@@ -108,9 +109,12 @@ impl<'a> AlibreContainer<'a> {
     /// The document GUID that the `VERSION` stream states, in upper case: the
     /// first GUID after the first bar of the stream. `None` when the stream is
     /// absent or states none.
-    pub(crate) fn document_guid(&self, ctx: &DecodeContext<'a>) -> Option<String> {
-        let view = self.stream(ctx, VERSION_STREAM).ok()?;
-        version_document_guid(view.window())
+    pub(crate) fn document_guid(
+        &self,
+        ctx: &DecodeContext<'a>,
+    ) -> Result<Option<String>, CodecError> {
+        Ok(readable(self.stream(ctx, VERSION_STREAM))?
+            .and_then(|view| version_document_guid(view.window())))
     }
 
     pub(crate) fn deviation_losses(&self) -> Vec<LossNote> {
@@ -128,7 +132,7 @@ impl<'a> AlibreContainer<'a> {
         carried: &[&str],
     ) -> Option<LossNote> {
         let read: &[&str] = match self.kind {
-            DocumentKind::Part => &[SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM],
+            DocumentKind::Part => &[SAB_STREAM, STEP_STREAM],
             DocumentKind::Assembly => &[STEP_STREAM],
         };
         undecoded_streams(&self.snapshot, |entry| {

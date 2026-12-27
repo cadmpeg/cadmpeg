@@ -23,9 +23,9 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::EdgeCarrier;
 
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const DEPTH: usize = 16;
 

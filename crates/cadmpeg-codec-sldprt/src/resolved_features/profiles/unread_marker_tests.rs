@@ -390,7 +390,7 @@ fn a_later_line_on_a_marker_whose_record_is_not_a_line_charges_the_conflict() {
         panic!("one loss: {losses:?}");
     };
     assert_eq!(loss.code, SldprtLossCode::SketchArcRecordConflict.kind());
-    assert!(loss.message.contains(entities[1].id().as_str()));
+    assert_eq!(loss.entity.as_deref(), Some(entities[1].id().as_str()));
     assert!(loss.message.contains("does not compare the record"));
 }
 

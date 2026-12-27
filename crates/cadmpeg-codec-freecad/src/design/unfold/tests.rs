@@ -13,9 +13,9 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
 use super::*;
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::design::operand::{ReadLinePick, ReadLink};
 use crate::native::{PropertyBody, PropertyFamily, RetainedXml};
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const WIDTH: f64 = 12.0;
 const K_FACTOR: f64 = 0.44;

@@ -205,7 +205,7 @@ fn evaluates_creo_math_functions_without_treating_function_names_as_dependencies
     )
     .expect("affine maximum tie");
     assert!(maximum.constant.is_sign_positive());
-    assert_eq!(maximum.linear, 0.0);
+    assert_eq!(maximum.coefficient("t"), 0.0);
     assert_eq!(relation_round(f64::MAX, 8.0, true), Some(f64::MAX));
     assert_eq!(relation_round(f64::MAX, 8.0, false), Some(f64::MAX));
     assert_eq!(relation_round(-f64::MAX, 8.0, true), Some(-f64::MAX));

@@ -46,6 +46,7 @@ pub(crate) struct DesignRead {
     pub(crate) sketch_entities: Vec<SketchEntity>,
     pub(crate) sketch_texts: Vec<SketchText>,
     pub(crate) sketch_constraints: Vec<SketchConstraint>,
+    pub(crate) row_relations: relations::RowRelations,
     pub(crate) spatial_sketches: Vec<SpatialSketch>,
     pub(crate) spatial_sketch_entities: Vec<SpatialSketchEntity>,
     pub(crate) spatial_sketch_constraints: Vec<SpatialSketchConstraint>,

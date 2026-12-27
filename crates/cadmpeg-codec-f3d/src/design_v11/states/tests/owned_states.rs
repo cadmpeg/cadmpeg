@@ -899,6 +899,7 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
                 pairs: &HashMap::new(),
                 bindings: &[],
                 body_states: &BTreeSet::new(),
+                evidence: crate::design_v11::states::unchanged::Evidence::default(),
                 shared_ids: &crate::design_v11::states::SharedDocumentIds::new(
                     cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 ),

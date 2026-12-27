@@ -2,8 +2,8 @@
 //! Part and assembly records of the `Public Access` stream (`ironcad.md` §5).
 
 use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::decode::View;
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_core::decode::{utf16le, View};
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{scene_object_header, scene_record_matrix, scene_record_matrix_short};
@@ -79,7 +79,7 @@ const UNSET_REAL: f64 = -1.0e300;
 // resource-cap: MAX_PROPERTY_NAME = 1
 const MAX_PROPERTY_NAME: u32 = 256;
 
-const M_TO_MM: f64 = 1000.0;
+pub(crate) const M_TO_MM: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SceneRecord {
@@ -93,8 +93,8 @@ pub(crate) struct SceneRecord {
     pub(crate) paths: Vec<Vec<u32>>,
     pub(crate) transform: Option<Transform>,
     pub(crate) matrix_searched: bool,
-    /// A class `0x3de1004a` record stores a version outside
-    /// [`PART_VERSIONS`].
+    /// The record stores a version that the specification does not give for
+    /// its class.
     pub(crate) version_unrecognized: bool,
     pub(crate) embedded: Option<(u32, Vec<(String, PropertyValue)>)>,
     pub(crate) properties: Vec<(String, PropertyValue)>,
@@ -137,10 +137,9 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
     let mut previous = 0;
     while let Some(found) = find_from(payload, &NAME_MARKER, at) {
         at = found + NAME_MARKER.len();
-        let Some(name) = record_name(payload, found) else {
+        let Some((name, after)) = record_name(payload, found) else {
             continue;
         };
-        let after = found + NAME_MARKER.len() + 1 + 2 * name.encode_utf16().count();
         if payload.get(after..after + FEATURE.len()) == Some(FEATURE.as_slice()) {
             features = true;
             continue;
@@ -152,7 +151,7 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
         let role = match class {
             PART_CLASS if features => Role::Part,
             PART_CLASS => Role::Assembly,
-            PART_COPY_CLASS if version == PART_COPY_VERSION || copy => Role::Part,
+            PART_COPY_CLASS => Role::Part,
             _ => continue,
         };
         if class == PART_CLASS {
@@ -162,7 +161,10 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
         let next = next_name(payload, after).unwrap_or(payload.len());
         let record = payload.get(after..next).unwrap_or_default();
         let mut scene = scene_record(name, role, class, record);
-        scene.version_unrecognized = class == PART_CLASS && !PART_VERSIONS.contains(&version);
+        scene.version_unrecognized = match class {
+            PART_CLASS => !PART_VERSIONS.contains(&version),
+            _ => ![COPY_VERSION, PART_COPY_VERSION].contains(&version),
+        };
         scene.id = opened.map(|(_, id)| id);
         scene.copy = copy;
         if copy {
@@ -313,19 +315,16 @@ fn post_order_tree_nodes(payload: &[u8]) -> Option<Vec<TreeNodeInfo>> {
     stack.is_empty().then_some(out)
 }
 
-/// The name of the record whose name marker is at `at`: an empty name when
-/// the count is `0` and the header of a version 1 or 2 part copy record
-/// follows.
-fn record_name(payload: &[u8], at: usize) -> Option<String> {
-    if payload.get(at + NAME_MARKER.len()) == Some(&0) {
-        return object_header(payload, at + NAME_MARKER.len() + 1)
-            .filter(|(version, class)| {
-                *class == PART_COPY_CLASS
-                    && (*version == COPY_VERSION || *version == PART_COPY_VERSION)
+/// The name of the record whose name marker is at `at`, and its end. A name is
+/// empty only in front of the header of a version 1 or 2 part copy record.
+fn record_name(payload: &[u8], at: usize) -> Option<(String, usize)> {
+    marked_text(payload, at).filter(|(name, after)| {
+        !name.is_empty()
+            || object_header(payload, *after).is_some_and(|(version, class)| {
+                class == PART_COPY_CLASS
+                    && (version == COPY_VERSION || version == PART_COPY_VERSION)
             })
-            .map(|_| String::new());
-    }
-    name_at(payload, at)
+    })
 }
 
 fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
@@ -472,17 +471,20 @@ fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
     }
 }
 
-pub(crate) fn name_at(payload: &[u8], at: usize) -> Option<String> {
-    let count = usize::from(*payload.get(at + NAME_MARKER.len())?);
-    if count == 0 {
+/// The text behind the name marker at `at`, counted in code units by one
+/// byte, and the offset after it.
+pub(crate) fn marked_text(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    let count_at = at.checked_add(NAME_MARKER.len())?;
+    if bytes.get(at..count_at)? != NAME_MARKER {
         return None;
     }
-    let start = at + NAME_MARKER.len() + 1;
-    let units: Vec<u16> = (0..count)
-        .map(|index| View::u16_le_at(payload, start + 2 * index))
-        .collect::<Option<_>>()?;
-    let name = String::from_utf16(&units).ok()?;
-    (name.chars().all(|c| !c.is_control())).then_some(name)
+    let start = count_at + 1;
+    let end = start + 2 * usize::from(*bytes.get(count_at)?);
+    Some((printable(bytes.get(start..end)?)?, end))
+}
+
+fn printable(bytes: &[u8]) -> Option<String> {
+    utf16le(bytes).filter(|text| !text.chars().any(char::is_control))
 }
 
 struct Property {
@@ -558,14 +560,8 @@ fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
 }
 
 fn utf16(bytes: &[u8], at: usize, length: u32) -> Option<String> {
-    let units = usize::try_from(length).ok()? / 2;
-    let units: Vec<u16> = (0..units)
-        .map(|index| View::u16_le_at(bytes, at + 2 * index))
-        .collect::<Option<_>>()?;
-    let (&last, text) = units.split_last()?;
-    (last == 0).then_some(())?;
-    let text = String::from_utf16(text).ok()?;
-    text.chars().all(|c| !c.is_control()).then_some(text)
+    let end = at.checked_add(usize::try_from(length).ok()? & !1)?;
+    printable(bytes.get(at..end)?.strip_suffix(&[0, 0])?)
 }
 
 fn matrix(payload: &[u8], at: usize) -> Option<Transform> {
@@ -573,7 +569,7 @@ fn matrix(payload: &[u8], at: usize) -> Option<Transform> {
     Transform::from_matrix(std::array::from_fn(|row| {
         [m[row], m[4 + row], m[8 + row], m[12 + row]]
     }))?
-    .scaled_translation(PositiveReal::new(M_TO_MM)?)
+    .scaled_translation(Magnification::MILLIMETERS_PER_METER.into())
 }
 
 #[cfg(test)]

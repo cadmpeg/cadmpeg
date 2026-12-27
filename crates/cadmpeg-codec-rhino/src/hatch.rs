@@ -4,22 +4,19 @@
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
-use cadmpeg_core::decode::View;
-
 use crate::mesh::MeshExpand;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, FramingError};
+use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
     parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
 use crate::curves::DecodedGeometry;
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::GeometryError;
-use crate::settings::{scaled_coordinate, CoordinateLane, MillimeterScale, Plane};
+use crate::settings::{scaled_coordinate, MillimeterScale, Plane};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 pub(crate) const CLASS: Uuid = Uuid::from_canonical([
     0x05, 0x59, 0x73, 0x3b, 0x53, 0x32, 0x49, 0xd1, 0xa9, 0x36, 0x05, 0x32, 0xac, 0x76, 0xad, 0xe5,
@@ -107,38 +104,6 @@ pub(crate) struct Hatch {
     pub(crate) warnings: Diagnostics,
 }
 
-fn coordinate3(view: &mut View<'_>, label: &str) -> Result<FiniteVector<3>, GeometryError> {
-    let offset = view.position();
-    let values = [view.req_f64_le()?, view.req_f64_le()?, view.req_f64_le()?];
-    FiniteVector::new(values).ok_or_else(|| {
-        GeometryError::malformed(offset, format!("{label} contains a nonfinite value"))
-    })
-}
-
-fn read_plane(view: &mut View<'_>) -> Result<Plane, GeometryError> {
-    let origin = coordinate3(view, "point")?;
-    let xaxis = coordinate3(view, "vector")?;
-    let yaxis = coordinate3(view, "vector")?;
-    let zaxis = coordinate3(view, "vector")?;
-    let equation_offset = view.position();
-    let equation = [
-        view.req_f64_le()?,
-        view.req_f64_le()?,
-        view.req_f64_le()?,
-        view.req_f64_le()?,
-    ];
-    let equation = FiniteVector::new(equation).ok_or_else(|| {
-        GeometryError::malformed(equation_offset, "plane equation contains a nonfinite value")
-    })?;
-    Ok(Plane {
-        origin: CoordinateLane::Admitted(origin),
-        xaxis,
-        yaxis,
-        zaxis,
-        equation: CoordinateLane::Admitted(equation),
-    })
-}
-
 pub(crate) fn decode(
     expand: MeshExpand<'_>,
     range: Range<usize>,
@@ -160,7 +125,10 @@ pub(crate) fn decode(
             message: format!("unsupported hatch version {major}.{minor}"),
         });
     }
-    let plane = read_plane(&mut body)?;
+    let mut reader = BoundedReader::new(data, body.position(), range.end)?;
+    let plane = crate::settings::plane(&mut reader)?;
+    body.skip(reader.position() - body.position())
+        .ok_or_else(|| GeometryError::malformed(body.position(), "hatch plane overruns body"))?;
     let scale_offset = body.position();
     let pattern_scale = FiniteReal::new(body.req_f64_le()?).ok_or_else(|| {
         GeometryError::malformed(scale_offset, "hatch pattern scale is not finite")

@@ -8,8 +8,10 @@ pub(super) mod datum;
 mod draft_witness;
 mod dressup;
 mod extrude;
+mod flex;
 mod hole;
 mod offset_witness;
+pub(super) mod outside;
 mod pattern;
 mod picks;
 pub(super) mod revolve;
@@ -88,7 +90,6 @@ pub(super) struct Out {
     unread: Vec<(FeatureId, &'static str)>,
     table_pattern_unread: Vec<(FeatureId, &'static str)>,
     sketch_pattern_layouts: Vec<(FeatureId, usize)>,
-    sketch_pattern_counts: Vec<(FeatureId, usize, Option<usize>)>,
     native: Vec<FeatureId>,
     pub(super) foreign: Foreign,
     unmeasured_hole_starts: Vec<FeatureId>,
@@ -119,7 +120,17 @@ pub(super) struct Out {
     fillet_distances: Vec<FeatureId>,
     /// The helices whose axis and start follow from their words.
     helix_frames: Vec<FeatureId>,
+    /// The flexes with a trim plane outside their bodies.
+    flex_trims: Vec<FeatureId>,
 }
+
+/// The operands whose missing reading has a loss code of its own.
+const EXTRUDE_PROFILE: &str = "the profile of an extrude";
+const PATTERN_SEEDS: &str = "the seeds of a pattern";
+const PATTERN_AXIS: &str = "the axis of a circular pattern";
+const PATTERN_COUNT: &str = "the count of a pattern";
+const PATTERN_ANGLE: &str = "the angle of a circular pattern";
+const PATTERN_SPACING: &str = "the spacing interpretation of a circular pattern";
 
 impl Out {
     pub(super) fn picked_sketches(&self) -> Vec<(FeatureId, Option<String>, SketchId)> {
@@ -148,19 +159,14 @@ impl Out {
         configured_unread: &[(FeatureId, &'static str)],
     ) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
-        for (feature, points, instances) in &self.sketch_pattern_counts {
-            let instances =
-                instances.map_or_else(|| "unread".to_owned(), |count| count.to_string());
-            notes.push(SldprtLossCode::DesignOperandUnread.note(format!(
-                "{feature}: the skipped instances of a sketch-driven pattern are unread; \
-                 stored sketch points: {points}; stored instances including seed: {instances}"
-            )));
-        }
         for (feature, at) in &self.sketch_pattern_layouts {
             notes.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
                 "{feature}: moSketchPattern_c at +{at}: assume the declared profile component \
-                 and closing reference position define the point layout; the reference selection \
-                 method stays unread"
+                 and closing reference position define the point layout"
+            )));
+            notes.push(SldprtLossCode::DesignSketchPatternWordNative.note(format!(
+                "{feature}: the kind of the reference point and the word after the seeds are \
+                 native options"
             )));
         }
         notes.extend(self.extrudes.notes());
@@ -349,6 +355,15 @@ impl Out {
                 "{} scales store center word 1, which is read as the model origin; the reading \
                  is assumed until stored parts settle it (EV-249): {}",
                 self.origin_centers.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.flex_trims.is_empty() {
+            let features = self.flex_trims.iter();
+            notes.push(SldprtLossCode::DesignFlexTrimNative.note(format!(
+                "{} flexes have a trim plane outside their bodies, whose distance is a native \
+                 option: {}",
+                self.flex_trims.len(),
                 NamedCount::of(features)
             )));
         }
@@ -558,7 +573,7 @@ impl Out {
         let profiles = self
             .unread
             .iter()
-            .filter(|(_, operand)| *operand == "the profile of an extrude")
+            .filter(|(_, operand)| *operand == EXTRUDE_PROFILE)
             .map(|(feature, _)| feature.as_str().to_owned())
             .collect::<Vec<_>>();
         if !profiles.is_empty() {
@@ -567,22 +582,13 @@ impl Out {
                 NamedCount::of(profiles)
             )));
         }
-        let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
-        for (feature, operand) in &self.unread {
-            match operands.iter_mut().find(|(known, _)| known == operand) {
-                Some((_, features)) => features.push(feature),
-                None => operands.push((operand, vec![feature])),
-            }
-        }
-        for (operand, features) in &operands {
+        for (operand, features) in &by_operand(&self.unread) {
             let code = match *operand {
-                "the seeds of a pattern" => SldprtLossCode::DesignPatternSeedsUnread,
-                "the axis of a circular pattern" => SldprtLossCode::DesignPatternAxisUnread,
-                "the count of a pattern" => SldprtLossCode::DesignPatternCountUnread,
-                "the angle of a circular pattern" => SldprtLossCode::DesignPatternAngleUnread,
-                "the spacing interpretation of a circular pattern" => {
-                    SldprtLossCode::DesignPatternSpacingNative
-                }
+                PATTERN_SEEDS => SldprtLossCode::DesignPatternSeedsUnread,
+                PATTERN_AXIS => SldprtLossCode::DesignPatternAxisUnread,
+                PATTERN_COUNT => SldprtLossCode::DesignPatternCountUnread,
+                PATTERN_ANGLE => SldprtLossCode::DesignPatternAngleUnread,
+                PATTERN_SPACING => SldprtLossCode::DesignPatternSpacingNative,
                 _ => continue,
             };
             notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
@@ -638,7 +644,9 @@ pub(super) fn adds_material(record: &records::Feature) -> bool {
     )
 }
 
-pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+fn by_operand<'u>(
+    unread: &'u [(FeatureId, &'static str)],
+) -> Vec<(&'static str, Vec<&'u FeatureId>)> {
     let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
     for (feature, operand) in unread {
         match operands.iter_mut().find(|(known, _)| known == operand) {
@@ -646,7 +654,11 @@ pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossN
             None => operands.push((operand, vec![feature])),
         }
     }
-    let operands = operands
+    operands
+}
+
+pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+    let operands = by_operand(unread)
         .iter()
         .map(|(operand, features)| {
             let features = features.iter().map(|feature| feature.as_str().to_owned());
@@ -852,7 +864,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Combine => Some(body::combine(reader)),
         OperationFamily::DeleteBodies => Some(body::delete_bodies(reader)),
         OperationFamily::DeleteFaces => Some(body::delete_faces(reader)),
-        OperationFamily::Flex => Some(body::flex(reader)),
+        OperationFamily::Flex => Some(flex::flex(reader)),
         OperationFamily::MoveFaces => Some(body::move_faces(reader)),
         OperationFamily::ReplaceFaces => Some(body::replace_faces(reader)),
         OperationFamily::Split => Some(body::split(reader)),

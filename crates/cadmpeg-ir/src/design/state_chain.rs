@@ -104,7 +104,7 @@ pub(crate) enum Cycles {
 }
 
 #[derive(Debug)]
-pub(crate) struct ArenaChains<'a> {
+pub struct ArenaChains<'a> {
     by_id: BTreeMap<&'a str, usize>,
     chains: Vec<(&'a str, Chain)>,
 }
@@ -131,7 +131,7 @@ impl<'a> ArenaChains<'a> {
         Self { by_id, chains }
     }
 
-    pub(crate) fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
+    pub fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
         Self::new(
             evaluations,
             |evaluation| evaluation.id.as_str(),
@@ -146,10 +146,7 @@ impl<'a> ArenaChains<'a> {
         )
     }
 
-    pub(crate) fn of_process_states(
-        states: &'a [ProcessState],
-        evaluations: &ArenaChains<'_>,
-    ) -> Self {
+    pub fn of_process_states(states: &'a [ProcessState], evaluations: &ArenaChains<'_>) -> Self {
         Self::new(
             states,
             |state| state.id.as_str(),
@@ -220,7 +217,7 @@ impl<'a> ArenaChains<'a> {
         Ok(())
     }
 
-    pub(crate) fn refusal(&self, limit: u64) -> Option<ResourceLimit> {
+    pub fn refusal(&self, limit: u64) -> Option<ResourceLimit> {
         let deepest = self.chains.iter().map(|(_, chain)| chain.depth).max()?;
         let additional = deepest
             .checked_sub(limit)
@@ -228,14 +225,14 @@ impl<'a> ArenaChains<'a> {
         Some(refusal(limit, additional))
     }
 
-    pub(crate) fn is_own_ancestor(&self, id: &str) -> bool {
+    pub fn is_own_ancestor(&self, id: &str) -> bool {
         self.by_id.get(id).is_some_and(|&at| {
             let (_, chain) = &self.chains[at];
             chain.returns && chain.last == at
         })
     }
 
-    pub(crate) fn own_ancestors(&self) -> impl Iterator<Item = &'a str> + '_ {
+    pub fn own_ancestors(&self) -> impl Iterator<Item = &'a str> + '_ {
         self.by_id
             .keys()
             .copied()

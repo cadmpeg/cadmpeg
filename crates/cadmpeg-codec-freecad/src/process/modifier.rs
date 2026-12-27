@@ -282,17 +282,21 @@ fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         return;
     };
     fields.take("Positions");
-    let disabled = fields
+    let stored = fields
         .property("Disabled")
-        .and_then(source::integers)
-        .unwrap_or_default();
+        .map_or(Some(Vec::new()), source::integers);
+    if stored.is_none() {
+        fields.charge("Disabled is not read");
+    }
+    let read = stored.is_some();
+    let disabled = stored.unwrap_or_default();
     let off: Vec<FinitePoint3> = points
         .iter()
         .enumerate()
         .filter(|(index, _)| i64::try_from(*index).is_ok_and(|index| disabled.contains(&index)))
         .map(|(_, point)| *point)
         .collect();
-    if off.len() == disabled.len() {
+    if read && off.len() == disabled.len() {
         fields.take("Disabled");
     }
     if !points.is_empty() {

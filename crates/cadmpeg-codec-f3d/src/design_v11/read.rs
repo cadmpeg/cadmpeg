@@ -28,8 +28,10 @@ use cadmpeg_ir::design::selection::{
     PickContext, PickDomain, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm,
     Selection, SelectionRule, UnresolvedPick, Witness,
 };
+use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::subd::SubdSurface;
@@ -138,6 +140,7 @@ pub(super) struct Index<'a> {
     bodies: FastMap<&'a BodyId, &'a Body>,
     cages: FastMap<&'a SubdId, &'a SubdSurface>,
     procedural_surfaces: &'a [ProceduralSurface],
+    body_surfaces: FastMap<&'a BodyId, Vec<&'a ProceduralSurface>>,
     body_rows: BodyRows<'a>,
     meshes: FastMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
     partial_meshes: FastSet<(&'a str, u32)>,
@@ -304,16 +307,33 @@ pub(super) struct Scope<'a> {
     pub(super) inserted: Option<&'a Inserted<'a>>,
 }
 
+/// The procedural surfaces of the faces of each body.
+fn body_surfaces(geometry: &Topology) -> FastMap<&BodyId, Vec<&ProceduralSurface>> {
+    let records = TopologyRecords::new(geometry);
+    let mut surfaces = FastMap::<_, Vec<_>>::default();
+    for face in &geometry.faces {
+        let held = || {
+            let surface = records.surfaces(face.surface.as_str())?;
+            let construction = surface.geometry.procedural_construction()?;
+            let region = &records.shells(face.shell.as_str())?.region;
+            Some((
+                &records.regions(region.as_str())?.body,
+                records.procedural_surfaces(construction.as_str())?,
+            ))
+        };
+        if let Some((body, surface)) = held() {
+            surfaces.entry(body).or_default().push(surface);
+        }
+    }
+    surfaces
+}
+
 impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
         assets: &'a [Asset],
         scope_histories: Option<&HashMap<String, String>>,
-        (bodies, cages, procedural_surfaces): (
-            &'a [Body],
-            &'a [SubdSurface],
-            &'a [ProceduralSurface],
-        ),
+        geometry: &'a Topology,
         history: &'a [Feature],
     ) -> Self {
         let empty = HashMap::new();
@@ -667,9 +687,22 @@ impl<'a> Index<'a> {
                         Some(((native_stream(&group.id)?, group.scope_record_index), group))
                     }),
             ),
-            bodies: bodies.iter().map(|body| (&body.id, body)).collect(),
-            cages: cages.iter().map(|cage| (&cage.id, cage)).collect(),
-            procedural_surfaces,
+            bodies: geometry
+                .bodies
+                .iter()
+                .map(|body| (&body.id, body))
+                .collect(),
+            cages: geometry.subds.iter().map(|cage| (&cage.id, cage)).collect(),
+            procedural_surfaces: &geometry.procedural_surfaces,
+            body_surfaces: if records
+                .design_parameter_scopes
+                .iter()
+                .any(|scope| scope.thread_construction().is_some())
+            {
+                body_surfaces(geometry)
+            } else {
+                FastMap::default()
+            },
             history,
             records,
             scope_histories: scope_histories.clone(),
@@ -799,8 +832,21 @@ impl<'a> Read<'a> {
         self.index.combine_deletions.get(&scope.id).copied()
     }
 
-    pub(super) fn procedural_surfaces(&self) -> &'a [ProceduralSurface] {
-        self.index.procedural_surfaces
+    /// The procedural surfaces of the faces of the bodies that `scope` makes,
+    /// or of the final model where the scope names no body of it.
+    pub(super) fn procedural_surfaces(
+        &self,
+        scope: &DesignParameterScope,
+    ) -> Vec<&'a ProceduralSurface> {
+        match self.outputs(scope).filter(|bodies| !bodies.is_empty()) {
+            Some(bodies) => bodies
+                .iter()
+                .filter_map(|body| self.index.body_surfaces.get(body))
+                .flatten()
+                .copied()
+                .collect(),
+            None => self.index.procedural_surfaces.iter().collect(),
+        }
     }
 
     pub(super) fn cages(&self, ids: &[SubdId]) -> Option<Vec<SubdSurface>> {
@@ -1502,7 +1548,7 @@ impl<'a> Read<'a> {
             .is_some_and(|owner| self.scope.spanned.contains(*owner))
     }
 
-    fn path(
+    pub(super) fn path(
         &self,
         occurrence: &OccurrenceId,
         component: Option<&ProductDefinitionId>,
@@ -3542,11 +3588,7 @@ mod tests {
             &document.records,
             &document.ir.model.assets,
             None,
-            (
-                &document.ir.geometry.bodies,
-                &document.ir.geometry.subds,
-                &document.ir.geometry.procedural_surfaces,
-            ),
+            &document.ir.geometry,
             &document.ir.design.features,
         );
         run(&Read::new(
@@ -3714,11 +3756,7 @@ mod tests {
             &document.records,
             &document.ir.model.assets,
             None,
-            (
-                &document.ir.geometry.bodies,
-                &document.ir.geometry.subds,
-                &document.ir.geometry.procedural_surfaces,
-            ),
+            &document.ir.geometry,
             &document.ir.design.features,
         );
         index.body_tails = document.body_tails.clone();

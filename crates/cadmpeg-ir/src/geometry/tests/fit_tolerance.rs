@@ -21,13 +21,11 @@ fn curve_id() -> ProceduralCurveId {
 fn law(tail: LawSurfaceTail) -> ProceduralSurfaceDefinition {
     ProceduralSurfaceDefinition::Law(
         crate::geometry::surface_payloads::LawSurfacePayload::try_new(Box::new(
-            LawSurfaceConstruction {
-                parameter_ranges: None,
-                primary: LawFormula::Null {},
-                additional: Vec::new(),
+            LawSurfaceConstruction::new(
+                LawFormula::Null {},
                 tail,
-                discontinuities: std::array::from_fn(|_| Vec::new()),
-            },
+                std::array::from_fn(|_| Vec::new()),
+            ),
         ))
         .expect("law surface payload"),
     )

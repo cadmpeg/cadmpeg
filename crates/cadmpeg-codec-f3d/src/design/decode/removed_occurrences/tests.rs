@@ -48,7 +48,7 @@ fn plain_removal(state: State) -> Vec<u8> {
 fn applied_relation(record: &[u8], form: ItemForm) -> Option<u64> {
     match read_removal(record, Some(form))? {
         Removal::Applied { relation, .. } => Some(relation),
-        Removal::Moved | Removal::Inactive(_) => None,
+        Removal::Moved | Removal::Inactive { .. } => None,
     }
 }
 
@@ -234,8 +234,8 @@ fn decoded(archive: &[u8], scopes: &[DesignParameterScope]) -> Removals {
     })
 }
 
-fn remove(target: u32) -> AppliedRemove {
-    AppliedRemove {
+fn remove(target: u32) -> ResolvedRemove {
+    ResolvedRemove {
         record: RemoveRecord {
             entry: ENTRY.to_owned(),
             entity: u64::from(target),
@@ -360,7 +360,7 @@ fn a_suppressed_or_rolled_back_remove_removes_nothing() {
         assert!(
             matches!(
                 read_removal(&plain_removal(state), Some(ItemForm::Marked)),
-                Some(Removal::Inactive(_))
+                Some(Removal::Inactive { .. })
             ),
             "{state:?}"
         );
@@ -373,7 +373,15 @@ fn a_suppressed_or_rolled_back_remove_removes_nothing() {
             ..Design::default()
         }
         .read_beside(stated);
-        assert_eq!(found, Removals::default(), "{state:?}");
+        assert_eq!(outcome(&found), applied(&[]), "{state:?}");
+        assert_eq!(
+            found
+                .inactive
+                .iter()
+                .map(|item| item.target)
+                .collect::<Vec<_>>(),
+            [CARRIER]
+        );
     }
 }
 
@@ -703,12 +711,12 @@ fn a_remove_that_no_timeline_lists_is_unread() {
         remove: plain_removal(([0; 3], 0, 1)),
         ..design
     };
-    assert_eq!(inactive.read(), Removals::default());
+    assert_eq!(outcome(&inactive.read()), applied(&[]));
     let suppressed = Design {
         remove: plain_removal(([0, 1, 0], 1, 0)),
         ..inactive
     };
-    assert_eq!(suppressed.read(), Removals::default());
+    assert_eq!(outcome(&suppressed.read()), applied(&[]));
 }
 
 #[test]
@@ -745,7 +753,7 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
     assert_eq!(found.applied.len(), 1);
     assert!(!found.applied[0].timeline_unread);
     let removals = Removals {
-        applied: vec![AppliedRemove {
+        applied: vec![ResolvedRemove {
             timeline_unread: true,
             ..remove(10)
         }],
@@ -1235,7 +1243,7 @@ fn an_assumed_form_of_a_remove_names_the_assumption() {
 fn the_design_streams_of_an_archive_give_the_removes() {
     for magic in [MODERN_SERIALIZER_MAGIC, MODERN_SERIALIZER_MAGIC - 1] {
         let design = Design::default();
-        let expected = AppliedRemove {
+        let expected = ResolvedRemove {
             record: RemoveRecord {
                 entry: ARCHIVE_ENTRY.to_owned(),
                 ..record(&design)
@@ -1317,6 +1325,7 @@ fn apply(
         &[],
         removals,
         &BTreeMap::<String, StreamComponents>::new(),
+        &mut RemovalTargets::default(),
     )
 }
 
@@ -1670,6 +1679,7 @@ fn a_child_of_the_stream_root_stands_in_no_component_that_repeats() {
         &[],
         removes(&[10]),
         &components,
+        &mut RemovalTargets::default(),
     );
     assert_eq!(losses.len(), 1);
     assert!(!losses[0].message.contains("DR-4344"));
@@ -1691,6 +1701,7 @@ fn a_root_instance_is_no_removed_occurrence() {
         &[],
         removes(&[60]),
         &components,
+        &mut RemovalTargets::default(),
     );
     assert_eq!(
         codes(&losses),
@@ -1718,10 +1729,39 @@ fn an_external_occurrence_is_removed_by_its_placement_carrier() {
         &references,
         removes(&[50]),
         &BTreeMap::new(),
+        &mut RemovalTargets::default(),
     );
     assert_eq!(
         codes(&losses),
         [F3dLossCode::RemovedOccurrenceSuppressed.kind()]
     );
     assert_eq!(suppressed(&occurrences), vec![None, Some(true)]);
+}
+
+#[test]
+fn one_remove_names_each_occurrence_of_its_carrier() {
+    let carriers = [carrier(CARRIER)];
+    let mut occurrences = vec![
+        occurrence("first", &carriers[0]),
+        occurrence("second", &carriers[0]),
+    ];
+    let expected = occurrences
+        .iter()
+        .map(|occurrence| occurrence.id.clone())
+        .collect::<Vec<_>>();
+    let mut targets = RemovalTargets::default();
+    apply_removals(
+        &mut occurrences,
+        &parents(&[]),
+        &carriers,
+        &[],
+        removes(&[CARRIER]),
+        &BTreeMap::new(),
+        &mut targets,
+    );
+    assert_eq!(
+        targets.0.get(&(STREAM.to_owned(), u64::from(CARRIER))),
+        Some(&expected)
+    );
+    assert_eq!(suppressed(&occurrences), [Some(true), Some(true)]);
 }
