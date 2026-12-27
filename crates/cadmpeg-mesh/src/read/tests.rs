@@ -28,9 +28,5 @@ fn an_assumed_unit_is_reported() {
         DecodeContext::from_root_bytes(b"", &arena, &DecodePolicy::default()).expect("admit input");
     let decoded = crate::decode(&ctx, root, file, &NAMESPACES).expect("state the mesh");
     let assumed = MeshLossCode::SourceUnitAssumed.note("").code;
-    assert!(decoded
-        .report
-        .losses
-        .iter()
-        .any(|loss| loss.code == assumed));
+    assert!(decoded.body.losses.iter().any(|loss| loss.code == assumed));
 }

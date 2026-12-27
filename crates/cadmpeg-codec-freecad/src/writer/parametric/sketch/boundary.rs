@@ -33,9 +33,10 @@ impl Points {
             for v in -1..=1 {
                 let beside = [cell[0].saturating_add(u), cell[1].saturating_add(v)];
                 let found = self.cells.get(&beside).and_then(|cell| {
-                    cell.iter()
-                        .copied()
-                        .find(|&at| self.list[at].distance(point) <= SAME_POINT_MM)
+                    cell.iter().copied().find(|&at| {
+                        let known = self.list[at];
+                        (known.u - point.u).hypot(known.v - point.v) <= SAME_POINT_MM
+                    })
                 });
                 if let Some(at) = found {
                     return at;

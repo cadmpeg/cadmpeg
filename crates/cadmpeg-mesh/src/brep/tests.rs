@@ -1042,7 +1042,7 @@ fn corners_off_their_planes_state_the_distance() {
     let tolerances = |size: f64, jitter: f64| {
         let (mut positions, triangles) = (cube_corners([0.0; 3], size), cube().1);
         positions[0][2] += jitter;
-        let (_, ir) = convert(&positions, &triangles);
+        let (ir, _) = convert(&positions, &triangles).unwrap();
         let vertices: Vec<_> = (ir.geometry.vertices.iter())
             .filter_map(|vertex| vertex.tolerance)
             .collect();
