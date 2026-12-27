@@ -14,7 +14,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission::Write;
 use cadmpeg_ir::eval::{decode, finite_or_refusal, nurbs_surface_parameter_and_point_near_point};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,

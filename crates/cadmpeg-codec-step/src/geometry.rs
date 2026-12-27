@@ -285,7 +285,7 @@ pub(crate) fn point2(e: &mut impl StepEmit, p: Point2) -> Ref {
     e.coordinates(false, &[p.u, p.v])
 }
 
-fn unit_direction_2d(v: Point2) -> Option<cadmpeg_ir::units::UnitVector3> {
+fn unit_direction_2d(v: Point2) -> Option<Vector3> {
     cadmpeg_ir::units::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()
 }
 

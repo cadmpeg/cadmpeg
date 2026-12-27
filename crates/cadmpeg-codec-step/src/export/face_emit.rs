@@ -446,7 +446,7 @@ impl<'a> ModelTables<'a> {
             |surface| surface.geometry.solved().is_some(),
             |procedural| match procedural.definition() {
                 ProceduralSurfaceDefinition::Helix { construction } => {
-                    Some((procedural.id.as_str(), construction))
+                    Some((procedural.id.as_str(), construction.as_ref()))
                 }
                 _ => None,
             },
@@ -2410,6 +2410,7 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
     definition: &ProceduralSurfaceDefinition,
     source: Option<&'a ProceduralSurface>,
 ) -> Option<Ref> {
+    let supports_operator_3d = s.emitter().supports_operator_3d();
     let tables = s.tables();
     if !will_emit_procedural_surface(
         &tables.model_index,
@@ -2417,7 +2418,7 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
         definition,
         source,
         &tables.procedural_surfaces,
-        s.emitter().supports_operator_3d(),
+        supports_operator_3d,
     ) {
         return None;
     }
