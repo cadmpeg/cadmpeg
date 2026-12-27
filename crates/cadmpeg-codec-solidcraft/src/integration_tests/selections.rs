@@ -383,7 +383,7 @@ fn ring_sided_curves_profile_preserves_holes_on_round_trip() {
             EntityDefinition::Defined { solved, .. } => solved.as_ref().expect("solved curve"),
         };
         match geometry {
-            PlanarCurve::Circle { radius, .. } => radius.get().get(),
+            PlanarCurve::Circle { radius, .. } => radius.get(),
             other => panic!("expected circle, got {other:?}"),
         }
     };
