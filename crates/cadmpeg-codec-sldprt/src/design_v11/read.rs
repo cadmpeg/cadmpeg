@@ -20,6 +20,7 @@ use crate::resolved_features::holes::catalog::HoleData;
 use crate::resolved_features::holes::hole_data;
 use crate::resolved_features::projections::VariableFilletObjects;
 use crate::resolved_features::scalars::LaneObjects;
+use crate::sole::sole;
 
 use self::objects::Objects;
 use self::selections::Hops;
@@ -183,15 +184,14 @@ impl<'a> Read<'a> {
         if hole.ordinal.checked_add(1) != Some(profile.ordinal) {
             return None;
         }
-        let mut before = self
-            .histories
-            .iter()
-            .filter(|history| history.id == hole.parent)
-            .flat_map(|history| &history.features)
-            .filter(|record| record.ordinal.checked_add(1) == Some(hole.ordinal))
-            .filter(|record| classify(record) == Some(FeatureClass::Sketch));
-        let sketch = before.next()?;
-        before.next().is_none().then_some(sketch)
+        sole(
+            self.histories
+                .iter()
+                .filter(|history| history.id == hole.parent)
+                .flat_map(|history| &history.features)
+                .filter(|record| record.ordinal.checked_add(1) == Some(hole.ordinal))
+                .filter(|record| classify(record) == Some(FeatureClass::Sketch)),
+        )
     }
 
     pub(super) fn record_of_name(&self, name: &str) -> Option<&'a records::Feature> {

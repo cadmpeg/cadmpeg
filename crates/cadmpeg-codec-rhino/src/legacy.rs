@@ -1576,6 +1576,7 @@ fn surface_carrier(surface: NurbsSurface) -> RawBrepCarrier {
             geometry: TypedSurface::Nurbs(surface),
             derived: true,
         },
+        warnings: Diagnostics::new(),
     })
 }
 
@@ -1597,49 +1598,121 @@ struct LegacyBrepReader<'c, 'a> {
     scale: MillimeterScale,
     brep: RawBrep,
     edge_curves: Vec<LegacyEdgeCurve>,
+    mated: Vec<PairedTrim>,
     warnings: Diagnostics,
 }
 
+type EdgeCurveSlot = (LegacyEdgeCurve, Option<RawBrepCarrier>);
+
+/// A trim that a pairing list counts. A trim of a face that was given up has no
+/// record; it keeps the edge curve that it stores.
+struct PairedTrim {
+    record: Option<usize>,
+    spare: Option<EdgeCurveSlot>,
+}
+
+/// A face whose trims are all counted. `fault` is the first part of it that does
+/// not read.
+struct LegacyFace {
+    reversed_surface: bool,
+    seams: Vec<usize>,
+    surface: Option<NurbsSurface>,
+    loops: Vec<i32>,
+    fault: Option<CodecError>,
+    source_range: Range<usize>,
+}
+
+/// Keeps the first error in `fault`. A resource limit ends the record.
+fn sound<T>(
+    read: Result<T, CodecError>,
+    fault: &mut Option<CodecError>,
+) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) => {
+            fault.get_or_insert(error);
+            Ok(None)
+        }
+    }
+}
+
 impl LegacyBrepReader<'_, '_> {
-    fn trim(&mut self, range: Range<usize>, loop_index: i32) -> Result<(), CodecError> {
+    /// Reads a trim. Its kind and its place are counted also where the rest of
+    /// it does not read.
+    fn trim(
+        &mut self,
+        range: Range<usize>,
+        loop_index: i32,
+        fault: &mut Option<CodecError>,
+    ) -> Result<(), CodecError> {
         let stuff = nested_stuff(self.data, range, TCODE_LEGACY_TRM, TCODE_LEGACY_TRMSTUFF)?;
         let mut reader = BoundedReader::new(self.data, stuff.body().start, stuff.body().end)
             .map_err(|error| malformed(&error))?;
         let flags = reader.u8().map_err(|error| malformed(&error))?;
-        let has_edge = flags % 2 != 0;
         let trim_type = if flags & 2 != 0 {
             RawTrimKind::Seam
-        } else if flags & 6 != 0 {
+        } else if flags & 4 != 0 {
             RawTrimKind::Mated
         } else {
             RawTrimKind::Unknown
         };
+        if trim_type == RawTrimKind::Mated {
+            self.mated.push(PairedTrim {
+                record: Some(self.brep.trims.len()),
+                spare: None,
+            });
+        }
+        let first_edge = self.edge_curves.len();
+        let read = self.trim_record(&mut reader, flags, trim_type, loop_index, stuff.range());
+        if sound(read, fault)?.is_none() {
+            let spare = self.take_edge_curve(first_edge);
+            if let Some(slot) = self
+                .mated
+                .last_mut()
+                .filter(|_| trim_type == RawTrimKind::Mated)
+            {
+                *slot = PairedTrim {
+                    record: None,
+                    spare,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    fn trim_record(
+        &mut self,
+        reader: &mut BoundedReader<'_>,
+        flags: u8,
+        trim_type: RawTrimKind,
+        loop_index: i32,
+        source_range: Range<usize>,
+    ) -> Result<(), CodecError> {
         let reversed_3d = reader.i32().map_err(|error| malformed(&error))? != 0;
         let _continuity = reader.i32().map_err(|error| malformed(&error))?;
         let _monotonicity = reader.i32().map_err(|error| malformed(&error))?;
         let tolerance_3d = reader.f64().map_err(|error| malformed(&error))? * self.scale.value();
         let tolerance_2d = reader.f64().map_err(|error| malformed(&error))?;
         let [tolerance_2d, tolerance_3d] = [tolerance_2d, tolerance_3d].map(stated_tolerance);
-        let wrapper = nested_chunk(self.data, &mut reader, TCODE_LEGACY_CRV)?;
-        let pcurve = legacy_curve(self.data, wrapper.body(), MillimeterScale::IDENTITY)?;
-        let domain = curve_interval(&pcurve.curve)?;
-        let edge = if has_edge {
-            let wrapper = nested_chunk(self.data, &mut reader, TCODE_LEGACY_CRV)?;
+        let wrapper = nested_chunk(self.data, reader, TCODE_LEGACY_CRV)?;
+        let edge = if flags & 1 != 0 {
+            let wrapper = nested_chunk(self.data, reader, TCODE_LEGACY_CRV)?;
             let joined = legacy_curve(self.data, wrapper.body(), self.scale)?;
-            let edge = next_index(self.edge_curves.len())?;
-            self.edge_curves.push(LegacyEdgeCurve {
+            let edge_curve = LegacyEdgeCurve {
                 offset: wrapper.header_start,
                 domain: curve_interval(&joined.curve)?,
                 endpoints: curve_ends(self.ctx, &joined.curve)?.map(|point| {
                     let point = point.get();
                     [point.x, point.y, point.z]
                 }),
-            });
-            self.brep.c3.push(Some(curve_carrier(joined)));
-            Some(edge)
+            };
+            Some(self.add_edge_curve((edge_curve, Some(curve_carrier(joined))))?)
         } else {
             None
         };
+        let pcurve = legacy_curve(self.data, wrapper.body(), MillimeterScale::IDENTITY)?;
+        let domain = curve_interval(&pcurve.curve)?;
         let index = next_index(self.brep.trims.len())?;
         self.brep.c2.push(Some(curve_carrier(pcurve)));
         self.brep.trims.push(RawBrepTrim {
@@ -1657,34 +1730,53 @@ impl LegacyBrepReader<'_, '_> {
             proxy_reversed: false,
             reserved: Vec::new(),
             legacy_tolerances: [tolerance_2d, tolerance_3d],
-            source_range: stuff.range(),
+            source_range,
         });
         Ok(())
     }
 
-    fn boundary(&mut self, range: Range<usize>, face: i32) -> Result<i32, CodecError> {
+    fn add_edge_curve(&mut self, (curve, carrier): EdgeCurveSlot) -> Result<i32, CodecError> {
+        let edge = next_index(self.edge_curves.len())?;
+        self.edge_curves.push(curve);
+        self.brep.c3.push(carrier);
+        Ok(edge)
+    }
+
+    fn take_edge_curve(&mut self, edge: usize) -> Option<EdgeCurveSlot> {
+        Some((
+            self.edge_curves.get(edge)?.clone(),
+            self.brep.c3.get_mut(edge)?.take(),
+        ))
+    }
+
+    fn boundary(
+        &mut self,
+        range: Range<usize>,
+        face: i32,
+        fault: &mut Option<CodecError>,
+    ) -> Result<i32, CodecError> {
         let stuff = nested_stuff(self.data, range, TCODE_LEGACY_BND, TCODE_LEGACY_BNDSTUFF)?;
         let mut reader = BoundedReader::new(self.data, stuff.body().start, stuff.body().end)
             .map_err(|error| malformed(&error))?;
-        let count = usize::try_from(reader.i32().map_err(|error| malformed(&error))?)
-            .ok()
-            .filter(|count| *count > 0)
-            .ok_or_else(|| CodecError::Malformed("invalid V1 boundary trim count".to_string()))?;
+        let count = reader.i32().map_err(|error| malformed(&error))?;
         let loop_type =
             RawLoopKind::from_boundary_type(reader.i32().map_err(|error| malformed(&error))?)
-                .ok_or_else(|| CodecError::Malformed("invalid V1 boundary type".to_string()))?;
+                .ok_or_else(|| CodecError::malformed("invalid V1 boundary type"));
+        let loop_type = sound(loop_type, fault)?.unwrap_or(RawLoopKind::Unknown);
         reader.skip(32).map_err(|error| malformed(&error))?;
-        if count > reader.remaining() / 8 {
-            return Err(CodecError::Malformed(
-                "V1 boundary trim count exceeds the remaining bytes".to_string(),
-            ));
+        let count = usize::try_from(count)
+            .ok()
+            .filter(|count| *count <= reader.remaining() / 8)
+            .ok_or_else(|| CodecError::malformed("invalid V1 boundary trim count"))?;
+        if count == 0 {
+            fault.get_or_insert_with(|| CodecError::malformed("V1 boundary has no trim"));
         }
         let index = next_index(self.brep.loops.len())?;
         let mut trims = Vec::new();
         for _ in 0..count {
             let trim = nested_chunk(self.data, &mut reader, TCODE_LEGACY_TRM)?;
             trims.push(next_index(self.brep.trims.len())?);
-            self.trim(trim.body(), index)?;
+            self.trim(trim.body(), index, fault)?;
         }
         self.brep.loops.push(RawBrepLoop {
             index,
@@ -1696,46 +1788,69 @@ impl LegacyBrepReader<'_, '_> {
         Ok(index)
     }
 
-    fn face(&mut self, range: Range<usize>) -> Result<(), CodecError> {
+    /// Reads a face up to its last trim. An error leaves the count of its trims open.
+    fn face_record(&mut self, range: Range<usize>) -> Result<LegacyFace, CodecError> {
         let stuff = nested_stuff(self.data, range, TCODE_LEGACY_FAC, TCODE_LEGACY_FACSTUFF)?;
         let mut reader = BoundedReader::new(self.data, stuff.body().start, stuff.body().end)
             .map_err(|error| malformed(&error))?;
-        let reversed_surface = match reader.i32().map_err(|error| malformed(&error))? {
-            0 => false,
-            1 => true,
-            _ => {
-                return Err(CodecError::Malformed(
-                    "invalid V1 face reversal".to_string(),
-                ));
-            }
-        };
+        let mut fault = None;
+        let reversed_surface = reader.i32().map_err(|error| malformed(&error))?;
+        if !matches!(reversed_surface, 0 | 1) {
+            fault = Some(CodecError::malformed("invalid V1 face reversal"));
+        }
         let _face_type = reader.i32().map_err(|error| malformed(&error))?;
         let boundary_flags = reader.i32().map_err(|error| malformed(&error))?;
-        if boundary_flags < 0 {
-            return Err(CodecError::Malformed(
-                "invalid V1 face boundary count".to_string(),
-            ));
-        }
-        let boundary_count = usize::try_from(boundary_flags / 2)
-            .map_err(|_| CodecError::Malformed("V1 face boundary count overflow".to_string()))?;
         reader.skip(48).map_err(|error| malformed(&error))?;
         let seams = legacy_mates(&mut reader, "face seam")?;
         let surface = nested_chunk(self.data, &mut reader, TCODE_LEGACY_SRF)?;
-        let surface = legacy_surface(self.data, surface.body(), self.scale)?;
-        self.brep.surfaces.push(Some(surface_carrier(surface)));
-        if boundary_count > reader.remaining() / 8 {
-            return Err(CodecError::Malformed(
-                "V1 face boundary count exceeds the remaining bytes".to_string(),
-            ));
-        }
+        let surface = sound(
+            legacy_surface(self.data, surface.body(), self.scale),
+            &mut fault,
+        )?;
+        let boundary_count = usize::try_from(boundary_flags)
+            .map(|flags| flags / 2)
+            .ok()
+            .filter(|count| *count <= reader.remaining() / 8)
+            .ok_or_else(|| CodecError::malformed("invalid V1 face boundary count"))?;
         let index = next_index(self.brep.faces.len())?;
-        let first_trim = self.brep.trims.len();
-        let first_loop = self.brep.loops.len();
         let mut loops = Vec::new();
         for _ in 0..boundary_count {
             let boundary = nested_chunk(self.data, &mut reader, TCODE_LEGACY_BND)?;
-            loops.push(self.boundary(boundary.body(), index)?);
+            loops.push(self.boundary(boundary.body(), index, &mut fault)?);
         }
+        Ok(LegacyFace {
+            reversed_surface: reversed_surface == 1,
+            seams,
+            surface,
+            loops,
+            fault,
+            source_range: stuff.range(),
+        })
+    }
+
+    /// Adds a face whose loops start at `first_loop` and whose trims start at
+    /// `first_trim`.
+    fn place_face(
+        &mut self,
+        face: LegacyFace,
+        first_loop: usize,
+        first_trim: usize,
+    ) -> Result<(), CodecError> {
+        let LegacyFace {
+            reversed_surface,
+            seams,
+            surface,
+            mut loops,
+            fault,
+            source_range,
+        } = face;
+        let surface = match (fault, surface) {
+            (None, Some(surface)) => surface,
+            (fault, _) => {
+                return Err(fault.unwrap_or_else(|| CodecError::malformed("V1 face has no surface")))
+            }
+        };
+        let index = next_index(self.brep.faces.len())?;
         let mut outer = None;
         let mut inner = false;
         for (position, boundary) in self.brep.loops[first_loop..].iter().enumerate() {
@@ -1758,7 +1873,15 @@ impl LegacyBrepReader<'_, '_> {
             }
             None => {}
         }
-        self.glue(RawTrimKind::Seam, first_trim, &seams);
+        let slots = (first_trim..self.brep.trims.len())
+            .filter(|trim| self.brep.trims[*trim].trim_type == RawTrimKind::Seam)
+            .map(|trim| PairedTrim {
+                record: Some(trim),
+                spare: None,
+            })
+            .collect();
+        self.glue(RawTrimKind::Seam, slots, &[], &seams)?;
+        self.brep.surfaces.push(Some(surface_carrier(surface)));
         self.brep.faces.push(RawBrepFace {
             index,
             loops,
@@ -1767,9 +1890,15 @@ impl LegacyBrepReader<'_, '_> {
             material_channel: 0,
             uuid: None,
             color: None,
-            source_range: stuff.range(),
+            source_range,
         });
         Ok(())
+    }
+
+    /// Reads a face alone.
+    fn face(&mut self, range: Range<usize>) -> Result<(), CodecError> {
+        let face = self.face_record(range)?;
+        self.place_face(face, 0, 0)
     }
 
     fn shell(&mut self, range: Range<usize>) -> Result<(), CodecError> {
@@ -1790,41 +1919,108 @@ impl LegacyBrepReader<'_, '_> {
                 "V1 shell face count exceeds the remaining bytes".to_string(),
             ));
         }
-        for _ in 0..face_count {
+        let mut open_counts = Vec::new();
+        for position in 0..face_count {
             let face = nested_chunk(self.data, &mut reader, TCODE_LEGACY_FAC)?;
-            self.face(face.body())?;
+            let first_curve = self.edge_curves.len();
+            let first_trim = self.brep.trims.len();
+            let first_loop = self.brep.loops.len();
+            let first_mated = self.mated.len();
+            let read = match self.face_record(face.body()) {
+                Ok(face) => self.place_face(face, first_loop, first_trim),
+                Err(error) => {
+                    open_counts.push(self.mated.len());
+                    Err(error)
+                }
+            };
+            let code = RhinoLossCode::TopologyBrepFallback;
+            let label = format!("face {position} of the V1 shell was given up");
+            if self.warnings.optional(read, code, label)?.is_some() {
+                continue;
+            }
+            for slot in first_mated..self.mated.len() {
+                if let Some(record) = self.mated[slot].record.take() {
+                    let edge = self.brep.trims.get(record).and_then(|trim| trim.edge);
+                    self.mated[slot].spare = edge
+                        .and_then(|edge| usize::try_from(edge).ok())
+                        .and_then(|edge| self.take_edge_curve(edge));
+                }
+            }
+            self.edge_curves.truncate(first_curve);
+            self.brep.c3.truncate(first_curve);
+            self.brep.c2.truncate(first_trim);
+            self.brep.trims.truncate(first_trim);
+            self.brep.loops.truncate(first_loop);
         }
-        self.glue(RawTrimKind::Mated, 0, &mates);
-        Ok(())
+        if self.brep.faces.is_empty() {
+            return Err(CodecError::malformed("no face of the V1 shell was read"));
+        }
+        let mated = std::mem::take(&mut self.mated);
+        self.glue(RawTrimKind::Mated, mated, &open_counts, &mates)
     }
 
-    fn glue(&mut self, kind: RawTrimKind, first: usize, mates: &[usize]) {
-        let trims = &mut self.brep.trims;
-        let glued = (first..trims.len())
-            .filter(|index| trims[*index].trim_type == kind)
-            .collect::<Vec<_>>();
+    /// Gives both trims of each stored pair one edge. `open_counts` holds the
+    /// position in `slots` of each face whose trims were not all counted. The
+    /// list then places the slots before the first of them from its start and the
+    /// slots after the last from its end.
+    fn glue(
+        &mut self,
+        kind: RawTrimKind,
+        mut slots: Vec<PairedTrim>,
+        open_counts: &[usize],
+        mates: &[usize],
+    ) -> Result<(), CodecError> {
         if mates.is_empty() {
-            return;
+            return Ok(());
         }
-        if mates.len() != glued.len() {
-            self.warnings.push(format_args!(
-                "V1 Brep pairs {} {kind:?} trims and stores {}; no pair of them shares an edge",
-                mates.len(),
-                glued.len()
-            ));
-            return;
-        }
-        for (index, mate) in glued.iter().zip(mates) {
-            let Some(mate) = glued.get(*mate) else {
+        let missing = match mates.len().checked_sub(slots.len()) {
+            Some(missing) if missing == 0 || !open_counts.is_empty() => missing,
+            _ => {
+                self.warnings.push(format_args!(
+                    "V1 Brep pairs {} {kind:?} trims and stores {}; no pair of them shares an edge",
+                    mates.len(),
+                    slots.len()
+                ));
+                return Ok(());
+            }
+        };
+        let front = match open_counts.first() {
+            Some(first) if missing > 0 => *first,
+            _ => slots.len(),
+        };
+        let back = match open_counts.last() {
+            Some(last) if missing > 0 => *last,
+            _ => slots.len(),
+        };
+        let slot_of = |place: usize| match place.checked_sub(missing) {
+            _ if place < front => Some(place),
+            Some(slot) if (back..slots.len()).contains(&slot) => Some(slot),
+            _ => None,
+        };
+        let pairs = mates
+            .iter()
+            .enumerate()
+            .filter_map(|(place, mate)| Some((slot_of(place)?, slot_of(*mate)?)))
+            .collect::<Vec<_>>();
+        for (slot, mate) in pairs {
+            let Some(record) = slots[slot].record else {
                 continue;
             };
-            let edge = match (trims[*index].edge, trims[*mate].edge) {
+            let edge = self.brep.trims[record].edge;
+            let Some(mate_record) = slots[mate].record else {
+                if let (None, Some(spare)) = (edge, slots[mate].spare.take()) {
+                    self.brep.trims[record].edge = Some(self.add_edge_curve(spare)?);
+                }
+                continue;
+            };
+            let edge = match (edge, self.brep.trims[mate_record].edge) {
                 (Some(edge), None) | (None, Some(edge)) => Some(edge),
                 _ => continue,
             };
-            trims[*index].edge = edge;
-            trims[*mate].edge = edge;
+            self.brep.trims[record].edge = edge;
+            self.brep.trims[mate_record].edge = edge;
         }
+        Ok(())
     }
 }
 
@@ -1858,6 +2054,7 @@ fn legacy_brep(
         scale,
         brep: RawBrep::default(),
         edge_curves: Vec::new(),
+        mated: Vec::new(),
         warnings: Diagnostics::new(),
     };
     if chunk.typecode == TCODE_LEGACY_FAC {
@@ -1867,16 +2064,16 @@ fn legacy_brep(
     }
     let LegacyBrepReader {
         mut brep,
-        edge_curves,
-        warnings,
+        mut edge_curves,
+        mut warnings,
         ..
     } = reader;
-    (brep.vertices, brep.edges) = crate::brep::legacy_topology(
+    crate::brep::legacy_topology(
         ctx,
         chunk.header_start,
-        &edge_curves,
-        &brep.loops,
-        &mut brep.trims,
+        &mut edge_curves,
+        &mut brep,
+        &mut warnings,
     )
     .map_err(geometry_error)?;
     let brep = ValidatedRawBrep::try_new(brep).map_err(geometry_error)?;
@@ -3385,6 +3582,14 @@ mod tests {
     }
 
     fn legacy_face_archive_in(boundary_type: i32, trims: &[Vec<u8>], glue: &[u16]) -> Vec<u8> {
+        let mut archive = crate::chunks::MAGIC.to_vec();
+        archive.extend(*b"       1");
+        archive.extend(chunk(TCODE_COMMENT, b"legacy face"));
+        archive.extend(legacy_face(Some((boundary_type, trims)), glue));
+        archive
+    }
+
+    fn legacy_boundary(boundary_type: i32, trims: &[Vec<u8>]) -> Vec<u8> {
         let mut boundary = (i32::try_from(trims.len()).expect("fixture value fits i32"))
             .to_le_bytes()
             .to_vec();
@@ -3393,13 +3598,16 @@ mod tests {
             boundary.extend(value.to_le_bytes());
         }
         boundary.extend(trims.concat());
-        let boundary = legacy_chunk(
+        legacy_chunk(
             TCODE_LEGACY_BND,
             &legacy_chunk(TCODE_LEGACY_BNDSTUFF, &boundary),
-        );
+        )
+    }
+
+    fn legacy_face(boundary: Option<(i32, &[Vec<u8>])>, glue: &[u16]) -> Vec<u8> {
         let mut face = 0_i32.to_le_bytes().to_vec();
         face.extend(0_i32.to_le_bytes());
-        face.extend(3_i32.to_le_bytes());
+        face.extend((if boundary.is_some() { 3_i32 } else { 1 }).to_le_bytes());
         for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0] {
             face.extend(value.to_le_bytes());
         }
@@ -3408,26 +3616,29 @@ mod tests {
             face.extend(value.to_le_bytes());
         }
         face.extend(legacy_surface());
-        face.extend(boundary);
-        let face = legacy_chunk(
+        if let Some((boundary_type, trims)) = boundary {
+            face.extend(legacy_boundary(boundary_type, trims));
+        }
+        legacy_chunk(
             TCODE_LEGACY_FAC,
             &legacy_chunk(TCODE_LEGACY_FACSTUFF, &face),
-        );
-        let mut archive = crate::chunks::MAGIC.to_vec();
-        archive.extend(*b"       1");
-        archive.extend(chunk(TCODE_COMMENT, b"legacy face"));
-        archive.extend(face);
-        archive
+        )
     }
 
-    fn legacy_face_archive() -> Vec<u8> {
+    fn legacy_square_trims(flags: u8) -> Vec<Vec<u8>> {
         let corners = [
             [0.0_f64, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [1.0, 1.0, 0.0],
             [0.0, 1.0, 0.0],
         ];
-        legacy_face_archive_with(&corners, &[1, 1, 1, 1], &[])
+        (0..4)
+            .map(|index| legacy_trim(corners[index], corners[(index + 1) % 4], flags))
+            .collect()
+    }
+
+    fn legacy_face_archive() -> Vec<u8> {
+        legacy_face_archive_of(&legacy_square_trims(1), &[])
     }
 
     #[test]
@@ -3467,31 +3678,29 @@ mod tests {
         assert_eq!(channel.data(), expected);
     }
 
-    fn legacy_shell_archive() -> Vec<u8> {
-        let face_archive = legacy_face_archive();
-        let comment = chunk_at(
-            &face_archive,
-            32,
-            face_archive.len(),
-            ArchiveVersion::V1,
-            false,
-        )
-        .expect("comment chunk");
-        let face = chunk_at(
-            &face_archive,
-            comment.next_offset(),
-            face_archive.len(),
-            ArchiveVersion::V1,
-            false,
-        )
-        .expect("face chunk");
+    fn legacy_shell_archive(faces: &[Vec<u8>]) -> Vec<u8> {
+        legacy_shell_archive_with(faces, &[])
+    }
+
+    fn legacy_shell_archive_with(faces: &[Vec<u8>], glue: &[u16]) -> Vec<u8> {
         let mut shell = 1_i32.to_le_bytes().to_vec();
-        shell.extend(1_i32.to_le_bytes());
+        shell.extend(
+            i32::try_from(faces.len())
+                .expect("fixture value fits i32")
+                .to_le_bytes(),
+        );
         for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 0.0] {
             shell.extend(value.to_le_bytes());
         }
-        shell.extend(0_i32.to_le_bytes());
-        shell.extend_from_slice(&face_archive[face.range()]);
+        shell.extend(
+            i32::try_from(glue.len())
+                .expect("fixture value fits i32")
+                .to_le_bytes(),
+        );
+        for mate in glue {
+            shell.extend(mate.to_le_bytes());
+        }
+        shell.extend(faces.concat());
         let shell = legacy_chunk(
             TCODE_LEGACY_SHL,
             &legacy_chunk(TCODE_LEGACY_SHLSTUFF, &shell),
@@ -3982,7 +4191,10 @@ mod tests {
 
     #[test]
     fn v1_legacy_shell_decodes_nested_faces() {
-        let result = sealed_v1(&legacy_shell_archive(), "valid V1 shell archive");
+        let result = sealed_v1(
+            &legacy_shell_archive(&[legacy_face(Some((0, &legacy_square_trims(1))), &[])]),
+            "valid V1 shell archive",
+        );
         assert_eq!(
             result.ir().geometry.bodies.len(),
             1,
@@ -3994,6 +4206,151 @@ mod tests {
         let report = cadmpeg_ir::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
+    }
+
+    #[test]
+    fn v1_shell_gives_up_only_the_faces_that_do_not_read() {
+        let whole = legacy_square_trims(1);
+        let unedged = legacy_square_trims(0);
+        let good = legacy_face(Some((0, &whole)), &[]);
+        for (case, bad) in [
+            ("no boundary", legacy_face(None, &[])),
+            ("no edge", legacy_face(Some((0, &unedged)), &[])),
+            ("no trim", legacy_face(Some((0, &[])), &[])),
+            ("no outer boundary", legacy_face(Some((1, &whole)), &[])),
+        ] {
+            for faces in [[bad.clone(), good.clone()], [good.clone(), bad]] {
+                let result = sealed_v1(&legacy_shell_archive(&faces), case);
+                let geometry = &result.ir().geometry;
+                assert_eq!(geometry.faces.len(), 1, "{case}: {:?}", result.report());
+                assert_eq!(geometry.edges.len(), 4, "{case}");
+                assert_eq!(geometry.surfaces.len(), 1, "{case}");
+                let given_up = result
+                    .report()
+                    .losses
+                    .iter()
+                    .filter(|loss| {
+                        loss.code.local_code() == RhinoLossCode::TopologyBrepFallback.code()
+                    })
+                    .count();
+                assert_eq!(given_up, 1, "{case}: {:?}", result.report());
+                let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+                    .expect("validate the neutral model");
+                assert!(report.is_ok(), "{case}: {report:?}");
+            }
+        }
+    }
+
+    /// A square face whose trims have the flags `flags`. A face that states no
+    /// outer boundary does not read, but its trims do.
+    fn legacy_square(flags: [u8; 4], reads: bool) -> Vec<u8> {
+        let corners = [
+            [0.0_f64, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let trims = [0, 1, 2, 3]
+            .map(|index| legacy_trim(corners[index], corners[(index + 1) % 4], flags[index]));
+        legacy_face(Some((i32::from(!reads), &trims)), &[])
+    }
+
+    #[test]
+    fn v1_neighbours_of_a_dropped_face_keep_their_shared_edges() {
+        const OWN: u8 = 1;
+        const GIVES: u8 = 5;
+        const TAKES: u8 = 4;
+        // The faces, the shell permutation, and the faces, edges, vertices and
+        // losses that are left.
+        type Case = (&'static str, Vec<Vec<u8>>, Vec<u16>, [usize; 4]);
+        let unreadable = || {
+            legacy_chunk(
+                TCODE_LEGACY_FAC,
+                &legacy_chunk(TCODE_LEGACY_FACSTUFF, &[0; 4]),
+            )
+        };
+        let whole = [OWN; 4];
+        let cases: [Case; 5] = [
+            (
+                "the dropped face stores the curve",
+                vec![
+                    legacy_square([OWN, GIVES, OWN, OWN], false),
+                    legacy_square([OWN, TAKES, OWN, OWN], true),
+                ],
+                vec![1, 0],
+                [1, 4, 4, 1],
+            ),
+            (
+                "the good face stores the curve",
+                vec![
+                    legacy_square([OWN, TAKES, OWN, OWN], false),
+                    legacy_square([OWN, GIVES, OWN, OWN], true),
+                ],
+                vec![1, 0],
+                [1, 4, 4, 1],
+            ),
+            (
+                "two faces are dropped",
+                vec![
+                    legacy_square([GIVES, OWN, OWN, OWN], false),
+                    legacy_square([TAKES, GIVES, OWN, OWN], true),
+                    legacy_square([OWN, OWN, GIVES, OWN], false),
+                    legacy_square([OWN, TAKES, TAKES, OWN], true),
+                ],
+                vec![1, 0, 4, 5, 2, 3],
+                [2, 7, 6, 2],
+            ),
+            (
+                "the pairs beside two faces without a trim count",
+                vec![
+                    legacy_square([OWN, GIVES, OWN, OWN], true),
+                    unreadable(),
+                    unreadable(),
+                    legacy_square([OWN, TAKES, OWN, OWN], true),
+                ],
+                vec![3, 2, 1, 0],
+                [2, 7, 6, 2],
+            ),
+            (
+                "the curve is lost with the dropped face",
+                vec![
+                    unreadable(),
+                    legacy_square([OWN, TAKES, OWN, OWN], true),
+                    legacy_square(whole, true),
+                ],
+                vec![1, 0],
+                [1, 4, 4, 2],
+            ),
+        ];
+        for (case, faces, glue, [face_count, edges, vertices, losses]) in cases {
+            let result = sealed_v1(&legacy_shell_archive_with(&faces, &glue), case);
+            let geometry = &result.ir().geometry;
+            assert_eq!(
+                [
+                    geometry.faces.len(),
+                    geometry.edges.len(),
+                    geometry.vertices.len()
+                ],
+                [face_count, edges, vertices],
+                "{case}: {:?}",
+                result.report()
+            );
+            assert_eq!(geometry.coedges.len(), 4 * face_count, "{case}");
+            for point in &geometry.points {
+                let point = point.position().get();
+                assert!(
+                    [point.x, point.y].iter().all(|at| [0.0, 1.0].contains(at)),
+                    "{case}: {point:?} is no corner"
+                );
+            }
+            let given_up = result.report().losses.iter().filter(|loss| {
+                loss.code.local_code() == RhinoLossCode::TopologyBrepFallback.code()
+            });
+            assert_eq!(given_up.count(), losses, "{case}: {:?}", result.report());
+            let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+                .expect("validate the neutral model");
+            assert!(report.is_ok(), "{case}: {report:?}");
+        }
     }
 
     #[test]

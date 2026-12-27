@@ -18,7 +18,8 @@ use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use crate::writer::native::streams::MILLIMETRES_PER_METRE;
+use crate::sole::{sole, unanimous};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -525,13 +526,9 @@ impl<'l> TokenRelations<'l> {
             Statement::Parameter(stated) => stated.class(),
             Statement::Assumed(_) | Statement::Contested => return None,
         };
-        let mut declared = lane.classes.iter().filter(|declared| {
+        let parameter = sole(lane.classes.iter().filter(|declared| {
             ArchiveParameterClass::from_class_name(&declared.name) == Some(class)
-        });
-        let parameter = declared.next()?;
-        if declared.next().is_some() {
-            return None;
-        }
+        }))?;
         let payload = lane.native_payload.as_slice();
         let relation = lane.classes.iter().find(|relation| {
             declaration_end(relation).is_some_and(|end| {
@@ -576,7 +573,7 @@ pub(super) fn relation_instances(
     lane: &FeatureInputLane,
     linear: PositiveLength,
 ) -> Result<LaneRelations, CodecError> {
-    let linear_m = linear.get() / MILLIMETRES_PER_METRE;
+    let linear_m = linear.get() / NATIVE_TO_IR;
     let sketch_features = histories
         .iter()
         .flat_map(|history| &history.features)
@@ -1080,7 +1077,7 @@ pub(super) fn bind_circle_dimension_centers(
         {
             continue;
         }
-        let mut centers = candidates
+        let centers = candidates
             .iter()
             .filter_map(|(_, scalar)| scalar.operands.get(1))
             .map(|operand| {
@@ -1090,12 +1087,9 @@ pub(super) fn bind_circle_dimension_centers(
                     operand.entity_ref.as_deref(),
                 )
             });
-        let Some(center) = centers.next() else {
+        let Some(center) = unanimous(centers) else {
             continue;
         };
-        if centers.any(|candidate| candidate != center) {
-            continue;
-        }
         let Some((_, source)) = candidates.iter().find(|(_, scalar)| {
             scalar.operands.get(1).is_some_and(|operand| {
                 (
@@ -1286,18 +1280,15 @@ pub(super) fn bind_detached_relation_drivers(
         if relation.parameter_scalar_ref().is_some() {
             continue;
         }
-        let mut relation_names = relation
+        let relation_names = relation
             .scalar_refs()
             .iter()
             .filter_map(|id| scalars.get(id.as_str()))
             .filter(|scalar| scalar.role == FeatureInputScalarRole::Display)
             .filter_map(|scalar| names.get(scalar.name.as_str()).copied());
-        let Some(name) = relation_names.next() else {
+        let Some(name) = unanimous(relation_names) else {
             continue;
         };
-        if relation_names.any(|candidate| candidate != name) {
-            continue;
-        }
         let key = (relation.feature_ref.clone(), name.to_owned());
         let values = candidates.entry(key).or_default();
         values.push(index);
@@ -1629,24 +1620,27 @@ fn dynamic_point_matches<'a>(
 ) -> Vec<(&'a str, &'a str)> {
     let mut matches = Vec::<(&str, &str)>::new();
     for first in first_candidates {
-        let Some(first_coordinates) = first
-            .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
-        else {
+        let Some(first_coordinates) = first.coordinates_m else {
             continue;
         };
         for second in second_candidates {
-            if first.id() == second.id() {
-                continue;
-            }
-            let Some(second_coordinates) = second
-                .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)
-            else {
+            let Some(second_coordinates) = second.coordinates_m else {
                 continue;
             };
-            if within(span.measure(first_coordinates, second_coordinates), target) {
-                matches.push((first.id(), second.id()));
+            let pair = (first.id(), second.id());
+            // The span between two points has no direction, so both orders are one match.
+            let seen = |seen: &(&str, &str)| *seen == pair || *seen == (pair.1, pair.0);
+            if pair.0 != pair.1
+                && within(
+                    span.measure(first_coordinates.get(), second_coordinates.get()),
+                    target,
+                )
+                && !matches.iter().any(seen)
+            {
+                matches.push(pair);
+                if matches.len() == 2 {
+                    return matches;
+                }
             }
         }
     }
@@ -1718,8 +1712,6 @@ fn bind_dynamic_point_relation(
         };
         matches = dynamic_point_matches(first_relaxed, second_relaxed, target, span, within);
     }
-    matches.sort_unstable_by(Ord::cmp);
-    matches.dedup();
     if let [(first, second)] = matches.as_slice() {
         relation.operands[0].entity_ref = Some((*first).to_owned());
         relation.operands[1].entity_ref = Some((*second).to_owned());

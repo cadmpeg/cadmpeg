@@ -15,6 +15,7 @@ use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 mod compact_selections;
+mod parameter_scalars;
 
 const CONTROL_CLASS_OFFSET: usize = 60;
 
@@ -185,15 +186,16 @@ fn edges_of_equal_radii_keep_the_dimensions_of_their_own_vertices() {
         let dimensions = group
             .stations
             .iter()
-            .map(|station| station.dimension.as_str());
+            .map(|station| station.dimension.as_deref());
         let edges = group.selections.iter().map(|edge| edge.ordinal);
         (dimensions.collect::<Vec<_>>(), edges.collect::<Vec<_>>())
     });
     assert_eq!(
         read.collect::<Vec<_>>(),
         [
-            (vec!["D0", "D01"], vec![0, 2]),
-            (vec!["D02", "D03"], vec![1])
+            (vec![Some("D0"), Some("D01")], vec![0]),
+            (vec![Some("D02"), Some("D03")], vec![1]),
+            (vec![None, None], vec![2]),
         ]
     );
 }
