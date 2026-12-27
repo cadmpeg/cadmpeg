@@ -741,6 +741,7 @@ fn tolerant_coedge_cube(record_range: [f64; 2]) -> (CadIr, String) {
             parameter_range: Some(
                 cadmpeg_ir::units::FiniteVector::new(record_range).expect("finite interval"),
             ),
+            trailing_field: None,
         },
     };
     let id = record.id();

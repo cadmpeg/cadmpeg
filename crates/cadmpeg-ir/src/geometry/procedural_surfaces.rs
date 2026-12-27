@@ -4,8 +4,8 @@
 use super::blends::RollingBallJetStations;
 use super::helix::HelixSurfaceConstruction;
 use super::legacy_cache::{
-    clear_revision_form_tolerance, write_contract_tolerance, CacheContractError, FitTolerance,
-    LegacyCache, LegacyCacheSlot, RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
+    write_contract_tolerance, CacheContractError, FitTolerance, LegacyCache, LegacyCacheSlot,
+    RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
 };
 use super::revision_forms::{
     RevisionCacheForm, RevisionCompoundLoftConstruction, RevisionG2BlendConstruction,
@@ -518,11 +518,10 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.construction().cache.fit_tolerance();
         }
-        match self.revision_cache() {
-            Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
-            Some(RevisionCacheForm::Parameterization(_)) => None,
-            None => self.legacy_cache().map(|cache| cache.fit_tolerance()),
-        }
+        self.revision_cache().map_or_else(
+            || self.legacy_cache().map(|cache| cache.fit_tolerance()),
+            RevisionCacheForm::fit_tolerance,
+        )
     }
 
     /// Change the effective fit tolerance without permitting a parameterized
@@ -534,15 +533,10 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.write_cache_fit_tolerance(value);
         }
-        if self.owns_revision_cache() {
-            return match value {
-                Some(value) => self
-                    .write_revision_fit_tolerance(ToleranceWrite::State(value))
-                    .into_set_result(),
-                None => clear_revision_form_tolerance(self.revision_cache()),
-            };
-        }
-        self.set_legacy_cache(value.map(LegacyCache::new))
+        self.write_revision_fit_tolerance(ToleranceWrite::State(value))
+            .or_legacy(value.is_some(), || {
+                self.set_legacy_cache(value.map(LegacyCache::new))
+            })
     }
 
     pub(super) fn scale_cache_fit_tolerance(
@@ -552,15 +546,11 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.scale_cache_fit_tolerance(scale);
         }
-        match self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale)) {
-            RevisionCacheWrite::Written | RevisionCacheWrite::Parameterized => Ok(()),
-            RevisionCacheWrite::NoForm => self
-                .legacy_cache_slot_mut()
-                .map_or(Ok(()), |mut slot| slot.scale_fit_tolerance(scale)),
-            RevisionCacheWrite::InvalidValue(value) => {
-                Err(CacheContractError::InvalidValue { value })
-            }
-        }
+        self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale))
+            .or_legacy(false, || {
+                self.legacy_cache_slot_mut()
+                    .map_or(Ok(()), |mut slot| slot.scale_fit_tolerance(scale))
+            })
     }
 }
 

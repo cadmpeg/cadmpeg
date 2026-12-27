@@ -322,13 +322,8 @@ fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption>
     SetSelection::named(
         Anchor::Input,
         vec![Picked {
-            target: PickTarget::Component,
             context: Some(PickContext::Occurrence(path)),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Component)
         }],
     )
     .ok()

@@ -635,7 +635,7 @@ fn emit_extrusion_procedure(
             ProceduralSurfaceDefinition::Extrusion(
                 cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
                     directrix_id,
-                    Some(extrusion.directrix_parameter_range.into()),
+                    Some(extrusion.directrix_parameter_range),
                     extrusion.direction.into(),
                     None,
                     None,

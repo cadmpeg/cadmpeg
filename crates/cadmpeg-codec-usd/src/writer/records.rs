@@ -28,7 +28,6 @@ use cadmpeg_ir::topology::{
     LoopBoundary, LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 
 use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
@@ -116,10 +115,6 @@ fn point(point: Point3) -> [f64; 3] {
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn reference(axis: UnitVector3) -> [f64; 3] {
-    raw(ReferenceRule::USD_BREP.direction(axis).as_raw())
 }
 
 fn similarity(transform: &Transform) -> Option<f64> {
@@ -722,7 +717,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         frame: Frame {
                             position: point(revolution.axis_origin().get()),
                             axis: raw(axis.as_raw()),
-                            ref_direction: reference(axis),
+                            ref_direction: raw(axis.derived_reference().as_raw()),
                         },
                         params: Vec::new(),
                         profile: Some(profile),
@@ -753,7 +748,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 frame: Frame {
                     position: [0.0; 3],
                     axis: raw(axis.as_raw()),
-                    ref_direction: reference(axis),
+                    ref_direction: raw(axis.derived_reference().as_raw()),
                 },
                 params: Vec::new(),
                 profile: Some(profile),

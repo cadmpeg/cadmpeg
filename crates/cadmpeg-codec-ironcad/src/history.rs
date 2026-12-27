@@ -198,7 +198,7 @@ pub(crate) fn project(
                     verified[at] = verify(ctx, part, [at, source], (record, records), &result)?;
                 }
             }
-            confirm_whole_part(part, &mut verified, &result);
+            confirm_whole_part(ctx, part, &mut verified, &result)?;
             histories.push(PartHistory {
                 part,
                 bodies,
@@ -223,12 +223,13 @@ struct PartResult<'a> {
 /// Drops a first shape that removes material, since there is none, and the
 /// one shape of a part where it is not the complete part result.
 fn confirm_whole_part(
+    ctx: &DecodeContext<'_>,
     part: &PartShapes,
     verified: &mut [Option<Verified>],
     result: &PartResult<'_>,
-) {
+) -> Result<(), CodecError> {
     let Some(first) = verified.first_mut() else {
-        return;
+        return Ok(());
     };
     let removes = first
         .as_ref()
@@ -256,12 +257,14 @@ fn confirm_whole_part(
             }
         )
     });
-    let complete = first
-        .as_ref()
-        .is_some_and(|first| first.boundary.covers(result.faces, result.bodies));
+    let complete = match first.as_ref() {
+        Some(first) => first.boundary.covers(ctx, result.faces, result.bodies)?,
+        None => false,
+    };
     if removes || (part.shapes.len() == 1 && !is_hollow && !complete) {
         *first = None;
     }
+    Ok(())
 }
 
 fn swept(shape: &FeatureObject) -> Option<&Swept> {
@@ -329,12 +332,12 @@ fn verify(
     };
     let PartResult { faces, bodies } = *result;
     let on_part = match swept {
-        Some(swept) => boundary.meets(faces, bodies, swept.removes),
+        Some(swept) => boundary.meets(ctx, faces, bodies, swept.removes)?,
         None => match known_solid.flatten() {
-            Some(removes) => boundary.meets(faces, bodies, removes),
+            Some(removes) => boundary.meets(ctx, faces, bodies, removes)?,
             None => {
-                boundary.meets(faces, bodies, false)
-                    || (at != 0 && boundary.meets(faces, bodies, true))
+                boundary.meets(ctx, faces, bodies, false)?
+                    || (at != 0 && boundary.meets(ctx, faces, bodies, true)?)
             }
         },
     };
@@ -395,8 +398,8 @@ fn verify_hollow(
         return Ok(None);
     };
     let PartResult { faces, bodies } = *result;
-    if !outer_boundary.meets(faces, bodies, removes)
-        || !inner_boundary.meets(faces, bodies, !removes)
+    if !outer_boundary.meets(ctx, faces, bodies, removes)?
+        || !inner_boundary.meets(ctx, faces, bodies, !removes)?
     {
         return Ok(None);
     }
