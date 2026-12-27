@@ -9,7 +9,7 @@ use std::{
 };
 
 /// The string pointers of one native record that its reader constrains.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct RecordFields {
     /// Pointers of strings that the reader admits as tokens.
     pub tokens: BTreeSet<String>,

@@ -123,7 +123,7 @@ fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<P
     .then_some((Box3 { low, high }, sides))
 }
 
-fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
+pub(super) fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
     for rows in [
         &topology.body_regions,
         &topology.region_shells,
@@ -226,21 +226,8 @@ fn same_edge_geometry(
         {
             return false;
         }
-        let Some(normal) = plane.normal.unit() else {
+        let Some(frame) = PlaneFrame::of_plane(plane.origin, plane.normal) else {
             return false;
-        };
-        let Some(u) = normal
-            .cross(Vector3::new(1.0, 0.0, 0.0))
-            .unit()
-            .or_else(|| normal.cross(Vector3::new(0.0, 1.0, 0.0)).unit())
-        else {
-            return false;
-        };
-        let frame = PlaneFrame {
-            origin: plane.origin,
-            normal,
-            u,
-            v: normal.cross(u),
         };
         let read = |index: &HistoricalTopologyIndex<'_>, cache: &mut FaceLoopCache| {
             let loops = cache
@@ -720,22 +707,13 @@ fn outside_agrees(
             }) {
                 Some(index) => index,
                 None => {
-                    let Some(u) = normal
-                        .cross(Vector3::new(1.0, 0.0, 0.0))
-                        .unit()
-                        .or_else(|| normal.cross(Vector3::new(0.0, 1.0, 0.0)).unit())
-                    else {
+                    let Some(frame) = PlaneFrame::of_plane(plane.origin, plane.normal) else {
                         return false;
                     };
                     planes.push(PlaneEdges {
                         origin: plane.origin,
-                        normal,
-                        frame: PlaneFrame {
-                            origin: plane.origin,
-                            normal,
-                            u,
-                            v: normal.cross(u),
-                        },
+                        normal: frame.normal(),
+                        frame,
                         pieces: [Vec::new(), Vec::new()],
                         unchanged: [FastSet::default(), FastSet::default()],
                     });

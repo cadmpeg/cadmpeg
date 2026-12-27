@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::options::{Boolean, Targets};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::swept::Extrude;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::test_support::bodies::{body_proxy, cutout_bodies, CutoutBodies};
 use crate::test_support::decode;
 
@@ -26,6 +30,40 @@ fn form<'a>(features: [&'a [u32]; 2], target: Option<&'a [u8]>) -> CutoutBodies<
     }
 }
 
+fn readable_cutout(result: &DecodeResult, profiles: usize) -> &Extrude {
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == feature_id(30))
+        .unwrap();
+    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+        panic!("cutout")
+    };
+    let Picks::Named(picks) = &extrude.profile.picks else {
+        panic!("profiles")
+    };
+    assert_eq!(picks.as_slice().len(), profiles);
+    let Some(Span::Between { start, end }) = &extrude.span else {
+        panic!("finite cutout")
+    };
+    assert_eq!(**start, Limit::AtOrigin);
+    let Limit::Amount(Dimension::Literal(depth)) = &**end else {
+        panic!("cutout depth")
+    };
+    assert!((depth.get() - 10.0).abs() < 1e-9);
+    assert!(matches!(
+        extrude.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
+    ));
+    assert!(crate::test_support::messages(result, "feature.extent-unread").is_empty());
+    extrude
+}
+
 fn check(form: &CutoutBodies<'_>, expected: &[(u32, i64)], assumed: bool) {
     let result = decode(cutout_bodies(form));
     let ir = result.ir();
@@ -41,15 +79,7 @@ fn check(form: &CutoutBodies<'_>, expected: &[(u32, i64)], assumed: bool) {
         };
         assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
     }
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == feature_id(30))
-        .unwrap();
-    let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
-        panic!("cutout")
-    };
+    let extrude = readable_cutout(&result, form.profiles);
     let Some(Boolean::Apply {
         targets: Some(Targets::Selected(selection)),
         ..
@@ -145,6 +175,7 @@ fn cutout_bodies_refuse_conflicting_absent_or_future_targets() {
     let mut missing = form([&[10, 30], &[20]], Some(&first));
     missing.owner = false;
     let result = decode(cutout_bodies(&missing));
+    readable_cutout(&result, missing.profiles);
     assert_eq!(crate::test_support::messages(&result, UNREAD).len(), 1);
 }
 

@@ -20,8 +20,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::history::{Parameter, ParameterKind};
+use crate::history::Parameter;
 use crate::loss::AlibreLossCode;
+use crate::units::ParameterKind;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Equation {
@@ -266,10 +267,7 @@ pub(crate) fn read(
 ) -> Result<Vec<Option<Equation>>, CodecError> {
     let mut names = Names::new();
     for (at, parameter) in parameters.iter().enumerate() {
-        names
-            .entry(parameter.name.as_str())
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(at));
+        cadmpeg_core::decode::insert_unique(&mut names, parameter.name.as_str(), at);
     }
     let at_id: BTreeMap<&ParameterId, usize> =
         ids.iter().enumerate().map(|(at, id)| (id, at)).collect();

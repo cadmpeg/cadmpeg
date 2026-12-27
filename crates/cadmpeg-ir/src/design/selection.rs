@@ -206,7 +206,7 @@ impl<T: JsonSchema, O: MemberOrder> JsonSchema for Members<T, O> {
 }
 
 /// An operand that picks geometry or design entities.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{O}Selection"))]
 #[serde(deny_unknown_fields, bound = "")]
@@ -400,7 +400,9 @@ pub enum PickResolution {
 }
 
 /// Why a pick remained unresolved against its anchored state.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UnresolvedPick {
@@ -728,7 +730,9 @@ pub enum PickContext {
 }
 
 /// A definition, in a configuration where the source states one.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DefinitionRef {
@@ -790,7 +794,9 @@ impl FromIterator<OccurrenceId> for OccurrencePath {
 }
 
 /// One step of an occurrence path.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PathStep {
@@ -917,7 +923,14 @@ pub enum DatumPart {
 /// A pick's evaluated geometry as the source cached it: a cache of the pick
 /// in its anchored state.
 #[derive(
-    Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -1079,7 +1092,7 @@ impl Ord for PickDomainKey<'_> {
 
 /// One term of a rule selection: a rule applied to seeds, extended by a
 /// propagation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{O}RuleTerm"))]
 #[serde(deny_unknown_fields, bound = "")]
@@ -1236,7 +1249,9 @@ pub enum Continuity {
 }
 
 /// One region of a sketch, by its boundary.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SketchRegion {
@@ -1247,7 +1262,9 @@ pub struct SketchRegion {
 }
 
 /// A use of a sketch entity in a region's boundary.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BoundaryUse {
@@ -1283,7 +1300,7 @@ impl BoundaryUse {
 }
 
 /// One fragment of a curve that its neighbours cut into pieces.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Fragment {

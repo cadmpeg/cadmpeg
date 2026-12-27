@@ -12,10 +12,12 @@ use cadmpeg_ir::units::FiniteVector;
 
 use crate::cage::Cage;
 use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader};
-use crate::curves::GeometryError;
+use crate::geometry_error::GeometryError;
 use crate::mesh::MeshExpand;
-use crate::settings::{interval, point, vector, xform, MillimeterScale, Xform};
-use crate::wire::{anonymous_record, scaled_coordinate, uuid, Unscaled, Uuid};
+use crate::settings::{
+    interval, point, scaled_coordinate, vector, xform, MillimeterScale, Unscaled, Xform,
+};
+use crate::wire::{anonymous_record, uuid, Uuid};
 
 // resource-cap: MAX_LOCALIZERS = 2
 const MAX_LOCALIZERS: usize = 1 << 16;
@@ -403,7 +405,7 @@ fn localizers(
 mod tests {
     use super::{decode, localizer, LocalizerKind};
     use crate::chunks::{ArchiveVersion, BoundedReader};
-    use crate::curves::GeometryError;
+    use crate::geometry_error::GeometryError;
     use crate::settings::MillimeterScale;
     use crate::test_support::test_archive::segment_curve_payload;
     use crate::test_support::test_dump::versioned_anonymous_chunk;

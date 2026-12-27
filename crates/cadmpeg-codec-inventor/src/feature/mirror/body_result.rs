@@ -5,9 +5,10 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{MirrorIndex, Property};
 use crate::feature::{
-    ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, PmDcPatternFeature, FEATURE_TYPE,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFeature,
+    FEATURE_TYPE,
 };
+use crate::label::{ClassId, PmDcFeatureLabel};
 use crate::layout::pm_dc_mirror_generated_body_feature_v19 as layout;
 use crate::pmdc::{PmDcListMetadata, PmDcReference};
 use crate::record_identity::RecordTypeId;
@@ -185,8 +186,7 @@ pub(super) fn resolve<'a>(
             ]))
         || node_label.class_id() != CLASS
         || !node_label.header.owner.qualified()
-        || node_label.identity.type_id
-            != RecordTypeId::from_bytes(crate::feature::FEATURE_LABEL_TYPE)
+        || node_label.identity.type_id != RecordTypeId::from_bytes(crate::label::FEATURE_LABEL_TYPE)
         || node_label.participants.marker() != 2
         || !node_label.participants.references().is_empty()
         || node

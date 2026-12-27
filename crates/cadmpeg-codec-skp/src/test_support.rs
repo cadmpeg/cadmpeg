@@ -7,7 +7,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::classic::{CDIB_MARKER, VERSION_MAP_MARKER, VERSION_MAP_TERMINATOR};
-use crate::container::{MFC_UTF16_MARKER, PNG_SIGNATURE};
+use crate::mfc::MFC_UTF16_MARKER;
+use crate::thumbnail::PNG_SIGNATURE;
 use crate::vff::VFF_MAGIC;
 
 pub(crate) fn push_mfc_utf16(out: &mut Vec<u8>, text: &str) {

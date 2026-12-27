@@ -115,8 +115,7 @@ pub(crate) fn cutout_bodies(form: &CutoutBodies<'_>) -> Vec<u8> {
                 features,
                 "",
             );
-            record[8..12]
-                .copy_from_slice(&(if index == 0 { 1_u32 } else { 101 }).to_le_bytes());
+            record[8..12].copy_from_slice(&(if index == 0 { 1_u32 } else { 101 }).to_le_bytes());
             records.push(record);
         }
     }

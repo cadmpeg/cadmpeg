@@ -103,10 +103,11 @@ pub(crate) fn resolve_operation_selections(
     let mut unique = FastMap::default();
     for p in properties {
         if p.name == "Shape" || (p.name == "Edges" && p.type_name == "Part::PropertyFilletEdges") {
-            unique
-                .entry((p.owner.as_str(), p.name.as_str()))
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(p));
+            cadmpeg_core::decode::insert_unique(
+                &mut unique,
+                (p.owner.as_str(), p.name.as_str()),
+                p,
+            );
         }
     }
     let resolver = Resolver {
@@ -584,14 +585,14 @@ impl StatePickContext<'_> {
         selection: &mut Selection<O>,
         entering_feature: Option<&FeatureId>,
     ) -> Result<(), CodecError> {
-        use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+        use cadmpeg_ir::design::refs::EntityRef;
         use cadmpeg_ir::design::selection::{Anchor, Members, NativeOwner, PickTarget};
         let Picks::Named(members) = &mut selection.picks else {
             return Ok(());
         };
         let anchored_feature = match &selection.at {
             Anchor::Input => entering_feature,
-            Anchor::Pinned(Position::After(Member::Feature(feature))) => Some(feature),
+            Anchor::Pinned(at) => at.feature(),
             _ => None,
         };
         let anchored_state_ids = anchored_feature.and_then(|id| self.state_ids.get(id));

@@ -166,6 +166,13 @@ fn row(
     })
 }
 
+static COUNTED_NAME_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_NAME));
+static COUNTED_VISIBILITY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_VISIBILITY));
+static COUNTED_OVERRIDE_VISIBILITY_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(COUNTED_OVERRIDE_VISIBILITY));
+
 fn read(
     ctx: &DecodeContext<'_>,
     view: View<'_>,
@@ -175,7 +182,7 @@ fn read(
     let mut rows = Vec::new();
     let mut refused = 0_u64;
     let mut first = None;
-    for relative in memchr::memmem::find_iter(view.window(), COUNTED_NAME) {
+    for relative in COUNTED_NAME_FINDER.find_iter(view.window()) {
         let offset = view
             .start()
             .checked_add(relative)
@@ -201,8 +208,10 @@ fn read(
             first.unwrap_or_default()
         )));
     }
-    let native_names = memchr::memmem::find_iter(view.window(), COUNTED_VISIBILITY).count()
-        + memchr::memmem::find_iter(view.window(), COUNTED_OVERRIDE_VISIBILITY).count();
+    let native_names = COUNTED_VISIBILITY_FINDER.find_iter(view.window()).count()
+        + COUNTED_OVERRIDE_VISIBILITY_FINDER
+            .find_iter(view.window())
+            .count();
     if native_names != 0 {
         losses.push(F3dLossCode::SceneVisibilityNative.note(format!(
             "{stream}: {native_names} saved scene visibility name(s) remain in the native source image with unresolved node framing and instance bindings (DR-252)."
@@ -250,10 +259,7 @@ pub(crate) fn sources(
     for (stream, components) in &components {
         let index = owners.entry(stream).or_default();
         for (record, definition) in &components.roots {
-            index
-                .entry(definition.root_entity)
-                .and_modify(|value| *value = None)
-                .or_insert(Some(*record));
+            cadmpeg_core::decode::insert_unique(index, definition.root_entity, *record);
         }
     }
     let owner = |stream: &str, entity| owners.get(stream)?.get(&entity).copied().flatten();
@@ -374,10 +380,7 @@ pub(crate) fn bind(
             if unread_definitions.contains(occurrence.prototype.as_str()) {
                 unread_paths.insert(path.clone());
             }
-            paths
-                .entry(path)
-                .and_modify(|id| *id = None)
-                .or_insert_with(|| Some(target.clone()));
+            cadmpeg_core::decode::insert_unique_with(&mut paths, path, || Some(target.clone()));
         }
     }
     let mut unbound = NamedRecords::default();

@@ -58,16 +58,12 @@ fn classify(cluster: &Cluster<'_>, types: &TypeTable, profiles: &[u32]) -> Optio
             );
             profile_of.insert(id.clone(), index);
             curves.push(SketchEntity::<Planar> {
-                id,
-                sketch: sketch.clone(),
-                definition: EntityDefinition::Free(in_frame(curve, &frame, &base)?),
-                roles: Vec::new(),
                 construction: Some(false),
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-                native_ref: None,
+                ..SketchEntity::<Planar>::new(
+                    id,
+                    sketch.clone(),
+                    EntityDefinition::Free(in_frame(curve, &frame, &base)?),
+                )
             });
         }
     }
@@ -103,7 +99,8 @@ fn classify(cluster: &Cluster<'_>, types: &TypeTable, profiles: &[u32]) -> Optio
                 return None;
             }
             let levels =
-                std::iter::successors(Some(entry), |entry| entry.parent.map(|at| &loops[at])).count();
+                std::iter::successors(Some(entry), |entry| entry.parent.map(|at| &loops[at]))
+                    .count();
             if levels > 3 {
                 return None;
             }

@@ -241,6 +241,8 @@ fn samples() -> Vec<(&'static str, Value)> {
                 "mesh_tessellation": {"owners": [null, null, null, null], "operands": [{"record_index": 1, "body": 2}], "deviations": []},
                 "form_cages": ["f3d:model:subd#1"],
                 "output_bodies": ["f3d:brep:entity#52"],
+                "unbound_outputs": ["f3d:brep:entity#53"],
+                "history_inferred": true,
                 "profile_regions": [{
                     "selected": {
                         "sketch": "f3d:model:sketch#3",

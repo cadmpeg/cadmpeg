@@ -394,6 +394,19 @@ fn a_face_target_thin_extrude_states_its_wall() {
         .is_none_or(|options| !options.keys().any(|key| key.contains("Wall"))));
 }
 
+/// The target face of the same Extrude stores the face-extend option 1.
+#[test]
+fn a_face_target_thin_extrude_ends_at_the_extended_face() {
+    let ir = decoded(include_bytes!(
+        "../../../../corpus/f3d/thin_extrude_to_object.f3d"
+    ));
+    let (_, extrude) = thin_extrude(&ir);
+    let end = &extrude["span"]["end"];
+    assert_eq!(end["kind"], "to_geometry", "{extrude}");
+    assert_eq!(end["value"]["extend"]["value"], true, "{extrude}");
+    assert!(extrude["native_options"]["f3d:extent_word"].is_null());
+}
+
 const BOX_TOLERANCE: f64 = 1e-6;
 
 fn within(stated: [f64; 3], expected: [f64; 3]) -> bool {

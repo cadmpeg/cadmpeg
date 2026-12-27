@@ -8,7 +8,7 @@ use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
 use cadmpeg_ir::topology::Sense;
 
 use super::geometry::is_stream_delimiter;
-use super::FastMap;
+use crate::fast_hash::FastMap;
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token, TokenSlice};
 
@@ -432,6 +432,7 @@ pub(super) struct ReachCounts {
 
 pub(super) struct ReachableBits {
     pub(super) neutral: bool,
+    pub(super) unit: bool,
     bits: Vec<u32>,
     pub(super) counts: ReachCounts,
     pub(super) cached_unknown_procedural_surfaces: FastMap<i64, Option<f64>>,
@@ -444,6 +445,7 @@ impl ReachableBits {
     pub(super) fn new(view: &RecordTableView, neutral: bool) -> Self {
         Self {
             neutral,
+            unit: false,
             bits: vec![0_u32; view.indices.len()],
             counts: ReachCounts::default(),
             cached_unknown_procedural_surfaces: FastMap::default(),
@@ -456,7 +458,7 @@ impl ReachableBits {
     #[cfg(test)]
     pub(super) fn from_reachable(view: &RecordTableView, reach: &super::Reachable) -> Self {
         let mut out = Self::new(view, reach.neutral);
-        let mark_set = |out: &mut Self, set: &super::FastSet<i64>, flag: u32| {
+        let mark_set = |out: &mut Self, set: &crate::fast_hash::FastSet<i64>, flag: u32| {
             for &idx in set {
                 if let Some(pos) = view.pos_of(idx) {
                     out.insert(pos, flag);

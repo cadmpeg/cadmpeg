@@ -9,11 +9,12 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
-use crate::surface::{unique_surface_parameter, SurfaceKind};
+use crate::surface::SurfaceKind;
 
 use super::super::coverage::source_section_ref;
-use super::super::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use super::super::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use super::super::sweep::nurbs::rolling_ball_fillet_nurbs_surface;
+use crate::uniqueness::UniqueById;
 
 /// Transfer decoded `fillet_srf` (`0x29`) visible surface rows as rational
 /// rolling-ball NURBS surfaces.
@@ -24,12 +25,13 @@ pub(in super::super) fn transfer_fillet_surfaces(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
+    let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let mut transferred = 0;
     for row in crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id) {
         if row.kind != SurfaceKind::Fillet {
             continue;
         }
-        let Some(record) = unique_surface_parameter(&scan.surfaces.parameters, row.id) else {
+        let Some(record) = parameters.get(row.id) else {
             continue;
         };
         let Some(carrier) = record.positional_fillet_carrier() else {
@@ -39,7 +41,7 @@ pub(in super::super) fn transfer_fillet_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+        if source_carriers.holds_surface(&id) {
             continue;
         }
         let Some(nurbs) = rolling_ball_fillet_nurbs_surface(ctx, carrier)? else {
@@ -55,7 +57,7 @@ pub(in super::super) fn transfer_fillet_surfaces(
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: source_section_ref(scan, row.offset),
                 offset: row.offset,
                 tag: annotation_kind,

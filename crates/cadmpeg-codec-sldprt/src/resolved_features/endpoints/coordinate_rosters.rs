@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Immutable source markers and lazy owner-specific coordinate rosters.
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::records::{SketchInputEntity, SketchInputKind};
+use crate::resolved_features::sketch_lists::SketchRecordLists;
 
 type OwnerRows<'a> = HashMap<Option<&'a str>, Vec<&'a SketchInputEntity>>;
 
@@ -20,24 +20,41 @@ fn has_coordinates(marker: &SketchInputEntity) -> bool {
         )
 }
 
-pub(in crate::resolved_features) struct CoordinateRosters<'markers, 'a> {
-    markers: Cow<'markers, [&'a SketchInputEntity]>,
+pub(in crate::resolved_features) struct CoordinateRosters<'lists, 'a> {
+    markers: Vec<&'a SketchInputEntity>,
+    lists: &'lists SketchRecordLists,
+    by_offset: HashMap<u64, &'a SketchInputEntity>,
     rows: RefCell<[Option<OwnerRows<'a>>; 2]>,
 }
-impl<'markers, 'a> CoordinateRosters<'markers, 'a> {
-    pub(in crate::resolved_features) fn new(markers: Vec<&'a SketchInputEntity>) -> Self {
+impl<'lists, 'a> CoordinateRosters<'lists, 'a> {
+    pub(in crate::resolved_features) fn new(
+        markers: Vec<&'a SketchInputEntity>,
+        lists: &'lists SketchRecordLists,
+    ) -> Self {
         Self {
-            markers: Cow::Owned(markers),
+            by_offset: markers
+                .iter()
+                .map(|marker| (marker.offset(), *marker))
+                .collect(),
+            markers,
+            lists,
             rows: RefCell::new([None, None]),
         }
     }
-    pub(in crate::resolved_features) fn borrowed(
-        markers: &'markers [&'a SketchInputEntity],
-    ) -> Self {
-        Self {
-            markers: Cow::Borrowed(markers),
-            rows: RefCell::new([None, None]),
-        }
+
+    /// The markers with coordinates on the two point records that the record of
+    /// `curve` names ([`SketchRecordLists::curve_points`]).
+    pub(in crate::resolved_features) fn stated_points(
+        &self,
+        payload: &[u8],
+        curve: &SketchInputEntity,
+    ) -> Option<[Option<&'a SketchInputEntity>; 2]> {
+        let offset = usize::try_from(curve.offset()).ok()?;
+        let points = self.lists.curve_points(payload, offset)?;
+        Some(points.map(|point| {
+            let marker = *self.by_offset.get(&u64::try_from(point?).ok()?)?;
+            has_coordinates(marker).then_some(marker)
+        }))
     }
 }
 impl<'a> std::ops::Deref for CoordinateRosters<'_, 'a> {
@@ -56,6 +73,14 @@ impl<'a, 'r> IntoIterator for &'r CoordinateRosters<'_, 'a> {
 
 pub(in crate::resolved_features) trait CoordinateRosterSource<'a> {
     fn markers(&self) -> &[&'a SketchInputEntity];
+    /// The ends that the record of `curve` states: both, or none where one of
+    /// its point records gives no coordinates. `None` where the record states
+    /// no ends.
+    fn stated_ends(
+        &self,
+        payload: &[u8],
+        curve: &SketchInputEntity,
+    ) -> Option<Vec<&'a SketchInputEntity>>;
     fn with_roster<T>(
         &self,
         owner: &SketchInputEntity,
@@ -66,6 +91,9 @@ pub(in crate::resolved_features) trait CoordinateRosterSource<'a> {
 impl<'a, S: AsRef<[&'a SketchInputEntity]> + ?Sized> CoordinateRosterSource<'a> for S {
     fn markers(&self) -> &[&'a SketchInputEntity] {
         self.as_ref()
+    }
+    fn stated_ends(&self, _: &[u8], _: &SketchInputEntity) -> Option<Vec<&'a SketchInputEntity>> {
+        None
     }
     fn with_roster<T>(
         &self,
@@ -85,6 +113,16 @@ impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
     fn markers(&self) -> &[&'a SketchInputEntity] {
         &self.markers
     }
+    fn stated_ends(
+        &self,
+        payload: &[u8],
+        curve: &SketchInputEntity,
+    ) -> Option<Vec<&'a SketchInputEntity>> {
+        Some(match self.stated_points(payload, curve)? {
+            [Some(first), Some(second)] => vec![first, second],
+            _ => Vec::new(),
+        })
+    }
     fn with_roster<T>(
         &self,
         owner: &SketchInputEntity,
@@ -95,7 +133,7 @@ impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
         let index = usize::from(complete);
         let owners = rows[index].get_or_insert_with(|| {
             let mut owners: OwnerRows<'a> = HashMap::new();
-            for &marker in self.markers.iter() {
+            for &marker in &self.markers {
                 if !complete && !has_coordinates(marker) {
                     continue;
                 }

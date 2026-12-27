@@ -12,13 +12,13 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::{creates_body, effect, targets_of};
 use crate::body_records::{design_records, DesignBody};
-use crate::extents::{create_body, named_of_class, slot};
-use crate::features::{feature_id, part_functions, Listed};
+use crate::extents::{create_body, extrude_profile_shift, named_of_class, slot};
+use crate::feature_list::{feature_id, part_functions, Listed};
 use crate::layout::cutout_target_slot;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{picked_bodies, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{extrusion_profiles, LOFT_SECTION_STRIDE};
+use crate::sketches::extrusion_profiles;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Operand {
@@ -34,13 +34,9 @@ fn operand(
     end: usize,
 ) -> (Operand, bool) {
     let read = || -> Option<(Operand, bool)> {
-        let later = extrusion_profiles(cluster, types, object, end)
-            .ok()?
-            .len()
-            .checked_sub(1)?;
-        let after = later
-            .checked_mul(LOFT_SECTION_STRIDE)?
-            .checked_add(cutout_target_slot::TARGET)?;
+        let profiles = extrusion_profiles(cluster, types, object, end).ok()?;
+        let shift = extrude_profile_shift(profiles.len())?;
+        let after = shift.checked_add(cutout_target_slot::TARGET)?;
         let id = slot(object, end, after).ok()?;
         let operand = if id == 0 {
             Operand::Empty
@@ -48,7 +44,7 @@ fn operand(
             let proxy = named_of_class(cluster, types, id, "target body", PROXY_CLASS).ok()?;
             Operand::Bodies(picked_bodies(proxy.bytes)?)
         };
-        Some((operand, later > 0))
+        Some((operand, shift > 0))
     };
     read().unwrap_or((Operand::Unread, false))
 }

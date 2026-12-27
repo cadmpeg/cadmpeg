@@ -17,6 +17,7 @@ use cadmpeg_ir::units::NonzeroVector;
 
 use super::super::geometry::GeometryData;
 use super::super::{decode_text, named_parameter, representation, RecordExt, ValueExt};
+use super::qualifications::{Qualification, Qualifications};
 use super::{introduced, is_dimension_name, pmi_id};
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -84,6 +85,8 @@ pub(super) struct Statements {
     directions: BTreeMap<u64, NonzeroVector<3>>,
     formats: BTreeMap<u64, String>,
     qualifiers: BTreeSet<String>,
+    /// The measures that the qualifiers of the dimension qualify.
+    measures: BTreeSet<u64>,
 }
 
 impl Statements {
@@ -106,6 +109,19 @@ impl Statements {
         }
     }
 
+    /// Claims each `MEASURE_QUALIFICATION` whose qualifiers are read.
+    pub(super) fn claim_qualifications(
+        &self,
+        qualifications: &Qualifications<'_>,
+        typed: &mut HashSet<u64>,
+    ) {
+        let measures = self.measures.iter();
+        for qualification in measures.filter_map(|id| qualifications.get(id)).flatten() {
+            qualification.claim(typed);
+        }
+    }
+
+    /// The qualifier that the dimension is theoretically exact.
     pub(super) fn theoretical(&self) -> Option<&str> {
         let mut qualifiers = self.qualifiers.iter().map(String::as_str);
         qualifiers.find(|qualifier| pmi_words::is_theoretical(qualifier))
@@ -208,6 +224,7 @@ impl Statements {
 pub(super) struct StatementReader<'a, 'b> {
     pub(super) exchange: &'a Exchange,
     pub(super) geometry: &'a GeometryData,
+    pub(super) qualifications: &'a Qualifications<'a>,
     pub(super) typed: &'b mut HashSet<u64>,
     pub(super) losses: &'b mut Vec<LossNote>,
 }
@@ -294,7 +311,21 @@ impl StatementReader<'_, '_> {
             };
             if record.partial("AXIS2_PLACEMENT_3D").is_some() {
                 self.orientation(item, target);
-            } else if let Some(qualified) = record.partial("QUALIFIED_REPRESENTATION_ITEM") {
+            } else {
+                let own = record
+                    .partial("QUALIFIED_REPRESENTATION_ITEM")
+                    .and_then(|qualified| qualified.parameters.last())
+                    .and_then(ValueExt::list)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(ValueExt::reference);
+                let added = self.qualifications.get(&item).into_iter().flatten();
+                let qualifiers = own
+                    .chain(added.flat_map(Qualification::qualifiers))
+                    .collect::<Vec<_>>();
+                if qualifiers.is_empty() {
+                    continue;
+                }
                 let name = super::measure_item_name(item, record, exchange, self.losses)
                     .map(|name| name.trim().to_ascii_lowercase());
                 let limit = match name.as_deref() {
@@ -302,11 +333,11 @@ impl StatementReader<'_, '_> {
                     Some("upper limit") => Some("maximum"),
                     _ => None,
                 };
-                let qualifiers = qualified.parameters.last();
-                for qualifier in qualifiers.and_then(ValueExt::list).unwrap_or_default() {
-                    if let Some(qualifier) = qualifier.reference() {
-                        self.qualifier(qualifier, limit, target);
-                    }
+                if limit.is_none() {
+                    target.measures.insert(item);
+                }
+                for qualifier in qualifiers {
+                    self.qualifier(qualifier, limit, target);
                 }
             }
         }

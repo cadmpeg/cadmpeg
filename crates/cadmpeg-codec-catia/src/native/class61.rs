@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete counted class-0x61 allocation rosters and occurrence bits.
 
+use crate::families::b2::records::packed_roster;
 #[cfg(test)]
 use crate::native::test_only::require_ordered_records;
 use cadmpeg_core::decode::u64_from_index;
@@ -46,69 +47,6 @@ struct Class61Wire {
     zero_prefix: bool,
     roster_control: u8,
     members: Vec<Class61Member>,
-}
-
-struct PackedRoster<'a> {
-    count: usize,
-    zero_prefix: bool,
-    packed: &'a [u8],
-}
-
-impl PackedRoster<'_> {
-    fn control(&self) -> u8 {
-        self.packed[0] & 0x0f
-    }
-
-    fn member_bit(&self, index: usize) -> bool {
-        let bit = index + 4;
-        self.packed[bit / 8] & (1 << (bit % 8)) != 0
-    }
-}
-
-fn packed_roster(payload: &[u8]) -> Option<PackedRoster<'_>> {
-    if payload.len() > usize::from(u8::MAX) {
-        return None;
-    }
-    let count = usize::from(payload.first()?.checked_sub(0x80)?);
-    if count == 0 {
-        return None;
-    }
-    let mut at = 1;
-    for _ in 0..count {
-        allocation_reference(payload, &mut at)?;
-    }
-    let width = (count + 4).div_ceil(8);
-    let tail = payload.get(at..)?;
-    let zero_prefix = tail.len() == width + 2 && tail.first() == Some(&0);
-    let tail = if zero_prefix { tail.get(1..)? } else { tail };
-    let (&terminal, packed) = tail.split_last()?;
-    let used_last_bits = (count + 4) % 8;
-    if terminal != 0x03
-        || packed.len() != width
-        || used_last_bits != 0 && packed.last()? >> used_last_bits != 0
-    {
-        return None;
-    }
-    Some(PackedRoster {
-        count,
-        zero_prefix,
-        packed,
-    })
-}
-
-pub(crate) fn singleton_face_orientation_bit(
-    bytes: &[u8],
-    record: &ConsolidatedRecord,
-) -> Option<bool> {
-    if record.family() != ConsolidatedFamily::B
-        || record.class() != 0x61
-        || record.flag() != ConsolidatedFrameFlag::Flag03
-    {
-        return None;
-    }
-    let payload = bytes.get(record.payload()?)?;
-    let roster = packed_roster(payload)?;
-    (roster.count == 1 && roster.control() == 3).then(|| roster.member_bit(0))
 }
 
 fn valid_payload(record: &CatiaConsolidatedClass61Record) -> bool {

@@ -88,7 +88,7 @@ fn tokens(source: &str) -> Reading<Vec<Token>> {
         } else {
             return Err(refused());
         }
-        if out.len() > crate::reader::ROWS * 16 {
+        if out.len() > crate::archive::ROWS * 16 {
             return Err("the stored query exceeds the row limit".into());
         }
     }
@@ -159,7 +159,7 @@ impl Parser {
                 self.expect(';')?;
                 let size = json::to_vec(&value).map_err(|_| refused())?.len();
                 if self.vars.insert(name, (value, size)).is_some()
-                    || self.vars.len() > crate::reader::ROWS
+                    || self.vars.len() > crate::archive::ROWS
                 {
                     return Err(refused());
                 }
@@ -183,7 +183,7 @@ impl Parser {
 
     fn expression(&mut self, depth: usize) -> Reading<Value> {
         self.nodes += 1;
-        if depth > 64 || self.nodes > crate::reader::ROWS {
+        if depth > 64 || self.nodes > crate::archive::ROWS {
             return Err("the stored query exceeds the nesting or row limit".into());
         }
         let token = self.peek().cloned().ok_or_else(refused)?;

@@ -4,6 +4,8 @@
 pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod chain;
+mod face_extend;
+mod limit_point;
 mod opposed_normal;
 mod other_component;
 pub(super) mod profile_place;
@@ -190,12 +192,11 @@ pub(super) fn extrude(
     }
     unused(prologue, &measures, &faces, source);
     at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
-    if let Some(Span::Between { start, end }) = &span {
-        if [start, end]
-            .iter()
-            .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
-        {
+    if let Some(span) = &mut span {
+        if ends_at_geometry(span) {
             match extent_word(prologue) {
+                Some(word)
+                    if face_extend::state(prologue, word, faces.end(), span, source, losses) => {}
                 Some(word) => {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:extent_word"),
@@ -207,7 +208,7 @@ pub(super) fn extrude(
         }
     }
     let draft = draft(
-        prologue,
+        span.as_ref(),
         &measures,
         sides,
         origin == Some(ExtrudeOrigin::ProfilePlane),
@@ -330,7 +331,7 @@ fn walls_behind_opaque_word(
 fn type_version(source: &Source<'_>) -> Option<u32> {
     let scope = source.scope;
     let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = cadmpeg_f3d_native::ids::decode_identity_key_component(stream)?;
+    let entry = cadmpeg_core::text::percent_decoded(stream)?;
     let record = u64::from(scope.record_index);
     let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
         row.type_guid
@@ -740,6 +741,15 @@ pub(super) fn plane(
     ))
 }
 
+fn ends_at_geometry(span: &Span<Length>) -> bool {
+    let Span::Between { start, end } = span else {
+        return false;
+    };
+    [start, end]
+        .iter()
+        .any(|limit| matches!(***limit, Limit::ToGeometry { .. } | Limit::ToPoint(_)))
+}
+
 fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
     match prologue {
         DesignExtrudePrologue::ReferenceAware {
@@ -799,11 +809,7 @@ fn extent(
                         .note(unstated_measure_message(source.feature)),
                 );
             }
-            let span = Span::Symmetric {
-                amount,
-                measure,
-                limit: None,
-            };
+            let span = Span::symmetric_partial(amount, measure);
             (Some(span), Sides::Symmetric)
         }
         StoredExtent::Between { start, end, sides } => {
@@ -902,6 +908,12 @@ fn to_group(
             }
         }
         return Limit::ToPlane(plane);
+    }
+    if let Some(point) = limit_point::read(group, source) {
+        if let Some(offset) = offset {
+            keep_offset(side, offset, native_options, source);
+        }
+        return Limit::ToPoint(point.construction());
     }
     let mut target = source.members(Some(group), TARGET);
     let limited = other_component::FaceLimit::Side(side);
@@ -1057,6 +1069,15 @@ fn origin(
                 }
             }
             return Some(ExtrudeOrigin::Plane(plane));
+        }
+        if stored.is_none() {
+            if let Some(point) = limit_point::read(group, source) {
+                losses.push(F3dLossCode::FeatureExtrudeStartPointAssumed.note(format!(
+                    "Extrude {} is assumed to start in the plane through the point that its start group selects, parallel to the profile plane (DR-480).",
+                    source.feature
+                )));
+                return Some(ExtrudeOrigin::Point(point.construction()));
+            }
         }
     }
     let cosine = match faces.start[..] {
@@ -1377,7 +1398,7 @@ fn regions_without_holes(profile: &OrderedSelection) -> bool {
 }
 
 fn draft(
-    prologue: DesignExtrudePrologue,
+    span: Option<&Span<Length>>,
     measures: &Measures,
     sides: Sides,
     from_profile: bool,
@@ -1386,29 +1407,27 @@ fn draft(
 ) -> Option<ExtrudeDraft> {
     let [first, second] = measures.tapers.each_ref().map(Option::as_ref);
     first.or(second)?;
-    let ends = match sides {
-        Sides::One if second.is_none() => Some([first, None]),
-        Sides::Symmetric if second.is_none() => Some(match prologue.extent() {
-            Some(DesignExtrudeExtent::SymmetricThroughAll) => [first, first],
-            _ => [first, None],
-        }),
-        Sides::Two | Sides::Ahead { last: 0 } => Some([first, second]),
-        Sides::Second => Some([second, None]),
-        Sides::Ahead { .. } => Some([second, first]),
-        Sides::One | Sides::Symmetric | Sides::Same => None,
+    let (ends, symmetric) = match sides {
+        Sides::One if second.is_none() => (Some([first, None]), false),
+        Sides::Symmetric if second.is_none() => (Some([first, None]), true),
+        Sides::Two | Sides::Ahead { last: 0 } => (Some([first, second]), false),
+        Sides::Second => (Some([second, None]), false),
+        Sides::Ahead { .. } => (Some([second, first]), false),
+        Sides::One | Sides::Symmetric | Sides::Same => (None, false),
     };
     if ends.is_none() {
         source.unstated("the taper");
     }
     if let Some([end, start]) = ends.filter(|_| from_profile) {
         let angle = |taper: Option<&Measure>| taper.and_then(|taper| taper.angle(-1.0));
-        return Some(ExtrudeDraft {
-            end: angle(end),
-            start: angle(start),
-            neutral: Some(DraftNeutral::Origin),
-            holes: Some(HoleDraft::WithRegion),
-        })
-        .filter(|draft| draft.end.is_some() || draft.start.is_some());
+        return ExtrudeDraft::for_span(
+            span,
+            angle(end),
+            angle(start),
+            symmetric,
+            Some(DraftNeutral::Origin),
+            Some(HoleDraft::WithRegion),
+        );
     }
     for (taper, key) in [
         (first, cadmpeg_ir::codec_name!("f3d:TaperAngle")),

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Build IR and diagnostics from an NX native container.
 //!
-//! [`scan`] parses the container and inflates its embedded streams. [`decode`]
-//! converts supported analytic and NURBS carriers to millimetres, resolves
-//! supported topology, preserves each Parasolid stream as an unknown record, and
-//! returns a decode body describing incomplete transfer; the sealed wrapper stamps
-//! the classification onto the report. Partition and deltas streams are both
-//! decoded; callers must use the report to account for unresolved active-face
-//! selection and other loss.
+//! [`crate::scan::scan`] parses the container and inflates its embedded
+//! streams. [`decode`] converts supported analytic and NURBS carriers to
+//! millimetres, resolves supported topology, preserves each Parasolid stream as
+//! an unknown record, and returns a decode body describing incomplete transfer;
+//! the sealed wrapper stamps the classification onto the report. Partition and
+//! deltas streams are both decoded; callers must use the report to account for
+//! unresolved active-face selection and other loss.
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
@@ -23,17 +23,17 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::container::{self, Container, EntryContent};
+use crate::container::{self, EntryContent};
 use crate::loss::NxLossCode;
 use crate::native::operation::History;
 use crate::native::TypedNative;
-use crate::parasolid::{self, Stream, StreamKind};
+use crate::parasolid;
+use crate::scan::{scan, Scan};
 
 mod build;
 mod current_bodies;
 pub(crate) mod design_v11;
 pub(crate) mod emit;
-pub(crate) mod ids;
 pub(crate) mod report;
 mod selection;
 mod xt_host;
@@ -41,34 +41,6 @@ mod xt_host;
 use build::try_decode_geometry;
 use cadmpeg_parasolid::xt::project::retain_live_annotations;
 use emit::{source_meta, unknown_stream};
-
-pub(crate) struct Scan<'a> {
-    pub(crate) container: Container<'a>,
-    pub(crate) streams: Vec<Stream>,
-}
-
-impl Scan<'_> {
-    pub(super) fn count(&self, kind: StreamKind) -> usize {
-        self.streams.iter().filter(|s| s.kind() == kind).count()
-    }
-
-    pub(super) fn has_parasolid(&self) -> bool {
-        self.streams.iter().any(|s| s.kind().is_parasolid())
-    }
-}
-
-pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'a>, CodecError> {
-    let (container, streams) = if container::looks_like_nx(root.window()) {
-        let container = container::scan_bytes(root.window())?;
-        let streams = parasolid::extract_streams(ctx, root, &container)?;
-        (container, streams)
-    } else {
-        let (container, part) = container::scan_legacy(ctx, root)?;
-        let streams = parasolid::extract_legacy_streams(ctx, part)?;
-        (container, streams)
-    };
-    Ok(Scan { container, streams })
-}
 
 pub(crate) fn decode<'a>(
     ctx: &DecodeContext<'a>,
@@ -281,7 +253,7 @@ fn give_up_bounded_om_entries(
         .named(entry.name.clone())
         .in_stream(cadmpeg_ir::stream_name!("nx:container"));
         let part = ctx.give_up_part(
-            within_retained_ceiling(ctx, part, bytes.len()),
+            container::within_retained_ceiling(ctx, part, bytes.len()),
             Cause::Undecoded,
             CodecError::NotImplemented(why),
         )?;
@@ -291,26 +263,9 @@ fn give_up_bounded_om_entries(
     Ok(())
 }
 
-pub(crate) fn within_retained_ceiling<'a>(
-    ctx: &DecodeContext<'_>,
-    part: Part<'a>,
-    length: usize,
-) -> Part<'a> {
-    let length = cadmpeg_core::decode::u64_from_index(length);
-    let available = ctx.retained_bytes_available();
-    if length <= available {
-        return part;
-    }
-    part.digest_only().costing(format!(
-        "the session's retained-byte ceiling, with the caller's max_retained_bytes of {}, \
-         leaves {available} bytes for its {length} bytes, so the part keeps their length and \
-         digest",
-        ctx.policy().limits.max_retained_bytes
-    ))
-}
-
 fn report_untransferred_streams(scan: &Scan, body: &mut DecodeBody, typed_native: TypedNative) {
-    let (control_count, classified_control_count) = offset_store_control_counts(&scan.container);
+    let (control_count, classified_control_count) =
+        crate::scan_notes::offset_store_control_counts(&scan.container);
     if classified_control_count != control_count {
         body.losses.push(NxLossCode::OffsetStoreControlUntyped.note(format!(
                 "{} of {control_count} bounded offset-store control block(s) have no admitted complete grammar.",
@@ -343,26 +298,6 @@ fn report_untransferred_streams(scan: &Scan, body: &mut DecodeBody, typed_native
                 )));
         }
     }
-}
-
-pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usize) {
-    let mut total = 0;
-    let mut classified = 0;
-    for (_, section) in container.indexed_om_sections() {
-        let Some((control, _, records)) = section.as_offset_only() else {
-            continue;
-        };
-        total += 1;
-        if crate::om::offset_store_control_form(
-            control.bytes,
-            records.first().map(|record| record.bytes),
-        )
-        .is_some()
-        {
-            classified += 1;
-        }
-    }
-    (total, classified)
 }
 
 struct MetadataIr {

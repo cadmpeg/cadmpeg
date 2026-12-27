@@ -79,7 +79,11 @@ fn cut(profiles: Vec<Vec<Member2d>>, assumed: bool) {
 
 #[test]
 fn cutout_combination_settles_three_nested_levels_in_any_order() {
-    for radii in [[0.01, 0.006, 0.002], [0.002, 0.01, 0.006], [0.006, 0.002, 0.01]] {
+    for radii in [
+        [0.01, 0.006, 0.002],
+        [0.002, 0.01, 0.006],
+        [0.006, 0.002, 0.01],
+    ] {
         cut(radii.map(|r| circle(0.0, r)).into(), false);
     }
     cut(
@@ -143,7 +147,11 @@ fn cutout_combination_keeps_assumptions_for_touching_shared_or_more_crossings() 
         cut(vec![rectangle([0.0, 0.0], [0.02, 0.01]), other], true);
     }
     cut(
-        vec![circle(0.0, 0.003), circle(0.003, 0.003), circle(0.006, 0.002)],
+        vec![
+            circle(0.0, 0.003),
+            circle(0.003, 0.003),
+            circle(0.006, 0.002),
+        ],
         true,
     );
     cut(
@@ -159,7 +167,7 @@ fn cutout_combination_keeps_assumptions_for_touching_shared_or_more_crossings() 
 fn cutout_combination_keeps_assumptions_for_other_functions_and_curve_forms() {
     let nested = [(xy(), circle(0.0, 0.003)), (xy(), circle(0.0, 0.001))];
     check("JMProtrusionFunction", &nested, true);
-    check(crate::features::SHEET_CUTOUT_FUNCTION, &nested, true);
+    check(crate::feature_list::SHEET_CUTOUT_FUNCTION, &nested, true);
     let ellipse = vec![Member2d::EllipticalArc(
         [0.0, 0.0, 0.004, 0.0, 0.5, 0.0, std::f64::consts::TAU],
         0,
@@ -242,7 +250,10 @@ fn cutout_combination_preserves_profile_set_islands_and_crossing_union() {
         let arrangement = Arrangement::new(&design.sketch_entities, &sketch.id).unwrap();
         let taken = arrangement.taken_in(&extrude.profile, sketch).unwrap();
         assert_eq!(
-            taken.iter().map(std::collections::BTreeSet::len).sum::<usize>(),
+            taken
+                .iter()
+                .map(std::collections::BTreeSet::len)
+                .sum::<usize>(),
             faces
         );
         let indices = taken

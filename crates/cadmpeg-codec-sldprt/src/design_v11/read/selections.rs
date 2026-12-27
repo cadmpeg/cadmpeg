@@ -7,7 +7,7 @@ use std::ops::Range;
 use super::Read;
 use crate::carchive::declaration::schema_one_declarations;
 use crate::carchive::PatternSeeds;
-use crate::container::{configuration_index, ContainerScan};
+use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::loss::SldprtLossCode;
 use crate::records::{
     self, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
@@ -22,6 +22,7 @@ use crate::resolved_features::projections::{
     chamfer_record_edges, operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
 use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
+use crate::resolved_features::selections::{component_vector_at, component_vector_markers};
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
@@ -29,7 +30,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
-use super::super::units::is_configuration;
 
 const UNTRIM_PERCENTAGES: std::ops::RangeInclusive<f64> = 1.0..=100.0;
 
@@ -394,6 +394,24 @@ impl Read<'_> {
         exact.plane_references(&self.lane(held)?.id, &record.name)
     }
 
+    /// The reference that places the point `record`.
+    pub(in crate::design_v11) fn point_reference(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedPoint> {
+        self.held(record, |exact, lane, span| {
+            exact.point_reference(&lane.id, span)
+        })
+    }
+
+    /// What the object of the fill pattern `record` holds.
+    pub(in crate::design_v11) fn fill(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedFill> {
+        self.held(record, |exact, lane, span| exact.fill(&lane.id, span))
+    }
+
     pub(in crate::design_v11) fn mirror_plane(
         &self,
         record: &records::Feature,
@@ -499,6 +517,18 @@ impl Read<'_> {
         let mut children = lanes.map(|lane| exact.children(&lane.id, number));
         let children = children.find(|children| !children.is_empty());
         children.unwrap_or_default().to_vec()
+    }
+
+    /// What the components of the object of `record` name, in stream order. `None` where the walk
+    /// did not read one of them.
+    pub(in crate::design_v11) fn walked_components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let read = spans.iter().map(|span| exact.entities_in(&lane.id, span));
+        Some(read.collect::<Option<Vec<_>>>()?.concat())
     }
 
     pub(in crate::design_v11) fn walked_faces(
@@ -1039,44 +1069,26 @@ fn collect_lane_sketch_plane_markers(
     markers
 }
 
-fn face_ref_header_at(payload: &[u8], h: usize) -> bool {
-    payload.get(h..h + 12).is_some_and(|head| {
-        head[..8] == [1, 0, 0, 0, 0, 0, 0, 0]
-            && cadmpeg_core::decode::View::u32_le_at(head, 8)
-                .is_some_and(|count| (1..=64).contains(&count))
-    })
-}
-
 fn post_stop_plane_face_markers(
     lane: &FeatureInputLane,
     start: usize,
     end: usize,
     classes: Option<&HashMap<u16, String>>,
 ) -> Vec<usize> {
-    const MARKER: &[u8; 16] = &crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
     const PLANE_LOOKBACK: usize = 450;
     const INLINE_FACE_REF: &[u8] = b"\xff\xff\x01\x00\x0b\x00moFaceRef_c";
     const REFPLN_TRAILER: &[u8] = &[1, 0, 0, 0, 0, 0, 0, 0];
     let payload = &lane.native_payload;
     let slice_end = end.min(payload.len());
-    if start >= slice_end || slice_end - start < MARKER.len() {
-        return Vec::new();
-    }
     let mut markers = Vec::new();
-    let mut at = start;
-    while at + MARKER.len() <= slice_end {
-        let Some(rel) = payload[at..slice_end]
-            .windows(MARKER.len())
-            .position(|window| window == MARKER.as_slice())
-        else {
-            break;
-        };
-        let marker = at + rel;
-        at = marker + 1;
+    for marker in component_vector_markers(payload, start..slice_end) {
         let Some(h) = marker.checked_sub(20) else {
             continue;
         };
-        if h < start || !face_ref_header_at(payload, h) {
+        if h < start
+            || payload.get(h..h + 8) != Some(&[1, 0, 0, 0, 0, 0, 0, 0])
+            || component_vector_at(payload, marker).is_none()
+        {
             continue;
         }
         let inline_face_ref = h >= start + INLINE_FACE_REF.len()
@@ -1210,6 +1222,22 @@ fn chain_curves<'l>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_test_support::bytes::push_fields;
+
+    #[test]
+    fn a_sketch_plane_face_of_more_than_64_cells_is_marked() {
+        let mut payload = vec![0; 24];
+        push_fields(&mut payload, "ff*12 00*16 u16:0x8032 u64:1");
+        for value in [70u32, 0x0200, 0] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        let marker = payload.len();
+        payload.extend(crate::layout::identity_reference_header::MARKER_VALUE);
+        payload.resize(marker + 18 + 70 * 20, 0);
+        let lane = crate::test_support::records::feature_lane("lane", payload);
+        let end = lane.native_payload.len();
+        assert_eq!(post_stop_plane_face_markers(&lane, 0, end, None), [marker]);
+    }
 
     #[test]
     fn path_hops_require_matching_components_and_consistent_faces() {

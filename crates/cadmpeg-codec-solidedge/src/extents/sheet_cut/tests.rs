@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::shared::SheetCutNormal;
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::NativeOption;
 
-use crate::features::SHEET_CUTOUT_FUNCTION;
+use crate::feature_list::SHEET_CUTOUT_FUNCTION;
 use crate::test_support::sheet_cutout::sheet_cutout_document;
 use crate::test_support::Slot;
 use crate::SolidEdgeCodec;

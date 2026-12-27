@@ -12,7 +12,7 @@ use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
 use cadmpeg_ir::ids::OccurrenceId;
 
 use super::super::occurrence_id;
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::test_support::decode;
 use crate::test_support::{
     assembly_pattern_document, assembly_pattern_document_named, AssemblyPatternSpec, CopySpec,
