@@ -901,6 +901,59 @@ fn support_closed_axes(
     }
 }
 
+/// Candidate interior seed slightly off the ends of the non-periodic axis of a
+/// NURBS surface periodic along the cross axis. A coarse-grid seed near a
+/// collapsed pole can land directly on the pole where the periodic partial
+/// vanishes and the remaining partial can be orthogonal to the target meridian;
+/// retrying from the closest point on a small interior ring enters the smooth
+/// basin while keeping the caller's exact `fit_tolerance` check.
+fn pole_ring_retry_seed(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    point: Point3,
+    domains: [Option<[f64; 2]>; 2],
+) -> Result<Option<Point2>, CodecError> {
+    const POLE_SEED_OFFSET_FRACTION: f64 = 0.02;
+    const POLE_RING_SAMPLES: u32 = 8;
+
+    let periodic = [nurbs.u_periodic(), nurbs.v_periodic()];
+    let mut best: Option<(f64, Point2)> = None;
+    for q_axis in 0..2 {
+        let p_axis = 1 - q_axis;
+        if !periodic[p_axis] {
+            continue;
+        }
+        let (Some([q0, q1]), Some([p0, p1])) = (domains[q_axis], domains[p_axis]) else {
+            continue;
+        };
+        let q_span = q1 - q0;
+        let p_span = p1 - p0;
+        if !(q_span.is_finite() && p_span.is_finite() && q_span > 0.0 && p_span > 0.0) {
+            continue;
+        }
+        let offset = POLE_SEED_OFFSET_FRACTION * q_span;
+        for q_seed in [q0 + offset, q1 - offset] {
+            for step in 0..POLE_RING_SAMPLES {
+                let p_seed = p0 + p_span * f64::from(step) / f64::from(POLE_RING_SAMPLES);
+                let mut uv = [0.0; 2];
+                uv[q_axis] = q_seed;
+                uv[p_axis] = p_seed;
+                let Some(evaluated) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, nurbs, uv[0], uv[1]),
+                )?)?
+                else {
+                    continue;
+                };
+                let distance = evaluated.get().distance(point);
+                if distance.is_finite() && best.is_none_or(|(best_dist, _)| distance < best_dist) {
+                    best = Some((distance, Point2::new(uv[0], uv[1])));
+                }
+            }
+        }
+    }
+    Ok(best.map(|(_, uv)| uv))
+}
+
 /// The parameters of `points` on `support`, with the largest distance of a
 /// point from its place there.
 fn invert_model_points_on_solved(
@@ -951,22 +1004,21 @@ fn invert_model_points_on_solved(
                     apart,
                 )));
             }
-            let domain_spans = [
+            let domains = [
                 cadmpeg_ir::eval::nurbs_domain_knots(
                     nurbs.u_degree(),
                     nurbs.u_knots(),
                     nurbs.u_count(),
                 )
-                .or(stated[0])
-                .map(|[a, b]| (b - a).abs()),
+                .or(stated[0]),
                 cadmpeg_ir::eval::nurbs_domain_knots(
                     nurbs.v_degree(),
                     nurbs.v_knots(),
                     nurbs.v_count(),
                 )
-                .or(stated[1])
-                .map(|[a, b]| (b - a).abs()),
+                .or(stated[1]),
             ];
+            let domain_spans = domains.map(|domain| domain.map(|[a, b]| (b - a).abs()));
             let mut uvs = Vec::with_capacity(points.len());
             let mut partials = Vec::with_capacity(points.len());
             let mut cache = cadmpeg_ir::eval::NurbsSurfaceNearPointCache::new(nurbs);
@@ -1025,6 +1077,20 @@ fn invert_model_points_on_solved(
                         .filter(|(_, evaluated, _)| {
                             evaluated.get().distance(point) <= fit_tolerance
                         });
+                }
+                if found.is_none() {
+                    if let Some(retry_seed) = pole_ring_retry_seed(ctx, nurbs, point, domains)? {
+                        found =
+                            cadmpeg_ir::eval::nurbs_surface_parameter_and_partials_near_point_cached(
+                                EvaluationAdmission::Decode(ctx),
+                                &mut cache,
+                                point,
+                                Some(retry_seed),
+                            )?
+                            .filter(|(_, evaluated, _)| {
+                                evaluated.get().distance(point) <= fit_tolerance
+                            });
+                    }
                 }
                 let Some((parameters, evaluated, foot_partials)) = found else {
                     return Ok(None);
@@ -1265,6 +1331,203 @@ fn unwrap_recovered_uv(
     Some(unwrapped)
 }
 
+fn support_axis_bounds(support: &TrimmedSupport<'_, '_>, axis: usize) -> Option<[f64; 2]> {
+    match support.geometry.solved() {
+        Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+            let knots = if axis == 0 {
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    nurbs.u_degree(),
+                    nurbs.u_knots(),
+                    nurbs.u_count(),
+                )
+            } else {
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    nurbs.v_degree(),
+                    nurbs.v_knots(),
+                    nurbs.v_count(),
+                )
+            };
+            knots.or(support.stated[axis])
+        }
+        Some(SolvedSurfaceGeometry::Sphere(_)) => Some(if axis == 0 {
+            [0.0, std::f64::consts::TAU]
+        } else {
+            [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2]
+        }),
+        _ => support.stated[axis],
+    }
+}
+
+fn eval_support_point(
+    support: &TrimmedSupport<'_, '_>,
+    uv: [f64; 2],
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Point3>, CodecError> {
+    let point = match support.geometry.solved() {
+        Some(solved) => finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::surface_point_solved(ctx, solved, uv[0], uv[1]),
+        )?)?,
+        None => {
+            let Some(evaluator) =
+                cadmpeg_ir::eval::ModelSurfaceEvaluator::new(support.index, support.surface_id)
+            else {
+                return Ok(None);
+            };
+            finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(evaluator.point(
+                EvaluationAdmission::Decode(ctx),
+                uv[0],
+                uv[1],
+            ))?)?
+        }
+    };
+    Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+}
+
+fn collapsed_pole_isocurve_anchor(
+    support: &TrimmedSupport<'_, '_>,
+    q_axis: usize,
+    q_value: f64,
+    p_bounds: [f64; 2],
+    tolerance: f64,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Point3>, CodecError> {
+    let mut first: Option<Point3> = None;
+    for parameter in sample_parameters_with(p_bounds, ISOCURVE_COLLAPSE_STEPS) {
+        let mut uv = [0.0; 2];
+        uv[q_axis] = q_value;
+        uv[1 - q_axis] = parameter;
+        let Some(point) = eval_support_point(support, uv, ctx)? else {
+            return Ok(None);
+        };
+        if first.get_or_insert(point).distance(point) > tolerance {
+            return Ok(None);
+        }
+    }
+    Ok(first)
+}
+
+/// Closes a recovered 3D boundary loop that meets a single collapsed pole
+/// isocurve of a surface periodic/closed on exactly one axis by replacing the
+/// degenerate pole visit (where the periodic coordinate is unobservable) with
+/// the constant-`q` pole segment joining the incoming and outgoing branches.
+fn degenerate_pole_recovered_area(
+    points: &[Point3],
+    raw_uvs: &[[f64; 2]],
+    closed_axes: [Option<f64>; 2],
+    domain_spans: [Option<f64>; 2],
+    support: &TrimmedSupport<'_, '_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<SignedArea>, CodecError> {
+    if points.len() != raw_uvs.len() || points.len() < 3 {
+        return Ok(None);
+    }
+    let (p_axis, period) = match closed_axes {
+        [Some(period), None] => (0, period),
+        [None, Some(period)] => (1, period),
+        _ => return Ok(None),
+    };
+    if !period.is_finite() || period <= 0.0 {
+        return Ok(None);
+    }
+    let q_axis = 1 - p_axis;
+    let tolerance = support.fit_tolerance;
+    if !tolerance.is_finite() || tolerance < 0.0 {
+        return Ok(None);
+    }
+    let (Some(&first_pt), Some(&last_pt)) = (points.first(), points.last()) else {
+        return Ok(None);
+    };
+    if !first_pt.is_finite() || !last_pt.is_finite() || first_pt.distance(last_pt) > tolerance {
+        return Ok(None);
+    }
+    let (Some(q_bounds), Some(p_bounds)) = (
+        support_axis_bounds(support, q_axis),
+        support_axis_bounds(support, p_axis),
+    ) else {
+        return Ok(None);
+    };
+    let mut poles: Vec<(f64, Point3)> = Vec::new();
+    for q_end in q_bounds {
+        if let Some(anchor) =
+            collapsed_pole_isocurve_anchor(support, q_axis, q_end, p_bounds, tolerance, ctx)?
+        {
+            poles.push((q_end, anchor));
+        }
+    }
+    if poles.is_empty() {
+        return Ok(None);
+    }
+    let ring_len = points.len() - 1;
+    let mut is_pole: Vec<Option<usize>> = Vec::with_capacity(ring_len);
+    for &point in &points[..ring_len] {
+        let mut best: Option<(usize, f64)> = None;
+        for (idx, &(_, anchor)) in poles.iter().enumerate() {
+            let distance = point.distance(anchor);
+            if distance <= tolerance && best.is_none_or(|(_, best_dist)| distance < best_dist) {
+                best = Some((idx, distance));
+            }
+        }
+        is_pole.push(best.map(|(idx, _)| idx));
+    }
+    let Some(start) = (0..ring_len)
+        .find(|&idx| is_pole[idx].is_none() && is_pole[(idx + ring_len - 1) % ring_len].is_some())
+    else {
+        return Ok(None);
+    };
+    let mut non_pole_uvs: Vec<[f64; 2]> = Vec::new();
+    let mut pole_idx: Option<usize> = None;
+    for offset in 0..ring_len {
+        let idx = (start + offset) % ring_len;
+        match (pole_idx, is_pole[idx]) {
+            (None, None) => non_pole_uvs.push(raw_uvs[idx]),
+            (None, Some(found)) => pole_idx = Some(found),
+            (Some(expected), Some(found)) if found == expected => {}
+            (Some(_), _) => return Ok(None),
+        }
+    }
+    let Some(pole_idx) = pole_idx else {
+        return Ok(None);
+    };
+    if non_pole_uvs.len() < 2 {
+        return Ok(None);
+    }
+    let Some(mut unwrapped) = unwrap_recovered_uv(non_pole_uvs, closed_axes, domain_spans) else {
+        return Ok(None);
+    };
+    let (Some(&first_uv), Some(&last_uv)) = (unwrapped.first(), unwrapped.last()) else {
+        return Ok(None);
+    };
+    if (last_uv[p_axis] - first_uv[p_axis]).abs() > period * (1.0 + PARAMETER_RING_CLOSURE_FRACTION)
+    {
+        return Ok(None);
+    }
+    let (q_pole, _) = poles[pole_idx];
+    let mut pole_last = [0.0; 2];
+    pole_last[q_axis] = q_pole;
+    pole_last[p_axis] = last_uv[p_axis];
+    let mut pole_first = [0.0; 2];
+    pole_first[q_axis] = q_pole;
+    pole_first[p_axis] = first_uv[p_axis];
+    unwrapped.push(pole_last);
+    unwrapped.push(pole_first);
+    let mut low = unwrapped[0];
+    let mut high = unwrapped[0];
+    for point in &unwrapped {
+        for axis in 0..2 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let extent = (high[0] - low[0]).hypot(high[1] - low[1]);
+    if !extent.is_finite() || extent <= 0.0 {
+        return Ok(None);
+    }
+    Ok(Some(SignedArea {
+        twice: polygon_signed_area_twice(&unwrapped),
+        extent,
+    }))
+}
+
 fn recovered_model_parameter_area(
     items: &[BoundaryItem],
     support: &TrimmedSupport<'_, '_>,
@@ -1277,20 +1540,28 @@ fn recovered_model_parameter_area(
         return Ok(None);
     };
     let closed_axes = support_closed_axes(support, ctx)?;
-    let Some(unwrapped) = unwrap_recovered_uv(inverted.points, closed_axes, inverted.domain_spans)
-    else {
-        return Ok(None);
+    let raw_uvs = inverted.points;
+    let domain_spans = inverted.domain_spans;
+    let closed = unwrap_recovered_uv(raw_uvs.clone(), closed_axes, domain_spans)
+        .and_then(|unwrapped| closed_parameter_area(&unwrapped, closed_axes));
+    let area = match closed {
+        Some(area) => Some(area),
+        None => degenerate_pole_recovered_area(
+            &points,
+            &raw_uvs,
+            closed_axes,
+            domain_spans,
+            support,
+            ctx,
+        )?,
     };
-    let area = closed_parameter_area(&unwrapped, closed_axes).map(|area| {
-        match support.geometry.solved() {
-            Some(solved) => SignedArea {
-                twice: support_oriented_area(area.twice, solved),
-                ..area
-            },
-            None => area,
-        }
-    });
-    Ok(area)
+    Ok(area.map(|area| match support.geometry.solved() {
+        Some(solved) => SignedArea {
+            twice: support_oriented_area(area.twice, solved),
+            ..area
+        },
+        None => area,
+    }))
 }
 
 /// Whether the isocurve of `support` that holds `axis` at `value` is one point

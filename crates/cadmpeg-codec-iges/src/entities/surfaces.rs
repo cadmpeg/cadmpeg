@@ -1014,6 +1014,36 @@ fn homogeneous_curve_boundary_matches(
     Some(true)
 }
 
+fn promote_nurbs_periodic_axes(
+    surface: NurbsSurface,
+    u_periodic: bool,
+    v_periodic: bool,
+) -> NurbsSurface {
+    if u_periodic == surface.u_periodic() && v_periodic == surface.v_periodic() {
+        return surface;
+    }
+    let points: Vec<Vec<Point3>> = surface
+        .control_grid()
+        .into_iter()
+        .map(|row| row.into_iter().map(FinitePoint3::get).collect())
+        .collect();
+    let weights = surface.weights().map(|rows| {
+        rows.into_iter()
+            .map(|row| row.into_iter().map(NonZeroReal::get).collect())
+            .collect()
+    });
+    NurbsPoleGrid::from_lanes(points, weights)
+        .and_then(|poles| {
+            NurbsSurface::new(
+                NurbsSurfaceAxis::new(surface.u_degree(), surface.u_knots().to_vec(), u_periodic),
+                NurbsSurfaceAxis::new(surface.v_degree(), surface.v_knots().to_vec(), v_periodic),
+                poles,
+                surface.normal_reversed(),
+            )
+        })
+        .unwrap_or(surface)
+}
+
 fn clamped_seam_is_c1_continuous(
     surface: &NurbsSurface,
     axis: SurfaceParameterAxis,
@@ -1757,28 +1787,7 @@ fn stage_type128_entry(
             }
         }
     }
-    if u_periodic != surface.u_periodic() || v_periodic != surface.v_periodic() {
-        let points: Vec<Vec<Point3>> = surface
-            .control_grid()
-            .into_iter()
-            .map(|row| row.into_iter().map(FinitePoint3::get).collect())
-            .collect();
-        let weights = surface.weights().map(|rows| {
-            rows.into_iter()
-                .map(|row| row.into_iter().map(NonZeroReal::get).collect())
-                .collect()
-        });
-        if let Ok(promoted) = NurbsPoleGrid::from_lanes(points, weights).and_then(|poles| {
-            NurbsSurface::new(
-                NurbsSurfaceAxis::new(surface.u_degree(), surface.u_knots().to_vec(), u_periodic),
-                NurbsSurfaceAxis::new(surface.v_degree(), surface.v_knots().to_vec(), v_periodic),
-                poles,
-                surface.normal_reversed(),
-            )
-        }) {
-            surface = promoted;
-        }
-    }
+    surface = promote_nurbs_periodic_axes(surface, u_periodic, v_periodic);
     let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
 
     ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -2811,7 +2820,7 @@ pub(super) fn project(
                 continue;
             }
         }
-        let surface = match construction {
+        let mut surface = match construction {
             Ok(nurbs) => nurbs,
             Err(error) => {
                 super::push_geometry_loss(
@@ -2825,6 +2834,38 @@ pub(super) fn project(
                 continue;
             }
         };
+        // A full revolution whose serialized angles carry decimal roundoff short
+        // of 2*pi (beyond ANGULAR_TOLERANCE) still closes smoothly as a periodic
+        // surface when its seam isocurves coincide within Global minimum
+        // resolution and match C1 derivatives across the seam.
+        if !surface.v_periodic() {
+            if let (Some(u_domain), Some(v_domain)) = (
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    surface.u_degree(),
+                    surface.u_knots(),
+                    surface.u_count(),
+                ),
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    surface.v_degree(),
+                    surface.v_knots(),
+                    surface.v_count(),
+                ),
+            ) {
+                if surface_boundary_is_closed(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                    &surface,
+                    SurfaceParameterAxis::V,
+                    v_domain,
+                    u_domain,
+                    global.minimum_resolution_mm(),
+                )? == Some(true)
+                    && clamped_seam_is_c1_continuous(&surface, SurfaceParameterAxis::V, v_domain)
+                {
+                    let u_periodic = surface.u_periodic();
+                    surface = promote_nurbs_periodic_axes(surface, u_periodic, true);
+                }
+            }
+        }
         // A placement that is no similarity keeps the poles and states no
         // construction.
         let placed = if entry.transform == 0 {
