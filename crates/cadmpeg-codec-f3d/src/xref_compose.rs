@@ -12,50 +12,86 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use crate::design::components::{neutral_transform, LocalComponentSources};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::xref::{
-    contained_pose_is_nested, design_for, document_definition_id, document_identity, XrefTable,
-    IDENTITY_ROWS,
+    contained_pose_is_nested, design_for, document_definition_id, document_identity, pose_rows,
+    XrefTable,
 };
-use cadmpeg_f3d_native::records::xref::{XrefOwnedPose, XrefPlacementTransform, XrefReference};
+use cadmpeg_f3d_native::records::xref::{XrefOwnedPose, XrefReference};
 
 pub(crate) mod insertion_frame;
+
+/// The instances of the local components that own external occurrences.
+struct OwnerInstances<'a> {
+    components: &'a BTreeMap<String, crate::design::decode::components::StreamComponents>,
+    instances: BTreeMap<(&'a str, u64), Vec<&'a cadmpeg_ir::ids::OccurrenceId>>,
+    only_sourced: BTreeSet<(&'a str, u64)>,
+}
+
+enum OwnerPlace<'o> {
+    Root,
+    /// The occurrences of the one component. The placement is `assumed` where
+    /// only fixed frames with a source reference reach the component.
+    Instances {
+        parents: &'o [&'o cadmpeg_ir::ids::OccurrenceId],
+        assumed: bool,
+    },
+    Unresolved,
+}
+
+impl<'a> OwnerInstances<'a> {
+    fn new(sources: &LocalComponentSources<'a>, local: &'a [Occurrence]) -> Self {
+        let carriers = (sources.occurrences.iter())
+            .map(|carrier| (carrier.id.as_str(), carrier))
+            .collect::<BTreeMap<_, _>>();
+        let mut instances = BTreeMap::<_, Vec<_>>::new();
+        for occurrence in local {
+            let owner = (|| {
+                let native_ref = occurrence.native_ref.as_ref()?;
+                let carrier = carriers.get(cadmpeg_ir::ids::Identity::as_str(native_ref))?;
+                let stream = cadmpeg_f3d_native::ids::native_stream(&carrier.id)?;
+                let components = sources.components.get(stream)?;
+                let definition = components.roots.get(&carrier.component_record_index)?;
+                Some((stream, definition.root_entity))
+            })();
+            if let Some(owner) = owner {
+                instances.entry(owner).or_default().push(&occurrence.id);
+            }
+        }
+        Self {
+            components: sources.components,
+            instances,
+            only_sourced: superseded::placed_only_by_sourced_frames(sources),
+        }
+    }
+
+    fn place<'o>(&'o self, stream: &'o str, owner: u64) -> OwnerPlace<'o> {
+        let Some(components) = self.components.get(stream) else {
+            return OwnerPlace::Unresolved;
+        };
+        if (components.stated_root()).is_some_and(|root| root.root_entity == owner) {
+            return OwnerPlace::Root;
+        }
+        let definitions = (components.roots.values())
+            .filter(|definition| definition.root_entity == owner)
+            .count();
+        match self.instances.get(&(stream, owner)) {
+            Some(parents) if definitions == 1 => OwnerPlace::Instances {
+                parents,
+                assumed: self.only_sourced.contains(&(stream, owner)),
+            },
+            _ => OwnerPlace::Unresolved,
+        }
+    }
+}
 
 pub(crate) fn project_occurrences(
     table: &XrefTable,
     sources: &LocalComponentSources<'_>,
     local: &[Occurrence],
 ) -> Result<crate::xref::ExternalOccurrenceProjection, CodecError> {
-    let carriers = sources
-        .occurrences
-        .iter()
-        .map(|carrier| (carrier.id.as_str(), carrier))
-        .collect::<BTreeMap<_, _>>();
-    let mut instances = BTreeMap::<(&str, u64), Vec<_>>::new();
-    for occurrence in local {
-        let Some(carrier) = occurrence
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .and_then(|id| carriers.get(id))
-        else {
-            continue;
-        };
-        let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&carrier.id) else {
-            continue;
-        };
-        let Some(definition) = sources
-            .components
-            .get(stream)
-            .and_then(|components| components.roots.get(&carrier.component_record_index))
-        else {
-            continue;
-        };
-        instances
-            .entry((stream, definition.root_entity))
-            .or_default()
-            .push(&occurrence.id);
-    }
+    let owners = OwnerInstances::new(sources, local);
     let mut projection = crate::xref::ExternalOccurrenceProjection {
         definitions: Vec::new(),
         occurrences: Vec::new(),
@@ -84,7 +120,7 @@ pub(crate) fn project_occurrences(
         }
     }
     let mut current_poses = BTreeSet::new();
-    let mut native_poses = 0usize;
+    let mut native_poses = NamedRecords::default();
     let place_at = |mut occurrence: Occurrence,
                     pose: Option<[[f64; 4]; 4]>,
                     current_poses: &mut BTreeSet<_>|
@@ -130,39 +166,41 @@ pub(crate) fn project_occurrences(
             projection.occurrences.push(occurrence);
             continue;
         };
-        let components = sources.components.get(&source.stream);
-        let root = components.and_then(|components| {
-            components
-                .root_component
-                .and_then(|record| components.roots.get(&record))
-        });
-        if root.is_some_and(|root| root.root_entity == owner.target) {
-            let occurrence = place_at(occurrence, current_pose(reference), &mut current_poses)?;
-            projection.placements.push((occurrence.id.clone(), None));
-            projection.occurrences.push(occurrence);
-            continue;
-        }
-        let unique = components.is_some_and(|components| {
-            components
-                .roots
-                .values()
-                .filter(|definition| definition.root_entity == owner.target)
-                .count()
-                == 1
-        });
-        let parents = instances
-            .get(&(source.stream.as_str(), owner.target))
-            .filter(|_| unique);
-        let Some(parents) = parents else {
-            let pose = selected_root_pose(reference, RootOwner::Unresolved, &mut projection.losses);
+        let (parents, assumed) = match owners.place(&source.stream, owner.target) {
+            OwnerPlace::Root => {
+                let occurrence = place_at(occurrence, current_pose(reference), &mut current_poses)?;
+                projection.placements.push((occurrence.id.clone(), None));
+                projection.occurrences.push(occurrence);
+                continue;
+            }
+            OwnerPlace::Instances { parents, assumed } => (Some(parents), assumed),
+            OwnerPlace::Unresolved => (None, false),
+        };
+        let pose = if assumed {
+            // The owner has an instance, so records that select no pose leave
+            // the occurrence in it.
+            unique_root_pose(reference, RootOwner::Unresolved)
+        } else if parents.is_none() {
+            selected_root_pose(reference, RootOwner::Unresolved, &mut projection.losses)
+        } else {
+            None
+        };
+        let Some(parents) = parents.filter(|_| pose.is_none()) else {
             if let Some(pose) = pose {
                 if reference.current_pose.is_some() && chain_poses(reference).next().is_some() {
-                    native_poses += 1;
+                    native_poses.push(&reference.id);
                 }
-                projection.losses.push(F3dLossCode::XrefOwnerUnresolved.note(format!(
-                    "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
-                    source.carrier_record_index, source.stream, owner.target
-                )));
+                projection.losses.push(if assumed {
+                    F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                        "external occurrence carrier {} in {}: only fixed local component-occurrence frames with a source reference place local owner {}; the decoded world carrier is assumed to hold, and it places the occurrence at the document root",
+                        source.carrier_record_index, source.stream, owner.target
+                    ))
+                } else {
+                    F3dLossCode::XrefOwnerUnresolved.note(format!(
+                        "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
+                        source.carrier_record_index, source.stream, owner.target
+                    ))
+                });
                 let occurrence = place_at(occurrence, Some(pose), &mut current_poses)?;
                 projection.placements.push((occurrence.id.clone(), None));
                 projection.occurrences.push(occurrence);
@@ -192,7 +230,7 @@ pub(crate) fn project_occurrences(
             continue;
         };
         if reference.current_pose.is_some() {
-            native_poses += 1;
+            native_poses.push(&reference.id);
         }
         for parent in parents {
             let used = cadmpeg_core::decode::u64_from_index(local.len())
@@ -220,22 +258,19 @@ pub(crate) fn project_occurrences(
         }
     }
     if !current_poses.is_empty() {
-        projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note(format!(
-            "{} external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames",
-            current_poses.len()
-        )));
+        projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note_records(
+            &current_poses.iter().map(cadmpeg_ir::ids::OccurrenceId::as_str).collect(),
+            "external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames.",
+        ));
     }
     projection.at_current_pose = current_poses;
-    if native_poses != 0 {
-        projection.losses.push(F3dLossCode::XrefCurrentPoseNative.note(format!(
-            "{native_poses} external placement(s) below a local owner have a component-path carrier whose occurrence chain names no owner; the world pose of that carrier stays native"
-        )));
+    if !native_poses.is_empty() {
+        projection.losses.push(F3dLossCode::XrefCurrentPoseNative.note_records(
+            &native_poses,
+            "external placement(s) below a local owner have a component-path carrier whose occurrence chain names no owner; the world pose of that carrier stays native.",
+        ));
     }
     Ok(projection)
-}
-
-fn pose_rows(transform: Option<XrefPlacementTransform>) -> [[f64; 4]; 4] {
-    transform.map_or(IDENTITY_ROWS, XrefPlacementTransform::rows)
 }
 
 fn current_pose(reference: &XrefReference) -> Option<[[f64; 4]; 4]> {
@@ -256,19 +291,28 @@ enum RootOwner {
     Unstated,
 }
 
+/// The world pose of the one component-path record that places an occurrence
+/// at the document root.
+fn unique_root_pose(reference: &XrefReference, owner: RootOwner) -> Option<[[f64; 4]; 4]> {
+    let mut chains = chain_poses(reference);
+    let Some(first) = chains.next() else {
+        return current_pose(reference);
+    };
+    (chains.next().is_none()
+        && (owner == RootOwner::Unresolved || reference.current_pose.is_none()))
+    .then(|| pose_rows(first.transform))
+}
+
 fn selected_root_pose(
     reference: &XrefReference,
     owner: RootOwner,
     losses: &mut Vec<LossNote>,
 ) -> Option<[[f64; 4]; 4]> {
-    let mut chains = chain_poses(reference);
-    let Some(first) = chains.next() else {
-        return current_pose(reference);
-    };
-    let current = reference.current_pose.as_ref();
-    if chains.next().is_none() && (owner == RootOwner::Unresolved || current.is_none()) {
-        return Some(pose_rows(first.transform));
+    let pose = unique_root_pose(reference, owner);
+    if pose.is_some() || chain_poses(reference).next().is_none() {
+        return pose;
     }
+    let current = reference.current_pose.as_ref();
     let carriers = current
         .map(|pose| pose.carrier_record_index)
         .into_iter()
@@ -310,15 +354,7 @@ pub(crate) fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, Cod
     let mut occurrences = Vec::new();
     for reference in &table.references {
         let path = reference.relative_path.as_str().to_owned();
-        let transform = reference.transform.map_or(
-            [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-        );
+        let transform = pose_rows(reference.transform);
         let mut occurrence = Occurrence::new(
             cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(
                 reference.ordinal,
@@ -375,8 +411,9 @@ pub(crate) mod superseded;
 pub(crate) mod operation_pose {
     use super::own_path::OwnPlaced;
     use super::{
-        contained_pose_is_nested, neutral_transform, BTreeMap, BTreeSet, CodecError, DecodeContext,
-        F3dLossCode, LossNote, NativeToken, Occurrence, Transform, XrefReference,
+        contained_pose_is_nested, neutral_transform, pose_rows, BTreeMap, BTreeSet, CodecError,
+        DecodeContext, F3dLossCode, LossNote, NamedRecords, NativeToken, Occurrence, Transform,
+        XrefReference,
     };
     use crate::tree::{pose_below, world_pose, InstanceTree};
     use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables, PathRecord};
@@ -517,11 +554,7 @@ pub(crate) mod operation_pose {
                 }) else {
                     continue;
                 };
-                let pose = path
-                    .transform
-                    .map_or(Ok(Transform::identity()), |transform| {
-                        neutral_transform(transform.rows())
-                    })?;
+                let pose = neutral_transform(pose_rows(path.transform))?;
                 by_chain
                     .entry((stream.to_owned(), chain))
                     .or_default()
@@ -709,8 +742,11 @@ pub(crate) mod operation_pose {
             return Ok(BTreeMap::new());
         }
         let table = read(ctx, scan)?;
-        if table.native != 0 {
-            losses.push(F3dLossCode::OperationPoseNative.note(format!("{} operation table(s) have no unique admitted direct occurrence frame; they stay native", table.native)));
+        if !table.native.is_empty() {
+            losses.push(F3dLossCode::OperationPoseNative.note_records(
+                &table.native,
+                "operation table(s) have no unique admitted direct occurrence frame; they stay native.",
+            ));
         }
         if table.poses.values().all(Option::is_none) {
             return Ok(BTreeMap::new());
@@ -743,7 +779,7 @@ pub(crate) mod operation_pose {
             .iter()
             .filter_map(|(stream, components)| {
                 let record = components.root_component?;
-                let entity = components.roots.get(&record)?.root_entity;
+                let entity = components.stated_root()?.root_entity;
                 Some((stream.clone(), RootComponent { record, entity }))
             })
             .collect();
@@ -837,7 +873,7 @@ pub(crate) mod operation_pose {
                 let (owner_stream, record) =
                     occ_records.get(owner.native_ref.as_ref()?.as_str())?;
                 (*owner_stream == stream).then_some(*record)
-            });
+            })?;
             if !owners.complete {
                 selection.incomplete.insert(ref_id);
             }
@@ -1005,23 +1041,19 @@ pub(crate) mod operation_pose {
             i: usize,
             instance_scopes: &BTreeMap<cadmpeg_ir::ids::OccurrenceId, String>,
         ) -> Result<Option<usize>, CodecError> {
-            let mut at = self.parent(i)?;
-            for _ in 0..=self.occurrences.len() {
-                let Some(j) = at else { return Ok(None) };
-                if instance_scopes.contains_key(&self.occurrence(j)?.id) {
-                    return Ok(Some(j));
+            for owner in self.tree.owner_chain(i)? {
+                if instance_scopes.contains_key(&self.occurrence(owner)?.id) {
+                    return Ok(Some(owner));
                 }
-                at = self.parent(j)?;
             }
-            Err(CodecError::malformed("F3D operation pose owner cycle"))
+            Ok(None)
         }
 
         fn world(&self, mut i: usize, mut baseline: bool) -> Result<Transform, CodecError> {
+            // The walk below ends only when the owners form no cycle.
+            self.tree.owner_chain(i).map(|_| ())?;
             let mut chain = Vec::new();
             loop {
-                if chain.len() > self.occurrences.len() {
-                    return Err(CodecError::malformed("F3D operation pose owner cycle"));
-                }
                 let o = self.occurrence(i)?;
                 baseline |= self.protected.contains(&o.id);
                 let (parent, local) = if baseline {
@@ -1081,7 +1113,7 @@ pub(crate) mod operation_pose {
             records: &'r BTreeMap<String, Transform>,
         ) -> Result<Option<(usize, &'r str)>, CodecError> {
             let inside = |&j: &usize| Some(j) != boundary;
-            for j in self.tree.owners(i).take_while(inside) {
+            for j in self.tree.owner_chain(i)?.take_while(inside) {
                 let record = self
                     .occurrence(j)?
                     .native_ref
@@ -1107,7 +1139,7 @@ pub(crate) mod operation_pose {
             let containing = path
                 .split_last()
                 .map_or(&[][..], |(_, containing)| containing);
-            let mut owners = self.tree.owners(i);
+            let mut owners = self.tree.owner_chain(i)?;
             for expected in containing.iter().rev() {
                 let Some(j) = owners.next() else {
                     return Ok(false);
@@ -1131,7 +1163,7 @@ pub(crate) mod operation_pose {
 
         fn placed_world(&self, i: usize) -> Result<Transform, CodecError> {
             let chain = std::iter::once(i)
-                .chain(self.tree.owners(i))
+                .chain(self.tree.owner_chain(i)?)
                 .map(|i| {
                     if self.candidates.contains_key(&i) {
                         self.local(i)
@@ -1153,10 +1185,7 @@ pub(crate) mod operation_pose {
     }
 
     fn record_pose(pose: &cadmpeg_f3d_native::records::xref::XrefCurrentPose) -> Option<Transform> {
-        crate::design::components::neutral_affine(pose.transform.map_or(
-            crate::xref::IDENTITY_ROWS,
-            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-        ))
+        crate::design::components::neutral_affine(pose_rows(pose.transform))
     }
 
     #[cfg(test)]
@@ -1235,14 +1264,16 @@ pub(crate) mod operation_pose {
             (FrameAssumption::RootComponent, "take the pose of an operation table whose path names the containing occurrences; the pose is assumed to stand in the root component frame, and the stored placement does not confirm it"),
             (FrameAssumption::RecordedContainer, "take the pose of an operation table inside an occurrence that stands at its component-path record; the tables of both are assumed to state one captured position, a containing occurrence without a usable direct table is assumed to stand at its captured pose, and the stored placement does not confirm it"),
         ] {
-            let count = definitions
+            let assumed = definitions
                 .iter()
                 .filter(|(_, assumed)| *assumed == assumption)
-                .count();
-            if count != 0 {
-                losses.push(F3dLossCode::OperationPoseFrameAssumed.note(format!(
-                    "{count} nested occurrence definition(s) {reason} (DR-1253)."
-                )));
+                .map(|(definition, _)| definition.as_str())
+                .collect::<NamedRecords>();
+            if !assumed.is_empty() {
+                losses.push(F3dLossCode::OperationPoseFrameAssumed.note_records(
+                    &assumed,
+                    &format!("nested occurrence definition(s) {reason} (DR-1253)."),
+                ));
             }
         }
     }
@@ -1288,7 +1319,8 @@ pub(crate) mod operation_pose {
             let r = r?;
             if let Some(s) = cadmpeg_f3d_native::ids::native_stream(&r.id) {
                 if let Some(transform) = r.transform() {
-                    stored.insert(r.id.clone(), neutral_transform(transform.value)?);
+                    let pose = crate::design::components::neutral_affine(transform.value);
+                    stored.extend(pose.map(|pose| (r.id.clone(), pose)));
                 }
                 let current = r.current_pose.as_ref().filter(|pose| !pose.superseded);
                 let record = poses
@@ -1348,23 +1380,17 @@ pub(crate) mod operation_pose {
                 continue;
             }
             let mut boundary = None;
-            let mut at = placement.parent(i)?;
-            let mut seen = BTreeSet::new();
-            while let Some(j) = at {
-                if !seen.insert(j) {
-                    return Err(CodecError::malformed("F3D operation pose owner cycle"));
-                }
+            for owner in placement.tree.owner_chain(i)? {
                 if placement
-                    .occurrence(j)?
+                    .occurrence(owner)?
                     .native_ref
                     .as_ref()
                     .and_then(|r| streams.get(r.as_str()))
                     .is_some_and(|s| s != stream)
                 {
-                    boundary = Some(j);
+                    boundary = Some(owner);
                     break;
                 }
-                at = placement.parent(j)?;
             }
             if unbound.contains(key) {
                 continue;
@@ -1448,25 +1474,16 @@ pub(crate) mod operation_pose {
                 if agree(placement.placed_world(i)?, placement.world(i, true)?) {
                     continue;
                 }
-                let mut at = Some(i);
-                let mut seen = BTreeSet::new();
-                while let Some(j) = at {
-                    if !seen.insert(j) {
-                        return Err(CodecError::malformed("F3D operation pose owner cycle"));
+                for at in std::iter::once(i).chain(placement.tree.owner_chain(i)?) {
+                    if !placement.candidates.contains_key(&at) {
+                        continue;
                     }
-                    if placement.candidates.contains_key(&j) {
-                        if let Some(key) = placement
-                            .occurrence(j)?
-                            .native_ref
-                            .as_ref()
-                            .map(cadmpeg_ir::ids::Identity::as_str)
-                        {
-                            if let Some((&key, _)) = groups.get_key_value(key) {
-                                newly_refused.push(key);
-                            }
-                        }
+                    let native_ref = placement.occurrence(at)?.native_ref.as_ref();
+                    if let Some((&key, _)) =
+                        native_ref.and_then(|key| groups.get_key_value(key.as_str()))
+                    {
+                        newly_refused.push(key);
                     }
-                    at = placement.parent(j)?;
                 }
             }
             if newly_refused.is_empty() {
@@ -1624,11 +1641,13 @@ pub(crate) mod operation_pose {
                     .get(*key)
                     .is_some_and(|pose| pose.path_ordinal.is_some())
             })
-            .count();
-        if path_ordinals != 0 {
-            losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note(format!(
-                "{path_ordinals} occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253)."
-            )));
+            .map(String::as_str)
+            .collect::<NamedRecords>();
+        if !path_ordinals.is_empty() {
+            losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note_records(
+                &path_ordinals,
+                "occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253).",
+            ));
         }
         let assumed_versions = applied
             .iter()
@@ -1637,14 +1656,19 @@ pub(crate) mod operation_pose {
                     matches!(pose.table_version, Some(2 | 3)) && !pose.has_settled_form()
                 })
             })
-            .count();
-        if assumed_versions != 0 {
-            losses.push(F3dLossCode::OperationPoseVersionAssumed.note(format!(
-                "{assumed_versions} occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253)."
-            )));
+            .map(String::as_str)
+            .collect::<NamedRecords>();
+        if !assumed_versions.is_empty() {
+            losses.push(F3dLossCode::OperationPoseVersionAssumed.note_records(
+                &assumed_versions,
+                "occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253).",
+            ));
         }
         if !applied.is_empty() {
-            losses.push(F3dLossCode::OperationPoseApplied.note(format!("{} occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed", applied.len())));
+            losses.push(F3dLossCode::OperationPoseApplied.note_records(
+                &applied.iter().map(String::as_str).collect(),
+                &format!("occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed."),
+            ));
         }
         Ok(projection)
     }

@@ -1,42 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of carrier intersection curves and NURBS boundary curves.
 
+use crate::decode::source_carriers::CarrierRecord;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::{decode, finite_or_refusal, nurbs_domain_knots, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::{
-    nurbs::NurbsSurface, parallel, Curve, CurveGeometry, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, SurfaceGeometry,
+    nurbs::{NurbsSurface, SurfaceParameterAxis},
+    parallel, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 
-use super::super::native::annotate;
-use super::super::uniqueness::exactly_one;
+use crate::curve::{ChartPaths, TwoChartPcurveSamples};
 use crate::decode::analytic::carriers::placed_carriers;
 use crate::decode::analytic::edges::nonperiodic_nurbs_endpoint_points;
-use crate::decode::analytic::equations::{
-    CarrierEquation, CylinderEquation, PlaneEquation, SphereEquation,
-};
+use crate::decode::analytic::equations::{CarrierEquation, CylinderEquation, SphereEquation};
 use crate::decode::analytic::pcurves::{
     canonicalized_pcurve_endpoints, ModelSurfaceIndex, ModelSurfacePositions, NamedSurfaces,
 };
-use crate::decode::analytic::stored_samples::EPS_STORED_SAMPLE;
+use crate::decode::analytic::stored_samples::{chart_point, EPS_STORED_SAMPLE};
 use crate::decode::analytic::vertices::{
     finite_model_point, model_points_agree, solve_topological_vertices, SolvedTopologicalVertices,
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::{all_equal, exactly_one};
+use crate::vecmath::points_agree_within;
 
+use super::intersection_candidates::{Component, FixedCandidates};
 use super::intersection_resolve::curve_contains_points;
 use super::intersection_resolve::{
-    fc14_held_coordinate, multi_component_intersection_candidates, resolve_curve_candidates,
-    select_fc14_axis_coordinate_candidate,
+    fc14_held_coordinate, resolve_curve_candidates, select_fc14_axis_coordinate_candidate,
 };
-use super::intersections::carrier_intersection_curve;
+use super::intersections::carrier_intersection_components;
 use super::nurbs_boundaries::{
     cubic_extrusion_plane_generator_curve, nurbs_plane_boundary_curve,
     shared_extrusion_generator_curve,
@@ -45,7 +48,7 @@ use super::nurbs_boundaries::{
 pub(in super::super) fn analytic_curve_branches(
     geometry: &CurveGeometry,
     tag: &'static str,
-) -> super::intersection_candidates::FixedCandidates<(CurveGeometry, &'static str)> {
+) -> FixedCandidates<Component> {
     let opposite =
         if let CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) = geometry {
             Some((
@@ -62,32 +65,40 @@ pub(in super::super) fn analytic_curve_branches(
         .collect()
 }
 
+fn line_passes_within(geometry: &CurveGeometry, points: [[f64; 3]; 2], distance: f64) -> bool {
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = geometry else {
+        return false;
+    };
+    let origin = line.origin().get();
+    let direction = *line.direction().as_raw();
+    points.map(Point3::from).into_iter().all(|point| {
+        let along = point.vector_from(origin).dot(direction);
+        point.distance(origin.translated(direction, along)) <= distance
+    })
+}
+
+/// `spread` is the larger spread of the stored images of the two endpoints,
+/// where only the stated accuracy places an endpoint.
 fn resolve_carrier_intersection_curve(
     first: CarrierEquation,
     second: CarrierEquation,
     points: Option<[[f64; 3]; 2]>,
+    spread: Option<f64>,
     allow_unresolved_endpoint_witness: bool,
-) -> std::option::Option<(cadmpeg_ir::geometry::CurveGeometry, &'static str)> {
-    let (geometry, tag) = carrier_intersection_curve(first, second)?;
-    let candidates = analytic_curve_branches(&geometry, tag);
-    let selected = match points {
-        Some(points) => exactly_one(
-            candidates
-                .iter()
-                .enumerate()
-                .filter(|(_, (geometry, _))| curve_contains_points(geometry, points))
-                .map(|(index, _)| index),
-        ),
-        None => (candidates.len() == 1).then_some(0),
-    };
-    let selected = selected.or_else(|| {
-        (tag == "plane_intersection_line"
-            && (points.is_none() || allow_unresolved_endpoint_witness))
-            .then_some(())
-            .filter(|()| candidates.len() == 1)
-            .map(|()| 0)
-    });
-    selected.and_then(|index| candidates.into_iter().nth(index))
+) -> Option<Component> {
+    let components = carrier_intersection_components(first, second);
+    let branches = components
+        .iter()
+        .flat_map(|(geometry, tag)| analytic_curve_branches(geometry, tag));
+    resolve_curve_candidates(branches, points).or_else(|| {
+        let line = exactly_one(components.into_iter())?;
+        (line.1 == "plane_intersection_line"
+            && (allow_unresolved_endpoint_witness
+                || points
+                    .zip(spread)
+                    .is_some_and(|(points, spread)| line_passes_within(&line.0, points, spread))))
+        .then_some(line)
+    })
 }
 
 /// Sine of the angle between two plane normals within which they are parallel.
@@ -119,35 +130,8 @@ fn coplanar_face_edge_line(
     .map(|line| CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
 }
 
-const EPS_SHARED_CYLINDER_AXIS_CROSS_SQUARED: f64 = 1.0e-18;
 const EPS_SHARED_CYLINDER_AGREEMENT: f64 = 1.0e-9;
 const EPS_GENERATOR_PATH_PARAMETER: f64 = 1.0e-9;
-
-fn one_cylinder([first, second]: [CylinderEquation; 2]) -> bool {
-    let (Some(first_axis), Some(second_axis)) = (
-        crate::vecmath::normalize(first.axis),
-        crate::vecmath::normalize(second.axis),
-    ) else {
-        return false;
-    };
-    let axis_cross = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_axis)
-            .cross(cadmpeg_ir::math::Vector3::from(second_axis)),
-    );
-    if crate::vecmath::dot(axis_cross, axis_cross) > EPS_SHARED_CYLINDER_AXIS_CROSS_SQUARED {
-        return false;
-    }
-    let scale = first
-        .origin
-        .into_iter()
-        .chain(second.origin)
-        .chain([first.radius, second.radius])
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    (first.radius - second.radius).abs() <= EPS_SHARED_CYLINDER_AGREEMENT * scale
-        && axis_line_distance(first.origin, first_axis, second.origin)
-            <= EPS_SHARED_CYLINDER_AGREEMENT * scale
-}
 
 fn axis_line_distance(origin: [f64; 3], axis: [f64; 3], point: [f64; 3]) -> f64 {
     let offset: [f64; 3] = std::array::from_fn(|index| point[index] - origin[index]);
@@ -162,8 +146,8 @@ fn shared_cylinder_generator_line(
     paths_supplied: bool,
     generator_paths: &[[[f64; 3]; 2]],
 ) -> Option<CurveGeometry> {
-    one_cylinder(faces).then_some(())?;
-    let [cylinder, _] = faces;
+    let [cylinder, other] = faces;
+    cylinder.is_same(&other).then_some(())?;
     let axis = crate::vecmath::normalize(cylinder.axis)?;
     let [Some(start), Some(end)] = points.map(finite_model_point) else {
         return None;
@@ -239,31 +223,19 @@ fn shared_sphere_seam_circle(
         ids
     };
     let target = pair(row.faces);
-    let mut found: Option<CurveGeometry> = None;
-    for sibling in rows {
-        if sibling.id == row.id || pair(sibling.faces) != target {
-            continue;
-        }
+    all_equal(rows.iter().filter_map(|sibling| {
+        (sibling.id != row.id && pair(sibling.faces) == target).then_some(())?;
         let (namespace, _) = scan.curves.curve_namespace(sibling.id);
-        let Ok(id) = crate::identity::compose_checked::<CurveId>(namespace, sibling.id) else {
-            continue;
-        };
-        let Some(curve) = curves.iter().find(|curve| curve.id == id) else {
-            continue;
-        };
+        let id = crate::identity::compose_checked::<CurveId>(namespace, sibling.id).ok()?;
+        let curve = curves.iter().find(|curve| curve.id == id)?;
         let geometry = source_carriers.curve_geometry(curve);
-        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) = geometry else {
-            continue;
-        };
-        if !curve_contains_points(geometry, points) {
-            continue;
-        }
-        if found.as_ref().is_some_and(|existing| existing != geometry) {
-            return None;
-        }
-        found = Some(geometry.clone());
-    }
-    found
+        (matches!(
+            geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        ) && curve_contains_points(geometry, points))
+        .then_some(geometry)
+    }))
+    .cloned()
 }
 
 fn path_maps_onto_once(
@@ -287,13 +259,14 @@ struct MappedFacePaths {
 fn mapped_face_paths(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
+    sampled_paths: &ChartPaths<'_>,
     model_surfaces: &ModelSurfaceIndex<'_>,
     source_carriers: &SourceUnitCarriers,
     row: &crate::curve::CurveTopologyRow,
     admits: impl Fn(&SolvedSurfaceGeometry, &[[f64; 2]]) -> bool,
 ) -> Result<MappedFacePaths, CodecError> {
     let curves = &scan.curves;
-    let sampled = curves.stores_interior_samples(row.id);
+    let sampled = sampled_paths.interior(row.id).next().is_some();
     let endpoint_records = curves
         .pcurves
         .iter()
@@ -323,10 +296,7 @@ fn mapped_face_paths(
             chart_paths.extend(face.map(|face| (face, endpoints.to_vec())));
         }
     }
-    for pcurve in &curves.two_chart_pcurves {
-        if pcurve.curve_id != row.id {
-            continue;
-        }
+    for pcurve in sampled_paths.of(row.id) {
         for (side, face) in pcurve.faces.into_iter().enumerate() {
             let samples = || pcurve.samples.iter().map(|sample| sample[side]).collect();
             chart_paths.extend(std::num::NonZeroU32::new(face).map(|face| (face, samples())));
@@ -348,10 +318,8 @@ fn mapped_face_paths(
         let mut mapped = [[0.0; 3]; 2];
         let mut complete = true;
         for (slot, uv) in mapped.iter_mut().zip([first, last]) {
-            match cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::surface_point(ctx, geometry, uv[0], uv[1]),
-            )?)? {
-                Some(point) => *slot = [point.x, point.y, point.z],
+            match chart_point(ctx, geometry, *uv)? {
+                Some(point) => *slot = point,
                 None => complete = false,
             }
         }
@@ -415,14 +383,6 @@ fn one_plane([first, second]: [PlaneEquation; 2]) -> bool {
     offset.abs() <= EPS_COPLANAR_OFFSET * scale
 }
 
-fn model_curve_ids(ir: &CadIr) -> BTreeSet<CurveId> {
-    ir.geometry
-        .curves
-        .iter()
-        .map(|curve| curve.id.clone())
-        .collect()
-}
-
 pub(in super::super) fn transfer_carrier_intersection_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -435,6 +395,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
     let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
     let SolvedTopologicalVertices {
         points: solved_vertices,
+        spreads,
         endpoint_evidence,
         ..
     } = solve_topological_vertices(
@@ -448,6 +409,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
     let edge_vertices =
         crate::topology::edge_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
+    let sampled_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     let mut shared_carrier_lines = std::collections::BTreeMap::new();
     {
         let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
@@ -468,7 +430,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
                 (
                     Some(CarrierEquation::Cylinder(first)),
                     Some(CarrierEquation::Cylinder(second)),
-                ) if one_cylinder([first, second]) => SharedCarrier::Cylinder([first, second]),
+                ) if first.is_same(&second) => SharedCarrier::Cylinder([first, second]),
                 _ => continue,
             };
             let Some(points) = edge_vertices.get(&row.id).and_then(|vertices| {
@@ -484,6 +446,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
                     let mapped = mapped_face_paths(
                         ctx,
                         scan,
+                        &sampled_paths,
                         &model_surfaces,
                         source_carriers,
                         row,
@@ -496,6 +459,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
                     let mapped = mapped_face_paths(
                         ctx,
                         scan,
+                        &sampled_paths,
                         &model_surfaces,
                         source_carriers,
                         row,
@@ -510,7 +474,6 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             }
         }
     }
-    let mut curve_ids = model_curve_ids(ir);
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let [Some(first_face), Some(second_face)] = row.faces else {
             continue;
@@ -529,6 +492,12 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             ];
             Some(points)
         })();
+        let spread = edge_vertices.get(&row.id).and_then(|vertices| {
+            vertices
+                .iter()
+                .filter_map(|vertex| spreads.get(&vertex.get()).copied())
+                .reduce(f64::max)
+        });
         let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
         let curve_id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
         let allow_unresolved_endpoint_witness = endpoint_evidence
@@ -539,16 +508,16 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             first,
             second,
             points,
+            spread,
             allow_unresolved_endpoint_witness,
         )
         .or_else(|| {
-            let candidates = multi_component_intersection_candidates(first, second);
             if points.is_some() {
-                resolve_curve_candidates(candidates, points)
-            } else {
-                let held = fc14_held_coordinate(&scan.curves.fc_coordinates, row.id)?;
-                select_fc14_axis_coordinate_candidate(candidates, held)
+                return None;
             }
+            let held = fc14_held_coordinate(&scan.curves.fc_coordinates, row.id)?;
+            let candidates = carrier_intersection_components(first, second);
+            select_fc14_axis_coordinate_candidate(candidates, held)
         })
         .or_else(|| shared_carrier_lines.remove(&row.id))
         .or_else(|| {
@@ -575,40 +544,21 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             continue;
         };
         let id = curve_id;
-        if !curve_ids.insert(id.clone()) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            section_name,
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            tag,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+        if source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id: crate::identity::copy_checked_id(id.as_str())?,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "{section_name}:{}",
-                        row.id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            crate::identity::copy_checked_id(id.as_str())?,
+            geometry,
+            CarrierRecord {
+                section: section_name,
+                offset: row.offset,
+                tag,
+                object: format_args!("{section_name}:{}", row.id),
             },
-        )?;
-        transferred.insert(id);
+        )? {
+            transferred.insert(id);
+        }
     }
     Ok(transferred)
 }
@@ -626,6 +576,252 @@ enum NurbsBoundaryKind {
     ExtrusionPlane,
     ExtrusionPlaneSectionGenerator,
     SharedExtrusionGenerator,
+    SampledIsoline,
+}
+
+/// An isoline of a spline surface, with the chart coordinate that runs along it.
+struct Isoline {
+    curve: CurveGeometry,
+    running: usize,
+}
+
+impl Isoline {
+    fn point(&self, ctx: &DecodeContext<'_>, at: f64) -> Result<Option<Point3>, CodecError> {
+        let point = finite_or_refusal(decode::curve_point(ctx, &self.curve, at))?;
+        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+    }
+
+    /// The one isoline of `surfaces[side]` that `samples` follow in the chart
+    /// of that side and that meets, at each sample, the point that the sample
+    /// has on every stated surface.
+    fn followed_by(
+        ctx: &DecodeContext<'_>,
+        samples: &[[[f64; 2]; 2]],
+        surfaces: [Option<&SurfaceGeometry>; 2],
+        side: usize,
+    ) -> Result<Option<Self>, CodecError> {
+        const EPS_ISO_CONST: f64 = 1.0e-7;
+        let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))) = surfaces[side]
+        else {
+            return Ok(None);
+        };
+        let mut found = None;
+        let (degrees, counts) = (
+            [nurbs.u_degree(), nurbs.v_degree()],
+            [nurbs.u_count(), nurbs.v_count()],
+        );
+        for (fixed_axis, knots, fixed) in [
+            (SurfaceParameterAxis::U, nurbs.u_knots(), 0),
+            (SurfaceParameterAxis::V, nurbs.v_knots(), 1),
+        ] {
+            let running = 1 - fixed;
+            let (Some([lower, upper]), Ok(count)) = (
+                nurbs_domain_knots(degrees[fixed], knots, counts[fixed]),
+                u32::try_from(samples.len()),
+            ) else {
+                continue;
+            };
+            let [across, along] = [fixed, running].map(|coordinate| {
+                samples
+                    .iter()
+                    .map(|sample| sample[side][coordinate])
+                    .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], value| {
+                        [low.min(value), high.max(value)]
+                    })
+            });
+            let tolerance = EPS_ISO_CONST * (upper - lower).max(1.0);
+            if ![across, along]
+                .as_flattened()
+                .iter()
+                .all(|end| end.is_finite())
+                || across[1] - across[0] > tolerance
+                || along[1] - along[0] <= EPS_ISO_CONST
+            {
+                continue;
+            }
+            let mean = samples
+                .iter()
+                .map(|sample| sample[side][fixed])
+                .sum::<f64>()
+                / f64::from(count);
+            let at = if (mean - lower).abs() <= tolerance {
+                lower
+            } else if (mean - upper).abs() <= tolerance {
+                upper
+            } else if (lower..=upper).contains(&mean) {
+                mean
+            } else {
+                continue;
+            };
+            let Some(curve) = nurbs_surface_isocurve(ctx, nurbs, fixed_axis, at)? else {
+                continue;
+            };
+            let isoline = Self {
+                curve: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                running,
+            };
+            if isoline.meets(ctx, samples, surfaces, side)? && found.replace(isoline).is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(found)
+    }
+
+    fn meets(
+        &self,
+        ctx: &DecodeContext<'_>,
+        samples: &[[[f64; 2]; 2]],
+        surfaces: [Option<&SurfaceGeometry>; 2],
+        side: usize,
+    ) -> Result<bool, CodecError> {
+        for sample in samples {
+            let Some(point) = self.point(ctx, sample[side][self.running])? else {
+                return Ok(false);
+            };
+            for (surface, at) in surfaces.into_iter().zip(*sample) {
+                let Some(surface) = surface else { continue };
+                if !chart_point(ctx, surface, at)?.is_some_and(|on_surface| {
+                    points_agree_within(point.into(), on_surface, EPS_STORED_SAMPLE)
+                }) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn agrees_with(
+        &self,
+        ctx: &DecodeContext<'_>,
+        other: &Self,
+        parameters: impl Iterator<Item = [f64; 2]>,
+    ) -> Result<bool, CodecError> {
+        for [here, there] in parameters {
+            let (Some(first), Some(second)) = (self.point(ctx, here)?, other.point(ctx, there)?)
+            else {
+                return Ok(false);
+            };
+            if !points_agree_within(first.into(), second.into(), EPS_STORED_SAMPLE) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// `surfaces` of `faces` in the order of `stored`, the face pair of a record.
+fn in_stored_order(
+    stored: [u32; 2],
+    faces: [u32; 2],
+    [first, second]: [Option<&SurfaceGeometry>; 2],
+) -> Option<[Option<&SurfaceGeometry>; 2]> {
+    if stored == faces {
+        Some([first, second])
+    } else if stored == [faces[1], faces[0]] {
+        Some([second, first])
+    } else {
+        None
+    }
+}
+
+/// The isoline that the one stored sample record of a curve follows. An open side
+/// has the face 0 and no surface.
+fn sampled_nurbs_isoline_curve<'a>(
+    ctx: &DecodeContext<'_>,
+    records: impl Iterator<Item = &'a TwoChartPcurveSamples>,
+    faces: [u32; 2],
+    surfaces: [Option<&SurfaceGeometry>; 2],
+) -> Result<Option<CurveGeometry>, CodecError> {
+    let Some((record, surfaces)) = exactly_one(records)
+        .and_then(|record| Some((record, in_stored_order(record.faces, faces, surfaces)?)))
+    else {
+        return Ok(None);
+    };
+    let samples = &record.samples;
+    match [
+        Isoline::followed_by(ctx, samples, surfaces, 0)?,
+        Isoline::followed_by(ctx, samples, surfaces, 1)?,
+    ] {
+        [Some(first), Some(second)] => {
+            let between = samples.windows(2).map(|pair| {
+                [(0, first.running), (1, second.running)]
+                    .map(|(side, along)| 0.5 * (pair[0][side][along] + pair[1][side][along]))
+            });
+            Ok(first
+                .agrees_with(ctx, &second, between)?
+                .then_some(first.curve))
+        }
+        [only, None] | [None, only] => Ok(only.map(|isoline| isoline.curve)),
+    }
+}
+
+fn endpoint_nurbs_isoline_curve(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    curve_id: u32,
+    faces: [u32; 2],
+    surfaces: [&SurfaceGeometry; 2],
+) -> Result<Option<CurveGeometry>, CodecError> {
+    const INTERIOR_STEPS: u32 = 8;
+    let Some((pcurve, surfaces)) = exactly_one(
+        scan.curves
+            .pcurves
+            .iter()
+            .filter(|record| record.curve_id == curve_id),
+    )
+    .and_then(|record| {
+        let stored = [record.faces[0]?.get(), record.faces[1]?.get()];
+        Some((record, in_stored_order(stored, faces, surfaces.map(Some))?))
+    }) else {
+        return Ok(None);
+    };
+    let sides = [pcurve.face_0_endpoints, pcurve.face_1_endpoints];
+    let ends = [0, 1].map(|end| sides.map(|side| side[end]));
+    let interior = |side: usize, along: usize| {
+        let [start, end] = sides[side].map(|at| at[along]);
+        (1..=INTERIOR_STEPS).map(move |step| {
+            start + f64::from(step) / f64::from(INTERIOR_STEPS + 1) * (end - start)
+        })
+    };
+    let (isoline, side) = match [
+        Isoline::followed_by(ctx, &ends, surfaces, 0)?,
+        Isoline::followed_by(ctx, &ends, surfaces, 1)?,
+    ] {
+        [Some(first), Some(second)] => {
+            let between = interior(0, first.running)
+                .zip(interior(1, second.running))
+                .map(<[f64; 2]>::from);
+            return Ok(first
+                .agrees_with(ctx, &second, between)?
+                .then_some(first.curve));
+        }
+        [Some(isoline), None] => (isoline, 0),
+        [None, Some(isoline)] => (isoline, 1),
+        [None, None] => return Ok(None),
+    };
+    let Some(SurfaceGeometry::Solved(
+        other @ (SolvedSurfaceGeometry::Plane(_)
+        | SolvedSurfaceGeometry::Cylinder(_)
+        | SolvedSurfaceGeometry::Cone(_)
+        | SolvedSurfaceGeometry::Sphere(_)
+        | SolvedSurfaceGeometry::Torus(_)),
+    )) = surfaces[1 - side]
+    else {
+        return Ok(None);
+    };
+    for at in interior(side, isoline.running) {
+        let Some(point) = isoline.point(ctx, at)? else {
+            return Ok(None);
+        };
+        let scale = point.x.abs().max(point.y.abs()).max(point.z.abs()).max(1.0);
+        if !other
+            .signed_distance(point)
+            .is_some_and(|distance| distance.abs() <= EPS_STORED_SAMPLE * scale)
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(isoline.curve))
 }
 
 fn extrusion_plane_boundary_curve(
@@ -658,147 +854,194 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
     };
     let surface_positions = ModelSurfacePositions::new(&ir.geometry.surfaces);
     let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
-    let mut curve_ids = model_curve_ids(ir);
+    let sampled_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
-        let [Some(first_face), Some(second_face)] = row.faces else {
-            continue;
-        };
-        let Some(first) = crate::surface::unique_surface_row(&scan.surfaces.rows, first_face.get())
-        else {
-            continue;
-        };
-        let Some(second) =
-            crate::surface::unique_surface_row(&scan.surfaces.rows, second_face.get())
-        else {
-            continue;
-        };
         let geometry = |surface_id| {
             surface_positions
                 .named("creo:visibgeom:surface#", surface_id)
                 .and_then(NamedSurfaces::unique)
                 .map(|position| source_carriers.surface_geometry(&ir.geometry.surfaces[position]))
         };
-        let Some(first_geometry) = geometry(first.id) else {
-            continue;
-        };
-        let Some(second_geometry) = geometry(second.id) else {
-            continue;
-        };
-        let resolved = match (first.kind, second.kind, first_geometry, second_geometry) {
-            (
-                crate::surface::SurfaceKind::Extrusion(_),
-                crate::surface::SurfaceKind::Plane,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)),
-            ) => {
-                let origin = plane_surface.origin().get();
-                let normal = plane_surface.frame().axis().as_raw();
-                let plane = PlaneEquation {
-                    origin: [origin.x, origin.y, origin.z],
-                    normal: [normal.x, normal.y, normal.z],
+        let resolved = match row.faces {
+            [Some(only_face), None] | [None, Some(only_face)] => {
+                let Some(only_row) =
+                    crate::surface::unique_surface_row(&scan.surfaces.rows, only_face.get())
+                else {
+                    continue;
                 };
-                extrusion_plane_boundary_curve(nurbs, first.id, plane, losses)
-            }
-            (
-                crate::surface::SurfaceKind::Plane,
-                crate::surface::SurfaceKind::Extrusion(_),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface_2)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-            ) => {
-                let origin = plane_surface_2.origin();
-                let normal = plane_surface_2.frame().axis().as_raw();
-                let plane = PlaneEquation {
-                    origin: [origin.x, origin.y, origin.z],
-                    normal: [normal.x, normal.y, normal.z],
+                let Some(only_geometry) = geometry(only_row.id) else {
+                    continue;
                 };
-                extrusion_plane_boundary_curve(nurbs, second.id, plane, losses)
+                sampled_nurbs_isoline_curve(
+                    ctx,
+                    sampled_paths.interior(row.id),
+                    [only_row.id, 0],
+                    [Some(only_geometry), None],
+                )?
+                .map(|geometry| (geometry, NurbsBoundaryKind::SampledIsoline))
             }
-            (
-                crate::surface::SurfaceKind::Extrusion(_),
-                crate::surface::SurfaceKind::Extrusion(_),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(first_nurbs)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(second_nurbs)),
-            ) => shared_extrusion_generator_curve(first_nurbs, second_nurbs)
-                .map(|geometry| (geometry, NurbsBoundaryKind::SharedExtrusionGenerator)),
-            _ => None,
+            [Some(first_face), Some(second_face)] => {
+                let Some(first) =
+                    crate::surface::unique_surface_row(&scan.surfaces.rows, first_face.get())
+                else {
+                    continue;
+                };
+                let Some(second) =
+                    crate::surface::unique_surface_row(&scan.surfaces.rows, second_face.get())
+                else {
+                    continue;
+                };
+                let Some(first_geometry) = geometry(first.id) else {
+                    continue;
+                };
+                let Some(second_geometry) = geometry(second.id) else {
+                    continue;
+                };
+                let resolved = match (first.kind, second.kind, first_geometry, second_geometry) {
+                    (
+                        crate::surface::SurfaceKind::Extrusion(_),
+                        crate::surface::SurfaceKind::Plane,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+                    ) => extrusion_plane_boundary_curve(
+                        nurbs,
+                        first.id,
+                        PlaneEquation::of(plane),
+                        losses,
+                    ),
+                    (
+                        crate::surface::SurfaceKind::Plane,
+                        crate::surface::SurfaceKind::Extrusion(_),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+                    ) => extrusion_plane_boundary_curve(
+                        nurbs,
+                        second.id,
+                        PlaneEquation::of(plane),
+                        losses,
+                    ),
+                    (
+                        crate::surface::SurfaceKind::Extrusion(_),
+                        crate::surface::SurfaceKind::Extrusion(_),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(first_nurbs)),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(second_nurbs)),
+                    ) => shared_extrusion_generator_curve(first_nurbs, second_nurbs)
+                        .map(|geometry| (geometry, NurbsBoundaryKind::SharedExtrusionGenerator)),
+                    _ => None,
+                };
+                let untrimmed_resolved = match resolved {
+                    Some((geometry, kind)) => {
+                        let mut keep = true;
+                        if let Some(boundary_endpoints) =
+                            nonperiodic_nurbs_endpoint_points(ctx, &geometry)?
+                        {
+                            let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+                            let mapped = mapped_face_paths(
+                                ctx,
+                                scan,
+                                &sampled_paths,
+                                &model_surfaces,
+                                source_carriers,
+                                row,
+                                |_, _| true,
+                            )?;
+                            if mapped.supplied {
+                                let agrees = |a: [f64; 3], b: [f64; 3]| {
+                                    finite_model_point(a)
+                                        .zip(finite_model_point(b))
+                                        .is_some_and(|(a, b)| {
+                                            points_agree_within(
+                                                a.get().into(),
+                                                b.get().into(),
+                                                EPS_STORED_SAMPLE,
+                                            )
+                                        })
+                                };
+                                let matches_endpoints = |path: [[f64; 3]; 2]| {
+                                    (agrees(path[0], boundary_endpoints[0])
+                                        && agrees(path[1], boundary_endpoints[1]))
+                                        || (agrees(path[0], boundary_endpoints[1])
+                                            && agrees(path[1], boundary_endpoints[0]))
+                                };
+                                if mapped.paths.is_empty()
+                                    || !mapped.paths.into_iter().all(matches_endpoints)
+                                {
+                                    keep = false;
+                                }
+                            }
+                        }
+                        keep.then_some((geometry, kind))
+                    }
+                    None => None,
+                };
+                match untrimmed_resolved {
+                    Some(found) => Some(found),
+                    None => {
+                        let sampled = sampled_nurbs_isoline_curve(
+                            ctx,
+                            sampled_paths.interior(row.id),
+                            [first.id, second.id],
+                            [Some(first_geometry), Some(second_geometry)],
+                        )?;
+                        let iso = match sampled {
+                            Some(found) => Some(found),
+                            None if sampled_paths.interior(row.id).next().is_some() => None,
+                            None => endpoint_nurbs_isoline_curve(
+                                ctx,
+                                scan,
+                                row.id,
+                                [first.id, second.id],
+                                [first_geometry, second_geometry],
+                            )?,
+                        };
+                        iso.map(|geometry| (geometry, NurbsBoundaryKind::SampledIsoline))
+                    }
+                }
+            }
+            [None, None] => continue,
         };
         let Some((geometry, kind)) = resolved else {
             continue;
         };
-        if let Some(boundary_endpoints) = nonperiodic_nurbs_endpoint_points(ctx, &geometry)? {
-            let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-            let mapped =
-                mapped_face_paths(ctx, scan, &model_surfaces, source_carriers, row, |_, _| {
-                    true
-                })?;
-            if mapped.supplied {
-                let agrees = |a: [f64; 3], b: [f64; 3]| {
-                    finite_model_point(a)
-                        .zip(finite_model_point(b))
-                        .is_some_and(|(a, b)| {
-                            crate::vecmath::points_agree_within(
-                                a.get().into(),
-                                b.get().into(),
-                                EPS_STORED_SAMPLE,
-                            )
-                        })
-                };
-                let matches_endpoints = |path: [[f64; 3]; 2]| {
-                    (agrees(path[0], boundary_endpoints[0])
-                        && agrees(path[1], boundary_endpoints[1]))
-                        || (agrees(path[0], boundary_endpoints[1])
-                            && agrees(path[1], boundary_endpoints[0]))
-                };
-                if mapped.paths.is_empty() || !mapped.paths.into_iter().all(matches_endpoints) {
-                    continue;
-                }
-            }
-        }
         let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
         let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
-        if !curve_ids.insert(id.clone()) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            section_name,
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            match kind {
-                NurbsBoundaryKind::ExtrusionPlane => "extrusion_plane_nurbs_boundary",
-                NurbsBoundaryKind::ExtrusionPlaneSectionGenerator => {
-                    "extrusion_plane_nurbs_section_generator"
-                }
-                NurbsBoundaryKind::SharedExtrusionGenerator => "shared_extrusion_nurbs_generator",
-            },
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+        if !source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id: crate::identity::copy_checked_id(id.as_str())?,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "{section_name}:{}",
-                        row.id
-                    ))
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-                    })?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            crate::identity::copy_checked_id(id.as_str())?,
+            geometry,
+            CarrierRecord {
+                section: section_name,
+                offset: row.offset,
+                tag: match kind {
+                    NurbsBoundaryKind::ExtrusionPlane => "extrusion_plane_nurbs_boundary",
+                    NurbsBoundaryKind::ExtrusionPlaneSectionGenerator => {
+                        "extrusion_plane_nurbs_section_generator"
+                    }
+                    NurbsBoundaryKind::SharedExtrusionGenerator => {
+                        "shared_extrusion_nurbs_generator"
+                    }
+                    NurbsBoundaryKind::SampledIsoline => "sampled_nurbs_isoline",
+                },
+                object: format_args!("{section_name}:{}", row.id),
             },
-        )?;
+        )? {
+            continue;
+        }
+        if matches!(kind, NurbsBoundaryKind::SampledIsoline) {
+            cadmpeg_ir::report::loss::withdraw(
+                losses,
+                &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
+                row.id,
+            );
+        }
         result
             .ids
             .insert(crate::identity::copy_checked_id(id.as_str())?);
-        result.endpoint_witnesses.insert(id);
+        if !matches!(kind, NurbsBoundaryKind::SampledIsoline) {
+            result.endpoint_witnesses.insert(id);
+        }
         match kind {
             NurbsBoundaryKind::ExtrusionPlane => result.extrusion_plane_count += 1,
             NurbsBoundaryKind::ExtrusionPlaneSectionGenerator => {
@@ -807,6 +1050,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
             NurbsBoundaryKind::SharedExtrusionGenerator => {
                 result.shared_extrusion_generator_count += 1;
             }
+            NurbsBoundaryKind::SampledIsoline => {}
         }
     }
     Ok(result)
@@ -830,9 +1074,10 @@ mod tests {
 
     use super::transfer_carrier_intersection_curves;
     use super::transfer_nurbs_boundary_curves;
-    use crate::decode::analytic::equations::{CarrierEquation, PlaneEquation};
+    use crate::decode::analytic::equations::CarrierEquation;
     use crate::decode::analytic::pcurves::ModelSurfaceIndex;
     use crate::decode::source_carriers::SourceUnitCarriers;
+    use crate::plane::PlaneEquation;
     use crate::topology::{HalfEdge, HalfEdgeId, HalfEdgeVertexIncidence};
     use crate::{container, curve, surface};
 
@@ -903,6 +1148,7 @@ mod tests {
                 super::mapped_face_paths(
                     ctx,
                     scan,
+                    &crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves),
                     &ModelSurfaceIndex::new(&surfaces),
                     &SourceUnitCarriers::default(),
                     &row,
@@ -1003,16 +1249,11 @@ mod tests {
                     .expect("line fixture"),
                 ))
             };
-            Curve {
-                parameter_range: None,
-                id: crate::identity::compose_checked::<CurveId>(
-                    &crate::identity::VISIBGEOM_CURVE,
-                    id,
-                )
-                .expect("curve id"),
+            Curve::new(
+                crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, id)
+                    .expect("curve id"),
                 geometry,
-                source_object: None,
-            }
+            )
         };
         let rows = [
             row(10, [Some(face(1)), Some(face(2))]),
@@ -1097,6 +1338,7 @@ mod tests {
             super::mapped_face_paths(
                 ctx,
                 &scan,
+                &crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves),
                 &crate::decode::analytic::pcurves::ModelSurfaceIndex::new(&ir.geometry.surfaces),
                 &crate::decode::source_carriers::SourceUnitCarriers::default(),
                 &row,
@@ -1148,6 +1390,7 @@ mod tests {
             super::mapped_face_paths(
                 ctx,
                 &scan,
+                &crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves),
                 &ModelSurfaceIndex::new(&ir.geometry.surfaces),
                 &SourceUnitCarriers::default(),
                 &row,
@@ -1170,13 +1413,19 @@ mod tests {
         });
         let off_candidate = [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0]];
 
+        assert!(resolve_carrier_intersection_curve(
+            first,
+            second,
+            Some(off_candidate),
+            None,
+            false
+        )
+        .is_none());
         assert!(
-            resolve_carrier_intersection_curve(first, second, Some(off_candidate), false).is_none()
+            resolve_carrier_intersection_curve(first, second, Some(off_candidate), None, true)
+                .is_some()
         );
-        assert!(
-            resolve_carrier_intersection_curve(first, second, Some(off_candidate), true).is_some()
-        );
-        assert!(resolve_carrier_intersection_curve(first, second, None, false).is_some());
+        assert!(resolve_carrier_intersection_curve(first, second, None, None, false).is_some());
     }
 
     #[test]
@@ -1275,12 +1524,10 @@ mod tests {
                 2,
                 plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
             ),
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#3".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            },
+            Surface::new(
+                SurfaceId::mint("creo:visibgeom:surface#3".to_string()).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ),
         ]);
 
         let transferred = crate::decode::with_service_context(|ctx| {
@@ -1353,9 +1600,9 @@ mod tests {
             offset: 0,
         }];
 
-        let extrusion = Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#1".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        let extrusion = Surface::new(
+            SurfaceId::mint("creo:visibgeom:surface#1".to_string()).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::from_lanes(
                     cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                         1,
@@ -1378,8 +1625,7 @@ mod tests {
                 )
                 .expect("valid test surface"),
             )),
-            source_object: None,
-        };
+        );
         let plane = model_surface(
             2,
             plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
@@ -1452,6 +1698,7 @@ mod tests {
             super::mapped_face_paths(
                 ctx,
                 &scan,
+                &crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves),
                 &ModelSurfaceIndex::new(&[]),
                 &SourceUnitCarriers::default(),
                 &row,
@@ -1483,11 +1730,10 @@ mod tests {
             row(10, [Some(face(1)), Some(face(2))]),
             row(11, [Some(face(2)), Some(face(1))]),
         ];
-        let source_curve = Curve {
-            parameter_range: None,
-            id: crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, 10)
+        let source_curve = Curve::new(
+            crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, 10)
                 .expect("curve id"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -1496,8 +1742,7 @@ mod tests {
                 )
                 .expect("circle fixture"),
             )),
-            source_object: None,
-        };
+        );
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let mut ir = CadIr::empty();
         crate::decode::with_service_context(|ctx| carriers.admit_curve(ctx, &mut ir, source_curve))
@@ -1534,7 +1779,7 @@ mod tests {
             [0.0, 5.0],
         )
         .expect("extrusion NURBS");
-        let run = |u_range: [f64; 2]| {
+        let run = |us: &[f64], losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>| {
             let mut scan = crate::test_support::empty_container_scan();
             scan.surfaces.rows.push(crate::test_support::surface_row(
                 10,
@@ -1559,31 +1804,26 @@ mod tests {
                 next_edges: [20, 20],
                 offset: 0,
             });
-            let p0 = cadmpeg_ir::eval::decode::nurbs_surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &nurbs,
-                u_range[0],
-                0.0,
-            )
-            .expect("p0")
-            .get();
-            let p1 = cadmpeg_ir::eval::decode::nurbs_surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                &nurbs,
-                u_range[1],
-                0.0,
-            )
-            .expect("p1")
-            .get();
+            let samples = us
+                .iter()
+                .map(|&u| {
+                    let p = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                        &nurbs,
+                        u,
+                        0.0,
+                    )
+                    .expect("sample")
+                    .get();
+                    [[u, 0.0], [p.x, p.y]]
+                })
+                .collect();
             scan.curves
                 .two_chart_pcurves
                 .push(curve::TwoChartPcurveSamples {
                     curve_id: 20,
                     faces: [10, 11],
-                    samples: vec![
-                        [[u_range[0], 0.0], [p0.x, p0.y]],
-                        [[u_range[1], 0.0], [p1.x, p1.y]],
-                    ],
+                    samples,
                     offset: 0,
                 });
             let mut ir = CadIr::empty();
@@ -1596,7 +1836,6 @@ mod tests {
                 plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
             ));
             let mut annotations = AnnotationBuilder::new();
-            let mut losses = Vec::new();
             let mut carriers = SourceUnitCarriers::default();
             crate::decode::with_service_context(|ctx| {
                 super::transfer_nurbs_boundary_curves(
@@ -1604,19 +1843,197 @@ mod tests {
                     &scan,
                     &mut ir,
                     &mut annotations,
-                    &mut losses,
+                    losses,
                     &mut carriers,
                 )
             })
             .expect("transfer nurbs boundary curves")
         };
 
-        let trimmed = run([0.2, 0.8]);
+        let mut losses = Vec::new();
+        let trimmed = run(&[0.2, 0.8], &mut losses);
         assert!(trimmed.ids.is_empty());
         assert!(trimmed.endpoint_witnesses.is_empty());
 
-        let full = run([0.0, 1.0]);
+        let full = run(&[0.0, 1.0], &mut losses);
         assert_eq!(full.ids.len(), 1);
         assert_eq!(full.endpoint_witnesses.len(), 1);
+
+        let mut sampled_losses = vec![crate::decode::analytic::pcurves::sampled_path_loss(20, 11)];
+        let multi = run(&[0.2, 0.5, 0.8], &mut sampled_losses);
+        assert_eq!(multi.ids.len(), 1);
+        assert!(multi.endpoint_witnesses.is_empty());
+        assert!(sampled_losses.is_empty());
+    }
+
+    #[test]
+    fn nurbs_isolines_admit_dual_nurbs_single_face_and_two_sample_analytic_cases() {
+        let make_patch = |z_offset: f64, y_shift: f64| {
+            NurbsSurface::from_lanes(
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    false,
+                ),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    false,
+                ),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                    vec![
+                        vec![
+                            Point3::new(0.0, 0.0, z_offset),
+                            Point3::new(0.0, y_shift, z_offset + 1.0),
+                        ],
+                        vec![
+                            Point3::new(1.0, 0.5, z_offset),
+                            Point3::new(1.0, 0.5 + y_shift, z_offset + 1.0),
+                        ],
+                        vec![
+                            Point3::new(2.0, 0.0, z_offset),
+                            Point3::new(2.0, y_shift, z_offset + 1.0),
+                        ],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("quadratic NURBS patch")
+        };
+
+        // 1. Dual-NURBS agreeing isoline along v=0 on patch_a and v=0 on patch_b.
+        let patch_a = make_patch(0.0, 0.0);
+        let patch_b = make_patch(0.0, 0.5);
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            10,
+            crate::surface::SurfaceKind::Spline,
+            1,
+            0,
+        ));
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            11,
+            crate::surface::SurfaceKind::Spline,
+            1,
+            0,
+        ));
+        scan.curves.topology_rows.push(curve::CurveTopologyRow {
+            id: 30,
+            type_byte: 0,
+            feature_id: 1,
+            directions: [0x01, 0xf6],
+            faces: [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(11)],
+            next_edges: [30, 30],
+            offset: 0,
+        });
+        scan.curves
+            .two_chart_pcurves
+            .push(curve::TwoChartPcurveSamples {
+                curve_id: 30,
+                faces: [10, 11],
+                samples: vec![
+                    [[0.0, 0.0], [0.0, 0.0]],
+                    [[0.5, 0.0], [0.5, 0.0]],
+                    [[1.0, 0.0], [1.0, 0.0]],
+                ],
+                offset: 0,
+            });
+        // 2. Single-face open-boundary NURBS isoline on face 10 (face1 = None).
+        scan.curves.topology_rows.push(curve::CurveTopologyRow {
+            id: 31,
+            type_byte: 0,
+            feature_id: 1,
+            directions: [0x01, 0xf6],
+            faces: [std::num::NonZeroU32::new(10), None],
+            next_edges: [31, 0],
+            offset: 10,
+        });
+        scan.curves
+            .two_chart_pcurves
+            .push(curve::TwoChartPcurveSamples {
+                curve_id: 31,
+                faces: [10, 0],
+                samples: vec![
+                    [[0.0, 1.0], [0.0, 0.0]],
+                    [[0.5, 1.0], [0.0, 0.0]],
+                    [[1.0, 1.0], [0.0, 0.0]],
+                ],
+                offset: 10,
+            });
+        // 3. Two-sample NURBS isoline verified against an incident plane z=0.
+        scan.surfaces.rows.push(crate::test_support::surface_row(
+            12,
+            crate::surface::SurfaceKind::Plane,
+            1,
+            0,
+        ));
+        scan.curves.topology_rows.push(curve::CurveTopologyRow {
+            id: 32,
+            type_byte: 0,
+            feature_id: 1,
+            directions: [0x01, 0xf6],
+            faces: [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(12)],
+            next_edges: [32, 32],
+            offset: 20,
+        });
+        scan.curves.pcurves.push(curve::PcurveEndpoints {
+            curve_id: 32,
+            faces: [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(12)],
+            face_0_endpoints: [[0.0, 0.0], [1.0, 0.0]],
+            face_1_endpoints: [[0.0, 0.0], [2.0, 0.0]],
+            offset: 20,
+        });
+        let mut ir = CadIr::empty();
+        ir.geometry
+            .surfaces
+            .push(model_surface(10, SolvedSurfaceGeometry::Nurbs(patch_a)));
+        ir.geometry
+            .surfaces
+            .push(model_surface(11, SolvedSurfaceGeometry::Nurbs(patch_b)));
+        ir.geometry.surfaces.push(model_surface(
+            12,
+            plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ));
+        let mut annotations = AnnotationBuilder::new();
+        let mut losses = Vec::new();
+        let mut carriers = SourceUnitCarriers::default();
+        let transferred = crate::decode::with_service_context(|ctx| {
+            super::transfer_nurbs_boundary_curves(
+                ctx,
+                &scan,
+                &mut ir,
+                &mut annotations,
+                &mut losses,
+                &mut carriers,
+            )
+        })
+        .expect("transfer nurbs isolines");
+        assert_eq!(transferred.ids.len(), 3);
+    }
+
+    #[test]
+    fn a_plane_intersection_line_passes_within_the_spread_of_a_stated_endpoint() {
+        let plane = |normal| {
+            CarrierEquation::Plane(PlaneEquation {
+                origin: [0.0; 3],
+                normal,
+            })
+        };
+        let resolved = |spread| {
+            resolve_carrier_intersection_curve(
+                plane([0.0, 1.0, 0.0]),
+                plane([0.0, 0.0, 1.0]),
+                Some([[0.0; 3], [8.0, 0.25, 0.0]]),
+                spread,
+                false,
+            )
+        };
+        assert!(resolved(None).is_none());
+        assert!(resolved(Some(0.249)).is_none());
+        assert!(matches!(
+            resolved(Some(0.25)),
+            Some((CurveGeometry::Solved(SolvedCurveGeometry::Line(_)), _))
+        ));
     }
 }

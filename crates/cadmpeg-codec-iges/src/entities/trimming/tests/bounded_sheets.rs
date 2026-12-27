@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::test_lookups::{face_by_id, first_coedge, first_loop};
-use crate::test_support::{assert_lossless, assert_valid_model, decode};
+use crate::test_support::{assert_lossless, assert_single_loss, assert_valid_model, decode};
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -11,6 +11,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Face;
 
 use crate::loss::IgesLossCode;
+use crate::test_support::test_procedural_surfaces::line_revolution_trimmed_across_file;
 use crate::test_support::test_procedural_surfaces::trimmed_procedural_line_surface_of_revolution_file;
 use crate::test_support::test_procedural_surfaces::trimmed_procedural_line_surface_of_revolution_file_with_global;
 use crate::test_support::test_surface_fixtures::bounded_plane_file;
@@ -47,11 +48,12 @@ fn decode_accepts_a_bounded_sheet_join_within_global_resolution() {
     assert_valid_model(result.ir());
 }
 
-#[test]
-fn decode_rejects_a_bounded_sheet_join_just_beyond_global_resolution() {
+/// The unit-square sheet with the end of its first edge moved `gap` along the
+/// second edge.
+fn bounded_plane_with_gap(gap: &str) -> Vec<u8> {
     let mut bytes = bounded_plane_file();
     let original = b"110,1,1,0,1,0,0;";
-    let replacement = b"110,1,1,0,1,0.001001,0;";
+    let replacement = format!("110,1,1,0,1,{gap},0;").into_bytes();
     let start = bytes
         .windows(original.len())
         .position(|window| window == original)
@@ -61,10 +63,26 @@ fn decode_rejects_a_bounded_sheet_join_just_beyond_global_resolution() {
         .rposition(|byte| *byte == b'\n')
         .map_or(0, |index| index + 1);
     let payload_end = line_start + 64;
-    bytes[start..start + replacement.len()].copy_from_slice(replacement);
+    bytes[start..start + replacement.len()].copy_from_slice(&replacement);
     bytes[start + replacement.len()..payload_end].fill(b' ');
+    bytes
+}
 
-    let result = decode(bytes);
+#[test]
+fn decode_takes_a_small_sheet_join_gap_as_the_tolerance_and_reports_it() {
+    let result = decode(bounded_plane_with_gap("0.0025"));
+
+    let face = face_by_id(result.ir(), "iges:model:face#D13");
+    assert_eq!(first_loop(result.ir(), face).coedges().len(), 4);
+    assert_sewn_with_tolerance(&result, face, 0.0025);
+    assert_single_loss(&result, IgesLossCode::BoundaryCurvesApart);
+    assert_valid_model(result.ir());
+}
+
+#[test]
+fn decode_rejects_a_sheet_join_gap_beyond_the_boundary_fraction() {
+    // The boundary diagonal is √2, so the widest admitted gap is √2/500.
+    let result = decode(bounded_plane_with_gap("0.0029"));
     assert!(result
         .ir()
         .geometry
@@ -79,6 +97,43 @@ fn decode_rejects_a_bounded_sheet_join_just_beyond_global_resolution() {
         "{:#?}",
         result.report().losses
     );
+}
+
+/// A 10 by 10 sheet on a plane whose top boundary runs through a chamfer edge
+/// `chamfer` long, with the last side ending `gap` short of the first corner.
+fn chamfered_sheet(chamfer: &str, gap: &str) -> DecodeResult {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let line = |label, from: &str, to: &str| {
+        OwnedTestEntity::new(110, 0, label, "00010000", format!("110,{from},0,{to},0;"))
+    };
+    decode(owned_test_file(&[
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        line("A", "0,0", "10,0"),
+        line("B", "10,0", "10,10"),
+        line("C", "10,10", &format!("{chamfer},10")),
+        line("D", &format!("{chamfer},10"), "0,10"),
+        line("E", "0,10", &format!("0,{gap}")),
+        OwnedTestEntity::new(
+            141,
+            0,
+            "BOUND",
+            "00010000",
+            "141,0,1,1,5,3,1,0,5,1,0,7,1,0,9,1,0,11,1,0;",
+        ),
+        OwnedTestEntity::new(143, 0, "SHEET", "00000000", "143,0,1,1,13;"),
+    ]))
+}
+
+#[test]
+fn decode_rejects_a_join_gap_that_covers_an_edge_of_the_boundary() {
+    let admitted = chamfered_sheet("0.05", "0.02");
+    assert_eq!(admitted.ir().geometry.faces.len(), 1);
+    assert_single_loss(&admitted, IgesLossCode::BoundaryCurvesApart);
+    assert_valid_model(admitted.ir());
+
+    let covered = chamfered_sheet("0.03", "0.02");
+    assert!(covered.ir().geometry.faces.is_empty());
 }
 
 #[test]
@@ -194,15 +249,35 @@ fn decode_maps_a_line_generatrix_pcurve_to_the_neutral_distance_parameter() {
         ),
         "a boundary with no closed parameter-space image keeps its source traversal with one loss"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+const INCH_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,1,4HINCH,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+
+#[test]
+fn decode_keeps_a_pcurve_on_the_end_of_a_line_generatrix_on_its_surface() {
+    let refused: Vec<_> = (0..64)
+        .map(|step| -7.0 - 0.1 * f64::from(step))
+        .filter(|end| {
+            let profile_end = [-108.981_294_9, 11.762_109_22, *end];
+            let result = decode(line_revolution_trimmed_across_file(
+                INCH_GLOBAL,
+                profile_end,
+                1.0,
+            ));
+            result.ir().geometry.faces.is_empty()
+        })
+        .collect();
+
+    assert_eq!(refused, [0.0; 0], "the pcurve left the generatrix");
 }
 
 #[test]
 fn decode_unscales_procedural_pcurve_coordinates_before_neutral_mapping() {
-    let result = decode(trimmed_procedural_line_surface_of_revolution_file_with_global(
-                b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,1,4HINCH,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;",
-            ));
+    let result =
+        decode(trimmed_procedural_line_surface_of_revolution_file_with_global(INCH_GLOBAL));
 
     let face = result
         .ir()
@@ -236,7 +311,8 @@ fn decode_unscales_procedural_pcurve_coordinates_before_neutral_mapping() {
         ),
         "a boundary with no closed parameter-space image keeps its source traversal with one loss"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

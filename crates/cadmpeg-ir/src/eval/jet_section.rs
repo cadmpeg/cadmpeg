@@ -91,7 +91,7 @@ pub fn rolling_ball_jet_section(
             .iter()
             .skip(1)
             .take(stations.len() - 2)
-            .any(|station| !matches!(station.multiplicity, 3 | 6))
+            .any(|station| !matches!(station.multiplicity, 1 | 3 | 6))
         || !t.is_finite()
     {
         return Err(no_value);

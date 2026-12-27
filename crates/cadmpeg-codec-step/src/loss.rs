@@ -13,6 +13,9 @@
 //! leaves only the per-instance message to the caller. Local codes appear on
 //! [`LossNote::code`] under the `step` namespace.
 
+use std::fmt::Display;
+
+use cadmpeg_ir::declared_measures::DeclaredMeasure;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNamespace, LossNote, LossTaxonomy},
     Severity,
@@ -35,6 +38,8 @@ pub(crate) enum StepLossCode {
     ContainerMemberNoncanonical,
     ContainerDirectoryRecovered,
     ContainerReferenceUnresolved,
+    /// A declared archive root was excluded because another root was selected.
+    ContainerRootExcluded,
     DecodeWarning,
     ByteAccountingUnclassified,
     OpaqueRecordPreserved,
@@ -50,6 +55,8 @@ pub(crate) enum StepLossCode {
     UserAttributeUnread,
     UserAttributeCountDiffers,
     UserAttributeCountUnread,
+    DocumentLinkNotRepresented,
+    ExternalLinkBesideComponents,
     PlacementReferenceInferred,
     ConflictingRepresentationUnits,
     UncertaintyLengthAmbiguous,
@@ -85,7 +92,13 @@ pub(crate) enum StepLossCode {
     SurfaceSideInvalid,
     SurfaceTransparencyConflict,
     SurfaceTransparencyMisplaced,
+    /// A transparency is outside `0.0..=1.0`. A sole value is read as the
+    /// nearer end of that range; beside a value inside it, it is not read.
+    SurfaceTransparencyOutOfRange,
     DrawingFactUnstated,
+    ViewAnnotationsUnnamed,
+    ViewCountDiffers,
+    DefaultViewUnstated,
     TessellationItemBodyUnresolved,
     TessellationItemUndeclared,
     TessellationPlacementUnresolved,
@@ -96,10 +109,15 @@ pub(crate) enum StepLossCode {
     NoExportableSolids,
     LayerItemWithoutCarrier,
     LayerHierarchyFlattened,
+    /// A layer item of one placed instance is written for every instance.
+    LayerItemInstanceWidened,
     OccurrenceUnresolvedParent,
     OccurrenceNoLocalProduct,
     OccurrencePlacementNotRigid,
     BodyNonRigidTransform,
+    /// A scale or a reflection was written as a transformation operator, which
+    /// some readers do not apply.
+    PlacementOperator,
     HiddenBodyVisibilityUnsupported,
     HiddenAppearanceVisibilityUnsupported,
     HiddenPresentationLayerVisibilityUnsupported,
@@ -130,6 +148,7 @@ pub(crate) enum StepLossCode {
     PcurveCarrierUnwritable,
     PcurveOnFittedHelixSurface,
     PcurveOnEllipticalConeNet,
+    PcurveBeyondTwo,
     AssemblyOccurrenceOmittedNoParentProduct,
     RegionNoShellList,
     WireRegionNoConnectedEdgeSet,
@@ -154,7 +173,13 @@ pub(crate) enum StepLossCode {
     AssemblyJointOmitted,
     ProductNonPartKind,
     ProductBomPropertyOmitted,
+    /// The summary title of a product definition was not represented.
+    ProductTitleOmitted,
+    /// A material or mass property has no written product definition or no
+    /// STEP form.
+    MaterialPropertyNotWritten,
     OccurrenceExternalProduct,
+    ExternalDocumentReduced,
     OccurrenceNoWritableProduct,
     OccurrenceMetadataOmitted,
     OccurrenceSuppressedOmitted,
@@ -196,6 +221,7 @@ pub(crate) enum StepLossCode {
     FaceOmittedUnclassifiedLoop,
     FaceNoWritableBounds,
     FaceNormalNotWritten,
+    RevolvedSphereUnresolved,
     FaceIncompleteBounds,
     FaceZeroAreaOmitted,
     FaceImplicitOuterBoundUnwritable,
@@ -235,6 +261,7 @@ pub(crate) enum StepLossCode {
     AngleUnitFactorCorrected,
     LengthUnitContradicted,
     OccurrencePlacementInferred,
+    CompositeOmitted,
     CsgPlantOrientationAmbiguous,
     CsgSolidUnsynthesized,
     CsgBooleanUnevaluated,
@@ -242,7 +269,13 @@ pub(crate) enum StepLossCode {
     CsgDesignUnscoped,
     TorusSheetUnresolved,
     TorusSheetAssumed,
+    /// A trim of a `TRIMMED_CURVE` is read from the selector that the source
+    /// does not prefer, or without a stated preference.
+    TrimSelectorAssumed,
     CalloutTextApart,
+    PmiNoteUnread,
+    PmiDimensionTextUnread,
+    PmiNoteLineOrderAssumed,
     PmiAspectUnresolved,
     PmiAspectDirectionAssumed,
     PmiDatumFeatureItemsAssumed,
@@ -274,6 +307,7 @@ impl StepLossCode {
             Self::ContainerMemberNoncanonical => "container.member-noncanonical",
             Self::ContainerDirectoryRecovered => "container.directory-recovered",
             Self::ContainerReferenceUnresolved => "container.reference-unresolved",
+            Self::ContainerRootExcluded => "container.root-excluded",
             Self::ParseNoncanonicalSyntax => "parse.noncanonical-syntax",
             Self::ParseRecordOmitted => "parse.record-omitted",
             Self::ParsePreambleOmitted => "parse.preamble-omitted",
@@ -298,6 +332,8 @@ impl StepLossCode {
             Self::UserAttributeUnread => "user-attribute.unread",
             Self::UserAttributeCountDiffers => "user-attribute.count-differs",
             Self::UserAttributeCountUnread => "user-attribute.count-unread",
+            Self::DocumentLinkNotRepresented => "document.link-not-represented",
+            Self::ExternalLinkBesideComponents => "product.external-link-beside-components",
             Self::PlacementReferenceInferred => "geometry.placement-reference-inferred",
             Self::ConflictingRepresentationUnits => "geometry.conflicting-representation-units",
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
@@ -339,7 +375,11 @@ impl StepLossCode {
             Self::SurfaceSideInvalid => "presentation.surface-side-invalid",
             Self::SurfaceTransparencyConflict => "presentation.surface-transparency-conflict",
             Self::SurfaceTransparencyMisplaced => "presentation.surface-transparency-misplaced",
+            Self::SurfaceTransparencyOutOfRange => "presentation.surface-transparency-out-of-range",
             Self::DrawingFactUnstated => "drawing.fact-unstated",
+            Self::ViewAnnotationsUnnamed => "drawing.view-annotations-unnamed",
+            Self::ViewCountDiffers => "drawing.view-count-differs",
+            Self::DefaultViewUnstated => "drawing.default-view-unstated",
             Self::TessellationItemBodyUnresolved => "tessellation.item-body-unresolved",
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
@@ -350,10 +390,12 @@ impl StepLossCode {
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
             Self::LayerHierarchyFlattened => "layer.hierarchy-flattened",
+            Self::LayerItemInstanceWidened => "layer.item-instance-widened",
             Self::OccurrenceUnresolvedParent => "occurrence.unresolved-parent",
             Self::OccurrenceNoLocalProduct => "occurrence.no-local-product",
             Self::OccurrencePlacementNotRigid => "occurrence.placement-not-rigid",
             Self::BodyNonRigidTransform => "body.non-rigid-transform",
+            Self::PlacementOperator => "placement.transformation-operator",
             Self::HiddenBodyVisibilityUnsupported => "body.hidden-visibility-unsupported",
             Self::HiddenAppearanceVisibilityUnsupported => {
                 "presentation.hidden-appearance-visibility-unsupported"
@@ -388,6 +430,7 @@ impl StepLossCode {
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
             Self::PcurveOnEllipticalConeNet => "pcurve.on-elliptical-cone-net",
+            Self::PcurveBeyondTwo => "pcurve.beyond-two",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
                 "assembly.occurrence-omitted-no-parent-product"
             }
@@ -414,7 +457,10 @@ impl StepLossCode {
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
             Self::ProductBomPropertyOmitted => "product.bom-property-omitted",
+            Self::ProductTitleOmitted => "product.title-omitted",
+            Self::MaterialPropertyNotWritten => "material.property-not-written",
             Self::OccurrenceExternalProduct => "occurrence.external-product",
+            Self::ExternalDocumentReduced => "product.external-document-reduced",
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
             Self::OccurrenceMetadataOmitted => "occurrence.metadata-omitted",
             Self::OccurrenceSuppressedOmitted => "occurrence.suppressed-omitted",
@@ -456,6 +502,7 @@ impl StepLossCode {
             Self::FaceOmittedOuterLoop => "topology.face-omitted-outer-loop",
             Self::FaceOmittedInnerLoop => "topology.face-omitted-inner-loop",
             Self::FaceOmittedUnclassifiedLoop => "topology.face-omitted-unclassified-loop",
+            Self::RevolvedSphereUnresolved => "geometry.revolved-sphere-unresolved",
             Self::FaceNoWritableBounds => "topology.face-no-writable-bounds",
             Self::FaceNormalNotWritten => "topology.face-normal-not-written",
             Self::FaceIncompleteBounds => "topology.face-incomplete-bounds",
@@ -487,6 +534,7 @@ impl StepLossCode {
             Self::AngleUnitFactorCorrected => "geometry.angle-unit-factor-corrected",
             Self::LengthUnitContradicted => "geometry.length-unit-contradicted",
             Self::OccurrencePlacementInferred => "product.occurrence-placement-inferred",
+            Self::CompositeOmitted => "product.composite-omitted",
             Self::CsgPlantOrientationAmbiguous => "csg.plant-orientation-ambiguous",
             Self::CsgSolidUnsynthesized => "csg.solid-unsynthesized",
             Self::CsgBooleanUnevaluated => "csg.boolean-unevaluated",
@@ -494,7 +542,11 @@ impl StepLossCode {
             Self::CsgDesignUnscoped => "csg.design-unscoped",
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
             Self::TorusSheetAssumed => "geometry.torus-sheet-assumed",
+            Self::TrimSelectorAssumed => "geometry.trim-selector-assumed",
             Self::CalloutTextApart => "pmi.callout-text-apart",
+            Self::PmiNoteUnread => "pmi.note-unread",
+            Self::PmiDimensionTextUnread => "pmi.dimension-text-unread",
+            Self::PmiNoteLineOrderAssumed => "pmi.note-line-order-assumed",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
             Self::PmiDatumFeatureItemsAssumed => "pmi.datum-feature-items-assumed",
@@ -562,6 +614,7 @@ impl StepLossCode {
             | Self::AssemblyJointOmitted
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
+            | Self::ProductTitleOmitted
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
             | Self::SourceAssociationOmitted
@@ -577,7 +630,8 @@ impl StepLossCode {
             | Self::ProceduralSampledToBspline
             | Self::NonManifoldEdgeSplit
             | Self::GeometryConstructionCarrierNotWritten
-            | Self::OccurrencePlacementInferred => Severity::Info,
+            | Self::OccurrencePlacementInferred
+            | Self::PlacementOperator => Severity::Info,
             _ => Severity::Warning,
         }
     }
@@ -597,7 +651,7 @@ impl StepLossCode {
             | Self::PcurveGlobalFidelityUnproved
             | Self::OccurrenceExpansionOutputTruncated => LossTaxonomy::DecodeDiagnostic,
             Self::ParseDraftGrammar => LossTaxonomy::SourceDialectUnverified,
-            Self::OpaqueRecordPreserved => LossTaxonomy::RecordNotTyped,
+            Self::OpaqueRecordPreserved | Self::CompositeOmitted => LossTaxonomy::RecordNotTyped,
             Self::ImplementationLevelUnverified
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
@@ -605,6 +659,9 @@ impl StepLossCode {
             | Self::UserAttributeUnread
             | Self::UserAttributeCountDiffers
             | Self::UserAttributeCountUnread
+            | Self::DocumentLinkNotRepresented
+            | Self::ExternalLinkBesideComponents
+            | Self::ExternalDocumentReduced
             | Self::TopologyAliasRootNameDropped
             | Self::SchemaObjectIdentifierOutOfRange
             | Self::PresentationAnnotationTextUnordered
@@ -615,9 +672,15 @@ impl StepLossCode {
             | Self::SurfaceSideInvalid
             | Self::SurfaceTransparencyConflict
             | Self::SurfaceTransparencyMisplaced
+            | Self::SurfaceTransparencyOutOfRange
             | Self::DrawingFactUnstated
+            | Self::ViewAnnotationsUnnamed
+            | Self::ViewCountDiffers
+            | Self::DefaultViewUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
+            | Self::ProductTitleOmitted
+            | Self::MaterialPropertyNotWritten
             | Self::OccurrenceNoWritableProduct
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
@@ -626,6 +689,7 @@ impl StepLossCode {
             Self::AttributeStringInvalid
             | Self::LayerItemWithoutCarrier
             | Self::LayerHierarchyFlattened
+            | Self::LayerItemInstanceWidened
             | Self::HiddenBodyVisibilityUnsupported
             | Self::HiddenAppearanceVisibilityUnsupported
             | Self::HiddenPresentationLayerVisibilityUnsupported
@@ -720,6 +784,7 @@ impl StepLossCode {
             | Self::PcurveCarrierUnwritable
             | Self::PcurveOnFittedHelixSurface
             | Self::PcurveOnEllipticalConeNet
+            | Self::PcurveBeyondTwo
             | Self::CoedgePcurveNoGeometry
             | Self::CoedgePcurveNativeMetadata
             | Self::PcurveUseNativeMetadata => LossTaxonomy::PcurveOmitted,
@@ -736,7 +801,9 @@ impl StepLossCode {
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
             | Self::TorusSheetUnresolved
-            | Self::TorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::RevolvedSphereUnresolved
+            | Self::TorusSheetAssumed
+            | Self::TrimSelectorAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CsgDesignUnscoped
             | Self::ParsePresentationLiteralUnrepresentable
             | Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
@@ -752,9 +819,9 @@ impl StepLossCode {
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::OccurrencePlacementNotRigid | Self::BodyNonRigidTransform => {
-                LossTaxonomy::BodyTransformNotApplied
-            }
+            Self::OccurrencePlacementNotRigid
+            | Self::BodyNonRigidTransform
+            | Self::PlacementOperator => LossTaxonomy::BodyTransformNotApplied,
             Self::TessellationRequiresAp242
             | Self::TessellationInvalidCardinality
             | Self::TessellationRowInvalid
@@ -782,6 +849,9 @@ impl StepLossCode {
             | Self::PmiDimensionKindQuantityMismatch
             | Self::DimensionalLimitsOmitted
             | Self::CalloutTextApart
+            | Self::PmiNoteUnread
+            | Self::PmiDimensionTextUnread
+            | Self::PmiNoteLineOrderAssumed
             | Self::PmiAspectUnresolved
             | Self::PmiAspectDirectionAssumed
             | Self::PmiDatumFeatureItemsAssumed
@@ -803,7 +873,9 @@ impl StepLossCode {
             | Self::CalloutVisibilityMixed
             | Self::PmiAngleSelectionUnparsed => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
-            Self::OccurrenceExternalProduct => LossTaxonomy::AssemblyComponentsExternal,
+            Self::OccurrenceExternalProduct | Self::ContainerRootExcluded => {
+                LossTaxonomy::AssemblyComponentsExternal
+            }
             Self::SourceAssociationOmitted => LossTaxonomy::SourceAssociationOmitted,
             Self::AppearanceReducedToBaseColor | Self::AppearanceBindingMetadataReduced => {
                 LossTaxonomy::AppearanceReduced
@@ -848,6 +920,37 @@ impl StepLossCode {
     }
 }
 
+/// What befell the records `ids`, each of which is a `noun`. `None` where there
+/// are none.
+pub(crate) fn told<I: Display>(
+    code: StepLossCode,
+    noun: &str,
+    what: &str,
+    ids: impl IntoIterator<Item = I>,
+) -> Option<LossNote> {
+    let mut count = 0_usize;
+    let ids = listed(ids.into_iter().inspect(|_| count += 1));
+    (count > 0).then(|| code.note(format!("{count} {noun} {what}: {ids}")))
+}
+
+pub(crate) fn listed<I: Display>(ids: impl IntoIterator<Item = I>) -> String {
+    let ids = ids.into_iter().map(|id| id.to_string());
+    ids.collect::<Vec<_>>().join(", ")
+}
+
+/// A record and the one that it names.
+pub(crate) fn pair<A: Display, B: Display>((from, to): &(A, B)) -> String {
+    format!("{from} -> {to}")
+}
+
+/// The loss of a declared measure that no geometric validation property states.
+pub(crate) fn measure_not_written(measure: &DeclaredMeasure, reason: &str) -> LossNote {
+    StepLossCode::DeclaredMeasureNotWritten.note(format!(
+        "declared measure '{}' is not written as a geometric validation property: {reason}",
+        measure.id
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::StepLossCode;
@@ -868,6 +971,7 @@ mod tests {
                 "container.member-noncanonical",
                 "container.directory-recovered",
                 "container.reference-unresolved",
+                "container.root-excluded",
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",
@@ -882,6 +986,8 @@ mod tests {
                 "user-attribute.unread",
                 "user-attribute.count-differs",
                 "user-attribute.count-unread",
+                "document.link-not-represented",
+                "product.external-link-beside-components",
                 "geometry.placement-reference-inferred",
                 "geometry.conflicting-representation-units",
                 "geometry.uncertainty-length-ambiguous",
@@ -917,7 +1023,11 @@ mod tests {
                 "presentation.surface-side-invalid",
                 "presentation.surface-transparency-conflict",
                 "presentation.surface-transparency-misplaced",
+                "presentation.surface-transparency-out-of-range",
                 "drawing.fact-unstated",
+                "drawing.view-annotations-unnamed",
+                "drawing.view-count-differs",
+                "drawing.default-view-unstated",
                 "tessellation.item-body-unresolved",
                 "tessellation.item-undeclared",
                 "tessellation.placement-unresolved",
@@ -928,10 +1038,12 @@ mod tests {
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
                 "layer.hierarchy-flattened",
+                "layer.item-instance-widened",
                 "occurrence.unresolved-parent",
                 "occurrence.no-local-product",
                 "occurrence.placement-not-rigid",
                 "body.non-rigid-transform",
+                "placement.transformation-operator",
                 "body.hidden-visibility-unsupported",
                 "presentation.hidden-appearance-visibility-unsupported",
                 "presentation.hidden-layer-visibility-unsupported",
@@ -960,6 +1072,7 @@ mod tests {
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
                 "pcurve.on-elliptical-cone-net",
+                "pcurve.beyond-two",
                 "assembly.occurrence-omitted-no-parent-product",
                 "topology.region-no-shell-list",
                 "topology.wire-region-no-connected-edge-set",
@@ -984,7 +1097,10 @@ mod tests {
                 "assembly.joint-omitted",
                 "product.non-part-kind",
                 "product.bom-property-omitted",
+                "product.title-omitted",
+                "material.property-not-written",
                 "occurrence.external-product",
+                "product.external-document-reduced",
                 "occurrence.no-writable-product",
                 "occurrence.metadata-omitted",
                 "occurrence.suppressed-omitted",
@@ -1026,6 +1142,7 @@ mod tests {
                 "topology.face-omitted-unclassified-loop",
                 "topology.face-no-writable-bounds",
                 "topology.face-normal-not-written",
+                "geometry.revolved-sphere-unresolved",
                 "topology.face-incomplete-bounds",
                 "topology.face-zero-area-omitted",
                 "topology.face-implicit-outer-bound-unwritable",
@@ -1053,6 +1170,7 @@ mod tests {
                 "geometry.angle-unit-factor-corrected",
                 "geometry.length-unit-contradicted",
                 "product.occurrence-placement-inferred",
+                "product.composite-omitted",
                 "csg.plant-orientation-ambiguous",
                 "csg.solid-unsynthesized",
                 "csg.boolean-unevaluated",
@@ -1060,7 +1178,11 @@ mod tests {
                 "csg.design-unscoped",
                 "geometry.torus-sheet-unresolved",
                 "geometry.torus-sheet-assumed",
+                "geometry.trim-selector-assumed",
                 "pmi.callout-text-apart",
+                "pmi.note-unread",
+                "pmi.dimension-text-unread",
+                "pmi.note-line-order-assumed",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",
                 "pmi.datum-feature-items-assumed",

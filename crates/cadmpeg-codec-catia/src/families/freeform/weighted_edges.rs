@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard edge curves selected by consolidated allocation identities.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
@@ -23,7 +24,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
-use super::{ConsolidatedCarrierChart, FamilyEntityAdmission};
+use super::ConsolidatedCarrierChart;
+use crate::admission::FamilyEntityAdmission;
+use crate::analytic::ChartMap;
 use crate::families::b2::records::{
     b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_edge_nodes_from_records,
     b2_sphere_geometry, b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry,
@@ -38,7 +41,7 @@ use crate::families::consolidated::parameter_representation::{
     b18_support, class25_representations,
 };
 use crate::families::consolidated::plane_record::plane_record;
-use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
+use crate::families::consolidated::records::class25;
 use crate::families::spline_record::ChartSpline;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::compact_unsigned::CompactUnsigned;
@@ -142,14 +145,9 @@ fn lifted_endpoint_allowance(
     cadmpeg_ir::units::binding_allowance(linear, &[edge_tolerance, vertex_tolerance])
 }
 
-fn curve_record<'a>(
-    journal: &AllocationJournal<'a>,
-    origin: usize,
-    value: u32,
-    encoding: AllocationReferenceEncoding,
-) -> Option<&'a ConsolidatedRecord> {
-    let record = journal.resolve_reference(origin, AllocationReference { value, encoding })?;
-    class25::is_class25_record(record).then_some(record)
+/// The ranges of the target and the source curve of `map`.
+fn map_ranges(map: &class25::Class25ParameterMap) -> [Option<[f64; 2]>; 2] {
+    [Some(map.target_range), map.source.range()].map(|range| Some(range?.endpoints()))
 }
 
 struct CompactEdgeEndpoints {
@@ -179,24 +177,7 @@ fn uncompressed_map_candidates<'a>(
         };
         refs.push(rep_ref);
     }
-    let mut ranges: [Option<[f64; 2]>; 2] = [None, None];
-    if matches!(
-        payload.get(at..at + 3),
-        Some([0x0a | 0x0b, 0x03 | 0x05, 0x00])
-    ) {
-        let mut view = cadmpeg_core::decode::View::over_retained(&payload[at + 3..]);
-        if let (Some(t0), Some(t1)) = (view.f64_le(), view.f64_le()) {
-            if t0.is_finite() && t1.is_finite() && t0 < t1 {
-                ranges[0] = Some([t0, t1]);
-            }
-        }
-        let _accuracy = view.f64_le();
-        if let (Some(s0), Some(s1)) = (view.f64_le(), view.f64_le()) {
-            if s0.is_finite() && s1.is_finite() && s0 < s1 {
-                ranges[1] = Some([s0, s1]);
-            }
-        }
-    }
+    let ranges = class25::parse(&payload).map_or([None; 2], |map| map_ranges(&map));
     for (slot, rep_ref) in refs.into_iter().enumerate() {
         if let Some(rep) = journal.resolve_reference(map_index, rep_ref) {
             out.push((rep, ranges.get(slot).copied().flatten()));
@@ -327,7 +308,7 @@ fn decode_representation_candidates(
     out
 }
 
-struct LiftedPlanContext<'a> {
+struct LiftedPlanContext<'a, 'r> {
     ctx: &'a DecodeContext<'a>,
     ir: &'a CadIr,
     data: &'a [u8],
@@ -343,9 +324,7 @@ struct LiftedPlanContext<'a> {
     tori: &'a HashMap<usize, crate::families::b2::records::B2Torus>,
     b2_revolutions: &'a HashMap<usize, (NurbsSurface, RationalArc)>,
     face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, RationalArc)>,
-    loop_faces: &'a HashMap<cadmpeg_ir::ids::LoopId, cadmpeg_ir::ids::FaceId>,
-    faces: &'a HashMap<cadmpeg_ir::ids::FaceId, &'a cadmpeg_ir::topology::Face>,
-    surfaces: &'a HashMap<cadmpeg_ir::ids::SurfaceId, &'a cadmpeg_ir::geometry::Surface>,
+    topology: &'a TopologyRecords<'r>,
     edge_coedges: &'a HashMap<cadmpeg_ir::ids::EdgeId, Vec<usize>>,
     vertex_indices: &'a HashMap<cadmpeg_ir::ids::VertexId, usize>,
 }
@@ -360,12 +339,12 @@ struct LiftedEdgeTarget {
 }
 
 fn resolve_support_surface_and_chart<'a>(
-    env: &'a LiftedPlanContext<'a>,
+    env: &'a LiftedPlanContext<'a, '_>,
     rep_index: usize,
     support_ref: Option<AllocationReference>,
     face_surface: Option<(&'a cadmpeg_ir::ids::SurfaceId, &'a SolvedSurfaceGeometry)>,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart<'a>, bool)> {
+) -> Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart, bool)> {
     if let Some(sref) = support_ref {
         if let Some(raw_support) = env.journal.resolve_reference(rep_index, sref) {
             let support_rec = env
@@ -452,9 +431,10 @@ fn resolve_support_surface_and_chart<'a>(
                         {
                             return Some((
                                 SolvedSurfaceGeometry::Cylinder(cyl),
-                                ConsolidatedCarrierChart::Cylinder {
-                                    radius: cyl.radius().get(),
-                                },
+                                ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(
+                                    1.0,
+                                    [cyl.radius().get(), 1.0],
+                                )),
                                 false,
                             ));
                         }
@@ -463,7 +443,11 @@ fn resolve_support_surface_and_chart<'a>(
                 (ConsolidatedFamily::B, 0x29) => {
                     if let Some(cone) = env.cones.get(&support_rec.byte_offset()) {
                         if let SurfaceGeometry::Solved(solved) = b2_cone_geometry(cone) {
-                            return Some((solved, ConsolidatedCarrierChart::Cone { cone }, false));
+                            return Some((
+                                solved,
+                                ConsolidatedCarrierChart::Scaled(cone.chart()),
+                                false,
+                            ));
                         }
                     }
                 }
@@ -472,7 +456,7 @@ fn resolve_support_surface_and_chart<'a>(
                         if let SurfaceGeometry::Solved(solved) = b2_sphere_geometry(sphere) {
                             return Some((
                                 solved,
-                                ConsolidatedCarrierChart::Sphere { sphere },
+                                ConsolidatedCarrierChart::Scaled(sphere.chart()),
                                 false,
                             ));
                         }
@@ -483,7 +467,7 @@ fn resolve_support_surface_and_chart<'a>(
                         if let SurfaceGeometry::Solved(solved) = b2_torus_geometry(torus) {
                             return Some((
                                 solved,
-                                ConsolidatedCarrierChart::Torus { torus },
+                                ConsolidatedCarrierChart::Scaled(torus.chart()),
                                 false,
                             ));
                         }
@@ -592,7 +576,7 @@ fn unique_matching_coedge(matching: &[usize]) -> Option<usize> {
 
 #[inline(never)]
 fn build_general_lifted_plan(
-    env: &LiftedPlanContext<'_>,
+    env: &LiftedPlanContext<'_, '_>,
     target: LiftedEdgeTarget,
     candidates: &[LiftedEdgeCandidate<'_>],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -603,9 +587,7 @@ fn build_general_lifted_plan(
         data,
         journal,
         jets,
-        loop_faces,
-        faces,
-        surfaces,
+        topology,
         edge_coedges,
         vertex_indices,
         ..
@@ -652,13 +634,9 @@ fn build_general_lifted_plan(
                 .copied()
                 .filter(|&ci| {
                     let c = &ir.geometry.coedges[ci];
-                    loop_faces
-                        .get(&c.owner_loop)
-                        .and_then(|f| faces.get(f))
-                        .and_then(|f| surfaces.get(&f.surface))
-                        .is_some_and(|s| {
-                            source_tag(s.source_object.as_ref(), "carrier") == Some(face_tag)
-                        })
+                    topology.coedge_surface(c).is_some_and(|s| {
+                        source_tag(s.source_object.as_ref(), "carrier") == Some(face_tag)
+                    })
                 })
                 .collect();
             unique_matching_coedge(&matching)
@@ -674,9 +652,7 @@ fn build_general_lifted_plan(
             continue;
         }
         let face_surface = coedge_index
-            .and_then(|ci| loop_faces.get(&ir.geometry.coedges[ci].owner_loop))
-            .and_then(|f| faces.get(f))
-            .and_then(|f| surfaces.get(&f.surface))
+            .and_then(|ci| topology.coedge_surface(&ir.geometry.coedges[ci]))
             .and_then(|s| match &s.geometry {
                 SurfaceGeometry::Solved(solved)
                     if !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }) =>
@@ -993,21 +969,13 @@ impl EdgeNodes {
             if let Some(node) =
                 b2_edge_nodes_from_records(data, std::slice::from_ref(record)).next()
             {
-                nodes
-                    .full
-                    .entry(tag)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some((index, node)));
+                cadmpeg_core::decode::insert_unique(&mut nodes.full, tag, (index, node));
             } else if let Some(endpoints) = record
                 .payload()
                 .and_then(|range| data.get(range))
                 .and_then(parse_four_ref_edge_node)
             {
-                nodes
-                    .four_ref
-                    .entry(tag)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some((index, endpoints)));
+                cadmpeg_core::decode::insert_unique(&mut nodes.four_ref, tag, (index, endpoints));
             }
         }
         nodes
@@ -1133,17 +1101,12 @@ pub(in crate::families) fn attach_with_journal(
         .enumerate()
         .map(|(index, procedure)| (procedure.id.clone(), index))
         .collect();
-    let points: HashMap<_, _> = ir
-        .geometry
-        .points
-        .iter()
-        .map(|p| (p.id.clone(), p))
-        .collect();
+    let topology = TopologyRecords::new(&ir.geometry);
     let vertices: HashMap<_, _> = ir
         .geometry
         .vertices
         .iter()
-        .filter_map(|v| Some((v.id.clone(), *points.get(&v.point)?)))
+        .filter_map(|v| Some((v.id.clone(), topology.points(v.point.as_str())?)))
         .collect();
     let vertex_indices: HashMap<_, _> = ir
         .geometry
@@ -1151,24 +1114,6 @@ pub(in crate::families) fn attach_with_journal(
         .iter()
         .enumerate()
         .map(|(i, vertex)| (vertex.id.clone(), i))
-        .collect();
-    let loop_faces: HashMap<_, _> = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|l| (l.id.clone(), l.face.clone()))
-        .collect();
-    let faces: HashMap<_, _> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|f| (f.id.clone(), f))
-        .collect();
-    let surfaces: HashMap<_, _> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|s| (s.id.clone(), s))
         .collect();
     let mut edge_coedges: HashMap<_, Vec<usize>> = HashMap::new();
     for (index, coedge) in ir.geometry.coedges.iter().enumerate() {
@@ -1274,9 +1219,7 @@ pub(in crate::families) fn attach_with_journal(
                         tori,
                         b2_revolutions: &revolution_map.by_pos,
                         face_revolution_charts: &revolution_map.by_face_surface,
-                        loop_faces: &loop_faces,
-                        faces: &faces,
-                        surfaces: &surfaces,
+                        topology: &topology,
                         edge_coedges: &edge_coedges,
                         vertex_indices: &vertex_indices,
                     },
@@ -1314,12 +1257,14 @@ pub(in crate::families) fn attach_with_journal(
         if !((a == start_tag && b == end_tag) || (a == end_tag && b == start_tag)) {
             continue;
         }
-        let Some(map_record) = curve_record(
-            journal,
-            *node_index,
-            node.curve_ref,
-            node.reference_encodings[0],
-        ) else {
+        let curve = AllocationReference {
+            value: node.curve_ref,
+            encoding: node.reference_encodings[0],
+        };
+        let Some(map_record) = journal
+            .resolve_reference(*node_index, curve)
+            .filter(|record| class25::is_class25_record(record))
+        else {
             continue;
         };
         let Some(map_index) =
@@ -1328,16 +1273,10 @@ pub(in crate::families) fn attach_with_journal(
             continue;
         };
         let map_payload = map_record.payload_bytes(data, sources);
-        let parsed_map = map_payload.as_deref().and_then(|payload| {
-            if map_record.class() != 0x25 {
-                return None;
-            }
-            if map_record.family() == ConsolidatedFamily::A {
-                class25::parse_a(payload)
-            } else {
-                class25::parse(payload)
-            }
-        });
+        let parsed_map = map_payload
+            .as_deref()
+            .filter(|_| map_record.class() == 0x25)
+            .and_then(class25::parse);
         let Some(map) = parsed_map else {
             let candidates = collect_uncompressed_candidates(
                 data,
@@ -1364,9 +1303,7 @@ pub(in crate::families) fn attach_with_journal(
                         tori,
                         b2_revolutions: &revolution_map.by_pos,
                         face_revolution_charts: &revolution_map.by_face_surface,
-                        loop_faces: &loop_faces,
-                        faces: &faces,
-                        surfaces: &surfaces,
+                        topology: &topology,
                         edge_coedges: &edge_coedges,
                         vertex_indices: &vertex_indices,
                     },
@@ -1386,14 +1323,7 @@ pub(in crate::families) fn attach_with_journal(
             continue;
         };
         let reps = class25_representations(journal, map_index, &map);
-        let ranges = [
-            Some(map.target_range.endpoints()),
-            match &map.source {
-                Class25SourceRelation::Affine { range, .. }
-                | Class25SourceRelation::Sampled { range, .. } => Some(range.endpoints()),
-                Class25SourceRelation::Absent => None,
-            },
-        ];
+        let ranges = map_ranges(&map);
         let occurrences = (|| {
             let [Some(first), Some(second)] = [reps.target, reps.source] else {
                 return None;
@@ -1422,10 +1352,7 @@ pub(in crate::families) fn attach_with_journal(
                 .flatten()
                 .filter_map(|index| {
                     let coedge = &ir.geometry.coedges[*index];
-                    let surface = loop_faces
-                        .get(&coedge.owner_loop)
-                        .and_then(|face| faces.get(face))
-                        .and_then(|face| surfaces.get(&face.surface))?;
+                    let surface = topology.coedge_surface(coedge)?;
                     source_tag(surface.source_object.as_ref(), "carrier")
                 })
                 .collect();
@@ -1471,18 +1398,14 @@ pub(in crate::families) fn attach_with_journal(
                     .copied()
                     .filter(|i| {
                         let c = &ir.geometry.coedges[*i];
-                        loop_faces
-                            .get(&c.owner_loop)
-                            .and_then(|f| faces.get(f))
-                            .and_then(|f| surfaces.get(&f.surface))
-                            .is_some_and(|s| {
-                                source_tag(s.source_object.as_ref(), "carrier")
-                                    == Some(occurrence.face_tag)
-                                    && s.geometry
-                                        == SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                                            (*surface).clone(),
-                                        ))
-                            })
+                        topology.coedge_surface(c).is_some_and(|s| {
+                            source_tag(s.source_object.as_ref(), "carrier")
+                                == Some(occurrence.face_tag)
+                                && s.geometry
+                                    == SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                                        (*surface).clone(),
+                                    ))
+                        })
                     })
                     .collect();
                 if face_coedges.len() != 1 {
@@ -1583,11 +1506,7 @@ pub(in crate::families) fn attach_with_journal(
                         .copied()
                         .filter(|i| {
                             let c = &ir.geometry.coedges[*i];
-                            let Some(face_surface) = loop_faces
-                                .get(&c.owner_loop)
-                                .and_then(|f| faces.get(f))
-                                .and_then(|f| surfaces.get(&f.surface))
-                            else {
+                            let Some(face_surface) = topology.coedge_surface(c) else {
                                 return false;
                             };
                             if source_tag(face_surface.source_object.as_ref(), "carrier")
@@ -1645,11 +1564,7 @@ pub(in crate::families) fn attach_with_journal(
                     };
                     let coedge = &ir.geometry.coedges[plane_coedges[0]];
                     let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(face_plane))) =
-                        loop_faces
-                            .get(&coedge.owner_loop)
-                            .and_then(|f| faces.get(f))
-                            .and_then(|f| surfaces.get(&f.surface))
-                            .map(|s| &s.geometry)
+                        topology.coedge_surface(coedge).map(|s| &s.geometry)
                     else {
                         continue;
                     };
@@ -1827,9 +1742,7 @@ pub(in crate::families) fn attach_with_journal(
                     tori,
                     b2_revolutions: &revolution_map.by_pos,
                     face_revolution_charts: &revolution_map.by_face_surface,
-                    loop_faces: &loop_faces,
-                    faces: &faces,
-                    surfaces: &surfaces,
+                    topology: &topology,
                     edge_coedges: &edge_coedges,
                     vertex_indices: &vertex_indices,
                 },
@@ -1879,7 +1792,7 @@ pub(in crate::families) fn attach_with_journal(
         };
         procedure.replace_definition(ProceduralCurveDefinition::Intersection {
             context,
-            asm: *asm,
+            asm: asm.clone(),
             cache: *cache,
         });
         annotations.derived(&procedure.id, "definition")?;
@@ -2158,11 +2071,13 @@ mod tests {
         let coedge_id = CoedgeId::mint("catia:test:coedge#0").expect("ceid");
 
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: Some(
                 crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 5)).expect("key"),
             ),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            )
         });
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
         let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -2198,28 +2113,17 @@ mod tests {
             cadmpeg_ir::units::FinitePoint3::new(end_pt).expect("finite p1"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: v0_id.clone(),
-            point: p0_id,
-            tolerance: None,
-        });
-        ir.geometry.vertices.push(Vertex {
-            id: v1_id.clone(),
-            point: p1_id,
-            tolerance: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face_id.clone(),
-            shell: ShellId::mint("catia:test:shell#0").expect("shid"),
-            surface: surface_id.clone(),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified {
+        ir.geometry.vertices.push(Vertex::new(v0_id.clone(), p0_id));
+        ir.geometry.vertices.push(Vertex::new(v1_id.clone(), p1_id));
+        ir.geometry.faces.push(Face::new(
+            face_id.clone(),
+            ShellId::mint("catia:test:shell#0").expect("shid"),
+            surface_id.clone(),
+            Sense::Forward,
+            FaceLoops::Unspecified {
                 loops: vec![loop_id.clone()],
             },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
             face: face_id,
@@ -2231,7 +2135,7 @@ mod tests {
                 context: IntcurveSupportContext::without_discontinuities(
                     std::array::from_fn(|_| IntcurveSupportSide {
                         surface: Some(surface_id.clone()),
-                        pcurve: None,
+                        ..IntcurveSupportSide::new()
                     }),
                     [0.0, 1.0],
                 )
@@ -2240,30 +2144,27 @@ mod tests {
                 cache: None,
             },
         ));
-        ir.geometry.curves.push(Curve {
-            id: curve_id,
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            curve_id,
+            CurveGeometry::Procedural {
                 construction: proc_id,
                 cache: None,
             },
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: EdgeCarrier::unbounded(Some(ir.geometry.curves[0].id.clone())),
             ends: Some(EdgeEnds::new(v0_id.clone(), v1_id.clone())),
-            tolerance: None,
+            ..Edge::new(
+                edge_id.clone(),
+                EdgeCarrier::unbounded(Some(ir.geometry.curves[0].id.clone())),
+            )
         });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id,
-            edge: edge_id.clone(),
-            radial_next: coedge_id,
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_id.clone(),
+            loop_id,
+            edge_id.clone(),
+            coedge_id,
+            Sense::Forward,
+        ));
 
         let rev_map = super::super::standard_carriers::resolve_b2_revolutions(
             &ctx,
@@ -2290,28 +2191,11 @@ mod tests {
         let cones = HashMap::new();
         let spheres = HashMap::new();
         let tori = HashMap::new();
-        let loop_faces: HashMap<_, _> = ir
-            .geometry
-            .loops
-            .iter()
-            .map(|l| (l.id.clone(), l.face.clone()))
-            .collect();
-        let faces: HashMap<_, _> = ir
-            .geometry
-            .faces
-            .iter()
-            .map(|f| (f.id.clone(), f))
-            .collect();
-        let surfaces: HashMap<_, _> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|s| (s.id.clone(), s))
-            .collect();
         let edge_coedges: HashMap<_, _> = [(edge_id, vec![0usize])].into_iter().collect();
         let vertex_indices: HashMap<_, _> =
             [(v0_id, 0usize), (v1_id, 1usize)].into_iter().collect();
 
+        let topology = super::TopologyRecords::new(&ir.geometry);
         let env = super::LiftedPlanContext {
             ctx: &ctx,
             ir: &ir,
@@ -2327,9 +2211,7 @@ mod tests {
             tori: &tori,
             b2_revolutions: &rev_map.by_pos,
             face_revolution_charts: &rev_map.by_face_surface,
-            loop_faces: &loop_faces,
-            faces: &faces,
-            surfaces: &surfaces,
+            topology: &topology,
             edge_coedges: &edge_coedges,
             vertex_indices: &vertex_indices,
         };

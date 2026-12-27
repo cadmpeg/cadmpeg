@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Composed placements and their classification.
 
+use crate::cached_values::Placement;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::{Similarity, Transform};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -10,16 +11,6 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::report::PlacementClass;
 use crate::tolerance::{RIGID_SCALE_DEVIATION, SIMILARITY_GRAM_RELATIVE_DEVIATION};
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Placement {
-    transform: Transform,
-    inverse: Option<Transform>,
-    pub(crate) class: PlacementClass,
-    pub(crate) scale: f64,
-    pub(crate) deviation: f64,
-    pub(crate) reflection: bool,
-}
 
 const IDENTITY_ROWS: [[f64; 4]; 3] = [
     [1.0, 0.0, 0.0, 0.0],
@@ -89,13 +80,14 @@ impl Placement {
         Self::of(composed)
     }
 
-    pub(crate) fn is_similarity(self) -> bool {
+    #[inline]
+    pub(crate) fn is_similarity(&self) -> bool {
         self.class != PlacementClass::Affine
     }
 
     #[inline]
     pub(crate) fn partials(
-        self,
+        &self,
         point: FinitePoint3,
         du: FiniteVector3,
         dv: FiniteVector3,
@@ -108,7 +100,7 @@ impl Placement {
     }
 
     #[inline]
-    pub(crate) fn point(self, point: Point3) -> Point3 {
+    pub(crate) fn point(&self, point: Point3) -> Point3 {
         if self.class == PlacementClass::Identity && point.is_finite() {
             return Point3::new(point.x + 0.0, point.y + 0.0, point.z + 0.0);
         }
@@ -121,7 +113,7 @@ impl Placement {
     }
 
     #[inline]
-    pub(crate) fn vector(self, vector: Vector3) -> Vector3 {
+    pub(crate) fn vector(&self, vector: Vector3) -> Vector3 {
         if self.class == PlacementClass::Identity && vector.is_finite() {
             return Vector3::new(vector.x + 0.0, vector.y + 0.0, vector.z + 0.0);
         }
@@ -133,17 +125,20 @@ impl Placement {
         Vector3::new(x, y, z)
     }
 
-    pub(crate) fn inverse_point(self, point: Point3) -> Option<Point3> {
+    #[inline]
+    pub(crate) fn inverse_point(&self, point: Point3) -> Option<Point3> {
         self.inverse?
             .apply_point(point)
             .map(cadmpeg_ir::units::FinitePoint3::get)
     }
 
-    pub(crate) fn rotate(self, vector: Vector3) -> Vector3 {
+    #[inline]
+    pub(crate) fn rotate(&self, vector: Vector3) -> Vector3 {
         self.vector(vector).scale(1.0 / self.scale)
     }
 
-    pub(crate) fn model_term(self, dimension: u8, value: f64) -> f64 {
+    #[inline]
+    pub(crate) fn model_term(&self, dimension: u8, value: f64) -> f64 {
         f64::from(dimension) * self.deviation / 2.0 * value.abs()
     }
 }
@@ -158,7 +153,8 @@ fn non_finite() -> MeasureFailure {
 
 #[cfg(test)]
 mod tests {
-    use super::{Placement, PlacementClass};
+    use super::PlacementClass;
+    use crate::cached_values::Placement;
     use cadmpeg_ir::transform::Transform;
 
     fn transform(rows: [[f64; 4]; 3]) -> Placement {

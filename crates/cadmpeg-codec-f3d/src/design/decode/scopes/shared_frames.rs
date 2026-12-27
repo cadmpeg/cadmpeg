@@ -2,16 +2,23 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
+use super::sheet_metal_rule::typed;
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
+use crate::design::{design_feature_family, DesignFeatureFamily};
+use crate::layout::chamfer_scope_prologue as chamfer_prologue;
+use crate::layout::fillet_scope_prologue as fillet_prologue;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::matrix_rows_at;
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -65,11 +72,14 @@ pub(in crate::design) struct FixedScalarFrame<T = FiniteReal> {
     pub(in crate::design) value_offset: u64,
 }
 
-const TYPED_SCALAR_OWNER_TYPES: [&str; 4] = [
+/// `Shell`, `SurfaceStitch`, `OffsetFaces`, `Sweep` and `Pipe`.
+const TYPED_SCALAR_OWNER_TYPES: [&str; 6] = [
     "DD405BC2-D673-44F0-8833-5CB2A1C186C7",
     "E8063467-BC05-4688-8196-AECB90F0EFEE",
     "16722593-7399-4963-9EB3-656FE1949577",
     "D087EFE5-2D28-42E6-BB45-61739E7D0204",
+    "FCBB1707-4450-46B3-9E65-0F61682EA8CA",
+    cadmpeg_f3d_native::records::feature::path_features::pipe::PIPE_GUID,
 ];
 
 pub(in crate::design) fn exact_fixed_scalar(
@@ -208,11 +218,7 @@ impl Members<'_> {
     }
 
     pub(super) fn flag(&mut self) -> Option<bool> {
-        match self.0.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
+        super::as_built_joint_code::flag(&mut self.0)
     }
 
     pub(super) fn reference(&mut self) -> Option<Nullable> {
@@ -261,10 +267,84 @@ pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
 }
 
 pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
+    all_zero(view.take(count)?)
+}
+
+/// The end of the run of `len` zero bytes at `at`.
+pub(in crate::design::decode) fn zero_run_end(
+    bytes: &[u8],
+    at: usize,
+    len: usize,
+) -> Option<usize> {
+    let end = at.checked_add(len)?;
+    all_zero(bytes.get(at..end)?)?;
+    Some(end)
+}
+
+pub(in crate::design::decode) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
+    bytes.get(range).and_then(all_zero).is_some()
+}
+
+fn all_zero(bytes: &[u8]) -> Option<()> {
+    bytes.iter().all(|byte| *byte == 0).then_some(())
+}
+
+/// A counted run of marked references, each [`MARKED_REFERENCE_LEN`] bytes.
+pub(super) fn marked_reference_run<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
+    let stored = view.u32_le()?;
+    let count = view.counted(u64::from(stored), MARKED_REFERENCE_LEN)?.get();
+    let run = view.take(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
+    run.chunks_exact(MARKED_REFERENCE_LEN)
+        .all(|entry| marked_record_reference(entry, 0).is_some())
+        .then_some(run)
+}
+
+const _: () = assert!(
+    chamfer_prologue::LEN == fillet_prologue::LEN
+        && chamfer_prologue::ZERO_RUN_9 == fillet_prologue::ZERO_RUN_9
+        && chamfer_prologue::PROLOGUE_BYTE == fillet_prologue::PROLOGUE_BYTE
+);
+
+/// The frame of a `Chamfer` or `Fillet` scope of `family`, and the position
+/// after its prologue.
+pub(super) fn treatment_scope_prologue<'a>(
+    bytes: &'a [u8],
+    scope: &DesignParameterScope,
+    family: DesignFeatureFamily,
+) -> Option<(&'a [u8], usize)> {
+    if design_feature_family(&scope.kind()) != Some(family) {
+        return None;
+    }
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
+    let frame = bytes.get(start..end)?;
+    let prologue_at = zero_run_end(frame, fillet_prologue::ZERO_RUN_9, 9)?;
+    let after = match *frame.get(prologue_at)? {
+        0 => fillet_prologue::LEN,
+        1 => zero_run_end(frame, fillet_prologue::LEN, 4)?,
+        _ => return None,
+    };
+    Some((frame, after))
+}
+
+/// Read the operation of each scope of `kind` whose record is version 1 of the
+/// type `guid`, and write it to the payload slot that `slot` selects.
+pub(super) fn bind_typed_scope<T>(
+    scopes: &mut [DesignParameterScope],
+    types: &StreamTypes<'_>,
+    (kind, guid): (DesignFeatureKind, &str),
+    read: impl Fn(&DesignParameterScope) -> Option<T>,
+    slot: impl for<'a> Fn(DesignScopePayloadMut<'a>) -> Option<&'a mut Option<T>>,
+) {
+    for scope in scopes
+        .iter_mut()
+        .filter(|scope| scope.kind() == kind && typed(types, scope.record_index, guid, 1))
+    {
+        let value = read(scope);
+        if let Some(slot) = slot(scope.payload_mut()) {
+            *slot = value;
+        }
+    }
 }
 
 pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = 11;
@@ -296,38 +376,74 @@ pub(super) fn identity_guid_pair(
     start: usize,
     occurrence: usize,
     identity: usize,
-) -> Result<
-    Option<(
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        u64,
-        u64,
-    )>,
-    CodecError,
-> {
-    (|| {
-        let occurrence_at = start.checked_add(occurrence)?;
-        let identity_at = start.checked_add(identity)?;
-        let (occurrence_guid, occurrence_end) = match fixed_relaxed_guid_text(bytes, occurrence_at)
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
+) -> Option<(
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    u64,
+    u64,
+)> {
+    let occurrence_at = start.checked_add(occurrence)?;
+    let identity_at = start.checked_add(identity)?;
+    let (occurrence_guid, occurrence_end) = fixed_relaxed_guid_text(bytes, occurrence_at)?;
+    let (identity_guid, identity_end) = fixed_relaxed_guid_text(bytes, identity_at)?;
+    if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
+        return None;
+    }
+    Some((
+        occurrence_guid,
+        identity_guid,
+        u64::try_from(occurrence_at.checked_add(4)?).ok()?,
+        u64::try_from(identity_at.checked_add(4)?).ok()?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exact_fixed_scalar;
+    use super::typed_extrude_scalar;
+
+    const EXTRUDE_TYPE: &[u8; 36] = b"DD405BC2-D673-44F0-8833-5CB2A1C186C7";
+    const SHELL_TYPE: &[u8; 36] = b"E8063467-BC05-4688-8196-AECB90F0EFEE";
+    const SWEEP_TYPE: &[u8; 36] = b"FCBB1707-4450-46B3-9E65-0F61682EA8CA";
+    const PIPE_TYPE: &[u8; 36] = b"73615646-8752-4EE6-AD02-0B90804B7CD7";
+    const STITCH_TYPE: &[u8; 36] = b"16722593-7399-4963-9EB3-656FE1949577";
+
+    fn typed_scalar(owner_type: &[u8; 36]) -> Vec<u8> {
+        let mut bytes = vec![0; typed_extrude_scalar::LEN];
+        bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
+        bytes[4..7].copy_from_slice(b"326");
+        bytes[7..11].copy_from_slice(&30u32.to_le_bytes());
+        bytes[19..24].copy_from_slice(&[1, 1, 0, 0, 0]);
+        let mut reference = |offset: usize, target: u64, guid: &[u8; 36]| {
+            bytes[offset] = 1;
+            bytes[offset + 1..offset + 9].copy_from_slice(&target.to_le_bytes());
+            bytes[offset + 9..offset + 13].copy_from_slice(&36u32.to_le_bytes());
+            bytes[offset + 13..offset + 49].copy_from_slice(guid);
         };
-        let (identity_guid, identity_end) = match fixed_relaxed_guid_text(bytes, identity_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
-            return None;
+        reference(24, 10, owner_type);
+        reference(88, 31, b"7A6A3D31-BE74-4E19-9115-20642944C2E4");
+        reference(147, 10, owner_type);
+        reference(200, 32, b"6CCF41D5-40BE-48ED-A834-18F3EAED6C57");
+        reference(252, 10, owner_type);
+        bytes[75] = 1;
+        bytes[80..88].copy_from_slice(&(-2.5f64).to_le_bytes());
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"260");
+        bytes.extend_from_slice(&30u32.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_typed_fixed_scalar_belongs_to_a_scope_of_a_listed_type() {
+        for owner in [EXTRUDE_TYPE, SHELL_TYPE, STITCH_TYPE, SWEEP_TYPE, PIPE_TYPE] {
+            let bytes = typed_scalar(owner);
+            let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+            let scalar = exact_fixed_scalar(&bytes, &records, 30).expect("typed fixed scalar");
+            assert_eq!(scalar.owner_record_index, Some(10));
+            assert_eq!(scalar.value.get(), -2.5);
         }
-        Some(Ok((
-            occurrence_guid,
-            identity_guid,
-            u64::try_from(occurrence_at.checked_add(4)?).ok()?,
-            u64::try_from(identity_at.checked_add(4)?).ok()?,
-        )))
-    })()
-    .transpose()
+        let bytes = typed_scalar(b"00000000-0000-0000-0000-000000000000");
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        assert!(exact_fixed_scalar(&bytes, &records, 30).is_none());
+    }
 }

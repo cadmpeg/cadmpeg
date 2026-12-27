@@ -7,9 +7,10 @@ use crate::feature::operation::BodyBoolean;
 use crate::design::PmDcParameter;
 use crate::feature::profile::selection::{SectionWire, SelectedPath};
 use crate::feature::{
-    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily, ProjectionIndex,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::pmdc::{type_id_string, PmDcReference};
 
 use super::{projection, SWEEP_MODE_TYPE, SWEEP_ORIENTATION_TYPE, SWEEP_SCALING_TYPE};
@@ -77,7 +78,7 @@ pub(crate) struct Operands {
 
 fn orientation_type(major: u8) -> Option<i16> {
     match major {
-        19 | 23 => Some(1),
+        19 | 23 | 28 => Some(1),
         25 | 29..=31 => Some(2),
         _ => None,
     }

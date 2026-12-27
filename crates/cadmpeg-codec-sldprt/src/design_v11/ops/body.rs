@@ -13,7 +13,8 @@ use cadmpeg_ir::design::ops::body::{
     TransformMode, TransformStep, Transformation,
 };
 use cadmpeg_ir::design::ops::shared::Locus;
-use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
+use cadmpeg_ir::design::options::{BooleanOp, NativeOption, NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
     SetSelection,
@@ -26,11 +27,13 @@ use super::super::operation::principal;
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::carchive::reader::{ScaleCenter, WalkedEntity};
+use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::project::modify::body_retention_mode;
+use crate::records::classify;
 use crate::records::{self, BodyRetention, FeatureInputBodySelection};
+use crate::sole::sole;
 
 impl Reader<'_> {
     fn body<O: MemberOrder>(&mut self, path: &str) -> Option<Selection<O>> {
@@ -87,15 +90,14 @@ impl Reader<'_> {
     }
 
     fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
-        let mut selections = self
-            .context
-            .read
-            .lanes
-            .iter()
-            .flat_map(|lane| &lane.body_selections)
-            .filter(|selection| selection.feature_ref == self.record.id);
-        let selection = selections.next()?;
-        selections.next().is_none().then_some(selection)
+        sole(
+            self.context
+                .read
+                .lanes
+                .iter()
+                .flat_map(|lane| &lane.body_selections)
+                .filter(|selection| selection.feature_ref == self.record.id),
+        )
     }
 
     fn bodies(&mut self, selection: Option<&FeatureInputBodySelection>) -> SetSelection {
@@ -160,12 +162,8 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     }
     FeatureOperation::Combine(Box::new(Combine {
         target,
-        tools,
         op,
-        tools_after: None,
-        new_component: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Combine::new(tools)
     }))
 }
 
@@ -189,8 +187,103 @@ impl<'a> BodySplit<'a> {
     }
 }
 
+/// A split line: the faces that its object names, divided by its sketch, which
+/// is projected along its normal, or by the tools that cross them.
+fn split_line(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> SplitMode {
+    let read = reader.context.read;
+    let walked = read.split_line(reader.record);
+    let mut picked = |entities: &[Option<WalkedEntity>]| -> Option<SetSelection> {
+        let picks = entities
+            .iter()
+            .map(|entity| reader.entity(entity.as_ref()?));
+        let picks = Some(picks).filter(|picks| picks.len() > 0);
+        let picks = picks.and_then(named)?;
+        Some(reader.selection(picks))
+    };
+    let faces = walked.and_then(|line| picked(&line.faces));
+    let crossed = walked.is_some_and(|line| line.form == WalkedSplitForm::Intersection);
+    let geometry = |tools| SplitTool::Geometry {
+        tools,
+        extend: None,
+    };
+    let (tools, method) = if crossed {
+        let tools = walked.map_or(&[][..], |line| &line.tools);
+        let tool = if let [Some(plane @ WalkedEntity::Datum(_))] = tools {
+            named(std::iter::once(reader.entity(plane)))
+                .map(|picks| SplitTool::Plane(Box::new(coincident(reader.selection(picks)))))
+        } else {
+            picked(tools).map(geometry)
+        };
+        (tool, Some(SplitMethod::Intersect))
+    } else {
+        let tool = read.objects.split_lines.get(&reader.record.id);
+        if tool.is_none() && walked.is_none() {
+            reader.unread("the kind of a split line");
+        }
+        let children = read.children(reader.record);
+        let sole = match children[..] {
+            [sketch] => Some(sketch),
+            _ => None,
+        };
+        let child = sole.and_then(|sketch| reader.sketch(&sketch.id));
+        let sketch = child.or_else(|| reader.sketch(tool?.as_deref()?));
+        // A 3D sketch is no planar sketch of the design, so its curves are the tool.
+        let spatial = sole.filter(|_| sketch.is_none()).and_then(|sketch| {
+            let (_, feature) = reader.preceding(sketch.source_value()?)?;
+            let mut sketches = reader.context.spatial.iter();
+            let sketch = sketches.find(|spatial| spatial.sketch.owner == *feature)?;
+            let curves = sketch.entities.iter().filter(|entity| {
+                let point = matches!(
+                    &entity.definition,
+                    EntityDefinition::Free(SpatialCurve::Point(_))
+                );
+                !point && entity.construction != Some(true)
+            });
+            let curves = curves.map(|curve| PickTarget::SpatialSketchEntity(curve.id.clone()));
+            let picks = named(curves.map(|curve| Some(Picked::new(curve))))?;
+            Some(reader.selection(picks))
+        });
+        match walked.map(|line| line.form) {
+            Some(WalkedSplitForm::Projection {
+                one_way: Some(one_way),
+            }) => {
+                reader.out.split_line_ways.push(reader.feature.id.clone());
+                if one_way {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("sldprt:one_way_projection"),
+                        NativeOption::Bool(Dimension::Literal(true)),
+                    );
+                }
+            }
+            _ => reader.unread("the direction of a split line"),
+        }
+        let method = sketch.is_some().then(|| {
+            let direction = ProjectionDirection::SketchNormal;
+            SplitMethod::Project(Box::new(direction))
+        });
+        let method = method.or_else(|| {
+            // No plane of the sketch gives a direction.
+            let direction = cadmpeg_core::nonblank_literal!("sldprt:spatial_sketch_projection");
+            let direction = ProjectionDirection::Native(direction);
+            spatial
+                .is_some()
+                .then(|| SplitMethod::Project(Box::new(direction)))
+        });
+        (sketch.or(spatial).map(geometry), method)
+    };
+    let tools = tools.unwrap_or_else(|| geometry(reader.unread_picks("the tool of a split line")));
+    let faces = faces.unwrap_or_else(|| reader.stored_faces("the faces of a split line"));
+    SplitMode::ByTools {
+        targets: Some(faces),
+        tools,
+        method,
+        kept: Some(Kept::All { form: None }),
+    }
+}
+
 pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     let read = reader.context.read;
+    let mut native_options = NativeOptions::new();
     let body_split =
         reader.record.input_class.as_deref() == Some(super::super::operation::BODY_SPLIT_CLASS);
     if body_split {
@@ -244,28 +337,7 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                 kept,
             }
         }
-        Some(FeatureClass::SplitFace) => {
-            let tool = read.objects.split_lines.get(&reader.record.id);
-            if tool.is_none() {
-                reader.unread("the kind of a split line");
-            }
-            let sketch = tool.and_then(|tool| reader.sketch(tool.as_deref()?));
-            reader.unread("the direction of a split line");
-            let method = sketch.is_some().then(|| {
-                let direction = ProjectionDirection::SketchNormal;
-                SplitMethod::Project(Box::new(direction))
-            });
-            let tools = sketch.unwrap_or_else(|| reader.unread_picks("the tool of a split line"));
-            SplitMode::ByTools {
-                targets: Some(reader.stored_faces("the faces of a split line")),
-                tools: SplitTool::Geometry {
-                    tools,
-                    extend: None,
-                },
-                method,
-                kept: Some(Kept::All { form: None }),
-            }
-        }
+        Some(FeatureClass::SplitFace) => split_line(&mut reader, &mut native_options),
         Some(FeatureClass::CutWithSurface) => {
             let selections = read.faces(reader.record);
             let pair = match selections.as_slice() {
@@ -316,9 +388,8 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Split(Box::new(Split {
-        mode,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        native_options,
+        ..Split::new(mode)
     }))
 }
 
@@ -343,10 +414,8 @@ pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies,
         retain,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteBodies::new(bodies)
     }))
 }
 
@@ -364,21 +433,14 @@ fn deleted_faces(reader: &mut Reader<'_>) -> SetSelection {
 
 pub(super) fn delete_faces(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("how a face deletion closes the gap");
-    FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-        faces: deleted_faces(&mut reader),
-        heal: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::DeleteFaces(Box::new(DeleteFaces::new(deleted_faces(&mut reader))))
 }
 
 pub(super) fn replace_faces(mut reader: Reader<'_>) -> FeatureOperation {
-    FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces {
-        faces: reader.unread_picks("the replaced faces"),
-        replacement: reader.unread_picks("the replacing faces"),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces::new(
+        reader.unread_picks("the replaced faces"),
+        reader.unread_picks("the replacing faces"),
+    )))
 }
 
 pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
@@ -405,15 +467,13 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
             TransformStep::Native(cadmpeg_core::nonblank_literal!("sldprt:move-face"))
         }
     };
-    FeatureOperation::MoveFaces(Box::new(MoveFaces {
-        faces: reader.stored_faces("the moved faces"),
-        transformation: Transformation {
+    FeatureOperation::MoveFaces(Box::new(MoveFaces::new(
+        reader.stored_faces("the moved faces"),
+        Transformation {
             steps: vec![step],
-            resolved: None,
+            ..Transformation::new()
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 fn resolved(value: Option<UnitVector3>, reader: &mut Reader<'_>) -> Construction<kinds::Direction> {
@@ -441,18 +501,77 @@ fn scale_factors(record: &records::Feature) -> Option<ScaleFactors> {
     })
 }
 
-fn scale_center(record: &records::Feature) -> Option<Locus> {
-    let text = record.properties.get("ScaleCenter")?;
+/// The Origin feature before the feature of `reader`, which states the origin of the part.
+fn origin_feature(reader: &Reader<'_>) -> Option<cadmpeg_ir::design::ids::FeatureId> {
+    use crate::classification::TreeNodeRole;
+    use crate::history::classify::HistoryRoles;
+
+    let context = reader.context;
+    let histories = context.read.histories.iter();
+    let mut origins = histories.flat_map(|history| {
+        let roles = HistoryRoles::new(&history.features);
+        let records = history.features.iter();
+        records.filter(move |record| roles.role(record) == Some(TreeNodeRole::ModelOrigin))
+    });
+    let origin = origins.next().filter(|_| origins.next().is_none())?;
+    let feature = context.features.get(&origin.id)?;
+    context
+        .precedes(feature, &reader.feature.id)
+        .then(|| feature.clone())
+}
+
+fn scale_center(reader: &mut Reader<'_>) -> Option<Locus> {
+    let text = reader.record.properties.get("ScaleCenter")?;
     let center = [ScaleCenter::Centroid, ScaleCenter::Origin]
         .into_iter()
         .find(|center| center.property() == text.as_str())?;
     Some(match center {
         ScaleCenter::Centroid => Locus::Centroid,
-        ScaleCenter::Origin => Locus::Point(Box::new(principal(PrincipalEntity::Origin))),
+        ScaleCenter::Origin => {
+            let origin = origin_feature(reader).and_then(|feature| {
+                let target = PickTarget::Datum {
+                    feature,
+                    part: None,
+                };
+                named(std::iter::once(Some(Picked::new(target))))
+            });
+            Locus::Point(Box::new(match origin {
+                Some(origin) => coincident(reader.selection(origin)),
+                None => principal(PrincipalEntity::Origin),
+            }))
+        }
     })
 }
 
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
+    let stored = reader.body_selection().cloned();
+    let scale = classify(reader.record) == Some(FeatureClass::Scale);
+    let motion = reader.context.read.body_motion(reader.record);
+    if let Some(motion) = motion.filter(|_| !scale) {
+        let bodies = if motion.bodies == 0 {
+            let none = named(std::iter::empty());
+            none.map(|none| reader.selection(none))
+        } else {
+            None
+        };
+        let bodies = bodies.unwrap_or_else(|| reader.bodies(stored.as_ref()));
+        let (transformation, mode) = super::body_move::motion(&mut reader, motion, &bodies);
+        // The dimensions of a move that its mates place hold the distances of no motion.
+        let placed = matches!(
+            transformation.steps[..],
+            [TransformStep::Constrained { .. }]
+        );
+        let kept = placed.then(|| reader.kept_dimensions());
+        let stated = body_copies(reader.record);
+        if stated.is_some_and(|stated| stated != motion.copies.unwrap_or(0)) {
+            reader.configuration_conflict();
+        }
+        return FeatureOperation::TransformBodies(Box::new(TransformBodies {
+            mode: Some(mode),
+            native_options: kept.into_iter().flatten().collect(),
+            ..TransformBodies::new(bodies, transformation)
+        }));
+    }
     let mode = match body_copies(reader.record) {
         Some(0) => Some(TransformMode::Move),
         Some(count) => {
@@ -468,18 +587,23 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
         }
         None => None,
     };
-    let stored = reader.body_selection().cloned();
-    let step = if classify(reader.record) == Some(FeatureClass::Scale) {
-        let center = scale_center(reader.record);
+    let step = if scale {
+        let center = scale_center(&mut reader);
         match &center {
             None => reader.unread("the center of a scale"),
             Some(Locus::Centroid) => reader.out.centroid_centers.push(reader.feature.id.clone()),
             Some(Locus::Point(_)) => reader.out.origin_centers.push(reader.feature.id.clone()),
         }
-        let factors = scale_factors(reader.record);
-        match &factors {
+        let mut factors = scale_factors(reader.record);
+        match &mut factors {
             None => reader.unread("the factors of a scale"),
-            Some(ScaleFactors::PerAxis { .. }) => reader.unread("the frame of a per-axis scale"),
+            // A scale about another center can have the axes of a coordinate system.
+            Some(ScaleFactors::PerAxis { .. }) if center.is_none() => {
+                reader.unread("the frame of a per-axis scale");
+            }
+            Some(ScaleFactors::PerAxis { frame, .. }) => {
+                *frame = Some(Box::new(principal(PrincipalEntity::Frame)));
+            }
             Some(ScaleFactors::Uniform(_)) => {}
         }
         TransformStep::Scale { center, factors }
@@ -502,25 +626,23 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::TransformBodies(Box::new(TransformBodies {
-        bodies: reader.bodies(stored.as_ref()),
-        transformation: Transformation {
-            steps: vec![step],
-            resolved: None,
-        },
         mode,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..TransformBodies::new(
+            reader.bodies(stored.as_ref()),
+            Transformation {
+                steps: vec![step],
+                ..Transformation::new()
+            },
+        )
     }))
 }
 
 pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the deformation and the trim planes of a flex");
-    FeatureOperation::Flex(Box::new(Flex {
-        bodies: reader.unread_picks("the bodies of a flex"),
-        frame: reader.unread_construction("the frame of a flex"),
-        trims: [None, None],
-        kind: FlexKind::Native(cadmpeg_core::nonblank_literal!("sldprt:flex")),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Flex(Box::new(Flex::new(
+        reader.unread_picks("the bodies of a flex"),
+        reader.unread_construction("the frame of a flex"),
+        [None, None],
+        FlexKind::Native(cadmpeg_core::nonblank_literal!("sldprt:flex")),
+    )))
 }

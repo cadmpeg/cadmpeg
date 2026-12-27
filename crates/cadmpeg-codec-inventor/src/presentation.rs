@@ -12,12 +12,12 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 
-use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
+use crate::unresolved::count_unresolved;
 
 const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,
@@ -35,7 +35,7 @@ const GRAPHICS_PRIMARY_COLOR_STYLE_TYPE: [u8; 16] = [
     0x0f, 0x56, 0x48, 0xaf, 0xd4, 0x11, 0xc7, 0x8d, 0x10, 0x00, 0xd5, 0x8d, 0xc0, 0x4a, 0x0a, 0xb5,
 ];
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct PresentationInventory<'a> {
     pub(crate) default_styles: Vec<Located<PmAppDefaultStyle<'a>>>,
     pub(crate) rendering_styles: Vec<Located<PmAppRenderingStyle<'a>>>,
@@ -303,6 +303,27 @@ fn project_default_bindings(
     Ok(projection)
 }
 
+/// The graphics face that displays the face of one key: the only record, or
+/// the only one with a surface when every other is its unstyled outline.
+fn displayed_face<'r>(
+    records: &[&'r Located<PmGraphicsFace>],
+) -> Option<&'r Located<PmGraphicsFace>> {
+    if let [only] = records {
+        return Some(only);
+    }
+    let (surfaced, outlines): (Vec<_>, Vec<_>) = records
+        .iter()
+        .copied()
+        .partition(|face| face.surface.index() != 0);
+    let [displayed] = surfaced[..] else {
+        return None;
+    };
+    outlines
+        .iter()
+        .all(|outline| outline.styles.index() == 0 && outline.bounds == displayed.bounds)
+        .then_some(displayed)
+}
+
 fn project_face_bindings(
     ctx: &DecodeContext<'_>,
     inventory: &PresentationInventory<'_>,
@@ -312,35 +333,18 @@ fn project_face_bindings(
     if face_keys.is_empty() {
         return Ok(());
     }
-    let mut key_counts = std::collections::HashMap::new();
-    for key in face_keys.values() {
-        *key_counts.entry(*key).or_insert(0_usize) += 1;
-    }
+    let unique_keys = cadmpeg_core::decode::unique_keys(face_keys.values().copied());
     let mut appearance_ids = std::collections::HashMap::<(&str, u32), AppearanceId>::new();
     let mut ordered_face_keys = face_keys.iter().collect::<Vec<_>>();
     ordered_face_keys.sort_unstable_by_key(|(left, _)| *left);
-    let mut graphics_faces =
-        std::collections::HashMap::<u64, (Option<&Located<PmGraphicsFace>>, bool)>::new();
+    let mut graphics_faces = std::collections::HashMap::<u64, Vec<&Located<PmGraphicsFace>>>::new();
     for face in &inventory.graphics_faces {
-        let has_style = face.styles.index() != 0;
         graphics_faces
             .entry(u64::from(face.key))
-            .and_modify(|(unique, any_style)| {
-                *unique = None;
-                *any_style |= has_style;
-            })
-            .or_insert((Some(face), has_style));
+            .or_default()
+            .push(face);
     }
-    let mut collections = std::collections::HashMap::new();
-    for collection in &inventory.graphics_style_collections {
-        collections
-            .entry((
-                collection.identity.segment_token.as_str(),
-                collection.identity.record_ordinal,
-            ))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(collection));
-    }
+    let collections = crate::record_identity::record_index(&inventory.graphics_style_collections);
     let mut styles = std::collections::HashMap::new();
     for style in &inventory.graphics_primary_color_styles {
         styles
@@ -352,11 +356,11 @@ fn project_face_bindings(
             .push(style);
     }
     for (face_id, key) in ordered_face_keys {
-        let Some((graphics_face, any_style)) = graphics_faces.get(key) else {
+        let Some(records) = graphics_faces.get(key) else {
             continue;
         };
-        let Some(graphics_face) = graphics_face else {
-            if *any_style {
+        let Some(graphics_face) = displayed_face(records) else {
+            if records.iter().any(|face| face.styles.index() != 0) {
                 count_unresolved(
                     &mut projection.unresolved_face_overrides,
                     UnresolvedCause::GraphicsFace,
@@ -371,7 +375,7 @@ fn project_face_bindings(
             graphics_face.identity.segment_token.as_str(),
             graphics_face.styles.index(),
         );
-        if key_counts.get(key) != Some(&1) {
+        if !unique_keys.contains(key) {
             count_unresolved(
                 &mut projection.unresolved_face_overrides,
                 UnresolvedCause::FaceKey,
@@ -481,16 +485,9 @@ pub(crate) fn inventory<'a>(
     let mut graphics_primary_color_styles = Vec::new();
     let mut issues = Vec::new();
     let mut reference_targets = RecordReferenceTargets::default();
-    for segment in &document.segments {
-        if !matches!(segment.kind, SegmentKind::PmApp | SegmentKind::PmGraphics) {
-            continue;
-        }
-        let Some(version) = segment.version_major() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in
+        document.record_tables(&[SegmentKind::PmApp, SegmentKind::PmGraphics])
+    {
         reference_targets.add_segment(
             segment.pair.token.as_str(),
             version,
@@ -1096,11 +1093,7 @@ mod tests {
                 cadmpeg_ir::identity_key!("segment"),
                 8,
             )],
-            graphics_faces: Vec::new(),
-            graphics_style_collections: Vec::new(),
-            graphics_primary_color_styles: Vec::new(),
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
+            ..PresentationInventory::default()
         };
         let appearance = Appearance {
             id: mint::<AppearanceId>("inventor:test:appearance#1"),
@@ -1179,11 +1172,7 @@ mod tests {
                 cadmpeg_ir::identity_key!("segment"),
                 8,
             )],
-            graphics_faces: Vec::new(),
-            graphics_style_collections: Vec::new(),
-            graphics_primary_color_styles: Vec::new(),
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
+            ..PresentationInventory::default()
         };
         let appearance = Appearance {
             id: mint::<AppearanceId>("inventor:test:appearance#1"),
@@ -1249,11 +1238,7 @@ mod tests {
                 cadmpeg_ir::identity_key!("segment"),
                 8,
             )],
-            graphics_faces: Vec::new(),
-            graphics_style_collections: Vec::new(),
-            graphics_primary_color_styles: Vec::new(),
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
+            ..PresentationInventory::default()
         }
     }
 
@@ -1493,13 +1478,10 @@ mod tests {
             6,
         );
         PresentationInventory {
-            default_styles: Vec::new(),
-            rendering_styles: Vec::new(),
             graphics_faces: vec![face],
             graphics_style_collections: vec![collection],
             graphics_primary_color_styles: vec![style],
-            issues: Vec::new(),
-            reference_targets: crate::rse::RecordReferenceTargets::default(),
+            ..PresentationInventory::default()
         }
     }
 
@@ -1659,6 +1641,48 @@ mod tests {
                 } else {
                     BTreeMap::new()
                 }
+            );
+        }
+    }
+
+    fn repeated_key_projection(
+        edit_outline: impl FnOnce(&mut PmGraphicsFace),
+    ) -> super::PresentationProjection {
+        let mut inventory = face_override_inventory(42, true);
+        inventory
+            .graphics_faces
+            .extend(face_override_inventory(42, false).graphics_faces);
+        inventory.graphics_faces[0].edit(|face| {
+            face.surface = PmDcReference::new(9, true).expect("reference fits 31 bits");
+        });
+        inventory.graphics_faces[1].edit(edit_outline);
+        project_face(&inventory)
+    }
+
+    #[test]
+    fn a_face_key_shared_with_an_unstyled_outline_binds_the_surfaced_face() {
+        let projection = repeated_key_projection(|_| {});
+        assert_eq!(projection.bindings.len(), 1);
+        assert_eq!(projection.face_color_appearances, 1);
+        assert!(projection.unresolved_face_overrides.is_empty());
+    }
+
+    #[test]
+    fn a_face_key_shared_with_another_display_of_the_face_stays_ambiguous() {
+        let reference = |index| PmDcReference::new(index, true).expect("reference fits 31 bits");
+        let second_surface = repeated_key_projection(|outline| outline.surface = reference(10));
+        let styled_outline = repeated_key_projection(|outline| outline.styles = reference(5));
+        let other_bounds = repeated_key_projection(|outline| {
+            outline.bounds[3] = FiniteReal::new(1.0).expect("finite bound");
+        });
+        for projection in [second_surface, styled_outline, other_bounds] {
+            assert!(projection.bindings.is_empty());
+            assert_eq!(
+                projection.unresolved_face_overrides,
+                BTreeMap::from([(
+                    UnresolvedCause::GraphicsFace,
+                    NonZeroUsize::new(1).expect("one is nonzero"),
+                )])
             );
         }
     }

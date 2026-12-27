@@ -6,6 +6,7 @@ use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use crate::container::ContainerScan;
 use crate::design::decode::meta::stream_types_by_entity;
+use crate::design::decode::operands::entity_selections::selection_plane_frame;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
 use crate::design::decode::scopes::shared_frames::{located_flag, marked_record_reference};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
@@ -129,7 +130,7 @@ pub(crate) fn bind_mirror_constructions(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    (headers, types): (&[DesignRecordHeader], &[SegmentType]),
     owners: &[DesignParameterOwner],
     recipes: &[ConstructionRecipe],
 ) -> Result<(), CodecError> {
@@ -141,6 +142,7 @@ pub(crate) fn bind_mirror_constructions(
         let key = (stream, header.record_index);
         headers_by_record.insert(key, header);
     }
+    let mut types_by_stream = HashMap::new();
     for index in 0..scopes.len() {
         if design_feature_family(&scopes[index].kind()) != Some(DesignFeatureFamily::Mirror) {
             continue;
@@ -225,6 +227,13 @@ pub(crate) fn bind_mirror_constructions(
             .transpose()?
             .is_some()
         };
+        let plane_frame = {
+            let records = scan.design_record_offsets(&entry.name)?;
+            let stream_types = types_by_stream
+                .entry(stream.clone())
+                .or_insert_with(|| stream_types_by_entity(types, &entry.name));
+            selection_plane_frame(bytes, &records, plane_header, stream_types)
+        };
         let (plane_scope_record_index, plane_selection_record_index) =
             if let Some((plane_scope_record_index, plane_reference_offset)) = work_plane {
                 (
@@ -242,6 +251,7 @@ pub(crate) fn bind_mirror_constructions(
             )
             .is_some()
                 || face_recipe
+                || plane_frame.is_some()
             {
                 (None, Some(*plane_member))
             } else {
@@ -265,48 +275,38 @@ pub(crate) fn bind_mirror_constructions(
             _ => None,
         };
         let records = scan.design_record_offsets(&entry.name)?;
-        let count = unique_match(owners.iter().filter(|owner| {
-            native_stream(owner.id()) == Some(stream.as_str())
-                && owner.scope_record_index() == scope_record_index
-                && owner.local_ordinal() == 0
-                && owner.evaluated_value().get() == 2.0
-        }));
+        let count =
+            unique_match(scopes[index].owners_among(owners).filter(|owner| {
+                owner.local_ordinal() == 0 && owner.evaluated_value().get() == 2.0
+            }));
         let inline_count = exact_legacy_mirror_scope_count(bytes, &records, &scopes[index]);
         let tolerance = unique_match(
-            owners
-                .iter()
-                .filter(|owner| {
-                    native_stream(owner.id()) == Some(stream.as_str())
-                        && owner.scope_record_index() == scope_record_index
-                })
+            scopes[index]
+                .owners_among(owners)
                 .filter(|owner| owner.local_ordinal() == 1)
                 .filter_map(|owner| {
                     Some((owner, PositiveReal::try_from(owner.evaluated_value()).ok()?))
                 }),
         );
-        let count = match (count, inline_count) {
-            (UniqueMatch::One(count), None) => {
-                Some((count.record_index(), count.evaluated_value_offset()))
-            }
-            (UniqueMatch::Zero, Some(count)) => Some(count),
+        let count_record_index = match (count, inline_count) {
+            (UniqueMatch::One(count), None) => Some(Located {
+                value: count.record_index(),
+                offset: count.evaluated_value_offset(),
+            }),
+            (UniqueMatch::Zero, Some((value, offset))) => Some(Located { value, offset }),
             _ => None,
         };
         let stitch_tolerance = match tolerance {
-            UniqueMatch::Zero => None,
+            UniqueMatch::Zero | UniqueMatch::Many => None,
             UniqueMatch::One((owner, value)) => Some(mirror::DesignMirrorStitchTolerance {
                 value,
                 offset: owner.evaluated_value_offset(),
                 owner_record_index: owner.record_index(),
             }),
-            UniqueMatch::Many => continue,
-        };
-        let Some((count_record_index, count_offset)) = count else {
-            continue;
         };
         {
             let construction = Some(DesignMirrorConstruction {
                 count_record_index,
-                count_offset,
                 stitch_tolerance,
                 seed_group_record_index: seed_group.record_index,
                 plane_group_record_index: plane_group.record_index,
@@ -315,6 +315,7 @@ pub(crate) fn bind_mirror_constructions(
                 plane_scope_record_index,
                 plane_selection_record_index,
                 plane: None,
+                plane_frame,
                 construction_plane_scope: None,
                 assumed_plane_scope: None,
                 combine: None,
@@ -440,3 +441,6 @@ fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Optio
         ))
     })()
 }
+
+#[cfg(test)]
+mod tests;

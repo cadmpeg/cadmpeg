@@ -172,7 +172,7 @@ impl CatiaEntityRecord {
             word()?;
             match length {
                 15 => word().map(|_| key),
-                _ => (words.u8()? == 0x81).then_some(key),
+                _ => matches!(words.u8()?, 0x81 | 0x82).then_some(key),
             }
         };
         Some((class, [key(15), key(11)]))

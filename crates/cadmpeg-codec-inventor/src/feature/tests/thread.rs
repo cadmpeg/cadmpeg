@@ -345,7 +345,7 @@ fn thread_projects_parsed_metric_and_inch_sizes_with_native_polarities() -> Test
             assert_eq!(diameter.get(), expected_diameter);
             assert_eq!(pitch.get(), expected_pitch);
             let mut invalid = json::to_value(&definitions[0])?;
-            invalid["controls"][1] = cadmpeg_core::json!(0xffff);
+            invalid["controls_prefix"][1] = cadmpeg_core::json!(0xffff);
             let invalid = [json::from_value(invalid)?];
             index.thread_definitions = &invalid;
             crate::feature::project_thread(&ctx, &source, &label, &index)

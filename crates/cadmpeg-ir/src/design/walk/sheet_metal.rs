@@ -122,6 +122,7 @@ walk_fields! {
             attachment,
             transition_form: _,
         },
+        UnchangedBend { plate },
         UnchangedCorner { bend },
         ApplyRule { rule, bodies },
         Wall { rule, thickness, profile, side: _ },
@@ -143,7 +144,7 @@ walk_fields! {
         Convert(f0),
         BreakCorner { size => "SheetMetalKind::BreakCorner.size", corners, shape: _ },
         CornerSeam { rule, seam, relief, corners },
-        CornerRelief { relief, corners },
+        CornerRelief { relief, corners, centre: _ },
         ExtendWall { edge, to },
         ExtrudedHole {
             rule,

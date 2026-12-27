@@ -80,6 +80,7 @@
 //! [`cadmpeg_ir::unknown::UnknownRecord`] values.
 
 mod act;
+pub(crate) mod archive_pool;
 mod brep;
 mod cam;
 mod clock;
@@ -246,6 +247,9 @@ impl EncoderBackend for F3dCodec {
         writer::target::plan(ctx, token, input, &target)
     }
 }
+
+#[doc(hidden)]
+pub mod fuzz;
 
 #[cfg(test)]
 mod golden_tests;

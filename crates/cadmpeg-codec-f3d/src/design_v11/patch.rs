@@ -59,8 +59,10 @@ pub(super) fn patch(
             let outer = segments
                 .iter()
                 .map(|segment| PatchEdge {
-                    curve: source.members(Some(segment.curve), "a segment of the boundary"),
                     condition: condition(segment.condition, source),
+                    ..PatchEdge::new(
+                        source.members(Some(segment.curve), "a segment of the boundary"),
+                    )
                 })
                 .collect();
             let sides = segments
@@ -77,13 +79,10 @@ pub(super) fn patch(
             path(outer)
         }
         Some(Bounds::Path(group)) => path(vec![PatchEdge {
-            curve: source.members(Some(group), "the boundary"),
             condition: Some(SectionCondition::Free { support: None }),
+            ..PatchEdge::new(source.members(Some(group), "the boundary"))
         }]),
-        None => path(vec![PatchEdge {
-            curve: source.unread("the boundary"),
-            condition: None,
-        }]),
+        None => path(vec![PatchEdge::new(source.unread("the boundary"))]),
     };
     let passing = stored
         .passing
@@ -91,17 +90,17 @@ pub(super) fn patch(
         .flat_map(|group| source.read.members(scope, group))
         .collect::<Vec<_>>();
     Ok(FeatureOperation::Patch(Box::new(Patch {
-        bounds,
         passing: (!passing.is_empty())
             .then(|| source.selection(passing, "the elements that the patch passes through")),
-        planar: None,
-        simplified: None,
-        output: SheetOutput {
-            solid: Some(Solidify::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Patch::new(
+            bounds,
+            SheetOutput {
+                solid: Some(Solidify::Sheet),
+                boolean: Some(Boolean::NewBody),
+                ..SheetOutput::new()
+            },
+        )
     })))
 }
 

@@ -130,15 +130,9 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
     let b_id = BodyId::mint("test:solidcraft:body#1").unwrap();
     let r_id = RegionId::mint("test:solidcraft:region#1").unwrap();
     let s_id = ShellId::mint("test:solidcraft:shell#1").unwrap();
-    after_topo.bodies.push(Body {
-        id: b_id.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    after_topo
+        .bodies
+        .push(Body::new(b_id.clone(), BodyKind::Solid));
     after_topo
         .regions
         .push(Region::new(r_id.clone(), b_id, vec![s_id.clone()]));
@@ -146,9 +140,9 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
     for (idx, z) in [(1, -2.0), (2, 2.0)] {
         let surf_id = SurfaceId::mint(format!("test:solidcraft:surf#{idx}")).unwrap();
         let fc_id = FaceId::mint(format!("test:solidcraft:face#{idx}")).unwrap();
-        after_topo.surfaces.push(Surface {
-            id: surf_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        after_topo.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, z),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -156,38 +150,29 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        after_topo.faces.push(Face {
-            id: fc_id,
-            shell: s_id.clone(),
-            surface: surf_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
+        after_topo.faces.push(Face::new(
+            fc_id,
+            s_id.clone(),
+            surf_id,
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
     }
     unstated.design.evaluations = vec![
         Evaluation {
-            id: cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#start").unwrap(),
-            scope: scope_def.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::Start(container_id)),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta::default(),
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#start").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::Start(container_id)),
+                EvaluationStatus::Current,
+            )
         },
         Evaluation {
-            id: cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#after").unwrap(),
-            scope: scope_def,
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(feat_id))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -195,7 +180,12 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                cadmpeg_ir::design::ids::EvaluationId::mint("test:solidcraft:eval#after").unwrap(),
+                scope_def,
+                Evaluated::State(Position::After(Member::Feature(feat_id))),
+                EvaluationStatus::Current,
+            )
         },
     ];
     let (output, _, imported_resolved, _, losses_resolved) =
@@ -385,22 +375,10 @@ fn push_text_parameter(ir: &mut CadIr, id: &str, name: &str) {
         |scope| scope.definition.clone(),
     );
     ir.design.parameters.push(DesignParameter {
-        id: id.try_into().unwrap(),
-        scope,
-        owner: None,
-        position: None,
         name: cadmpeg_core::text::NonBlankString::new(name),
         kind: Some(ValueKind::Text),
-        unit: None,
-        definition: ParameterDefinition::Driven,
         value: Some(ParameterValue::Text("sketch text".into())),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..DesignParameter::new(id.try_into().unwrap(), scope, ParameterDefinition::Driven)
     });
 }
 

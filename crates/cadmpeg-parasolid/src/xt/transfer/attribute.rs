@@ -181,16 +181,13 @@ fn list_facts(
     heads: impl IntoIterator<Item = (usize, u32, u32)>,
     facts: &AttributeFacts,
 ) -> Vec<AttributeUnresolved> {
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashSet;
     let mut by_xmt: HashMap<u32, Option<&AttributeInstance>, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(facts.instances.len(), FastBuildHasher::default());
     let mut unclassified_owners: HashSet<u32, FastBuildHasher> = HashSet::default();
     for instance in &facts.instances {
-        by_xmt
-            .entry(u32::from(instance.xmt))
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(instance));
+        cadmpeg_core::decode::insert_unique(&mut by_xmt, u32::from(instance.xmt), instance);
         if instance.class_index.is_none() {
             unclassified_owners.insert(instance.owner_xmt);
         }
@@ -316,10 +313,8 @@ pub fn attach_attributes(
                         Some(ATTRIBUTE_ANNOTATION_TAG),
                     );
                     ir.model.attributes.push(SourceAttribute {
-                        id,
-                        target: target.clone().into(),
-                        name: row.name.clone(),
                         values: row.values.iter().cloned().map(Some).collect(),
+                        ..SourceAttribute::new(id, target.clone().into(), row.name.clone())
                     });
                 }
             }
@@ -524,20 +519,33 @@ pub(crate) fn apply_system_attribute(
 ) {
     match class {
         SYSTEM_COLOUR => {
-            let AttributeTarget::Face(face_id) = target else {
-                return;
-            };
             let Some(color) = system_colour(fields) else {
                 return;
             };
-            let Some(face) = positions
-                .face(ir, face_id.as_str())
-                .and_then(|position| ir.geometry.faces.get_mut(position))
-            else {
-                return;
-            };
-            if face.color.is_none() {
-                face.color = Some(color);
+            match target {
+                AttributeTarget::Body(body_id) => {
+                    let Some(body) = positions
+                        .body(ir, body_id.as_str())
+                        .and_then(|position| ir.geometry.bodies.get_mut(position))
+                    else {
+                        return;
+                    };
+                    if body.color.is_none() {
+                        body.color = Some(color);
+                    }
+                }
+                AttributeTarget::Face(face_id) => {
+                    let Some(face) = positions
+                        .face(ir, face_id.as_str())
+                        .and_then(|position| ir.geometry.faces.get_mut(position))
+                    else {
+                        return;
+                    };
+                    if face.color.is_none() {
+                        face.color = Some(color);
+                    }
+                }
+                _ => {}
             }
         }
         SYSTEM_NAME => {

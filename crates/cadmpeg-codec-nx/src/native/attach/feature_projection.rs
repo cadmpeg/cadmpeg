@@ -3,9 +3,10 @@ use crate::native::features::holes::{SimpleHoleEndTreatment, SimpleHoleExtent, S
 use crate::native::features::FeatureBooleanKind;
 use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
-    Block, BodyOperand, ChamferSize, Counterbore, DatumKind, Definition, Extrude, FaceOperand,
-    Hole, HoleChamfer, HoleExtent, HoleHead, HolePosition, PrimitiveMode, Sphere, SymbolicThread,
-    ThickenSide, WaveSource,
+    Block, BodyOperand, ChamferRecord, ChamferSize, Counterbore, Cylinder, DatumKind, Definition,
+    DraftRecord, EdgeBlend, Extrude, FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead,
+    HolePosition, MirrorFeatureRecord, PrimitiveMode, Revolve, ShellRecord, Sphere, Sweep,
+    SymbolicThread, ThickenSide, WaveSource,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -17,13 +18,14 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, RegionId, ShellId, SurfaceId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength,
 };
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, FaceBoundary, Region, Sense, Shell,
+    Body, BodyKind, ChildLists, Coedge, Face, FaceBoundary, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
@@ -32,9 +34,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct SolidBodyIndex<'a> {
     bodies: BTreeMap<&'a BodyId, &'a Body>,
-    shells: BTreeMap<(&'a ShellId, &'a RegionId), &'a Shell>,
-    body_regions: BTreeMap<&'a BodyId, Vec<&'a Region>>,
-    shell_faces: BTreeMap<&'a ShellId, Vec<&'a Face>>,
+    shells: BTreeMap<&'a ShellId, &'a Shell>,
+    children: ChildLists<'a>,
 }
 
 impl<'a> SolidBodyIndex<'a> {
@@ -43,52 +44,28 @@ impl<'a> SolidBodyIndex<'a> {
     }
 
     fn of_arenas(arenas: ProjectionArenas<'a>) -> Self {
-        fn first<'a, T, K: Ord>(items: &'a [T], key: impl Fn(&'a T) -> K) -> BTreeMap<K, &'a T> {
-            let mut first = BTreeMap::new();
-            for item in items {
-                first.entry(key(item)).or_insert(item);
-            }
-            first
-        }
-        let regions = first(arenas.regions, |region| (&region.id, &region.body));
-        let faces = first(arenas.faces, |face| (&face.id, &face.shell));
-        let mut body_regions = BTreeMap::<_, Vec<_>>::new();
-        for region in arenas.regions {
-            if regions
-                .get(&(&region.id, &region.body))
-                .is_some_and(|first| std::ptr::eq(*first, region))
-            {
-                body_regions.entry(&region.body).or_default().push(region);
-            }
-        }
-        let mut shell_faces = BTreeMap::<_, Vec<_>>::new();
-        for face in arenas.faces {
-            if faces
-                .get(&(&face.id, &face.shell))
-                .is_some_and(|first| std::ptr::eq(*first, face))
-            {
-                shell_faces.entry(&face.shell).or_default().push(face);
-            }
-        }
         Self {
-            bodies: first(arenas.bodies, |body| &body.id),
-            shells: first(arenas.shells, |shell| (&shell.id, &shell.region)),
-            body_regions,
-            shell_faces,
+            bodies: arenas.bodies.iter().map(|b| (&b.id, b)).collect(),
+            shells: arenas.shells.iter().map(|s| (&s.id, s)).collect(),
+            children: ChildLists::last_wins(
+                arenas.bodies,
+                arenas.regions,
+                arenas.shells,
+                arenas.faces,
+            ),
         }
-    }
-
-    fn shell_faces(&self, shell: &Shell) -> Vec<&'a Face> {
-        self.shell_faces.get(&shell.id).cloned().unwrap_or_default()
     }
 
     pub(super) fn body_faces(&self, body_id: &BodyId) -> Option<Vec<&'a Face>> {
         let body = self.bodies.get(body_id)?;
         let mut faces = Vec::new();
-        for region in self.body_regions.get(&body.id).into_iter().flatten() {
+        for region in self.children.stated_body_regions(&body.id) {
             for shell_id in region.stated_shells() {
-                let shell = self.shells.get(&(shell_id, &region.id))?;
-                faces.extend(self.shell_faces(shell));
+                let shell = self
+                    .shells
+                    .get(shell_id)
+                    .filter(|s| s.region == region.id)?;
+                faces.extend_from_slice(self.children.stated_shell_faces(&shell.id));
             }
         }
         Some(faces)
@@ -99,20 +76,17 @@ impl<'a> SolidBodyIndex<'a> {
         if body.kind != BodyKind::Solid {
             return None;
         }
-        let [region] = self.body_regions.get(&body.id)?.as_slice() else {
+        let [region] = self.children.stated_body_regions(&body.id) else {
             return None;
         };
-        if body.unstated.is_some() || region.unstated.is_some() {
-            return None;
-        }
-        let mut shells = region.stated_shells();
-        let (Some(shell_id), None) = (shells.next(), shells.next()) else {
+        let [shell_id] = self.children.complete_shells(region)? else {
             return None;
         };
-        let shell = self.shells.get(&(shell_id, &region.id))?;
-        let faces = self.shell_faces(shell);
-        (shell.unstated.is_none() && faces.iter().all(|face| !face.loops.is_partial()))
-            .then_some(faces)
+        let shell = self
+            .shells
+            .get(shell_id)
+            .filter(|s| s.region == region.id)?;
+        Some(self.children.stated_shell_faces(&shell.id).to_vec())
     }
 }
 
@@ -174,10 +148,7 @@ impl<'a> FeatureProjectionIndex<'a> {
         }
         let mut sole_faces = BTreeMap::<_, Option<_>>::new();
         for face in arenas.faces {
-            sole_faces
-                .entry(&face.surface)
-                .and_modify(|sole| *sole = None)
-                .or_insert(Some(face));
+            cadmpeg_core::decode::insert_unique(&mut sole_faces, &face.surface, face);
         }
         Self {
             bodies: arenas.bodies,
@@ -226,9 +197,7 @@ impl<'a> FeatureProjectionIndex<'a> {
 }
 
 pub(super) struct CarrierIndex<'a> {
-    surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
-    edges: BTreeMap<&'a EdgeId, &'a Edge>,
-    curves: BTreeMap<&'a CurveId, &'a Curve>,
+    records: TopologyRecords<'a>,
     loop_coedges: BTreeMap<&'a LoopId, Vec<&'a Coedge>>,
 }
 
@@ -242,25 +211,13 @@ impl<'a> CarrierIndex<'a> {
                 .push(coedge);
         }
         Self {
-            surfaces: last_surfaces(&ir.geometry.surfaces),
-            edges: ir
-                .geometry
-                .edges
-                .iter()
-                .map(|edge| (&edge.id, edge))
-                .collect(),
-            curves: ir
-                .geometry
-                .curves
-                .iter()
-                .map(|curve| (&curve.id, curve))
-                .collect(),
+            records: TopologyRecords::new(&ir.geometry),
             loop_coedges,
         }
     }
 
     pub(super) fn surface(&self, id: &SurfaceId) -> Option<&'a Surface> {
-        self.surfaces.get(id).copied()
+        self.records.surfaces(id.as_str())
     }
 
     pub(super) fn loop_coedges(&self, loop_id: &LoopId) -> &[&'a Coedge] {
@@ -268,8 +225,8 @@ impl<'a> CarrierIndex<'a> {
     }
 
     pub(super) fn edge_curve(&self, edge_id: &EdgeId) -> Option<&'a Curve> {
-        let curve_id = self.edges.get(edge_id)?.curve()?;
-        self.curves.get(curve_id).copied()
+        let curve_id = self.records.edges(edge_id.as_str())?.curve()?;
+        self.records.curves(curve_id.as_str())
     }
 }
 
@@ -404,6 +361,7 @@ pub(super) fn thicken_definition(
             faces,
             thickness: Some(thickness),
             side,
+            resolved: None,
         },
         supports,
     ))
@@ -827,6 +785,7 @@ pub(super) fn body_writing_definition(
     kind: &str,
     writes: &[&crate::native::features::FeatureOperationBodyWrite],
     mode: Option<PrimitiveMode>,
+    blend: EdgeBlend,
 ) -> Option<Definition> {
     if writes.is_empty() {
         return None;
@@ -835,7 +794,7 @@ pub(super) fn body_writing_definition(
         "BREP" => Definition::Brep,
         "CONE" => Definition::Cone { mode },
         "SPHERE" => Definition::UnreadSphere { mode },
-        "BLEND" => Definition::EdgeBlend,
+        "BLEND" => Definition::EdgeBlend(blend),
         "FACE_BLEND" => Definition::FaceBlend,
         "DELETE FACE" => Definition::DeleteFace,
         "MIRROR_FACE" => Definition::MirrorFace,
@@ -874,6 +833,7 @@ pub(super) struct HoleProjection {
     pub(super) counterbore: Option<Counterbore>,
     pub(super) chamfer: Option<ChamferSize>,
     pub(super) grouped_simple_through: bool,
+    pub(super) resolved: Option<crate::om::feature_constructions::ResolvedHole>,
 }
 
 #[derive(Default)]
@@ -893,8 +853,19 @@ pub(super) struct LabelSources<'a> {
     pub(super) mode: Option<PrimitiveMode>,
     pub(super) wave_source: Option<WaveSource>,
     pub(super) native_parameters: BTreeMap<NonBlankString, String>,
+    pub(super) empty_delete_stub: bool,
     pub(super) skin_class: Option<&'a str>,
     pub(super) sweep_class: Option<&'a str>,
+    pub(super) revolve: Revolve,
+    pub(super) sweep: Sweep,
+    pub(super) blend: EdgeBlend,
+    pub(super) chamfer: ChamferRecord,
+    pub(super) shell: ShellRecord,
+    pub(super) draft: DraftRecord,
+    pub(super) mirror: MirrorFeatureRecord,
+    pub(super) cylinder: Cylinder,
+    pub(super) pattern: Option<crate::om::feature_constructions::ResolvedPattern>,
+    pub(super) thicken: Option<crate::om::feature_constructions::ResolvedThicken>,
 }
 
 pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definition {
@@ -919,23 +890,30 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "MASTER SNAPSHOT BODY" => Definition::Snapshot,
         "THRU_CURVE" => Definition::Loft,
         "SKIN" => match sources.skin_class {
-            Some("UGS::FF_SWEPT_PARMS") => Definition::Sweep,
+            Some("UGS::FF_SWEPT_PARMS") => Definition::Sweep(Sweep::default()),
             Some("UGS::FF_RULED_PARMS") => Definition::RuledSurface,
             Some("UGS::FF_BOUNDED_PLANE_PARMS") => Definition::BoundedPlane,
             _ => Definition::Native {
                 parameters: sources.native_parameters,
             },
         },
-        "SWP104" => match sources.sweep_class {
-            Some("UGS::SWEEP_revolved_parms_mbf") => Definition::Revolve,
-            Some("UGS::SWEEP_swept_parms") => Definition::Sweep,
-            _ => Definition::Native {
-                parameters: sources.native_parameters,
-            },
-        },
+        "SWP104" => {
+            if sources.sweep.tube.is_some() {
+                Definition::Sweep(sources.sweep)
+            } else {
+                match sources.sweep_class {
+                    Some("UGS::SWEEP_revolved_parms_mbf") => Definition::Revolve(sources.revolve),
+                    Some("UGS::SWEEP_swept_parms") => Definition::Sweep(sources.sweep),
+                    _ => Definition::Native {
+                        parameters: sources.native_parameters,
+                    },
+                }
+            }
+        }
+        "DELETE" if sources.empty_delete_stub => Definition::HistoryNode,
         "THRU_CURVE_MESH" => Definition::CurveMesh,
         "Studio Surface" => Definition::FreeformSurface,
-        "DRAFT" => Definition::Draft,
+        "DRAFT" => Definition::Draft(sources.draft),
         "CPROJ" => Definition::ProjectedCurve,
         "TRIMMED_SH" => Definition::TrimSheet,
         "EXTRACT_FACE" => Definition::ExtractFace,
@@ -944,7 +922,10 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "FILL_HOLE" => Definition::FillHole,
         "MOVE_FACE" => Definition::MoveFace,
         "MOVE_OBJECT" => Definition::MoveObject,
-        "CYLINDER" => Definition::Cylinder { mode: sources.mode },
+        "CYLINDER" => Definition::Cylinder(Cylinder {
+            mode: sources.mode,
+            ..sources.cylinder
+        }),
         "SYMBOLIC_THREAD" => Definition::SymbolicThread(SymbolicThread::default()),
         "EXTEND_SHEET" | "ENLARGE" => Definition::ExtendSheet,
         "SIMPLE HOLE" | "CBORE_HOLE" | "CSUNK_HOLE" => {
@@ -952,9 +933,9 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         }
         "HOLE PACKAGE" => Definition::Hole(hole_package(sources.hole)),
         "RIB" => Definition::Rib,
-        "SHELL" => Definition::Shell,
-        "BLEND" => Definition::EdgeBlend,
-        "CHAMFER" => Definition::Chamfer,
+        "SHELL" => Definition::Shell(sources.shell),
+        "BLEND" => Definition::EdgeBlend(sources.blend),
+        "CHAMFER" => Definition::Chamfer(sources.chamfer),
         "SEW" => Definition::Sew {
             bodies: BodyOperand::Unread,
         },
@@ -971,18 +952,28 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             faces: FaceOperand::Unread,
             thickness: None,
             side: None,
+            resolved: sources.thicken,
         },
-        "Pattern Feature"
-        | "Pattern Geometry"
-        | "Geometry Instance"
+        "Pattern Feature" => Definition::Pattern {
+            geometry: false,
+            resolved: sources.pattern,
+        },
+        "Pattern Geometry" => Definition::Pattern {
+            geometry: true,
+            resolved: sources.pattern,
+        },
+        "Geometry Instance"
         | "Multi Instance Output"
         | "IDENTICAL INSTANCE OUTPUT"
-        | "Instance Feature" => Definition::Pattern,
+        | "Instance Feature" => Definition::Pattern {
+            geometry: false,
+            resolved: None,
+        },
         "CPROJ_CMB" => Definition::CombinedProjection {
             parameters: sources.native_parameters,
         },
         "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => Definition::IntersectionCurve,
-        "Mirror Feature" => Definition::MirrorFeature,
+        "Mirror Feature" => Definition::MirrorFeature(sources.mirror),
         "TEXT" => text_curve(sources),
         _ => Definition::Native {
             parameters: sources.native_parameters,
@@ -1049,6 +1040,7 @@ fn hole(kind: &str, payload_strings: &[&str], measured: HoleProjection) -> Hole 
             .map(HoleExtent::Blind)
             .or_else(|| through.then_some(HoleExtent::Through)),
         positions: measured.positions,
+        resolved: measured.resolved,
     }
 }
 
@@ -1071,6 +1063,7 @@ fn hole_package(measured: HoleProjection) -> Hole {
             .and_then(|diameter| PositiveLength::try_from(diameter).ok()),
         extent: grouped.then_some(HoleExtent::Through),
         positions: measured.positions,
+        resolved: measured.resolved,
     }
 }
 
@@ -1129,7 +1122,7 @@ pub(super) fn simple_hole_operations(
     groups: &[crate::native::features::holes::FeatureSimpleHoleConstructionGroup],
     operation_positions: &BTreeMap<&str, usize>,
 ) -> Option<Vec<String>> {
-    let templates_per_operation = hole_templates_per_operation(templates);
+    let single_templates = single_template_operations(templates);
     let mut ordered_templates = Vec::new();
     for template in templates {
         if template.form != crate::native::features::holes::SimpleHoleForm::Simple
@@ -1138,7 +1131,7 @@ pub(super) fn simple_hole_operations(
             continue;
         }
 
-        if templates_per_operation.get(template.operation_label.as_str()) != Some(&1)
+        if !single_templates.contains(template.operation_label.as_str())
             || !operation_positions.contains_key(template.operation_label.as_str())
         {
             return None;
@@ -1198,14 +1191,14 @@ pub(super) fn selected_hole_operations(
     operation_positions: &BTreeMap<&str, usize>,
     accepts: impl Fn(&crate::native::features::holes::FeatureSimpleHoleTemplate) -> bool,
 ) -> Option<Vec<String>> {
-    let templates_per_operation = hole_templates_per_operation(templates);
+    let single_templates = single_template_operations(templates);
     let mut operations = Vec::new();
     for template in templates {
         if !accepts(template) {
             continue;
         }
 
-        if templates_per_operation.get(template.operation_label.as_str()) == Some(&1) {
+        if single_templates.contains(template.operation_label.as_str()) {
             operations.push(template.operation_label.clone());
         }
     }
@@ -1304,32 +1297,29 @@ pub(super) fn hole_package_projection(
         diameters,
         chamfers,
     } = sources;
-    let mut uses_per_operation = BTreeMap::<&str, usize>::new();
-    let mut uses_per_group = BTreeMap::<&str, usize>::new();
-    for use_ in uses {
-        *uses_per_operation
-            .entry(use_.operation_label.as_str())
-            .or_default() += 1;
-        *uses_per_group
-            .entry(use_.simple_hole_construction_group.as_str())
-            .or_default() += 1;
-    }
+    let single_use_operations =
+        cadmpeg_core::decode::unique_keys(uses.iter().map(|use_| use_.operation_label.as_str()));
+    let single_use_groups = cadmpeg_core::decode::unique_keys(
+        uses.iter()
+            .map(|use_| use_.simple_hole_construction_group.as_str()),
+    );
     let mut groups_by_id = BTreeMap::new();
     for group in groups {
         groups_by_id.entry(group.id.as_str()).or_insert(group);
     }
     let mut templates_by_operation = BTreeMap::new();
     for template in templates {
-        templates_by_operation
-            .entry(template.operation_label.as_str())
-            .and_modify(|existing| *existing = None)
-            .or_insert(Some(template));
+        cadmpeg_core::decode::insert_unique(
+            &mut templates_by_operation,
+            template.operation_label.as_str(),
+            template,
+        );
     }
     let mut axis_placements = BTreeMap::<&BodyId, Vec<HolePosition>>::new();
     let mut projection = HolePackageProjection::default();
     for use_ in uses {
-        if uses_per_operation.get(use_.operation_label.as_str()) != Some(&1)
-            || uses_per_group.get(use_.simple_hole_construction_group.as_str()) != Some(&1)
+        if !single_use_operations.contains(use_.operation_label.as_str())
+            || !single_use_groups.contains(use_.simple_hole_construction_group.as_str())
         {
             continue;
         }
@@ -1483,14 +1473,14 @@ impl HoleBodyProjection {
     }
 }
 
-fn hole_templates_per_operation(
+fn single_template_operations(
     templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
-) -> BTreeMap<&str, usize> {
-    let mut counts = BTreeMap::new();
-    for template in templates {
-        *counts.entry(template.operation_label.as_str()).or_default() += 1;
-    }
-    counts
+) -> std::collections::HashSet<&str> {
+    cadmpeg_core::decode::unique_keys(
+        templates
+            .iter()
+            .map(|template| template.operation_label.as_str()),
+    )
 }
 
 pub(super) fn hole_operations_are_unique(operations: &[String]) -> bool {
@@ -2232,7 +2222,7 @@ pub(super) fn simple_hole_chamfers(
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> Result<BTreeMap<String, ChamferSize>, CodecError> {
     let ir = geometry.ir;
-    let templates_per_operation = hole_templates_per_operation(templates);
+    let single_templates = single_template_operations(templates);
     let mut operations = Vec::new();
     for template in templates {
         if !(template.form == crate::native::features::holes::SimpleHoleForm::Simple
@@ -2245,7 +2235,7 @@ pub(super) fn simple_hole_chamfers(
             continue;
         }
 
-        if templates_per_operation.get(template.operation_label.as_str()) != Some(&1) {
+        if !single_templates.contains(template.operation_label.as_str()) {
             continue;
         }
         operations.push(template.operation_label.clone());

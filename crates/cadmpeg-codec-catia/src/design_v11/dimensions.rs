@@ -32,18 +32,18 @@ use super::names::{Names, Stated};
 use super::operands::{listed_reads, sketch_curves, BodyIdentities, Open, Reader};
 use super::placements::{Placements, Sketched};
 use super::tree::{Item, SetKind, Tree};
-use super::{classes, Records};
-use crate::appearance::SelectedFaces;
+use super::{pattern_runs, Records, Selections};
+use crate::classes;
 use crate::formula::record::Parameter;
 use crate::ids::neutral_history_id;
-use crate::native::display::record_key;
+use crate::math::degrees_to_radians;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
 use crate::operation::{
     Operands, Operation, OwnedScalar, Record as OperationRecord, ScalarKind as Kind,
 };
-use crate::sketch::record::SketchRecord;
+use crate::sketch_record::SketchRecord;
 
 pub(super) struct FeatureFacts {
     pub(super) name: Option<String>,
@@ -82,7 +82,7 @@ pub(super) struct Read {
     pub(super) facts: BTreeMap<FeatureId, FeatureFacts>,
     pub(super) owners: BTreeMap<ParameterId, FeatureId>,
     pub(super) names: NameTable,
-    pub(super) selected: SelectedFaces,
+    pub(super) selections: Selections,
 }
 
 pub(super) fn read<'n>(
@@ -185,20 +185,26 @@ pub(super) fn read<'n>(
         };
         facts.insert(feature, built);
     }
-    let selected = reader
-        .names
-        .selected_faces()?
-        .into_iter()
-        .map(|(entity_id, faces)| (record_key(tree.graph_offset, entity_id), faces))
-        .collect();
+    let selections = reader.names.selections(geometry)?;
     let names = reader.names.current()?;
+    let stated = pattern_runs::state(&mut facts, &names, geometry);
+    reader.open.settle_senses(
+        &entities
+            .iter()
+            .filter(|entity| {
+                feature_id(tree.graph_offset, entity.entity_id).is_ok_and(|id| stated.contains(&id))
+            })
+            .filter_map(|entity| named.record(graph, entity.entity_id))
+            .map(|record| record.object.id.as_str())
+            .collect(),
+    );
     reader.open.push_to(losses);
     reader.names.push_to(losses);
     Ok(Read {
         facts,
         owners,
         names,
-        selected,
+        selections,
     })
 }
 
@@ -519,28 +525,21 @@ impl OwnedScalar {
         let name = NonBlankString::new(name)
             .ok_or(CodecError::malformed("a feature parameter name is blank"))?;
         Ok(DesignParameter {
-            id: self.id.clone(),
-            scope: scope.clone(),
             owner: Some(ParameterOwner::Feature(feature.clone())),
             position: u32::try_from(position).ok(),
             name: Some(name),
             value: Some(value),
-            definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(expression))),
             kind: Some(self.kind.value()),
-            unit: None,
-            display: None,
             tolerance: self.tolerance.clone(),
-            decimals: None,
-            comment: None,
             native_options: self.options.clone(),
-            source_settings: BTreeMap::new(),
             native_ref: native_record_id(self.native_ref.clone()),
+            ..DesignParameter::new(
+                self.id.clone(),
+                scope.clone(),
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(expression))),
+            )
         })
     }
-}
-
-pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
-    degrees * std::f64::consts::PI / 180.0
 }
 
 fn unique_names(source: &[String]) -> Vec<String> {

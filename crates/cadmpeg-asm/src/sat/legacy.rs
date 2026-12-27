@@ -43,7 +43,7 @@ pub(super) fn type_record(
     scale: f64,
     save_format: u32,
     out: &mut Vec<Token>,
-) -> Result<bool, TypedRecordFailure> {
+) -> Result<Option<bool>, TypedRecordFailure> {
     let shapes: &[&[Slot]] = match head {
         "body" | "lump" | "loop" => &[&[R, R, R]],
         "wire" => &[&[R, R, R, R, B]],
@@ -84,7 +84,7 @@ pub(super) fn type_record(
         "spline" => &[&[Sense, Sub]],
         "intcurve" => &[&[Sense, Sub]],
         "pcurve" => &[&[L, R, D, D], &[L, Sense, Sub, D, D]],
-        _ => return Ok(false),
+        _ => return Ok(None),
     };
     for slots in shapes {
         let mut cur = Cur {
@@ -95,6 +95,7 @@ pub(super) fn type_record(
             failure: None,
             resource: None,
             ctx,
+            used_legacy_cache_tail: false,
         };
         out.clear();
         let matched = (|| {
@@ -193,11 +194,11 @@ pub(super) fn type_record(
         match (cur.resource, cur.failure) {
             (Some(error), _) => return Err(TypedRecordFailure::Resource(error)),
             (_, Some(error)) => return Err(TypedRecordFailure::Type(error)),
-            _ if matched => return Ok(true),
+            _ if matched => return Ok(Some(cur.used_legacy_cache_tail)),
             _ => {}
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 pub(super) fn type_extended_record(
@@ -207,11 +208,11 @@ pub(super) fn type_extended_record(
     scale: f64,
     save_format: u32,
     out: &mut Vec<Token>,
-) -> Result<bool, TypedRecordFailure> {
+) -> Result<Option<bool>, TypedRecordFailure> {
     if !matches!(prims.get(2), Some(Prim::Integer(_)))
         || !matches!(prims.get(3), Some(Prim::Ref(_)))
     {
-        return Ok(false);
+        return Ok(None);
     }
     for slots in super::head_shapes(head) {
         let mut cur = Cur {
@@ -222,6 +223,7 @@ pub(super) fn type_extended_record(
             failure: None,
             resource: None,
             ctx,
+            used_legacy_cache_tail: false,
         };
         out.clear();
         let matched = (|| {
@@ -252,11 +254,11 @@ pub(super) fn type_extended_record(
         match (cur.resource, cur.failure) {
             (Some(error), _) => return Err(TypedRecordFailure::Resource(error)),
             (_, Some(error)) => return Err(TypedRecordFailure::Type(error)),
-            _ if matched => return Ok(true),
+            _ if matched => return Ok(Some(cur.used_legacy_cache_tail)),
             _ => {}
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 #[cfg(test)]

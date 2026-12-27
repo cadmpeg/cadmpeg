@@ -246,8 +246,13 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             counted
         };
         let mut values = vec![V::from(n)];
+        let from = r.p;
         for _ in 0..words {
             values.push(V::from(r.u32()?));
+        }
+        let own = r.slice(from, r.p - from).to_vec();
+        if let Some((fid, ts)) = r.fr_ids_of(&f) {
+            r.note_id_rep(&c, fid, ts, own);
         }
         return Ok(V::map([("fr", V::from(f)), ("words", V::List(values))]));
     }

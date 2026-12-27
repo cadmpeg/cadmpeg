@@ -5,6 +5,8 @@
 //! native parameterisation of their record. Indexes are zero-based ordinals
 //! within their section and are checked against the section counts.
 
+use cadmpeg_ir::unknown::part::Cause;
+
 /// Scalar width selected by the stream identity (§8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Precision {
@@ -39,6 +41,46 @@ pub(crate) struct ExactModel {
     pub(crate) edges: Vec<EdgeCurve>,
     pub(crate) pcurves: Vec<Pcurve>,
     pub(crate) opaque: Vec<OpaqueRecord>,
+    pub(crate) unknown_bits: Vec<UnknownBits>,
+    pub(crate) unread: Vec<UnreadRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnreadRecord {
+    pub(crate) kind: RecordKind,
+    pub(crate) index: usize,
+    pub(crate) offset: usize,
+    pub(crate) record_type: u8,
+    pub(crate) cause: Cause,
+    pub(crate) reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordKind {
+    Surface,
+    EmbeddedSurface,
+    EdgeCurve,
+    Pcurve,
+}
+
+impl RecordKind {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Surface => "face",
+            Self::EmbeddedSurface => "embedded B-spline of face",
+            Self::EdgeCurve => "edge curve",
+            Self::Pcurve => "pcurve",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnknownBits {
+    pub(crate) kind: RecordKind,
+    pub(crate) index: usize,
+    pub(crate) offset: usize,
+    pub(crate) flags: u8,
+    pub(crate) marker: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +94,20 @@ pub(crate) struct Face {
     pub(crate) loops: Vec<usize>,
     pub(crate) singular_uses: Vec<SingularUse>,
     pub(crate) offset: usize,
+    pub(crate) left_out: Option<LeftOutFace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeftOutFace {
+    pub(crate) reason: LoopDefect,
+    pub(crate) offset: usize,
+    pub(crate) edges: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoopDefect {
+    Marker(i32),
+    NoCoedge,
 }
 
 /// Geometry of a surface record (§8.3).

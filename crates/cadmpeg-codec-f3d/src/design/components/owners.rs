@@ -53,12 +53,7 @@ pub(crate) fn placement(
         {
             return None;
         }
-        let local = super::neutral_transform(
-            carrier
-                .transform()
-                .map_or(super::IDENTITY, |frame| frame.value.into()),
-        )
-        .ok()?;
+        let local = super::neutral_transform(carrier.pose().rows()).ok()?;
         world = local.compose(world).ok()?;
         owner = carrier.owner_entity;
     }

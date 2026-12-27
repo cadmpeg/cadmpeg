@@ -5,11 +5,15 @@ pub(crate) mod box_brep;
 pub(crate) mod curve_bounded;
 pub(crate) mod cylinder_on_spline;
 pub(crate) mod exchange;
+pub(crate) mod external_part;
 pub(crate) mod revolved_wedge;
 pub(crate) mod two_cubes;
 pub(crate) mod validated_part;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+/// The shortest detached CMS signature, as a SIGNATURE section holds it.
+pub(crate) const DETACHED_CMS: &str = "MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=";
 
 pub(crate) fn write_context() -> &'static DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
@@ -94,19 +98,22 @@ pub(crate) fn retains_record_number(ir: &cadmpeg_ir::CadIr, number: u64) -> bool
 
 #[track_caller]
 pub(crate) fn assert_valid(ir: &cadmpeg_ir::CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[track_caller]
 pub(crate) fn assert_valid_case(case: &str, ir: &cadmpeg_ir::CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{case}: {:#?}", validation.findings);
 }
 
 #[track_caller]
 pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(!validation.findings.iter().any(|finding| {
         finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
             && finding.entity.as_deref() == Some(id)

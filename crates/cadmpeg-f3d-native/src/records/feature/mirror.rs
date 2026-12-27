@@ -3,10 +3,14 @@
 
 use super::patterns::DesignPlane;
 use crate::records::identity::Located;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 use serde::{Deserialize, Serialize};
 
+cadmpeg_core::named_optional_field!(deserialize_count, u32, "count");
+cadmpeg_core::named_optional_field!(deserialize_count_record_index, u32, "count_record_index");
+cadmpeg_core::named_optional_field!(deserialize_count_offset, u64, "count_offset");
 cadmpeg_core::named_optional_field!(deserialize_combine, bool, "combine");
 cadmpeg_core::named_optional_field!(deserialize_combine_offset, u64, "combine_offset");
 cadmpeg_core::named_optional_field!(
@@ -18,6 +22,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_assumed_plane_scope,
     DesignMirrorAssumedPlaneScope,
     "assumed_plane_scope"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_plane_frame,
+    DesignMirrorPlaneFrame,
+    "plane_frame"
 );
 cadmpeg_core::named_optional_field!(deserialize_plane_normal, FiniteVector3, "plane_normal");
 cadmpeg_core::named_optional_field!(deserialize_plane_origin, FinitePoint3, "plane_origin");
@@ -64,10 +73,9 @@ cadmpeg_core::named_optional_field!(
     into = "DesignMirrorConstructionWire"
 )]
 pub struct DesignMirrorConstruction {
-    /// Parameter-owner record carrying the fixed count two.
-    pub count_record_index: u32,
-    /// Byte offset of the evaluated count scalar.
-    pub count_offset: u64,
+    /// Parameter-owner record carrying the fixed count two, at the evaluated
+    /// count scalar. Absent when the scope names no such record.
+    pub count_record_index: Option<Located<u32>>,
     /// Stitch tolerance, when the scope owns one.
     pub stitch_tolerance: Option<DesignMirrorStitchTolerance>,
     /// Seed group selected by the source operation.
@@ -85,6 +93,8 @@ pub struct DesignMirrorConstruction {
     pub plane_selection_record_index: Option<u32>,
     /// Proven selected-face mirror plane, when exact.
     pub plane: Option<DesignPlane>,
+    /// Frame that the plane selection stores.
+    pub plane_frame: Option<DesignMirrorPlaneFrame>,
     /// `WorkPlane` scope named by a construction-plane selection identity.
     pub construction_plane_scope: Option<DesignMirrorConstructionPlaneScope>,
     /// `WorkPlane` scope read from the plane selection identity when no face
@@ -107,11 +117,26 @@ pub struct DesignMirrorStitchTolerance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DesignMirrorConstructionWire {
     /// Fixed instance count, including the seed.
-    count: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count"
+    )]
+    count: Option<u32>,
     /// Parameter-owner record carrying `count`.
-    count_record_index: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count_record_index"
+    )]
+    count_record_index: Option<u32>,
     /// Byte offset of the evaluated count scalar.
-    count_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count_offset"
+    )]
+    count_offset: Option<u64>,
     /// Positive model-space stitch tolerance in source centimetres.
     #[serde(
         default,
@@ -185,6 +210,13 @@ struct DesignMirrorConstructionWire {
         deserialize_with = "deserialize_plane_normal"
     )]
     plane_normal: Option<FiniteVector3>,
+    /// Frame that the plane selection stores.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_plane_frame"
+    )]
+    plane_frame: Option<DesignMirrorPlaneFrame>,
     /// `WorkPlane` scope named by a construction-plane selection identity.
     #[serde(
         default,
@@ -215,7 +247,30 @@ struct DesignMirrorConstructionWire {
     combine_offset: Option<u64>,
 }
 
-/// `WorkPlane` scope at a construction-plane selection identity plus one.
+/// Type GUID and version of the frame record of a plane selection.
+pub const PLANE_FRAME_TYPE: (&str, u32) = ("CC54ECAD-6DE8-4DE1-803D-BBE0E751975B", 0);
+
+/// Frame of the selected plane in the component that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DesignMirrorPlaneFrame {
+    pub record_index: u32,
+    /// Byte offset of the origin.
+    pub origin_offset: u64,
+    /// Origin in source centimetres.
+    pub origin: FinitePoint3,
+    pub u_axis: UnitVector3,
+    pub v_axis: UnitVector3,
+}
+
+impl DesignMirrorPlaneFrame {
+    /// The normal, `None` for axes that are not perpendicular.
+    pub fn normal(&self) -> Option<UnitVector3> {
+        UnitVector3::new(Vector3::from(self.u_axis).cross(Vector3::from(self.v_axis)))
+    }
+}
+
+/// `WorkPlane` scope that the plane entity at a construction-plane selection
+/// identity references, or else the scope at that identity plus one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignMirrorConstructionPlaneScope {
     pub scope_record_index: u32,
@@ -251,8 +306,11 @@ pub enum DesignMirrorPlaneFaceDefect {
 impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
     type Error = String;
     fn try_from(wire: DesignMirrorConstructionWire) -> Result<Self, Self::Error> {
-        if wire.count != 2 {
+        if wire.count.is_some_and(|count| count != 2) {
             return Err("count must be 2 for Mirror".into());
+        }
+        if wire.count.is_some() != wire.count_record_index.is_some() {
+            return Err("count and count_record_index must occur together".into());
         }
         let stitch_tolerance = match (
             wire.stitch_tolerance,
@@ -271,8 +329,7 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
             _ => return Err("stitch_tolerance, stitch_tolerance_record_index and stitch_tolerance_offset must occur together".into()),
         };
         Ok(Self {
-            count_record_index: wire.count_record_index,
-            count_offset: wire.count_offset,
+            count_record_index: Located::from_wire(wire.count_record_index, wire.count_offset, "count_record_index").map_err(|_| "count_record_index and count_offset must occur together")?,
             stitch_tolerance,
             seed_group_record_index: wire.seed_group_record_index,
             plane_group_record_index: wire.plane_group_record_index,
@@ -283,6 +340,10 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
                 (None, None) => None,
                 (Some(origin), Some(normal)) => Some(DesignPlane::from_parts(origin, normal).ok_or("plane_normal must be a unit vector")?),
                 _ => return Err("plane_origin and plane_normal must occur together".into()),
+            },
+            plane_frame: match wire.plane_frame {
+                Some(frame) if frame.normal().is_none() => return Err("plane_frame must have perpendicular axes".into()),
+                frame => frame,
             },
             construction_plane_scope: match (wire.construction_plane_scope, &wire.assumed_plane_scope, wire.plane_scope_record_index) {
                 (Some(_), Some(_), _) => return Err("construction_plane_scope and assumed_plane_scope cannot occur together".into()),
@@ -298,9 +359,9 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
 impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
     fn from(record: DesignMirrorConstruction) -> Self {
         Self {
-            count: 2,
-            count_record_index: record.count_record_index,
-            count_offset: record.count_offset,
+            count: record.count_record_index.map(|_| 2),
+            count_record_index: record.count_record_index.map(|count| count.value),
+            count_offset: record.count_record_index.map(|count| count.offset),
             stitch_tolerance: record
                 .stitch_tolerance
                 .map(|tolerance| tolerance.value.get()),
@@ -327,6 +388,7 @@ impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
             plane_normal: record
                 .plane
                 .map(|plane| FiniteVector3::from(plane.normal())),
+            plane_frame: record.plane_frame,
             construction_plane_scope: record.construction_plane_scope,
             assumed_plane_scope: record.assumed_plane_scope,
             combine: record.combine.map(|combine| combine.value),

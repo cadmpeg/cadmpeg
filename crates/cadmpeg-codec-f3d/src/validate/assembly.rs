@@ -12,10 +12,12 @@ use crate::layout::{
     combine_operand_list_operation_prefix as combine_lists,
 };
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::{native, records};
 use cadmpeg_ir::report::check::{Check, Finding};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(super) fn body_recipe_reference_table_is_admitted(
     scope: Option<&DesignParameterScope>,
@@ -57,6 +59,28 @@ fn boundary_fill_path_member_is_admitted(
             && matches!(group.members(), [member] if member.value == operand.record_index())
             && group.frame.auxiliary_records.len() == 2
     })
+}
+
+/// Whether the frame of a `Combine` scope can store the prologue `form`. The
+/// operand-list prologue has no frame length of its own.
+pub(super) fn combine_form_frame_holds(
+    scope: &DesignParameterScope,
+    form: DesignCombineForm,
+) -> bool {
+    let unnamed = scope.combine_named_tail().is_none();
+    let compact = unnamed
+        && design::decode::scopes::parameter_scope::parameter_scope_payload_length(scope)
+            == Some(314);
+    let extended_reference = unnamed
+        && scope.class_tag.as_str() == "329"
+        && scope.paired_class_tag.as_str() == "261"
+        && scope.canonical_name_frame_length() == Some(363);
+    match form {
+        DesignCombineForm::Standard => !compact && !extended_reference,
+        DesignCombineForm::Compact => compact,
+        DesignCombineForm::ExtendedReference => extended_reference,
+        DesignCombineForm::OperandLists => true,
+    }
 }
 
 pub(super) fn operand_list_combine_offsets_hold(
@@ -239,14 +263,11 @@ pub(super) fn valid_assembly_operand_path_link(
         return false;
     };
     let compact_as_built = design::assembly::compact_placement_as_built_scope(scope);
-    let variable_reference = !compact_as_built
-        && !design::assembly::rigid_as_built_scope(scope)
-        && design::assembly::variable_reference_assembly_generation(
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
-        );
-    let wide = design::assembly::AssemblyScopeGeneration::for_scope(scope)
-        .operand_frame_variant()
+    let operand_frame_variant =
+        design::assembly::AssemblyScopeGeneration::for_scope(scope).operand_frame_variant();
+    let variable_reference = operand_frame_variant
+        == Some(design::assembly::AssemblyOperandFrameVariant::VariableReference);
+    let wide = operand_frame_variant
         .is_some_and(design::assembly::AssemblyOperandFrameVariant::is_wide_family)
         || design::assembly::wide_as_built_scope(scope);
     let (locator_length, scope_backlink, wrapper_reference) = if compact_as_built
@@ -395,7 +416,7 @@ pub(super) fn valid_class_363_operand_path_link(
 
 pub(super) fn valid_class_307_joint_origin_qualifier(
     native: &native::F3dNative,
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     stream: &str,
     frame: &records::feature::assembly::DesignAssemblyOperandFrame,
     qualifier: &records::feature::assembly::DesignAssemblyOperandQualifier,
@@ -435,14 +456,16 @@ pub(super) fn valid_class_307_joint_origin_qualifier(
                     && target_scope.paired_class_tag == *paired_class_tag
                     && target_scope.paired_byte_offset() == *paired_byte_offset
                     && target_scope.frame_length() == u64_from_index(class_307_joint_origin::LEN)
-                    && target_scope.joint_origin_transform() == Some(frame.transform)
+                    && target_scope
+                        .joint_origin_transform()
+                        .is_some_and(|stored| stored.agrees_with(frame.transform))
             })
             .count()
             == 1
 }
 
 pub(super) fn design_header_matches(
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     stream: &str,
     record_index: u32,
     class_tag: &str,
@@ -456,7 +479,7 @@ pub(super) fn design_header_matches(
 }
 
 pub(super) fn valid_axial_selector_identity(
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     stream: &str,
     scope: &records::feature::scope::DesignParameterScope,
     selector: &records::feature::assembly::DesignAssemblyAxialSelectorIdentity,
@@ -587,7 +610,7 @@ pub(super) fn valid_axial_selector_identity(
 
 pub(super) fn valid_axial_assembly_targets(
     native: &native::F3dNative,
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     stream: &str,
     scope: &records::feature::scope::DesignParameterScope,
     frames: &[records::feature::assembly::DesignAssemblyOperandFrame; 2],
@@ -690,7 +713,9 @@ pub(super) fn valid_axial_assembly_targets(
                                 && target_scope.kind()
                                     == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                                 && target_scope.record_index == *scope_record_index
-                                && target_scope.joint_origin_transform() == Some(frame.transform)
+                                && target_scope
+                        .joint_origin_transform()
+                        .is_some_and(|stored| stored.agrees_with(frame.transform))
                         })
                         .count()
                         == 1

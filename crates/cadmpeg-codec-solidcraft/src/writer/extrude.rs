@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower sketch extrusions.
 
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::codec::write::{feature_lowered, value_unwritable};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -11,18 +12,19 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeOption, ExtrudeOrigin, HoleDraft,
 };
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LoopNesting, ProfileRef, SymmetricMeasure, Targets,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, LoopNesting, ProfileRef, SymmetricMeasure};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::Arrangement;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, SketchRegion};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks, SketchRegion};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::lower::Lineage;
+use super::lower::{Lineage, LoweredFeature};
+use crate::history::boolean_name;
 
 const ORIGIN_PLANE_PARALLEL_TOLERANCE: f64 = 1e-6;
 const ORIGIN_PLANE_OFFSET_TOLERANCE: f64 = 1e-9;
@@ -34,12 +36,12 @@ fn refuse(message: &str) -> CodecError {
 pub(super) fn record(
     ir: &CadIr,
     lineage: &Lineage,
-    feature: &cadmpeg_ir::design::feature::Feature,
+    item: &LoweredFeature,
     configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
     extrude: &Extrude,
-    id: u64,
-    suppressed: bool,
+    limits: &ResourceLimits,
 ) -> Result<Value, CodecError> {
+    let (feature, id, suppressed) = (&item.feature, item.id, item.suppressed);
     let name = feature.name.as_deref().unwrap_or("Extrude");
     if extrude
         .options()
@@ -52,7 +54,8 @@ pub(super) fn record(
     }
     let (sketch, sketch_id, profiles) = profile(ir, lineage, &extrude.profile, extrude.loops)?;
     let operation = operation(extrude.output.boolean.as_ref())?;
-    let normal = super::sketch::fixed_normal(sketch);
+    let normal = lineage.fixed_normals.get(&sketch.id);
+    let normal = normal.and_then(|&[x, y, z]| UnitVector3::new(Vector3::new(x, y, z)));
     let Some(Dimension::Literal(reversed)) = extrude.normal_reversal(normal) else {
         return Err(refuse("has an unsupported direction"));
     };
@@ -91,9 +94,16 @@ pub(super) fn record(
                 extent["distance"] = json!(dim(first)?);
                 extent["distance2"] = json!(dim(second)?);
             }
-            (Limit::AtOrigin, Limit::ThroughAll) => {
+            (start @ (Limit::AtOrigin | Limit::ThroughAll), Limit::ThroughAll) => {
                 extent["distance"] = json!("1 mm");
                 extent["through_all"] = json!(true);
+                if matches!(start, Limit::ThroughAll) {
+                    extent["through_all2"] = json!(true);
+                }
+            }
+            (Limit::ThroughAll, Limit::Amount(first)) => {
+                extent["distance"] = json!(dim(first)?);
+                extent["through_all2"] = json!(true);
             }
             (Limit::AtOrigin | Limit::Amount(_), _) => {
                 return Err(refuse("has an unsupported end limit"));
@@ -106,11 +116,7 @@ pub(super) fn record(
             limit: None,
         }) if !reversed => {
             let resolved = (*measure).or_else(|| {
-                ir.resolve_symmetric_extrude_measure(
-                    &feature.id,
-                    configuration,
-                    &cadmpeg_core::decode::ResourceLimits::desktop(),
-                )
+                ir.resolve_symmetric_extrude_measure(&feature.id, configuration, limits)
             });
             let Some(measure) = resolved else {
                 return Err(refuse("has an unsupported span"));
@@ -292,6 +298,23 @@ fn picked_ellipse<'a>(
     .then_some(curve)
 }
 
+/// The one sketch that `picks` lie on, its written entities, and its feature.
+pub(super) fn picked_sketch<'a, 'l>(
+    ir: &'a CadIr,
+    lineage: &'l Lineage,
+    picks: &OrderedSelection,
+) -> Result<(&'a Sketch, &'l super::sketch::SketchEntityMap, u64), &'static str> {
+    let id = picks
+        .sketch(&ir.design.sketch_entities)
+        .ok_or("has picks outside one sketch")?;
+    let unwritten = "picks a sketch that is not written";
+    let entities = lineage.sketches.get(id).ok_or(unwritten)?;
+    let mut sketches = ir.design.sketches.iter();
+    let sketch = sketches.find(|item| item.id == *id).ok_or(unwritten)?;
+    let feature = lineage.features.get(&sketch.owner).ok_or(unwritten)?;
+    Ok((sketch, entities, *feature))
+}
+
 pub(super) fn profile<'a>(
     ir: &'a CadIr,
     lineage: &Lineage,
@@ -301,19 +324,7 @@ pub(super) fn profile<'a>(
     let Picks::Named(picks) = &profile.picks else {
         return Err(refuse("has an unsupported profile"));
     };
-    let sketch = profile
-        .sketch(&ir.design.sketch_entities)
-        .ok_or_else(|| refuse("has an unsupported profile"))?;
-    let entity_map = lineage
-        .sketches
-        .get(sketch)
-        .ok_or_else(|| refuse("sketch feature has not been written"))?;
-    let sketch = ir
-        .design
-        .sketches
-        .iter()
-        .find(|s| &s.id == sketch)
-        .ok_or_else(|| refuse("sketch is missing"))?;
+    let (sketch, entity_map, sketch_id) = picked_sketch(ir, lineage, profile).map_err(refuse)?;
     let whole = match picks.as_slice() {
         [pick]
             if matches!(pick.target, PickTarget::Sketch(_))
@@ -335,25 +346,16 @@ pub(super) fn profile<'a>(
         }
         _ => profile_selection(ir, sketch, entity_map, profile, nesting, whole)?,
     };
-    let sketch_id = *lineage
-        .features
-        .get(&sketch.owner)
-        .ok_or_else(|| refuse("sketch feature is missing"))?;
     Ok((sketch, sketch_id, profiles))
 }
 
 pub(super) fn operation(boolean: Option<&Boolean>) -> Result<&'static str, CodecError> {
-    let operation = match boolean {
-        Some(Boolean::NewBody) => "new_body",
-        Some(Boolean::Apply { op, .. }) => match op {
-            BooleanOp::Join => "join",
-            BooleanOp::Cut => "cut",
-            BooleanOp::Intersect => "intersect",
-            _ => return Err(refuse("has an unsupported boolean")),
-        },
-        _ => return Err(refuse("has an unsupported boolean")),
-    };
-    Ok(operation)
+    match boolean {
+        Some(Boolean::NewBody) => Some("new_body"),
+        Some(Boolean::Apply { op, .. }) => boolean_name(op),
+        _ => None,
+    }
+    .ok_or_else(|| refuse("has an unsupported boolean"))
 }
 
 pub(super) fn set_targets(
@@ -361,28 +363,9 @@ pub(super) fn set_targets(
     lineage: &Lineage,
     boolean: Option<&Boolean>,
 ) -> Result<(), CodecError> {
-    if let Some(Boolean::Apply {
-        targets: Some(targets),
-        ..
-    }) = boolean
-    {
-        if *targets != Targets::unread(Anchor::Input) {
-            let Targets::Selected(selection) = targets else {
-                return Err(refuse("has unsupported targets"));
-            };
-            let Picks::Named(picks) = &selection.picks else {
-                return Err(refuse("has unsupported targets"));
-            };
-            let names = picks
-                .as_slice()
-                .iter()
-                .map(|pick| {
-                    resolve_body(lineage, pick, picks.as_slice().len() == 1)?
-                        .cloned()
-                        .ok_or_else(|| refuse("target body has not been written"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            result["targets"] = json!(names);
+    if let Some(Boolean::Apply { targets, .. }) = boolean {
+        if let Some(bodies) = super::body_ops::targets(lineage, targets.as_ref())? {
+            result["targets"] = json!(bodies);
         }
     }
     Ok(())
@@ -518,9 +501,9 @@ pub(super) fn resolve_body<'a>(
         && lineage.active_bodies.len() == 1
         && matches!(pick.target, PickTarget::Native { .. })
     {
-        if lineage.has_untracked_bodies {
+        if lineage.body_counter.is_uncounted() {
             return Err(refuse(
-                "target body is untracked after a pattern that allocates bodies",
+                "target body is untracked after a feature that allocates bodies",
             ));
         }
         lineage.refuse_omitted_candidate()?;

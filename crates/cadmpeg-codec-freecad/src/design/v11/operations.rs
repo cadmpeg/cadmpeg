@@ -62,8 +62,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::bindings;
 use super::sketches::{
-    attachment, datum_part, is_attached, is_outside_current, leading_offset, named_pick,
-    own_result, pick, sketch_axis, Attached,
+    attachment, frame_part, is_attached, is_outside_current, leading_offset, named_pick,
+    own_result, pick, Attached,
 };
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
@@ -73,8 +73,6 @@ use crate::design::operand::{
 use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
-
-const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
 
 fn along_line(
     input: &mut ConstructionInput,
@@ -128,9 +126,8 @@ fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
 
 fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O> {
     Selection {
-        at: anchor.clone(),
-        picks: Picks::Unread,
         native: native.and_then(|name| vec![name.to_owned()].try_into().ok()),
+        ..Selection::new(anchor.clone(), Picks::Unread)
     }
 }
 
@@ -149,11 +146,10 @@ fn picked(
     target: PickTarget,
     anchor: &Anchor,
 ) -> Selection<cadmpeg_ir::design::selection::Ordered> {
-    Selection {
-        at: anchor.clone(),
-        picks: Picks::Named(Members::new(vec![pick(target, None)]).unwrap_or_default()),
-        native: None,
-    }
+    Selection::new(
+        anchor.clone(),
+        Picks::Named(Members::new(vec![pick(target, None)]).unwrap_or_default()),
+    )
 }
 
 pub(super) type Parameters<'a> = BTreeMap<(&'a FeatureId, &'a str), Vec<&'a DesignParameter>>;
@@ -239,6 +235,8 @@ pub(super) struct Context<'a> {
     pub(super) targets: &'a super::sketches::Targets,
     pub(super) texts: &'a super::text_outlines::TextOutlines,
     pub(super) geometry: &'a Topology,
+    pub(super) occurrences: &'a [cadmpeg_ir::products::Occurrence],
+    pub(super) definitions: &'a [cadmpeg_ir::products::ProductDefinition],
 }
 
 impl Context<'_> {
@@ -252,10 +250,10 @@ impl Context<'_> {
     }
 }
 
-pub(super) fn project(
-    feature: &ReadFeature,
+pub(super) fn project<'a>(
+    feature: &'a ReadFeature,
     ordered: bool,
-    context: &Context<'_>,
+    context: &'a Context<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Option<(FeatureOperation, bool)> {
     let stating = &Stating {
@@ -330,9 +328,9 @@ pub(super) fn project(
     Some(stated)
 }
 
-pub(super) fn unfold(
-    feature: &ReadFeature,
-    context: &Context<'_>,
+pub(super) fn unfold<'a>(
+    feature: &'a ReadFeature,
+    context: &'a Context<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Option<FeatureOperation> {
     let ReadOperation::BendWall(read) = &feature.operation else {
@@ -388,8 +386,27 @@ impl Stating<'_> {
 
     fn placement(&self) -> Option<Transform> {
         match self.context.source.property(self.object, "Placement") {
-            Some(property) => crate::placement::placement_matrix_unreported(property)
-                .map(crate::native::frame::FiniteFrame::transform),
+            Some(property) => match crate::placement::own_placement_matrix(property).ok()? {
+                Some(frame) => Some(frame.transform()),
+                None if self.context.source.property(self.object, "Shape").is_none() => {
+                    Some(Transform::identity())
+                }
+                None => self
+                    .context
+                    .occurrences
+                    .iter()
+                    .find(|occurrence| {
+                        occurrence
+                            .native_ref
+                            .as_ref()
+                            .is_some_and(|id| id.as_str() == self.object)
+                            && self.context.definitions.iter().any(|definition| {
+                                definition.id == occurrence.prototype
+                                    && definition.native_ref == occurrence.native_ref
+                            })
+                    })
+                    .and_then(|occurrence| occurrence.transform),
+            },
             None => Some(Transform::identity()),
         }
     }
@@ -630,8 +647,7 @@ impl Stating<'_> {
                     relation: Relation::Coincident,
                 }),
                 reference: Some(InputReference::Picks(picks)),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             }],
             after: Vec::new(),
             solution: None,
@@ -743,31 +759,28 @@ impl Stating<'_> {
             ReadTarget::Datum(_) => None,
         }
         .filter(|sketch| self.context.sketches.contains_key(sketch.as_str()));
-        match (sketch, target) {
-            (Some(sketch), _) => {
-                if let ReadLinePick::Read {
-                    entity: Some(entity),
-                    ..
-                } = &link.line
-                {
-                    let native = NativeName {
-                        codec: cadmpeg_ir::codec_id!("fcstd"),
-                        value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
-                    };
-                    return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
-                }
-                if let Some(axis) = sketch_axis(sketch, name) {
-                    return Some(pick(axis, None));
-                }
-            }
-            (None, ReadTarget::Datum(feature)) if self.context.is_frame(feature) => {
-                if let Some(part) = datum_part(feature, name) {
-                    return Some(pick(part, None));
-                }
-            }
-            _ => {}
+        if let (
+            Some(_),
+            ReadLinePick::Read {
+                entity: Some(entity),
+                ..
+            },
+        ) = (sketch, &link.line)
+        {
+            let native = NativeName {
+                codec: cadmpeg_ir::codec_id!("fcstd"),
+                value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
+            };
+            return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
         }
-        named_pick(self.owner(link)?, name)
+        let frame = match target {
+            ReadTarget::Datum(feature) if self.context.is_frame(feature) => Some(feature),
+            _ => None,
+        };
+        match frame_part(sketch, frame, name) {
+            Some(part) => Some(pick(part, None)),
+            None => named_pick(self.owner(link)?, name),
+        }
     }
 
     /// Whether a selection anchored at `self.anchor` may name `target` without
@@ -828,10 +841,8 @@ impl Stating<'_> {
         if let Picks::Named(picks) = &selection.picks {
             let [only] = picks.as_slice() else {
                 let input = ConstructionInput {
-                    role: None,
                     reference: Some(InputReference::Picks(selection)),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 };
                 return Construction::new(vec![input], resolved);
             };

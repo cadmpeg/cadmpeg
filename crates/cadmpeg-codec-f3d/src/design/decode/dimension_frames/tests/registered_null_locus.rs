@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::test_support::parameter_record;
-use cadmpeg_f3d_native::records::parameters::{
-    DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
-};
+use crate::design::test_support::typed_dimension_frame::owner;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterCompanion};
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 
@@ -17,6 +16,21 @@ const SECOND_GEOMETRY: u32 = 194;
 const PAYLOAD: usize = 16;
 
 pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
+    let meta = registered.map(|record| {
+        crate::test_support::streams_fixture::design_metastream(&[(
+            crate::design::decode::meta::ASSET_SETTINGS_TYPE_GUID,
+            "",
+            18,
+            "CommonData",
+            &[record],
+        )])
+    });
+    archive_with_metastream(bulk, meta.as_deref())
+}
+
+/// A synthetic Design archive with `bulk` as the Design `BulkStream` and
+/// `meta` as its `MetaStream`.
+pub(super) fn archive_with_metastream(bulk: &[u8], meta: Option<&[u8]>) -> Vec<u8> {
     use std::io::{Cursor, Write};
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -24,18 +38,9 @@ pub(super) fn archive(bulk: &[u8], registered: Option<u64>) -> Vec<u8> {
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
     zip.start_file(STREAM, stored).unwrap();
     zip.write_all(bulk).unwrap();
-    if let Some(record) = registered {
+    if let Some(meta) = meta {
         zip.start_file(META, stored).unwrap();
-        zip.write_all(&crate::test_support::streams_fixture::design_metastream(&[
-            (
-                crate::design::decode::meta::ASSET_SETTINGS_TYPE_GUID,
-                "",
-                18,
-                "CommonData",
-                &[record],
-            ),
-        ]))
-        .unwrap();
+        zip.write_all(meta).unwrap();
     }
     zip.finish().unwrap().into_inner()
 }
@@ -101,22 +106,7 @@ fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
             .expect("generated parameter")
             .into_record(STREAM, owner_offset + 10)
             .expect("located parameter");
-    let owner = DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(STREAM, owner_offset),
-        byte_offset: owner_offset,
-        frame_length: 104,
-        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
-        record_index: OWNER,
-        scope_record_index: 9,
-        local_ordinal: 0,
-        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
-        evaluated_value_offset: owner_offset + 40,
-        parameter_record_index: dimension.record_index,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index: COMPANION,
-    })
-    .unwrap();
+    let owner = owner(OWNER, owner_offset, dimension.record_index, COMPANION);
     let companion = DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{COMPANION}",

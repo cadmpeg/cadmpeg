@@ -21,14 +21,13 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{FaceId, ProductDefinitionId};
 use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::appearance::SelectedFaces;
+use crate::classes;
 use crate::container::scene_tree::Symbol;
-use crate::decode::ModelingGraphScope;
 use crate::families::stored_elements::StoredElement;
 use crate::formula::record::{Parameter, Program, Table};
 use crate::ids::neutral_history_id;
@@ -38,11 +37,12 @@ use crate::native::feature_tree::{feature_container_id, BODY_CLASSES};
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::{named_value, StoredValue};
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::operation::Record as OperationRecord;
-use crate::sketch::record::ConstraintRecord;
+use crate::pmi::geometric_tolerance::aspect::SelectedTargets;
+use crate::sketch_record::ConstraintRecord;
 
 mod binding;
-pub(crate) mod classes;
 pub(crate) mod current;
 mod datums;
 mod definitions;
@@ -52,12 +52,15 @@ mod names;
 mod operands;
 mod operations;
 mod parameters;
+mod pattern_runs;
 pub(crate) mod placements;
 pub(crate) mod producers;
 mod selections;
 mod sketches;
 mod tree;
 mod unbuilt;
+
+pub(crate) type SelectedFaces = BTreeMap<String, Vec<FaceId>>;
 
 pub(crate) struct Records<'a, 'n> {
     pub(crate) named: &'a NamedRecords<'n>,
@@ -72,6 +75,14 @@ pub(crate) struct Records<'a, 'n> {
     pub(crate) stale: &'a StaleRecords,
 }
 
+/// The current geometry that the stored selections of the part name, by the
+/// record key of the selection.
+#[derive(Default)]
+pub(crate) struct Selections {
+    pub(crate) faces: SelectedFaces,
+    pub(crate) targets: SelectedTargets,
+}
+
 pub(crate) fn project<'n>(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -79,7 +90,7 @@ pub(crate) fn project<'n>(
     scope: &ModelingGraphScope,
     records: &Records<'_, 'n>,
     losses: &mut Vec<LossNote>,
-) -> Result<SelectedFaces, CodecError> {
+) -> Result<Selections, CodecError> {
     let mut tree = tree::read(native, scope).unwrap_or_else(|reason| {
         losses.push(CatiaLossCode::DesignTreeRecordsUnstated.note(format!(
             "the part's feature tree is not read ({reason}); its bodies, sets, and their members are not stated"
@@ -87,7 +98,7 @@ pub(crate) fn project<'n>(
         None
     });
     if tree.is_none() && records.operations.is_empty() && records.parameters.is_empty() {
-        return Ok(SelectedFaces::new());
+        return Ok(Selections::default());
     }
     if let Some(tree) = &mut tree {
         tree.expand_templates(records.named);
@@ -125,7 +136,7 @@ pub(crate) fn project<'n>(
         Some(table) => parameters::configurations(ctx, ir, table, &definition)?,
         None => None,
     };
-    let mut selected = SelectedFaces::new();
+    let mut selections = Selections::default();
     let (mut facts, owners) = match tree.as_ref() {
         Some(tree) => {
             let read = dimensions::read(
@@ -140,7 +151,7 @@ pub(crate) fn project<'n>(
             let count = read.names.entries().len();
             ctx.charge_entities(u64_from_index(count), "name the faces of a CATIA part")?;
             ir.design.names = read.names;
-            selected = read.selected;
+            selections = read.selections;
             (read.facts, read.owners)
         }
         None => (BTreeMap::new(), BTreeMap::new()),
@@ -194,7 +205,7 @@ pub(crate) fn project<'n>(
         );
     }
     if roots.is_empty() && ir.design.parameters.is_empty() {
-        return Ok(selected);
+        return Ok(selections);
     }
     ctx.charge_entities(1, "project the CATIA v11 scope")?;
     ir.design.scopes.push(DesignScope {
@@ -202,7 +213,7 @@ pub(crate) fn project<'n>(
         active_configuration,
         ..DesignScope::new(definition)
     });
-    Ok(selected)
+    Ok(selections)
 }
 
 /// Relative tolerance when matching a constraint dimension's canonical value to
@@ -444,7 +455,7 @@ pub(crate) fn state_unproduced(
 ) -> Result<Vec<LossNote>, CodecError> {
     let assigned = current::assign(ir, token, origins, stale);
     let mut losses = Vec::from_iter(unbuilt::settle(ctx, ir, stale)?);
-    losses.extend(names::settle(ir)?);
+    losses.extend(names::settle(ctx, ir)?);
     losses.extend(stored_losses(ir, &assigned.by_count));
     losses.extend(stale_loss(ir, stale));
     let Some(scope) = ir.design.scopes.first() else {

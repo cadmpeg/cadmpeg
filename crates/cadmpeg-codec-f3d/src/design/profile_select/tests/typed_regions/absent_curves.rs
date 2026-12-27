@@ -385,7 +385,9 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
         .enumerate()
         .map(|(index, part)| vec![profile_loop(if index == 0 { 8 } else { 4 }, true, part)])
         .collect();
-    selection.identity_end_offset = selection.lists_end().unwrap();
+    if case.form == Form::CurveSelection {
+        selection.identity_end_offset = selection.lists_end().unwrap();
+    }
     let selections = [selection];
     let (groups, profile) = match case.form {
         Form::Nested => (vec![], PlanarProfileRef::Sketch(sketch_id.clone())),
@@ -718,6 +720,22 @@ fn a_lost_curve_between_two_picked_parts_leaves_their_outline() {
 }
 
 #[test]
+fn an_outline_that_is_stored_several_times_is_one_loop() {
+    let right = right_part((DIVIDER, true, [1, 1]));
+    let bound = |loops: &[(bool, &[Stored])]| {
+        bind(Case {
+            loops,
+            parts: &[&LEFT_PART, &right],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+    };
+    bound(&[(true, &OUTLINE), (true, &OUTLINE), (true, &OUTLINE)]).assert_outline(Some("{115}"));
+    bound(&[(true, &OUTLINE), (true, &LEFT_PART)]).assert_native();
+}
+
+#[test]
 fn a_cap_of_the_picked_parts_comes_before_their_outline() {
     let segments = [
         (BOTTOM, (0.0, 0.0), (4.0, 0.0)),
@@ -774,6 +792,33 @@ fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
                 ..Case::default()
             })
             .assert_native();
+        }
+    }
+}
+
+/// The outline of two picked parts closes without `SECOND`, which the Sketch
+/// lost with `DIVIDER`.
+#[test]
+fn an_outline_beside_a_lost_curve_needs_the_parts_to_share_their_other_lost_curve() {
+    let lost: Stored = (SECOND, false, [1, 1]);
+    let outline = [&OUTLINE[..], &[lost]].concat();
+    for (against, shared) in [(true, true), (false, false)] {
+        let right = [&right_part((DIVIDER, against, [1, 1]))[..], &[lost]].concat();
+        for form in [Form::Nested, Form::CurveSelection] {
+            let bound = bind(Case {
+                form,
+                loops: &[(true, &outline)],
+                parts: &[&LEFT_PART, &right],
+                tracked: Vec::new(),
+                profile: &[],
+                ..Case::default()
+            });
+            if shared {
+                assert_eq!(bound.outline(), bound.curves(&WHOLE));
+                bound.assert_assumed("without the curves", "{118}");
+            } else {
+                bound.assert_native();
+            }
         }
     }
 }

@@ -83,7 +83,7 @@ fn length_option(options: &cadmpeg_ir::design::options::NativeOptions, name: &st
 }
 
 fn errors(result: &DecodeResult) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(result.ir())
+    cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validation runs")
         .findings
         .into_iter()
@@ -155,7 +155,10 @@ fn twelve_records_state_a_rule() {
         panic!("expected a literal radius");
     };
     assert!((radius.get() - 3.0).abs() <= EPS_VALUE);
-    assert!(rule.bend.radius_side.is_none());
+    assert_eq!(
+        rule.bend.radius_side,
+        Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
+    );
     let relief = rule.bend.relief.as_ref().unwrap();
     let Some(Dimension::Literal(width)) = &relief.width else {
         panic!("expected a literal relief width");
@@ -228,7 +231,7 @@ fn keyed_variable_table(entries: &[(u32, u32, u16, f64)]) -> Vec<u8> {
 }
 
 #[test]
-fn group_zero_unknown_ids_are_skipped_while_field_and_duplicate_checks_hold() {
+fn a_table_record_that_does_not_read_costs_only_its_own_variable() {
     use crate::test_support::{document_with_root, SHEET_METAL};
     let base = vec![
         ((1_u32 << 24) | 2, 2, 16, 7850.0),
@@ -258,7 +261,29 @@ fn group_zero_unknown_ids_are_skipped_while_field_and_duplicate_checks_hold() {
     }
     let mut dup_entries = base.clone();
     dup_entries.push((4_u32 << 24, 20, 1, 0.003));
-    assert!(super::density(&keyed_variable_table(&dup_entries)).is_err());
+    let mut other_unit = base.clone();
+    other_unit.push((9_u32 << 24, 9, 2, 0.0001));
+    for table in [dup_entries, other_unit] {
+        let table = keyed_variable_table(&table);
+        assert_eq!(super::density(&table), Ok(Some(7850.0)));
+        let result = decode(document_with_root(
+            SHEET_METAL,
+            &[("PSMroots", Vec::new()), ("JSitesList", Vec::new())],
+            &[("CustomPropertyVariableInfo", table)],
+        ));
+        let unread = codes(&result);
+        let unread = unread
+            .iter()
+            .filter(|code| *code == "sheet-metal.rule-unread");
+        assert_eq!(unread.count(), 1);
+        let rule = &result.ir().design.sheet_metal_rules[0];
+        let Some(Dimension::Literal(thickness)) = &rule.thickness else {
+            panic!("expected a literal thickness");
+        };
+        assert!((thickness.get() - 2.0).abs() <= EPS_VALUE);
+        assert!(rule.bend.radius.is_some());
+        assert!(matches!(rule.allowance, Some(BendAllowance::KFactor(_))));
+    }
 
     let mut bad_reserved = keyed_variable_table(&base);
     bad_reserved[8 + 14..8 + 16].copy_from_slice(&1_u16.to_le_bytes());
@@ -293,6 +318,24 @@ fn sheet_metal_table_with_renumbered_row_indices_reads_its_rule() {
         panic!("expected a literal bend radius");
     };
     assert!((radius.get() - 2.0).abs() <= EPS_VALUE);
+    let Some(BendAllowance::KFactor(Dimension::Literal(factor))) = &rule.allowance else {
+        panic!("expected KFactor allowance in neutral-factor-only table");
+    };
+    assert!((factor.get() - 0.35).abs() <= EPS_VALUE);
+    assert!(!codes(&result).contains(&"sheet-metal.bend-method-unread".to_owned()));
+
+    // A table that lists bend deduction without a bend method still reports bend-method-unread.
+    let with_deduction = keyed_variable_table(&[
+        (0x0400_0000, 2, 1, 0.0015),
+        (0x0500_0000, 3, 1, 0.002),
+        (0x0800_0000, 6, 58, 0.35),
+        (0x0b00_0000, 9, 1, 0.003),
+    ]);
+    let ambiguous = base_tab(0.0015, 2.0, Some(with_deduction));
+    assert!(ambiguous.ir().design.sheet_metal_rules[0]
+        .allowance
+        .is_none());
+    assert!(codes(&ambiguous).contains(&"sheet-metal.bend-method-unread".to_owned()));
 }
 
 fn tab_document(
@@ -415,12 +458,20 @@ fn insert_bend_document(members: &[crate::test_support::Member2d]) -> DecodeResu
     insert_bend_document_with(members, &[], None)
 }
 
-/// `construction` lists the indices of the members that are construction curves.
 fn insert_bend_document_with(
     members: &[crate::test_support::Member2d],
     construction: &[u32],
     missing_slot: Option<usize>,
 ) -> DecodeResult {
+    decode(insert_bend_file(members, construction, missing_slot))
+}
+
+/// `construction` lists the indices of the members that are construction curves.
+pub(crate) fn insert_bend_file(
+    members: &[crate::test_support::Member2d],
+    construction: &[u32],
+    missing_slot: Option<usize>,
+) -> Vec<u8> {
     use crate::test_support::{
         feature_with_groups, part_body, profile_group, slot_object, EXTENT_CLASSES,
     };
@@ -470,7 +521,7 @@ fn insert_bend_document_with(
             extra.push(slot_object(id, slot).unwrap());
         }
     }
-    decode(feature_with_groups(body, extra, &EXTENT_CLASSES))
+    feature_with_groups(body, extra, &EXTENT_CLASSES)
 }
 
 #[test]
@@ -517,6 +568,10 @@ fn insert_bend_reads_single_line_and_refuses_zero_or_two_lines() {
             FeatureOperation::Unresolved { .. }
         ));
         assert!(codes(&refused).contains(&"sheet-metal.bend-operand-unread".to_owned()));
+        assert_eq!(
+            refused.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
     }
 }
 
@@ -545,5 +600,40 @@ fn insert_bend_takes_the_line_that_is_not_construction() {
     assert!(
         matches!(&pick.target, PickTarget::SketchEntity(id) if id.as_str().ends_with("#106")),
         "{pick:?}"
+    );
+}
+
+#[test]
+fn sheet_metal_rule_accepts_zero_bend_radius_and_states_inside_radius_side() {
+    let mut recs = records(0.0);
+    for r in &mut recs {
+        if r.0 == 5 {
+            r.1 = 0.0;
+        }
+    }
+    let result = base_tab(0.002, 2.0, Some(variable_table(12, &recs)));
+    assert_eq!(errors(&result), Vec::<String>::new());
+    let rule = &result.ir().design.sheet_metal_rules[0];
+    let Some(Dimension::Literal(radius)) = &rule.bend.radius else {
+        panic!(
+            "expected literal zero bend radius, got {:?}",
+            rule.bend.radius
+        );
+    };
+    assert_eq!(radius.get(), 0.0);
+    assert_eq!(
+        rule.bend.radius_side,
+        Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
+    );
+    assert!(!codes(&result).contains(&"sheet-metal.bend-value-unstated".to_owned()));
+}
+
+#[test]
+fn a_base_tab_that_does_not_read_marks_the_feature() {
+    let result = base_tab(0.002, 3.0, None);
+    assert!(codes(&result).contains(&"sheet-metal.base-tab-unread".to_owned()));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
     );
 }

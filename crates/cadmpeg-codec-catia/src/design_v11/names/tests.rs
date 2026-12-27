@@ -13,11 +13,15 @@ use serde_json::Value;
 
 use super::*;
 use crate::design_v11::tests::{decode, design_findings, entity, has_loss};
+use crate::native::display::record_key;
 use crate::native::CatiaNative;
 use crate::test_support::test_container::{outer_container_catpart, tetrahedron_topology_catpart};
 use crate::test_support::test_feature_tree::{named_part, NamedEntity, Property, Stored};
 use crate::test_support::test_naming_report::{self as synthetic, MemberRow, ResultRow};
 use crate::test_support::with_service_context;
+
+mod pinned_and_sheet_metal;
+mod targets;
 
 const PAD: u8 = 20;
 const DRAFT: u8 = 21;
@@ -590,8 +594,26 @@ fn a_pattern_key_is_the_step_of_each_direction() {
     assert_eq!(pattern(rows().one("i", 42), "2-0"), None);
     let turn = NamedEntity::new(PATTERN, "CircPattern").one("Direction", 4);
     assert_eq!(pattern(turn, "1-3"), Some(vec![3, 1]));
-    let points = NamedEntity::new(PATTERN, "UserPattern");
-    assert_eq!(pattern(points, "2-0"), None);
+    let points = NamedEntity::new(PATTERN, "UserPattern")
+        .list("VertexList", &[10, 11, 12])
+        .property("InstanceNumberList", Property::Integers(vec![1, 2, 4]));
+    assert_eq!(pattern(points.clone(), "1-0"), Some(vec![1]));
+    assert_eq!(pattern(points.clone(), "2-0"), Some(vec![2]));
+    assert_eq!(pattern(points.clone(), "4-0"), Some(vec![3]));
+    assert_eq!(pattern(points.clone(), "0-0"), None);
+    assert_eq!(pattern(points.clone(), "2-1"), None);
+    assert_eq!(pattern(points.clone(), "3-0"), None);
+    assert_eq!(pattern(points, "-1-0"), None);
+    let duplicate = NamedEntity::new(PATTERN, "UserPattern")
+        .list("VertexList", &[10, 11, 12])
+        .property("InstanceNumberList", Property::Integers(vec![1, 2, 2]));
+    assert_eq!(pattern(duplicate, "2-0"), None);
+    let mismatched = NamedEntity::new(PATTERN, "UserPattern")
+        .list("VertexList", &[10, 11])
+        .property("InstanceNumberList", Property::Integers(vec![1, 2, 4]));
+    assert_eq!(pattern(mismatched, "2-0"), None);
+    let unlisted = NamedEntity::new(PATTERN, "UserPattern").list("VertexList", &[10, 11, 12]);
+    assert_eq!(pattern(unlisted, "2-0"), None);
 }
 
 #[test]
@@ -945,6 +967,27 @@ fn each_selected_operand_has_its_name() {
     );
 }
 
+/// A tetrahedron whose faces have the tags `0x21..=0x24`, and its faces with
+/// their surfaces.
+fn tagged_tetrahedron() -> (CadIr, Vec<(FaceId, cadmpeg_ir::ids::SurfaceId)>) {
+    let mut ir = decode(tetrahedron_topology_catpart(), &DecodeOptions::default())
+        .ir()
+        .clone();
+    let faces = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| (face.id.clone(), face.surface.clone()))
+        .collect::<Vec<_>>();
+    for surface in &mut ir.geometry.surfaces {
+        let at = faces.iter().position(|(_, id)| *id == surface.id);
+        let at = u32::try_from(at.expect("a face")).unwrap();
+        let kind = if at == 0 { "face" } else { "carrier" };
+        surface.source_object = Some(crate::assemble::cgm_source(kind, 0x21 + at).unwrap());
+    }
+    (ir, faces)
+}
+
 #[test]
 fn a_current_face_has_the_name_of_the_last_solid() {
     let mut entities = part(side(FIRST), end(SECOND));
@@ -979,21 +1022,7 @@ fn a_current_face_has_the_name_of_the_last_solid() {
     let data = synthetic::segment(&rows);
     let segments = crate::container::finjpl_segments(&crate::container::BodyExtent::whole(&data));
     let reports = crate::naming_report::read(&data, &segments);
-    let mut ir = decode(tetrahedron_topology_catpart(), &DecodeOptions::default())
-        .ir()
-        .clone();
-    let faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (face.id.clone(), face.surface.clone()))
-        .collect::<Vec<_>>();
-    for surface in &mut ir.geometry.surfaces {
-        let at = faces.iter().position(|(_, id)| *id == surface.id);
-        let at = u32::try_from(at.expect("a face")).unwrap();
-        let kind = if at == 0 { "face" } else { "carrier" };
-        surface.source_object = Some(crate::assemble::cgm_source(kind, 0x21 + at).unwrap());
-    }
+    let (ir, faces) = tagged_tetrahedron();
     let mut losses = Vec::new();
     let (table, selected) = with_service_context(|ctx| {
         let mut names = Names::new(
@@ -1007,7 +1036,7 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         );
         names.place(&ir.geometry);
         let selected = names
-            .selected_faces()
+            .selections(&ir.geometry)
             .expect("the service profile admits the selections");
         let table = names
             .current()
@@ -1016,7 +1045,15 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         (table, selected)
     });
     let face = |index: usize| vec![faces[index].0.clone()];
-    assert_eq!(selected, BTreeMap::from([(40, face(0)), (43, face(2))]));
+    let key = |id| record_key(native.object_graphs[0].byte_offset, id);
+    assert_eq!(
+        selected.faces,
+        BTreeMap::from([
+            // The draft and the body both change the face and keep its name.
+            (key(40), [face(0), face(3)].concat()),
+            (key(43), face(2)),
+        ])
+    );
     let entry = |face: usize| table.entries().get(&EntityRef::Face(faces[face].0.clone()));
     let first = entry(0).expect("a named face");
     assert_eq!(
@@ -1057,15 +1094,15 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         )]))
     };
     part.design.scopes[0].current = vec![CurrentState {
-        at: Position::After(Member::Feature(feature(&part, DRAFT))),
         bodies: vec![part.geometry.bodies[0].id.clone()],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(
+            Position::After(Member::Feature(feature(&part, DRAFT))),
+            EvaluationStatus::Current,
+        )
     }];
     for (of, keeps) in [(PAD, true), (DRAFT, true), (FILLET, false)] {
         part.design.names = table(feature(&part, of));
-        let loss = settle(&mut part).expect("settled names");
+        let loss = with_service_context(|ctx| settle(ctx, &mut part)).expect("settled names");
         assert_eq!(loss.is_none(), keeps);
         let [entry] = part.design.names.entries().values().collect::<Vec<_>>()[..] else {
             panic!("one entry");
@@ -1102,11 +1139,15 @@ fn a_current_face_has_the_name_of_the_last_solid() {
         placement: None,
     });
     part.design.names = table(fillet);
-    assert!(settle(&mut part).expect("settled names").is_none());
+    assert!(with_service_context(|ctx| settle(ctx, &mut part))
+        .expect("settled names")
+        .is_none());
 
     part.design.scopes[0].current.clear();
     part.design.names = table(feature(&part, PAD));
-    assert!(settle(&mut part).expect("settled names").is_some());
+    assert!(with_service_context(|ctx| settle(ctx, &mut part))
+        .expect("settled names")
+        .is_some());
     assert!(part
         .design
         .names
@@ -1460,7 +1501,7 @@ fn stored_keys_follow_the_class_and_canonical_form() {
             NameKind::Face,
             &mut room,
         );
-        assert!(matches!(surf_cell.as_deref(), Some(Cell::Unmade(3, key)) if key == "*1F"));
+        assert!(matches!(surf_cell.as_deref(), Some(Cell::Unmade)));
         let pad_face = Rc::new(Cell::Entity(Entity {
             name: cap("1"),
             origin: cap("1"),

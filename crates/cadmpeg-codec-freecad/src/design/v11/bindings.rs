@@ -51,10 +51,7 @@ pub(super) fn append_hands(
             {
                 return None;
             }
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(flag.id.clone()),
-                through: None,
-            };
+            let reference = ParameterRef::new(RefTarget::Parameter(flag.id.clone()));
             let tree = expr::parse("if($0, \"left\", \"right\")", &[reference], &[]).ok()?;
             Some(DesignParameter {
                 id: hand(&flag.id)?,
@@ -179,13 +176,7 @@ pub(super) fn unheld(
     properties: &[PropertyRecord],
 ) -> Vec<(String, LossNote)> {
     let mut losses = Vec::new();
-    let mut owned = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        owned
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let owned = crate::native::properties_by_owner(properties);
     let mut bound = HashMap::<&str, Vec<&StoredParameter>>::new();
     for parameter in parameters.into_iter().flatten() {
         if let Some(engine) = value(parameter, "expression_native_ref") {

@@ -210,36 +210,33 @@ impl<'a> RecordIndex<'a> {
         self.read(self.frames[*self.by_entity.get(&entity)?], row)
     }
 
+    /// The records of a type.
     pub(crate) fn typed(&self, module: &str, type_guid: &str) -> Vec<TypedRecord<'a>> {
-        let rows = self
-            .types
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                row.module == module && row.type_guid.as_str().eq_ignore_ascii_case(type_guid)
-            })
-            .map(|(ordinal, _)| ordinal)
-            .collect::<Vec<_>>();
-        let registered = rows
-            .iter()
-            .flat_map(|&row| {
-                self.types[row]
-                    .entities
-                    .values()
-                    .map(move |&entity| (row, entity))
-            })
-            .collect::<HashSet<_>>();
-        if registered.is_empty() {
-            return Vec::new();
-        }
-        self.frames
-            .iter()
-            .filter_map(|frame| {
-                rows.iter()
-                    .filter(|&&row| registered.contains(&(row, frame.entity_id)))
-                    .find_map(|&row| self.read(*frame, row))
-            })
+        (self.registered(module, type_guid))
+            .filter_map(|(_, record)| record)
             .collect()
+    }
+
+    /// The frames that the type table gives to a type, each with its record
+    /// where the class tag selects a row of that type.
+    pub(crate) fn registered(
+        &self,
+        module: &str,
+        type_guid: &str,
+    ) -> impl Iterator<Item = (PrimaryRecordFrame, Option<TypedRecord<'a>>)> + '_ {
+        let mut rows = HashMap::<u64, Vec<usize>>::new();
+        for (ordinal, row) in self.types.iter().enumerate() {
+            if row.module == module && row.is_type(type_guid) {
+                for &entity in row.entities.values() {
+                    rows.entry(entity).or_default().push(ordinal);
+                }
+            }
+        }
+        self.frames.iter().filter_map(move |frame| {
+            let rows = rows.get(&frame.entity_id)?;
+            let record = rows.iter().find_map(|&row| self.read(*frame, row));
+            Some((*frame, record))
+        })
     }
 
     fn read(&self, frame: PrimaryRecordFrame, row: usize) -> Option<TypedRecord<'a>> {
@@ -745,10 +742,13 @@ pub(crate) struct IndexedRecordOffsets {
     by_record_index: cadmpeg_f3d_native::history_records::fast_map::FastMap<u32, (usize, usize)>,
 }
 
+static LEN3_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[3, 0, 0, 0]));
+
 impl IndexedRecordOffsets {
     pub(crate) fn build(bytes: &[u8]) -> Self {
         let mut headers = Vec::new();
-        for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
+        for at in LEN3_FINDER.find_iter(bytes) {
             let Some(header) = raw_indexed_record_header_at(bytes, at) else {
                 continue;
             };
@@ -874,7 +874,8 @@ pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Optio
 pub(crate) fn indexed_record_offsets(
     bytes: &[u8],
 ) -> impl Iterator<Item = IndexedRecordHeader> + '_ {
-    memchr::memmem::find_iter(bytes, &[3, 0, 0, 0])
+    LEN3_FINDER
+        .find_iter(bytes)
         .filter_map(|at| indexed_record_header_at(bytes, at))
 }
 

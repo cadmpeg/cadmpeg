@@ -9,8 +9,8 @@ use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
+use cadmpeg_parasolid::stream::DescriptionKind;
 use cadmpeg_parasolid::test_support::parasolid::world_point;
-use cadmpeg_parasolid::xt::stream::DescriptionKind;
 use flate2::{write::ZlibEncoder, Compression};
 
 fn zlib_member(bytes: &[u8]) -> Vec<u8> {
@@ -606,4 +606,44 @@ fn mesh_file_stream_pairs_with_preceding_body_stream() {
         crate::parasolid::following_mesh_file(&no_mesh_slice, streams[0].offset),
         None
     );
+}
+
+#[test]
+fn multi_frame_chained_wrapped_stream_is_deterministic_serial_vs_parallel() {
+    let body: Vec<u8> = (0..12_000_u32)
+        .map(|i| u8::try_from((i * 31 + 7) % 251).unwrap())
+        .collect();
+    let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &body);
+    let chunks: Vec<Vec<u8>> = stream.chunks(1500).map(<[u8]>::to_vec).collect();
+    assert!(chunks.len() >= 6);
+    let (payload, _) = chained_payload(&[chunks]);
+
+    let run = |serial: bool| {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+        let extracted = if serial {
+            cadmpeg_core::parallelism::serially(|| {
+                crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap()
+            })
+        } else {
+            crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap()
+        };
+        (
+            extracted
+                .streams
+                .into_iter()
+                .map(|s| s.payload)
+                .collect::<Vec<_>>(),
+            extracted.unread,
+            ctx.usage(),
+        )
+    };
+
+    let (serial_streams, serial_unread, serial_usage) = run(true);
+    let (par_streams, par_unread, par_usage) = run(false);
+    assert_eq!(par_streams, serial_streams);
+    assert_eq!(par_streams, vec![stream]);
+    assert_eq!(par_unread, serial_unread);
+    assert_eq!(par_usage, serial_usage);
 }

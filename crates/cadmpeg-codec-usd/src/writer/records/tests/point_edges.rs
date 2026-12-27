@@ -48,14 +48,12 @@ fn with_curve(key: &str, point: Option<Point3>, edge: Option<f64>, vertex: Optio
     let mut ir = solid_cylinder();
     let curve = point.map(|point| {
         let id = CurveId::mint(format!("test:model:curve#{key}-point")).expect("identity");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
                 DegenerateCurve::try_new(point).expect("finite point"),
             )),
-            source_object: None,
-        });
+        ));
         id
     });
     let tolerance =
@@ -159,11 +157,10 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
             FinitePoint3::new(*position).expect("finite"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, &key),
-            point: id(PointId::mint, &key),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            id(VertexId::mint, &key),
+            id(PointId::mint, &key),
+        ));
     }
     let sides = [
         ("bottom", 0, 1, [0.0, 0.0], [1.0, 0.0]),
@@ -188,25 +185,20 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
         };
         let carrier = match curve {
             Some(geometry) => {
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: id(CurveId::mint, side),
-                    geometry,
-                    source_object: None,
-                });
+                ir.geometry
+                    .curves
+                    .push(Curve::new(id(CurveId::mint, side), geometry));
                 let range = (start != end).then_some([0.0, length]);
                 EdgeCarrier::new(Some(id(CurveId::mint, side)), range).expect("carrier")
             }
             None => EdgeCarrier::unbounded(None),
         };
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, side),
-            carrier,
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, &format!("vertex-{start}")),
                 id(VertexId::mint, &format!("vertex-{end}")),
             )),
-            tolerance: None,
+            ..Edge::new(id(EdgeId::mint, side), carrier)
         });
         ir.geometry.pcurves.push(Pcurve {
             id: id(PcurveId::mint, side),
@@ -220,17 +212,17 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
             metadata: PcurveMetadata::general(None, None, None),
         });
         ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, side),
-            owner_loop: id(LoopId::mint, "loop"),
-            edge: id(EdgeId::mint, side),
-            radial_next: id(CoedgeId::mint, side),
-            sense: Sense::Forward,
             pcurves: vec![PcurveUse {
-                pcurve: id(PcurveId::mint, side),
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).expect("range")),
+                ..PcurveUse::new(id(PcurveId::mint, side))
             }],
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, side),
+                id(LoopId::mint, "loop"),
+                id(EdgeId::mint, side),
+                id(CoedgeId::mint, side),
+                Sense::Forward,
+            )
         });
     }
     let [origin, corner, apex_point] = corners;
@@ -245,11 +237,10 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
         false,
     )
     .expect("bilinear patch");
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "patch"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "patch"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+    ));
     ir.geometry.loops.push(Loop {
         id: id(LoopId::mint, "loop"),
         face: id(FaceId::mint, "face"),
@@ -264,16 +255,13 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
             .expect("ring"),
         ),
     });
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face"),
-        shell: id(ShellId::mint, "shell"),
-        surface: id(SurfaceId::mint, "patch"),
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(id(LoopId::mint, "loop"), Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face"),
+        id(ShellId::mint, "shell"),
+        id(SurfaceId::mint, "patch"),
+        Sense::Forward,
+        FaceLoops::classified(id(LoopId::mint, "loop"), Vec::new()),
+    ));
     ir.geometry.shells.push(Shell::new(
         id(ShellId::mint, "shell"),
         id(RegionId::mint, "region"),
@@ -283,15 +271,9 @@ fn apex_sheet(apex: Option<&CurveGeometry>, apex_end: [f64; 2]) -> CadIr {
         id(BodyId::mint, "sheet"),
         vec![id(ShellId::mint, "shell")],
     ));
-    ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "sheet"),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(id(BodyId::mint, "sheet"), BodyKind::Sheet));
     ir.finalize();
     ir
 }

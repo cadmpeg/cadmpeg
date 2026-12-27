@@ -13,6 +13,8 @@ fn nothing_decoded() -> Decoded<'static> {
         named: std::collections::HashMap::default(),
         numbered: std::collections::HashSet::new(),
         shown: std::collections::HashSet::new(),
+        loose: std::collections::HashSet::new(),
+        by_name: std::collections::HashMap::new(),
     }
 }
 
@@ -107,6 +109,8 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
         named: std::collections::HashMap::default(),
         numbered: std::collections::HashSet::new(),
         shown: std::collections::HashSet::new(),
+        loose: std::collections::HashSet::new(),
+        by_name: std::collections::HashMap::new(),
     };
     let unit = Some(UnitSymbol::Mm);
     let mut readings = Readings::new(decoded, unit, None, std::collections::HashMap::default());
@@ -137,7 +141,7 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
         parameter.unwrap().value
     };
     assert_eq!(value(&entries, "D1"), None);
-    entries.shown = [
+    entries.shown.records = [
         (record("Last"), vec![record("Middle")]),
         (record("Middle"), vec![record("Base")]),
     ]
@@ -231,4 +235,44 @@ fn plain_reals_of_one_value_type_an_unbound_dimension() {
             .any(|note| note.code == SldprtLossCode::DesignParameterValueUnread.kind());
         assert_eq!(unread, !plain);
     }
+}
+
+/// A parameter of `Contents/Config-N` outside the feature objects names no feature, so only a sole
+/// dimension of its name takes it, and only where its text shows the length.
+#[test]
+fn a_dimension_without_a_scalar_takes_the_loose_parameter_of_its_name() {
+    let ir = part_with_history(
+        br#"<Keywords><Feature Name="First" Type="Custom" id="7"><Dimension Name="D1">10</Dimension><Dimension Name="D2">10</Dimension><Dimension Name="D3">10</Dimension></Feature><Feature Name="Second" Type="Custom" id="8"><Dimension Name="D2">10</Dimension></Feature></Keywords>"#,
+        &[],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let histories = &native.feature_histories;
+    let exact = crate::resolved_features::profiles::ExactProfiles {
+        loose_parameters: [("D1", 0.01), ("D2", 0.01), ("D3", 0.02)]
+            .map(|(name, length)| (name.to_owned(), length))
+            .to_vec(),
+        ..Default::default()
+    };
+    let mut decoded = nothing_decoded();
+    decoded.hold_loose_parameters(histories, &exact);
+    let readings = Readings::new(
+        decoded,
+        Some(cadmpeg_ir::design::units::UnitSymbol::Mm),
+        None,
+        std::collections::HashMap::default(),
+    );
+    let (parameters, notes) = entry_parameters(&ir, &native, histories, &readings);
+    let valued = parameters
+        .iter()
+        .filter(|parameter| parameter.value.is_some());
+    let [first] = valued.collect::<Vec<_>>()[..] else {
+        panic!("one parameter has a value")
+    };
+    let assumed = notes
+        .iter()
+        .filter(|note| note.code == SldprtLossCode::DesignLooseParameterAssumed.kind());
+    let [note] = assumed.collect::<Vec<_>>()[..] else {
+        panic!("one loss names the parameter")
+    };
+    assert!(note.message.contains(first.id.as_str()));
 }

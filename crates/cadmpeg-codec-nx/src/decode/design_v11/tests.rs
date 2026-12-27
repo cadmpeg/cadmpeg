@@ -6,11 +6,14 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::topology::{Body, BodyKind};
+
+use cadmpeg_test_support::losses::charged_kind;
 
 use super::*;
 use crate::native::features::FeatureBooleanKind;
@@ -24,6 +27,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         label: label.to_owned(),
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         definition,
+        state: None,
         outputs: Vec::new(),
         parents: Vec::new(),
         uses: Vec::new(),
@@ -37,12 +41,13 @@ pub(super) fn sketch(key: &str) -> Operation {
         plane: None,
         native_ref: format!("nx:feature-history:operation-label#{key}"),
         entities: Vec::new(),
+        entities_unprojected: true,
     };
     operation(key, "SKETCH", Definition::Sketch(record))
 }
 
 fn native(key: &str, label: &str) -> Operation {
-    let parameters = BTreeMap::new();
+    let parameters = std::collections::BTreeMap::new();
     operation(key, label, Definition::Native { parameters })
 }
 
@@ -51,6 +56,34 @@ pub(super) fn history(operations: Vec<Operation>) -> History {
         operations,
         ..History::default()
     }
+}
+
+#[test]
+fn a_feature_states_the_suppression_of_its_operation() {
+    let mut ir = CadIr::empty();
+    let mut operations = vec![native("a", "A"), native("b", "B"), native("c", "C")];
+    operations[0].state = Some(OperationState(0x12));
+    operations[1].state = Some(OperationState(0x05));
+    let losses = project_history(&mut ir, &history(operations));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::FeatureSuppressionUnresolved.kind()));
+    assert_eq!(
+        charged_kind(&losses, &NxLossCode::FeatureStateOmitted.kind()),
+        ["1 NX feature operation(s) failed or give a warning, and 1 follow the current feature. The decoder states neither."]
+    );
+    assert_eq!(
+        ir.design
+            .features
+            .iter()
+            .map(|feature| feature.suppressed.clone())
+            .collect::<Vec<_>>(),
+        [
+            Some(Dimension::Literal(true)),
+            Some(Dimension::Literal(false)),
+            None
+        ]
+    );
 }
 
 fn stated_root(ir: &mut CadIr) -> (ProductDefinitionId, bool) {
@@ -118,15 +151,10 @@ pub(super) fn arrangement(ordinal: u32, name: &str, active: bool) -> Arrangement
 }
 
 fn body(key: &str) -> Body {
-    Body {
-        id: BodyId::mint(format!("nx:s0:body#{key}")).expect("id"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }
+    Body::new(
+        BodyId::mint(format!("nx:s0:body#{key}")).expect("id"),
+        BodyKind::Solid,
+    )
 }
 
 fn ir_with_bound_segment(bodies: Vec<Body>) -> CadIr {
@@ -227,7 +255,7 @@ pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Opt
 }
 
 fn design_findings(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()
@@ -408,7 +436,11 @@ fn parameter_of(key: &str) -> Dimension<cadmpeg_ir::scalar::Length> {
 
 #[test]
 fn an_operation_binds_each_consumed_expression_and_charges_the_rest() {
-    let mut source = operation("blend", "BLEND", Definition::EdgeBlend);
+    let mut source = operation(
+        "blend",
+        "BLEND",
+        Definition::EdgeBlend(crate::native::operation::EdgeBlend::default()),
+    );
     source.uses = ["p1", "p2", "p3"]
         .map(|key| parameter_use("blend", key))
         .into();
@@ -458,6 +490,7 @@ fn a_block_size_is_the_parameter_its_expression_states() {
             }),
             placement: None,
             new_body: false,
+            ..Default::default()
         }),
     );
     source.uses = ["p1", "p2"].map(|key| parameter_use("block", key)).into();
@@ -619,7 +652,11 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
     );
     let mut ir = CadIr::empty();
     ir.geometry.bodies.push(target.clone());
-    let blend = operation("blend", "BLEND", Definition::EdgeBlend);
+    let blend = operation(
+        "blend",
+        "BLEND",
+        Definition::EdgeBlend(crate::native::operation::EdgeBlend::default()),
+    );
     project_history(&mut ir, &history(vec![combine_of(operand), blend]));
     let combine = ir
         .design
@@ -663,6 +700,7 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
             diameter: None,
             extent: None,
             positions: vec![position],
+            resolved: None,
         };
         let (FeatureOperation::Hole(hole), true) =
             operation_of(operation("hole", "SIMPLE HOLE", Definition::Hole(hole)))
@@ -690,8 +728,8 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
 
 #[test]
 fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
-    use cadmpeg_ir::design::edit::{evaluate, Value};
     use cadmpeg_ir::design::expr::{Expression, Neutral};
+    use cadmpeg_ir::design::expr_eval::{evaluate, Value};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
     use cadmpeg_test_support::EditableDecodeResult;
@@ -828,7 +866,7 @@ fn resolved_datums_state_their_cached_geometry_while_keeping_unread_inputs() {
     ];
     let mut ir = CadIr::empty();
     let _losses = project_history(&mut ir, &history(ops));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()
@@ -850,4 +888,315 @@ fn resolved_datums_state_their_cached_geometry_while_keeping_unread_inputs() {
         }
     }
     assert_eq!(checked, 4);
+}
+
+#[test]
+fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
+    use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
+    use cadmpeg_ir::design::ops::body::PatternSeeds;
+    use cadmpeg_ir::design::ops::dressup::{HoleBottom, HoleHead, HoleShape};
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::PositiveLength;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    use crate::native::operation::{
+        Block, FaceOperand, Hole, HoleHead as HeadRecord, PrimitiveMode, Sphere,
+    };
+    use crate::om::feature_constructions::holes_patterns::ResolvedLinearRun;
+    use crate::om::feature_constructions::{
+        ResolvedHole, ResolvedHoleShape, ResolvedPattern, ResolvedThicken,
+    };
+
+    let mut ir = CadIr::empty();
+    let rows = [
+        ("1", "p_dia", "10", "mm"),
+        ("2", "p_dep", "20", "mm"),
+        ("3", "p_hdia", "16", "mm"),
+        ("4", "p_hdep", "5", "mm"),
+        ("5", "p_tip_flat", "0", "deg"),
+        ("6", "p_tip_drill", "118", "deg"),
+        ("7", "p_pitch", "25", "mm"),
+        ("8", "p_ang", "90", "deg"),
+        ("9", "p_neg_t", "-2.5", "mm"),
+        ("10", "p_zero", "0", "mm"),
+    ];
+    crate::test_support::with_decode_context(|ctx| {
+        let records = rows
+            .iter()
+            .enumerate()
+            .map(|(offset, (key, name, text, unit))| {
+                let parsed = crate::om::parameter_name::ParameterName::new((*name).to_owned());
+                json!({
+                    "id": format!("nx:om-entry-0:expression#{key}"),
+                    "name": name,
+                    "parameter_index": parsed.index(),
+                    "qualifier": parsed.qualifier(),
+                    "unit": {"native": unit},
+                    "expression": text,
+                    "source_entry": "om",
+                    "source_table": "nx:om-entry-0:expression-table#0",
+                    "source_offset": offset,
+                })
+            })
+            .collect::<Vec<_>>();
+        ir.native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
+            .set_arena(ctx, "expressions", &records)
+            .unwrap();
+    });
+
+    let origin = FinitePoint3::new(Point3::new(10.0, 20.0, 30.0)).unwrap();
+    let neg_z = UnitVector3::normalized(Vector3::new(0.0, 0.0, -1.0)).unwrap();
+    let frame = FrameValue {
+        origin,
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+
+    let ops = vec![
+        operation(
+            "h_cbore",
+            "CBORE_HOLE",
+            Definition::Hole(Hole {
+                positions: Vec::new(),
+                diameter: None,
+                head: HeadRecord::Unread,
+                extent: None,
+                near_chamfer: None,
+                far_chamfer: None,
+                resolved: Some(ResolvedHole {
+                    shape: ResolvedHoleShape::HeadedBlind {
+                        diameter_expression: "p_dia".to_owned(),
+                        head_diameter_expression: "p_hdia".to_owned(),
+                        depth_expression: "p_dep".to_owned(),
+                        head_second_expression: "p_hdep".to_owned(),
+                        tip_angle_expression: Some("p_tip_flat".to_owned()),
+                    },
+                    direct_placement: Some((origin, neg_z)),
+                    package_points: Vec::new(),
+                }),
+            }),
+        ),
+        operation(
+            "h_drill",
+            "SIMPLE HOLE",
+            Definition::Hole(Hole {
+                positions: Vec::new(),
+                diameter: None,
+                head: HeadRecord::Unread,
+                extent: None,
+                near_chamfer: None,
+                far_chamfer: None,
+                resolved: Some(ResolvedHole {
+                    shape: ResolvedHoleShape::SimpleBlind {
+                        diameter_expression: "p_dia".to_owned(),
+                        depth_expression: "p_dep".to_owned(),
+                        tip_angle_expression: Some("p_tip_drill".to_owned()),
+                    },
+                    direct_placement: None,
+                    package_points: vec![origin],
+                }),
+            }),
+        ),
+        operation(
+            "h_until_sel",
+            "HOLE PACKAGE",
+            Definition::Hole(Hole {
+                positions: Vec::new(),
+                diameter: None,
+                head: HeadRecord::Unread,
+                extent: None,
+                near_chamfer: None,
+                far_chamfer: None,
+                resolved: Some(ResolvedHole {
+                    shape: ResolvedHoleShape::HeadedOpen {
+                        diameter_expression: "p_dia".to_owned(),
+                        head_diameter_expression: "p_hdia".to_owned(),
+                        head_second_expression: "p_hdep".to_owned(),
+                        tip_angle_expression: Some("p_tip_flat".to_owned()),
+                        through: false,
+                    },
+                    direct_placement: None,
+                    package_points: vec![origin],
+                }),
+            }),
+        ),
+        operation(
+            "h_simple_until_sel",
+            "SIMPLE HOLE",
+            Definition::Hole(Hole {
+                positions: Vec::new(),
+                diameter: None,
+                head: HeadRecord::Unread,
+                extent: None,
+                near_chamfer: None,
+                far_chamfer: None,
+                resolved: Some(ResolvedHole {
+                    shape: ResolvedHoleShape::SimpleOpen {
+                        diameter_expression: "p_dia".to_owned(),
+                        tip_angle_expression: Some("p_tip_flat".to_owned()),
+                        through: false,
+                    },
+                    direct_placement: None,
+                    package_points: Vec::new(),
+                }),
+            }),
+        ),
+        operation(
+            "pat_lin",
+            "Pattern Feature",
+            Definition::Pattern {
+                geometry: false,
+                resolved: Some(ResolvedPattern::Linear {
+                    first: ResolvedLinearRun {
+                        count: 4,
+                        pitch_expression: "p_pitch".to_owned(),
+                        direction: Some(UnitVector3::X_AXIS),
+                    },
+                    second: None,
+                }),
+            },
+        ),
+        operation(
+            "pat_circ",
+            "Pattern Geometry",
+            Definition::Pattern {
+                geometry: true,
+                resolved: Some(ResolvedPattern::Circular {
+                    axis: AxisValue {
+                        origin,
+                        direction: UnitVector3::Z_AXIS,
+                    },
+                    count: 4,
+                    pitch_angle_expression: "p_ang".to_owned(),
+                    radial: Some((2, "p_pitch".to_owned())),
+                }),
+            },
+        ),
+        operation(
+            "sph",
+            "SPHERE",
+            Definition::ResolvedSphere {
+                center: origin,
+                diameter_expression: "p_dia".to_owned(),
+                mode: Some(PrimitiveMode::Create),
+            },
+        ),
+        operation(
+            "blk",
+            "BLOCK",
+            Definition::Block(Block {
+                size: None,
+                placement: None,
+                new_body: true,
+                resolved_frame: Some(frame),
+                resolved_expressions: Some([
+                    "p_dia".to_owned(),
+                    "p_dep".to_owned(),
+                    "p_pitch".to_owned(),
+                ]),
+            }),
+        ),
+        operation(
+            "thk",
+            "THICKEN_SHEET",
+            Definition::Thicken {
+                faces: FaceOperand::Unread,
+                thickness: None,
+                side: None,
+                resolved: Some(ResolvedThicken {
+                    first_offset_expression: "p_neg_t".to_owned(),
+                    second_offset_expression: "p_zero".to_owned(),
+                }),
+            },
+        ),
+        operation(
+            "sph_bare",
+            "SPHERE",
+            Definition::Sphere(Sphere {
+                center: origin,
+                radius: PositiveLength::new(5.0).unwrap(),
+            }),
+        ),
+    ];
+
+    let _losses = project_history(&mut ir, &history(ops));
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == Check::Design)
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+    assert_eq!(findings, Vec::<String>::new());
+
+    let by_key = |key: &str| {
+        let target = format!("nx:feature-history:feature#{key}");
+        &ir.design
+            .features
+            .iter()
+            .find(|f| f.id.as_str() == target)
+            .expect("feature")
+            .definition
+            .operation
+    };
+
+    // Verify specific projected shapes.
+    let FeatureOperation::Hole(h0) = by_key("h_cbore") else {
+        panic!("expected cbore hole");
+    };
+    let HoleShape::Bore(b0) = &h0.shape else {
+        panic!("expected bore");
+    };
+    assert!(matches!(b0.head, Some(HoleHead::Counterbore { .. })));
+    assert_eq!(b0.bottom, Some(HoleBottom::Flat));
+
+    let FeatureOperation::Hole(h1) = by_key("h_drill") else {
+        panic!("expected drill hole");
+    };
+    let HoleShape::Bore(b1) = &h1.shape else {
+        panic!("expected bore");
+    };
+    assert!(matches!(b1.bottom, Some(HoleBottom::DrillPoint { .. })));
+
+    for key in ["h_until_sel", "h_simple_until_sel"] {
+        let FeatureOperation::Hole(h) = by_key(key) else {
+            panic!("expected until-selected hole {key}");
+        };
+        assert!(matches!(
+            h.extent,
+            Some(Limit::ToGeometry {
+                offset: None,
+                extend: None,
+                far: None,
+                ..
+            })
+        ));
+    }
+
+    let FeatureOperation::Pattern(p_lin) = by_key("pat_lin") else {
+        panic!("expected linear pattern");
+    };
+    assert!(matches!(p_lin.seeds, PatternSeeds::Features { .. }));
+    assert!(matches!(p_lin.layout, PatternLayout::Linear(_)));
+
+    let FeatureOperation::Pattern(p_circ) = by_key("pat_circ") else {
+        panic!("expected circular pattern");
+    };
+    assert!(matches!(p_circ.seeds, PatternSeeds::Bodies { .. }));
+    assert!(matches!(p_circ.layout, PatternLayout::Circular(_)));
+
+    let FeatureOperation::Thicken(thk) = by_key("thk") else {
+        panic!("expected thicken");
+    };
+    assert!(matches!(
+        thk.thickness,
+        Some(Thickness::OneSide {
+            side: Some(WallSide::Inside),
+            ..
+        })
+    ));
 }

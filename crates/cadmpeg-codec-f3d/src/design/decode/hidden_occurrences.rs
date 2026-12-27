@@ -5,48 +5,56 @@
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
+use crate::loss::named_records::NamedRecords;
+use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
-use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::assembly_features::{
+    DesignComponentOccurrence, OCCURRENCE_PLACEMENT_TYPE_GUID,
+};
 use cadmpeg_f3d_native::records::hidden_occurrences::{
     DesignHiddenOccurrence, HiddenPart, HIDDEN_OCCURRENCE_TYPE_GUID,
 };
 use cadmpeg_f3d_native::records::xref::XrefReference;
+use cadmpeg_ir::report::loss::LossNote;
 
 use super::meta::stream_types_by_entity;
 use crate::metastream::IndexedRecordOffsets;
-
-const ZERO_RUN: usize = 8;
-const REFERENCE_ZEROS: usize = 4;
 
 pub(crate) fn decode_hidden_occurrences(
     scan: &ContainerScan<'_>,
     types: &[SegmentType],
     carriers: &[DesignComponentOccurrence],
     references: &[XrefReference],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignHiddenOccurrence>, CodecError> {
     let mut out = Vec::new();
+    let mut unread = Vec::new();
     for entry in scan
         .entries
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let stream_types = stream_types_by_entity(types, &entry.name);
-        let entities = stream_types
-            .iter()
-            .filter(|(_, (guid, _))| guid.eq_ignore_ascii_case(HIDDEN_OCCURRENCE_TYPE_GUID))
-            .filter_map(|(entity, _)| u32::try_from(entity).ok())
-            .collect::<BTreeSet<_>>();
+        let of_type = |type_guid: &str| {
+            stream_types
+                .iter()
+                .filter(|(_, (guid, _))| guid.eq_ignore_ascii_case(type_guid))
+                .filter_map(|(entity, _)| u32::try_from(entity).ok())
+                .collect::<BTreeSet<_>>()
+        };
+        let entities = of_type(HIDDEN_OCCURRENCE_TYPE_GUID);
         if entities.is_empty() {
             continue;
         }
         let stream = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let occurrences = carriers
             .iter()
-            .filter(|carrier| cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream.as_str()))
+            .filter(|carrier| {
+                cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream.as_str())
+            })
             .map(|carrier| carrier.record_index)
             .chain(
                 references
@@ -55,16 +63,7 @@ pub(crate) fn decode_hidden_occurrences(
                     .filter(|source| source.stream == stream)
                     .filter_map(|source| u32::try_from(source.carrier_record_index).ok()),
             )
-            .chain(
-                stream_types
-                    .iter()
-                    .filter(|(_, (guid, _))| {
-                        guid.eq_ignore_ascii_case(
-                    cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
-                )
-                    })
-                    .filter_map(|(entity, _)| u32::try_from(entity).ok()),
-            )
+            .chain(of_type(OCCURRENCE_PLACEMENT_TYPE_GUID))
             .collect::<BTreeSet<_>>();
         let bytes = scan.entry_bytes(&entry.name)?;
         let records = scan.design_record_offsets(&entry.name)?;
@@ -74,6 +73,14 @@ pub(crate) fn decode_hidden_occurrences(
             &stream,
             &entities,
             &occurrences,
+            &of_type(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID),
+            &mut unread,
+        ));
+    }
+    if !unread.is_empty() {
+        losses.push(F3dLossCode::OccurrenceVisibilityNative.note_records(
+            &unread.iter().map(String::as_str).collect(),
+            "hidden-occurrence record(s) state no path that the decoder reads; the occurrences they hide stay shown.",
         ));
     }
     Ok(out)
@@ -85,9 +92,20 @@ pub(super) fn decode_stream(
     stream: &str,
     entities: &BTreeSet<u32>,
     occurrences: &BTreeSet<u32>,
-) -> Vec<DesignHiddenOccurrence> {
+    definitions: &BTreeSet<u32>,
+) -> (Vec<DesignHiddenOccurrence>, Vec<String>) {
     let records = IndexedRecordOffsets::build(bytes);
-    decode_stream_with_records(bytes, &records, stream, entities, occurrences)
+    let mut unread = Vec::new();
+    let read = decode_stream_with_records(
+        bytes,
+        &records,
+        stream,
+        entities,
+        occurrences,
+        definitions,
+        &mut unread,
+    );
+    (read, unread)
 }
 
 fn decode_stream_with_records(
@@ -96,85 +114,72 @@ fn decode_stream_with_records(
     stream: &str,
     entities: &BTreeSet<u32>,
     occurrences: &BTreeSet<u32>,
+    definitions: &BTreeSet<u32>,
+    unread: &mut Vec<String>,
 ) -> Vec<DesignHiddenOccurrence> {
     let mut out = Vec::new();
     for &entity in entities {
-        let Some(&start) = records.offsets(entity).first() else {
+        let id = format!("{stream}:design-hidden-occurrence#{entity}");
+        let read = records.offsets(entity).first().and_then(|&start| {
+            let end = records.next_offset(start + 1).unwrap_or(bytes.len());
+            hidden_path(&bytes[start..end], occurrences, definitions)
+        });
+        let Some((target, ancestors, part)) = read else {
+            unread.push(id);
             continue;
         };
-        let end = records.next_offset(start + 1).unwrap_or(bytes.len());
-        let Some(body) = bytes.get(start + 11..end) else {
-            continue;
-        };
-        if let Some(path) = crate::xref::contained_component_path(&bytes[start..end]) {
-            let (Ok(target), Ok(ancestors)) = (
-                u32::try_from(path.placement_record_index),
-                path.owner_record_indices
-                    .iter()
-                    .map(|&owner| u32::try_from(owner))
-                    .collect::<Result<Vec<_>, _>>(),
-            ) else {
-                continue;
-            };
-            if occurrences.contains(&target) {
-                out.push(DesignHiddenOccurrence {
-                    id: format!("{stream}:design-hidden-occurrence#{entity}"),
-                    stream: stream.to_owned(),
-                    record_index: entity,
-                    target,
-                    ancestors,
-                    part: path
-                        .contained_record_index
-                        .map_or(HiddenPart::Nested, HiddenPart::Contained),
-                });
-            }
-            continue;
-        }
-        let Some(path) = occurrence_path(body, occurrences) else {
-            continue;
-        };
-        let Some((&target, ancestors)) = path.split_last() else {
-            continue;
-        };
-        let mut distinct = Vec::new();
-        for &ancestor in ancestors {
-            if ancestor != target && !distinct.contains(&ancestor) {
-                distinct.push(ancestor);
-            }
-        }
         out.push(DesignHiddenOccurrence {
-            id: format!("{stream}:design-hidden-occurrence#{entity}"),
+            id,
             stream: stream.to_owned(),
             record_index: entity,
             target,
-            ancestors: distinct,
-            part: HiddenPart::Target,
+            ancestors,
+            part,
         });
     }
     out
 }
 
-/// The occurrence carriers a record body names, in order. The body starts
-/// with eight zero bytes, `u8 1` and a u32 reference count; every marked
-/// reference after them is `u8 1`, a u32 record index and four zero bytes.
-fn occurrence_path(body: &[u8], occurrences: &BTreeSet<u32>) -> Option<Vec<u32>> {
-    if body.get(..ZERO_RUN)? != [0; ZERO_RUN] || *body.get(ZERO_RUN)? != 1 {
-        return None;
+/// The occurrence a record hides, the occurrences that contain it, and the
+/// hidden part of it. A path member that is neither an occurrence carrier nor
+/// a component definition leaves the whole path unread: without that member
+/// the path would hide more than the record states.
+fn hidden_path(
+    record: &[u8],
+    occurrences: &BTreeSet<u32>,
+    definitions: &BTreeSet<u32>,
+) -> Option<(u32, Vec<u32>, HiddenPart)> {
+    if let Some(path) = crate::xref::contained_component_path(record) {
+        let target = u32::try_from(path.placement_record_index).ok()?;
+        let ancestors = path
+            .owner_record_indices
+            .iter()
+            .map(|&owner| u32::try_from(owner).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let part = path
+            .contained_record_index
+            .map_or(HiddenPart::Nested, HiddenPart::Contained);
+        return occurrences
+            .contains(&target)
+            .then_some((target, ancestors, part));
     }
-    View::u32_le_at(body, ZERO_RUN + 1)?;
     let mut path = Vec::new();
-    let mut at = ZERO_RUN + 5;
-    while at + 5 + REFERENCE_ZEROS <= body.len() {
-        if body[at] == 1 && body[at + 5..at + 5 + REFERENCE_ZEROS] == [0; REFERENCE_ZEROS] {
-            if let Some(index) = View::u32_le_at(body, at + 1).filter(|i| occurrences.contains(i)) {
-                path.push(index);
-                at += 5 + REFERENCE_ZEROS;
-                continue;
-            }
+    for member in crate::xref::local_component_path(record)? {
+        let member = u32::try_from(member).ok()?;
+        if occurrences.contains(&member) {
+            path.push(member);
+        } else if !definitions.contains(&member) {
+            return None;
         }
-        at += 1;
     }
-    (!path.is_empty()).then_some(path)
+    let target = path.pop()?;
+    let mut ancestors = Vec::new();
+    for ancestor in path {
+        if ancestor != target && !ancestors.contains(&ancestor) {
+            ancestors.push(ancestor);
+        }
+    }
+    Some((target, ancestors, HiddenPart::Target))
 }
 
 pub(crate) fn record_contained(
@@ -239,16 +244,73 @@ pub(crate) fn apply_hidden_occurrences(
     references: &[XrefReference],
     hidden: &[DesignHiddenOccurrence],
     components: &std::collections::BTreeMap<String, super::components::StreamComponents>,
-) -> usize {
-    if hidden.is_empty() {
-        return 0;
+) -> NamedRecords {
+    let targets = hidden
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.part == HiddenPart::Target)
+        .collect::<Vec<_>>();
+    let paths = targets
+        .iter()
+        .map(|(_, entry)| CarrierPath {
+            stream: &entry.stream,
+            target: entry.target,
+            ancestors: &entry.ancestors,
+        })
+        .collect::<Vec<_>>();
+    let mut bound = BTreeSet::new();
+    let mut named = BTreeSet::new();
+    occurrences_of_paths(
+        occurrences,
+        parents_of,
+        carriers,
+        references,
+        &paths,
+        components,
+        |position, path| {
+            bound.insert(targets[path].0);
+            named.insert(position);
+        },
+    );
+    for position in named {
+        occurrences[position].visible = Some(false);
     }
-    let by_id = carrier_records(carriers, references);
+    hidden
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !bound.contains(index))
+        .map(|(_, entry)| entry.id.as_str())
+        .collect()
+}
+
+pub(crate) fn native_visibility_loss(records: &NamedRecords) -> Option<LossNote> {
+    (!records.is_empty()).then(|| {
+        F3dLossCode::OccurrenceVisibilityNative.note_records(
+            records,
+            "hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected.",
+        )
+    })
+}
+
+/// An occurrence path of a Design stream by its carrier records.
+#[derive(Clone, Copy)]
+pub(super) struct CarrierPath<'a> {
+    pub(super) stream: &'a str,
+    pub(super) target: u32,
+    pub(super) ancestors: &'a [u32],
+}
+
+/// The occurrences that place the root component of a Design stream, each with
+/// the root instance records of that component.
+pub(super) fn stream_roots<'a>(
+    occurrences: &[cadmpeg_ir::products::Occurrence],
+    components: &'a std::collections::BTreeMap<String, super::components::StreamComponents>,
+) -> HashMap<cadmpeg_ir::ids::OccurrenceId, Vec<(&'a str, u32)>> {
     let present: BTreeSet<_> = occurrences
         .iter()
         .map(|occurrence| &occurrence.id)
         .collect();
-    let roots: HashMap<_, Vec<_>> = components
+    components
         .iter()
         .filter_map(|(stream, entries)| {
             let root = entries.roots.get(&entries.root_component?)?;
@@ -266,7 +328,33 @@ pub(crate) fn apply_hidden_occurrences(
                     .collect(),
             ))
         })
-        .collect();
+        .collect()
+}
+
+/// Give `name` each occurrence that `paths` name and the position of its path. An
+/// occurrence is named when it instantiates the path's target carrier, a
+/// local occurrence carrier or the placement carrier of an external
+/// reference, and, for each ancestor of the path, one of its containing
+/// occurrences instantiates that ancestor carrier. A path with an ancestor
+/// that has no admitted occurrence names nothing.
+/// `parents_of` names the occurrence each nested occurrence sits in.
+pub(super) fn occurrences_of_paths(
+    occurrences: &[cadmpeg_ir::products::Occurrence],
+    parents_of: &std::collections::BTreeMap<
+        cadmpeg_ir::ids::OccurrenceId,
+        cadmpeg_ir::ids::OccurrenceId,
+    >,
+    carriers: &[DesignComponentOccurrence],
+    references: &[XrefReference],
+    paths: &[CarrierPath<'_>],
+    components: &std::collections::BTreeMap<String, super::components::StreamComponents>,
+    mut name: impl FnMut(usize, usize),
+) {
+    if paths.is_empty() {
+        return;
+    }
+    let by_id = carrier_records(carriers, references);
+    let roots = stream_roots(occurrences, components);
     let carrier_of = |occurrence: &cadmpeg_ir::products::Occurrence| {
         occurrence
             .native_ref
@@ -282,11 +370,21 @@ pub(crate) fn apply_hidden_occurrences(
         .enumerate()
         .map(|(position, occurrence)| (occurrence.id.clone(), position))
         .collect();
-    let mut chosen = Vec::new();
-    let mut bound = BTreeSet::new();
+    let mut paths_of: HashMap<(&str, u32), Vec<usize>> = HashMap::new();
+    for (index, path) in paths.iter().enumerate() {
+        paths_of
+            .entry((path.stream, path.target))
+            .or_default()
+            .push(index);
+    }
     for (position, occurrence) in occurrences.iter().enumerate() {
-        let identities = carrier_of(occurrence);
-        if identities.is_empty() {
+        let candidates = carrier_of(occurrence)
+            .into_iter()
+            .filter_map(|identity| paths_of.get(&identity))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if candidates.is_empty() {
             continue;
         }
         let mut ancestors = Vec::new();
@@ -301,29 +399,17 @@ pub(crate) fn apply_hidden_occurrences(
             current = &occurrences[next];
             ancestors.extend(carrier_of(current));
         }
-        let mut named = false;
-        for (index, entry) in hidden.iter().enumerate() {
-            if entry.part == HiddenPart::Target
-                && identities
-                    .iter()
-                    .any(|&(stream, record)| entry.stream == stream && entry.target == record)
-                && entry
-                    .ancestors
-                    .iter()
-                    .all(|ancestor| ancestors.contains(&(entry.stream.as_str(), *ancestor)))
+        for index in candidates {
+            let path = &paths[index];
+            if path
+                .ancestors
+                .iter()
+                .all(|ancestor| ancestors.contains(&(path.stream, *ancestor)))
             {
-                bound.insert(index);
-                named = true;
+                name(position, index);
             }
         }
-        if named {
-            chosen.push(position);
-        }
     }
-    for position in chosen {
-        occurrences[position].visible = Some(false);
-    }
-    hidden.len() - bound.len()
 }
 
 #[cfg(test)]

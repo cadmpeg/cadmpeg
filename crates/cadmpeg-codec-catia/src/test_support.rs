@@ -53,7 +53,7 @@ pub(crate) fn decode_catpart_as(
     variant: crate::variant::Variant,
 ) -> cadmpeg_ir::codec::DecodeResult {
     let scanned = with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.as_slice()).map(|scan| scan.variant)
+        crate::families::scan::FamilyScan::read(ctx, bytes.as_slice()).map(|scan| scan.variant)
     })
     .expect("scan the container");
     assert_eq!(scanned, variant);
@@ -151,7 +151,8 @@ pub(crate) fn assert_decodes_without_neutral_geometry(stream: &[u8], arena: &str
 
 #[track_caller]
 pub(crate) fn assert_neutral_valid(ir: &cadmpeg_ir::CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -168,8 +169,9 @@ pub(crate) fn blocks_shape_transfer(report: &cadmpeg_ir::report::decode::DecodeR
 
 pub(crate) fn scan_service<'a>(
     data: impl Into<std::borrow::Cow<'a, [u8]>>,
-) -> crate::container::ContainerScan<'a> {
-    with_service_context(|ctx| crate::container::scan_bytes(ctx, data)).expect("scan the container")
+) -> crate::families::scan::FamilyScan<'a> {
+    with_service_context(|ctx| crate::families::scan::FamilyScan::read(ctx, data))
+        .expect("scan the container")
 }
 
 pub(crate) fn with_service_context<T>(

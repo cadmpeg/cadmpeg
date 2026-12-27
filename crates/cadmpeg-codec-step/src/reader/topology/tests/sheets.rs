@@ -545,3 +545,40 @@ pub(crate) fn reader_recovers_a_valid_solid_from_writer_output() {
     assert_eq!(result.ir().geometry.vertices.len(), 8);
     assert_valid(result.ir());
 }
+
+#[test]
+fn geometrically_bounded_surface_representation_skips_placement_without_warning() {
+    let source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21").replace(
+        "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12),#2);",
+        "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#6,#12),#2);",
+    );
+    let result = decode_source(source);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(
+        !reports_loss(result.report(), "skipped non-set member"),
+        "placement member #6 should not warn: {:#?}",
+        result.report().losses
+    );
+    assert_valid(result.ir());
+}
+
+#[test]
+fn curve_bounded_surface_on_trimmed_revolved_support_classifies_outer_loop() {
+    let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('trimmed revolved curve-bounded'),'2;1');\nFILE_NAME('trimmed-rev','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n#3=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('model','3D'));\n#10=CARTESIAN_POINT('',(10.,0.,0.));\n#11=CARTESIAN_POINT('',(10.,0.,10.));\n#12=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#11),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#13=CARTESIAN_POINT('',(0.,0.,0.));\n#14=DIRECTION('',(0.,0.,1.));\n#15=AXIS1_PLACEMENT('',#13,#14);\n#16=SURFACE_OF_REVOLUTION('',#12,#15);\n#17=RECTANGULAR_TRIMMED_SURFACE('',#16,0.,3.141592653589793,0.,1.,.T.,.T.);\n#20=CARTESIAN_POINT('',(10.,0.,0.));\n#21=CARTESIAN_POINT('',(0.,10.,0.));\n#22=CARTESIAN_POINT('',(-10.,0.,0.));\n#23=CARTESIAN_POINT('',(-10.,0.,10.));\n#24=CARTESIAN_POINT('',(0.,10.,10.));\n#25=CARTESIAN_POINT('',(10.,0.,10.));\n#26=DIRECTION('',(1.,0.,0.));\n#27=AXIS2_PLACEMENT_3D('',#13,#14,#26);\n#28=CIRCLE('',#27,10.);\n#29=TRIMMED_CURVE('',#28,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(3.141592653589793)),.T.,.PARAMETER.);\n#30=CARTESIAN_POINT('',(0.,0.,10.));\n#31=AXIS2_PLACEMENT_3D('',#30,#14,#26);\n#32=CIRCLE('',#31,10.);\n#33=TRIMMED_CURVE('',#32,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(3.141592653589793)),.T.,.PARAMETER.);\n#34=B_SPLINE_CURVE_WITH_KNOTS('',1,(#22,#23),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#35=B_SPLINE_CURVE_WITH_KNOTS('',1,(#25,#20),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#36=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#29);\n#37=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#34);\n#38=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.F.,#33);\n#39=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#35);\n#40=BOUNDARY_CURVE('outer',(#36,#37,#38,#39),.F.);\n#41=CARTESIAN_POINT('',(0.,0.,4.));\n#42=AXIS2_PLACEMENT_3D('',#41,#14,#26);\n#43=CIRCLE('',#42,10.);\n#44=TRIMMED_CURVE('',#43,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);\n#45=CARTESIAN_POINT('',(0.,0.,6.));\n#46=AXIS2_PLACEMENT_3D('',#45,#14,#26);\n#47=CIRCLE('',#46,10.);\n#48=TRIMMED_CURVE('',#47,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);\n#49=CARTESIAN_POINT('',(5.403023058681398,8.414709848078965,4.));\n#50=CARTESIAN_POINT('',(-4.161468365471424,9.092974268256818,4.));\n#51=CARTESIAN_POINT('',(-4.161468365471424,9.092974268256818,6.));\n#52=CARTESIAN_POINT('',(5.403023058681398,8.414709848078965,6.));\n#53=B_SPLINE_CURVE_WITH_KNOTS('',1,(#50,#51),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#54=B_SPLINE_CURVE_WITH_KNOTS('',1,(#52,#49),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#55=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#44);\n#56=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#53);\n#57=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.F.,#48);\n#58=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#54);\n#59=BOUNDARY_CURVE('inner',(#55,#56,#57,#58),.F.);\n#60=CURVE_BOUNDED_SURFACE('patch',#17,(#59,#40),.F.);\n#61=GEOMETRIC_SET('',(#60));\n#62=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#61),#3);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let result = decode_source(source);
+    let face = &result.ir().geometry.faces[0];
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::Classified { .. }
+        ),
+        "expected classified loops, got {:?}; losses={:#?}",
+        face.loops,
+        result.report().losses
+    );
+    assert!(!reports_loss(
+        result.report(),
+        "left its 2 boundaries unclassified"
+    ));
+    assert_valid(result.ir());
+}

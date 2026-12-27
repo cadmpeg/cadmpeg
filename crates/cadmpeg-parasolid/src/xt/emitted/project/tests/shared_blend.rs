@@ -5,7 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 
 use super::stored_spine_fit::{add_face, bare_corner_blend, centre, chart, corners};
-use crate::xt::emitted::blend_surface::{vertex_miss, BlendCache};
+use crate::xt::emitted::blend_surface::{vertex_miss, BlendCache, ProjectedSpine};
 use crate::xt::emitted::project::site::{
     complete_blend_surface_caches, BlendCacheIssue, StoredSpineCharts,
 };
@@ -43,9 +43,14 @@ fn a_surface_of_two_mirrored_faces_passes_through_both() {
         };
         let spine = CurveGeometry::Solved(spine);
         for face in faces {
-            let miss = vertex_miss(&ctx, &cache, &spine, &corners(face, 1.0))
-                .unwrap()
-                .unwrap();
+            let miss = vertex_miss(
+                &ctx,
+                &cache,
+                &ProjectedSpine::new(&spine),
+                &corners(face, 1.0),
+            )
+            .unwrap()
+            .unwrap();
             assert!(miss < 1.0e-3, "face over {face:?} misses by {miss} mm");
         }
     }

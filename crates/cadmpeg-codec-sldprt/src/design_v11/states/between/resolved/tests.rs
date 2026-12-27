@@ -2,7 +2,7 @@
 
 use cadmpeg_test_support::design::bare_feature;
 use cadmpeg_test_support::ids::mint;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
@@ -14,12 +14,15 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{CornerBreak, SheetMetalKind};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{FaceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -97,8 +100,8 @@ fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentit
             continue;
         };
         let entry = NameEntry {
-            name: None,
             native: Some(native(&lists.concat())),
+            ..NameEntry::new()
         };
         names.insert(EntityRef::Face(face.id.clone()), entry);
         identities.extend(lists.iter().map(|values| NativeIdentity {
@@ -106,7 +109,13 @@ fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentit
             values: values.clone(),
         }));
     }
-    (HeldState { records, names }, identities)
+    (
+        HeldState {
+            names,
+            ..HeldState::new(records)
+        },
+        identities,
+    )
 }
 
 const FACES: [(&str, u32); 6] = [
@@ -594,6 +603,15 @@ fn after(feature: &Feature) -> Evaluated {
 }
 
 fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<Resolved> {
+    read_state(features, base, status, &cube(&FACES)).resolved
+}
+
+fn read_state(
+    features: &[Feature],
+    base: StateBase,
+    status: EvaluationStatus,
+    state: &HeldState,
+) -> super::super::ResolvedFromState {
     let records = HashMap::new();
     let persistent = Persistent {
         faces: &[],
@@ -619,8 +637,9 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<
         status,
         held: Held::Empty,
     };
-    let state = cube(&FACES);
-    reader.resolved(&end, &features[0].id, &state, &identities(&state))
+    reader
+        .resolve_state(&end, &features[0].id, state, &identities(state))
+        .unwrap()
 }
 
 #[test]
@@ -689,13 +708,14 @@ fn a_suppressed_feature_and_the_feature_after_it_resolve_in_the_same_state() {
 fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let a = feature("a", dome(&[1]));
     let stored = |configuration: Option<&ConfigurationId>, content| Evaluation {
-        id: mint::<EvaluationId>("sldprt:model:evaluation#stored"),
-        scope: mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         configuration: configuration.cloned(),
-        of: after(&a),
-        status: EvaluationStatus::Current,
         content,
-        native_ref: None,
+        ..Evaluation::new(
+            mint::<EvaluationId>("sldprt:model:evaluation#stored"),
+            mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
+            after(&a),
+            EvaluationStatus::Current,
+        )
     };
     let content = || {
         Some(StateContent {
@@ -703,26 +723,438 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
             delta: StateDelta::default(),
         })
     };
-    let kept = |stored: Evaluation| {
+    let kept = |stored: Evaluation, inputs: &HashSet<FeatureId>| {
         let mut between = Between {
             resolved: vec![Resolved {
                 feature: mint::<FeatureId>("sldprt:model:feature#b"),
                 operation: dome(&[2]),
                 at: after(&a),
                 derived: vec![cadmpeg_ir::field_name!("definition")],
+                geometry_only: None,
             }],
             ..Between::default()
         };
-        between.settle(None, &[stored]);
+        between.settle(None, &[stored], inputs);
         (
             between.resolved.len(),
             between.annotations.exactness().len(),
         )
     };
     let other = mint::<ConfigurationId>("sldprt:model:configuration#other");
-    assert_eq!(kept(stored(None, content())), (1, 1));
-    assert_eq!(kept(stored(Some(&other), None)), (1, 1));
-    assert_eq!(kept(stored(Some(&other), content())), (0, 0));
+    let none = HashSet::new();
+    assert_eq!(kept(stored(None, content()), &none), (1, 1));
+    assert_eq!(kept(stored(Some(&other), None), &none), (1, 1));
+    assert_eq!(kept(stored(Some(&other), content()), &none), (0, 0));
+    // The input state of the feature stands elsewhere in the other configuration.
+    let inputs = HashSet::from([mint::<FeatureId>("sldprt:model:feature#b")]);
+    assert_eq!(kept(stored(None, content()), &inputs), (0, 0));
+
+    // The regions of a profile come from the state after the feature.
+    let b = mint::<FeatureId>("sldprt:model:feature#b");
+    let settled = |at: &Feature| {
+        let regions = super::super::Regions {
+            feature: b.clone(),
+            picks: Selection::new(Anchor::Input, Picks::Unread),
+            at: after(at),
+        };
+        let starts = super::super::HoleStartCarriers {
+            feature: b.clone(),
+            faces: Vec::new(),
+            at: after(at),
+        };
+        let mut between = Between {
+            regions: vec![regions],
+            hole_start_carriers: vec![starts],
+            ..Between::default()
+        };
+        between.settle(None, &[stored(Some(&other), content())], &inputs);
+        assert!(between.hole_start_carriers.is_empty());
+        assert_eq!(between.stored_elsewhere, inputs);
+        between.regions.len()
+    };
+    let c = feature("c", dome(&[1]));
+    assert_eq!([settled(&a), settled(&c)], [0, 1]);
+}
+
+/// A suppressed feature changes no state, so a later feature takes its input from before it.
+#[test]
+fn the_input_state_of_a_feature_leaves_out_the_stateless_ones() {
+    let timeline = mint::<ContainerId>("sldprt:model:container#timeline");
+    let ids = ["a", "b", "c", "d"].map(|key| feature(key, dome(&[1])).id);
+    let [a, b, c, d] = &ids;
+    let state =
+        |feature: &FeatureId| Evaluated::State(Position::After(Member::Feature(feature.clone())));
+    let inputs = |suppressed: bool, stored: &Evaluated| {
+        let features = [(a, false), (b, suppressed), (c, suppressed), (d, false)];
+        let states = HashSet::from([stored]);
+        super::super::stored_inputs(&timeline, &features, &states).collect::<Vec<_>>()
+    };
+    assert_eq!(inputs(false, &state(a)), [b]);
+    assert_eq!(inputs(true, &state(a)), [b, c, d]);
+    assert!(inputs(true, &state(c)).is_empty());
+    let start = Evaluated::State(Position::Start(timeline.clone()));
+    assert_eq!(inputs(true, &start), [a]);
+}
+
+fn configuration_state(
+    configuration: &ConfigurationId,
+    feature: &Feature,
+    state: &HeldState,
+) -> Evaluation {
+    Evaluation {
+        configuration: Some(configuration.clone()),
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: state.records.clone(),
+                names: entry_table(state),
+                ..StateDelta::default()
+            },
+        }),
+        ..Evaluation::new(
+            EvaluationId::mint(format!(
+                "sldprt:model:evaluation#{}",
+                configuration.as_str().rsplit('#').next().unwrap()
+            ))
+            .unwrap(),
+            mint::<ProductDefinitionId>("test:model:product-definition#document"),
+            after(feature),
+            EvaluationStatus::Current,
+        )
+    }
+}
+
+fn larger_cube() -> HeldState {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::topology::{EdgeCarrier, Point};
+    use cadmpeg_ir::units::FinitePoint3;
+
+    let mut state = cube(&FACES);
+    let doubled = |point: Point3| {
+        FinitePoint3::new(Point3::new(2.0 * point.x, 2.0 * point.y, 2.0 * point.z)).unwrap()
+    };
+    for point in &mut state.records.points {
+        *point = Point::new(point.id.clone(), doubled(point.position().get()), None);
+    }
+    for curve in &mut state.records.curves {
+        let Some(SolvedCurveGeometry::Line(line)) = curve.geometry.solved() else {
+            panic!("the cube has line carriers")
+        };
+        curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+            doubled(line.origin().get()),
+            line.direction(),
+        )));
+    }
+    for edge in &mut state.records.edges {
+        edge.carrier = EdgeCarrier::new(
+            edge.curve().cloned(),
+            edge.param_range()
+                .map(|range| range.get().map(|value| 2.0 * value)),
+        )
+        .unwrap();
+    }
+    for surface in &mut state.records.surfaces {
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+            panic!("the cube has plane carriers")
+        };
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::new(doubled(plane.origin().get()), *plane.frame()),
+        ));
+    }
+    let records = json::to_value(&state.records).unwrap().to_string();
+    state.records = json::from_value(
+        serde_json::from_str(&records.replace("synthetic:cube:", "synthetic:larger:")).unwrap(),
+    )
+    .unwrap();
+    state.names = state
+        .names
+        .into_iter()
+        .map(|(entity, name)| {
+            let EntityRef::Face(face) = entity else {
+                panic!("the cube names only faces")
+            };
+            let renamed = face
+                .as_str()
+                .replace("synthetic:cube:", "synthetic:larger:");
+            let face = FaceId::mint(renamed).unwrap();
+            (EntityRef::Face(face), name)
+        })
+        .collect();
+    state
+}
+
+/// `operation` with its first edge pick targeting a generated name.
+fn by_generated_name(operation: &FeatureOperation) -> FeatureOperation {
+    let mut named = json::to_value(operation).unwrap();
+    named["value"]["sets"][0]["edges"]["picks"]["value"][0]["target"] = json!({
+        "kind": "entity", "value": {
+            "kind": "generated", "value": {
+                "kind": "edge", "feature": "sldprt:model:feature#a", "index": 4
+            }
+        }
+    });
+    json::from_value(named).unwrap()
+}
+
+#[test]
+fn shared_configuration_states_keep_the_active_blend_witness() {
+    for operation in [
+        variable_fillet(&picks(&[3, 2, 6])),
+        chamfer(&[3, 2, 4, 6]),
+        by_generated_name(&variable_fillet(&picks(&[3, 2, 6]))),
+    ] {
+        let features = [feature("a", dome(&[1])), feature("b", operation)];
+        let active = mint::<ConfigurationId>("sldprt:model:configuration#active");
+        let other = mint::<ConfigurationId>("sldprt:model:configuration#other");
+        let mut small = cube(&FACES);
+        let mut large = larger_cube();
+        for state in [&mut small, &mut large] {
+            for pick in super::blend_picks(&features[1].definition.operation) {
+                let cadmpeg_ir::design::selection::PickTarget::Entity(name) = &pick.target else {
+                    continue;
+                };
+                let edge = state
+                    .records
+                    .edges
+                    .iter()
+                    .find(|edge| edge.id.as_str().ends_with("#4"))
+                    .unwrap();
+                state.names.insert(
+                    EntityRef::Edge(edge.id.clone()),
+                    NameEntry {
+                        name: Some(name.clone()),
+                        ..NameEntry::new()
+                    },
+                );
+            }
+        }
+        for (state, inactive, midpoint) in [
+            (&small, &large, Point3::new(5.0, 0.0, 10.0)),
+            (&large, &small, Point3::new(10.0, 0.0, 20.0)),
+        ] {
+            let found = read_state(
+                &features,
+                StateBase::Empty,
+                EvaluationStatus::Current,
+                state,
+            );
+            let mut between = Between {
+                resolved: found.resolved,
+                blend_unavailable: found.blend_unavailable,
+                evaluations: vec![configuration_state(&active, &features[0], state)],
+                ..Between::default()
+            };
+            between.settle(
+                Some(&active),
+                &[configuration_state(&other, &features[0], inactive)],
+                &HashSet::new(),
+            );
+            let [kept] = between.resolved.as_slice() else {
+                panic!("the active configuration's edge geometry must survive settlement")
+            };
+            let value = json::to_value(&kept.operation).unwrap();
+            let edge = &value["value"]["sets"][0]["edges"]["picks"]["value"][0];
+            assert!(edge.get("resolved").is_none());
+            assert!(edge.get("resolution").is_none());
+            let witness: cadmpeg_ir::design::selection::Witness =
+                json::from_value(edge["witness"].clone()).unwrap();
+            assert!(has_source_geometry(&witness));
+            assert_eq!(witness.point.unwrap().get(), midpoint);
+            assert!(witness.endpoints.is_some());
+            assert!(witness.direction.is_some());
+            assert!(!witness.curves.is_empty());
+            assert!(witness.body.is_none());
+            let mut without_witness = value.clone();
+            without_witness["value"]["sets"][0]["edges"]["picks"]["value"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("witness");
+            assert_eq!(
+                without_witness,
+                json::to_value(&features[1].definition.operation).unwrap()
+            );
+            let expected = cadmpeg_ir::field_name!(
+                "definition.operation.value.sets.0.edges.picks.value.0.witness"
+            );
+            assert_eq!(kept.derived, std::slice::from_ref(&expected));
+            let fields = between.annotations.exactness()[kept.feature.as_str()].fields();
+            assert_eq!(fields.len(), 1);
+            assert_eq!(fields.get(&expected), Some(&Exactness::Derived));
+            let mut final_features = features.clone();
+            final_features[1].definition.operation = kept.operation.clone();
+            assert!(super::super::blend_edge_geometry_losses(
+                &final_features,
+                &between.blend_unavailable,
+            )
+            .is_none());
+            assert_clean_settlement(&final_features, state, inactive, &active, &other);
+        }
+    }
+}
+
+fn assert_clean_settlement(
+    features: &[Feature; 2],
+    state: &HeldState,
+    inactive: &HeldState,
+    active: &ConfigurationId,
+    other: &ConfigurationId,
+) {
+    use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
+    use cadmpeg_ir::design::evaluation::CurrentState;
+    use cadmpeg_test_support::design::members;
+
+    let mut ir = cadmpeg_test_support::design::cube();
+    ir.geometry = state.records.clone();
+    let bodies = state
+        .records
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    ir.model.product_definitions[0].bodies.clone_from(&bodies);
+    members(&mut ir).extend(
+        features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone())),
+    );
+    ir.design.features = features.to_vec();
+    let scope = &mut ir.design.scopes[0];
+    scope.active_configuration = Some(active.clone());
+    scope.current.push(CurrentState {
+        bodies,
+        ..CurrentState::new(
+            Position::After(Member::Feature(features[1].id.clone())),
+            EvaluationStatus::Current,
+        )
+    });
+    for configuration in [active, other] {
+        ir.design.configurations.push(DesignConfiguration::new(
+            configuration.clone(),
+            scope.definition.clone(),
+            Overrides::default(),
+        ));
+    }
+    for (configuration, state) in [(active, state), (other, inactive)] {
+        let mut evaluation = configuration_state(configuration, &features[0], state);
+        evaluation.scope = scope.definition.clone();
+        ir.design.evaluations.push(evaluation);
+    }
+    let checked = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
+    assert!(checked.findings.is_empty(), "{:#?}", checked.findings);
+}
+
+#[test]
+fn shared_states_preserve_stated_pick_fields_and_annotate_only_new_geometry() {
+    let mut original = json::to_value(chamfer(&[3, 2, 4, 6])).unwrap();
+    let pick = &mut original["value"]["sets"][0]["edges"]["picks"]["value"][0];
+    pick["resolved"] = json!([{"kind": "edge", "value": "synthetic:cube:edge#4"}]);
+    let operation = json::from_value(original.clone()).unwrap();
+    let resolution = resolve_operation(&operation, &cube(&FACES));
+    let (kept, derived) = resolution.geometry_only.unwrap();
+    let mut kept = json::to_value(kept).unwrap();
+    let pick = kept["value"]["sets"][0]["edges"]["picks"]["value"][0]
+        .as_object_mut()
+        .unwrap();
+    assert!(pick.remove("witness").is_some());
+    assert_eq!(kept, original);
+    assert_eq!(
+        derived,
+        [cadmpeg_ir::field_name!(
+            "definition.operation.value.sets.0.edges.picks.value.0.witness"
+        )]
+    );
+}
+
+#[test]
+fn shared_states_keep_the_active_failure_reason() {
+    let features = [
+        feature("a", dome(&[1])),
+        feature("b", by_generated_name(&chamfer(&[99, 2, 4, 6]))),
+    ];
+    let active = read_state(
+        &features,
+        StateBase::Empty,
+        EvaluationStatus::Current,
+        &cube(&FACES),
+    );
+    let inactive = read_state(
+        &features,
+        StateBase::Evaluation(mint::<EvaluationId>("sldprt:model:evaluation#other")),
+        EvaluationStatus::Current,
+        &larger_cube(),
+    );
+    let mut between = Between {
+        blend_unavailable: active.blend_unavailable,
+        ..Between::default()
+    };
+    between.blend_unavailable.extend(inactive.blend_unavailable);
+    let other = mint::<ConfigurationId>("sldprt:model:configuration#other");
+    between.settle(
+        None,
+        &[configuration_state(&other, &features[0], &larger_cube())],
+        &HashSet::new(),
+    );
+    let [entry] = between.blend_unavailable.as_slice() else {
+        panic!("the active failure must survive settlement")
+    };
+    assert!(entry.from_active);
+    assert_eq!(entry.feature, features[1].id);
+    let loss =
+        super::super::blend_edge_geometry_losses(&features, &between.blend_unavailable).unwrap();
+    assert_eq!(
+        loss.code,
+        SldprtLossCode::DesignBlendEdgeGeometryUnavailable.kind()
+    );
+}
+
+#[test]
+fn one_configuration_keeps_the_resolved_operation_byte_for_byte() {
+    let features = [
+        feature("a", dome(&[1])),
+        feature("b", variable_fillet(&picks(&[3, 2, 6]))),
+    ];
+    let found = read(&features, StateBase::Empty, EvaluationStatus::Current);
+    let before = json::to_value(&found[0].operation).unwrap().to_string();
+    let fields = found[0].derived.clone();
+    let mut between = Between {
+        resolved: found,
+        ..Between::default()
+    };
+    between.settle(None, &[], &HashSet::new());
+    assert_eq!(
+        json::to_value(&between.resolved[0].operation)
+            .unwrap()
+            .to_string(),
+        before
+    );
+    assert_eq!(between.resolved[0].derived, fields);
+}
+
+#[test]
+fn inactive_input_states_report_unavailable_geometry_without_a_witness() {
+    let features = [
+        feature("a", dome(&[1])),
+        feature("b", by_generated_name(&chamfer(&[3, 2, 4, 6]))),
+    ];
+    let inactive = read_state(
+        &features,
+        StateBase::Evaluation(mint::<EvaluationId>("sldprt:model:evaluation#other")),
+        EvaluationStatus::Current,
+        &larger_cube(),
+    );
+    assert!(inactive.resolved.is_empty());
+    assert_eq!(inactive.blend_unavailable.len(), 1);
+    assert!(!inactive.blend_unavailable[0].from_active);
+    let note =
+        super::super::blend_edge_geometry_losses(&features, &inactive.blend_unavailable).unwrap();
+    assert_eq!(
+        note.code,
+        SldprtLossCode::DesignBlendEdgeGeometryUnavailable.kind()
+    );
+    let value = json::to_value(&features[1].definition.operation).unwrap();
+    assert!(value["value"]["sets"][0]["edges"]["picks"]["value"][0]
+        .get("witness")
+        .is_none());
 }
 
 #[test]
@@ -896,7 +1328,7 @@ fn settled_from(
     }
     let current = current.map(carriers);
     between.prove_corners(&stated, current.as_deref(), &[]);
-    between.settle(None, &[]);
+    between.settle(None, &[], &HashSet::new());
     let operation = between.resolved.first().map(|resolved| {
         assert_eq!(resolved.derived.len(), 2);
         json::to_value(&resolved.operation).unwrap()["value"]["kind"]["value"].clone()

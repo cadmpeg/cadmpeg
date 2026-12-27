@@ -5,6 +5,7 @@ use super::{common_generated_surface_axis, enrich_history_revolution_inputs};
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName};
+use crate::test_support::carchive::walk_of;
 use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -46,18 +47,19 @@ fn write_handles(payload: &mut [u8], at: usize, count: usize) {
 
 #[test]
 fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
-    let cylinder = |id: &str, origin: Point3| Surface {
-        id: SurfaceId::mint(format!("test:model:entity#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                origin,
-                Vector3::new(1.0, 0.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                5.0,
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let cylinder = |id: &str, origin: Point3| {
+        Surface::new(
+            SurfaceId::mint(format!("test:model:entity#{id}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    origin,
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                    5.0,
+                )
+                .unwrap(),
+            )),
+        )
     };
     let first = cylinder("first", Point3::new(0.0, 0.0, 0.0));
     let second = cylinder("second", Point3::new(10.0, 0.0, 0.0));
@@ -294,7 +296,7 @@ fn unread_line_reference_records_with_different_tails_give_no_axis() {
 
 #[test]
 fn the_first_of_several_walked_lines_is_the_axis() {
-    let (histories, lane) = revolution_with_tail_records(&[
+    let (mut histories, mut lane) = revolution_with_tail_records(&[
         (300, [0.0, length(9), 0.0], [0.0, 0.0, -1.0]),
         (420, [0.0, length(9), 0.0], [0.0, 1.0, 0.0]),
     ]);
@@ -308,7 +310,7 @@ fn the_first_of_several_walked_lines_is_the_axis() {
     let other = [0.01, 0.0, length(9), 0.0, 0.0, 1.0, 0.0];
     for (second, several) in [(first, false), (other, true)] {
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-        exact.insert_lines("lane", vec![line(300, first), line(420, second)]);
+        walk_of(&mut exact, "lane").lines = vec![line(300, first), line(420, second)];
         let lanes = std::slice::from_ref(&lane);
         let mut revolutions = super::revolution_inputs(&histories, lanes, None);
         revolutions.add_walked_axes(&histories, lanes, &exact);
@@ -316,6 +318,37 @@ fn the_first_of_several_walked_lines_is_the_axis() {
         assert_eq!(input.first_of_several, several);
         let axis = input.axis.as_ref().expect("the first line");
         assert_eq!(Vector3::from(axis.direction), Vector3::new(0.0, 0.0, -1.0));
+    }
+
+    // The object of another feature stands between the lines, in that of the revolution.
+    let mut inner = histories[0].features[0].clone();
+    inner.id = "inner".into();
+    inner.name = "inner".into();
+    inner.source_id = Some(FeatureSource::try_from("30").unwrap());
+    histories[0].features.push(inner);
+    let mut name = lane.names[1].clone();
+    name.id = "inner-name".into();
+    name.value = "inner".into();
+    (name.ordinal, name.offset, name.object_id) = (2, 350, ObjectId::from_value(30));
+    lane.names.push(name);
+    let nested = crate::carchive::reader::NestedFeature {
+        parent: 28,
+        at: 340,
+        end: 360,
+        headed: false,
+    };
+    for (second, several) in [(first, false), (other, true)] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        walk_of(&mut exact, "lane").nested_features = vec![nested];
+        walk_of(&mut exact, "lane").lines = vec![line(300, first), line(420, second)];
+        walk_of(&mut exact, "lane").surface_turns = vec![(430, 1)];
+        let lanes = std::slice::from_ref(&lane);
+        let mut revolutions = super::revolution_inputs(&histories, lanes, None);
+        revolutions.add_walked_axes(&histories, lanes, &exact);
+        let input = &revolutions.inputs["revolution"];
+        assert_eq!(input.first_of_several, several);
+        let reversed = crate::resolved_features::turn_sense::TurnSense::Reversed;
+        assert_eq!(input.sense, Some(reversed));
     }
 }
 
@@ -335,16 +368,13 @@ fn the_data_of_a_revolved_surface_state_its_turn_sense() {
         (vec![(280, 0), (290, 1)], None),
     ] {
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-        exact.insert_lines(
-            "lane",
-            vec![crate::carchive::reader::WalkedLine {
-                at: 300,
-                sketch: 23,
-                slot: 0,
-                held,
-            }],
-        );
-        exact.insert_surface_turns("lane", turns);
+        walk_of(&mut exact, "lane").lines = vec![crate::carchive::reader::WalkedLine {
+            at: 300,
+            sketch: 23,
+            slot: 0,
+            held,
+        }];
+        walk_of(&mut exact, "lane").surface_turns = turns;
         let lanes = std::slice::from_ref(&lane);
         let mut revolutions = super::revolution_inputs(&histories, lanes, None);
         revolutions.add_walked_axes(&histories, lanes, &exact);
@@ -390,4 +420,72 @@ fn inherited_revolution_axis_keeps_its_turn_sense() {
         assert_eq!(explicit.sense, Some(TurnSense::Stored));
         assert_eq!(explicit.turned_axis(), Some(axis.clone()));
     }
+}
+
+#[test]
+fn a_temporary_axis_after_the_first_names_its_class_by_a_token() {
+    use crate::test_support::history::authored_temporary_axis;
+
+    const TOKEN: [u8; 2] = [0x09, 0x80];
+    let declared = authored_temporary_axis([0.01, 0.02, 0.03], [0.0, 0.0, 1.0], true);
+    let mut payload = declared.clone();
+    let object = payload.len();
+    payload.extend(TOKEN);
+    let second = authored_temporary_axis([0.04, 0.05, 0.06], [1.0, 0.0, 0.0], true);
+    payload.extend_from_slice(&second[21..]);
+    let end = payload.len();
+    assert_eq!(
+        super::temporary_axis_reference(&payload, object, end),
+        Some(AxisValue {
+            origin: FinitePoint3::new(Point3::new(40.0, 50.0, 60.0)).unwrap(),
+            direction: UnitVector3::X_AXIS
+        })
+    );
+    payload[..21].fill(0);
+    assert_eq!(super::temporary_axis_reference(&payload, object, end), None);
+}
+
+#[test]
+fn a_point_far_along_a_principal_axis_lies_on_it_by_its_angle() {
+    use crate::test_support::sketch_records::framed_line_sketch;
+
+    let points = [[0.0, 0.0], [10.0, 2.0e-9], [10.0, 1.0]];
+    let (payload, point_offsets, line_offsets) =
+        framed_line_sketch(&points, &[(0, 1, 4), (1, 2, 4), (2, 0, 4)]);
+    let mut markers = Vec::new();
+    for (index, (offset, point)) in point_offsets.iter().zip(points).enumerate() {
+        let mut marker = crate::records::SketchInputEntity::new(
+            format!("point-{index}"),
+            "lane",
+            0,
+            *offset,
+            crate::records::SketchInputKind::Point,
+        );
+        marker.feature_ref = Some("profile".into());
+        marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(point);
+        markers.push(marker.with_test_identity(u32::try_from(index).ok(), None));
+    }
+    for offset in line_offsets {
+        let mut marker = crate::records::SketchInputEntity::new(
+            format!("line-{offset}"),
+            "lane",
+            0,
+            offset,
+            crate::records::SketchInputKind::LineOrCircle,
+        );
+        marker.feature_ref = Some("profile".into());
+        markers.push(marker);
+    }
+    let lane = FeatureInputLane {
+        native_payload: payload.into(),
+        sketch_entities: markers,
+        ..bare_lane("lane")
+    };
+    let lists =
+        crate::resolved_features::sketch_lists::SketchRecordLists::new(&lane.native_payload);
+    let rosters = super::CoordinateRosters::new(lane.sketch_entities.iter().collect(), &lists);
+    assert_eq!(
+        super::profile_roster_principal_axis_endpoints(&lane, "profile", &rosters),
+        Some([[0.0, 0.0], [1.0, 0.0]])
+    );
 }

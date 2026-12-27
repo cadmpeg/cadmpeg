@@ -63,17 +63,19 @@ fn push_native_unknown(
 }
 
 use crate::container::EntryContent;
-use crate::decode::ids::{extended_id, native_entity_key, IdScope};
-use crate::decode::Scan;
+use crate::ids::{extended_id, native_entity_key, IdScope};
 use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::operation::{
-    ArrangementRecord, Block, BlockSize, BodyOperand, Definition, Extrude, ExtrudeForm, History,
-    Operation, ParameterUse, PrimitiveMode, ResultMembers, ResultState, SketchEntityContent,
-    SketchEntityKind, SketchEntityRecord, SketchRecord, WaveSource,
+    ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
+    DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
+    ParameterUse, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
+    SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection,
+    WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
+use crate::scan::Scan;
 
 use super::catalogue::NATIVE_CATALOGUE;
 use super::display_jt::{display_jt_tessellations, DisplayJtTessellationInputs};
@@ -229,7 +231,7 @@ pub(super) fn attach(
             )
             .in_stream(cadmpeg_ir::stream_name!("nx:container"));
             let part = ctx.give_up_part(
-                crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+                crate::container::within_retained_ceiling(ctx, part, bytes.len()),
                 Cause::Undecoded,
                 CodecError::NotImplemented(format!(
                     "Native object-model attachment failed: {error}. Decoded geometry and \
@@ -272,7 +274,7 @@ fn give_up_arrangements(
             .named(entry.name.clone())
             .in_stream(cadmpeg_ir::stream_name!("nx:container"));
         parts.push(ctx.give_up_part(
-            crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+            crate::container::within_retained_ceiling(ctx, part, bytes.len()),
             Cause::Unreadable,
             CodecError::Malformed(why),
         )?);
@@ -437,9 +439,10 @@ fn attach_records(
         losses.push(NxLossCode::DisplayJtArithmeticLaneBounded.note(format!(
             "An arithmetic-coded Display-JT lane needed more than {} decoder table lookups; \
              the lanes above that bound were left undecoded.",
-            crate::jt::MAX_ARITHMETIC_WORK
+            cadmpeg_jt::packets::MAX_ARITHMETIC_WORK
         )));
     }
+    losses.extend(model.display_jt.unread_documents.losses());
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     if model.is_empty() && !has_object_sections {
@@ -572,10 +575,12 @@ fn attach_part_attributes<'a>(
             .map_err(cadmpeg_core::CodecError::from)?;
 
         ir.model.attributes.push(SourceAttribute {
-            id,
-            target: AttributeTarget::Document.into(),
-            name: attribute_title.to_string(),
             values: vec![Some(AttributeValue::String(attribute_value.to_string()))],
+            ..SourceAttribute::new(
+                id,
+                AttributeTarget::Document.into(),
+                attribute_title.to_string(),
+            )
         });
     }
     Ok(())
@@ -1094,9 +1099,29 @@ fn attach_feature_operations(
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let has_inch = model
+        .om
+        .expressions
+        .iter()
+        .any(|exp| matches!(exp.unit.property_name().as_str(), "inch" | "in"));
+    let has_mm = model
+        .om
+        .expressions
+        .iter()
+        .any(|exp| matches!(exp.unit.property_name().as_str(), "millimeter" | "mm"));
+    let length_scale = if has_inch && !has_mm { 25.4 } else { 1.0 };
     let model_projection =
-        model_projection::ModelProjection::build(&scan.container, &ir.tolerances);
+        model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
+    let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let features = &model.features;
+    let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
+    for label in &features.feature_operation_labels {
+        if label.value == "SKETCH" {
+            if let Ok(id) = sketch_id(label) {
+                sketch_ids_by_offset.insert(label.source_offset, id);
+            }
+        }
+    }
     let mut symbolic_threads =
         symbolic_thread::threads(ctx, ir, &features.feature_symbolic_threads)?;
     let parasolid_group_members = cadmpeg_core::decode::unique_index(
@@ -1274,17 +1299,13 @@ fn attach_feature_operations(
     );
     let mut body_id_labels = BTreeMap::new();
     for label in labels {
-        body_id_labels
-            .entry(label.id.as_str())
-            .and_modify(|value| *value = None)
-            .or_insert(Some(label));
+        cadmpeg_core::decode::insert_unique(&mut body_id_labels, label.id.as_str(), label);
     }
     let mut body_id_candidates = BTreeMap::new();
 
-    let mut record_counts = HashMap::new();
-    for record in operation_records {
-        *record_counts.entry(record.id.as_str()).or_insert(0usize) += 1;
-    }
+    let unique_records = cadmpeg_core::decode::unique_keys(
+        operation_records.iter().map(|record| record.id.as_str()),
+    );
     let mut writes = HashMap::new();
     for write in operation_body_writes {
         writes
@@ -1311,7 +1332,7 @@ fn attach_feature_operations(
             }
             super::parasolid::body_id::BodyIdEncoding::BrepInteger
         };
-        if record_counts.get(record.id.as_str()) != Some(&1) {
+        if !unique_records.contains(record.id.as_str()) {
             continue;
         }
         for write in writes.get(record.id.as_str()).into_iter().flatten() {
@@ -1487,12 +1508,11 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
-    let mut terminal_counts = HashMap::new();
-    for frame in operation_terminal_frames {
-        *terminal_counts
-            .entry(frame.operation_record.as_str())
-            .or_insert(0usize) += 1;
-    }
+    let unique_terminals = cadmpeg_core::decode::unique_keys(
+        operation_terminal_frames
+            .iter()
+            .map(|frame| frame.operation_record.as_str()),
+    );
     for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
@@ -1750,16 +1770,33 @@ fn attach_feature_operations(
                 }
             }
         }
+        let resolved_block = model_projection.blocks.get(&label.source_offset);
         let block = Block {
             size: block_dimensions_by_operation
                 .get(label.id.as_str())
                 .and_then(|dimensions| block_size(dimensions)),
             placement: block_projection.map(|(_, placement)| placement),
             new_body: block_new_body,
+            resolved_expressions: resolved_block.map(|b| b.size_expressions.clone()),
+            resolved_frame: resolved_block.map(|b| b.frame.clone()),
         };
+        let mode = record
+            .and_then(|record| record.core.as_ref())
+            .and_then(crate::om::operation_core::OperationCore::boolean_property)
+            .and_then(|(_, mode)| PrimitiveMode::named(mode));
         let sphere_definition = sphere_projection
             .filter(|_| sphere_new_body)
-            .map(|(_, sphere)| Definition::Sphere(sphere));
+            .map(|(_, sphere)| Definition::Sphere(sphere))
+            .or_else(|| {
+                (label.value == "SPHERE")
+                    .then(|| model_projection.spheres.get(&label.source_offset))
+                    .flatten()
+                    .map(|s| Definition::ResolvedSphere {
+                        center: s.center,
+                        diameter_expression: s.diameter_expression.clone(),
+                        mode,
+                    })
+            });
         let sew_projection = if label.value == "SEW" {
             sew_body_definition(
                 body_references.get(label.id.as_str()).copied(),
@@ -1829,11 +1866,14 @@ fn attach_feature_operations(
             let structured_construction = extrude_32_constructions_by_operation
                 .get(label.id.as_str())
                 .map(|construction| construction.id.as_str());
+            let resolved_extrude = model_projection.extrudes.get(&label.source_offset);
             Some(extrude_definition(
                 construction_profile,
                 structured_construction,
                 new_body,
                 &output_kinds,
+                resolved_extrude,
+                &sketch_ids_by_offset,
             ))
         } else {
             None
@@ -1941,6 +1981,9 @@ fn attach_feature_operations(
                 plane: resolved_model.map(|resolved| resolved.plane.clone()),
                 native_ref: label.id.clone(),
                 entities: Vec::new(),
+                entities_unprojected: !resolved_model.is_some_and(|resolved| {
+                    resolved.geom_list_decoded && resolved.unprojected_entity_count == 0
+                }),
             }))
         } else {
             None
@@ -1964,10 +2007,6 @@ fn attach_feature_operations(
         } else {
             None
         };
-        let mode = record
-            .and_then(|record| record.core.as_ref())
-            .and_then(crate::om::operation_core::OperationCore::boolean_property)
-            .and_then(|(_, mode)| PrimitiveMode::named(mode));
         let definition = if let Some(definition) = primary_definition.or(brep_projection) {
             definition
         } else if let Some(sketch) = sketch {
@@ -1984,12 +2023,23 @@ fn attach_feature_operations(
                     .get(label.id.as_str())
                     .map_or(0, Vec::len),
                 operation_payload_string_records.len(),
-                record.is_some_and(|record| terminal_counts.get(record.id.as_str()) == Some(&1))
+                record.is_some_and(|record| unique_terminals.contains(record.id.as_str()))
                     && !related_operations.contains(label.id.as_str()),
             );
+            let resolved_blend = EdgeBlend {
+                radius_expression: model_projection
+                    .blends
+                    .get(&label.source_offset)
+                    .map(|b| b.radius_expression.clone()),
+            };
             let fallback_definition = match history_definition {
                 Some(definition) => Some(definition),
-                None => body_writing_definition(&label.value, retained_operation_body_writes, mode),
+                None => body_writing_definition(
+                    &label.value,
+                    retained_operation_body_writes,
+                    mode,
+                    resolved_blend.clone(),
+                ),
             };
             if let Some(definition) = fallback_definition {
                 definition
@@ -2001,6 +2051,65 @@ fn attach_feature_operations(
                     .chain(packaged.into_iter().flatten())
                     .copied()
                     .collect();
+                let resolved_revolve = model_projection
+                    .revolves
+                    .get(&label.source_offset)
+                    .map(|r| Revolve {
+                        sketch: r
+                            .sketch_label_offset
+                            .and_then(|off| sketch_ids_by_offset.get(&off).cloned()),
+                        axis: r.axis.clone(),
+                        start_angle_expression: r.start_angle_expression.clone(),
+                        end_angle_expression: r.end_angle_expression.clone(),
+                        boolean: r.boolean,
+                    })
+                    .unwrap_or_default();
+                let resolved_sweep = model_projection
+                    .tubes
+                    .get(&label.source_offset)
+                    .map(|t| Sweep {
+                        tube: Some(TubeSection {
+                            outer_diameter_expression: t.outer_diameter_expression.clone(),
+                            inner_diameter_expression: t.inner_diameter_expression.clone(),
+                        }),
+                        boolean: t.boolean,
+                    })
+                    .unwrap_or_default();
+                let resolved_chamfer = ChamferRecord {
+                    size: model_projection.chamfers.get(&label.source_offset).cloned(),
+                };
+                let resolved_shell = ShellRecord {
+                    thickness_expression: model_projection
+                        .shells
+                        .get(&label.source_offset)
+                        .map(|s| s.thickness_expression.clone()),
+                };
+                let resolved_draft = model_projection
+                    .drafts
+                    .get(&label.source_offset)
+                    .map(|d| DraftRecord {
+                        angle_expression: d.angle_expression.clone(),
+                        pull: d.pull,
+                        neutral: d.neutral.clone(),
+                    })
+                    .unwrap_or_default();
+                let resolved_mirror = MirrorFeatureRecord {
+                    plane: model_projection
+                        .mirrors
+                        .get(&label.source_offset)
+                        .map(|m| m.plane.clone()),
+                };
+                let resolved_cylinder = model_projection
+                    .cylinders
+                    .get(&label.source_offset)
+                    .map(|c| Cylinder {
+                        mode,
+                        origin: Some(c.origin),
+                        axis: Some(c.axis),
+                        diameter_expression: Some(c.diameter_expression.clone()),
+                        height_expression: Some(c.height_expression.clone()),
+                    })
+                    .unwrap_or_default();
                 label_definition(
                     &label.value,
                     LabelSources {
@@ -2022,6 +2131,7 @@ fn attach_feature_operations(
                             grouped_simple_through: hole_packages
                                 .outputs
                                 .contains_key(label.id.as_str()),
+                            resolved: model_projection.holes.get(&label.source_offset).cloned(),
                         },
                         datum: model_projection.datum_for(label.source_offset),
                         mode,
@@ -2030,6 +2140,11 @@ fn attach_feature_operations(
                             &label.id,
                             native_parameters,
                         )?,
+                        empty_delete_stub: label.objects.values().iter().all(Option::is_none)
+                            && operation_body_writes.is_empty()
+                            && features
+                                .feature_empty_delete_stubs
+                                .contains(label.id.as_str()),
                         skin_class: features
                             .feature_skin_parameter_classes
                             .get(label.id.as_str())
@@ -2038,6 +2153,16 @@ fn attach_feature_operations(
                             .feature_swp104_parameter_classes
                             .get(label.id.as_str())
                             .map(String::as_str),
+                        revolve: resolved_revolve,
+                        sweep: resolved_sweep,
+                        blend: resolved_blend,
+                        chamfer: resolved_chamfer,
+                        shell: resolved_shell,
+                        draft: resolved_draft,
+                        mirror: resolved_mirror,
+                        cylinder: resolved_cylinder,
+                        pattern: model_projection.patterns.get(&label.source_offset).cloned(),
+                        thicken: model_projection.thickens.get(&label.source_offset).cloned(),
                     },
                 )
             }
@@ -2072,6 +2197,7 @@ fn attach_feature_operations(
             label: label.value.clone(),
             native_ref: label.id.clone(),
             definition,
+            state: operation_states.get(label.id.as_str()).copied(),
             outputs,
             parents,
             uses: operation_parameter_uses
@@ -2115,12 +2241,23 @@ fn attach_feature_operations(
             }
         }
     }
+    let writers_by_operation: BTreeMap<_, _> = history
+        .operations
+        .iter()
+        .map(|operation| {
+            let writer = lineage::Writer {
+                feature: operation.id.clone(),
+                family: lineage::WriterFamily::of_label(&operation.label),
+            };
+            (operation.native_ref.as_str(), writer)
+        })
+        .collect();
     let writers = features
         .feature_operation_body_writes
         .iter()
         .filter_map(|write| {
-            let feature = feature_ids_by_operation.get(write.operation_label.as_deref()?)?;
-            Some((write.id.as_str(), feature.clone()))
+            let writer = writers_by_operation.get(write.operation_label.as_deref()?)?;
+            Some((write.id.as_str(), writer.clone()))
         })
         .collect();
     history.lineages = lineage::lineages(
@@ -2494,6 +2631,7 @@ fn note_sketch(
         plane,
         native_ref: label.id.clone(),
         entities,
+        entities_unprojected: false,
     }
 }
 
@@ -2711,6 +2849,13 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
+fn is_inert_common_frame<O, T>(frame: &crate::om::common_frame::CommonFrame<O, T>) -> bool {
+    frame.legacy_inactive_modules() == Some(false)
+        && frame.modifies_parasolid_data() == Some(false)
+        && frame.split_tracking_data() == [0, 0]
+        && frame.group_count() == 0
+}
+
 fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeSet<&str> {
     let mut related = BTreeSet::new();
     features.visit_operation_records(|label, _, _| {
@@ -2766,6 +2911,7 @@ fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeS
     let framed = features
         .feature_operation_common_frames
         .iter()
+        .filter(|frame| !is_inert_common_frame(&frame.frame))
         .map(|frame| frame.operation_record.as_str())
         .collect::<BTreeSet<_>>();
     related.extend(
@@ -2795,6 +2941,8 @@ fn extrude_definition(
     structured_construction: Option<&str>,
     new_body: bool,
     output_kinds: &[cadmpeg_ir::topology::BodyKind],
+    resolved: Option<&crate::om::feature_constructions::ResolvedExtrude>,
+    sketch_ids_by_offset: &BTreeMap<u64, SketchId>,
 ) -> Definition {
     let profile = match (construction_profile, structured_construction) {
         (Some(construction), None) | (None, Some(construction)) => Some(construction.to_owned()),
@@ -2817,8 +2965,15 @@ fn extrude_definition(
         }
         _ => None,
     };
+    let sketch = resolved
+        .and_then(|r| r.sketch_label_offset)
+        .and_then(|off| sketch_ids_by_offset.get(&off).cloned());
     Definition::Extrude(Extrude {
         profile,
+        sketch,
+        direction: resolved.and_then(|r| r.direction),
+        limits: resolved.and_then(|r| r.limits.clone()),
+        boolean: resolved.and_then(|r| r.boolean),
         new_body,
         form,
     })

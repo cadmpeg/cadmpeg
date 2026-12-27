@@ -1,0 +1,65 @@
+{
+  "container_kind": "binary",
+  "entries": [
+    {
+      "attributes": {
+        "body_endianness": "little",
+        "build": "100001",
+        "compression": "uncompressed",
+        "format_version": "232",
+        "header_kind": "modern-148",
+        "version_banner": "VectorWorks 232"
+      },
+      "kind": "stored",
+      "name": "outer-header",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 148
+      }
+    },
+    {
+      "attributes": {},
+      "kind": "stored",
+      "name": "document-header",
+      "role": "document",
+      "size": {
+        "kind": "exact",
+        "size": 2528
+      }
+    },
+    {
+      "attributes": {
+        "encoding": "raw"
+      },
+      "kind": "stored",
+      "name": "body-stream",
+      "role": "model-data",
+      "size": {
+        "kind": "exact",
+        "size": 1341
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "build": "100001",
+          "compression": "uncompressed",
+          "format_version": "232"
+        },
+        "dialect": "vwx:document"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "Vectorworks document (VectorWorks 232, header modern-148, format version 232, compression uncompressed)"
+  ]
+}

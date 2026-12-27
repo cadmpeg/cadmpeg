@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::put_cstring;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -76,18 +77,14 @@ fn hole(
         ],
     );
     if let Some(length) = unit {
-        ir.model.product_definitions[0].units = Some(cadmpeg_ir::design::units::UnitSystem {
-            length,
-            angle: None,
-            mass: None,
-            time: None,
-        });
+        ir.model.product_definitions[0].units =
+            Some(cadmpeg_ir::design::units::UnitSystem::new(length));
     }
     let native = crate::test_support::native::sldprt_native(&ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -212,8 +209,15 @@ fn a_profile_uses_the_document_unit_when_its_lengths_have_no_scalar() {
     );
 }
 
-#[test]
-fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
+/// The hole of identity `hole` whose record names the position sketch of
+/// identity `position`, before a counterbored profile of identity `profile`.
+/// The lane ends after `lane_bytes`.
+fn hole_before_serialized_profile(
+    hole: u32,
+    position: u32,
+    profile: u32,
+    lane_bytes: usize,
+) -> Hole {
     use crate::design_read::nodes::Role;
     use crate::design_read::sketches::{
         Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
@@ -223,34 +227,47 @@ fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::math::Point2;
 
+    let keywords = format!(
+        r#"<Keywords><Feature Name="Hole" id="{hole}"/><Sketch Name="Position" id="{position}"/><Sketch Name="Profile" id="{profile}"><Dimension Name="Bore">&lt;MOD-DIAM&gt;10.541mm</Dimension><Dimension Name="Depth">31.75mm</Dimension><Dimension Name="Recess">&lt;MOD-DIAM&gt;15.875mm</Dimension><Dimension Name="RecessDepth">12.7mm</Dimension></Sketch></Keywords>"#
+    );
     let ir = part_with_history(
-        br#"<Keywords><Feature Name="Hole" id="9"/><Sketch Name="Position" id="7"/><Sketch Name="Profile" id="8"><Dimension Name="Bore">&lt;MOD-DIAM&gt;10.541mm</Dimension><Dimension Name="Depth">31.75mm</Dimension><Dimension Name="Recess">&lt;MOD-DIAM&gt;15.875mm</Dimension><Dimension Name="RecessDepth">12.7mm</Dimension></Sketch></Keywords>"#,
-        &[("moHoleWzd_c", "Hole", 9), ("moProfileFeature_c", "Position", 7), ("moProfileFeature_c", "Profile", 8)],
+        keywords.as_bytes(),
+        &[
+            ("moHoleWzd_c", "Hole", hole),
+            ("moProfileFeature_c", "Position", position),
+            ("moProfileFeature_c", "Profile", profile),
+        ],
     );
     let mut native = crate::test_support::native::sldprt_native(&ir);
     let lane = &mut native.feature_input_lanes[0];
-    lane.native_payload = vec![0; 300].into();
+    let mut payload = vec![0; 300];
     let trailer = 6 + "Hole".encode_utf16().count() * 2;
-    lane.native_payload[trailer..trailer + 8].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
-    lane.native_payload[trailer + 8..trailer + 12].copy_from_slice(&9_u32.to_le_bytes());
-    lane.native_payload[trailer + 48..trailer + 50].copy_from_slice(&[0, 0xc0]);
-    lane.native_payload[trailer + 50..trailer + 54].copy_from_slice(&7_u32.to_le_bytes());
-    lane.names = [("Hole", 9, 0), ("Position", 7, 100), ("Profile", 8, 200)]
-        .into_iter()
-        .enumerate()
-        .map(|(ordinal, (name, id, offset))| FeatureInputName {
-            id: format!("name-{ordinal}"),
-            parent: lane.id.clone(),
-            ordinal: u32::try_from(ordinal).unwrap(),
-            offset,
-            value: name.into(),
-            object_id: ObjectId::from_value(id),
-        })
-        .collect();
+    payload[trailer..trailer + 8].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0x40]);
+    payload[trailer + 8..trailer + 12].copy_from_slice(&hole.to_le_bytes());
+    payload[trailer + 48..trailer + 50].copy_from_slice(&[0, 0xc0]);
+    payload[trailer + 50..trailer + 54].copy_from_slice(&position.to_le_bytes());
+    payload.truncate(lane_bytes);
+    lane.native_payload = payload.into();
+    lane.names = [
+        ("Hole", hole, 0),
+        ("Position", position, 100),
+        ("Profile", profile, 200),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(ordinal, (name, id, offset))| FeatureInputName {
+        id: format!("name-{ordinal}"),
+        parent: lane.id.clone(),
+        ordinal: u32::try_from(ordinal).unwrap(),
+        offset,
+        value: name.into(),
+        object_id: ObjectId::from_value(id),
+    })
+    .collect();
     let datums = crate::resolved_features::datums::Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -306,6 +323,12 @@ fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
     else {
         panic!("hole")
     };
+    hole.as_ref().clone()
+}
+
+#[test]
+fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
+    let hole = hole_before_serialized_profile(9, 7, 8, 300);
     assert!(matches!(hole.extent, Some(Limit::ThroughAll)));
     assert!(matches!(
         &hole.shape,
@@ -314,6 +337,31 @@ fn a_serialized_successor_with_axial_geometry_supplies_the_hole_profile() {
             ..
         })
     ));
+}
+
+/// The position sketch can be much older than its hole. The profile is then the
+/// hole's by the identity next after the hole's, and by no later one.
+#[test]
+fn a_profile_next_after_its_hole_supplies_the_bore_of_an_old_position_sketch() {
+    let next = hole_before_serialized_profile(19, 7, 20, 300);
+    assert!(matches!(next.extent, Some(Limit::ThroughAll)));
+    assert!(bore(&next).diameter.is_some());
+    assert!(matches!(
+        bore(&next).head,
+        Some(HoleHead::Counterbore {
+            diameter: Some(_),
+            depth: Some(_),
+        })
+    ));
+
+    let later = hole_before_serialized_profile(19, 7, 21, 300);
+    assert!(bore(&later).diameter.is_none());
+}
+
+#[test]
+fn a_hole_record_cut_before_its_position_reference_ends_states_no_bore() {
+    let cut = hole_before_serialized_profile(19, 7, 20, 60);
+    assert!(bore(&cut).diameter.is_none());
 }
 
 #[test]
@@ -1037,7 +1085,7 @@ fn a_cosmetic_thread_takes_the_pitch_of_its_values() {
     let at = usize::try_from(at.unwrap().offset).unwrap() + 1;
     for (per_mm, read) in [(0.5, Some(2.0)), (1.0, None)] {
         let mut exact = ExactProfiles::default();
-        exact.insert_thread_values(&lane.id, vec![ThreadValues { at, per_mm }]);
+        walk_of(&mut exact, &lane.id).thread_values = vec![ThreadValues { at, per_mm }];
         let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);
@@ -1308,7 +1356,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         let datums = crate::resolved_features::datums::Datums::default();
         let mut read = crate::design_read::DesignRead {
-            nodes: crate::design_read::nodes::read(
+            nodes: crate::node_read::read(
                 &native.feature_histories,
                 &datums,
                 &native.feature_input_lanes,
@@ -1462,7 +1510,7 @@ fn marked_position_picks(
     native.feature_input_lanes = vec![lane];
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -1784,4 +1832,33 @@ fn a_hole_object_past_its_lane_leaves_the_data_unread() {
     };
     assert!(hole.standard.is_none());
     assert!(hole.extent.is_none());
+}
+
+#[test]
+fn a_bare_length_without_a_document_unit_reads_alike_in_a_profile_and_a_thread() {
+    let ir = part_with_history(
+        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="7"/><Sketch Name="Sketch2" id="8"><Dimension Name="D1">&lt;MOD-DIAM&gt;5</Dimension><Dimension Name="D2">12</Dimension><Dimension Name="D3">118°</Dimension></Sketch><Feature Name="Hole1" id="9" DissectableChildren="7,8"/></Keywords>"#
+            .as_bytes(),
+        &[
+            ("moProfileFeature_c", "Sketch1", 7),
+            ("moProfileFeature_c", "Sketch2", 8),
+            ("moHoleWzd_c", "Hole1", 9),
+        ],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let (timeline, entries, _) = typed_timeline(&ir, &native);
+    let owner = &timeline_feature(&timeline, "Sketch2").id;
+    let FeatureOperation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+    else {
+        panic!("hole")
+    };
+    let parameter = |name: &str| entries.owned(owner, name).unwrap().clone();
+    assert_eq!(
+        bore(hole).diameter,
+        Some(Dimension::Parameter(parameter("D1")))
+    );
+    assert_eq!(
+        hole.extent,
+        Some(Limit::Amount(Dimension::Parameter(parameter("D2"))))
+    );
 }

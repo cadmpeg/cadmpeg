@@ -59,6 +59,11 @@ fn planar_ellipse(
         return None;
     }
     let orientation = sketch_normal_sign(&major.cross(minor))?;
+    let [start, end] = if end < start {
+        [end, start]
+    } else {
+        [start, end]
+    };
     let range = if is_full_turn(start, end) {
         None
     } else if orientation > 0.0 {
@@ -698,9 +703,10 @@ pub(crate) fn project_spatial_sketch_design(
                 match member.geometry.as_ref() {
                     None => Some((record, [*first, *second])),
                     Some(SketchCurveGeometry::Line { start, end, .. })
-                        if start.as_raw() == first && end.as_raw() == second =>
+                        if start.as_raw().distance(*first) <= search.linear_tolerance
+                            && end.as_raw().distance(*second) <= search.linear_tolerance =>
                     {
-                        Some((record, [*first, *second]))
+                        Some((record, [*start.as_raw(), *end.as_raw()]))
                     }
                     _ => None,
                 }
@@ -928,10 +934,8 @@ pub(crate) fn project_spatial_sketch_design(
                 .collect::<Vec<_>>();
             control_points.push(points);
         }
-        let stream = scope
-            .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
-            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
-            .unwrap_or_else(|| scope.to_owned());
+        let stream =
+            cadmpeg_f3d_native::ids::stream_entry_name(scope).unwrap_or_else(|| scope.to_owned());
         let record =
             crate::design::decode::record::DesignRecord::entity(&stream, surface.record_index);
         let record = usize::try_from(surface.byte_offset)

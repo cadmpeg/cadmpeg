@@ -431,7 +431,7 @@ impl DecodeResult {
     /// records up, or stops for any other reason, the document is kept as it
     /// stands and a `decode/normalize.incomplete` Warning names what it left
     /// (interim, inventory gap 20261119-N1-4).
-    fn new(
+    pub(crate) fn new(
         decoded: Decoded,
         format: FormatId,
         demand: impl Into<DecodeDemand>,
@@ -485,7 +485,7 @@ impl DecodeResult {
         if !ir.is_finalized() {
             ir.finalize();
         }
-        match crate::design::normalize::normalize(&mut ir, policy) {
+        match crate::normalize::normalize(&mut ir, policy) {
             Ok(given_up) if given_up.is_empty() => {}
             Ok(given_up) => body
                 .losses
@@ -597,7 +597,7 @@ impl DecodeResult {
     /// Under [`ContentDigest::Omit`] the walks write no JSON: each finds what
     /// the written walk finds and stops where it stops, and no digest is
     /// recorded.
-    fn record_content_digest(
+    pub(crate) fn record_content_digest(
         &mut self,
         ctx: &DecodeContext<'_>,
         format: FormatId,
@@ -866,6 +866,15 @@ pub trait CodecBackend {
         false
     }
 
+    /// Whether one member of a ZIP tells that the ZIP is a package of this
+    /// format. The registry asks this only where no codec knows the ZIP from
+    /// its prefix or its member names. `start` is the first expanded bytes of
+    /// the member, or `None` where the member cannot be read. The default
+    /// suits a format that is no ZIP package, or that its member names tell.
+    fn is_package_member(_name: &str, _start: Option<&[u8]>) -> bool {
+        false
+    }
+
     /// Judge the whole source, after the registry proved that the detection
     /// prefix holds every byte of it. The default judges it as a prefix.
     fn detect_whole_impl(
@@ -987,6 +996,10 @@ pub trait Codec: sealed::Sealed {
     /// [`CodecBackend::is_package`].
     fn is_package(&self, members: &[&str]) -> bool;
 
+    /// Whether one member of a ZIP tells a package of this format,
+    /// [`CodecBackend::is_package_member`].
+    fn is_package_member(&self, name: &str, start: Option<&[u8]>) -> bool;
+
     /// Judge the whole source, [`CodecBackend::detect_whole_impl`].
     fn detect_whole(
         &self,
@@ -1067,6 +1080,10 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 
     fn is_package(&self, members: &[&str]) -> bool {
         C::is_package(members)
+    }
+
+    fn is_package_member(&self, name: &str, start: Option<&[u8]>) -> bool {
+        C::is_package_member(name, start)
     }
 
     fn detect_whole(
@@ -1164,11 +1181,13 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 }
 
 mod dropped;
-pub(crate) mod loss;
+#[doc(hidden)]
+pub mod loss;
 pub mod member;
 #[doc(hidden)]
 pub mod taken_names;
-mod vertex_tolerance;
+#[doc(hidden)]
+pub mod vertex_tolerance;
 pub mod write;
 
 #[cfg(test)]

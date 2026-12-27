@@ -5,7 +5,7 @@
 //! merged faces is named by each of its lists.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::serde_erase::json;
@@ -22,9 +22,10 @@ use cadmpeg_ir::design::selection::{
     SetSelection, Witness,
 };
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
-use cadmpeg_ir::geometry::{Curve, InlineCurve};
-use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, PointId, VertexId};
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Vertex};
+use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::ids::{EdgeId, FaceId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
@@ -32,17 +33,14 @@ use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::break_corner::{Carrier, Corner};
 use crate::design_v11::names::is_face_set_of_body;
 use crate::resolved_features::hops::face_lists;
+use crate::sole::{same_ends, sole};
 
 struct Records<'a> {
     faces: HashMap<Vec<i64>, Vec<&'a FaceId>>,
     edges: HashMap<&'a FaceId, Vec<&'a EdgeId>>,
     beside: HashMap<&'a EdgeId, Vec<&'a FaceId>>,
-    ends: HashMap<&'a EdgeId, &'a EdgeEnds>,
     around: HashMap<&'a VertexId, HashSet<&'a FaceId>>,
-    edge_by_id: HashMap<&'a EdgeId, &'a Edge>,
-    curves: HashMap<&'a CurveId, &'a Curve>,
-    vertices: HashMap<&'a VertexId, &'a Vertex>,
-    points: HashMap<&'a PointId, FinitePoint3>,
+    topology: TopologyRecords<'a>,
 }
 
 impl<'a> Records<'a> {
@@ -64,55 +62,23 @@ impl<'a> Records<'a> {
                 named.push(&identity.target);
             }
         }
-        let loops = state
-            .records
-            .loops
-            .iter()
-            .map(|record| (&record.id, &record.face))
-            .collect::<HashMap<_, _>>();
-        let ends = state
-            .records
-            .edges
-            .iter()
-            .filter_map(|edge| Some((&edge.id, edge.ends.as_ref()?)))
-            .collect::<HashMap<_, _>>();
-        let edge_by_id = state
-            .records
-            .edges
-            .iter()
-            .map(|edge| (&edge.id, edge))
-            .collect::<HashMap<_, _>>();
-        let curves = state
-            .records
-            .curves
-            .iter()
-            .map(|curve| (&curve.id, curve))
-            .collect::<HashMap<_, _>>();
-        let vertices = state
-            .records
-            .vertices
-            .iter()
-            .map(|vertex| (&vertex.id, vertex))
-            .collect::<HashMap<_, _>>();
-        let points = state
-            .records
-            .points
-            .iter()
-            .map(|point| (&point.id, point.position()))
-            .collect::<HashMap<_, _>>();
+        let topology = TopologyRecords::new(&state.records);
         let mut edges = HashMap::<_, Vec<_>>::new();
         let mut beside = HashMap::<_, Vec<_>>::new();
         let mut around = HashMap::<_, HashSet<_>>::new();
         for coedge in &state.records.coedges {
-            let Some(&face) = loops.get(&coedge.owner_loop) else {
+            let Some(face) = topology
+                .loops(coedge.owner_loop.as_str())
+                .map(|owner| &owner.face)
+            else {
                 continue;
             };
             edges.entry(face).or_default().push(&coedge.edge);
             beside.entry(&coedge.edge).or_default().push(face);
-            for vertex in ends
-                .get(&coedge.edge)
+            for vertex in topology
+                .edges(coedge.edge.as_str())
                 .into_iter()
-                .flat_map(|ends| [&ends.start, &ends.end])
+                .flat_map(Edge::vertices)
             {
                 around.entry(vertex).or_default().insert(face);
             }
@@ -121,18 +87,14 @@ impl<'a> Records<'a> {
             faces,
             edges,
             beside,
-            ends,
             around,
-            edge_by_id,
-            curves,
-            vertices,
-            points,
+            topology,
         }
     }
 
     fn entity(&self, lists: &[&[i64]]) -> Option<EntityRef> {
         match lists {
-            [list] => one(self.faces(list).iter().copied())
+            [list] => sole(self.faces(list).iter().copied())
                 .cloned()
                 .map(EntityRef::Face),
             [first, second, ends @ ..] => {
@@ -141,7 +103,7 @@ impl<'a> Records<'a> {
                     let (start, end) = (self.faces(start), self.faces(end));
                     edges.retain(|edge| self.ends_at(edge, start, end));
                 }
-                one(edges.into_iter()).cloned().map(EntityRef::Edge)
+                sole(edges).cloned().map(EntityRef::Edge)
             }
             [] => None,
         }
@@ -157,8 +119,7 @@ impl<'a> Records<'a> {
                 let &[one, other] = faces.as_slice() else {
                     return false;
                 };
-                first.contains(&one) && second.contains(&other)
-                    || first.contains(&other) && second.contains(&one)
+                same_ends([first, second], [&one, &other], <[&FaceId]>::contains)
             })
         };
         first
@@ -170,26 +131,27 @@ impl<'a> Records<'a> {
             .collect()
     }
 
+    fn ends(&self, edge: &EdgeId) -> Option<&'a EdgeEnds> {
+        self.topology.edges(edge.as_str())?.ends.as_ref()
+    }
+
     fn ends_at(&self, edge: &EdgeId, first: &[&FaceId], second: &[&FaceId]) -> bool {
         let meets = |vertex: &VertexId, faces: &[&FaceId]| {
             self.around
                 .get(vertex)
                 .is_some_and(|around| faces.iter().any(|face| around.contains(face)))
         };
-        self.ends.get(edge).is_some_and(|ends| {
-            let (start, end) = (&ends.start, &ends.end);
-            meets(start, first) && meets(end, second) || meets(start, second) && meets(end, first)
-        })
+        self.ends(edge)
+            .is_some_and(|ends| same_ends([&ends.start, &ends.end], [first, second], meets))
     }
 
-    fn corner(&self, state: &HeldState, edge: &EdgeId) -> Result<Option<Corner>, ResourceLimit> {
+    fn corner(&self, edge: &EdgeId) -> Result<Option<Corner>, ResourceLimit> {
         let Some(&[first, second]) = self.beside.get(edge).map(Vec::as_slice) else {
             return Ok(None);
         };
         let normal = |id: &FaceId| {
-            let face = state.records.faces.iter().find(|face| &face.id == id)?;
-            let mut surfaces = state.records.surfaces.iter();
-            let surface = surfaces.find(|surface| surface.id == face.surface)?;
+            let face = self.topology.faces(id.as_str())?;
+            let surface = self.topology.surfaces(face.surface.as_str())?;
             match Carrier::of(surface.geometry.solved()?)? {
                 Carrier::Plane { normal, .. } => Some(normal),
                 Carrier::Cylinder { .. } => None,
@@ -222,7 +184,7 @@ impl<'a> Records<'a> {
         let edges = self.between(self.faces(first), self.faces(second));
         let vertices = edges
             .iter()
-            .filter_map(|edge| self.ends.get(edge))
+            .filter_map(|edge| self.ends(edge))
             .flat_map(|ends| [&ends.start, &ends.end])
             .filter(|vertex| {
                 self.around
@@ -230,16 +192,16 @@ impl<'a> Records<'a> {
                     .is_some_and(|around| end.iter().any(|face| around.contains(face)))
             })
             .collect::<HashSet<_>>();
-        one(vertices.into_iter())
+        sole(vertices)
     }
 
     fn vertex_point(&self, vertex: &VertexId) -> Option<FinitePoint3> {
-        let point_id = &self.vertices.get(vertex)?.point;
-        self.points.get(point_id).copied()
+        let vertex = self.topology.vertices(vertex.as_str())?;
+        Some(self.topology.points(vertex.point.as_str())?.position())
     }
 
     fn edge_witness(&self, edge_id: &EdgeId) -> Result<Option<Witness>, ResourceLimit> {
-        let Some(edge) = self.edge_by_id.get(edge_id) else {
+        let Some(edge) = self.topology.edges(edge_id.as_str()) else {
             return Ok(None);
         };
         let endpoints = edge.ends.as_ref().and_then(|ends| {
@@ -248,7 +210,9 @@ impl<'a> Records<'a> {
                 self.vertex_point(&ends.end)?,
             ])
         });
-        let curve = edge.curve().and_then(|id| self.curves.get(id).copied());
+        let curve = edge
+            .curve()
+            .and_then(|id| self.topology.curves(id.as_str()));
         let mut witness = Witness::of_edge(edge, curve, endpoints)?;
         witness.curves = curve
             .and_then(|curve| curve.geometry.solved())
@@ -259,16 +223,13 @@ impl<'a> Records<'a> {
     }
 }
 
-fn one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
-    items.next().filter(|_| items.next().is_none())
-}
-
 pub(super) fn has_source_geometry(witness: &Witness) -> bool {
     !witness.curves.is_empty() || (witness.point.is_some() && witness.endpoints.is_some())
 }
 
 pub(super) struct Resolution {
     pub(super) resolved: Option<(FeatureOperation, Vec<FieldName>)>,
+    pub(super) geometry_only: Option<(FeatureOperation, Vec<FieldName>)>,
     pub(super) blend_unavailable: Vec<&'static str>,
     pub(super) corners: Vec<Corner>,
 }
@@ -289,6 +250,7 @@ pub(super) fn resolve_operation(
     };
     let mut resolution = Resolution {
         resolved: None,
+        geometry_only: None,
         blend_unavailable: Vec::new(),
         corners: Vec::new(),
     };
@@ -298,6 +260,7 @@ pub(super) fn resolve_operation(
         };
         resolution.corners = corners;
     }
+    let stated = operation;
     let mut operation = operation.clone();
     let mut starts = chain_starts(&mut operation)
         .into_iter()
@@ -322,8 +285,101 @@ pub(super) fn resolve_operation(
             .blend_unavailable
             .extend(resolve.unavailable(pick));
     }
-    resolution.resolved = resolve.stated.then_some((operation, derived));
+    if resolve.stated {
+        if resolve.derived {
+            resolution.geometry_only = geometry_only(ctx, stated, &mut operation)?;
+        }
+        resolution.resolved = Some((operation, derived));
+    }
     Ok(resolution)
+}
+
+/// Copies only added witness geometry onto the operation as it was stated.
+fn geometry_only(
+    ctx: &DecodeContext<'_>,
+    stated: &FeatureOperation,
+    resolved: &mut FeatureOperation,
+) -> Result<Option<(FeatureOperation, Vec<FieldName>)>, CodecError> {
+    #[derive(Default)]
+    struct Witnesses(VecDeque<Option<Witness>>);
+
+    impl VisitMut for Witnesses {
+        fn selection<O: MemberOrder>(
+            &mut self,
+            selection: &mut Selection<O>,
+        ) -> Result<(), CodecError> {
+            each_member(selection, |pick| {
+                self.0.push_back(pick.witness.clone());
+                Ok(())
+            })
+        }
+    }
+
+    struct Geometry {
+        witnesses: Witnesses,
+        changed: bool,
+    }
+
+    impl VisitMut for Geometry {
+        fn selection<O: MemberOrder>(
+            &mut self,
+            selection: &mut Selection<O>,
+        ) -> Result<(), CodecError> {
+            each_member(selection, |pick| {
+                let witness = self.witnesses.0.pop_front().ok_or_else(|| {
+                    CodecError::malformed("resolved selection differs from the stated selection")
+                })?;
+                if pick.witness.is_none() && witness.is_some() {
+                    pick.witness = witness;
+                    self.changed = true;
+                }
+                Ok(())
+            })
+        }
+    }
+
+    let mut witnesses = Witnesses::default();
+    resolved.walk_mut(ctx, &mut witnesses)?;
+    let mut geometry = Geometry {
+        witnesses,
+        changed: false,
+    };
+    let mut operation = stated.clone();
+    operation.walk_mut(ctx, &mut geometry)?;
+    if !geometry.witnesses.0.is_empty() {
+        return Err(CodecError::malformed(
+            "resolved selection differs from the stated selection",
+        ));
+    }
+    if !geometry.changed {
+        return Ok(None);
+    }
+    let before = json::to_value(stated).map_err(CodecError::malformed)?;
+    let after = json::to_value(&operation).map_err(CodecError::malformed)?;
+    let mut derived = Vec::new();
+    witness_paths(&before, &after, "definition.operation", &mut derived);
+    Ok(Some((operation, derived)))
+}
+
+fn witness_paths(before: &Value, after: &Value, at: &str, paths: &mut Vec<FieldName>) {
+    match after {
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                witness_paths(&before[index], item, &format!("{at}.{index}"), paths);
+            }
+        }
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                let path = format!("{at}.{name}");
+                if name == "witness" && before.get(name).is_none() {
+                    paths.extend(FieldName::try_from(path));
+                } else {
+                    witness_paths(&before[name], field, &path, paths);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The corner selection of a break corner.
@@ -537,6 +593,9 @@ impl<'a> Resolve<'a> {
 
     /// Why the state gives no source geometry of the edge that `pick` names.
     fn unavailable(&self, pick: &Picked) -> Option<&'static str> {
+        if pick.witness.as_ref().is_some_and(has_source_geometry) {
+            return None;
+        }
         match pick.resolved.as_deref() {
             None => Some(self.diagnose_unresolved(pick)),
             Some([EntityRef::Edge(edge)]) => {
@@ -569,7 +628,7 @@ impl<'a> Resolve<'a> {
 
     fn diagnose_edge_witness(&self, edge_id: &EdgeId) -> &'static str {
         let records = self.records();
-        let Some(edge) = records.edge_by_id.get(edge_id) else {
+        let Some(edge) = records.topology.edges(edge_id.as_str()) else {
             return "the resolved edge is not in the stored input state";
         };
         let curve_id = match &edge.carrier {
@@ -578,7 +637,7 @@ impl<'a> Resolve<'a> {
                 return "the resolved edge carries no curve";
             }
         };
-        let Some(curve) = records.curves.get(curve_id).copied() else {
+        let Some(curve) = records.topology.curves(curve_id.as_str()) else {
             return "the resolved edge's carrier curve is not in the stored input state";
         };
         if curve.geometry.solved().is_none() {
@@ -602,10 +661,10 @@ impl<'a> Resolve<'a> {
                 return Ok(None);
             };
             let edges = records.between(records.faces(first), records.faces(second));
-            let Some(edge) = one(edges.into_iter()) else {
+            let Some(edge) = sole(edges) else {
                 return Ok(None);
             };
-            corners.push(records.corner(self.state, edge)?);
+            corners.push(records.corner(edge)?);
         }
         Ok(Some(
             corners

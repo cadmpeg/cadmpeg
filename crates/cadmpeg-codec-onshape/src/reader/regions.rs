@@ -9,11 +9,13 @@ use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::regions::Arrangement;
-use cadmpeg_ir::math::planar::ray_crosses;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::planar::segment::angle_in_sweep;
+use cadmpeg_ir::math::planar::{circle_intersections, circle_touch, ray_crosses};
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::math::Point2;
 
-use super::intersection::ROUNDOFF_FACTOR;
+use super::intersection::{coordinate_roundoff, extent, ROUNDOFF};
 use super::selection::{Profile, RingUse, TrimmedRegion};
 use super::sketch::{self, SolvedEntity, SolvedSketch};
 use super::{id, query, rows, text, topology, Mapping};
@@ -854,8 +856,7 @@ fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mappi
             budget.work(1)?;
             for point in [edge.a, edge.b] {
                 let value = dot(point, axis);
-                let scale = low.abs().max(high.abs()).max(value.abs()).max(1.0);
-                let roundoff = ROUNDOFF_FACTOR * f64::EPSILON * scale;
+                let roundoff = coordinate_roundoff([low, high, value]);
                 if value < low - roundoff || value > high + roundoff {
                     return Ok(true);
                 }
@@ -1155,8 +1156,6 @@ fn close_boundary(
     Ok(true)
 }
 
-const TURN_ROUNDOFF: f64 = ROUNDOFF_FACTOR * f64::EPSILON;
-
 fn walk_boundary(
     edges: &mut Vec<Edge>,
     solved: &SolvedSketch,
@@ -1252,14 +1251,13 @@ fn walk_boundary(
             let back = [previous[0] - at[0], previous[1] - at[1]];
             let ahead = [far[0] - at[0], far[1] - at[1]];
             if dot(back, ahead) > 0.0
-                && cross(back, ahead).abs()
-                    <= TURN_ROUNDOFF * distance(at, previous) * distance(at, far)
+                && cross(back, ahead).abs() <= ROUNDOFF * distance(at, previous) * distance(at, far)
             {
                 continue;
             }
             let turn = (heading(at, previous) - heading(at, far)).rem_euclid(std::f64::consts::TAU);
             if leaving.iter().any(|(other, _, other_far)| {
-                (other - turn).abs() <= TURN_ROUNDOFF && distance(*other_far, far) <= roundoff
+                (other - turn).abs() <= ROUNDOFF && distance(*other_far, far) <= roundoff
             }) {
                 continue;
             }
@@ -1273,7 +1271,7 @@ fn walk_boundary(
         }
         if leaving
             .iter()
-            .any(|other| !std::ptr::eq(other, next) && (other.0 - next.0).abs() <= TURN_ROUNDOFF)
+            .any(|other| !std::ptr::eq(other, next) && (other.0 - next.0).abs() <= ROUNDOFF)
         {
             return Ok(false);
         }
@@ -1437,7 +1435,7 @@ fn interior_line_trees(
     roundoff: f64,
     budget: &mut Budget,
 ) -> Mapping<bool> {
-    let mut vertices: Vec<[f64; 2]> = Vec::new();
+    let mut vertices = PointGrid::<_, 2>::new(roundoff);
     let mut segments = BTreeSet::new();
     budget.work(curves.len().checked_mul(curves.len()).ok_or(BUDGET_LOSS)?)?;
     for line in curves {
@@ -1451,56 +1449,36 @@ fn interior_line_trees(
             continue;
         }
         let delta = [line.b[0] - line.a[0], line.b[1] - line.a[1]];
-        for pair in line_cuts(line, curves, [], roundoff)?.windows(2) {
+        let cuts = line_cuts(line, curves, [], roundoff)?;
+        for (&from, &to) in cuts.iter().zip(cuts.iter().skip(1)) {
             let at = |t: f64| [line.a[0] + t * delta[0], line.a[1] + t * delta[1]];
-            let mid = at(f64::midpoint(pair[0], pair[1]));
+            let mid = at(f64::midpoint(from, to));
             if on_boundary(mid) || !inside(mid) {
                 continue;
             }
-            let mut ends = Vec::new();
-            for t in pair {
-                let p = at(*t);
-                budget.work(vertices.len().max(1))?;
-                let index = match vertices.iter().position(|v| distance(*v, p) <= roundoff) {
-                    Some(i) => i,
-                    None => {
-                        vertices.push(p);
-                        vertices.len() - 1
-                    }
-                };
-                ends.push(index);
-            }
-            let [a, b] = ends.as_slice() else {
-                return Err(BUDGET_LOSS.into());
-            };
+            budget.work(1)?;
+            let [a, b] = [from, to].map(|t| vertices.weld(at(t)));
             if a != b {
-                segments.insert(((*a).min(*b), (*a).max(*b)));
+                segments.insert((a.min(b), a.max(b)));
             }
         }
     }
-    let mut parent: Vec<_> = (0..vertices.len()).collect();
+    let vertices = vertices.points();
+    budget.work(vertices.len() + segments.len())?;
+    let mut parents: Vec<_> = (0..vertices.len()).collect();
     for &(a, b) in &segments {
-        let old = parent[b];
-        let new = parent[a];
-        budget.work(parent.len())?;
-        for root in &mut parent {
-            if *root == old {
-                *root = new;
-            }
+        // An edge within one tree closes a loop.
+        if disjoint_set::root(&mut parents, a) == disjoint_set::root(&mut parents, b) {
+            return Ok(false);
         }
+        disjoint_set::union(&mut parents, a, b);
     }
-    let mut counts = BTreeMap::<usize, (usize, usize, usize)>::new();
-    for (i, p) in vertices.iter().enumerate() {
-        let row = counts.entry(parent[i]).or_default();
-        row.0 += 1;
-        row.2 += usize::from(on_boundary(*p));
-    }
-    for &(a, _) in &segments {
-        counts.entry(parent[a]).or_default().1 += 1;
-    }
-    Ok(counts
-        .values()
-        .all(|&(v, e, attachments)| e < v && attachments <= 1))
+    let mut attached = BTreeSet::new();
+    Ok(vertices
+        .iter()
+        .enumerate()
+        .filter(|(_, at)| on_boundary(**at))
+        .all(|(index, _)| attached.insert(disjoint_set::root(&mut parents, index))))
 }
 
 fn vertex_order(vertex: &Value) -> Mapping<Option<usize>> {
@@ -1859,8 +1837,8 @@ fn conic_interval(
     };
     let clockwise = geometry.get("clockwise").and_then(Value::as_bool) == Some(true);
     let sign = if clockwise { -1.0 } else { 1.0 };
-    let coord_extent = cx.abs().max(cy.abs()).max(major.max(minor)).max(1.0);
-    let angular_tol = ROUNDOFF_FACTOR * f64::EPSILON * (1.0 + coord_extent / major.min(minor));
+    let coord_extent = extent([cx, cy, major, minor]);
+    let angular_tol = ROUNDOFF * (1.0 + coord_extent / major.min(minor));
     let [data] = rows(edge, "disambiguationData")? else {
         return Err(refused.into());
     };
@@ -1909,8 +1887,7 @@ fn conic_interval(
             let norm_v = (-angle.sin() * dx + angle.cos() * dy) / minor;
             let residual = (norm_u * norm_u + norm_v * norm_v - 1.0).abs();
             if !residual.is_finite()
-                || residual
-                    > ROUNDOFF_FACTOR * f64::EPSILON * (1.0 + coord_extent / major.min(minor))
+                || residual > ROUNDOFF * (1.0 + coord_extent / major.min(minor))
             {
                 return Err(
                     "the sketch-region intersection is not a solved ellipse endpoint".into(),
@@ -1922,7 +1899,7 @@ fn conic_interval(
             let line_start = chord.at("start")?;
             let line_end = chord.at("end")?;
             if distance([line_start.u, line_start.v], [line_end.u, line_end.v])
-                <= ROUNDOFF_FACTOR * f64::EPSILON * coord_extent
+                <= ROUNDOFF * coord_extent
             {
                 project_ellipse([line_start.u, line_start.v])?;
                 vec![[line_start.u, line_start.v]]
@@ -2059,9 +2036,8 @@ fn conic_interval(
         return Err("the sketch-region intersection interval is ambiguous".into());
     }
     let axes = EllipseAxes {
-        angle,
-        radii: [major, minor],
         range: Some([start, end]),
+        ..EllipseAxes::new(angle, [major, minor])
     };
     Ok(axes.major_first().range.unwrap_or([start, end]))
 }
@@ -2395,8 +2371,7 @@ fn trig_bounds(c: f64, s: f64, [from, to]: [f64; 2]) -> [f64; 2] {
     }
     let mut low = a.min(b);
     let mut high = a.max(b);
-    let tolerance =
-        ROUNDOFF_FACTOR * f64::EPSILON * from.abs().max(to.abs()).max(std::f64::consts::TAU);
+    let tolerance = ROUNDOFF * from.abs().max(to.abs()).max(std::f64::consts::TAU);
     let phase = s.atan2(c);
     for (angle, maximum) in [(phase, true), (phase + std::f64::consts::PI, false)] {
         let offset = (angle - from).rem_euclid(std::f64::consts::TAU);
@@ -2414,19 +2389,14 @@ fn trig_bounds(c: f64, s: f64, [from, to]: [f64; 2]) -> [f64; 2] {
 fn separated(a: &Edge, b: &Edge) -> Mapping<bool> {
     let ca = a.conic()?;
     let cb = b.conic()?;
-    let scale =
-        a.a.into_iter()
-            .chain(a.b)
-            .chain(b.a)
-            .chain(b.b)
-            .chain(
-                ca.into_iter()
-                    .chain(cb)
-                    .flat_map(|c| c.center.into_iter().chain(c.radii)),
-            )
-            .map(f64::abs)
-            .fold(1.0_f64, f64::max);
-    let roundoff = ROUNDOFF_FACTOR * f64::EPSILON * scale;
+    let conics = ca.into_iter().chain(cb);
+    let scale = extent(
+        [a.a, a.b, b.a, b.b]
+            .into_iter()
+            .chain(conics.flat_map(|c| [c.center, c.radii]))
+            .flatten(),
+    );
+    let roundoff = ROUNDOFF * scale;
     for axis in [
         Some([1.0, 0.0]),
         Some([0.0, 1.0]),
@@ -2457,8 +2427,7 @@ fn separated(a: &Edge, b: &Edge) -> Mapping<bool> {
         let qa = dot(delta, delta);
         let qb = 2.0 * dot(offset, delta);
         let qc = dot(offset, offset) - 1.0;
-        let uncertainty = ROUNDOFF_FACTOR
-            * f64::EPSILON
+        let uncertainty = ROUNDOFF
             * (qb * qb + 4.0 * qa * qc.abs()).max(1.0)
             * (1.0 + scale / conic.radii[0].min(conic.radii[1]));
         if (qb * qb - 4.0 * qa * qc).abs() <= uncertainty {
@@ -2478,10 +2447,8 @@ fn separated(a: &Edge, b: &Edge) -> Mapping<bool> {
             && (ca.radii[1] - cb.radii[1]).abs() <= roundoff;
         let both_circular = circular(ca) && circular(cb);
         let same_axis = both_circular
-            || (ca.axis[0] - cb.axis[0]).hypot(ca.axis[1] - cb.axis[1])
-                <= ROUNDOFF_FACTOR * f64::EPSILON
-            || (ca.axis[0] + cb.axis[0]).hypot(ca.axis[1] + cb.axis[1])
-                <= ROUNDOFF_FACTOR * f64::EPSILON;
+            || (ca.axis[0] - cb.axis[0]).hypot(ca.axis[1] - cb.axis[1]) <= ROUNDOFF
+            || (ca.axis[0] + cb.axis[0]).hypot(ca.axis[1] + cb.axis[1]) <= ROUNDOFF;
         if same_center && same_radii && same_axis {
             return Ok(false);
         }
@@ -2491,7 +2458,7 @@ fn separated(a: &Edge, b: &Edge) -> Mapping<bool> {
         let db = [b.b[0] - b.a[0], b.b[1] - b.a[1]];
         let da_len = da[0].hypot(da[1]);
         let db_len = db[0].hypot(db[1]);
-        if cross(da, db).abs() <= ROUNDOFF_FACTOR * f64::EPSILON * da_len * db_len {
+        if cross(da, db).abs() <= ROUNDOFF * da_len * db_len {
             return Ok(false);
         }
     }
@@ -2514,7 +2481,7 @@ fn conic_separated(edge: &Edge, source: Conic, target: Conic, scale: f64) -> boo
     let [l2, h2] = trig_bounds(c2, s2, [2.0 * from, 2.0 * to]);
     let [major, minor] = target.radii;
     let magnitude = (constant.abs() + c1.hypot(s1) + c2.hypot(s2)).max(1.0);
-    let tolerance = ROUNDOFF_FACTOR * f64::EPSILON * magnitude * (1.0 + scale / major.min(minor));
+    let tolerance = ROUNDOFF * magnitude * (1.0 + scale / major.min(minor));
     let low = constant + l1 + l2;
     let high = constant + h1 + h2;
     [low, high, tolerance].iter().all(|v| v.is_finite())
@@ -2537,7 +2504,7 @@ fn on_curve(edge: &Edge, point: [f64; 2]) -> Mapping<bool> {
     }
     let [u, v] = conic.normalize([point[0] - conic.center[0], point[1] - conic.center[1]]);
     let [start, end] = edge.range;
-    let roundoff = ROUNDOFF_FACTOR * f64::EPSILON * std::f64::consts::TAU;
+    let roundoff = ROUNDOFF * std::f64::consts::TAU;
     Ok(angle_in_sweep(v.atan2(u), start, end, roundoff))
 }
 
@@ -2602,11 +2569,10 @@ fn contacts(a: &Edge, b: &Edge) -> Mapping<Vec<[f64; 2]>> {
 
 fn circular(conic: Conic) -> bool {
     let [a, b] = conic.radii;
-    (a - b).abs() <= ROUNDOFF_FACTOR * f64::EPSILON * (a + b)
+    (a - b).abs() <= ROUNDOFF * (a + b)
 }
 
 fn tangent_contact(first: &Edge, second: &Edge) -> Mapping<Option<[f64; 2]>> {
-    let roundoff = ROUNDOFF_FACTOR * f64::EPSILON;
     match (first.conic()?, second.conic()?) {
         (Some(conic), None) | (None, Some(conic)) => {
             let line = if first.conic()?.is_none() {
@@ -2625,7 +2591,7 @@ fn tangent_contact(first: &Edge, second: &Edge) -> Mapping<Option<[f64; 2]>> {
             let normal_distance = cross(offset, delta).abs() / length.sqrt();
             if !t.is_finite()
                 || !normal_distance.is_finite()
-                || (normal_distance - 1.0).abs() > roundoff * (normal_distance + 1.0)
+                || (normal_distance - 1.0).abs() > ROUNDOFF * (normal_distance + 1.0)
             {
                 return Err(
                     "the stored tangent constraint contradicts its line and conic carriers".into(),
@@ -2637,33 +2603,72 @@ fn tangent_contact(first: &Edge, second: &Edge) -> Mapping<Option<[f64; 2]>> {
             ]))
         }
         (Some(ca), Some(cb)) if circular(ca) && circular(cb) => {
-            let delta = [cb.center[0] - ca.center[0], cb.center[1] - ca.center[1]];
-            let center_distance = delta[0].hypot(delta[1]);
-            let first_radius = ca.radii[0];
-            let second_radius = cb.radii[0];
-            if center_distance == 0.0 || !center_distance.is_finite() {
-                return Err("the stored tangent circles have no distinct finite centers".into());
-            }
-            let tolerance = roundoff * (center_distance + first_radius + second_radius);
-            let external = (center_distance - first_radius - second_radius).abs() <= tolerance;
-            let internal =
-                (center_distance - (first_radius - second_radius).abs()).abs() <= tolerance;
-            if external == internal {
-                return Err("the stored tangent constraint contradicts its circle carriers".into());
-            }
-            let along = if external || first_radius > second_radius {
-                first_radius
-            } else {
-                -first_radius
-            };
-            Ok(Some([
-                ca.center[0] + along * delta[0] / center_distance,
-                ca.center[1] + along * delta[1] / center_distance,
-            ]))
+            let [a, b] = [ca, cb].map(|conic| Point2::from(conic.center));
+            let [first_radius, second_radius] = [ca, cb].map(|conic| conic.radii[0]);
+            let tolerance =
+                ROUNDOFF * ((b.u - a.u).hypot(b.v - a.v) + first_radius + second_radius);
+            circle_touch(a, first_radius, b, second_radius, tolerance)
+                .map(|point| Some((*point.as_raw()).into()))
+                .ok_or_else(|| {
+                    "the stored tangent constraint contradicts its circle carriers".into()
+                })
         }
-        _ => Ok(None),
+        (Some(ca), Some(cb)) => Ok(conic_contact(ca, cb)),
+        (None, None) => Ok(None),
     }
 }
+
+/// The one point at which two conics touch. In the frame in which `round` is
+/// the unit circle, it is the point of `other` whose distance to the center is
+/// stationary and one. A gap beyond roundoff and a second touch prove no single
+/// contact: the intersections of the two carriers decide then.
+fn conic_contact(round: Conic, other: Conic) -> Option<[f64; 2]> {
+    let (cosine, sine) = other.vectors();
+    let offset = [
+        other.center[0] - round.center[0],
+        other.center[1] - round.center[1],
+    ];
+    let [c, u, v] = [offset, cosine, sine].map(|vector| round.normalize(vector));
+    let (cu, cv, uv, swell) = (dot(c, u), dot(c, v), dot(u, v), dot(v, v) - dot(u, u));
+    let noise = ROUNDOFF * (cu.abs() + cv.abs() + dot(u, u) + dot(v, v));
+    // tan(angle / 2) omits the angle pi, where the leading coefficient is zero.
+    let seam = (uv - cv).abs() <= noise;
+    let leading = if seam { 0.0 } else { uv - cv };
+    let stationary = [
+        uv + cv,
+        2.0 * (swell - cu),
+        -6.0 * uv,
+        -2.0 * (swell + cu),
+        leading,
+    ];
+    let mut angles: Vec<_> = super::intersection::roots(&stationary)
+        .ok()?
+        .into_iter()
+        .map(|t| 2.0 * t.atan())
+        .collect();
+    angles.extend(seam.then_some(std::f64::consts::PI));
+    let extent = round
+        .center
+        .into_iter()
+        .chain(other.center)
+        .chain(other.radii);
+    let slack = parameter_slack(extent, round.radii[0].min(round.radii[1]));
+    let touches = |angle: &f64| {
+        let (sin, cos) = angle.sin_cos();
+        let from_center = (c[0] + u[0] * cos + v[0] * sin).hypot(c[1] + u[1] * cos + v[1] * sin);
+        (from_center - 1.0).abs() <= slack
+    };
+    angles.retain(touches);
+    let [angle] = angles.as_slice() else {
+        return None;
+    };
+    let (sin, cos) = angle.sin_cos();
+    Some([
+        other.center[0] + cosine[0] * cos + sine[0] * sin,
+        other.center[1] + cosine[1] * cos + sine[1] * sin,
+    ])
+}
+
 fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> {
     let candidates = match (first.conic()?, second.conic()?) {
         (None, None) => {
@@ -2672,15 +2677,8 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
             let offset = [second.a[0] - first.a[0], second.a[1] - first.a[1]];
             let da_len = da[0].hypot(da[1]);
             let db_len = db[0].hypot(db[1]);
-            let scale = first
-                .a
-                .into_iter()
-                .chain(first.b)
-                .chain(second.a)
-                .chain(second.b)
-                .map(f64::abs)
-                .fold(1.0_f64, f64::max);
-            let roundoff = ROUNDOFF_FACTOR * f64::EPSILON * scale;
+            let ends = [first.a, first.b, second.a, second.b];
+            let roundoff = coordinate_roundoff(ends.into_iter().flatten());
             let determinant = cross(da, db);
             let first_numerator = cross(offset, db);
             let second_numerator = cross(offset, da);
@@ -2690,7 +2688,7 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
             {
                 return Err("the analytic line intersection exceeds the finite range".into());
             }
-            if determinant.abs() <= ROUNDOFF_FACTOR * f64::EPSILON * da_len * db_len {
+            if determinant.abs() <= ROUNDOFF * da_len * db_len {
                 if da_len > 0.0 && cross(offset, da).abs() <= roundoff * da_len {
                     return Err("the analytic boundary lines overlap or touch".into());
                 }
@@ -2704,8 +2702,8 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
                     );
                 }
                 let conditioning = 1.0 + offset[0].hypot(offset[1]) / determinant.abs();
-                let slack_t = ROUNDOFF_FACTOR * f64::EPSILON * conditioning * db[0].hypot(db[1]);
-                let slack_u = ROUNDOFF_FACTOR * f64::EPSILON * conditioning * da[0].hypot(da[1]);
+                let slack_t = ROUNDOFF * conditioning * db[0].hypot(db[1]);
+                let slack_u = ROUNDOFF * conditioning * da[0].hypot(da[1]);
                 if (-slack_t..=1.0 + slack_t).contains(&t)
                     && (-slack_u..=1.0 + slack_u).contains(&u)
                 {
@@ -2724,7 +2722,7 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
             let offset =
                 conic.normalize([line.a[0] - conic.center[0], line.a[1] - conic.center[1]]);
             let delta = conic.normalize([line.b[0] - line.a[0], line.b[1] - line.a[1]]);
-            let slack = ROUNDOFF_FACTOR * f64::EPSILON;
+            let slack = ROUNDOFF;
             super::intersection::roots(&[
                 dot(offset, offset) - 1.0,
                 2.0 * dot(offset, delta),
@@ -2739,6 +2737,14 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
                 ]
             })
             .collect()
+        }
+        (Some(ca), Some(cb)) if circular(ca) && circular(cb) => {
+            circle_intersections(ca.center.into(), ca.radii[0], cb.center.into(), cb.radii[0])
+                .ok_or("the analytic intersection carriers coincide")?
+                .into_iter()
+                .flatten()
+                .map(|point| (*point.as_raw()).into())
+                .collect()
         }
         (Some(source), Some(target)) => {
             let offset = target.normalize([
@@ -2775,10 +2781,7 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
                 coefficients.push(xs + ys - unit);
                 scale = scale.max(xs.abs() + ys.abs() + unit);
             }
-            if coefficients
-                .iter()
-                .all(|c| c.abs() <= ROUNDOFF_FACTOR * f64::EPSILON * scale)
-            {
+            if coefficients.iter().all(|c| c.abs() <= ROUNDOFF * scale) {
                 return Err("the analytic intersection carriers coincide".into());
             }
             let at = |angle: f64| {
@@ -2790,8 +2793,7 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
             // tan(theta/2) omits theta=pi. The leading coefficient is the value of
             // that chart seam; a seam within roundoff of zero is zero.
             let seam = dot([x[2], y[2]], [x[2], y[2]]) - 1.0;
-            let on_seam = seam.abs()
-                <= ROUNDOFF_FACTOR * f64::EPSILON * (dot([x[2], y[2]], [x[2], y[2]]) + 1.0);
+            let on_seam = seam.abs() <= ROUNDOFF * (dot([x[2], y[2]], [x[2], y[2]]) + 1.0);
             if on_seam {
                 coefficients[4] = 0.0;
             }
@@ -2809,11 +2811,7 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
 }
 
 fn parameter_slack(coordinates: impl IntoIterator<Item = f64>, length: f64) -> f64 {
-    let extent = coordinates
-        .into_iter()
-        .map(f64::abs)
-        .fold(1.0_f64, f64::max);
-    ROUNDOFF_FACTOR * f64::EPSILON * (1.0 + extent / length)
+    ROUNDOFF * (1.0 + extent(coordinates) / length)
 }
 
 fn cross([a, b]: [f64; 2], [c, d]: [f64; 2]) -> f64 {
@@ -2825,13 +2823,7 @@ fn distance([a, b]: [f64; 2], [c, d]: [f64; 2]) -> f64 {
 }
 
 fn boundary_roundoff(edges: &[Edge]) -> f64 {
-    ROUNDOFF_FACTOR
-        * f64::EPSILON
-        * edges
-            .iter()
-            .flat_map(|e| e.a.into_iter().chain(e.b))
-            .map(f64::abs)
-            .fold(1.0_f64, f64::max)
+    coordinate_roundoff(edges.iter().flat_map(|e| e.a.into_iter().chain(e.b)))
 }
 fn region(mut edges: Vec<Edge>) -> Mapping<TrimmedRegion> {
     let roundoff = boundary_roundoff(&edges);
@@ -2973,10 +2965,8 @@ fn endpoint_contact(first: &Edge, second: &Edge, roundoff: f64) -> Mapping<bool>
                 && (ca.radii[1] - cb.radii[1]).abs() <= roundoff;
             let both_circular = circular(ca) && circular(cb);
             let same_axis = both_circular
-                || (ca.axis[0] - cb.axis[0]).hypot(ca.axis[1] - cb.axis[1])
-                    <= ROUNDOFF_FACTOR * f64::EPSILON
-                || (ca.axis[0] + cb.axis[0]).hypot(ca.axis[1] + cb.axis[1])
-                    <= ROUNDOFF_FACTOR * f64::EPSILON;
+                || (ca.axis[0] - cb.axis[0]).hypot(ca.axis[1] - cb.axis[1]) <= ROUNDOFF
+                || (ca.axis[0] + cb.axis[0]).hypot(ca.axis[1] + cb.axis[1]) <= ROUNDOFF;
             if !(same_center && same_radii && same_axis) || first.closed || second.closed {
                 return Ok(intersections(first, second)?.into_iter().all(endpoint));
             }
@@ -2984,13 +2974,13 @@ fn endpoint_contact(first: &Edge, second: &Edge, roundoff: f64) -> Mapping<bool>
             let a_span = first.range[1] - first.range[0];
             let b_span = second.range[1] - second.range[0];
             let offset = (second.range[0] - first.range[0]).rem_euclid(tau);
-            let tolerance = ROUNDOFF_FACTOR * f64::EPSILON * tau;
+            let tolerance = ROUNDOFF * tau;
             Ok(offset >= a_span - tolerance && offset + b_span <= tau + tolerance)
         }
     }
 }
 fn ray_heights(y: f64, ay: f64, by: f64) -> (f64, f64) {
-    let tolerance = ROUNDOFF_FACTOR * f64::EPSILON * ay.abs().max(by.abs()).max(y.abs()).max(1.0);
+    let tolerance = coordinate_roundoff([ay, by, y]);
     let height = |v: f64| {
         if (v - y).abs() <= tolerance {
             0.0
@@ -3189,12 +3179,7 @@ fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) ->
         }
     }
     attach_tangencies(sketch, &mut edges, sketches, budget)?;
-    let scale = edges
-        .iter()
-        .flat_map(|e| e.a.into_iter().chain(e.b))
-        .map(f64::abs)
-        .fold(1.0_f64, f64::max);
-    let roundoff = ROUNDOFF_FACTOR * f64::EPSILON * scale;
+    let roundoff = boundary_roundoff(&edges);
     edges.reverse();
     budget.work(edges.len())?;
     let mut points = PointGrid::<_, 2>::new(roundoff);

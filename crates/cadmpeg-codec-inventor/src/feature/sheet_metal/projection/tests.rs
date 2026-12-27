@@ -98,14 +98,12 @@ fn nodes(items: &[HistoryItem<'_>]) -> Vec<Node> {
 pub(in crate::feature::sheet_metal) fn label(
     ordinal: u32,
     owner: u32,
-    class: crate::feature::ClassId,
+    class: crate::label::ClassId,
     participants: &[u32],
 ) -> PmDcFeatureLabel {
-    use crate::{
-        feature::{PmDcFeatureLabelPayload, PmDcLinkedHeader},
-        record_identity::{Located, RecordTypeId},
-        test_support::sheet_metal::{list, reference},
-    };
+    use crate::label::{PmDcFeatureLabelPayload, PmDcLinkedHeader};
+    use crate::record_identity::{Located, RecordTypeId};
+    use crate::test_support::sheet_metal::{list, reference};
     Located::new(
         PmDcFeatureLabelPayload {
             save_version_major: 29,
@@ -155,7 +153,8 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     let fixture = Fixture::new();
     let plate = attached(&fixture);
     let mut bend = plate.clone();
-    bend.node.id = crate::feature::history_feature_id(&fixture.bend.identity).expect("bend");
+    bend.node.id =
+        crate::record_identity::history_feature_id(&fixture.bend.identity).expect("bend");
     bend.node.record = fixture.bend.id();
     bend.node.ordinal = 2;
     bend.operation = bend_of(&fixture, &plate);
@@ -188,7 +187,7 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
             &ctx,
             &mut items[missing],
             &mut operations,
-            &source_index(&inventory),
+            &records_by_id(&inventory.features),
         )
         .expect("native");
         let mut refusals = Refusals::default();
@@ -230,6 +229,12 @@ fn plate_and_bend_projection_is_all_or_nothing_in_history_order() {
     );
     assert_eq!(plate_notes(&refusals, &nodes(&items), &operations).len(), 1);
 }
+
+/// The selector that `selecting_fixture` lists in its edge item.
+const SELECTED: EdgeKey = EdgeKey {
+    item: 52,
+    source: 61,
+};
 
 fn selecting_fixture() -> Fixture {
     use crate::feature::{PmDcFeaturePropertyKind as Kind, PmDcFeatureReferenceFamily as Family};
@@ -310,7 +315,14 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         refusal(attachment(&fixture.plate, &index, &inventory)),
         Err(PlateRefusal::EdgeName)
     );
-    let key = ("fixture".to_owned(), 61);
+    let key = ("fixture".to_owned(), SELECTED);
+    let other = (
+        "fixture".to_owned(),
+        EdgeKey {
+            item: 99,
+            ..SELECTED
+        },
+    );
     inventory
         .edge_inputs
         .historical_generators
@@ -318,7 +330,7 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
     inventory
         .edge_inputs
         .historical
-        .insert(key.clone(), straight_edge(99, 2.0));
+        .insert(other, straight_edge(2.0));
     assert_eq!(
         refusal(attachment(&fixture.plate, &index, &inventory)),
         Err(PlateRefusal::EdgeName)
@@ -326,7 +338,7 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
     inventory
         .edge_inputs
         .historical
-        .insert(key.clone(), straight_edge(52, 2.0));
+        .insert(key.clone(), straight_edge(2.0));
     inventory.edge_inputs.historical_generators.remove(&key);
     assert_eq!(
         refusal(attachment(&fixture.plate, &index, &inventory)),
@@ -344,16 +356,15 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
     assert_eq!(
         edges,
         [InputEdge {
-            id: historical::edge_id("fixture", 61).expect("edge"),
-            selector: 61,
-            sample: straight_edge(52, 2.0).geometry,
+            selector: SELECTED,
+            sample: straight_edge(2.0).geometry,
         }]
     );
     assert_eq!(native, "inventor:pmdc:feature-property#fixture-10");
     let mut index = index;
     index
         .edge_names
-        .insert(("fixture".to_owned(), 61), Some(named_edge()));
+        .insert(("fixture".to_owned(), SELECTED), Some(named_edge()));
     assert!(matches!(
         refusal(attachment(&fixture.plate, &index, &inventory)),
         Ok(EdgeRead::Generated { .. })
@@ -373,15 +384,15 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     if let Some(Operation::AttachedPlate { attachment, .. }) = &mut plate.operation {
         *attachment = EdgeRead::Historical {
             edges: vec![InputEdge {
-                id: historical::edge_id("fixture", 61).expect("edge"),
-                selector: 61,
+                selector: SELECTED,
                 sample: crate::test_support::records::sample(),
             }],
             native: "inventor:pmdc:feature-property#fixture-10".to_owned(),
         };
     }
     let mut producer = plate.clone();
-    producer.node.id = crate::feature::history_feature_id(&generator.identity).expect("producer");
+    producer.node.id =
+        crate::record_identity::history_feature_id(&generator.identity).expect("producer");
     producer.node.record = generator.id();
     producer.node.ordinal = 0;
     producer.operation = None;
@@ -407,7 +418,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         ..FeatureInventory::default()
     };
     inventory.edge_inputs.historical_generators.insert(
-        ("fixture".to_owned(), 61),
+        ("fixture".to_owned(), SELECTED),
         vec![generator.header.source_index],
     );
     let arena = DecodeArena::new();
@@ -468,7 +479,7 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
     inventory
         .edge_inputs
         .historical_generators
-        .insert(("fixture".to_owned(), 61), vec![u32::MAX]);
+        .insert(("fixture".to_owned(), SELECTED), vec![u32::MAX]);
     let mut unknown = items(true);
     assert_eq!(
         reject_unresolved_inputs(
@@ -515,8 +526,7 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
     if let Some(Operation::AttachedPlate { attachment, .. }) = &mut plate.operation {
         *attachment = EdgeRead::Historical {
             edges: vec![InputEdge {
-                id: historical::edge_id("fixture", 61).expect("edge"),
-                selector: 61,
+                selector: SELECTED,
                 sample: crate::test_support::records::sample(),
             }],
             native: "inventor:pmdc:feature-property#fixture-10".to_owned(),
@@ -530,27 +540,28 @@ fn a_pattern_feature_generates_a_historical_attachment_edge() {
     };
     let generators = &mut inventory.edge_inputs.historical_generators;
     generators.insert(
-        ("fixture".to_owned(), 61),
+        ("fixture".to_owned(), SELECTED),
         vec![pattern.header.source_index],
     );
     let producers = |inventory: &FeatureInventory| {
         historical_producers(
             &node(&plate),
             inventory,
-            &source_index(inventory),
-            &property_index(inventory),
+            &records_by_id(&inventory.features),
+            &crate::record_identity::record_index(&inventory.properties),
             &generator_index(inventory),
         )
         .expect("producers")
     };
     assert_eq!(
         producers(&inventory),
-        Some(vec![
-            crate::feature::history_feature_id(&pattern.identity).expect("id")
-        ])
+        Some(vec![crate::record_identity::history_feature_id(
+            &pattern.identity
+        )
+        .expect("id")])
     );
     inventory.edge_inputs.historical_generators.insert(
-        ("fixture".to_owned(), 61),
+        ("fixture".to_owned(), SELECTED),
         vec![feature.header.source_index],
     );
     inventory.pattern_features = vec![pattern_record(91, Some(feature.header.source_index))];
@@ -593,6 +604,58 @@ fn native_attachment_selector(source: u32, body: u32) -> historical::StoredSelec
 }
 
 #[test]
+fn a_plate_on_an_unjoined_selector_refuses_the_edge_of_another_item_with_its_source_index() {
+    let fixture = selecting_fixture();
+    let index = crate::feature::tests::test_projection_index(
+        &fixture.properties,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    let plate_on = |joined: EdgeKey| {
+        let mut inventory = FeatureInventory::default();
+        let mut other = native_attachment_selector(SELECTED.source, 0x8000_000a);
+        other.item = crate::pmdc::PmDcReference::from_packed(0x8000_0063);
+        inventory.edge_inputs.selectors = vec![
+            other,
+            native_attachment_selector(SELECTED.source, 0x8000_000a),
+        ];
+        inventory
+            .edge_inputs
+            .geometry
+            .insert(("fixture".to_owned(), joined), straight_edge(2.0).geometry);
+        refusal(attachment(&fixture.plate, &index, &inventory))
+    };
+    assert!(plate_on(SELECTED).is_ok());
+    let refused = plate_on(EdgeKey {
+        item: 98,
+        ..SELECTED
+    })
+    .expect_err("the selected item has no edge");
+    assert_eq!(refused, PlateRefusal::EdgeName);
+    let plate = TestFeature {
+        operation: None,
+        ..attached(&fixture)
+    };
+    let mut refusals = Refusals::default();
+    refusals.insert(fixture.plate.id(), refused);
+    let mut node = plate.node;
+    node.kind = crate::feature::node::NodeKind::Feature("SheetMetalPlate".to_owned());
+    let notes = plate_notes(&refusals, &[node], &Operations::default());
+    let [note] = notes.as_slice() else {
+        panic!("one loss for the refused plate: {notes:?}");
+    };
+    assert_eq!(
+        note.code,
+        crate::loss::InventorLossCode::FeatureSheetMetalPlateRefused.kind()
+    );
+}
+
+#[test]
 fn several_attachment_selectors_keep_order_and_witnesses_without_resolved_identity() {
     use crate::feature::PmDcFeaturePropertyKind as Kind;
     let mut fixture = selecting_fixture();
@@ -631,8 +694,8 @@ fn several_attachment_selectors_keep_order_and_witnesses_without_resolved_identi
             .selectors
             .push(native_attachment_selector(source, 0x8000_000a));
         inventory.edge_inputs.geometry.insert(
-            ("fixture".to_owned(), source),
-            straight_edge(52, 2.0).geometry,
+            ("fixture".to_owned(), EdgeKey { source, ..SELECTED }),
+            straight_edge(2.0).geometry,
         );
     }
     let EdgeRead::Historical { edges, .. } =
@@ -641,12 +704,15 @@ fn several_attachment_selectors_keep_order_and_witnesses_without_resolved_identi
         panic!("witnessed picks");
     };
     assert_eq!(
-        edges.iter().map(|edge| edge.selector).collect::<Vec<_>>(),
+        edges
+            .iter()
+            .map(|edge| edge.selector.source)
+            .collect::<Vec<_>>(),
         [62, 61]
     );
     assert!(edges
         .iter()
-        .all(|edge| edge.sample == straight_edge(52, 2.0).geometry));
+        .all(|edge| edge.sample == straight_edge(2.0).geometry));
     inventory.edge_inputs.selectors[0] = native_attachment_selector(61, 0x8000_000b);
     assert_eq!(
         refusal(attachment(&fixture.plate, &index, &inventory)),

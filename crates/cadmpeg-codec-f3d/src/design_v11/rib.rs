@@ -72,14 +72,10 @@ pub(super) fn rib(
         source.unread(BODY)
     };
     FeatureOperation::Rib(Box::new(Rib {
-        profile,
         thickness,
         growth: Some(growth),
         flipped: Some(Dimension::Literal(stored.flipped.value)),
         extent,
-        draft: None,
-        thickness_at: None,
-        root_fillet: None,
         extend_profile: stored
             .extended
             .map(|extended| Dimension::Literal(extended.value)),
@@ -88,7 +84,7 @@ pub(super) fn rib(
             targets: Some(Targets::Selected(targets)),
         }),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Rib::new(profile)
     }))
 }
 
@@ -228,7 +224,7 @@ fn states_zero<T>(
         }
 }
 
-fn literal_zero(parameter: &DesignParameter) -> bool {
+pub(super) fn literal_zero(parameter: &DesignParameter) -> bool {
     matches!(&parameter.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
         && matches!(
             &parameter.definition,

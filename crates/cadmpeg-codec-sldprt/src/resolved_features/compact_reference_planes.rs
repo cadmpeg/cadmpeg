@@ -9,15 +9,14 @@ use crate::layout::compact_offset_front_plane_component as offset_front;
 use crate::layout::compact_principal_plane_component as principal_component;
 use crate::layout::compact_principal_plane_component_second_rotation as principal_second_rotation;
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{write_separated, NamedCount};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use std::collections::HashMap;
-
-const NATIVE_TO_IR: f64 = 1000.0;
 
 const COMPACT_REFERENCE_PLANE_CLASS: &[u8] = b"moCompRefPlane_c";
 const COMPACT_REFERENCE_PLANE_RECORD_LEN: usize = 67;
@@ -75,14 +74,12 @@ impl PlaneSource {
         match self {
             Self::Feature(feature) => Some(feature),
             Self::Padded { plane, before } => {
-                let mut named = plane_frames
-                    .iter()
-                    .filter(|(_, frame)| frame.principal == Some(plane))
-                    .map(|(feature, _)| *feature);
-                let feature = named.next()?;
-                if named.next().is_some() {
-                    return None;
-                }
+                let feature = sole(
+                    plane_frames
+                        .iter()
+                        .filter(|(_, frame)| frame.principal == Some(plane))
+                        .map(|(feature, _)| *feature),
+                )?;
                 let contradicted = before
                     .is_some_and(|before| before != feature && plane_frames.contains_key(&before));
                 (!contradicted).then_some(feature)
@@ -283,8 +280,8 @@ impl CompactReferencePlaneIndex {
         end: usize,
     ) -> Option<PlaneFrame> {
         self.principal_records_in(start, end)
-            .next()
-            .map(|_| front_lane_fallback_frame())
+            .any(|record| record.plane != PrincipalPlane::Front)
+            .then(front_lane_fallback_frame)
     }
 
     /// The declared records that lie wholly in `[start, end)` and follow the
@@ -419,11 +416,8 @@ impl CompactReferencePlaneIndex {
             return None;
         }
         let unique = |start| {
-            let mut records = self.component_frames_in(start, profile_end, profile_start);
-            let first = records.next()?;
-            records
-                .all(|record| record.frame == first.frame)
-                .then_some((start, first.frame))
+            let records = self.component_frames_in(start, profile_end, profile_start);
+            unanimous(records.map(|record| record.frame)).map(|frame| (start, frame))
         };
         unique(profile_start).or_else(|| {
             (context_start <= profile_end)
@@ -647,15 +641,16 @@ fn turn_about_normal(rotation: [f64; 9]) -> bool {
 }
 
 /// The principal-plane component record that starts at `start` (`sldprt.md`
-/// §2): a nonzero u32 at +0, the selector `2` (Top) or `1` (Right), the
-/// matrix-present byte `1`, a row-major orthonormal right-handed matrix whose
-/// normal column is the normal of the plane the selector names, a zero
-/// translation and the scale `1`, then the trailer or a second frame. The
-/// matrix's u-axis and v-axis columns are the sketch's axes: the principal
-/// frame's axes, or these axes turned about the normal.
+/// §2): a nonzero u32 at +0, the selector `3` (Front), `2` (Top) or `1`
+/// (Right), the matrix-present byte `1`, a row-major orthonormal
+/// right-handed matrix whose normal column is the normal of the plane the
+/// selector names, a zero translation and the scale `1`, then the trailer or
+/// a second frame. The matrix's u-axis and v-axis columns are the sketch's
+/// axes: the principal frame's axes, or these axes turned about the normal.
 fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
     let bytes = payload.get(start..)?;
     let plane = match View::u32_le_at(bytes, principal_component::SELECTOR)? {
+        3 => PrincipalPlane::Front,
         2 => PrincipalPlane::Top,
         1 => PrincipalPlane::Right,
         _ => return None,

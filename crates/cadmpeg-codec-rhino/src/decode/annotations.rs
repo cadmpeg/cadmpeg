@@ -10,16 +10,16 @@ use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::Exactness;
 
-use super::{
-    commit_curve_tree, duplicate_userdata_count, CandidateError, CurveTreeSource, DecodeContext,
-    ObjectReference,
-};
-use crate::chunks::FramingError;
+use super::{commit_curve_tree, CandidateError, CurveTreeSource, DecodeContext, ObjectReference};
+use crate::chunks::{kept, FramingError};
+use crate::class_wrapper::repeated_userdata;
 use crate::dimensions;
+use crate::geometry_error::GeometryError;
 use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::objects::ObjectDescriptor;
 use crate::views::layouts::{self, Space};
@@ -28,6 +28,7 @@ pub(super) struct PendingDetail {
     source_order: usize,
     key: IdentityKey,
     space: Space,
+    view_chunk: std::ops::Range<usize>,
     view: std::ops::Range<usize>,
     boundary: NurbsCurve,
     page_per_model_ratio: Option<PositiveReal>,
@@ -39,48 +40,27 @@ impl DecodeContext<'_> {
         source_order: usize,
         object: &ObjectDescriptor,
     ) -> Result<(), CodecError> {
-        if self.instance_selection.is_some() {
-            self.scan_warning(
-                source_order,
-                format_args!(
-                    "definition-member detail retained because a view of a definition has no page"
-                ),
-            );
-            return Ok(());
-        }
         let identity = &object.identity;
         let space = Space::of(&object.attributes);
         let Some(scale) = self.layouts.scale(space, self.neutral_scale()) else {
             self.scan_unbound_unit_warning(source_order, "detail");
             return Ok(());
         };
-        let detail = match crate::detail::decode(
+        let decoded = crate::detail::decode(
             self.scan.data,
             object.class_data_range.clone(),
             self.archive(),
             scale,
-        ) {
-            Ok(detail) => detail,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("detail retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("detail failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(detail) = self.decoded_payload(source_order, "detail", decoded)? else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
         };
         let association = self.source_association(identity)?;
         let session = self.expand.ctx();
-        let boundary = crate::curves::DecodedCurve::leaf(
+        let boundary = crate::decoded_curve::DecodedCurve::leaf(
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(detail.boundary.clone())),
             Diagnostics::new(),
         );
@@ -99,12 +79,16 @@ impl DecodeContext<'_> {
         });
         match result {
             Ok(curve) => {
+                for warning in detail.warnings {
+                    self.scan_diagnostic(source_order, &warning);
+                }
                 self.append_link(source_order, curve.as_str())?;
                 self.geometry_transferred = true;
                 self.pending_details.push(PendingDetail {
                     source_order,
                     key,
                     space,
+                    view_chunk: detail.view_chunk,
                     view: detail.view,
                     boundary: detail.boundary,
                     page_per_model_ratio: detail
@@ -131,17 +115,14 @@ impl DecodeContext<'_> {
         let ctx = self.expand.ctx();
         let mut details = Vec::new();
         for pending in std::mem::take(&mut self.pending_details) {
-            let record = match self.read_detail_view(&pending) {
-                Ok(record) => Some(record),
-                Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-                Err(error) => {
-                    self.scan_warning(
-                        pending.source_order,
-                        format_args!("the view state of the detail does not read: {error}"),
-                    );
-                    None
-                }
-            };
+            let read = self.read_detail_view(&pending);
+            let record = kept(read, |error| {
+                self.scan_warning(
+                    pending.source_order,
+                    format_args!("the view state of the detail does not read: {error}"),
+                );
+                Ok(())
+            })?;
             details.push((pending, record));
         }
         self.views
@@ -198,7 +179,7 @@ impl DecodeContext<'_> {
         self.views.read_detail(
             self.expand.ctx(),
             self.scan.data,
-            pending.view.clone(),
+            (pending.view_chunk.clone(), pending.view.clone()),
             self.scan.archive,
             scale,
             pending.source_order,
@@ -256,7 +237,6 @@ impl DecodeContext<'_> {
         object: &ObjectDescriptor,
     ) -> Result<(), CodecError> {
         if self.is_definition_member(object) {
-            self.scan_warning(source_order, format_args!("definition-member dimension retained because annotation instance expansion is unsupported"));
             return Ok(());
         }
         let space = Space::of(&object.attributes);
@@ -268,26 +248,17 @@ impl DecodeContext<'_> {
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
         };
-        let mut dimension = match dimensions::decode(
+        let decoded = dimensions::decode(
             self.expand.ctx(),
             self.scan.data,
             object.class_uuid,
             object.class_data_range.clone(),
             scale,
             self.archive(),
-        ) {
-            Ok(dimension) => dimension,
-            Err(FramingError::Resource(limit)) => {
-                return Err(CodecError::ResourceLimit(limit));
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("dimension retained: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let decoded = decoded.map_err(GeometryError::from);
+        let Some(mut dimension) = self.decoded_payload(source_order, "dimension", decoded)? else {
+            return Ok(());
         };
         if matches!(
             object.class_uuid,
@@ -300,26 +271,28 @@ impl DecodeContext<'_> {
                 (dimensions::V5_DIM_EXTRA, "dimension"),
                 (dimensions::V5_ANGULAR_EXTRA, "angular dimension"),
             ] {
-                let count = duplicate_userdata_count(&object.userdata, class);
-                if count > 1 {
-                    self.report.typed_losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
-                        "{label} object at offset {} has {count} matching userdata records; first serialized record wins",
-                        object.range.start
-                    )));
-                }
+                self.report.typed_losses.extend(repeated_userdata(
+                    &object.userdata,
+                    class,
+                    format_args!("{label} object at offset {}", object.range.start),
+                    "first serialized record wins",
+                ));
             }
-            if let Err(error) = dimensions::apply_userdata(
+            let extended = dimensions::apply_userdata(
                 self.scan.data,
                 &object.userdata,
                 self.archive(),
                 scale,
                 &mut dimension,
-            ) {
-                self.scan_warning(
-                    source_order,
-                    format_args!("dimension extension retained: {error}"),
-                );
-                return Ok(());
+            );
+            for error in extended.err().into_iter().flatten() {
+                let error = error.unless_limit()?;
+                self.report
+                    .typed_losses
+                    .push(RhinoLossCode::AnnotationUserdataDropped.note(format_args!(
+                    "an extension of the dimension at offset {} could not be transferred: {error}",
+                    object.range.start
+                )));
             }
         }
         let detail = match self.resolve_object(dimension.detail_measured) {
@@ -438,16 +411,41 @@ impl DecodeContext<'_> {
                 continue;
             };
             if self.is_definition_member(object) {
-                self.scan_warning(source_order, format_args!("definition-member annotation retained because annotation instance expansion is unsupported"));
                 continue;
             }
-            let link = note.annotation.id.as_str().to_owned();
-            let result = self.validate_candidate(|candidate, _annotations| {
-                candidate.model.pmi.push(note.annotation);
+            let Some(key) = self.checked_object_key(&object.identity, source_order) else {
+                continue;
+            };
+            let association = self.source_association(&object.identity)?;
+            let mut links = vec![note.annotation.id.as_str().to_owned()];
+            let mut annotation = note.annotation;
+            let result = self.validate_candidate_fallible(|candidate, annotations| {
+                if let Some(stroke) = note.stroke {
+                    let curve = commit_curve_tree(
+                        ctx,
+                        candidate,
+                        annotations,
+                        crate::decoded_curve::DecodedCurve::leaf(
+                            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stroke)),
+                            Diagnostics::new(),
+                        ),
+                        CurveTreeSource {
+                            key: key.as_str(),
+                            association: &association,
+                            path: "stroke",
+                        },
+                    )?;
+                    links.push(curve.as_str().to_owned());
+                    if let PmiDefinition::Presentation(presentation) = &mut annotation.definition {
+                        presentation.curves.push(curve);
+                    }
+                }
+                candidate.model.pmi.push(annotation);
+                Ok::<(), CandidateError>(())
             });
             match result {
                 Ok(()) => {
-                    self.append_link(source_order, &link)?;
+                    self.append_links(source_order, &links)?;
                     self.mark_decoded(source_order);
                     for what in note.unstated {
                         self.unstated(source_order, "annotation", what);

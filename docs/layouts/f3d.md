@@ -243,6 +243,22 @@ Parsed by:
 | 11 | 10 | `zero_run` | `bytes[10]` | little | spec | the record stores the indexed header, ten zero bytes, and the projection flag at offset 21 |
 | 21 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 21 |
 
+## `sketch_derivation_prefix_v3`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 24 B
+
+Offsets are relative to the record's primary indexed header. The result map reference follows the projection flag.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch_derivations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 21 | 2 | `zero_pair` | `bytes[2]` | little | spec | In version `3`, the record stores the indexed header, ten zero bytes, two zero bytes, and the projection flag at offset 23 |
+| 23 | 1 | `projection_flag` | `u8` | little | spec | the projection flag at offset 23 |
+
 ## `sketch_derivation_prefix_v4`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 25 B
@@ -760,6 +776,44 @@ Spec §3.1 · layout: byte offsets · size: 57 B
 | 31 | 4 | `mode` | `u32` | little | spec | the mode u32 at offset 31 |
 | 35 | 11 | `angle_reference` | `bytes[11]` | little | spec | a marked reference to the first angle lane at offset 35 |
 | 46 | 11 | `opposite_angle_reference` | `bytes[11]` | little | spec | a marked reference to the second angle lane at offset 46 |
+
+## `draft_version_2_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 27 B
+
+Offsets apply without a property block. An empty property block moves each later field four bytes on.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | stores nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 |
+| 21 | 1 | `flipped` | `u8` | little | spec | the flipped Boolean at offset 21 |
+| 22 | 1 | `tangent_chain` | `u8` | little | spec | the tangent-chain Boolean at offset 22 |
+| 23 | 4 | `mode` | `u32` | little | spec | the mode u32 at offset 23 |
+
+## `draft_version_4_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Offsets apply without a property block. An empty property block moves each later field four bytes on.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/draft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | stores nine zero bytes at offsets 11 through 19 |
+| 20 | 1 | `property_presence` | `u8` | little | spec | the property-block presence byte at offset 20 |
+| 21 | 1 | `zero_byte` | `u8` | little | spec | a zero byte at offset 21 · value `0` |
+| 22 | 4 | `constant_one` | `u32` | little | spec | u32 one at offset 22 · value `1` |
+| 26 | 2 | `zero_run_2` | `bytes[2]` | little | spec | two zero bytes at offsets 26 and 27 |
+| 28 | 1 | `tangent_chain` | `u8` | little | spec | the tangent-chain Boolean at offset 28 |
+| 29 | 4 | `mode` | `u32` | little | spec | the mode u32 at offset 29 |
 
 ## `shell_scope_prefix`
 
@@ -1358,7 +1412,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 4 B
 
-Offsets are relative to the end of the Hole property block, or to the end of the u32 tap type that type versions 5 and 7 store after it. Type version 3 stores only the two-byte prefix.
+Offsets are relative to the end of the Hole property block, or to the end of the u32 tap type that type versions 5 to 7 store after it. Type version 3 stores only the two-byte prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/hole.rs`
@@ -1525,73 +1579,60 @@ Unstated regions:
 
 - `11..15` (4 B): The specification states no field in this range.
 
-## `scale_modern_operation_prefix`
+## `scale_owner_marker_zero_head`
 
-Spec §3.1 · layout: byte offsets · size: 79 B
+Spec §3.1 · layout: byte offsets · size: 29 B
 
-Offsets are relative to the modern Scale scope's primary indexed header. The ordered-reference tail continues after this fixed operation prefix.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | scope has a 303-byte token-independent frame |
-| 20 | 4 | `factor_kind` | `u32` | little | spec | Primary-header offset 20 stores u32 factor kind `1` |
-| 25 | 8 | `factor` | `f64` | little | spec | the positive finite f64 at offset 25 is the uniform scale factor |
-| 33 | 11 | `center_reference` | `bytes[11]` | little | spec | The marked references at offsets 33 and 44 name the fifth ordered reference |
-| 44 | 11 | `factor_reference` | `bytes[11]` | little | spec | The marked references at offsets 33 and 44 name the fifth ordered reference and the first ordered reference |
-| 55 | 4 | `factor_tail_one` | `u32` | little | spec | Offset 55 stores u32 `1` |
-| 60 | 4 | `body_group_one` | `u32` | little | spec | offsets 60 and 64 each store u32 `1` |
-| 64 | 4 | `body_group_kind` | `u32` | little | spec | offsets 60 and 64 each store u32 `1` |
-| 68 | 11 | `body_group_marker` | `bytes[11]` | little | spec | the marked reference at offset 68 names the second ordered reference |
-
-Unstated regions:
-
-- `11..20` (9 B): The modern fixed operation fields begin at primary-header offset 20.
-- `24..25` (1 B): Modern primary-header byte 24 is zero.
-- `59..60` (1 B): Modern primary-header byte 59 is zero.
-
-## `scale_legacy_operation_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 75 B
-
-Offsets are relative to the legacy Scale scope's primary indexed header. The frame tail carries the ordered-reference members.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | legacy `Scale` scope has a 297-byte payload |
-| 21 | 8 | `factor` | `f64` | little | spec | the positive finite f64 uniform factor at offset 21 |
-| 29 | 11 | `center_reference` | `bytes[11]` | little | spec | marked references at offsets 29, 40, and 64 naming the final |
-| 40 | 11 | `factor_reference` | `bytes[11]` | little | spec | marked references at offsets 29, 40, and 64 naming the final, first, and second ordered references |
-| 51 | 4 | `factor_kind` | `u32` | little | spec | Offset 51 stores u32 `1` |
-| 55 | 1 | `zero_byte` | `u8` | little | spec | byte 55 is zero |
-| 56 | 4 | `tail_one` | `u32` | little | spec | offsets 56 and 60 each store u32 `1` |
-| 60 | 4 | `body_group_one` | `u32` | little | spec | offsets 56 and 60 each store u32 `1` |
-| 64 | 11 | `body_group_reference` | `bytes[11]` | little | spec | marked references at offsets 29, 40, and 64 naming the final, first, and second ordered references |
-
-Unstated regions:
-
-- `11..16` (5 B): The legacy fixed operation prefix retains five bytes before the zero run at offsets 16 through 20.
-- `16..21` (5 B): Primary-header offsets 16 through 20 are zero.
-
-## `scale_legacy_uniform_head`
-
-Spec §3.1 · layout: byte offsets · size: 221 B
-
-Offsets are relative to the primary indexed header. The LP-UTF16 kind code units start at offset 221, and `scale_legacy_uniform_tail` gives the offsets after them.
+Fixed head of a Scale record whose factors have parameter owners. The members after the factor have no fixed offset.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs`
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 75 | `operation_prefix` | `bytes[75]` | little | spec | It uses the same 75-byte fixed operation prefix |
-| 75 | 4 | `null_guid_code_unit_count` | `u32` | little | spec | A 36-code-unit LP-UTF16 null GUID starts at offset 75 · value `36` |
-| 79 | 72 | `null_guid` | `bytes[72]` | little | derived | The GUID follows its four-byte count and occupies two bytes per code unit. |
-| 151 | 3 | `zero_before_reference_table` | `bytes[3]` | little | derived | The three zero bytes follow the GUID at offsets 79 through 150. · value `[0, 0, 0]` |
-| 154 | 4 | `reference_count` | `u32` | little | spec | The five-entry ordered reference table starts at offset 154 · value `5` |
-| 158 | 55 | `references` | `bytes[55]` | little | derived | Five eleven-byte references follow the four-byte count. |
-| 213 | 4 | `history_state_id` | `u32` | little | spec | The current history-state identity is at offset 213 |
-| 217 | 4 | `kind_code_unit_count` | `u32` | little | spec | the kind code-unit count is at offset 217 |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An owner-backed Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C` |
+| 16 | 4 | `zero_run_4` | `bytes[4]` | little | spec | Marker `0` follows four zero bytes at offsets 16 through 19 |
+| 20 | 1 | `marker` | `u8` | little | spec | has a marker byte at offset 20 · value `0` |
+| 21 | 8 | `factor` | `f64` | little | spec | The other members follow the marker, or that u32, without a gap |
+
+Unstated regions:
+
+- `11..16` (5 B): The specification states no value for these bytes in a uniform record (DR-273).
+
+## `scale_owner_marker_one_head`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+Fixed head of a Scale record whose factors have parameter owners. The members after the factor have no fixed offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An owner-backed Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C` |
+| 20 | 1 | `marker` | `u8` | little | spec | has a marker byte at offset 20 · value `1` |
+| 21 | 4 | `zero_word` | `u32` | little | spec | A u32 zero follows marker `1` · value `0` |
+| 25 | 8 | `factor` | `f64` | little | spec | The other members follow the marker, or that u32, without a gap |
+
+Unstated regions:
+
+- `11..20` (9 B): The specification states no value for these bytes in a uniform record (DR-273).
+
+## `scale_owner_uniform_block`
+
+Spec §3.1 · layout: byte offsets · size: 6 B
+
+The three members between the uniform owner and the axis owners of a Scale record.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `one` | `u32` | little | spec | \| One \| u32 \| `1` \| · value `1` |
+| 4 | 1 | `zero` | `u8` | little | spec | \| Zero \| u8 \| `0` \| · value `0` |
+| 5 | 1 | `uniform_flag` | `u8` | little | spec | \| Uniform flag \| u8 \| |
 
 ## `scale_counted_group_head`
 
@@ -1599,9 +1640,17 @@ Spec §3.1 · layout: byte offsets · size: 56 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 51 | `legacy_scale_fields` | `bytes[51]` | little | spec | the marked center and factor-owner references at offsets 21, 29, and 40 |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A counted-group uniform Scale stores zero bytes at offsets 16 through 20 |
+| 16 | 5 | `zero_run_5` | `bytes[5]` | little | spec | A counted-group uniform Scale stores zero bytes at offsets 16 through 20 · value `[0, 0, 0, 0, 0]` |
+| 21 | 8 | `factor` | `f64` | little | spec | the positive finite f64 factor at offset 21 |
+| 29 | 11 | `center_reference` | `bytes[11]` | little | spec | the marked center and factor-owner references at offsets 29 and 40 |
+| 40 | 11 | `factor_reference` | `bytes[11]` | little | spec | the marked center and factor-owner references at offsets 29 and 40 |
 | 51 | 1 | `marker` | `u8` | little | spec | Byte 51 is one · value `1` |
 | 52 | 4 | `group_count` | `u32` | little | spec | The u32 group count at offset 52 is one or two |
+
+Unstated regions:
+
+- `11..16` (5 B): The specification states no value for these bytes.
 
 ## `scale_counted_group_suffix`
 
@@ -1611,51 +1660,6 @@ Spec §3.1 · layout: byte offsets · size: 8 B
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `one` | `u32` | little | spec | They are followed by u32 one and u32 zero · value `1` |
 | 4 | 4 | `zero` | `u32` | little | spec | They are followed by u32 one and u32 zero · value `0` |
-
-## `scale_axis_owner_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 95 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An owner-backed per-axis Scale stores zero bytes at offsets 11 through 28 |
-| 11 | 18 | `zero_run_18` | `bytes[18]` | little | spec | zero bytes at offsets 11 through 28 |
-| 29 | 11 | `center_reference` | `bytes[11]` | little | spec | The marked center reference is at offset 29 |
-| 40 | 1 | `zero_byte` | `u8` | little | spec | Byte 40 is zero · value `0` |
-| 41 | 4 | `one` | `u32` | little | spec | u32 at offset 41 is one · value `1` |
-| 45 | 2 | `zero_word` | `u16` | little | spec | offsets 45 through 46 are zero · value `0` |
-| 47 | 11 | `x_owner` | `bytes[11]` | little | spec | references start at offsets 47, 58, and 69 |
-| 58 | 11 | `y_owner` | `bytes[11]` | little | spec | references start at offsets 47, 58, and 69 |
-| 69 | 11 | `z_owner` | `bytes[11]` | little | spec | references start at offsets 47, 58, and 69 |
-| 80 | 4 | `group_count` | `u32` | little | spec | Offset 80 stores u32 one · value `1` |
-| 84 | 11 | `group_reference` | `bytes[11]` | little | spec | offset 84 stores the marked body-group reference |
-
-## `scale_axis_owner_modern_head`
-
-Spec §3.1 · layout: byte offsets · size: 33 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A modern owner-backed per-axis Scale stores zero bytes at offsets 11 through 19 |
-| 11 | 9 | `leading_zero_run` | `bytes[9]` | little | spec | zero bytes at offsets 11 through 19, u32 factor kind `1` at offset 20 |
-| 20 | 4 | `factor_kind` | `u32` | little | spec | u32 factor kind `1` at offset 20 · value `1` |
-| 24 | 9 | `trailing_zero_run` | `bytes[9]` | little | spec | zero bytes at offsets 24 through 32 |
-
-## `scale_legacy_uniform_tail`
-
-Spec §3.1 · layout: byte offsets · size: 78 B
-
-Offsets are relative to the first byte after the LP-UTF16 kind code units of the 299-byte-payload legacy uniform Scale form, for any kind spelling. The paired same-index header follows the tail.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `feature_ordinal` | `u32` | little | spec | the feature ordinal is at tail offset 0 |
-| 31 | 4 | `previous_history_state_id` | `u32` | little | spec | the preceding history-state identity is at tail offset 31 |
-
-Unstated regions:
-
-- `4..31` (27 B): Common fixed-tail fields between the ordinal and preceding history state.
-- `35..78` (43 B): Common fixed-tail fields up to the paired header.
 
 ## `design_body_map_prefix_10`
 
@@ -3659,7 +3663,7 @@ Offsets are relative to the primary indexed scope header. The scope body follows
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A compact Sweep scope stores ten zero bytes at offsets 11 through 20 |
 | 11 | 10 | `zero_run` | `bytes[10]` | little | spec | stores ten zero bytes at offsets 11 through 20 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 21 | 4 | `operation` | `u32` | little | spec | the u32 operation enum at offset 21 |
-| 25 | 1 | `marker` | `u8` | little | spec | and byte `1` at offset 25 · value `1` |
+| 25 | 1 | `marker` | `u8` | little | spec | and the chain-selection flag at offset 25 |
 
 ## `standard_sweep_prologue`
 
@@ -3684,7 +3688,7 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `operation` | `u32` | little | spec | after the result-operation u32 of a six-lane Sweep scope |
-| 4 | 1 | `lead_flag` | `u8` | little | spec | in which byte `1` · value `1` |
+| 4 | 1 | `chain_selection_flag` | `u8` | little | spec | The byte that follows the result-operation u32 is the chain-selection flag |
 | 5 | 4 | `lead_word` | `u32` | little | spec | a u32 `3` · value `3` |
 | 9 | 2 | `zero_pair` | `bytes[2]` | little | spec | two zero bytes follow the result-operation u32 · value `[0, 0]` |
 | 11 | 1 | `solid_flag` | `u8` | little | spec | the next byte is the solid flag |
@@ -3707,8 +3711,8 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `operation` | `u32` | little | spec | When byte `1` follows the result-operation u32 |
-| 4 | 1 | `lead_flag` | `u8` | little | spec | When byte `1` follows the result-operation u32 · value `1` |
+| 0 | 4 | `operation` | `u32` | little | spec | The byte that follows the result-operation u32 is the chain-selection flag |
+| 4 | 1 | `chain_selection_flag` | `u8` | little | spec | The byte that follows the result-operation u32 is the chain-selection flag |
 | 5 | 1 | `guide_flag` | `u8` | little | spec | a byte that is `1` when the scope names guide faces or a guide rail |
 | 6 | 1 | `zero_byte` | `u8` | little | spec | a zero byte, and the solid flag · value `0` |
 | 7 | 1 | `solid_flag` | `u8` | little | spec | a zero byte, and the solid flag |
@@ -3734,12 +3738,16 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `operation` | `u32` | little | spec | and at 88 bytes after it in the compact two-lane Sweep scope |
+| 38 | 11 | `against_reference` | `bytes[11]` | little | spec | the marked reference at 38 names the `AgainstDistance` owner |
+| 49 | 1 | `against_rail_null` | `u8` | little | spec | a zero byte is at 49 · value `0` |
+| 50 | 11 | `along_reference` | `bytes[11]` | little | spec | the marked reference at 50 names the `AlongDistance` owner |
 | 88 | 4 | `orientation` | `u32` | little | spec | at 88 bytes after it in the compact two-lane Sweep scope |
 | 92 | 4 | `orientation_follow` | `u32` | little | spec | A u32 `1` follows the orientation u32 · value `1` |
 
 Unstated regions:
 
-- `4..88` (84 B): Marked references of the scope body.
+- `4..38` (34 B): Lead bytes, solid flag and three f64 values of the scope body.
+- `61..88` (27 B): Marked references of the scope body.
 
 ## `legacy_loft_body_carrier`
 
@@ -4259,7 +4267,9 @@ Offsets are relative to the primary indexed header. The first GUID follows the c
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the 262-byte zero-body form, offsets 11 through 19 are zero |
 | 20 | 1 | `zero_body_marker` | `u8` | little | spec | offset 20 stores `u8 1`, offsets 21 through 35 are zero |
-| 21 | 15 | `zero_run_15` | `bytes[15]` | little | spec | offsets 21 through 35 are zero |
+| 21 | 8 | `prologue_zero_run_8` | `bytes[8]` | little | spec | offsets 21 through 28 are zero |
+| 29 | 1 | `prologue_flag` | `u8` | little | spec | offset 29 stores `u8 0` or `u8 1` |
+| 30 | 6 | `prologue_zero_run_6` | `bytes[6]` | little | spec | offsets 30 through 35 are zero |
 | 36 | 1 | `shared_metadata_marker` | `u8` | little | spec | offset 36 stores the shared-metadata marker |
 | 37 | 8 | `shared_metadata_record` | `u64` | little | spec | offset 37 its u64 record index |
 | 45 | 6 | `shared_metadata_field` | `bytes[6]` | little | spec | offset 45 the six-byte field |
@@ -8571,6 +8581,46 @@ Unstated regions:
 - `196..197` (1 B): Zero separator.
 - `206..208` (2 B): Zero trailing field of the repeated component-record reference.
 
+## `local_component_occurrence_sourced_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 219 B
+
+The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 196 | 11 | `source_reference` | `bytes[11]` | little | spec | an untyped local reference to a nonzero source record is assumed to replace the zero byte at offset 196 |
+| 207 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | the repeated component reference is at offset 207 |
+| 218 | 1 | `identity_flag` | `u8` | little | spec | the identity flag at offset 218 |
+
+Unstated regions:
+
+- `0..196` (196 B): The fields of `local_component_occurrence_prefix` before its zero separator, at the same offsets.
+- `216..218` (2 B): Zero trailing field of the repeated component-record reference.
+
+## `local_component_occurrence_empty_attributes_sourced_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 223 B
+
+The decoder assumes this form (DR-83). Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 200 | 11 | `source_reference` | `bytes[11]` | little | spec | is assumed to store the same reference in place of its zero byte at offset 200 |
+| 211 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | the repeated component reference is then at offset 211 |
+| 222 | 1 | `identity_flag` | `u8` | little | spec | the identity flag at offset 222 |
+
+Unstated regions:
+
+- `0..200` (200 B): The fields of `local_component_occurrence_empty_attributes_prefix` before its zero separator, at the same offsets.
+- `220..222` (2 B): Zero trailing field of the repeated component-record reference.
+
 ## `local_component_occurrence_identity_tail`
 
 Spec §3.1 · layout: byte offsets · size: 20 B
@@ -10218,6 +10268,49 @@ Parsed by:
 | 120 | 7 | `zero_run_7` | `bytes[7]` | little | spec | The RemoveInstance prefix |
 | 127 | 4 | `history_state` | `u32` | little | spec | The RemoveInstance prefix |
 | 131 | 4 | `kind_length` | `u32` | little | spec | The RemoveInstance prefix |
+
+## `remove_instance_state_run`
+
+Spec §3.1 · layout: byte offsets · size: 91 B
+
+Offsets are relative to the occurrence key. The source-relation reference ends at offset 0 and the code units of the item kind start at 91.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/removed_occurrences.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 76 | `occurrence_key` | `bytes[76]` | little | derived | The run starts with this field. |
+| 76 | 7 | `zero_run_7` | `bytes[7]` | little | derived | Width of the preceding field, a 76-byte LP-UTF16 GUID. · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 83 | 4 | `history_state` | `u32` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID and seven zero bytes. |
+| 87 | 4 | `kind_length` | `u32` | little | derived | Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32. |
+
+## `unslotted_item_tail`
+
+Spec §3.1 · layout: byte offsets · size: 76 B
+
+Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344).
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `ordinal` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 4 | 4 | `zero_word` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. · value `0` |
+| 8 | 4 | `label_length` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. · value `0` |
+| 12 | 4 | `associated_count` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. · value `0` |
+| 16 | 3 | `state_bytes` | `bytes[3]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 19 | 11 | `results_reference` | `bytes[11]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 30 | 4 | `previous_history_state_id` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 34 | 4 | `evaluation_epoch` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 38 | 8 | `evaluation_duration` | `f64` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 46 | 4 | `second_evaluation_epoch` | `u32` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 50 | 11 | `companion_reference` | `bytes[11]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 61 | 1 | `no_result_flag` | `bool8` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 62 | 1 | `rolled_back_flag` | `bool8` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 63 | 11 | `timestamp_reference` | `bytes[11]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. |
+| 74 | 2 | `zero_run_2` | `bytes[2]` | little | derived | The offset of the plain 77-byte item tail, minus one after the omitted zero byte of the null reference slot at offset 30. · value `[0, 0]` |
 
 ## `paste_context_owner_tail`
 
@@ -13654,6 +13747,42 @@ Parsed by:
 | 33 | 1 | `external_flag` | `u8` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
 | 34 | 4 | `entry_count` | `u32` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
 
+## `work_axis_scope_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 21 B
+
+Offsets are relative to the scope's primary indexed header. The property block follows the presence byte, then `work_axis_scope_body`.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A `WorkAxis` scope stores the property-block presence byte at offset 20 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+- `11..20` (9 B): The specification states no field in this range.
+
+## `work_axis_scope_body`
+
+Spec §3.1 · layout: byte offsets · size: 13 B
+
+Offsets are relative to the end of the property block that follows `work_axis_scope_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/work_axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 1 | `axis_entity_marker` | `u8` | little | spec | A u32 and a non-null same-segment marked reference follow the property block · value `1` |
+| 5 | 8 | `axis_entity` | `u64` | little | spec | The reference names the constructed axis entity of the scope |
+
+Unstated regions:
+
+- `0..4` (4 B): A u32 with no settled meaning.
+
 ## `constructed_plane_entity_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 21 B
@@ -14029,6 +14158,23 @@ Parsed by:
 | 25 | 11 | `transform_reference` | `bytes[11]` | little | spec | A marker-one `Move` prologue stores nine zero bytes |
 | 36 | 4 | `reference_flag` | `u32` | little | spec | A marker-one `Move` prologue stores nine zero bytes · value `1` |
 | 40 | 11 | `group_reference` | `bytes[11]` | little | spec | A marker-one `Move` prologue stores nine zero bytes |
+
+## `move_scope_matrix_prologue`
+
+Spec §3.1 · layout: byte offsets · size: 168 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/direct_face.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 1 | `marker` | `u8` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `1` |
+| 21 | 4 | `zero_word` | `u32` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `0` |
+| 25 | 128 | `matrix` | `f64[16]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
+| 153 | 4 | `group_count` | `u32` | little | spec | Version `0` of this type stores the rigid transform in the scope · value `1` |
+| 157 | 11 | `group_reference` | `bytes[11]` | little | spec | Version `0` of this type stores the rigid transform in the scope |
 
 ## `move_transform_null_reference_prefix`
 
@@ -16006,6 +16152,53 @@ Parsed by:
 | 7 | 4 | `record_index` | `u32` | little | spec | the indexed header with the conic's record index |
 | 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the indexed header with the conic's record index, eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
+## `sketch_spline_carrier_head`
+
+Spec §3.1 · layout: byte offsets · size: 27 B
+
+Offsets are relative to the start of the class payload. The first reference follows at offset 27.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `carrier_reference` | `u64` | little | spec | It stores an eight-byte nullable carrier reference, `u32 3`, a three-byte decimal subtype class tag, the subtype record index, eight zero bytes |
+| 8 | 4 | `class_tag_length` | `u32` | little | derived | The nested header follows the eight-byte carrier reference. · value `3` |
+| 12 | 3 | `class_tag` | `bytes[3]` | little | derived | The class tag follows the four-byte `u32 3`. |
+| 15 | 4 | `record_index` | `u32` | little | derived | The record index follows the three-byte class tag. |
+| 19 | 8 | `zero_run` | `bytes[8]` | little | derived | The zero bytes follow the four-byte record index. · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `sketch_spline_tolerance_run`
+
+Spec §3.1 · layout: byte offsets · size: 12 B
+
+Offsets are relative to the end of the first reference of the carrier sequence. The u32 or the Boolean byte follows at offset 12.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero_run` | `bytes[4]` | little | derived | The zero bytes follow the first reference. · value `[0, 0, 0, 0]` |
+| 4 | 8 | `fit_tolerance` | `f64` | little | derived | The tolerance follows the four zero bytes. |
+
+## `sketch_spline_degree_run`
+
+Spec §3.1 · layout: byte offsets · size: 14 B
+
+Offsets are relative to the end of the last reference of the carrier sequence. The knot array header follows at offset 14.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `first_flag` | `u8` | little | derived | The first Boolean byte follows the last reference. |
+| 1 | 1 | `second_flag` | `u8` | little | derived | The second Boolean byte follows the first. |
+| 2 | 4 | `degree` | `u32` | little | derived | The degree follows the two Boolean bytes. |
+| 6 | 8 | `token` | `bytes[8]` | little | derived | The token follows the four-byte degree. · value `[149, 214, 38, 232, 11, 46, 17, 62]` |
+
 ## `sketch_item_relation_head`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 24 B
@@ -16091,6 +16284,32 @@ Parsed by:
 | 90 | 24 | `second_line_start` | `f64[3]` | little | spec | the two point positions of the second measured line |
 | 114 | 24 | `arc_point` | `f64[3]` | little | spec | the arc point, and the f64 arc radius |
 | 138 | 8 | `arc_radius` | `f64` | little | spec | the arc point, and the f64 arc radius |
+
+## `sketch_item_dimension_frame_tangent`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 251 B
+
+Offsets are relative to the first byte after the property block. The 129 bytes from 122 have the layout of a linear measurement.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `prefix_count` | `u32` | little | spec | starts with u32 `2` · value `2` |
+| 4 | 8 | `prefix_first` | `f64` | little | spec | starts with u32 `2`, the f64 values `0` and `1` · value `0.0` |
+| 12 | 8 | `prefix_second` | `f64` | little | spec | starts with u32 `2`, the f64 values `0` and `1` · value `1.0` |
+| 20 | 4 | `prefix_count_2` | `u32` | little | spec | the f64 values `0` and `1`, and u32 `1` · value `1` |
+| 24 | 96 | `curve_payload` | `f64[12]` | little | spec | the 96-byte analytic payload of the measured circular curve |
+| 120 | 1 | `zero` | `u8` | little | spec | a zero byte, and the byte `1` · value `0` |
+| 121 | 1 | `marker` | `u8` | little | spec | a zero byte, and the byte `1` · value `1` |
+| 122 | 24 | `dimension_line_start` | `f64[3]` | little | spec | the dimension-line ends `P0` and `P1` |
+| 146 | 24 | `dimension_line_end` | `f64[3]` | little | spec | the dimension-line ends `P0` and `P1` |
+| 170 | 24 | `second_anchor` | `f64[3]` | little | spec | the second anchor `A2` |
+| 194 | 24 | `fourth_point` | `f64[3]` | little | spec | a fourth point, the offset flag |
+| 218 | 1 | `offset_flag` | `u8` | little | spec | a fourth point, the offset flag |
+| 219 | 8 | `value` | `f64` | little | spec | the f64 measured value, and the first anchor `A1` |
+| 227 | 24 | `first_anchor` | `f64[3]` | little | spec | the f64 measured value, and the first anchor `A1` |
 
 ## `sketch_item_dimension_frame_text`
 
@@ -18179,7 +18398,7 @@ Spec §3.1 · layout: byte offsets · size: 140 B
 Offsets are relative to the primary indexed header. The complete frame is 474 bytes; its nine-reference table count is at offset 262.
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/compact_through_all.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/through_all.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

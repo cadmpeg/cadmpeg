@@ -22,14 +22,13 @@ use cadmpeg_ir::ids::{BodyId, PcurveId};
 use cadmpeg_ir::products::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
+use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::encode::{
-    mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model,
-    write_transmit_stream_with_parts, CarrierFamily, EmitterProfile, MeshBodies,
-    OccurrenceAssumption, OccurrenceOmission, OmissionReason, OpaqueOmission, PartStructure,
-    RestatedBodyKind, SchemaDiscriminant,
+    mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model, CarrierFamily,
+    EmitterProfile, MeshBodies, OccurrenceAssumption, OccurrenceOmission, OmissionReason,
+    OpaqueOmission, PartStructure, RestatedBodyKind, SchemaDiscriminant,
 };
 use cadmpeg_parasolid::xt::file::{self, PreambleEntry};
-use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 
 use crate::loss::XtLossCode;
 
@@ -209,7 +208,7 @@ pub(crate) fn encode(
             "the model holds no B-Rep topology for a Parasolid transmit stream".to_owned(),
         ));
     }
-    let stream = write_transmit_stream_with_parts(&writable.ir, &profile, &parts)?;
+    let stream = writable.transmit_stream(&profile, &parts)?;
     let mut bytes = preamble(&stream)?;
     bytes.extend_from_slice(&stream);
     let mut losses = Vec::new();
@@ -268,6 +267,13 @@ pub(crate) fn encode(
             "the transmit stream states {} edge(s) on a degenerate curve with no curve, first \
              {first}; XT has no point-curve record, and the edge vertices state the point",
             writable.degenerate_edge_curves.len()
+        )));
+    }
+    if let Some(first) = writable.point_edges.first() {
+        losses.push(XtLossCode::WriterDegenerateCurveOmitted.note(format!(
+            "the transmit stream states {} edge(s) that are one point as their vertex alone, \
+             first {first}; XT has no EDGE at a pole of a surface",
+            writable.point_edges.len()
         )));
     }
     if let Some(first) = writable.dropped_edge_intervals.first() {

@@ -3,8 +3,8 @@
 //! and transforms.
 
 use crate::ids::{brep_id, IdFormat};
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{AttributeId, IdentityComponent, UnknownId};
 use cadmpeg_ir::topology::Color;
@@ -27,7 +27,7 @@ pub(super) fn collect_attributes<'r>(
     Ok(())
 }
 
-fn attribute_chain<'r>(
+pub(crate) fn attribute_chain<'r>(
     first: i64,
     mut lookup: impl FnMut(i64) -> Option<&'r Record>,
 ) -> impl Iterator<Item = (i64, &'r Record)> {
@@ -35,7 +35,7 @@ fn attribute_chain<'r>(
     let mut next = Some(first);
     let mut inline = [0_i64; INLINE];
     let mut given = 0_usize;
-    let mut overflow = super::FastSet::<i64>::default();
+    let mut overflow = crate::fast_hash::FastSet::<i64>::default();
     std::iter::from_fn(move || {
         let current = next.take()?;
         if inline[..given.min(INLINE)].contains(&current)
@@ -149,13 +149,18 @@ pub fn attribute_owner(record: &Record) -> Option<i64> {
 /// The numeric record-index key of an attribute id
 /// (`<format>:brep:attribute#<index>`), used to key records derived from that
 /// attribute.
+#[inline]
 pub fn attribute_key(attribute: &SourceAttribute) -> &str {
-    attribute
-        .id
-        .as_str()
-        .rsplit('#')
-        .next()
-        .unwrap_or(attribute.id.as_str())
+    let s = attribute.id.as_str();
+    let bytes = s.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b'#' {
+            return &s[i + 1..];
+        }
+    }
+    s
 }
 
 pub(super) fn source_attribute(
@@ -175,14 +180,19 @@ pub(super) fn source_attribute(
         values.push(Some(value));
     }
     Ok(SourceAttribute {
-        id: brep_id!(format, AttributeId, "attribute", record.index),
-        target: target.into(),
-        name: record.name.clone(),
         values,
+        ..SourceAttribute::new(
+            brep_id!(format, AttributeId, "attribute", record.index),
+            target.into(),
+            record.name.clone(),
+        )
     })
 }
 
-fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Option<AttributeValue> {
+pub(crate) fn attribute_value_with(
+    token: &Token,
+    mut format_ref: impl FnMut(i64) -> String,
+) -> Option<AttributeValue> {
     Some(match token {
         Token::Char(value) => AttributeValue::Integer(i64::from(*value)),
         Token::Short(value) => AttributeValue::Integer(i64::from(*value)),
@@ -194,9 +204,7 @@ fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Optio
         Token::Str(value) => AttributeValue::String(value.to_owned()),
         Token::True => AttributeValue::Boolean(true),
         Token::False => AttributeValue::Boolean(false),
-        Token::Ref(value) => {
-            AttributeValue::Reference(id_cache.for_raw_index(*value).as_str().to_owned())
-        }
+        Token::Ref(value) => AttributeValue::Reference(format_ref(*value)),
         Token::SubtypeOpen => AttributeValue::String("subtype_open".into()),
         Token::SubtypeClose => AttributeValue::String("subtype_close".into()),
         Token::Position(value) | Token::Vector3(value) => AttributeValue::vector(*value)?,
@@ -204,6 +212,12 @@ fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Optio
         Token::Ident(value) | Token::SubIdent(value) => {
             AttributeValue::String(value.as_str().to_owned())
         }
+    })
+}
+
+fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Option<AttributeValue> {
+    attribute_value_with(token, |value| {
+        id_cache.for_raw_index(value).as_str().to_owned()
     })
 }
 

@@ -24,6 +24,7 @@ mod dense;
 pub mod emit;
 pub mod geometry;
 pub mod given_up;
+pub mod incremental;
 pub mod key_maps;
 mod line_pcurves;
 pub mod loss;
@@ -35,10 +36,12 @@ mod subsets;
 use stats::Stats;
 mod topology;
 pub mod transfer;
-pub mod units;
 
 use crate::asm_header;
-use crate::ids::IdFormat;
+use crate::fast_hash::FastMap;
+#[cfg(test)]
+use crate::fast_hash::FastSet;
+use crate::ids::{BrepIdScope, IdFormat};
 use crate::nurbs;
 use crate::nurbs::proc_curve::ProceduralCurveConstruction;
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
@@ -54,10 +57,6 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, RegionId, SurfaceId};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
-
-pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use self::annotations::{
     emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
@@ -170,53 +169,7 @@ pub struct AsmBrep {
     /// fitting a B-spline approximation rather than an exact analytic curve.
     #[serde(skip)]
     pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
-    /// The pass and record that emitted each row, where a decode by unit
-    /// records them ([`units`]).
-    #[serde(skip)]
-    pub order: Option<Box<units::RowOrder>>,
 }
-
-/// Calls `$callback!` with the name of each row arena of [`AsmBrep`].
-macro_rules! asm_arenas {
-    ($callback:ident) => {
-        $callback! {
-            bodies,
-            regions,
-            shells,
-            faces,
-            loops,
-            coedges,
-            edges,
-            vertices,
-            points,
-            surfaces,
-            curves,
-            pcurves,
-            procedural_surfaces,
-            procedural_curves,
-            edge_continuities,
-            edge_ownerships,
-            vertex_ownerships,
-            face_sidedness,
-            face_native_keys,
-            tolerant_coedge_parameters,
-            tolerant_edge_tails,
-            tolerant_vertex_tails,
-            mesh_surface_sentinels,
-            transform_hints,
-            body_native_keys,
-            wire_topologies,
-            attributes,
-            unknowns,
-            annotation_records,
-            unbounded_faces,
-            withheld,
-            undecoded_procedural_curve_edges,
-            approximated_procedural_curve_edges
-        }
-    };
-}
-pub(crate) use asm_arenas;
 
 /// A face record that states no loop on a surface whose domain is unbounded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -382,7 +335,6 @@ impl<'de> Deserialize<'de> for AsmBrep {
             withheld: Vec::new(),
             undecoded_procedural_curve_edges: Vec::new(),
             approximated_procedural_curve_edges: Vec::new(),
-            order: None,
         })
     }
 }
@@ -397,7 +349,6 @@ impl AsmBrep {
     /// two streams collide, so the result keeps no chain order.
     pub fn append(&mut self, mut other: Self) {
         self.chain_order = ChainOrder::default();
-        self.order = None;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
                 $(append_vec(&mut self.$field, &mut other.$field);)+
@@ -439,6 +390,98 @@ impl AsmBrep {
             approximated_procedural_curve_edges,
         );
         self.stats.merge(&other.stats);
+    }
+}
+
+/// An ASM graph whose ids are unqualified: `<format>:brep:<kind>#<key>`.
+///
+/// Decoding a state stream gives one, as does decoding without a valid
+/// [`BrepIdScope`]; the caller qualifies its ids, if at all, where its
+/// baseline qualification runs.
+#[derive(Default)]
+pub struct LocalAsmBrep(AsmBrep);
+
+impl LocalAsmBrep {
+    /// Wraps a graph decoded with unqualified ids.
+    #[must_use]
+    pub fn from_unqualified(brep: AsmBrep) -> Self {
+        Self(brep)
+    }
+
+    /// The graph.
+    #[must_use]
+    pub fn as_brep(&self) -> &AsmBrep {
+        &self.0
+    }
+
+    /// The graph, for edits that keep its ids unqualified.
+    pub fn as_brep_mut(&mut self) -> &mut AsmBrep {
+        &mut self.0
+    }
+
+    /// The graph, leaving the qualification of its ids to the caller.
+    #[must_use]
+    pub fn into_inner(self) -> AsmBrep {
+        self.0
+    }
+}
+
+impl AsRef<AsmBrep> for LocalAsmBrep {
+    fn as_ref(&self) -> &AsmBrep {
+        &self.0
+    }
+}
+
+/// An ASM graph whose ids were minted directly in one [`BrepIdScope`], so
+/// they need no second qualification pass.
+pub struct ScopedAsmBrep {
+    brep: AsmBrep,
+    scope: BrepIdScope,
+}
+
+impl ScopedAsmBrep {
+    /// Wraps a graph whose ids were minted in `scope`.
+    #[must_use]
+    pub fn minted_in(scope: &BrepIdScope, brep: AsmBrep) -> Self {
+        Self {
+            brep,
+            scope: scope.clone(),
+        }
+    }
+
+    /// The scope the ids were minted in.
+    #[must_use]
+    pub fn scope(&self) -> &BrepIdScope {
+        &self.scope
+    }
+
+    /// The graph.
+    #[must_use]
+    pub fn as_brep(&self) -> &AsmBrep {
+        &self.brep
+    }
+
+    /// The graph, for edits that keep its ids in the same scope.
+    pub fn as_brep_mut(&mut self) -> &mut AsmBrep {
+        &mut self.brep
+    }
+
+    /// The graph, with ids already qualified by [`Self::scope`].
+    #[must_use]
+    pub fn into_inner(self) -> AsmBrep {
+        self.brep
+    }
+
+    /// The graph and the scope its ids were minted in.
+    #[must_use]
+    pub fn into_parts(self) -> (AsmBrep, BrepIdScope) {
+        (self.brep, self.scope)
+    }
+}
+
+impl AsRef<AsmBrep> for ScopedAsmBrep {
+    fn as_ref(&self) -> &AsmBrep {
+        &self.brep
     }
 }
 
@@ -873,11 +916,7 @@ fn decode_graph_with_workers(
     (shared, workers): (Option<&carriers::StreamCarriers<'_>>, usize),
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
-    let is_unit = matches!(purpose, Purpose::Unit(_));
-    let mut out = AsmBrep {
-        order: is_unit.then(Box::default),
-        ..AsmBrep::default()
-    };
+    let mut out = AsmBrep::default();
 
     let view = dense::RecordTableView::new(Some(ctx), records)?;
     match shared {
@@ -909,6 +948,7 @@ fn decode_graph_with_workers(
         .and_then(|count| i64::try_from(count).ok());
 
     let mut reach_bits = dense::ReachableBits::new(&view, matches!(purpose, Purpose::Neutral(_)));
+    reach_bits.unit = matches!(purpose, Purpose::Unit(_));
     let mut carriers = decode_analytic_carriers_dense(records, &view, &mut reach_bits);
     let mut visited = dense::VisitedMarks::new(&view);
     let mut id_cache = dense::IdCache::new_qualified(format, None, &view);
@@ -1035,6 +1075,7 @@ fn decode_graph_with_workers(
             &mut out,
             records,
             CoedgeDecodeInputs {
+                ctx,
                 token_table,
                 save_format_major,
             },
@@ -1082,7 +1123,7 @@ fn decode_graph_with_workers(
                 tolerant_intervals.push((id, interval));
             }
         }
-        let resabs = header.and_then(|header| header.linear);
+        let resabs = header.and_then(crate::kernel_header::KernelHeader::linear_tolerance);
         line_pcurves::restate_line_pcurves(ctx, &mut out, &tolerant_intervals, resabs)?;
     }
     emit_attributes_dense(
@@ -1153,7 +1194,6 @@ fn decode_graph_with_workers(
     if matches!(purpose, Purpose::Neutral(_)) {
         out.face_sidedness.clear();
     }
-    out.mark(units::Pass::End, 0);
 
     Ok(out)
 }

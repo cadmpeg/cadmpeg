@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product containers and link occurrences recovered from the application graph.
 
+use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
+use crate::native::document_definition_id;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
-use crate::placement::{placement_components, placement_matrix};
+use crate::placement::{own_placement_matrix, placement_components, placement_matrix};
 use crate::real_list;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::Identity;
@@ -18,9 +21,9 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use crate::brep::ShapePayloadMeta;
 use crate::native::{
-    malformed, parse_bool, ContainerNode, CopyOnChangePolicy as NativeCopyOnChangePolicy,
-    LinkArrayCardinality, LinkOccurrence, ObjectRecord, ProductNode, ProductNodeRecord,
-    PropertyRecord,
+    malformed, parse_bool, properties_by_owner, ContainerNode,
+    CopyOnChangePolicy as NativeCopyOnChangePolicy, LinkArrayCardinality, LinkOccurrence,
+    ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::keyed_cycles;
@@ -121,6 +124,35 @@ fn stored<'a, T>(
     }
 }
 
+/// The value that `read` gives for `property`; a property with none is given up.
+pub(crate) fn readable_property<'a, T>(
+    losses: &mut Vec<LossNote>,
+    property: Option<&'a PropertyRecord>,
+    read: impl FnOnce(&'a PropertyRecord) -> Result<T, CodecError>,
+) -> Result<Option<T>, CodecError> {
+    let Some(property) = property else {
+        return Ok(None);
+    };
+    match read(property) {
+        Ok(value) => Ok(Some(value)),
+        Err(error) => give_up(losses, property, error, None).map(|()| None),
+    }
+}
+
+/// The frame of the placement property `name`. One that the file does not save is
+/// given up, because nothing restores its value.
+pub(crate) fn stored_frame(
+    losses: &mut Vec<LossNote>,
+    owned: &[&PropertyRecord],
+    name: &str,
+) -> Result<Option<FiniteFrame>, CodecError> {
+    let property = owned
+        .iter()
+        .copied()
+        .find(|property| property.name == name && property.unreadable().is_none());
+    Ok(readable_property(losses, property, placement_matrix)?.flatten())
+}
+
 /// Reports property `property`, given up for `error`, and the record
 /// `dropped` that the decoder builds only from it (§3.3).
 pub(crate) fn give_up(
@@ -162,15 +194,7 @@ pub(crate) fn transfer(
     entries: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<ProductNodes, CodecError> {
-    let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if !by_owner.contains_key(property.owner.as_str()) {
-            by_owner.insert(&property.owner, Vec::new());
-        }
-        if let Some(owned) = by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
+    let by_owner = properties_by_owner(properties);
     let mut output = Vec::new();
     let mut unplaced = HashSet::new();
     let mut unresolved = Vec::new();
@@ -466,10 +490,10 @@ fn dropped_element_names(
     if !property.links().is_empty() {
         return Ok(linked_object_names(property.links()));
     }
-    let xml = match ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
+    let Some(xml) =
+        readable(ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list"))?
+    else {
+        return Ok(Vec::new());
     };
     Ok(xml
         .root_element()
@@ -629,9 +653,7 @@ fn object_placement<'a>(
     deferred: &mut Vec<Deferred>,
 ) -> Result<Placed<'a>, CodecError> {
     let frame = |property: &'a PropertyRecord| {
-        placement_matrix(property)?
-            .map(|frame| (property, frame))
-            .ok_or_else(|| malformed(format!("{} stores no placement", property.id)))
+        own_placement_matrix(property).map(|frame| frame.map(|frame| (property, frame)))
     };
     stored(owned, "LinkTransform", |property| {
         bool_value(property, "LinkTransform")
@@ -641,7 +663,7 @@ fn object_placement<'a>(
     let mut read = |name: &str| {
         let value = stored(owned, name, frame);
         unknown |= matches!(value, Stored::Unreadable(..));
-        value.deferred(deferred)
+        value.deferred(deferred).map(Option::flatten)
     };
     let link_placement = read("LinkPlacement")?;
     let placement = read("Placement")?;
@@ -663,7 +685,17 @@ fn object_placement<'a>(
         }
         (None, Some((property, placement))) => Placed::At(property, placement),
         (None, None) if unknown => Placed::Unknown,
-        (None, None) => Placed::Unstated,
+        (None, None) => owned
+            .iter()
+            .copied()
+            .find(|property| {
+                matches!(property.name.as_str(), "Placement" | "LinkPlacement")
+                    && matches!(own_placement_matrix(property), Ok(None))
+            })
+            .filter(|_| !owned.iter().any(|property| property.name == "Shape"))
+            .map_or(Placed::Unstated, |property| {
+                Placed::At(property, FiniteFrame::default())
+            }),
     })
 }
 
@@ -703,6 +735,9 @@ pub(crate) struct Products {
     pub(crate) definitions: Vec<ProductDefinition>,
     pub(crate) occurrences: Vec<Occurrence>,
     pub(crate) parents: HashMap<OccurrenceId, OccurrenceId>,
+    /// The part of the root location of a body that the placement of its
+    /// object does not hold.
+    residuals: HashMap<BodyId, Transform>,
 }
 
 pub(crate) struct Sources<'a> {
@@ -777,7 +812,7 @@ impl<'a> Components<'a> {
             .collect::<HashSet<_>>();
         let datum_objects = objects
             .iter()
-            .filter(|object| crate::design::is_datum_object(&object.type_name))
+            .filter(|object| crate::type_names::is_datum_object(&object.type_name))
             .map(|object| object.id().as_str())
             .collect::<HashSet<_>>();
         let link_objects = objects
@@ -874,23 +909,6 @@ impl<'a> Components<'a> {
     }
 }
 
-fn properties_by_owner(
-    properties: &[PropertyRecord],
-) -> (HashMap<&str, Vec<&PropertyRecord>>, Vec<&str>) {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    let mut owners = Vec::new();
-    for property in properties {
-        if !properties_by_owner.contains_key(property.owner.as_str()) {
-            properties_by_owner.insert(property.owner.as_str(), Vec::new());
-            owners.push(property.owner.as_str());
-        }
-        if let Some(owned) = properties_by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
-    (properties_by_owner, owners)
-}
-
 /// The objects whose `Shape` a product definition can own: the components
 /// that are not datums (§6.2). A decode that keeps no design reads this to
 /// find the shapes it would transfer only to discard.
@@ -900,7 +918,7 @@ pub(crate) fn definition_shape_owners<'a>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
 ) -> Result<HashSet<&'a str>, CodecError> {
-    let (properties_by_owner, _) = properties_by_owner(properties);
+    let properties_by_owner = properties_by_owner(properties);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let components = Components::new(records, joints, objects, &parent_map)?;
     Ok(components
@@ -909,6 +927,9 @@ pub(crate) fn definition_shape_owners<'a>(
         .filter(|object| !components.datum_objects.contains(object))
         .collect())
 }
+
+const EPS_RESIDUAL: f64 = 1.0e-9;
+const EPS_RESIDUAL_AXES: f64 = 1.0e-12;
 
 fn project(
     ctx: &DecodeContext<'_>,
@@ -927,7 +948,7 @@ fn project(
         tessellations,
     } = *sources;
     let records = nodes.records.as_slice();
-    let (properties_by_owner, owners) = properties_by_owner(properties);
+    let properties_by_owner = properties_by_owner(properties);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let Components {
         record_by_object,
@@ -947,7 +968,11 @@ fn project(
         .iter()
         .map(String::as_str)
         .collect::<HashSet<_>>();
-    for owner in owners {
+    let mut read = HashSet::new();
+    for owner in properties.iter().map(|property| property.owner.as_str()) {
+        if !read.insert(owner) {
+            continue;
+        }
         if let Some(record) = record_by_object.get(owner) {
             if let Some(frame) = record.local_transform() {
                 placements_by_object.insert(owner, frame.transform());
@@ -999,6 +1024,7 @@ fn project(
             bodies_by_owner.entry(owner).or_default().push(body);
         }
     }
+    let mut residuals = HashMap::new();
     for (&owner, owned) in &bodies_by_owner {
         let location = owned[0].transform.unwrap_or_default();
         if location.is_proper_rigid()
@@ -1010,6 +1036,50 @@ fn project(
             if !dropped_link(owner) {
                 unplaced.remove(owner);
             }
+            continue;
+        }
+        let from_object = placements_by_object
+            .get(owner)
+            .copied()
+            .unwrap_or_default()
+            .try_inverse_affine()
+            .map_err(CodecError::malformed)?;
+        for body in owned {
+            let residual = from_object
+                .compose(body.transform.unwrap_or_default())
+                .map_err(CodecError::malformed)?;
+            if !residual.agrees_with(Transform::default(), EPS_RESIDUAL, EPS_RESIDUAL_AXES) {
+                residuals.insert(body.id.clone(), residual);
+            }
+        }
+    }
+    for shape in properties
+        .iter()
+        .filter(|property| property.name == "Shape")
+    {
+        let owner = shape.owner.as_str();
+        if placements_by_object.contains_key(owner) || dropped_link(owner) {
+            continue;
+        }
+        let owned = properties_by_owner
+            .get(owner)
+            .map_or(&[][..], Vec::as_slice);
+        let transient_placement = owned.iter().any(|property| {
+            matches!(property.name.as_str(), "Placement" | "LinkPlacement")
+                && matches!(own_placement_matrix(property), Ok(None))
+        });
+        if transient_placement {
+            unplaced.insert(owner);
+            deferred.push(Deferred {
+                object: owner.to_owned(),
+                record: given_up(
+                    shape,
+                    malformed(
+                        "cannot restore transient placement: Shape has no readable rigid root location",
+                    ),
+                    None,
+                )?,
+            });
         }
     }
     let copy_on_change_groups = records
@@ -1069,6 +1139,24 @@ fn project(
             ),
         });
     }
+    let tessellation_ids = tessellations
+        .iter()
+        .map(|tessellation| tessellation.id.as_str())
+        .collect::<HashSet<_>>();
+    let mesh_owners = properties
+        .iter()
+        .filter(|property| {
+            property.type_name == "Mesh::PropertyMeshKernel"
+                && tessellation_ids.contains(format!("{}:mesh", property.id).as_str())
+        })
+        .map(|property| property.owner.as_str())
+        .collect::<HashSet<_>>();
+    let shape_owners = bodies_by_owner
+        .keys()
+        .chain(&mesh_owners)
+        .copied()
+        .collect::<HashSet<_>>();
+    let content_cycles = content_cycle_nodes(&record_by_object, &shape_owners);
     let mut charged_links = HashSet::new();
     let mut transforms = HashMap::new();
     let mut occurrences = Vec::new();
@@ -1092,11 +1180,12 @@ fn project(
         let is_product = matches!(record.node, ProductNode::Array(_));
         let own_placement = record
             .local_transform()
-            .filter(|_| !is_product)
             .map(FiniteFrame::transform)
+            .or_else(|| placements_by_object.get(record.object.as_str()).copied())
+            .filter(|_| !is_product)
             .unwrap_or_default();
         let record_unplaced = !is_product && unplaced.contains(record.object.as_str());
-        let prototype_transform = linked_prototype_transform(
+        let resolved = linked_prototype(
             ctx,
             record,
             &record_by_object,
@@ -1106,9 +1195,14 @@ fn project(
                 unknown_prototypes: &nodes.unknown_prototypes,
                 followed_cycles: &followed_cycles,
                 dropped_elements: &nodes.dropped_elements,
+                content_cycles: &content_cycles,
+                shape_owners: &shape_owners,
+                objects: &object_by_id,
+                properties: &properties_by_owner,
             },
             &mut Links {
                 transforms: &mut transforms,
+                losses,
                 depth: 0,
                 charged: &mut charged_links,
                 deferred,
@@ -1182,7 +1276,7 @@ fn project(
                 record_unplaced,
                 element_transform,
                 element_scale,
-                &prototype_transform,
+                &resolved.transform,
             ) {
                 (true, ..) => (None, Some(record.object.as_str())),
                 (false, None, ..) | (false, _, None, _) => {
@@ -1227,8 +1321,10 @@ fn project(
                     None => document,
                 };
                 external_definition(&mut externals, document)?
-            } else if let Some(prototype) =
-                record.prototype().filter(|object| !dropped_link(object))
+            } else if let Some(prototype) = resolved
+                .object
+                .as_deref()
+                .filter(|object| !dropped_link(object))
             {
                 definition_id(prototype)?
             } else {
@@ -1345,18 +1441,6 @@ fn project(
         });
     }
 
-    let tessellation_ids = tessellations
-        .iter()
-        .map(|tessellation| tessellation.id.as_str())
-        .collect::<HashSet<_>>();
-    let mesh_owners = properties
-        .iter()
-        .filter(|property| {
-            property.type_name == "Mesh::PropertyMeshKernel"
-                && tessellation_ids.contains(format!("{}:mesh", property.id).as_str())
-        })
-        .map(|property| property.owner.as_str())
-        .collect::<HashSet<_>>();
     let with_geometry = definitions
         .iter()
         .filter(|d| !d.bodies.is_empty() || !d.instance_bodies.is_empty())
@@ -1482,16 +1566,8 @@ fn project(
         definitions,
         occurrences,
         parents,
+        residuals,
     })
-}
-
-pub(crate) fn document_definition_id() -> Result<ProductDefinitionId, CodecError> {
-    ProductDefinitionId::mint(crate::native::model_id(
-        "product_definition",
-        "document",
-        "root",
-    ))
-    .map_err(CodecError::malformed)
 }
 
 fn external_definition(
@@ -1524,17 +1600,13 @@ fn definition_source_name(definition: &ProductDefinition) -> Option<String> {
     }
 }
 
-pub(crate) fn localize_definition_bodies(
-    definitions: &[ProductDefinition],
-    occurrences: &[Occurrence],
-    bodies: &mut [Body],
-) {
-    let localized = localized_bodies(definitions, occurrences);
+pub(crate) fn localize_definition_bodies(products: &Products, bodies: &mut [Body]) {
+    let localized = localized_bodies(&products.definitions, &products.occurrences);
     for body in bodies
         .iter_mut()
         .filter(|body| localized.contains(&body.id))
     {
-        body.transform = None;
+        body.transform = products.residuals.get(&body.id).copied();
     }
 }
 
@@ -1559,10 +1631,15 @@ struct Placements<'a> {
     unknown_prototypes: &'a HashSet<String>,
     followed_cycles: &'a HashSet<&'a str>,
     dropped_elements: &'a HashMap<String, String>,
+    content_cycles: &'a HashSet<&'a str>,
+    shape_owners: &'a HashSet<&'a str>,
+    objects: &'a HashMap<&'a str, &'a ObjectRecord>,
+    properties: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 }
 
 struct Links<'a> {
-    transforms: &'a mut HashMap<String, (Prototype, u64)>,
+    transforms: &'a mut HashMap<String, (ResolvedPrototype, u64)>,
+    losses: &'a mut Vec<LossNote>,
     depth: u64,
     charged: &'a mut HashSet<String>,
     deferred: &'a mut Vec<Deferred>,
@@ -1574,13 +1651,19 @@ enum Prototype {
     Unknown(String),
 }
 
-fn linked_prototype_transform(
+#[derive(Clone)]
+struct ResolvedPrototype {
+    object: Option<String>,
+    transform: Prototype,
+}
+
+fn linked_prototype(
     ctx: &DecodeContext<'_>,
     record: &ProductNodeRecord,
     records: &HashMap<&str, &ProductNodeRecord>,
     placements: &Placements<'_>,
     links: &mut Links<'_>,
-) -> Result<Prototype, CodecError> {
+) -> Result<ResolvedPrototype, CodecError> {
     let _depth = ctx.enter_nested("resolve FCStd nested link transform")?;
     if let Some((value, depth)) = links.transforms.get(&record.object) {
         if *depth <= ctx.nesting_headroom() {
@@ -1602,46 +1685,129 @@ fn compose_prototype(
     records: &HashMap<&str, &ProductNodeRecord>,
     placements: &Placements<'_>,
     links: &mut Links<'_>,
-) -> Result<Prototype, CodecError> {
-    if record.link_transform() != Some(true) || record.external_document().is_some() {
-        return Ok(Prototype::At(Transform::identity()));
+) -> Result<ResolvedPrototype, CodecError> {
+    let follows = record.link_transform() == Some(true);
+    let mut resolved = ResolvedPrototype {
+        object: record.prototype().map(str::to_owned),
+        transform: Prototype::At(Transform::identity()),
+    };
+    if record.external_document().is_some() {
+        resolved.object = None;
+        return Ok(resolved);
     }
     let Some(prototype) = record.prototype() else {
-        return Ok(if placements.unknown_prototypes.contains(&record.object) {
-            Prototype::Unknown(record.object.clone())
-        } else {
-            Prototype::At(Transform::identity())
-        });
+        if follows && placements.unknown_prototypes.contains(&record.object) {
+            resolved.transform = Prototype::Unknown(record.object.clone());
+        }
+        return Ok(resolved);
     };
     if placements.followed_cycles.contains(record.object.as_str()) {
-        return Ok(Prototype::Unknown(record.object.clone()));
+        resolved.object = None;
+        resolved.transform = Prototype::Unknown(record.object.clone());
+        return Ok(resolved);
     }
 
-    let target_record = records.get(prototype).copied();
-    let nested: Result<Prototype, CodecError> = target_record
-        .filter(|target| !matches!(target.node, ProductNode::Array(_)))
-        .map_or(Ok(Prototype::At(Transform::identity())), |target| {
-            let result = linked_prototype_transform(ctx, target, records, placements, links)?;
+    let target = records.get(prototype).copied();
+    let own_shape = placements.shape_owners.contains(prototype);
+    let cyclic = placements.content_cycles.contains(record.object.as_str());
+    if cyclic {
+        resolved.object = None;
+        links
+            .losses
+            .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                "link {} has a cyclic content chain; no content is selected",
+                record.object
+            )));
+    }
+    let mut nested = Prototype::At(Transform::identity());
+    let mut scale = [1.0; 3];
+    if let Some(target) = target {
+        let owned = placements
+            .properties
+            .get(prototype)
+            .map_or(&[][..], Vec::as_slice);
+        let array = matches!(target.node, ProductNode::Occurrence(_))
+            && matches!(
+                restored_cardinality(target, owned),
+                LinkArrayCardinality::Elements(_)
+            );
+        let unstated = if own_shape || cyclic {
+            None
+        } else if array {
+            Some("array link")
+        } else if target.linked_subelements().is_empty() {
+            None
+        } else {
+            Some("subelement link")
+        };
+        if let Some(kind) = unstated {
+            links
+                .losses
+                .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                    "link {} targets {kind} {prototype}; its target definition is retained, \
+                 and the content chain does not state its content",
+                    record.object
+                )));
+        }
+        // A cyclic chain is followed for its placement only, which ends at a link that does not
+        // follow its linked object.
+        if matches!(target.node, ProductNode::Occurrence(_)) && !own_shape && (follows || !cyclic) {
+            let content = linked_prototype(ctx, target, records, placements, links)?;
             links.depth += 1;
-            Ok(result)
-        });
-    let nested = match nested? {
+            nested = content.transform;
+            if !cyclic && unstated.is_none() {
+                resolved.object = content.object;
+            }
+            if unstated.is_none() {
+                scale = target.scale().unwrap_or([1.0; 3]);
+            }
+            if target.external_document().is_some() {
+                links
+                    .losses
+                    .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                        "link {} targets external link {prototype}; no local content is selected",
+                        record.object
+                    )));
+            }
+        }
+    } else if !placements.objects.contains_key(prototype) {
+        links
+            .losses
+            .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
+                "link {} targets missing object {prototype}; no content is selected",
+                record.object
+            )));
+    }
+    if !follows {
+        return Ok(resolved);
+    }
+    let nested = match nested {
         Prototype::At(nested) => nested,
-        unknown @ Prototype::Unknown(_) => return Ok(unknown),
+        unknown @ Prototype::Unknown(_) => {
+            resolved.transform = unknown;
+            return Ok(resolved);
+        }
     };
     if let Some(owner) = placements.dropped_elements.get(prototype) {
-        return Ok(Prototype::Unknown(owner.clone()));
+        resolved.transform = Prototype::Unknown(owner.clone());
+        return Ok(resolved);
     }
     if placements.unplaced.contains(prototype) {
-        return Ok(Prototype::Unknown(prototype.to_owned()));
+        resolved.transform = Prototype::Unknown(prototype.to_owned());
+        return Ok(resolved);
     }
-    let placement = target_record
+    // The bodies of an own shape are in the frame of its root location, which `placed` holds.
+    let placement = target
+        .filter(|_| !own_shape)
         .and_then(ProductNodeRecord::local_transform)
         .map(FiniteFrame::transform)
         .or_else(|| placements.placed.get(prototype).copied())
         .unwrap_or_default();
-    match placement.compose(nested) {
-        Ok(transform) => Ok(Prototype::At(transform)),
+    resolved.transform = match placement
+        .compose(link_scale_transform(scale)?)
+        .and_then(|transform| transform.compose(nested))
+    {
+        Ok(transform) => Prototype::At(transform),
         Err(error) => {
             if links.charged.insert(record.object.clone()) {
                 links.deferred.push(Deferred {
@@ -1657,9 +1823,10 @@ fn compose_prototype(
                     ),
                 });
             }
-            Ok(Prototype::Unknown(record.object.clone()))
+            Prototype::Unknown(record.object.clone())
         }
-    }
+    };
+    Ok(resolved)
 }
 
 fn listed_occurrence_id(
@@ -1780,7 +1947,7 @@ impl<'a> ParentMap<'a> {
                         continue;
                     }
                     _ if object.type_name == "PartDesign::Body" => {
-                        match crate::design::body_membership_property(owned) {
+                        match crate::native::body_membership_property(owned) {
                             Some(group) => (
                                 Some(group),
                                 group
@@ -1939,13 +2106,7 @@ pub(crate) fn link_occurrence_count(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
 ) -> Result<u64, CodecError> {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = properties_by_owner(properties);
     let element_objects = listed_link_element_objects(records, objects);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let mut total = 0_u64;
@@ -1982,16 +2143,6 @@ pub(crate) fn external_document_reference(
     } else {
         ExternalDocument::document_id(value)
     }
-}
-
-pub(crate) fn multiply(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
-    std::array::from_fn(|row| {
-        std::array::from_fn(|column| {
-            (0..4)
-                .map(|index| left[row][index] * right[index][column])
-                .sum()
-        })
-    })
 }
 
 fn parse_placement_list(
@@ -2209,24 +2360,15 @@ fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
 }
 
 fn copy_on_change_value(property: &PropertyRecord) -> Result<NativeCopyOnChangePolicy, CodecError> {
-    let value = single_value(
-        property,
-        "App::PropertyEnumeration",
-        "LinkCopyOnChange",
-        "Integer",
-    )?;
-    let Some(raw) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has no enumeration value",
-            property.id
-        )));
-    };
-    NativeCopyOnChangePolicy::from_raw(raw.to_owned()).map_err(|_| {
-        CodecError::malformed(format_args!(
-            "product property {} has an invalid enumeration Integer value",
-            property.id
-        ))
-    })
+    let raw = Enumeration::of(property)
+        .and_then(|_| property.values()[0].attributes.get("value"))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "product property {} has no enumeration value",
+                property.id
+            ))
+        })?;
+    NativeCopyOnChangePolicy::from_raw(raw.clone()).map_err(CodecError::malformed)
 }
 
 fn scale_property<'a>(
@@ -2335,6 +2477,22 @@ pub(crate) fn product_cycle_nodes<'a>(
         (object, named.map(String::as_str).chain(prototype))
     });
     keyed_cycles(placed).members().collect()
+}
+
+/// The links whose content chain returns to them. A chain ends at a shape of its own.
+fn content_cycle_nodes<'a>(
+    nodes: &HashMap<&'a str, &'a ProductNodeRecord>,
+    shape_owners: &HashSet<&str>,
+) -> HashSet<&'a str> {
+    let linked = nodes.iter().map(|(&object, &node)| {
+        let prototype = node.prototype().filter(|prototype| {
+            matches!(node.node, ProductNode::Occurrence(_))
+                && node.external_document().is_none()
+                && !shape_owners.contains(prototype)
+        });
+        (object, prototype)
+    });
+    keyed_cycles(linked).members().collect()
 }
 
 fn followed_link_cycle_nodes<'a>(

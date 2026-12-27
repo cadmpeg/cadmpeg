@@ -25,7 +25,9 @@ pub(crate) enum AlibreLossCode {
     GeometryPcurveUndecoded,
     GeometryUseCurveIntervalInvalid,
     GeometryHelixAxisAssumed,
+    GeometryIntersectionWayAssumed,
     GeometrySupportChartUnresolved,
+    HeaderMetadataUnresolved,
     HeaderScaleUnverified,
     HeaderToleranceUnresolved,
     VertexToleranceUnresolved,
@@ -103,7 +105,9 @@ impl AlibreLossCode {
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::GeometryIntersectionWayAssumed => "geometry.intersection-way-assumed",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
+            Self::HeaderMetadataUnresolved => "header.metadata-unresolved",
             Self::HeaderScaleUnverified => "header.scale-unverified",
             Self::HeaderToleranceUnresolved => "header.tolerance-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
@@ -180,7 +184,9 @@ impl AlibreLossCode {
             | Self::GeometryPcurveUndecoded
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryHelixAxisAssumed
+            | Self::GeometryIntersectionWayAssumed
             | Self::GeometrySupportChartUnresolved
+            | Self::HeaderMetadataUnresolved
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
@@ -260,13 +266,15 @@ impl AlibreLossCode {
             Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::GeometryHelixAxisAssumed | Self::GeometryIntersectionWayAssumed => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
                 LossTaxonomy::TopologyNotTransferred
             }
-            Self::ContainerNoncanonical | Self::SourceRecordNameUnresolved => {
-                LossTaxonomy::NoncanonicalSourceSyntax
-            }
+            Self::ContainerNoncanonical
+            | Self::HeaderMetadataUnresolved
+            | Self::SourceRecordNameUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceRecordExtensionsUnprojected | Self::SourceStreamsUndecoded => {
                 LossTaxonomy::MetadataNotTransferred
             }
@@ -350,7 +358,9 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
                 "geometry.helix-axis-assumed",
+                "geometry.intersection-way-assumed",
                 "geometry.support-chart-unresolved",
+                "header.metadata-unresolved",
                 "header.scale-unverified",
                 "header.tolerance-unresolved",
                 "vertex.tolerance-unresolved",

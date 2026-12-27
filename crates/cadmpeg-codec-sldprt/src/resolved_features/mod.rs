@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed views over `SolidWorks` `ResolvedFeatures` sketch records.
 
-const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
+pub(crate) const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
 
 const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
@@ -15,10 +15,24 @@ const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 
 const NAME_MARKER: &[u8] = &[0x04, 0x80, 0xff, 0xfe, 0xff];
 
-const SCALAR_HEADER: &[u8] = &[
+/// The place of the flag byte in [`SCALAR_HEADER`].
+const SCALAR_HEADER_FLAGS: usize = 7;
+
+const SCALAR_HEADER: &[u8; 22] = &[
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
     0xff, 0xfe, 0xff, 0x00, 0x00, 0x00,
 ];
+
+/// The bit of the flag byte of a scalar header that a dimension sets or leaves clear.
+const SCALAR_HEADER_VARIANT: u8 = 0x10;
+
+/// The offset after the 22-byte scalar header that starts at `at`.
+fn scalar_header_end(payload: &[u8], at: usize) -> Option<usize> {
+    let end = at.checked_add(SCALAR_HEADER.len())?;
+    let mut header: [u8; SCALAR_HEADER.len()] = payload.get(at..end)?.try_into().ok()?;
+    header[SCALAR_HEADER_FLAGS] &= !SCALAR_HEADER_VARIANT;
+    (header == *SCALAR_HEADER).then_some(end)
+}
 
 const COMPACT_SCALAR_HEADER: &[u8] = &[
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
@@ -35,7 +49,7 @@ const SKETCH_POINT_TOLERANCE: f64 = 1.0e-9;
 
 const SKETCH_ANGLE_TOLERANCE: f64 = 1.0e-9;
 
-const SPATIAL_VERTEX_PREFIX: &[u8] = &[
+pub(crate) const SPATIAL_VERTEX_PREFIX: &[u8] = &[
     0xff, 0xfe, 0xff, 0x06, b'V', 0x00, b'e', 0x00, b'r', 0x00, b't', 0x00, b'e', 0x00, b'x', 0x00,
 ];
 
@@ -72,6 +86,10 @@ pub(crate) mod component_paths;
 
 pub(crate) mod conversions;
 
+pub(crate) mod corner_reliefs;
+
+mod curve_cells;
+
 pub(crate) mod curves;
 
 pub(crate) mod datums;
@@ -90,6 +108,8 @@ pub(crate) mod edge_flanges;
 mod endpoints;
 
 pub(crate) mod helix;
+
+pub(crate) mod hems;
 
 pub(crate) mod hole_profile;
 pub(crate) mod holes;
@@ -138,7 +158,6 @@ pub(crate) mod feature_sources;
 pub(crate) mod scalars;
 
 pub(crate) mod setbacks;
-pub(crate) mod sheet_classes;
 
 pub(crate) mod scale_tail;
 
@@ -156,7 +175,7 @@ pub(crate) mod side_generators;
 
 pub(crate) mod stream_readings;
 
-pub(crate) mod sketch_write;
+pub(crate) mod stream_votes;
 
 pub(crate) mod template_dimensions;
 
@@ -176,10 +195,6 @@ pub(crate) mod transforms;
 pub(crate) mod turn_sense;
 
 pub(crate) mod typed_relations;
-
-pub(crate) mod validate;
-
-pub(crate) mod write_prepare;
 
 pub(crate) mod net_blend;
 

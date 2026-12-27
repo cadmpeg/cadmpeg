@@ -5,6 +5,7 @@ use cadmpeg_core::serde_erase::json;
 
 pub(crate) mod brep_text;
 pub(crate) mod test_archive;
+pub(crate) mod two_point_line;
 
 pub(crate) fn recipe(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -409,4 +410,23 @@ pub(crate) fn decode_valid(bytes: &[u8]) -> cadmpeg_ir::CadIr {
         .unwrap();
     test_archive::assert_valid_document(decoded.ir());
     decoded.ir().clone()
+}
+
+/// The properties, as `object:name` or `object/name`, that the losses of
+/// `code` name first, once each.
+pub(crate) fn charged_properties(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    code: &str,
+) -> Vec<String> {
+    let mut named = Vec::new();
+    for loss in &result.report().losses {
+        let words = loss.message.split_whitespace();
+        let property = words
+            .filter_map(|word| word.split_once('#'))
+            .map(|(_, key)| key.trim_end_matches([':', ',', ';']).to_owned())
+            .next();
+        let property = property.filter(|_| loss.code.to_string().ends_with(code));
+        named.extend(property.filter(|property| !named.contains(property)));
+    }
+    named
 }

@@ -105,3 +105,36 @@ fn extent_to_plane_reads_the_side_from_the_direction_of_the_normal() {
     );
     assert!(feature.is_some());
 }
+
+#[test]
+fn a_travel_vector_with_roundoff_tilt_from_the_sketch_normal_states_its_normal_sense() {
+    let (sin, cos) = 1.0e-7_f64.sin_cos();
+    let tilted = [
+        [cos, 0.0, sin, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-sin, 0.0, cos, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let forward = placed_extent_extrusion(
+        1,
+        false,
+        &[(2, 66)],
+        Vec::new(),
+        tilted,
+        |_| {},
+        |_, _, _, _| {},
+    )
+    .expect("forward extrusion");
+    assert_normal_sense(&forward, Some(false));
+    let reversed = placed_extent_extrusion(
+        1,
+        false,
+        &[(2, 66)],
+        reverse_boolean(),
+        tilted,
+        |_| {},
+        |_, _, _, _| {},
+    )
+    .expect("reversed extrusion");
+    assert_normal_sense(&reversed, Some(true));
+}

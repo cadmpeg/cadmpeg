@@ -13,7 +13,7 @@ pub(in crate::families) mod records;
 mod ruled;
 mod select;
 pub(crate) mod support;
-mod sweeps;
+pub(in crate::families) mod sweeps;
 
 fn finite_f64_le(view: &mut View<'_>) -> Option<FiniteReal> {
     FiniteReal::new(view.f64_le()?)
@@ -40,7 +40,8 @@ fn expand_knots<T: Copy + PartialOrd>(
     multiplicities: &[u32],
     admits: impl Fn(usize, usize) -> bool,
 ) -> Option<(Vec<T>, usize)> {
-    if knots.len() != multiplicities.len()
+    if knots.len() < 2
+        || knots.len() != multiplicities.len()
         || knots.windows(2).any(|pair| pair[0] >= pair[1])
         || multiplicities.contains(&0)
     {

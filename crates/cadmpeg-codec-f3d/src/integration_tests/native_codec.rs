@@ -51,8 +51,9 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(family_names.len(), 100);
+    assert_eq!(family_names.len(), 101);
     assert!(catalogue_names.contains("design_inline_meshes"));
+    assert!(catalogue_names.contains("design_derived_contexts"));
     assert!(catalogue_names.contains("cam_tool_documents"));
     assert!(catalogue_names.contains("sketch_derivations"));
     assert!(catalogue_names.contains("asm_face_boundaries"));
@@ -164,7 +165,10 @@ fn decode_transfers_generated_tolerant_coedge_parameters_and_topology() {
         .iter()
         .all(|parameters| matches!(
             parameters.extension,
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty { target: None }
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty {
+                target: None,
+                trailing_field: None
+            }
         )));
 
     decoded.ir_mut().geometry.coedges[0].sense = cadmpeg_ir::topology::Sense::Reversed;
@@ -213,6 +217,7 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 parameter_range: Some(
                     cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
                 ),
+                trailing_field: None,
             },
         ),
         (
@@ -223,7 +228,10 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 t_long(&mut bytes, 0);
                 bytes
             },
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty { target: Some(17) },
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty {
+                target: Some(17),
+                trailing_field: None,
+            },
         ),
         (
             21800u32,
@@ -242,6 +250,7 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 curve_reversed: false,
                 payload_token_count: 1,
                 parameter_range: None,
+                trailing_field: None,
             },
         ),
         (
@@ -394,14 +403,12 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
     source_less
         .geometry
         .curves
-        .push(cadmpeg_ir::geometry::Curve {
-            parameter_range: None,
-            id: generated_curve_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        .push(cadmpeg_ir::geometry::Curve::new(
+            generated_curve_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 expected.clone(),
             )),
-            source_object: None,
-        });
+        ));
     let tolerant_coedge = source_less.geometry.coedges[0].id.clone();
     source_less.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: generated_curve_id,
@@ -423,6 +430,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
                 parameter_range: Some(
                     cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
                 ),
+                trailing_field: None,
             },
         }];
     let mut generated = Vec::new();
@@ -530,7 +538,7 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
         LawExpression::TransformVec { .. }
     ));
 
-    let solved = decoded
+    let owner = decoded
         .ir()
         .geometry
         .curves
@@ -538,23 +546,16 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
         .find(|curve| {
             decoded.ir().geometry.procedural_curve_owner(&procedural.id) == Some(&curve.id)
         })
-        .and_then(|curve| match curve.geometry.solved_cache() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => Some(nurbs.clone()),
-            _ => None,
-        })
-        .expect("solved cache");
-    let owner = decoded
-        .ir()
-        .geometry
-        .procedural_curve_owner(&procedural.id)
         .expect("law curve owner");
+    assert!(matches!(
+        owner.geometry.solved_cache(),
+        Some(SolvedCurveGeometry::Nurbs(_))
+    ));
     let mut regenerated = Vec::new();
     crate::writer::generate::native_geometry::native_procedural_curve(
         &mut regenerated,
-        decoded.ir(),
-        &crate::writer::generate::native_geometry::ProceduralOwners::new(decoded.ir()),
+        &crate::writer::generate::native_geometry::Carriers::new(&decoded.ir().geometry),
         owner,
-        &solved,
         false,
     )
     .expect("regenerate stamped law curve");
@@ -589,7 +590,7 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
         .position(|window| window == b"law_int_cur")
         .unwrap()
         - 3;
-    let solved = decoded
+    let owner = decoded
         .ir()
         .geometry
         .curves
@@ -597,23 +598,16 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
         .find(|curve| {
             decoded.ir().geometry.procedural_curve_owner(&procedural.id) == Some(&curve.id)
         })
-        .and_then(|curve| match curve.geometry.solved_cache() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => Some(nurbs.clone()),
-            _ => None,
-        })
-        .expect("solved cache");
-    let owner = decoded
-        .ir()
-        .geometry
-        .procedural_curve_owner(&procedural.id)
         .expect("law curve owner");
+    assert!(matches!(
+        owner.geometry.solved_cache(),
+        Some(SolvedCurveGeometry::Nurbs(_))
+    ));
     let mut regenerated = Vec::new();
     crate::writer::generate::native_geometry::native_procedural_curve(
         &mut regenerated,
-        decoded.ir(),
-        &crate::writer::generate::native_geometry::ProceduralOwners::new(decoded.ir()),
+        &crate::writer::generate::native_geometry::Carriers::new(&decoded.ir().geometry),
         owner,
-        &solved,
         false,
     )
     .expect("regenerate legacy law curve");
@@ -818,6 +812,194 @@ fn generated_cache_first_surface_offset_decodes_and_writes_source_less() {
         .curves
         .iter()
         .any(|curve| curve.id == round_trip_base));
+}
+
+/// The definition on the interval `[-0.5, 1.5]`, with extension `9` and the
+/// other form fields as stored.
+fn moved_cache_first_definition(
+    definition: &cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition,
+) -> cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition {
+    use cadmpeg_ir::geometry::curve_payloads::{
+        SpringCurvePayload, SurfaceOffsetCurveConstruction,
+    };
+    use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
+    use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+    use cadmpeg_ir::geometry::procedural_curves::{IntersectionAsm, ProceduralCurveDefinition};
+    use cadmpeg_ir::geometry::surface_curves::{
+        CacheFirstCurveForm, SpringLayout, SurfaceCurveCacheFirst, SurfaceCurveFamily,
+        SurfaceCurveTail,
+    };
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let moved = |context: &IntcurveSupportContext| {
+        let lanes = context.discontinuities().expect("stated discontinuities");
+        IntcurveSupportContext::try_new(
+            context.sides().clone(),
+            [-0.5, 1.5],
+            FiniteReal::raw_lanes(lanes),
+        )
+        .expect("an ordered interval")
+    };
+    let restated = |form: CacheFirstCurveForm| CacheFirstCurveForm {
+        solved_range: [Some(-0.5), Some(1.5)],
+        extension: 9,
+        ..form
+    };
+    match definition {
+        ProceduralCurveDefinition::Intersection {
+            context,
+            asm: Some(IntersectionAsm::CacheFirst(form)),
+            cache: None,
+        } => ProceduralCurveDefinition::Intersection {
+            context: moved(context),
+            asm: IntersectionAsm::cache_first(restated(form.to_raw())),
+            cache: None,
+        },
+        ProceduralCurveDefinition::Spring(payload) => {
+            let SpringLayout::CacheFirst { context, form } = payload.layout().to_raw() else {
+                panic!("a cache-first spring")
+            };
+            let layout = SpringLayout::CacheFirst {
+                context: moved(&context),
+                form: restated(form),
+            };
+            ProceduralCurveDefinition::Spring(SpringCurvePayload::try_new(layout, 1).unwrap())
+        }
+        ProceduralCurveDefinition::SurfaceCurve {
+            family:
+                SurfaceCurveFamily::SurfaceConstrained {
+                    context,
+                    tail: Some(tail),
+                },
+            fit_tolerance,
+        } => {
+            let form = CacheFirstCurveForm {
+                extension: 7,
+                ..restated(tail.form.to_raw())
+            };
+            let form = SurfaceCurveTail::try_new(
+                form.extension,
+                form.revision,
+                form.cache,
+                form.support_bounds,
+                form.solved_range,
+            )
+            .unwrap();
+            ProceduralCurveDefinition::SurfaceCurve {
+                family: SurfaceCurveFamily::SurfaceConstrained {
+                    context: moved(context),
+                    tail: Some(SurfaceCurveCacheFirst {
+                        form,
+                        flags: tail.flags,
+                    }),
+                },
+                fit_tolerance: *fit_tolerance,
+            }
+        }
+        ProceduralCurveDefinition::SurfaceOffset(payload) => {
+            let form = payload.cache_first().expect("a cache-first offset");
+            ProceduralCurveDefinition::SurfaceOffset(
+                SurfaceOffsetCurveConstruction::try_new(
+                    moved(payload.context()),
+                    false,
+                    [[-1.5, 2.5], [-3.5, 4.5]],
+                    (payload.base().clone(), [-0.25, 1.25], [None, Some(0.75)]),
+                    CacheContract::from_form(Some(restated(form.to_raw()))),
+                    -7.5,
+                    [0.5, 1.75],
+                )
+                .unwrap(),
+            )
+        }
+        other => panic!("unexpected construction {other:?}"),
+    }
+}
+
+#[test]
+fn an_edit_of_a_cache_first_curve_writes_its_stored_layout() {
+    let smbh = |subtype, tail: fn(&mut Vec<u8>)| {
+        synthetic_geometry_with_cache_first_curve_smbh(subtype, push_solved_cache_first_head, tail)
+    };
+    let streams = [
+        smbh("int_int_cur", |_| {}),
+        smbh("spring_int_cur", |curve| {
+            curve.push(0x15);
+            curve.extend_from_slice(&4i64.to_le_bytes());
+        }),
+        smbh("surf_int_cur", |curve| curve.push(0x0a)),
+        smbh("off_surf_int_cur", |curve| {
+            for value in [-1.0, 2.0, -3.0, 4.0] {
+                curve.push(0x0a);
+                t_dbl(curve, value);
+            }
+            curve.extend_from_slice(&generated_curve_block());
+            curve.extend_from_slice(&[0x0b, 0x0a]);
+            t_dbl(curve, 1.0);
+            for value in [-0.5, 1.5, -0.25, 0.75, 1.25] {
+                t_dbl(curve, value);
+            }
+        }),
+    ];
+    for stream in streams {
+        let result = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(&stream));
+        let mut edited = result.ir().clone();
+        let expected =
+            moved_cache_first_definition(edited.geometry.procedural_curves[0].definition());
+        edited.geometry.procedural_curves[0]
+            .edit_definition(|definition| *definition = expected.clone());
+        let mut written = Vec::new();
+        let path = crate::test_support::plan_inherited_write(
+            &edited,
+            result.source_fidelity(),
+            &mut written,
+        )
+        .expect("an edit of a cache-first curve");
+        assert!(
+            matches!(path, cadmpeg_ir::report::export::WritePath::Patched { .. }),
+            "{path:?} for {expected:?}"
+        );
+        let regenerated = crate::test_support::native_fixture::decode_full(&written);
+        assert_eq!(
+            regenerated.ir().geometry.procedural_curves[0].definition(),
+            &expected
+        );
+    }
+}
+
+#[test]
+fn a_cache_first_intersection_keeps_its_form_through_decode_and_encode() {
+    use cadmpeg_ir::geometry::procedural_curves::{IntersectionAsm, ProceduralCurveDefinition};
+
+    let result = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
+        &synthetic_geometry_with_cache_first_curve_smbh(
+            "int_int_cur",
+            push_solved_cache_first_head,
+            |_| {},
+        ),
+    ));
+    let ProceduralCurveDefinition::Intersection {
+        asm: Some(IntersectionAsm::CacheFirst(form)),
+        cache: None,
+        ..
+    } = result.ir().geometry.procedural_curves[0].definition()
+    else {
+        panic!("expected a cache-first intersection")
+    };
+    assert_eq!(form.revision.get(), 23100);
+    assert_eq!(form.to_raw().solved_range, [Some(-1.0), Some(2.0)]);
+    assert_eq!(form.extension, 7);
+    let tolerance = result.ir().geometry.procedural_curves[0]
+        .cache_fit_tolerance()
+        .expect("a solved cache");
+    assert_eq!(tolerance.get(), 0.0004 * 10.0);
+
+    let source_less = into_source_less(result);
+    let encoded = write(&source_less, "source-less cache-first intersection encode");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
+    assert_eq!(
+        round_trip.ir().geometry.procedural_curves[0].definition(),
+        source_less.geometry.procedural_curves[0].definition()
+    );
 }
 
 #[test]
@@ -1250,4 +1432,31 @@ fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round
         redecoded.ir().native.namespace_any("f3d").unwrap().arenas()["asm_delta_states"].len(),
         states.len()
     );
+}
+
+#[test]
+fn a_restored_document_has_the_derive_records_that_no_link_names() {
+    let context = |record: u32| {
+        cadmpeg_core::serde_erase::json::from_value::<
+            cadmpeg_f3d_native::records::feature::derived_context::DesignDerivedContext,
+        >(cadmpeg_core::json!({
+            "id": format!("f3d:Design/BulkStream.dat:design-derived-context#{record}"),
+            "byte_offset": record, "record_index": record, "ordinal": 1,
+            "source_name": "Source v17", "scopes": []
+        }))
+        .unwrap()
+    };
+    let native = |records: &[u32]| cadmpeg_f3d_native::native::F3dNative {
+        design_derived_contexts: records.iter().map(|record| context(*record)).collect(),
+        ..Default::default()
+    };
+    let baseline = native(&[40, 50]);
+    for kept in [&[40][..], &[50], &[]] {
+        let mut compacted = native(kept);
+        compacted.merge_missing_source_backed(&baseline);
+        assert_eq!(
+            compacted.design_derived_contexts, baseline.design_derived_contexts,
+            "{kept:?}"
+        );
+    }
 }

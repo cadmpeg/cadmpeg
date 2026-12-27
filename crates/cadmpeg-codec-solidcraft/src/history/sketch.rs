@@ -26,6 +26,7 @@ use serde_json::Value;
 
 use super::expr::{Kind, Scope};
 use super::make;
+use super::POINT_ROLE_AGREEMENT_MM;
 
 pub(super) type V3 = [f64; 3];
 
@@ -36,6 +37,19 @@ pub(super) struct Frame {
     pub(super) origin: V3,
     pub(super) x: V3,
     pub(super) y: V3,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct AxisLine {
+    pub(super) origin: V3,
+    pub(super) direction: V3,
+}
+
+const AXIS_EPSILON: f64 = 1.0e-12;
+
+fn unit3(v: V3) -> Option<V3> {
+    let norm = dot(v, v).sqrt();
+    (norm.is_finite() && norm > AXIS_EPSILON).then(|| scaled(v, 1.0 / norm))
 }
 
 pub(super) fn dot(a: V3, b: V3) -> f64 {
@@ -171,9 +185,49 @@ pub(super) fn plane(
     }
 }
 
+pub(super) fn plane_operand(value: &Value) -> Option<&Value> {
+    if value.get("type").and_then(Value::as_str) == Some("plane") {
+        value.get("plane")
+    } else {
+        Some(value)
+    }
+}
+
+pub(super) fn construction_axis(
+    def: &Value,
+    scope: &Scope,
+    planes: &std::collections::BTreeMap<u64, Frame>,
+) -> Option<AxisLine> {
+    match def.get("type")?.as_str()? {
+        "two_planes" => {
+            let a = plane(plane_operand(def.get("a")?)?, scope, planes, 0)?;
+            let b = plane(plane_operand(def.get("b")?)?, scope, planes, 0)?;
+            let n1 = unit3(a.normal())?;
+            let n2 = unit3(b.normal())?;
+            let direction = unit3(cross(n1, n2))?;
+            let d1 = dot(n1, a.origin);
+            let d2 = dot(n2, b.origin);
+            let c = dot(n1, n2);
+            let denom = 1.0 - c * c;
+            if !denom.is_finite() || denom.abs() <= AXIS_EPSILON {
+                return None;
+            }
+            let c1 = (d1 - d2 * c) / denom;
+            let c2 = (d2 - d1 * c) / denom;
+            let origin = plus(scaled(n1, c1), scaled(n2, c2));
+            if !origin.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            Some(AxisLine { origin, direction })
+        }
+        _ => None,
+    }
+}
+
 pub(super) struct SketchPoint {
     pub(super) id: String,
     pub(super) pos: [f64; 2],
+    pub(super) fixed: bool,
 }
 
 pub(super) fn points(sketch: &Value) -> Vec<Option<SketchPoint>> {
@@ -191,6 +245,7 @@ pub(super) fn points(sketch: &Value) -> Vec<Option<SketchPoint>> {
                     Some(SketchPoint {
                         id: point.get("id")?.as_str()?.to_owned(),
                         pos: [u.as_f64()?, v.as_f64()?],
+                        fixed: point.get("fixed").and_then(Value::as_bool) == Some(true),
                     })
                 })
                 .collect()
@@ -275,6 +330,9 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         "arc" => {
             let (centre, start, end) = (at("c")?, at("a")?, at("b")?);
             let radius = PositiveLength::new(distance(centre, start))?;
+            if (distance(centre, end) - radius.get()).abs() > POINT_ROLE_AGREEMENT_MM {
+                return None;
+            }
             let center = make::point2(centre)?;
             let [start, end] = ccw_range(
                 center.get(),
@@ -290,11 +348,10 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         }
         "ellipse" => {
             let (centre, major) = (at("c")?, at("m")?);
-            let axes = EllipseAxes {
-                angle: angle_of(centre, major),
-                radii: [distance(centre, major), curve.get("r")?.as_f64()?],
-                range: None,
-            }
+            let axes = EllipseAxes::new(
+                angle_of(centre, major),
+                [distance(centre, major), curve.get("r")?.as_f64()?],
+            )
             .major_first();
             PlanarCurve::Ellipse {
                 center: make::point2(centre)?,
@@ -429,6 +486,7 @@ mod tests {
                 Some(SketchPoint {
                     id: format!("p{index}"),
                     pos: *pos,
+                    fixed: false,
                 })
             })
             .collect()
@@ -448,6 +506,20 @@ mod tests {
         assert_eq!(radius.get(), 2.0);
         let (start, end) = (start.get(), end.get());
         assert!((start - TAU / 4.0).abs() < 1e-12 && (end - TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_arc_ends_on_its_circle() {
+        let arc = json!({"type": "arc", "c": 0, "a": 1, "b": 2});
+        for (end, reads) in [
+            ([0.0, 2.0], true),
+            ([0.0, 2.0 + POINT_ROLE_AGREEMENT_MM / 2.0], true),
+            ([0.0, 5.0], false),
+            ([0.0, 0.0], false),
+        ] {
+            let points = sketch_points(&[[0.0, 0.0], [2.0, 0.0], end]);
+            assert_eq!(curve_geometry(&arc, &points).is_some(), reads, "{end:?}");
+        }
     }
 
     #[test]

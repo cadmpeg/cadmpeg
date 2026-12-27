@@ -91,7 +91,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-14. Visibility inheritance
 **Question.** Does a part below a sub-assembly with `vis=off` stay hidden when a state lists the part with `vis=on`? Does a sub-assembly with `vis=on` show a part with `defaultvisibility=off` that no state lists?
 
-**Known.** The decoder reads the visibility of a part in this order: the listing of the part in the applied state (the `current=` state, else the `default=` state) decides; if the state does not list the part, `defaultvisibility=off` hides it; otherwise the nearest listed ancestor decides, and a state that lists a sub-assembly with `vis=off` hides its unlisted parts; a part below no listed ancestor and without the option is not hidden. A sub-assembly shows only its own listing. The decoder reports a value from `defaultvisibility` or from an ancestor, and a listing that a listed ancestor with the other value contests, as `edrawings/structure.visibility-inferred`. The observed file has no case that separates the readings.
+**Known.** The decoder reads the visibility of a part in this order: the listing of the part in the applied state (the `current=` state, else the `default=` state) decides; if the state does not list the part, `defaultvisibility=off` hides it; otherwise the nearest listed ancestor decides, and a state that lists a sub-assembly with `vis=off` hides its unlisted parts; a part below no listed ancestor and without the option is not hidden. A sub-assembly shows only its own listing. The decoder reports a value from `defaultvisibility`, from a hidden listed ancestor (`vis=off`), and a listing that a listed ancestor with the other value contests, as `edrawings/structure.visibility-inferred`; an unlisted part without `defaultvisibility=off` below a visible listed ancestor (`vis=on`) is visible under both readings and is not charged. The observed file has no case that separates the remaining readings.
 
 **Need.** We must show the visibility of every part as the source application shows it.
 
@@ -105,7 +105,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-18. Non-drawing annotation semantics
 **Question.** How do the primitive and image records inside reopened segments outside drawing sheets map to 3D annotations?
 
-**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. Geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
+**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. `edrawings.md` §3.9.2 decodes reopened `l`, `L`, `G`, and `C` strokes attached to a `layer*` segment inside `dim_annot` into model-space `Polyline` and `Circle` curves referenced from `Presentation.curves` and the matching `PresentationLayer`. Other geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
 
 **Need.** We must define the mapping for 3D annotations and markups outside drawing sheets.
 
@@ -116,13 +116,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must know whether the source of a body with a missing planar face has the face. We must know whether a viewer joins the sheet bodies of one part that share their boundary. We must know a rule that keeps the geometry of micrometre-sized bodies without a separate weld per body.
 
-### EDR-20. Unmapped node user options and `configname` text slot
+### EDR-20. Unmapped node `showbits0` user option
 
-**Question.** What do the `showbits0` user-option field and the `configname` text slot of an instance node control?
+**Question.** What does the `showbits0` user-option field of an instance node control?
 
-**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. `componentdescription`, `componentreference`, `refconfigname`, `mbd_comp_name`, `fulldescriptionname`, `display name`, `hx3d_type`, `__step/productname`, `__step/productid`, and `defaultdisplaymode` are emitted as `SourceAttribute` records, and `axislineseg` binds hole markers to their occurrence. `defaultcolor` and `defaulttransmission` are applied in appearance resolution (§3.11). The decoder does not apply `showbits0` or the `configname` slot.
+**Known.** `edrawings.md` §3.9 gives the occurrence-name precedence including `mbd_comp_name` (last `/`-separated component before `@`) and `display name=`. `componentdescription`, `componentreference`, `refconfigname`, `mbd_comp_name`, `fulldescriptionname`, `display name`, `hx3d_type`, `__step/productname`, `__step/productid`, and `defaultdisplaymode` user options, together with `reference/configname` (`refconfigname`), `fulldescriptionname`, and `componentdescription` text slots, are emitted as `SourceAttribute` records, and `axislineseg` binds hole markers to their occurrence. `defaultcolor` and `defaulttransmission` are applied in appearance resolution (§3.11). The decoder does not apply `showbits0`.
 
-**Need.** Save assemblies with a changed `showbits0` setting and a non-default configuration name, one change per save. Compare the node user-option records and `configname` text slots.
+**Need.** Save an assembly with a changed `showbits0` setting and compare the node user-option records.
 
 ### EDR-21. Unobserved surface mesh encodings
 

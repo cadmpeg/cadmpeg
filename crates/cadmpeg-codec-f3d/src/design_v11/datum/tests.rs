@@ -51,10 +51,13 @@ fn codes(losses: &[LossNote]) -> Vec<&str> {
 
 mod compact_angle_plane;
 mod foreign_offset_parent;
+mod line_angle_plane;
 mod one_selection_work_plane;
 mod path_work_plane;
 mod sketch_points;
+mod three_point_plane;
 mod work_point_origin_plane;
+mod work_point_rules;
 
 #[test]
 fn a_joint_origin_states_its_frame_and_leaves_its_input_unread() {

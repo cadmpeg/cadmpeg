@@ -63,6 +63,7 @@ fn unread_hole(head: HoleHead) -> Hole {
         diameter: None,
         extent: None,
         positions: Vec::new(),
+        resolved: None,
     }
 }
 
@@ -531,7 +532,10 @@ fn nx_named_operation_families_preserve_unresolved_semantics() {
         labeled("DATUM_CSYS"),
         Definition::Datum(DatumKind::CoordinateSystem(None))
     );
-    assert_eq!(labeled("BLEND"), Definition::EdgeBlend);
+    assert_eq!(
+        labeled("BLEND"),
+        Definition::EdgeBlend(crate::native::operation::EdgeBlend::default())
+    );
     assert_eq!(labeled("MASTER SNAPSHOT BODY"), Definition::Snapshot);
     assert_eq!(labeled("TEXT"), native());
     let block = Block {
@@ -896,6 +900,28 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
         )
         .is_none());
     });
+}
+
+#[test]
+fn inert_common_frame_distinguishes_zeroed_state_fields() {
+    use crate::native::attach::is_inert_common_frame;
+    use crate::om::common_frame::{CommonFrame, CommonFramePrefix, CommonFrameSuffix};
+
+    let make = |state: [u8; 8]| {
+        let prefix =
+            CommonFramePrefix::from_wire([0, 1, 2], &[&[0x00], &[0x01], &[0x02]], [1, 1, 1])
+                .expect("prefix");
+        let suffix = CommonFrameSuffix::from_wire(1, &[0x01], None, &[0xff]).expect("suffix");
+        CommonFrame::<u64, _>::new(prefix, state, suffix, 0u64).expect("frame")
+    };
+
+    assert!(is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 0, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 1, 0, 0, 0, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 1, 0, 0, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 0, 1, 0, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 1, 0])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 0, 1])));
+    assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 2, 0, 0, 0])));
 }
 
 mod hole_geometry;

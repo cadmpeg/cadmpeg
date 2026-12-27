@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure};
-use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection, SetSelection, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, Selection, SetSelection, Witness};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
@@ -20,8 +20,8 @@ use cadmpeg_ir::Exactness;
 use super::*;
 use crate::design_v11::body::tests::unclosed_groups::with_unclosed;
 use crate::design_v11::body::tests::{
-    datum, entity, face_operand, group, names, picks, reference, scope, state, work_plane,
-    Document, Stated, STREAM,
+    datum, entity, face_operand, group, names, noted_with, picks, reference, scope, state,
+    work_plane, Document, Stated, STREAM,
 };
 use crate::test_support::design_type_row;
 use crate::test_support::extrusion::prologue;
@@ -232,38 +232,22 @@ fn over_face_at(z: f64, form: Form, normal: Vector3, reversed: bool) -> Document
 pub(in crate::design_v11) fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
     let sketch = crate::record_ids::neutral_sketch_id(placement);
-    document.sketches.records = vec![Sketch {
-        loops: Vec::new(),
-        id: sketch.clone(),
-        owner: document.id(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
-    document.sketches.entities = vec![SketchEntity {
-        id: SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
-        sketch: sketch.clone(),
-        definition: EntityDefinition::Defined {
+    document.sketches.records = vec![Sketch::new(
+        sketch.clone(),
+        document.id(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    )];
+    document.sketches.entities = vec![SketchEntity::new(
+        SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
+        sketch.clone(),
+        EntityDefinition::Defined {
             form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
                 "f3d:rim"
             ))),
             solved: None,
         },
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
+    )];
     sketch
 }
 
@@ -272,6 +256,23 @@ const UP: Vector3 = Vector3 {
     y: 0.0,
     z: 1.0,
 };
+
+/// The faces that `target` selects, before the faces that adjoin them.
+fn selected(target: &SetSelection) -> &[Picked] {
+    match &target.picks {
+        Picks::Rule {
+            terms,
+            resolved: None,
+            ..
+        } => {
+            let [term] = terms.as_slice() else {
+                panic!("expected one term")
+            };
+            term.seeds.as_slice()
+        }
+        _ => picks(target),
+    }
+}
 
 fn target(limit: &Limit<Length>) -> (&SetSelection, Option<&LimitOffset>) {
     let Limit::ToGeometry { target, offset, .. } = limit else {
@@ -518,8 +519,12 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
 
 #[test]
 fn start_and_target_faces_carry_the_witness_of_their_input_face() {
-    let surface =
-        |faces: &SetSelection| picks(faces)[0].witness.as_ref().map(|w| w.surface.clone());
+    let surface = |faces: &SetSelection| {
+        selected(faces)[0]
+            .witness
+            .as_ref()
+            .map(|w| w.surface.clone())
+    };
     let plane = Some(Some(InlineSurface::Plane(
         PlaneSurface::try_new(Point3::new(0.0, 0.0, 8.0), UP, Vector3::new(0.0, 1.0, 0.0)).unwrap(),
     )));
@@ -695,9 +700,9 @@ fn the_taper_of_added_material_is_its_negated_angle() {
     assert!(stated.complete());
     let draft = ExtrudeDraft {
         end: Some(negated(1)),
-        start: None,
         neutral: Some(DraftNeutral::Origin),
         holes: Some(HoleDraft::WithRegion),
+        ..ExtrudeDraft::new()
     };
     assert_eq!(extrude(&stated).draft, Some(draft.clone()));
     let stated = one(to(DesignExtrudeExtent::SymmetricDistance));
@@ -1049,6 +1054,121 @@ fn a_profile_names_the_regions_that_its_operand_selects() {
     assert_eq!(*stated, json::from_value(region).unwrap());
 }
 
+/// A body face that a profile group lists beside a sketch-profile operand is
+/// a source of the profile, at its place in the member order.
+#[test]
+fn a_profile_group_of_a_face_and_a_sketch_operand_names_both() {
+    for shown in [false, true] {
+        for face_first in [false, true] {
+            let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+            let sketch = add_sketch(&mut document);
+            let members: &[u32] = if face_first { &[121, 101] } else { &[101, 121] };
+            document.records.design_construction_operand_groups =
+                vec![group(0, 100, members, DesignOperandRole::PROFILE)];
+            document.records.design_parameter_scopes[0].swept_selection =
+                shown.then(|| DesignSweptSelection {
+                    profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
+                    axis: None,
+                    axis_sense: None,
+                    inferred: false,
+                });
+            let stated = document.stated();
+            let [first, second] = picks(&extrude(&stated).profile) else {
+                panic!("expected two picks")
+            };
+            let (face, region) = if face_first {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert_eq!(face.target, PickTarget::Native { within: None });
+            assert!(face.witness.is_some());
+            assert_eq!(region.target, PickTarget::Sketch(sketch));
+            assert!(stated.complete());
+        }
+    }
+}
+
+/// A member of a profile group whose record is not read stays a native pick.
+#[test]
+fn an_unread_member_beside_a_sketch_operand_is_a_native_pick() {
+    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+    let sketch = add_sketch(&mut document);
+    document.records.design_construction_operand_groups = vec![
+        group(0, 100, &[110, 101], DesignOperandRole::PROFILE),
+        group(1, 110, &[111], DesignOperandRole::PROFILE),
+    ];
+    document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+        profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
+        axis: None,
+        axis_sense: None,
+        inferred: false,
+    });
+    let stated = document.stated();
+    let [sketch_pick, unread] = picks(&extrude(&stated).profile) else {
+        panic!("expected two picks")
+    };
+    assert_eq!(sketch_pick.target, PickTarget::Sketch(sketch));
+    assert_eq!(
+        *unread,
+        crate::design_v11::read::named(PickTarget::Native { within: None }, 111u32)
+    );
+    assert!(stated.native("profile"));
+}
+
+/// A member that selects a design object beside a sketch-profile operand is
+/// read as a source of the profile. An object that is not found is a native
+/// pick.
+#[test]
+fn a_selected_object_beside_a_sketch_operand_is_named_as_an_assumption() {
+    for found in [true, false] {
+        let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+        let sketch = add_sketch(&mut document);
+        document.records.design_construction_operand_groups =
+            vec![group(0, 100, &[101, 131], DesignOperandRole::PROFILE)];
+        let plane = work_plane(40);
+        let target = if found {
+            datum(&plane)
+        } else {
+            PickTarget::Native { within: None }
+        };
+        if found {
+            document.records.design_parameter_scopes.push(plane);
+        }
+        let stated = document.entities([entity(131, 39, None)]).stated();
+        let [sketch_pick, selected] = picks(&extrude(&stated).profile) else {
+            panic!("expected two picks")
+        };
+        assert_eq!(sketch_pick.target, PickTarget::Sketch(sketch));
+        assert_eq!(*selected, crate::design_v11::read::named(target, 131u32));
+        assert_eq!(stated.native("profile"), !found);
+        let assumed = F3dLossCode::FeatureExtrudeProfileMemberAssumed;
+        assert_eq!(noted_with(&stated, assumed, "[131]"), found);
+    }
+}
+
+/// Several sketch-profile operands and a face in a parent and a child group
+/// are all sources of the profile.
+#[test]
+fn several_sketch_operands_and_a_face_in_two_profile_groups_are_all_named() {
+    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+    let extrude_scope = document.records.design_parameter_scopes[0]
+        .extrude_mut()
+        .unwrap();
+    let first = extrude_scope.extrude_profile.take().unwrap();
+    let mut second = first.clone();
+    second.record_index = 102;
+    extrude_scope.extrude_native_profiles = Some(vec![first, second]);
+    document.records.design_construction_operand_groups = vec![
+        group(0, 100, &[101, 102, 110], DesignOperandRole::PROFILE),
+        group(1, 110, &[121], DesignOperandRole::PROFILE),
+    ];
+    let stated = document.stated();
+    let profile = &extrude(&stated).profile;
+    assert_eq!(names(profile), [101, 102, 121]);
+    assert!(picks(profile)[2].witness.is_some());
+}
+
 fn charged(stated: &Stated, code: F3dLossCode) -> bool {
     stated.losses.iter().any(|loss| loss.code == code.kind())
 }
@@ -1169,6 +1289,36 @@ fn reading_of(stated: &Stated) -> Option<String> {
         .iter()
         .find(|loss| loss.code == code)
         .map(|loss| loss.message.clone())
+}
+
+#[test]
+fn a_start_offset_reads_the_face_in_the_state_that_its_group_selects() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..DISTANCE
+    };
+    let mut start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+    start.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 2,
+        member_slots: vec![Some(7)],
+        slots: vec![7],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let mut document = over_face(form, UP, false).groups([start]);
+    document.records.design_parameter_scopes[0].input_states[0].state_id = 2;
+    let document = length(document, "ProfileOffset", 2.0);
+    let stated = length(document, "AlongDistance", 8.0).stated();
+    let assumed = F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed;
+    assert!(!charged(&stated, assumed));
+    let Some(ExtrudeOrigin::Faces { faces, .. }) = &extrude(&stated).origin else {
+        panic!("expected start faces")
+    };
+    let Picks::Named(members) = &faces.picks else {
+        panic!("expected a named face")
+    };
+    assert!(members.as_slice()[0].witness.is_some());
 }
 
 #[test]
@@ -1403,30 +1553,16 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     let FeatureOperation::Extrude(extrude) = &mut operation else {
         panic!("extrude")
     };
-    extrude.profile =
-        crate::design_v11::selections::selection(vec![crate::design_v11::selections::picked(
-            PickTarget::Sketch(sketch_id.clone()),
-        )])
-        .unwrap();
+    extrude.profile = crate::design_v11::selections::selection(vec![Picked::new(
+        PickTarget::Sketch(sketch_id.clone()),
+    )])
+    .unwrap();
     let id = FeatureId::mint("f3d:member.f3d@model:feature#extrude").unwrap();
     let container = ContainerId::mint("f3d:member.f3d@design:container#timeline").unwrap();
     let mut projected = timeline::Projected::default();
-    projected.features.push(Feature {
-        id: id.clone(),
-        name: None,
-        suppressed: None,
-        unstated: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
+    projected
+        .features
+        .push(Feature::new(id.clone(), FeatureDefinition::new(operation)));
     projected.containers.push(Container::Ordered {
         id: container.clone(),
         name: None,
@@ -1464,21 +1600,12 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         }))
         .unwrap(),
     );
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: sketch_id,
-        owner: owners[0].id.clone(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+    ir.design.sketches.push(Sketch::new(
+        sketch_id,
+        owners[0].id.clone(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     ir.design.features = projected.features;
     ir.design.containers = projected.containers;
     let mut detached = ir.clone();
@@ -1494,7 +1621,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         members: BTreeSet::from([owner]),
     });
     detached.design.scopes[0].roots.push(group);
-    let report = cadmpeg_ir::validate::validate_neutral(&detached).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&detached).unwrap();
     assert!(
         report.findings.iter().any(|finding| finding
             .message
@@ -1502,7 +1629,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         "{:?}",
         report.findings
     );
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report.findings.iter().any(|finding| finding
             .message
@@ -1545,13 +1672,18 @@ fn an_unread_extent_names_each_number_that_it_holds() {
 }
 
 mod absent_limits;
+mod curve_selection_plane;
 mod cut_taper;
 mod direction_to_target;
+mod face_extend;
+mod mixed_profile_walls;
 mod opaque_walls;
 mod opposed_normal;
 mod other_component;
 mod place_in_target;
 mod plane_targets;
+mod point_limits;
+mod profile_face;
 pub(in crate::design_v11) mod profile_place;
 mod side_controls;
 mod sketch_operands;
@@ -1560,3 +1692,48 @@ mod symmetric_measure;
 mod tapered_through_all;
 mod target_place;
 mod turned_component;
+
+#[test]
+fn a_computed_offset_of_zero_charges_its_parameter() {
+    use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+
+    for (role, start) in [
+        ("Side1Offset", DesignExtrudeStart::ProfilePlane),
+        ("ProfileOffset", DesignExtrudeStart::FromFace),
+    ] {
+        for (text, count) in [("0 mm", 0), ("5 mm", 1)] {
+            let form = Form {
+                start,
+                ..to(DesignExtrudeExtent::OneSidedToFace)
+            };
+            let mut document = length(document(form), role, 0.0).groups([
+                end(1, 120, 121),
+                faces(2, 130, 131, DesignExtrudeFaceRole::Start),
+            ]);
+            let node = crate::design_v11::parameters::literal(text, Some(&LENGTH)).unwrap();
+            let node = if count == 0 {
+                node
+            } else {
+                Node::add(node.clone(), AddOp::Subtract, node)
+            };
+            document.parameters[0].definition =
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(node)));
+            let stated = document.stated();
+            assert_eq!(
+                stated
+                    .losses
+                    .iter()
+                    .filter(|loss| {
+                        loss.code == F3dLossCode::FeatureParameterValueUnbound.kind()
+                    })
+                    .count(),
+                count
+            );
+            assert!(matches!(
+                limits(&stated).1,
+                Limit::ToGeometry { offset: None, .. }
+            ));
+        }
+    }
+}

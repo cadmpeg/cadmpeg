@@ -18,39 +18,32 @@ use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface};
-use super::super::vecmath::components;
 use super::pcurves::PcurveUses;
-use super::{dot, BodyPlan, OrientedLoop, OrientedLoopMember, OwnershipPlan, TransferPlan};
+use super::{BodyPlan, OrientedLoop, OrientedLoopMember, OwnershipPlan, TransferPlan};
+use crate::analytic::azimuth_sense;
 use crate::face_groups::face_groups;
 
 /// Return whether the neutral normal of the carrier of `face` opposes the
 /// normal `∂P/∂U × ∂P/∂V` of its native chart. `None` means that the parity of
 /// the chart is not known.
 fn carrier_chart_reversed(graph: &B5Graph, face: &B5Face) -> Option<bool> {
-    let handedness = |frame: &OrthonormalFrame3, direction_y: Vector3| {
-        dot(
-            Vector3::from(components(frame.reference()))
-                .cross(direction_y)
-                .into(),
-            components(frame.axis()),
-        )
-    };
-    let parity = |orientation: f64| (orientation != 0.0).then_some(orientation < 0.0);
+    let reversed =
+        |frame: &OrthonormalFrame3, direction_y: Vector3| azimuth_sense(frame, direction_y) < 0.0;
     match graph.surfaces.get(&face.surface)? {
         B5Surface::Plane {
             frame, direction_v, ..
-        } => (handedness(frame, Vector3::from(direction_v.get())) > 0.0).then_some(false),
+        } => (!reversed(frame, direction_v.get().into())).then_some(false),
         B5Surface::Cylinder { angular_scale, .. } => (angular_scale.get() > 0.0).then_some(false),
         B5Surface::Cone { surface: None, .. } => None,
         B5Surface::Cone {
             frame, direction_y, ..
-        } => parity(handedness(frame, Vector3::from(components(direction_y)))),
-        B5Surface::Sphere {
+        }
+        | B5Surface::Sphere {
             frame, direction_y, ..
-        } => parity(handedness(frame, Vector3::from(components(direction_y)))),
+        } => Some(reversed(frame, *direction_y.as_raw())),
         B5Surface::Torus {
             frame, direction_y, ..
-        } => parity(handedness(frame, Vector3::from(direction_y.get()))),
+        } => Some(reversed(frame, direction_y.get().into())),
         B5Surface::Nurbs(surface) => (!surface.normal_reversed()).then_some(false),
         _ => Some(false),
     }
@@ -278,7 +271,7 @@ pub(super) fn emit_faces(
     plan: &TransferPlan,
     emitted: &EmittedFaceInputs<'_>,
     _refusal: &mut crate::nurbs::LaneRefusals,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let surface_ids = emitted.surface_ids;
     let pcurve_uses = emitted.pcurve_uses;
@@ -301,13 +294,8 @@ pub(super) fn emit_faces(
         }
         admission.charge()?;
         ir.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind: body.kind,
-            transform: None,
-            name: None,
-            color: None,
             visible: body.hidden.then_some(false),
-            unstated: None,
+            ..Body::new(body_id.clone(), body.kind)
         });
         body_of_component.extend(body.components.clone().map(|_| body_id.clone()));
     }
@@ -374,16 +362,13 @@ pub(super) fn emit_faces(
         let face_shell_id = shell_id.clone();
         let face_surface_id = surface_ids[&face.surface].clone();
         admission.charge()?;
-        ir.geometry.faces.push(Face {
-            id: face_record_id,
-            shell: face_shell_id,
-            surface: face_surface_id,
-            sense: plan.face_senses[face_index],
-            loops: face_loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            face_record_id,
+            face_shell_id,
+            face_surface_id,
+            plan.face_senses[face_index],
+            face_loops,
+        ));
         for loop_id_value in &face.loops {
             let loop_ = &graph.loops[loop_id_value];
             let orientation = &loop_orientation[loop_id_value];
@@ -443,17 +428,18 @@ pub(super) fn emit_faces(
                 }
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {
-                    id: coedge_record_id,
-                    owner_loop: owner_loop_id,
-                    edge: edge_ref_id,
-                    radial_next: id,
-                    sense: if reversed {
-                        Sense::Reversed
-                    } else {
-                        Sense::Forward
-                    },
                     pcurves: coedge_pcurves,
-                    use_curve: None,
+                    ..Coedge::new(
+                        coedge_record_id,
+                        owner_loop_id,
+                        edge_ref_id,
+                        id,
+                        if reversed {
+                            Sense::Reversed
+                        } else {
+                            Sense::Forward
+                        },
+                    )
                 });
             }
         }

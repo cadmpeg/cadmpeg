@@ -82,6 +82,23 @@ impl FixedLayout for FixtureLayout {
 }
 
 #[test]
+fn a_spun_profile_range_is_stated_only_by_distinct_finite_bounds() {
+    assert_eq!(super::spun_profile_range([0.5, 1.5]), Some([0.5, 1.5]));
+    assert_eq!(super::spun_profile_range([1.5, 0.5]), Some([1.5, 0.5]));
+    let missing = crate::xt::driver::MISSING_TOLERANCE;
+    for unusable in [
+        [0.5, 0.5],
+        [0.0, -0.0],
+        [0.5, missing],
+        [missing, missing],
+        [0.5, f64::MAX],
+        [f64::NAN, 0.5],
+    ] {
+        assert_eq!(super::spun_profile_range(unusable), None, "{unusable:?}");
+    }
+}
+
+#[test]
 fn unique_candidate_identity_includes_the_record_kind() {
     let point = NodeCandidate {
         kind: NodeKind::Point,
@@ -292,6 +309,40 @@ fn topology_resolves_kernel_node_identity_only_within_one_unique_family() {
         Some(node_id)
     );
     assert_eq!(graph.unique_xmt_by_node_id(NodeKind::Face, node_id), None);
+}
+
+#[test]
+fn topology_reads_node_id_for_face_edge_vertex_and_point_with_escape() {
+    let mut stream = topology_partition_stream();
+    let initial = Graph::parse(&stream, &FixtureLayout);
+    let targets = [
+        (NodeKind::Face, 4u32, 0x0123_4567u32),
+        (NodeKind::Edge, 8u32, 0x0089_abcd_u32),
+        (NodeKind::Vertex, 10u32, 0x000f_1234_u32),
+        (NodeKind::Point, 11u32, 0x0005_6789_u32),
+    ];
+    let mut updates: Vec<(usize, usize, u32)> = targets
+        .into_iter()
+        .map(|(kind, xmt, node_id)| {
+            let node = initial.get(kind, xmt).expect("fixture node");
+            (node.pos(), node.shift(), node_id)
+        })
+        .collect();
+    updates.sort_by_key(|&(pos, _, _)| std::cmp::Reverse(pos));
+    for (pos, shift, node_id) in updates {
+        let offset = pos + 4 + shift;
+        stream[offset..offset + 4].copy_from_slice(&node_id.to_be_bytes());
+        stream.insert(pos + 2, 0xff);
+    }
+
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    for (kind, xmt, expected) in targets {
+        assert_eq!(
+            graph.get(kind, xmt).and_then(Node::node_id),
+            Some(expected),
+            "{kind:?} #{xmt}"
+        );
+    }
 }
 
 #[test]
@@ -1297,11 +1348,27 @@ mod child_lists {
             (446, body(2, NULL, NULL, 447, 445, 436)),
         ]);
         let regions = BTreeMap::from([
-            (9, [Some(12), Some(2), Some(5)]),
-            (24, [Some(447), Some(2), Some(426)]),
-            (445, [Some(446), Some(2), Some(436)]),
+            (9, region(12, 24, 5)),
+            (24, region(447, 445, 426)),
+            (445, region(446, NULL, 436)),
         ]);
         (bodies, regions)
+    }
+
+    const fn region(owner: u32, next: u32, shell: u32) -> RegionLinks {
+        RegionLinks {
+            owner: Some(owner),
+            body: Some(2),
+            next: Some(next),
+            shell: Some(shell),
+        }
+    }
+
+    fn chain_with_two_regions_of_one_child() -> Links {
+        let mut links = chain();
+        links.1.insert(24, region(447, 25, 427));
+        links.1.insert(25, region(447, 445, 426));
+        links
     }
 
     fn all_selected() -> BTreeSet<u32> {
@@ -1329,7 +1396,7 @@ mod child_lists {
 
     #[test]
     fn a_child_list_is_refused_whole_when_one_member_breaks_a_link() {
-        let breaks: [Break; 13] = [
+        let breaks: [Break; 14] = [
             ("another owner", |links| {
                 links.0.get_mut(&447).unwrap().owner = Some(3);
             }),
@@ -1343,17 +1410,20 @@ mod child_lists {
                 links.0.get_mut(&12).unwrap().previous = None;
             }),
             ("a region of another owner", |links| {
-                links.1.get_mut(&24).unwrap()[0] = Some(446);
+                links.1.get_mut(&24).unwrap().owner = Some(446);
             }),
             ("a region of another body", |links| {
-                links.1.get_mut(&24).unwrap()[1] = Some(3);
+                links.1.get_mut(&24).unwrap().body = Some(3);
             }),
             ("another shell", |links| {
                 links.0.get_mut(&447).unwrap().shell = Some(999);
             }),
             ("a null region shell", |links| {
                 links.0.get_mut(&447).unwrap().shell = Some(NULL);
-                links.1.get_mut(&24).unwrap()[2] = Some(NULL);
+                links.1.get_mut(&24).unwrap().shell = Some(NULL);
+            }),
+            ("no next region field", |links| {
+                links.1.get_mut(&24).unwrap().next = None;
             }),
             ("no region field", |links| {
                 links.0.get_mut(&447).unwrap().region = None;
@@ -1379,6 +1449,36 @@ mod child_lists {
     }
 
     #[test]
+    fn a_child_owns_a_run_of_the_region_chain_that_holds_its_shell() {
+        let selected = &all_selected() | &BTreeSet::from([25]);
+        let links = chain_with_two_regions_of_one_child();
+        assert_eq!(
+            parts(&links, &[2], &selected),
+            BTreeMap::from([(2, vec![12, 447, 446])])
+        );
+        assert!(parts(&links, &[2], &all_selected()).is_empty());
+        let breaks: [Break; 4] = [
+            ("a shell outside the run", |links| {
+                links.0.get_mut(&447).unwrap().shell = Some(436);
+            }),
+            ("a later region of another body", |links| {
+                links.1.get_mut(&25).unwrap().body = Some(3);
+            }),
+            ("a later region with a null shell", |links| {
+                links.1.get_mut(&25).unwrap().shell = Some(NULL);
+            }),
+            ("a run that is a ring", |links| {
+                links.1.get_mut(&25).unwrap().next = Some(24);
+            }),
+        ];
+        for (name, break_link) in breaks {
+            let mut links = chain_with_two_regions_of_one_child();
+            break_link(&mut links);
+            assert!(parts(&links, &[2], &selected).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
     fn a_child_list_needs_each_of_its_nodes_read() {
         for refused in [2, 447, 24] {
             let mut selected = all_selected();
@@ -1398,7 +1498,7 @@ mod child_lists {
         let parent = links.0.get_mut(&2).unwrap();
         parent.child = Some(2);
         parent.owner = Some(2);
-        links.1.insert(9, [Some(2), Some(2), Some(5)]);
+        links.1.insert(9, region(2, 24, 5));
         assert!(parts(&links, &[2], &all_selected()).is_empty());
     }
 }

@@ -227,7 +227,7 @@ fn every_specimen_decodes_to_a_checked_solid() {
         let result = decode(bytes);
         assert!(result.report().geometry_transferred(), "{name}");
         assert_eq!(primary_dialect(&result), "alibre:cfb-acis-binary", "{name}");
-        let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
         let errors: Vec<_> = report
             .findings
             .iter()
@@ -237,7 +237,10 @@ fn every_specimen_decodes_to_a_checked_solid() {
         assert_eq!(result.ir().geometry.bodies.len(), 1, "{name}");
         let kinds = loss_kinds(&result);
         assert!(!kinds.contains(&AlibreLossCode::SourceDialectUnverified.kind()));
-        assert!(kinds.contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
+        assert!(
+            !kinds.contains(&AlibreLossCode::SourceStreamsUndecoded.kind()),
+            "{name}"
+        );
         // Every specimen is at save format 33.0, which stores the extended
         // entity base with the constants -1 and 0 (`alibre.md` §2.4): the
         // decoder drops no information.
@@ -1047,6 +1050,26 @@ fn a_header_tolerance_that_is_not_positive_is_charged_and_left_at_its_default() 
         result.ir().tolerances,
         cadmpeg_ir::units::Tolerances::default()
     );
+}
+
+#[test]
+fn unreadable_sab_header_product_fields_charge_metadata_loss() {
+    let unresolved = AlibreLossCode::HeaderMetadataUnresolved.kind();
+    assert!(!loss_kinds(&decode(BOX)).contains(&unresolved));
+    let mut cursor = 31; // ACIS BinaryFile fixed words; docs/layouts/asm.toml.
+    for field in 0..3 {
+        let mut field_len = 0usize;
+        let patched = with_sab(BOX, |stream| {
+            assert_eq!(stream[cursor], 0x07, "string tag for field {field}");
+            field_len = usize::from(stream[cursor + 1]);
+            assert!(field_len > 0, "non-empty product field {field}");
+            stream[cursor + 2] = 0xff;
+        });
+        let result = decode(&patched);
+        assert!(result.report().geometry_transferred());
+        assert!(loss_kinds(&result).contains(&unresolved), "field {field}");
+        cursor += 2 + field_len;
+    }
 }
 
 #[test]

@@ -25,6 +25,9 @@ pub(super) const NAMED_VIEW: u32 = 0x0200_0005;
 pub(super) const VIEWPORT: u32 = 0x0200_0006;
 const SPOTLIGHT: u32 = 0x0080_0001;
 
+const ANNOTATION_SETTINGS: u32 = 0x0020_0001;
+const RENDER_MESH_SETTINGS: u32 = 0x0040_0020;
+
 const END_OF_TABLE: u32 = 0xffff_ffff;
 const NAME: u32 = 0x0200_0001;
 const VIEW: u32 = 0x0200_0002;
@@ -48,6 +51,15 @@ const LAYER_REFERENCE: u32 = 0xa000_0001;
 const POINT_BYTES: usize = 24;
 /// The stored layer state of a hidden layer.
 const HIDDEN: i64 = 1;
+
+/// The subject of a document-settings record whose fields no source names.
+pub(super) const fn untyped_settings(typecode: u32) -> Option<&'static str> {
+    match typecode {
+        ANNOTATION_SETTINGS => Some("annotation"),
+        RENDER_MESH_SETTINGS => Some("render-mesh"),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "fields")]
@@ -262,16 +274,6 @@ pub(super) fn presentation_layers(
         };
         ctx.charge_entities(1, "Rhino V1 layer")?;
         layers.push(PresentationLayer {
-            id: LayerId::from(cadmpeg_ir::ids::Identity::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "model", "layer"),
-                IdentityKey::encode_key_text(&format!("legacy-{:06}", layer.layer_index)),
-            )),
-            name: layer
-                .name
-                .as_ref()
-                .map_or_else(String::new, |name| name.text.clone()),
-            parent: None,
-            description: None,
             visible: layer.state.map(|state| state != HIDDEN),
             items: on_layer
                 .remove(&layer.layer_index)
@@ -280,6 +282,16 @@ pub(super) fn presentation_layers(
                 .map(Into::into)
                 .collect(),
             native_ref: cadmpeg_ir::native::native_record_id(record.id.clone()),
+            ..PresentationLayer::new(
+                LayerId::from(cadmpeg_ir::ids::Identity::compose(
+                    &cadmpeg_ir::identity_namespace!("rhino", "model", "layer"),
+                    IdentityKey::encode_key_text(&format!("legacy-{:06}", layer.layer_index)),
+                )),
+                layer
+                    .name
+                    .as_ref()
+                    .map_or_else(String::new, |name| name.text.clone()),
+            )
         });
     }
     Ok(layers)

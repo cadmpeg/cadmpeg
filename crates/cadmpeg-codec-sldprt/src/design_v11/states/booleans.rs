@@ -5,16 +5,16 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimits;
-use cadmpeg_ir::design::edit::state_view::StateBodies;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::queries::state_view::StateBodies;
 use cadmpeg_ir::topology::{Face, Unstated};
 
 use super::super::ops::UNREAD_BOOLEAN;
@@ -107,7 +107,7 @@ fn unchanged(before: &After<'_>, after: &After<'_>, feature: &FeatureId, faces: 
     let based = match &content.base {
         StateBase::Evaluation(id) => after.evaluation.is_some_and(|after| after.id == *id),
         StateBase::Current(position) => {
-            after.evaluation.is_none() && feature_of(position) == Some(feature)
+            after.evaluation.is_none() && position.feature() == Some(feature)
         }
         StateBase::Empty => false,
     };
@@ -137,7 +137,7 @@ fn states_after<'a>(
         [(states.scope, at, current)],
     );
     let mut after = HashMap::new();
-    if let Some(feature) = feature_of(at) {
+    if let Some(feature) = at.feature() {
         after.insert(
             feature,
             After {
@@ -155,7 +155,7 @@ fn states_after<'a>(
         let Evaluated::State(position) = &evaluation.of else {
             continue;
         };
-        let Some(feature) = feature_of(position) else {
+        let Some(feature) = position.feature() else {
             continue;
         };
         if let Ok(held) = bodies.at(index, limits) {
@@ -187,13 +187,6 @@ pub(in crate::design_v11) fn sole_makers(
         }
     }
     sole.into_values().flatten().cloned().collect()
-}
-
-fn feature_of(position: &Position) -> Option<&FeatureId> {
-    match position {
-        Position::After(Member::Feature(feature)) => Some(feature),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

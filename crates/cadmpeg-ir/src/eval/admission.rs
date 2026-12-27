@@ -143,6 +143,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn work_slice(self) -> Option<&'ctx WorkBudget> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -212,6 +213,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn context(self) -> Option<&'ctx DecodeContext<'arena>> {
         match self {
             Self::Decode(context) | Self::Write(context) => Some(context),
@@ -225,6 +227,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn nesting_context(self) -> Option<&'ctx DecodeContext<'arena>> {
         match self {
             Self::Decode(context)
@@ -250,6 +253,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn independent_cost<R>(
         self,
         cost: Option<usize>,
@@ -265,6 +269,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn work(self, count: usize) -> Result<(), EvaluationRefusal> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -274,6 +279,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn counted_work(self) -> Option<usize> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -283,6 +289,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
         }
     }
 
+    #[inline]
     pub(super) fn work_allowance(self) -> usize {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
@@ -348,19 +355,19 @@ fn session_refusal<R>(context: &DecodeContext<'_>) -> Result<(), EvaluationFailu
         .map_or(Ok(()), |limit| Err(EvaluationFailure::ResourceLimit(limit)))
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const fn evaluation_cap() -> usize {
     MAX_MODEL_EVALUATION_WORK
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn evaluation_cap() -> usize {
     crate::test_support::evaluation_work::EVALUATION_CAP
         .with(Cell::get)
         .unwrap_or(MAX_MODEL_EVALUATION_WORK)
 }
 
-pub(crate) struct ModelEvaluationPass {
+pub struct ModelEvaluationPass {
     evaluation_cap: usize,
     pass_cap: usize,
     allowance: WorkBudget,
@@ -368,8 +375,14 @@ pub(crate) struct ModelEvaluationPass {
     starved: Cell<usize>,
 }
 
+impl Default for ModelEvaluationPass {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ModelEvaluationPass {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_caps(evaluation_cap(), MAX_MODEL_PASS_EVALUATION_WORK)
     }
 
@@ -402,7 +415,7 @@ impl ModelEvaluationPass {
         result
     }
 
-    pub(crate) fn report(&self, findings: &mut Vec<crate::report::check::Finding>) {
+    pub fn report(&self, findings: &mut Vec<crate::report::check::Finding>) {
         for (count, cap, limit) in [
             (
                 self.capped.get(),
@@ -477,12 +490,11 @@ impl Drop for EvaluationDepthGuard<'_> {
 mod tests {
     use super::EvaluationAdmission;
     use crate::eval::EvaluationFailure;
+    use crate::test_support::evaluation_work::doubling_model;
     use cadmpeg_core::decode::{
         DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, WorkBudget,
     };
     use cadmpeg_core::CodecError;
-
-    use crate::test_support::evaluation_work::doubling_model;
 
     #[test]
     fn model_text_comparison_exhausts_only_its_local_slice() {
@@ -750,24 +762,6 @@ mod tests {
         assert!(findings.is_empty());
         assert_eq!(ctx.resource_refusal(), None);
         assert!(ctx.finish_session().is_ok());
-    }
-
-    #[test]
-    fn validation_reports_a_capped_endpoint_evaluation_as_skipped() {
-        let (ir, _) = doubling_model(16);
-        let report = crate::validate::validate_neutral(&ir).unwrap();
-        assert!(report.findings.iter().any(|finding| {
-            finding.severity == crate::report::Severity::Warning
-                && finding.message.contains("MAX_MODEL_EVALUATION_WORK")
-        }));
-        let names = |entity: &str| {
-            report
-                .findings
-                .iter()
-                .any(|finding| finding.entity.as_deref() == Some(entity))
-        };
-        assert!(names("test:model:procedural#curve-15"));
-        assert!(!names("test:model:procedural#curve-16"));
     }
 
     #[test]

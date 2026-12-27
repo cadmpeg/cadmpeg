@@ -6,8 +6,8 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
-use std::collections::BTreeSet;
 mod feature_side;
+mod one_face_nodes;
 mod own_name;
 mod profile_cap;
 fn topology_with_four_face_edge() -> AsmHistoricalTopology {
@@ -186,8 +186,10 @@ fn add_edge(topology: &mut AsmHistoricalTopology, edge: i64, vertices: [i64; 2])
         end_vertex: vertices[1],
     });
 }
-fn singleton_lanes() -> Vec<BTreeSet<i64>> {
-    (100..=107).map(|face| BTreeSet::from([face])).collect()
+fn singleton_lanes() -> Vec<super::FastSet<i64>> {
+    (100..=107)
+        .map(|face| std::iter::once(face).collect())
+        .collect()
 }
 fn corner_walk_without_gates(index: &FaceRecipeIndex, vertex: i64, ordinals: &[i32]) -> bool {
     let corners = &index.corners[&vertex];
@@ -217,7 +219,9 @@ fn a_branching_fan_refuses_a_second_four_use_edge() {
 }
 #[test]
 fn endpoint_fans_retain_multiplicity_and_cyclic_adjacency() {
-    let lanes: Vec<BTreeSet<_>> = (10..14).map(|face| BTreeSet::from([face])).collect();
+    let lanes: Vec<super::FastSet<_>> = (10..14)
+        .map(|face| std::iter::once(face).collect())
+        .collect();
     assert!(fan_matches(&[0, 1, 2, 3], &[12, 13, 10, 11], &lanes));
     assert!(fan_matches(&[0, 1, 2, 3], &[13, 12, 11, 10], &lanes));
     assert!(!fan_matches(&[0, 1, 2, 3], &[10, 12, 11, 13], &lanes));
@@ -275,7 +279,7 @@ fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> V
             .collect(),
         postlude_value: None,
     };
-    let lanes = [100, 101].map(|face| BTreeSet::from([face]));
+    let lanes = [100, 101].map(|face| std::iter::once(face).collect());
     index.node_edges(&node, &lanes, edges)
 }
 #[test]
@@ -532,6 +536,43 @@ fn mixed_edge_pair_and_bare_edge_nodes_bind_unique_face_and_reject_mismatches() 
             )
             .unwrap(),
         None
+    );
+}
+#[test]
+fn a_recipe_with_three_closing_table_entries_binds_its_face() {
+    let index = FaceRecipeIndex::new(&tetrahedron_topology());
+    let tagged = |fields: &mut [i32], tags: &[usize]| {
+        for (tag, &at) in (0..3).cycle().zip(tags) {
+            assert_eq!(fields[at], -1, "{at}");
+            fields[at] = tag;
+        }
+    };
+    let mut operand = four_face_bounded_operand();
+    for node in &mut operand.recipe_nodes {
+        tagged(&mut node.program, &[4, 6, 11, 13, 15, 21, 23, 25]);
+        node.recipe_structure = crate::test_support::with_decode_context(|ctx| {
+            crate::design::decode::operands::recipe_structure::face_recipe_structure(
+                ctx,
+                &node.program[3..],
+            )
+            .unwrap()
+        });
+    }
+    assert_eq!(index.resolve(&operand), Some(100));
+
+    let mut operand = mixed_edge_pair_operand(10, 12);
+    tagged(
+        &mut operand.recipe_program,
+        &[7, 9, 14, 16, 18, 37, 39, 41, 62, 64],
+    );
+    assert_eq!(
+        index
+            .resolve_boundary_program(
+                &operand,
+                &cadmpeg_core::decode::WorkBudget::new(super::MAX_FACE_RECIPE_MATCH_WORK),
+            )
+            .unwrap(),
+        Some(100)
     );
 }
 #[test]

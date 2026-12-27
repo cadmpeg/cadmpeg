@@ -47,6 +47,39 @@ fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
 }
 
 #[test]
+fn a_linked_member_finds_its_types_whatever_its_path_escapes() {
+    for path in [
+        "Part (1).f3d",
+        "a+b.f3d",
+        "\u{e9},1.f3d",
+        "sub dir/p@rt%.f3d",
+    ] {
+        let member = cadmpeg_ir::ids::IdentityKey::encode_segment(path);
+        let scope = |entry: &str| format!("f3d:{}@Design1/{entry}", member.as_str());
+        let design_type = cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
+            format!("{}:design-type#0", scope("MetaStream.dat")),
+            crate::design::test_support::design_type(
+                "11111111-2222-3333-4444-555555555555",
+                Some(super::COMPONENT_NAMING_SPACE_BASE_TYPE_GUID),
+                0,
+                super::COMPONENT_MODULE,
+                vec![17],
+            ),
+        )
+        .unwrap();
+        let types = [design_type];
+        let stream = scope("BulkStream.dat");
+        assert!(
+            super::registers_other_component(&types, &stream, 18),
+            "{path}"
+        );
+        assert!(!super::registers_other_component(&types, &stream, 17));
+        let other = "f3d:other.f3d@Design1/BulkStream.dat";
+        assert!(!super::registers_other_component(&types, other, 18));
+    }
+}
+
+#[test]
 fn stream_types_cache_shares_table_and_invalidates_on_change() {
     let meta_name = "DesignMeta/MetaStream.dat";
     let bulk_name = "DesignMeta/BulkStream.dat";
@@ -449,7 +482,18 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
         };
         let decoded = with_scan(&archive(&bulk), decode_component_naming_spaces)
             .expect("definition selects the local namespace");
-        assert_eq!(decoded.reference_contexts, 1);
+        assert_eq!(
+            decoded.reference_contexts,
+            crate::loss::named_records::NamedRecords::from_iter([
+                "component 17 of FusionAssetName[Active]/Design1/BulkStream.dat"
+            ])
+        );
+        assert_eq!(
+            crate::design::decode::components::reference_contexts_loss(&decoded.reference_contexts)
+                .unwrap()
+                .code,
+            crate::loss::F3dLossCode::ComponentReferenceContextAssumed.kind()
+        );
         let spaces = decoded.spaces;
         assert_eq!(spaces.len(), 1);
         assert_eq!(spaces[0].context_uuid.as_str(), CONTEXT_UUID);
@@ -568,7 +612,13 @@ fn unbound_component_entity_is_tolerated_and_reported() {
     let decoded = with_scan(&archive(&[]), decode_component_naming_spaces)
         .expect("an unbound component entity is tolerated");
     assert!(decoded.spaces.is_empty());
-    assert_eq!(decoded.unbound, 1);
+    assert_eq!(decoded.unbound.count(), 1);
+    assert_eq!(
+        crate::design::decode::components::unbound_naming_spaces_loss(&decoded.unbound)
+            .unwrap()
+            .code,
+        crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.kind()
+    );
 }
 
 #[test]

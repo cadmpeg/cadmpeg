@@ -75,7 +75,7 @@ pub(crate) mod unfolds;
 pub(crate) struct Assembly<'a> {
     pub(crate) nodes: &'a ProductNodes,
     pub(crate) joints: &'a [JointRecord],
-    pub(crate) topology: &'a [crate::topology_transfer::TopologyOccurrence],
+    pub(crate) topology: &'a [crate::brep::topology_transfer::TopologyOccurrence],
 }
 
 pub(crate) struct Document<'a> {
@@ -176,11 +176,9 @@ pub(crate) fn project(
             .or_else(|| empty_tip.then_some(0));
         let (rollback, at) = Rollback::built_through(&id, &members, built);
         current.push(CurrentState {
-            at,
             bodies: body.read.outputs.clone(),
-            poses: BTreeMap::default(),
-            status: source.status(&body.read.object),
             native_ref: native_record_id(body.read.object.clone()),
+            ..CurrentState::new(at, source.status(&body.read.object))
         });
         roots.push(id.clone());
         body_containers.insert(body.read.id.clone(), id.clone());
@@ -398,6 +396,8 @@ pub(crate) fn project(
         targets: &sketches.targets,
         texts: &texts,
         geometry: &ir.geometry,
+        occurrences: &ir.model.occurrences,
+        definitions: &ir.model.product_definitions,
     };
     let mut derived = BTreeMap::new();
     for feature in &mut features {
@@ -468,11 +468,9 @@ pub(crate) fn project(
             continue;
         }
         current.push(CurrentState {
-            at: Position::After(member.clone()),
             bodies: read.outputs.clone(),
-            poses: BTreeMap::default(),
-            status: source.status(&read.object),
             native_ref: native_record_id(read.object.clone()),
+            ..CurrentState::new(Position::After(member.clone()), source.status(&read.object))
         });
     }
     ir.design.scopes.push(design_scope(current));
@@ -524,12 +522,6 @@ fn places(
             by_object.entry(object).or_default().push(occurrence);
         }
     }
-    let objects_of = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter_map(|definition| Some((&definition.id, definition.native_ref.as_ref()?.as_str())))
-        .collect::<HashMap<_, _>>();
     let mut features = Vec::new();
     for link in nodes.records.iter().filter(|link| match link.node {
         ProductNode::Occurrence(_) => true,
@@ -552,14 +544,17 @@ fn places(
         let operation = match placed.as_slice() {
             [] => continue,
             [occurrence] => {
-                let own = objects_of.get(&occurrence.prototype).is_some_and(|object| {
-                    by_object.get(object).is_some_and(|occurrences| {
-                        let own = crate::native::model_id("occurrence", object, "container");
-                        occurrences
-                            .iter()
-                            .any(|occurrence| occurrence.id.as_str() == own)
-                    })
-                });
+                let own = link
+                    .prototype()
+                    .filter(|_| link.external_document().is_none())
+                    .is_some_and(|object| {
+                        by_object.get(object).is_some_and(|occurrences| {
+                            let own = crate::native::model_id("occurrence", object, "container");
+                            occurrences
+                                .iter()
+                                .any(|occurrence| occurrence.id.as_str() == own)
+                        })
+                    });
                 FeatureOperation::Place(Box::new(place(link, occurrence, own, losses)))
             }
             several => FeatureOperation::PlaceSet(Box::new(PlaceSet {
@@ -567,8 +562,7 @@ fn places(
                     .iter()
                     .map(|occurrence| occurrence.id.clone())
                     .collect(),
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
+                ..PlaceSet::new()
             })),
         };
         let Ok(id) = FeatureId::mint(format!(
@@ -578,20 +572,9 @@ fn places(
             continue;
         };
         features.push(Feature {
-            unstated: None,
-            id,
             name: source.label(&link.object),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: native_record_id(link.object.clone()),
+            ..Feature::new(id, FeatureDefinition::new(operation))
         });
     }
     features
@@ -610,20 +593,13 @@ fn unresolved_places(source: &Source<'_>, unresolved: &[UnresolvedLink]) -> Vec<
             continue;
         };
         features.push(Feature {
-            unstated: None,
-            id,
             name: source.label(&link.object),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Place),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
             placement: link.placement.and_then(fixed).map(Box::new),
-            component: None,
-            driven_by: None,
             native_ref: native_record_id(link.object.clone()),
+            ..Feature::new(
+                id,
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Place)),
+            )
         });
     }
     features
@@ -674,14 +650,10 @@ fn place(
         })
         .and_then(fixed);
     Place {
-        occurrence: occurrence.id.clone(),
         scale: placement.as_ref().and(scale),
         base: placement.as_ref().and(base),
         placement,
-        constraints: Vec::new(),
-        packaged: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..Place::new(occurrence.id.clone())
     }
 }
 
@@ -1007,31 +979,31 @@ fn feature(
                 | ReadOperation::Reverse(_)
         );
     Feature {
-        unstated: None,
-        id: read.id.clone(),
         name: read.name.clone(),
         suppressed: read.suppressed.map(Dimension::Literal),
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: match read.operation {
-                ReadOperation::Refine(_) => Some(true),
-                _ => read.refine,
-            },
-            fuzzy_tolerance: read.fuzzy.map(|fuzzy| match fuzzy {
-                ReadFuzzy::KernelDefault => FuzzyTolerance::KernelDefault,
-                ReadFuzzy::Automatic => FuzzyTolerance::Automatic,
-                ReadFuzzy::Explicit(value) => FuzzyTolerance::Explicit(Dimension::Literal(value)),
-            }),
-        },
         placement: if placed {
             source.placement(&read.object)
         } else {
             None
         },
-        component: None,
-        driven_by: None,
         native_ref: native_record_id(read.object.clone()),
+        ..Feature::new(
+            read.id.clone(),
+            FeatureDefinition {
+                refine: match read.operation {
+                    ReadOperation::Refine(_) => Some(true),
+                    _ => read.refine,
+                },
+                fuzzy_tolerance: read.fuzzy.map(|fuzzy| match fuzzy {
+                    ReadFuzzy::KernelDefault => FuzzyTolerance::KernelDefault,
+                    ReadFuzzy::Automatic => FuzzyTolerance::Automatic,
+                    ReadFuzzy::Explicit(value) => {
+                        FuzzyTolerance::Explicit(Dimension::Literal(value))
+                    }
+                }),
+                ..FeatureDefinition::new(operation)
+            },
+        )
     }
 }
 

@@ -14,7 +14,7 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_core::decode::{extend_unique, unique_index};
+use cadmpeg_core::decode::{insert_unique, unique_index};
 use std::collections::{HashMap, HashSet};
 
 pub const PIPE_GUID: &str = "73615646-8752-4EE6-AD02-0B90804B7CD7";
@@ -32,12 +32,32 @@ pub const RECIPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 pub const POINT_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 
 fn has_type(data: &SegmentTypeData, guid: &str, base: &str, versions: &[u32]) -> bool {
-    data.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && data
-            .base_type_guid
-            .value()
-            .is_some_and(|value| value.as_str().eq_ignore_ascii_case(base))
-        && versions.contains(&data.version)
+    data.is_type(guid) && data.has_base(base) && versions.contains(&data.version)
+}
+
+/// Byte lengths of a reference without and with an inline type GUID.
+const REFERENCE_LENGTHS: [u64; 2] = [11, 51];
+
+/// Whether the value of `owner` stands at its offset in the plain or in the
+/// typed scalar frame.
+fn scalar_envelope_holds(owner: &DesignParameterOwner) -> bool {
+    let value = match owner.frame_length() {
+        103 | 104 => 40,
+        303 => 80,
+        _ => return false,
+    };
+    owner.byte_offset().checked_add(value) == Some(owner.evaluated_value_offset())
+}
+
+/// Whether the member references of `group` follow its member count one after
+/// the other, each `length` bytes long, and end before its role.
+fn members_are_contiguous(group: &DesignConstructionOperandGroup, length: u64) -> bool {
+    let mut at = group.frame.member_count_offset.checked_add(4);
+    group.members().iter().all(|member| {
+        let stands = at.and_then(|at| at.checked_add(1)) == Some(member.offset);
+        at = at.and_then(|at| at.checked_add(length));
+        stands && at.is_some_and(|end| end <= group.role_offset())
+    })
 }
 
 pub fn is_pipe(data: &SegmentTypeData) -> bool {
@@ -109,7 +129,7 @@ impl<'a> PipeIndex<'a> {
             }
             for entity in data.entities.values() {
                 if let Ok(entity) = u32::try_from(*entity) {
-                    extend_unique(&mut index.types, [((segment, entity), data)]);
+                    insert_unique(&mut index.types, (segment, entity), data);
                 }
             }
         }
@@ -183,8 +203,7 @@ impl<'a> PipeIndex<'a> {
                 || owner.local_ordinal() != ordinal
                 || owner.byte_offset() != header.byte_offset
                 || owner.class_tag() != &header.class_tag
-                || !matches!(owner.frame_length(), 103 | 104)
-                || owner.byte_offset().checked_add(40) != Some(owner.evaluated_value_offset())
+                || !scalar_envelope_holds(owner)
                 || previous.is_some_and(|previous| position <= previous)
                 || !claimed.insert(id)
             {
@@ -233,7 +252,12 @@ impl<'a> PipeIndex<'a> {
             {
                 return None;
             }
-            let mut offset = group.frame.member_count_offset.checked_add(5);
+            if !REFERENCE_LENGTHS
+                .into_iter()
+                .any(|length| members_are_contiguous(group, length))
+            {
+                return None;
+            }
             for (member, scope_member) in group
                 .members()
                 .iter()
@@ -247,18 +271,9 @@ impl<'a> PipeIndex<'a> {
                     DesignOperandRole::ROLE_0X5 => is_persistent(data) || is_recipe(data),
                     _ => false,
                 };
-                if !typed
-                    || member.value != *scope_member
-                    || offset != Some(member.offset)
-                    || member
-                        .offset
-                        .checked_add(10)
-                        .is_none_or(|end| end > group.role_offset())
-                    || !claimed.insert(member.value)
-                {
+                if !typed || member.value != *scope_member || !claimed.insert(member.value) {
                     return None;
                 }
-                offset = member.offset.checked_add(11);
             }
         }
         if let Some(selection) = &pipe.point_selection {

@@ -8,8 +8,8 @@ use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
-use crate::nurbs::reader::millimetres;
 use crate::sab::{Record, Token};
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
-use super::{FastMap, FastSet};
+use crate::fast_hash::{FastMap, FastSet};
 
 use super::AsmBrep;
 const EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9: f64 = 1.0e-9;
@@ -195,9 +195,166 @@ pub(super) fn is_edge_record(record: &Record) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExtensionTail {
-    /// A LONG zero terminates the extension fields (save format 225 and later).
-    LongZero,
+    /// A final LONG follows the extension fields (save format 225 and later).
+    LongField,
     RecordEnd,
+}
+
+pub(super) struct TolerantCoedgeRead {
+    pub(super) extension: TolerantCoedgeExtension,
+    pub(super) loss: Option<&'static str>,
+}
+
+pub(super) fn read_tolerant_coedge_extension<'r>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    record: &Record,
+    major: Option<u32>,
+    table: &crate::nurbs::toks::SubtypeTable,
+    lookup: impl Fn(i64) -> Option<&'r Record>,
+) -> Result<TolerantCoedgeRead, cadmpeg_core::CodecError> {
+    let base = tolerant_coedge_parameter_start(record) + 2;
+    let extension = match major {
+        Some(218..=224) => tolerant_coedge_extension(record, base, ExtensionTail::RecordEnd),
+        Some(major) if major > 224 => {
+            tolerant_coedge_extension(record, base, ExtensionTail::LongField)
+        }
+        Some(214 | 216..=217) => match record.chunk(base) {
+            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
+                target: (*target >= 0).then_some(*target),
+            }),
+            None => Some(TolerantCoedgeExtension::None {}),
+            Some(_) => None,
+        },
+        Some(213 | 215) => {
+            return Ok(TolerantCoedgeRead {
+                extension: TolerantCoedgeExtension::None {},
+                loss: Some(super::stats::TCOEDGE_EXTENSION_UNSETTLED),
+            })
+        }
+        Some(_) => Some(TolerantCoedgeExtension::None {}),
+        None => None,
+    };
+    let extension = match extension {
+        Some(
+            extension @ TolerantCoedgeExtension::EmbeddedCurve {
+                trailing_field: Some(_),
+                ..
+            },
+        ) => {
+            if extended_use_curve_on_edge(ctx, record, &extension, table, lookup)? {
+                Some(extension)
+            } else {
+                None
+            }
+        }
+        extension => extension,
+    };
+    Ok(match extension {
+        Some(extension) => TolerantCoedgeRead {
+            extension,
+            loss: None,
+        },
+        None => TolerantCoedgeRead {
+            extension: TolerantCoedgeExtension::None {},
+            loss: Some(super::stats::TCOEDGE_EXTENSION_TAIL_UNREAD),
+        },
+    })
+}
+
+fn extended_use_curve_on_edge<'r>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    record: &Record,
+    extension: &TolerantCoedgeExtension,
+    table: &crate::nurbs::toks::SubtypeTable,
+    lookup: impl Fn(i64) -> Option<&'r Record>,
+) -> Result<bool, cadmpeg_core::CodecError> {
+    let TolerantCoedgeExtension::EmbeddedCurve {
+        curve_reversed,
+        parameter_range,
+        ..
+    } = extension
+    else {
+        return Ok(false);
+    };
+    let Some((edge, carrier)) = record
+        .ref_at(6)
+        .and_then(&lookup)
+        .and_then(|edge| Some((edge, lookup(edge.ref_at(8)?)?)))
+    else {
+        return Ok(false);
+    };
+    if carrier.head() != "intcurve" {
+        return Ok(false);
+    }
+    let Some(tolerance) = super::emit::edge_tolerance(edge)
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .map(|value| value * LEN_TO_MM)
+        .filter(|value| value.is_finite())
+    else {
+        return Ok(false);
+    };
+    let Some(mut curve) = crate::nurbs::core::curve_cache_resolving_refs(&record.tokens, table)
+    else {
+        return Ok(false);
+    };
+    let Some(mut edge_curve) =
+        crate::nurbs::core::curve_cache_resolving_refs(&carrier.tokens, table)
+    else {
+        return Ok(false);
+    };
+    if *curve_reversed {
+        curve.reverse_parameterization();
+    }
+    if record_reversed(carrier) {
+        edge_curve.reverse_parameterization();
+    }
+    let Some(range) = parameter_range
+        .map(FiniteVector::get)
+        .or_else(|| tolerant_coedge_interval(record))
+        .and_then(|ends| cadmpeg_ir::topology::ParameterInterval::new(ends).ok())
+    else {
+        return Ok(false);
+    };
+    let (Some(Token::Double(start)), Some(Token::Double(end))) = (edge.chunk(4), edge.chunk(6))
+    else {
+        return Ok(false);
+    };
+    let edge_ends = [*start, *end];
+    let Ok(edge_range) = cadmpeg_ir::topology::ParameterInterval::new(edge_ends) else {
+        return Ok(false);
+    };
+    let [start, end] = super::emit::clamp_to_knot_domain(range, &curve).endpoints();
+    let mut edge_ends = super::emit::clamp_to_knot_domain(edge_range, &edge_curve).endpoints();
+    if sense_at(record, 7) == Sense::Reversed {
+        edge_ends.reverse();
+    }
+    let [edge_start, edge_end] = edge_ends;
+    for fraction in [0.0, 0.5, 1.0] {
+        let parameter = (1.0 - fraction) * start + fraction * end;
+        let edge_parameter = (1.0 - fraction) * edge_start + fraction * edge_end;
+        let (Some(point), Some(edge_point)) = (
+            extension_curve_point(ctx, &curve, parameter)?,
+            extension_curve_point(ctx, &edge_curve, edge_parameter)?,
+        ) else {
+            return Ok(false);
+        };
+        if point.get().distance(edge_point.get()) > tolerance {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn extension_curve_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    parameter: f64,
+) -> Result<Option<FinitePoint3>, cadmpeg_core::CodecError> {
+    match cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, parameter) {
+        Ok(point) => Ok(Some(point)),
+        Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+        Err(_) => Ok(None),
+    }
 }
 
 pub(super) fn tolerant_coedge_extension(
@@ -211,10 +368,18 @@ pub(super) fn tolerant_coedge_extension(
     };
     match record.chunk(base + 1)? {
         Token::Long(0) => match (tail, record.chunk(base + 2)) {
-            (ExtensionTail::LongZero, Some(Token::Long(0))) => {
-                Some(TolerantCoedgeExtension::Empty { target })
+            (ExtensionTail::LongField, Some(Token::Long(value)))
+                if *value >= 0 && record.chunk(base + 3).is_none() =>
+            {
+                Some(TolerantCoedgeExtension::Empty {
+                    target,
+                    trailing_field: (*value != 0).then_some(*value),
+                })
             }
-            (ExtensionTail::RecordEnd, None) => Some(TolerantCoedgeExtension::Empty { target }),
+            (ExtensionTail::RecordEnd, None) => Some(TolerantCoedgeExtension::Empty {
+                target,
+                trailing_field: None,
+            }),
             _ => None,
         },
         Token::Long(1) => {
@@ -254,8 +419,8 @@ pub(super) fn tolerant_coedge_extension(
                 .get(close + 1..)?
                 .iter()
                 .filter(|token| !token.is_payload_ident());
-            let parameter_range = match tail {
-                ExtensionTail::LongZero => match (
+            let (parameter_range, trailing_field) = match tail {
+                ExtensionTail::LongField => match (
                     suffix.next(),
                     suffix.next(),
                     suffix.next(),
@@ -266,19 +431,22 @@ pub(super) fn tolerant_coedge_extension(
                     (
                         Some(Token::False),
                         Some(Token::False),
-                        Some(Token::Long(0)),
+                        Some(Token::Long(value)),
                         None,
                         None,
                         None,
-                    ) => None,
+                    ) if *value >= 0 => (None, (*value != 0).then_some(*value)),
                     (
                         Some(Token::True),
                         Some(Token::Double(start)),
                         Some(Token::True),
                         Some(Token::Double(end)),
-                        Some(Token::Long(0)),
+                        Some(Token::Long(value)),
                         None,
-                    ) => Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                    ) if *value >= 0 => (
+                        Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                        (*value != 0).then_some(*value),
+                    ),
                     _ => return None,
                 },
                 ExtensionTail::RecordEnd => match (
@@ -288,14 +456,17 @@ pub(super) fn tolerant_coedge_extension(
                     suffix.next(),
                     suffix.next(),
                 ) {
-                    (Some(Token::False), Some(Token::False), None, None, None) => None,
+                    (Some(Token::False), Some(Token::False), None, None, None) => (None, None),
                     (
                         Some(Token::True),
                         Some(Token::Double(start)),
                         Some(Token::True),
                         Some(Token::Double(end)),
                         None,
-                    ) => Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                    ) => (
+                        Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                        None,
+                    ),
                     _ => return None,
                 },
             };
@@ -310,6 +481,7 @@ pub(super) fn tolerant_coedge_extension(
                 curve_reversed,
                 payload_token_count: u32::try_from(payload_token_count).ok()?,
                 parameter_range,
+                trailing_field,
             })
         }
         _ => None,
@@ -424,8 +596,8 @@ pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
     Some((record.ref_at(8)?, sense_at(record, 9)))
 }
 
-pub(crate) fn curve_senses(records: &[Record]) -> super::FastMap<i64, u8> {
-    let mut senses = super::FastMap::default();
+pub(crate) fn curve_senses(records: &[Record]) -> crate::fast_hash::FastMap<i64, u8> {
+    let mut senses = crate::fast_hash::FastMap::default();
     for (index, sense) in records.iter().filter_map(edge_curve_sense) {
         *senses.entry(index).or_insert(0u8) |= match sense {
             Sense::Forward => 1,
@@ -434,7 +606,10 @@ pub(crate) fn curve_senses(records: &[Record]) -> super::FastMap<i64, u8> {
     }
     senses
 }
-pub(crate) fn carrier_cache_reversed(senses: &super::FastMap<i64, u8>, curve: &Record) -> bool {
+pub(crate) fn carrier_cache_reversed(
+    senses: &crate::fast_hash::FastMap<i64, u8>,
+    curve: &Record,
+) -> bool {
     record_reversed(curve)
         != (i64::try_from(curve.index).ok().and_then(|i| senses.get(&i)) == Some(&2))
 }
@@ -524,6 +699,7 @@ pub(super) fn procedural_surface_definition_is_exact_carrier(
     match definition {
         DecodedProceduralSurfaceDefinition::Extrusion { .. }
         | DecodedProceduralSurfaceDefinition::Sum { .. }
+        | DecodedProceduralSurfaceDefinition::Revolution { .. }
         | DecodedProceduralSurfaceDefinition::Helix(_)
         | DecodedProceduralSurfaceDefinition::Ruled { .. }
         | DecodedProceduralSurfaceDefinition::VertexBlend(_)
@@ -1074,7 +1250,7 @@ pub(super) fn attach_point_edge_carriers_dense(
     id_cache: &mut super::dense::IdCache,
     format: IdFormat,
 ) {
-    let mut point_edges: FastMap<EdgeId, (i64, usize)> = FastMap::default();
+    let mut point_edges: FastMap<EdgeId, i64> = FastMap::default();
     for &pos in &view.edges {
         if view.kinds[pos] != super::dense::RecordKind::Edge {
             continue;
@@ -1085,7 +1261,7 @@ pub(super) fn attach_point_edge_carriers_dense(
                 if Some(start) == view.ref_at(pos, record, 5) {
                     let index = view.indices[pos];
                     let edge_id = EdgeId::from(id_cache.for_pos(view.canon_pos(pos), index));
-                    point_edges.insert(edge_id, (index, record.index));
+                    point_edges.insert(edge_id, index);
                 }
             }
         }
@@ -1105,7 +1281,7 @@ pub(super) fn attach_point_edge_carriers_dense(
         .collect::<FastMap<_, _>>();
     let mut curves = Vec::new();
     for edge in &mut out.edges {
-        let Some(&(index, record)) = point_edges.get(&edge.id) else {
+        let Some(&index) = point_edges.get(&edge.id) else {
             continue;
         };
         let Some(ends) = edge.ends.as_ref().filter(|ends| ends.start == ends.end) else {
@@ -1119,22 +1295,14 @@ pub(super) fn attach_point_edge_carriers_dense(
         };
         let curve = brep_id!(format, CurveId, "point-edge-curve", index);
         edge.carrier = EdgeCarrier::Curve(curve.clone());
-        curves.push((
-            record,
-            Curve {
-                id: curve,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-                    DegenerateCurve::new(*position),
-                )),
-                parameter_range: None,
-                source_object: None,
-            },
+        curves.push(Curve::new(
+            curve,
+            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
+                *position,
+            ))),
         ));
     }
-    for (record, curve) in curves {
-        out.mark(super::units::Pass::PointEdges, record);
-        out.curves.push(curve);
-    }
+    out.curves.extend(curves);
 }
 
 pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>) {
@@ -1365,21 +1533,20 @@ mod tests {
         )
         .unwrap();
         let edge = Edge {
-            id: EdgeId::mint("sat:audit:edge#domain").unwrap(),
-            carrier: EdgeCarrier::new(Some(id.clone()), Some([-1e-10, 5e-13])).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("sat:audit:vertex#a").unwrap(),
                 VertexId::mint("sat:audit:vertex#b").unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("sat:audit:edge#domain").unwrap(),
+                EdgeCarrier::new(Some(id.clone()), Some([-1e-10, 5e-13])).unwrap(),
+            )
         };
         let mut out = super::AsmBrep {
-            curves: vec![Curve {
-                parameter_range: None,
+            curves: vec![Curve::new(
                 id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            }],
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            )],
             edges: vec![edge],
             ..Default::default()
         };

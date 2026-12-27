@@ -7,21 +7,25 @@ use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::{MirrorPlane, Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
 use super::{
-    history_feature_id, ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, PmDcPatternFamily, PmDcPatternFeature, PmDcWorkPlane,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, PmDcPatternFamily,
+    PmDcPatternFeature, PmDcWorkPlane,
 };
+use crate::label::{ClassId, PmDcFeatureLabel};
 use crate::pmdc::PmDcReference;
+use crate::record_identity::history_feature_id;
 use crate::sketch::PmDcTransform;
+use crate::units::point_mm;
 
 pub(crate) mod body_result;
 pub(crate) mod instance_map;
 pub(crate) mod plane_reference;
+mod plane_result;
 
 pub(crate) const SELECTION_TYPE: [u8; 16] = [
     0xbe, 0xf0, 0x6e, 0x8d, 0x35, 0x4c, 0xc7, 0xaa, 0xd7, 0xc8, 0x8d, 0xb7, 0xea, 0x9b, 0x0f, 0xfb,
@@ -42,6 +46,11 @@ pub(crate) enum Property {
     },
     InstanceMap {
         source: PmDcReference,
+        result: PmDcReference,
+        owner: PmDcReference,
+    },
+    PlaneMap {
+        source_index: u32,
         result: PmDcReference,
         owner: PmDcReference,
     },
@@ -119,7 +128,7 @@ pub(crate) struct MirrorIndex<'a> {
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
     parents: HashMap<(&'a str, u32), Option<&'a super::sheet_metal::flange::Flange>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
-    label_classes: HashMap<(&'a str, u32), Option<ClassId>>,
+    labels: HashMap<(&'a str, u32), Option<&'a PmDcFeatureLabel>>,
 }
 
 struct ResolvedMirror {
@@ -145,7 +154,7 @@ impl Refusal {
             Self::Slot7 => 7,
             Self::Slot11 => 11,
             Self::InstanceMap => return crate::loss::InventorLossCode::FeatureMirrorInstanceMapNative.note(
-                "Mirror instance-map or generated-body operands remain native outside the resolved body-copy form.",
+                "Mirror instance-map or generated-body operands remain native outside the resolved body-copy and work-plane forms.",
             ),
         };
         crate::loss::InventorLossCode::FeatureMirrorBooleanNative.note(format!(
@@ -162,26 +171,11 @@ impl<'a> MirrorIndex<'a> {
     ) -> Self {
         Self {
             generated_nodes: None,
-            label_classes: HashMap::new(),
+            labels: HashMap::new(),
             parents: HashMap::new(),
-            properties: unique_index(properties.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
-            transforms: unique_index(transforms.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
-            planes: unique_index(planes.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
+            properties: crate::record_identity::record_index(properties),
+            transforms: crate::record_identity::record_index(transforms),
+            planes: crate::record_identity::record_index(planes),
         }
     }
 
@@ -220,20 +214,15 @@ impl<'a> MirrorIndex<'a> {
         labels: &'a [PmDcFeatureLabel],
     ) -> Self {
         self.generated_nodes = Some((features, labels));
-        self.label_classes = unique_index(labels.iter().filter_map(|label| {
-            Some((
-                (
-                    label.identity.segment_token.as_str(),
-                    label.header.owner.record_ordinal()?,
-                ),
-                label.class_id(),
-            ))
-        }));
+        self.labels = crate::label::labels_by_owner(labels);
         self
     }
 
     fn is_fillet(&self, token: &str, ordinal: u32) -> bool {
-        self.label_classes.get(&(token, ordinal)) == Some(&Some(super::FILLET_CLASS_ID))
+        matches!(
+            self.labels.get(&(token, ordinal)),
+            Some(Some(label)) if label.class_id() == super::FILLET_CLASS_ID
+        )
     }
 
     fn body_operand(
@@ -267,8 +256,11 @@ impl<'a> MirrorIndex<'a> {
                     source,
                     result,
                     owner,
-                } if instance_map::reference_form(*source, *result, *owner) => instance_map::TYPE,
+                } if instance_map::reference_form(&[*source, *result, *owner]) => {
+                    instance_map::TYPE
+                }
                 Property::InstanceMap { .. } => return None,
+                Property::PlaneMap { .. } => instance_map::TYPE,
                 Property::PlaneReference { .. } => return None,
             },
             PmDcFeaturePropertyKind::Boolean { .. } => super::BOOLEAN_TYPE,
@@ -314,7 +306,9 @@ impl<'a> MirrorIndex<'a> {
             || label.header.owner.record_ordinal() != Some(source.identity.record_ordinal)
             || label.identity.segment_token != source.identity.segment_token
             || label.identity.type_id
-                != crate::record_identity::RecordTypeId::from_bytes(super::FEATURE_LABEL_TYPE)
+                != crate::record_identity::RecordTypeId::from_bytes(
+                    crate::label::FEATURE_LABEL_TYPE,
+                )
             || label.class_id() != MIRROR_CLASS
         {
             return None;
@@ -370,10 +364,6 @@ impl<'a> MirrorIndex<'a> {
             return None;
         }
         let has_instance_map = slot(8)?.index() != 0;
-        if has_instance_map && !bodies_mode {
-            refused(Refusal::InstanceMap);
-            return None;
-        }
         if !has_instance_map && !label.participants.references().is_empty() {
             return None;
         }
@@ -382,7 +372,7 @@ impl<'a> MirrorIndex<'a> {
             refused(Refusal::Slot11);
             return None;
         }
-        if has_instance_map && !new_body {
+        if has_instance_map && new_body != bodies_mode {
             refused(Refusal::InstanceMap);
             return None;
         }
@@ -430,15 +420,23 @@ impl<'a> MirrorIndex<'a> {
         }
         let normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
-        let origin = FinitePoint3::new(Point3::new(
-            origin[0] * 10.0,
-            origin[1] * 10.0,
-            origin[2] * 10.0,
-        ))?;
+        let origin = FinitePoint3::new(point_mm(&origin))?;
         let mirror_plane = MirrorPlane {
             origin,
             normal,
             record: plane.id(),
+        };
+        let mirrored_plane = if has_instance_map && !bodies_mode {
+            let mirrored = self
+                .property(token, slot(8)?)
+                .and_then(|map| plane_result::source(self, source, label, map, &mirror_plane));
+            if mirrored.is_none() {
+                refused(Refusal::InstanceMap);
+                return None;
+            }
+            mirrored
+        } else {
+            None
         };
         if !bodies_mode && slot(9)?.index() == 0 {
             let mut seeds = source.participants.references().iter();
@@ -450,7 +448,7 @@ impl<'a> MirrorIndex<'a> {
             }
             return Some(ResolvedMirror {
                 operation: Operation::Pattern {
-                    seeds: self.feature_seeds(source, seed_feature)?,
+                    seeds: self.feature_seeds(source, mirrored_plane, seed_feature)?,
                     law: PatternLaw::Mirror(mirror_plane),
                 },
                 result: None,
@@ -524,7 +522,7 @@ impl<'a> MirrorIndex<'a> {
                     .unwrap_or_else(|| super::maps::BodyOperand::one(collection.id())),
             )]
         } else {
-            self.feature_seeds(source, seed_feature)?
+            self.feature_seeds(source, mirrored_plane, seed_feature)?
         };
         Some(ResolvedMirror {
             operation: Operation::Pattern {
@@ -541,6 +539,7 @@ impl<'a> MirrorIndex<'a> {
     fn feature_seeds(
         &self,
         source: &PmDcPatternFeature,
+        mirrored_plane: Option<&PmDcWorkPlane>,
         mut seed_feature: impl FnMut(u32) -> Option<FeatureId>,
     ) -> Option<Vec<Seed>> {
         let token = source.identity.segment_token.as_str();
@@ -552,6 +551,11 @@ impl<'a> MirrorIndex<'a> {
         for reference in source.participants.references() {
             let ordinal = reference.record_ordinal()?;
             if !seen.insert(ordinal) {
+                return None;
+            }
+            if self.planes.contains_key(&(token, ordinal))
+                && mirrored_plane.is_none_or(|plane| plane.identity.record_ordinal != ordinal)
+            {
                 return None;
             }
             let Some(parent) = self.parents.get(&(token, ordinal)) else {
@@ -633,15 +637,18 @@ pub(crate) fn seed_feature_id(
     mirror_ordinal: u32,
     seed: &crate::record_identity::RecordIdentity,
 ) -> Option<FeatureId> {
+    use super::history::HistoryNodeKind;
+
     let current = history.placement(mirror_ordinal)?;
-    let before = history.seed(seed.record_ordinal, current)?;
-    if before.model_root != current.model_root {
+    let before = history.placement(seed.record_ordinal)?;
+    if before.ordinal >= current.ordinal || before.model_root != current.model_root {
         return None;
     }
-    let seed_types: &[[u8; 16]] = if before.kind == super::history::HistoryNodeKind::Feature {
-        &[super::FEATURE_TYPE]
-    } else {
-        &super::PATTERN_FEATURE_TYPES
+    let seed_types: &[[u8; 16]] = match before.kind {
+        HistoryNodeKind::Feature => &[super::FEATURE_TYPE],
+        HistoryNodeKind::Pattern => &super::PATTERN_FEATURE_TYPES,
+        HistoryNodeKind::WorkPlane => &[super::WORK_PLANE_TYPE],
+        _ => return None,
     };
     if !seed_types
         .iter()
@@ -737,16 +744,7 @@ pub(super) fn admit_operands(
     }
     let participants = participant_references(&inventory.pattern_features);
     let planes = plane_operands(&inventory.pattern_features);
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         for record in &table.records {
             let key = (segment.pair.token.key().as_str(), record.ordinal);
             let parsed = match record.type_id {
@@ -766,9 +764,8 @@ pub(super) fn admit_operands(
                                 ctx,
                                 &mut inventory.sheet_metal_faces,
                                 face,
-                                record.type_id,
                                 segment.pair.token.key(),
-                                record.ordinal,
+                                record,
                                 "admit Inventor mirror seed face",
                             )
                         })
@@ -795,9 +792,8 @@ pub(super) fn admit_operands(
                     ctx,
                     &mut inventory.properties,
                     property,
-                    record.type_id,
                     segment.pair.token.key(),
-                    record.ordinal,
+                    record,
                     "admit Inventor mirror operand",
                 )?,
                 Ok(None) => {}

@@ -107,9 +107,16 @@ impl SpellingSweep {
                 for key in absent {
                     let mut edited = document.clone();
                     object_at_mut(&mut edited, &path)?.insert(key.clone(), Value::Null);
-                    self.probe(&edited, &mut accepting, || {
-                        format!("{at}: `{key}` written null")
-                    });
+                    let parsed = from_json_value::<CadIr>(&edited);
+                    if let (Some(original), Ok(ir)) = (graft.baseline(), &parsed) {
+                        if canonical_text(ir).is_ok_and(|changed| original != changed) {
+                            continue;
+                        }
+                    }
+                    self.probes += 1;
+                    if parsed.is_ok() {
+                        accepting.insert(format!("{at}: `{key}` written null"));
+                    }
                 }
                 for (key, value) in fields {
                     if is_empty_collection(value) {
@@ -140,18 +147,6 @@ impl SpellingSweep {
             }
         }
         Ok(accepting)
-    }
-
-    fn probe(
-        &mut self,
-        document: &Value,
-        accepting: &mut BTreeSet<String>,
-        edit: impl FnOnce() -> String,
-    ) {
-        self.probes += 1;
-        if from_json_value::<CadIr>(document).is_ok() {
-            accepting.insert(edit());
-        }
     }
 }
 

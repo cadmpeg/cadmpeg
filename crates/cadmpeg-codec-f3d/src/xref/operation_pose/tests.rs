@@ -90,16 +90,12 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
         .unwrap();
     for i in 0..2 {
         ir.model.occurrences.push(Occurrence {
-            id: format!("f3d:model:occurrence#{i}").try_into().unwrap(),
-            prototype: "f3d:model:definition#test".to_owned().try_into().unwrap(),
-            transform: Some(Transform::identity()),
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
             native_ref: cadmpeg_ir::native::native_record_id(key.clone()),
+            ..Occurrence::new(
+                format!("f3d:model:occurrence#{i}").try_into().unwrap(),
+                "f3d:model:definition#test".to_owned().try_into().unwrap(),
+                Some(Transform::identity()),
+            )
         });
     }
     let body = frame(6, true);
@@ -327,7 +323,7 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         let body = path_ordinal_frame(path, u32::try_from(path.len()).unwrap(), &ordinals);
         let mut table = OperationTables::default();
         register(&ctx, &mut table, stream, &body, Some(4)).unwrap();
-        assert_eq!(table.native, 0, "{case}");
+        assert_eq!(table.native.count(), 0, "{case}");
         let roots = BTreeMap::from([(
             cadmpeg_f3d_native::ids::native_scope(stream),
             RootComponent {
@@ -634,4 +630,78 @@ fn a_mirrored_outer_occurrence_gives_its_mirrored_inner_placement() {
     );
     assert_rows(placed[0], mirror(100.0, 0.0));
     assert_rows(placed[1], mirror(0.0, 30.0));
+}
+
+#[test]
+fn native_operation_tables_name_every_duplicate_and_unread_frame() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let stream = "Design/BulkStream.dat";
+    let scope = cadmpeg_f3d_native::ids::native_scope(stream);
+    let mut table = OperationTables::default();
+    assert!(table.poses.is_empty());
+    assert_eq!(table.native, NamedRecords::default());
+    register(&ctx, &mut table, stream, &[], Some(1)).unwrap();
+    assert!(table.poses.is_empty());
+    assert_eq!(table.native, NamedRecords::from_iter([scope.as_str()]));
+
+    let mut table = OperationTables::default();
+    for carrier in [20_u64, 21, 22] {
+        let mut body = frame(6, true);
+        let start = header::RECORD_INDEX;
+        body.get_mut(start..start + 8)
+            .unwrap()
+            .copy_from_slice(&carrier.to_le_bytes());
+        register(&ctx, &mut table, stream, &body, Some(1)).unwrap();
+        assert_eq!(table.poses.len(), 1);
+        if carrier == 20 {
+            assert!(table.poses.values().all(Option::is_some));
+            assert!(table.native.is_empty());
+        } else {
+            assert!(table.poses.values().all(Option::is_none));
+            let names = (20..=carrier)
+                .map(|record| format!("{scope} record {record}"))
+                .collect::<Vec<_>>();
+            assert_eq!(table.native, names.iter().map(String::as_str).collect());
+        }
+    }
+}
+
+#[test]
+fn a_definition_whose_owners_hold_each_other_binds_no_table() {
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+
+    let (mut ir, _) = model();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let names = ["a", "b"].map(|name| {
+        cadmpeg_ir::ids::ProductDefinitionId::mint(format!("f3d:model:definition#{name}")).unwrap()
+    });
+    for (position, name) in names.iter().enumerate() {
+        ir.model.occurrences[position].prototype = name.clone();
+        let mut definition = ProductDefinition::new(name.clone(), Storage::Embedded);
+        definition.occurrences = vec![ir.model.occurrences[1 - position].id.clone()];
+        ir.model.product_definitions.push(definition);
+    }
+    let stream = "Design/BulkStream.dat";
+    let mut table = OperationTables::default();
+    register(&ctx, &mut table, stream, &frame(6, true), Some(1)).unwrap();
+    let roots = BTreeMap::from([(
+        cadmpeg_f3d_native::ids::native_scope(stream),
+        RootComponent {
+            record: 3,
+            entity: 50,
+        },
+    )]);
+    let namespace = ir
+        .native
+        .own(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+    let bound = bind(
+        &ctx,
+        namespace.unwrap(),
+        &ir.model,
+        table,
+        &roots,
+        (&[], &BTreeMap::new()),
+        &mut Vec::new(),
+    );
+    assert!(matches!(bound, Err(CodecError::Malformed(_))), "{bound:?}");
 }

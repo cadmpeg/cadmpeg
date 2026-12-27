@@ -63,10 +63,9 @@ fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>;
             .find(|coedge| coedge.id.as_str() == format!("test:band:coedge#{key}"))
             .expect("the ring coedge");
         coedge.pcurves = vec![PcurveUse {
-            pcurve: pcurve.id.clone(),
-            isoparametric: None,
             parameter_range: range
                 .map(|range| DirectedParameterRange::new(range).expect("a directed range")),
+            ..PcurveUse::new(pcurve.id.clone())
         }];
         ir.geometry.pcurves.push(pcurve);
     }
@@ -147,7 +146,7 @@ fn assert_band_kept(label: &str, ir: &CadIr) {
     cadmpeg_measure::test_support::round_trip::measures_agree(label, ir, &decoded)
         .expect("the round trip keeps its measured geometry");
     assert!(
-        cadmpeg_ir::validate_neutral(&decoded)
+        cadmpeg_check::validate::validate_neutral(&decoded)
             .expect("validate the neutral model")
             .is_ok(),
         "{label}"

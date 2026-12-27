@@ -57,13 +57,13 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Need.** A source rule or a specimen with deep location chains near either cap must settle the reduction order and the truncation point. Until then the neutral occurrence set is an implementation-capped selection.
 
-**Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
+**Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/brep/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
 ## TD-4065. Equal-matrix edge pcurves without a matching native location chain
 
 **Question.** Which pcurve applies when an edge stores multiple parameter-space curves whose evaluated transforms yield equal matrices, but none matches the native location chain of the owning face?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:1885-1904` omits the pcurve and emits `fcstd/pcurve.location-ambiguous` when equal-matrix candidates share no matching native location chain.
+**Known.** When no candidate matches the owning face's native location chain, `crates/cadmpeg-codec-freecad/src/brep/topology_transfer.rs` selects a single equal-matrix candidate whose reduced chain matches after removing exact-identity elementary datums. Otherwise, `select_pcurve_representation` omits the pcurve and emits `fcstd/pcurve.location-ambiguous`.
 
 **Need.** A saved shape whose edge stores equal-matrix pcurves under distinct location chains, together with the surface binding that FreeCAD selects on reopen.
 
@@ -71,7 +71,7 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Question.** How does FreeCAD assign per-face materials when a provider's `ShapeAppearance` material list length differs from the number of mapped `Face` subelements?
 
-**Known.** A stored list of more than one record has one record per placed face. A list of six stands on a shape of five face records, one of which the shell uses at two locations. When the counts differ, the decoder retains the native list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` with both counts. A list of several records on a shape with no mapped face has the count 0. `DiffuseColor`, `LineColorArray`, and `PointColorArray` follow the same rule.
+**Known.** A stored list of more than one record has one record per placed face. A list of six stands on a shape of five face records, one of which the shell uses at two locations. When the mapped count is nonzero, a uniform list of identical entries applies to the whole shape even when its length differs from the mapped count (for `ShapeAppearance`, to each body of the shape; for `DiffuseColor`, `LineColorArray`, and `PointColorArray`, to each mapped subelement). When the entries differ and the counts disagree, or when a list of several records stands on a shape with no mapped face (count 0), the decoder retains the native list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` with both counts. `DiffuseColor`, `LineColorArray`, and `PointColorArray` follow the same rule.
 
 **Need.** Saved objects (such as arrayed or patterned shapes) whose `ShapeAppearance` length is smaller or larger than the mapped face count, compared against the rendered per-face colors after reopen.
 
@@ -196,7 +196,7 @@ that identify the side of the travel.
 
 **Question.** Which cells does a configuration table bind for each row, and which stored values does each row give?
 
-**Known.** A configuration table is a dynamic `App::PropertyEnumeration` of a Body whose `.Enum` path is bound to a range of a sheet. The rows and columns that the sheet's cells read have no example. The decoder keeps the property and the binding native and emits `parameter.configuration-table-not-transferred`.
+**Known.** A configuration table is a dynamic `App::PropertyEnumeration` of a Body whose `.Enum` path is bound to a range of a sheet. A `Spreadsheet::Sheet` can also host a dynamic `App::PropertyEnumeration` whose `.Enum` path is bound to a cell range (`cells[<<A3:|>>]`), paired with a `.cells.Bind.<from>.<to>` expression using `tuple(.cells; ...; ...)` and `hiddenref(<enum>)` to select a row. The rows and columns that the sheet's cells read have no example with saved evaluated states for each row. The decoder keeps the property and the binding native and emits `parameter.configuration-table-not-transferred` for a Body configuration table (and `parameter.binding-unheld` for a sheet binding).
 
 **Need.** A document with a configuration table of at least two rows and two driven columns, saved once with each row active. The files must hold the enumeration, the `.Enum` binding, the bindings of the sheet's cells to the selected row, and a feature dimension that reads each column.
 
@@ -206,9 +206,9 @@ that identify the side of the travel.
 
 ## EX-4065. References of a formula with no parameter
 
-**Question.** Which record holds the value of a formula reference to an indexed constraint, a computed geometry property, a link-target label, or a property of another document?
+**Question.** Which record holds the value of a formula reference to an indexed constraint, a computed geometry property, or a property of another document?
 
-**Known.** Dynamic scalar properties (`Length`, `Distance`, `Angle`, `Area`, `Volume`, `Float`, `Integer`, `Percent`, `Bool`, `String`) of an `App::VarSet` and of design features, as well as `.x`/`.y`/`.z` components of `PropertyVectorDistance`, `PropertyPosition`, and `PropertyVector` on design features, project as design parameters (`freecad_fcstd.md` §8). For an indexed constraint (`Constraints[i]`), a computed shape property (such as `.Shape.Face1.Area`), a link-target label, or a property of another document, the decoder keeps the formula text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. A Boolean property and a `Base` component of an `AttachmentOffset` that a formula names have a parameter; no file stores the result of a formula that names one.
+**Known.** Dynamic scalar properties (`Length`, `Distance`, `Angle`, `Area`, `Volume`, `Float`, `Integer`, `Percent`, `Bool`, `String`) of an `App::VarSet` and of design features, `.x`/`.y`/`.z` components of `PropertyVectorDistance`, `PropertyPosition`, and `PropertyVector` on design features, and a referenced `Label` or `Label2` (`App::PropertyString`) of an object reached through a local single-object link project as design parameters (`freecad_fcstd.md` §8). For an indexed constraint (`Constraints[i]`), a computed shape property (such as `.Shape.Face1.Area`), or a property of another document, the decoder keeps the formula text, drops the dependency, and emits `parameter.dependency-dropped` with the reference and the reason. A Boolean property and a `Base` component of an `AttachmentOffset` that a formula names have a parameter; no file stores the result of a formula that names one.
 
 **Need.** Saved documents with formulas that read `Sketch.Constraints[0]` and `Document#Object.Property`, with the second document. Each file must hold the stored result.
 
@@ -250,14 +250,14 @@ that identify the side of the travel.
 
 **Question.** Which rules give the in-plane X axis of an attached frame, and which input roles do the attachment modes and references with no stored example have?
 
-**Known.** `F16h` and `normal_planes.FCStd` establish `NormalToEdge` for one edge, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives every other case one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
+**Known.** `F16h` and `normal_planes.FCStd` establish `NormalToEdge` for one edge, and `F16f` establishes `TangentPlane` for a cylindrical face and then a vertex on it (`freecad_fcstd.md` §8, Attachment roles). `TwoPointLine` states coincidence on one line or two vertices where the stored frame agrees (§8, Attachment roles). `support` in `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs` gives unsupported cases one input with no role and emits `fcstd/design.sketch-support-unread` for a sketch or `fcstd/feature.operand-not-transferred` for a datum.
 
 **Need.** Saved objects of these kinds, each with its resolved `Placement`:
 
 - `NormalToEdge` at a fraction below 0 or above 1.
 - `NormalToEdge` with a vertex as a second reference, and with a whole object or a datum line as the reference.
 - `TangentPlane` on a cone, a sphere, a torus, and a B-spline face, with a vertex that is not on the face, and with the vertex as the first reference.
-- `InertialCS` and the other modes that have no role in the decoder.
+- `InertialCS` on shapes with faces or curved edges, and the other modes that have no role in the decoder.
 
 ## EX-4065C. Feature output bodies absent from design state records
 

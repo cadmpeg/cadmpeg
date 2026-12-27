@@ -58,6 +58,22 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A design with a periodic spline, a design with tangent handles, and the operand order of each constraint family.
 
+### SC-09. Sign of an axis distance
+
+**Question.** Is the `value` of a `distance_x` or `distance_y` constraint a magnitude or the signed difference from `p` to `q`?
+
+**Known.** Both readings agree where `q` lies on the side that the value names. The decoder takes a positive value as a magnitude and a negative value as a difference. The writer orders `p` and `q` so that a literal value is positive.
+
+**Need.** A design whose `q` lies on the negative side of `p`.
+
+### SC-10. Count of a centred rectangular run
+
+**Question.** Does the count of a rectangular pattern run with the alignment `center` count the copies on each side or all copies?
+
+**Known.** The decoder takes it as the copies on each side, and the count of a circular pattern as all copies.
+
+**Need.** A design with a centred rectangular pattern and its evaluated bodies.
+
 ## 3. Presentation and application data
 
 ### SC-06. Application data without a neutral record
@@ -74,7 +90,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What neutral form do these have: a joint whose snap is on geometry, a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind, the joint links, and the motion studies?
 
-**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds, the links, and the studies stay in the retained document (`solidcraft/assembly.joint-unresolved`, `solidcraft/assembly.links-undecoded`).
+**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. An `axis` snap that names a decoded construction axis of the occurrence's component (by feature id or unique name) resolves to its connector frame; where both snaps name a datum plane or axis, `flip` false gives aligned z axes and `flip` true gives opposed z axes. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds, the links, and the studies stay in the retained document (`solidcraft/assembly.joint-unresolved`, `solidcraft/assembly.links-undecoded`).
 
 **Need.** The frame of a named face or edge from the cache decoder (SC-02), and a design for each other kind to fix its connector frames.
 
@@ -113,3 +129,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** In the model cache (`solidcraft.md` §2.4), `blend`, `sweep`, `ball_patch`, and `placed_revolution` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, or `solidcraft/geometry.revolution-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
 
 **Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, placed revolution, and surface-intersection records against neutral procedural types.
+
+### SC-4065C. Cap names of an extrude through all in both directions
+
+**Question.** Which face names does SolidCraft give the two caps of an extrude with both `through_all` and `through_all2`?
+
+**Known.** With `distance2`, the start cap is `bottom` or `top`. With one side, it is `start`. The reader and the writer name the caps of an extrude through all in both directions as those of one side.
+
+**Need.** A document that picks a cap of an extrude through all in both directions.

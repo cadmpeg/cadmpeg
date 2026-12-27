@@ -48,6 +48,63 @@ pub(crate) enum PointDataRow {
     OtherStream,
 }
 
+/// The spelling of every reference of the stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum References {
+    /// Eleven bytes, without a type GUID.
+    #[default]
+    Plain,
+    /// 51 bytes, with the type GUID of the target.
+    Typed,
+}
+
+impl References {
+    fn push(self, bytes: &mut Vec<u8>, target: u32) {
+        use cadmpeg_f3d_native::records::feature::path_features::pipe;
+        const PARAMETER: &str = "7A6A3D31-BE74-4E19-9115-20642944C2E4";
+        const PRESENTATION: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
+        let guid = match target {
+            10 => pipe::PIPE_GUID,
+            100 | 103 | 106 | 109 => pipe::SCALAR_GUID,
+            101 | 104 | 107 | 110 => PARAMETER,
+            200 => pipe::SETTINGS_GUID,
+            300 | 310 => pipe::GROUP_GUID,
+            400 => pipe::BODY_GUID,
+            410 => pipe::PERSISTENT_GUID,
+            _ => PRESENTATION,
+        };
+        match self {
+            Self::Plain => push_marked_reference(bytes, target),
+            Self::Typed => super::typed_local_reference(bytes, u64::from(target), guid),
+        }
+    }
+
+    /// The scope tail after the kind, up to the paired header.
+    fn push_tail(self, bytes: &mut Vec<u8>) {
+        let tail = bytes.len();
+        match self {
+            Self::Plain => {
+                bytes.resize(tail + 72, 0);
+                bytes[tail..tail + 4].copy_from_slice(&1_u32.to_le_bytes());
+                bytes[tail + 30..tail + 34].copy_from_slice(&u32::MAX.to_le_bytes());
+            }
+            Self::Typed => {
+                bytes.extend_from_slice(&1_u32.to_le_bytes());
+                bytes.extend_from_slice(&[0; 15]);
+                self.push(bytes, 13);
+                bytes.extend_from_slice(&6_u32.to_le_bytes());
+                bytes.extend_from_slice(&64_u32.to_le_bytes());
+                bytes.extend_from_slice(&0.25_f64.to_le_bytes());
+                bytes.extend_from_slice(&64_u32.to_le_bytes());
+                self.push(bytes, 12);
+                bytes.extend_from_slice(&[0; 2]);
+                self.push(bytes, 11);
+                bytes.extend_from_slice(&[0; 2]);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Layout {
     pub(crate) shift_lanes: bool,
@@ -55,6 +112,8 @@ pub(crate) struct Layout {
     pub(crate) extra_reference: bool,
     pub(crate) timeline: Option<u32>,
     pub(crate) hole_point_data: Option<PointDataRow>,
+    /// The spelling of the references.
+    pub(crate) references: References,
 }
 
 #[derive(Clone)]
@@ -127,6 +186,7 @@ fn header(bytes: &mut Vec<u8>, class: u32, id: u32) {
 impl Fixture {
     pub(crate) fn new(config: Config) -> Self {
         use cadmpeg_f3d_native::records::feature::path_features::pipe;
+        let references = config.layout.references;
         let tags = if config.layout.renumber {
             [261, 262, 263, 264, 256, 257, 258, 259, 260]
         } else {
@@ -164,28 +224,31 @@ impl Fixture {
         bulk.extend_from_slice(&config.operation.to_le_bytes());
         bulk.extend_from_slice(&config.raw);
         if config.point_version.is_some() {
-            push_marked_reference(&mut bulk, 500);
+            references.push(&mut bulk, 500);
         }
         if let Some(frame) = &config.section {
             for id in frame.references {
-                push_marked_reference(&mut bulk, id);
+                references.push(&mut bulk, id);
             }
             bulk.push(frame.separator);
-            push_marked_reference(&mut bulk, frame.path);
+            references.push(&mut bulk, frame.path);
             bulk.extend_from_slice(&frame.shape.to_le_bytes());
         }
         let table = bulk.len().max(64);
         bulk.resize(table, 0);
         bulk.extend_from_slice(&u32::try_from(refs.len()).unwrap().to_le_bytes());
         for id in &refs {
-            push_marked_reference(&mut bulk, *id);
+            references.push(&mut bulk, *id);
         }
-        bulk.extend_from_slice(&u32::MAX.to_le_bytes());
+        bulk.extend_from_slice(
+            &match references {
+                References::Plain => u32::MAX,
+                References::Typed => 7,
+            }
+            .to_le_bytes(),
+        );
         lp_utf16(&mut bulk, "Pipe");
-        let tail = bulk.len();
-        bulk.resize(tail + 72, 0);
-        bulk[tail..tail + 4].copy_from_slice(&1_u32.to_le_bytes());
-        bulk[tail + 30..tail + 34].copy_from_slice(&u32::MAX.to_le_bytes());
+        references.push_tail(&mut bulk);
         let mut records = vec![(10, 0)];
         let mut secondary = vec![(10, u64_from_index(bulk.len()))];
         header(&mut bulk, tags[1], 10);
@@ -195,23 +258,28 @@ impl Fixture {
             records.push((u64::from(id), u64_from_index(start)));
             header(&mut bulk, tags[2], id);
             bulk.extend_from_slice(&[1, 1, 0, 0, 0]);
-            push_marked_reference(&mut bulk, 10);
+            references.push(&mut bulk, 10);
             bulk.extend_from_slice(&u32::try_from(ordinal).unwrap().to_le_bytes());
             bulk.push(0);
             bulk.extend_from_slice(&config.values[ordinal].to_le_bytes());
-            push_marked_reference(&mut bulk, id + 1);
+            references.push(&mut bulk, id + 1);
             bulk.extend_from_slice(&u32::try_from(ordinal).unwrap().to_le_bytes());
             bulk.extend_from_slice(&[0; 4]);
-            push_marked_reference(&mut bulk, 10);
+            references.push(&mut bulk, 10);
             if config.variant {
                 bulk.extend_from_slice(&[1, 1, 0]);
             } else {
                 bulk.extend_from_slice(&[0, 0]);
             }
-            push_marked_reference(&mut bulk, id + 2);
+            references.push(&mut bulk, id + 2);
             bulk.push(0);
-            push_marked_reference(&mut bulk, 10);
-            assert_eq!(bulk.len() - start, if config.variant { 104 } else { 103 });
+            references.push(&mut bulk, 10);
+            let plain = if config.variant { 104 } else { 103 };
+            let growth = match references {
+                References::Plain => 0,
+                References::Typed => 5 * 40,
+            };
+            assert_eq!(bulk.len() - start, plain + growth);
             secondary.push((u64::from(id), u64_from_index(bulk.len())));
             header(&mut bulk, tags[1], id);
         }
@@ -226,7 +294,7 @@ impl Fixture {
             header(&mut bulk, tags[4], *id);
             bulk.extend_from_slice(&[0, 0]);
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            push_marked_reference(&mut bulk, *member);
+            references.push(&mut bulk, *member);
             bulk.extend_from_slice(&[0, 0]);
             bulk.extend_from_slice(&0_u32.to_le_bytes());
             bulk.extend_from_slice(&(u64::from(*role) << 32).to_le_bytes());
@@ -234,11 +302,11 @@ impl Fixture {
             bulk.extend_from_slice(&1_u32.to_le_bytes());
             bulk.extend_from_slice(&0.0_f64.to_le_bytes());
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            push_marked_reference(&mut bulk, id + 2);
+            references.push(&mut bulk, id + 2);
             bulk.extend_from_slice(config.group_flags);
-            push_marked_reference(&mut bulk, id + 1);
+            references.push(&mut bulk, id + 1);
             bulk.push(0);
-            push_marked_reference(&mut bulk, 10);
+            references.push(&mut bulk, 10);
             secondary.push((u64::from(*id), u64_from_index(bulk.len())));
             header(&mut bulk, tags[1], *id);
             records.push((u64::from(*member), u64_from_index(bulk.len())));
@@ -266,7 +334,7 @@ impl Fixture {
                 bulk.extend_from_slice(&[0; 24]);
             }
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            push_marked_reference(&mut bulk, 510);
+            references.push(&mut bulk, 510);
             secondary.push((500, u64_from_index(bulk.len())));
             header(&mut bulk, tags[1], 500);
             records.push((510, u64_from_index(bulk.len())));
@@ -285,9 +353,9 @@ impl Fixture {
             records.push((600, u64_from_index(bulk.len())));
             header(&mut bulk, 265, 600);
             bulk.extend_from_slice(&[0, 0]);
-            push_marked_reference(&mut bulk, 200);
+            references.push(&mut bulk, 200);
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            push_marked_reference(&mut bulk, 10);
+            references.push(&mut bulk, 10);
         }
         let body_ids = if body { vec![400] } else { Vec::new() };
         let group_ids = groups

@@ -21,6 +21,7 @@ use crate::F3dCodec;
 
 mod arithmetic;
 mod body_ownership;
+mod combine_forms;
 mod compaction;
 mod component_occurrences;
 mod configurations;
@@ -29,6 +30,8 @@ mod datum_vertex;
 mod edge_identity;
 mod entity_bindings;
 mod extrude_limit_faces;
+mod extrude_limit_vertices;
+mod extrude_profile_faces;
 mod extrude_profile_places;
 mod extrude_prologue_offsets;
 mod face_operand;
@@ -341,6 +344,6 @@ fn validation_accepts_user_design_parameter_frame() {
 }
 
 mod face_recipe_lengths;
-
 mod past_subentity_tags;
 mod two_clause_edge_recipe;
+mod work_plane;

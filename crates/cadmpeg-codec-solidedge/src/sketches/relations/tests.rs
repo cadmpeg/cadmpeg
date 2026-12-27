@@ -8,8 +8,8 @@ use cadmpeg_ir::design::ops::sketch::{DefiningRole, Operand, PlanarCurve, Sketch
 use cadmpeg_ir::report::Severity;
 
 use crate::test_support::{
-    cluster_and_map, cluster_table, decode, document, messages, profile_2d_body, profile_body,
-    profile_set_body, second_member_table, type_table, Object, ProfileFrame,
+    cluster_and_map, cluster_table, decode, document, messages, navigator_body, profile_2d_body,
+    profile_body, profile_set_body, second_member_table, type_table, Object, ProfileFrame,
 };
 
 const CLASSES: &[&str] = &[
@@ -59,6 +59,11 @@ fn form(name: &str) -> u16 {
 }
 
 fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
+    build_listed(&[10], members, extra)
+}
+
+/// An extrusion of the profile object 101.
+fn extrusion_part() -> Vec<u8> {
     let mut part = vec![0_u8; 136 - 8];
     part[132 - 8..136 - 8].copy_from_slice(&0_u32.to_le_bytes());
     let name = b"JMProtrusionFunction\0";
@@ -68,30 +73,13 @@ fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
     after[72..76].copy_from_slice(&101_u32.to_le_bytes());
     part.extend_from_slice(&after);
 
+    part
+}
+
+fn build_listed(listed: &[u32], members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
     let mut owner = vec![0_u8; 40];
     owner.extend_from_slice(b"JMTransmigrateAssocFunction\0");
     owner.extend_from_slice(&[0_u8; 80]);
-
-    let mut nav = vec![0_u8; 20];
-    nav[4..20].copy_from_slice(&[
-        0x50, 0x6d, 0xf6, 0x44, 0xd1, 0x4d, 0xce, 0x11, 0xbf, 0x4e, 0x08, 0x00, 0x36, 0x01, 0xc7,
-        0x2a,
-    ]);
-    nav.extend_from_slice(&0_u32.to_le_bytes());
-    nav.extend_from_slice(&0_u32.to_le_bytes());
-    nav.extend_from_slice(&[0_u8; 147]);
-    let nav_name = b"JMFeatureNavigatorPartModified\0";
-    nav.extend_from_slice(&u32::try_from(nav_name.len()).unwrap().to_le_bytes());
-    nav.extend_from_slice(nav_name);
-    nav.extend_from_slice(&[0_u8; 68]);
-    for word in [0_u32, 0, 1, 1, 5, 10, 4] {
-        nav.extend_from_slice(&word.to_le_bytes());
-    }
-    for id in [1_u32, 2, 3, 10] {
-        nav.extend_from_slice(&0_u32.to_le_bytes());
-        nav.extend_from_slice(&id.to_le_bytes());
-    }
-    nav.extend_from_slice(&0_u32.to_le_bytes());
 
     let frame = ProfileFrame {
         origin: [0.0, 0.0, 0.0],
@@ -105,9 +93,13 @@ fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
         (1, "ReferencePlaneObject", vec![0_u8; 16]),
         (2, "ReferencePlaneObject", vec![0_u8; 16]),
         (3, "ReferencePlaneObject", vec![0_u8; 16]),
-        (4, "FeatureNavigatorObject", nav),
+        (
+            4,
+            "FeatureNavigatorObject",
+            navigator_body([1, 2, 3], listed),
+        ),
         (5, "CLSID_JMPartOwner", owner),
-        (10, "CLSID_JMPart", part),
+        (10, "CLSID_JMPart", extrusion_part()),
         (
             100,
             "CLSID_JProfileSet",
@@ -176,7 +168,7 @@ fn put_f64(body: &mut [u8], obj_offset: usize, value: f64) {
 }
 
 fn assert_checks(result: &DecodeResult) {
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let errors: Vec<_> = report
         .findings
         .iter()
@@ -722,5 +714,260 @@ fn older_named_constraint_classes_decode_at_current_lengths_only() {
     assert_eq!(
         messages(&result, "sketch.relations-unread"),
         vec!["1 profile member(s) of class CLSID_JVert2d are not read: unexpected record length"]
+    );
+}
+
+#[test]
+fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+
+    let mut xz_plane = [0_u8; 100];
+    // origin (0,0,0), normal (0,-1,0) => intersects XY sketch plane on XAxis (v = 0).
+    xz_plane[37 + 8..37 + 16].copy_from_slice(&(-1.0_f64).to_le_bytes());
+
+    let mut proxy = [0_u8; 673];
+    proxy[8..12].copy_from_slice(&0x8000_0025_u32.to_le_bytes());
+    proxy[20..25].copy_from_slice(&[0xC8, 0x04, 0x93, 0x48, 0x00]);
+    for from_end in [176usize, 148usize] {
+        let slot = 673 - from_end;
+        proxy[slot..slot + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+        proxy[slot + 4..slot + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+        proxy[slot + 8..slot + 12].copy_from_slice(&400_u32.to_le_bytes());
+    }
+
+    // Collinear line 200 on v=0 with proxy 401.
+    let mut col = vec![0_u8; 22 - 8];
+    put_u32(&mut col, 8, 200);
+    put_u32(&mut col, 12, 401);
+
+    // Point-on: midpoint of line 201 (from (0,-10) to (0,10)) lies on v=0.
+    let mut po = vec![0_u8; 34 - 8];
+    put_u32(&mut po, 8, 201);
+    put_u32(&mut po, 12, 401);
+    put_u32(&mut po, 30, 0x20);
+
+    // Tangent: circle 202 centered at (0, 5 mm) with radius 5 mm tangent to v=0.
+    let mut tan = vec![0_u8; 22 - 8];
+    put_u32(&mut tan, 8, 202);
+    put_u32(&mut tan, 12, 401);
+
+    // Linear dim: parallel line 203 at v=12 mm with stored distance 0.012 m.
+    let mut dim = vec![0_u8; 260 - 8];
+    dim[8 - 8] = 1; // KIND_LINEAR
+    put_u32(&mut dim, 144, 2);
+    put_u32(&mut dim, 148, 203);
+    put_u32(&mut dim, 148 + 26, 0x1);
+    put_u32(&mut dim, 148 + 38, 401);
+    put_u32(&mut dim, 148 + 38 + 26, 0);
+    put_f64(&mut dim, 144 + 20 + 76, 0.012);
+
+    // Refusal case: line 203 is NOT collinear with v=0, so this collinear must stay unread.
+    let mut bad_col = vec![0_u8; 22 - 8];
+    put_u32(&mut bad_col, 8, 203);
+    put_u32(&mut bad_col, 12, 401);
+
+    let doc = build_doc(
+        &[200, 201, 202, 203, 300, 301, 302, 303, 304],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.02, 0.0)),
+            (201, "CLSID_JLine2d", line_body(0.0, -0.01, 0.0, 0.01)),
+            (202, "CLSID_JCircle2d", circle_body(0.0, 0.005, 0.005)),
+            (203, "CLSID_JLine2d", line_body(0.0, 0.012, 0.02, 0.012)),
+            (300, "CLSID_JColinear2d", col),
+            (301, "CLSID_JPointOn2d", po),
+            (302, "CLSID_JTangent2d", tan),
+            (303, "CLSID_JDim", dim),
+            (304, "CLSID_JColinear2d", bad_col),
+            (400, "ReferencePlaneObject", xz_plane[8..].to_vec()),
+            (401, "CLSID_JMTopologyProxy", proxy[8..].to_vec()),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    let rels = &result.ir().design.sketch_constraints;
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Collinear {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    )));
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Coincident {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    )));
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Tangent {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    )));
+    assert!(rels.iter().any(|c| matches!(
+        c.relation,
+        SketchRelation::Distance {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    )));
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec!["1 profile member(s) of class CLSID_JColinear2d are not read: proxy operand"]
+    );
+}
+
+#[test]
+fn a_shared_sketch_picks_only_a_plane_listed_before_its_first_user() {
+    let mut plane = [0_u8; 100];
+    plane[37 + 8..37 + 16].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    plane[13 + 8..13 + 16].copy_from_slice(&0.012_f64.to_le_bytes());
+    let mut proxy = [0_u8; 673];
+    proxy[8..12].copy_from_slice(&0x8000_0025_u32.to_le_bytes());
+    proxy[20..25].copy_from_slice(&[0xC8, 0x04, 0x93, 0x48, 0x00]);
+    for slot in [673 - 176, 673 - 148] {
+        proxy[slot..slot + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+        proxy[slot + 4..slot + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+        proxy[slot + 8..slot + 12].copy_from_slice(&20_u32.to_le_bytes());
+    }
+    let mut collinear = vec![0_u8; 22 - 8];
+    put_u32(&mut collinear, 8, 200);
+    put_u32(&mut collinear, 12, 401);
+    for (listed, picked) in [([20, 10, 11], 1), ([10, 20, 11], 0)] {
+        let result = decode(build_listed(
+            &listed,
+            &[200, 300],
+            vec![
+                (11, "CLSID_JMPart", extrusion_part()),
+                (20, "ReferencePlaneObject", plane[8..].to_vec()),
+                (200, "CLSID_JLine2d", line_body(0.0, 0.012, 0.02, 0.012)),
+                (300, "CLSID_JColinear2d", collinear.clone()),
+                (401, "CLSID_JMTopologyProxy", proxy[8..].to_vec()),
+            ],
+        ));
+        let relations = &result.ir().design.sketch_constraints;
+        let models = relations.iter().filter(|constraint| {
+            matches!(
+                constraint.relation,
+                SketchRelation::Collinear {
+                    b: Operand::Model(_),
+                    ..
+                }
+            )
+        });
+        assert_eq!(models.count(), picked, "{listed:?}");
+        assert_eq!(
+            messages(&result, "sketch.relations-unread").len(),
+            1 - picked
+        );
+    }
+}
+
+#[test]
+fn projected_edge_proxy_projects_keypoint_and_linear_dim_with_witness() {
+    let line_marker: [u8; 19] = [
+        0x02, 0xC0, 0x13, 0x4E, 0x2D, 0xD1, 0xD3, 0xCD, 0x11, 0x8A, 0xEA, 0x08, 0x00, 0x36, 0x01,
+        0xB4, 0x4A, 0x00, 0x00,
+    ];
+    let circle_marker: [u8; 19] = [
+        0x02, 0x80, 0xD2, 0x2A, 0x90, 0xE1, 0xD3, 0xCD, 0x11, 0x8A, 0xEA, 0x08, 0x00, 0x36, 0x01,
+        0xB4, 0x4A, 0x00, 0x00,
+    ];
+    let make_edge_proxy = |marker: &[u8], vals: &[f64]| {
+        let mut raw = vec![0_u8; 220];
+        raw[8..12].copy_from_slice(&0x0020_0025_u32.to_le_bytes());
+        raw[16..21].copy_from_slice(&[0xC8, 0x02, 0x93, 0x42, 0x02]);
+        raw[100..100 + marker.len()].copy_from_slice(marker);
+        let mut at = 100 + marker.len();
+        for &v in vals {
+            raw[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            at += 8;
+        }
+        raw[8..].to_vec()
+    };
+
+    // Keypoint: line 200 end at (10 mm, 0) == midpoint of proxy line 400 ((10,-20)->(10,20)).
+    let mut kp_line = vec![0_u8; 46 - 8];
+    put_u32(&mut kp_line, 8, 200);
+    put_u32(&mut kp_line, 12, 400);
+    put_u32(&mut kp_line, 34, 0x2);
+    put_u32(&mut kp_line, 42, 0x20);
+
+    // Keypoint: circle 201 center at (30 mm, 5 mm) == center of proxy circle 401.
+    let mut kp_circle = vec![0_u8; 46 - 8];
+    put_u32(&mut kp_circle, 8, 201);
+    put_u32(&mut kp_circle, 12, 401);
+    put_u32(&mut kp_circle, 34, 0x4);
+    put_u32(&mut kp_circle, 42, 0x4);
+
+    // Linear dim: circle 201 center at u=30 mm to proxy line 400 at u=10 mm => 20 mm.
+    let mut dim = vec![0_u8; 260 - 8];
+    dim[0] = 1;
+    put_u32(&mut dim, 144, 2);
+    put_u32(&mut dim, 148, 201);
+    put_u32(&mut dim, 148 + 26, 0x4);
+    put_u32(&mut dim, 148 + 38, 400);
+    put_u32(&mut dim, 148 + 38 + 26, 0);
+    put_f64(&mut dim, 144 + 20 + 76, 0.02);
+
+    // Mismatched distance (25 mm instead of 20 mm) must stay unread.
+    let mut bad_dim = dim.clone();
+    put_f64(&mut bad_dim, 144 + 20 + 76, 0.025);
+
+    let doc = build_doc(
+        &[200, 201, 300, 301, 302, 303],
+        vec![
+            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
+            (201, "CLSID_JCircle2d", circle_body(0.03, 0.005, 0.004)),
+            (300, "CLSID_JKeyPoint2d", kp_line),
+            (301, "CLSID_JKeyPoint2d", kp_circle),
+            (302, "CLSID_JDim", dim),
+            (303, "CLSID_JDim", bad_dim),
+            (
+                400,
+                "CLSID_JMTopologyProxy",
+                make_edge_proxy(&line_marker, &[0.01, -0.02, 0.01, 0.02]),
+            ),
+            (
+                401,
+                "CLSID_JMTopologyProxy",
+                make_edge_proxy(&circle_marker, &[0.03, 0.005, 0.004]),
+            ),
+        ],
+    );
+    let result = decode(doc);
+    assert_checks(&result);
+    let rels = &result.ir().design.sketch_constraints;
+    let coins = rels
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.relation,
+                SketchRelation::Coincident {
+                    b: Operand::Model(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(coins, 2);
+    let dists = rels
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.relation,
+                SketchRelation::Distance {
+                    b: Operand::Model(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(dists, 1);
+    assert_eq!(
+        messages(&result, "sketch.relations-unread"),
+        vec!["1 profile member(s) of class CLSID_JDim are not read: proxy operand"]
     );
 }

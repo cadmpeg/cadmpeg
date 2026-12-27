@@ -60,6 +60,13 @@ fn constraint_envelope_reads_with_and_without_the_trailing_word() {
     assert_eq!(parsed.kind, ConstraintKind::Fixed);
     assert_eq!(parsed.entities.references().len(), 1);
     assert_eq!(parsed.tail, None);
+    let bytes = constraint(20, false);
+    let parsed = with_source(&bytes, |_, source| {
+        parse_constraint(source, 20, ConstraintKind::CenterPoint).expect("center point relation")
+    });
+    assert_eq!(parsed.kind, ConstraintKind::CenterPoint);
+    assert_eq!(parsed.entities.references().len(), 2);
+    assert_eq!(parsed.tail, None);
     let mut bytes = constraint(25, true);
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     with_source(&bytes, |_, source| {

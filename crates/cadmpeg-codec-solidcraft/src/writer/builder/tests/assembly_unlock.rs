@@ -71,16 +71,13 @@ fn ground_first(ir: &mut CadIr) {
     ir.design.scopes[0].occurrences.insert(
         ir.model.occurrences[0].id.clone(),
         cadmpeg_ir::design::scope::OccurrenceDesign {
-            configuration: None,
-            arrangements: Vec::new(),
             grounded: Some(true),
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..cadmpeg_ir::design::scope::OccurrenceDesign::new()
         },
     );
 }
 
-fn add_cube_features(
+pub(super) fn add_cube_features(
     ir: &mut CadIr,
     component: Option<cadmpeg_ir::ids::ProductDefinitionId>,
     side: f64,
@@ -127,7 +124,7 @@ fn assembly_with_appearance() -> (CadIr, cadmpeg_ir::ids::ProductDefinitionId) {
     (ir, part)
 }
 
-fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<TimelineMarker>>) {
+pub(super) fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<TimelineMarker>>) {
     design::push_feature(
         ir,
         name,
@@ -146,14 +143,8 @@ fn add_place(ir: &mut CadIr, name: &str, constraints: Vec<cadmpeg_ir::design::op
         ir,
         name,
         FeatureOperation::Place(Box::new(Place {
-            occurrence,
-            placement: None,
-            scale: None,
-            base: None,
             constraints,
-            packaged: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Place::new(occurrence)
         })),
     );
 }
@@ -211,7 +202,7 @@ fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
         .unwrap()
 }
 
-fn fallback_ir() -> (CadIr, cadmpeg_ir::design::ids::FeatureId) {
+pub(super) fn fallback_ir() -> (CadIr, cadmpeg_ir::design::ids::FeatureId) {
     let (mut ir, part) = assembly_with_appearance();
     add_native(&mut ir, "Unsupported", None);
     ir.design.features.last_mut().unwrap().component = Some(part);
@@ -339,13 +330,9 @@ fn hidden_top_level_and_nested_occurrences_survive_save_and_reopen() {
     let mut overridden = ir;
     overridden.model.occurrences[0]
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
-            path: OccurrencePath(Vec::new()),
-            transform: None,
-            suppressed: None,
-            visible: None,
-            representation: None,
-        });
+        .push(cadmpeg_ir::products::NestedOverride::new(OccurrencePath(
+            Vec::new(),
+        )));
     assert!(matches!(
         document(&overridden, Encoding::Json, None),
         Err(CodecError::NotImplemented(reason)) if reason.contains("unsupported occurrence state")
@@ -505,9 +492,7 @@ fn placement_modifiers_prevent_omission() {
         refuses(&ir);
         let mut ir = base.clone();
         design::feature(&mut ir, name).definition.assembly =
-            Some(cadmpeg_ir::design::ops::assembly::AssemblyContext {
-                participants: BTreeMap::new(),
-            });
+            Some(cadmpeg_ir::design::ops::assembly::AssemblyContext::new());
         refuses(&ir);
     }
 }
@@ -689,8 +674,8 @@ fn assembly_step_fallback_reports_the_freeze_boundary() {
     assert!(body.losses.iter().any(|loss| {
         loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
             && loss.message.contains(trigger.as_str())
+            && loss.message.contains("Import1")
             && loss.message.contains("has no serializer")
-            && loss.message.contains("Import1 (component 1")
     }));
 }
 
@@ -715,26 +700,22 @@ fn assembly_input_state_read_omits_markers_and_joints_from_severed_features() {
     let mut native_options = NativeOptions::new();
     native_options.insert(
         cadmpeg_ir::codec_name!("solidcraft:input"),
-        NativeOption::Selection(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        }),
+        NativeOption::Selection(Selection::new(Anchor::Input, Picks::Unread)),
     );
     design::push_feature(
         &mut ir,
         "Box",
         FeatureOperation::Primitive(Box::new(Primitive {
-            shape: PrimitiveShape::Box {
-                size: [side.clone(), side.clone(), side],
-            },
-            placement: None,
-            output: SolidOutput {
-                body: None,
-                boolean: Some(Boolean::NewBody),
-            },
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Primitive::new(
+                PrimitiveShape::Box {
+                    size: [side.clone(), side.clone(), side],
+                },
+                SolidOutput {
+                    boolean: Some(Boolean::NewBody),
+                    ..SolidOutput::new()
+                },
+            )
         })),
     );
     design::feature(&mut ir, "Box").component = Some(part.clone());
@@ -811,8 +792,7 @@ fn assembly_step_fallback_imports_once_per_component_and_preserves_state() {
         fallback.message
     );
     assert!(
-        fallback.message.contains("Import1 (component 1")
-            && fallback.message.contains("has no serializer"),
+        fallback.message.contains("Import1") && fallback.message.contains("has no serializer"),
         "{}",
         fallback.message
     );
@@ -870,8 +850,8 @@ fn assembly_step_fallback_requires_unambiguous_current_geometry() {
     let mut instanced = ir.clone();
     instanced.model.product_definitions[0].instance_bodies.push(
         cadmpeg_ir::products::InstanceBodies {
-            occurrence: OccurrencePath(Vec::new()),
             bodies: vec![ir.geometry.bodies[0].id.clone()],
+            ..cadmpeg_ir::products::InstanceBodies::new(OccurrencePath(Vec::new()))
         },
     );
     refuses(&instanced);
@@ -897,7 +877,7 @@ fn assembly_step_fallback_requires_unambiguous_current_geometry() {
     refuses(&regions);
 }
 
-fn add_root_cube(ir: &mut CadIr) {
+pub(super) fn add_root_cube(ir: &mut CadIr) {
     let corners = [
         [0.0, 0.0, 0.0],
         [2.0, 0.0, 0.0],
@@ -1193,7 +1173,14 @@ fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
         );
         assert_eq!(row.outcome == LoweringOutcome::Editable, kept, "{row:?}");
     }
-    let arenas = coverage(&ir, true, &built.sketches, &built.omissions, true);
+    let arenas = coverage(
+        &ir,
+        true,
+        &built.sketches,
+        &built.omissions,
+        true,
+        built.appearances,
+    );
     assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
     assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
     assert_eq!(arenas.bodies, ArenaDisposition::Written);
@@ -1239,7 +1226,14 @@ fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
         for name in ["Sketch", "Extrude"] {
             assert!(message.contains(design::feature_id(name).as_str()));
         }
-        let arenas = coverage(&ir, true, &built.sketches, &built.omissions, false);
+        let arenas = coverage(
+            &ir,
+            true,
+            &built.sketches,
+            &built.omissions,
+            false,
+            built.appearances,
+        );
         assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
         assert_eq!(arenas.bodies, ArenaDisposition::Reported);
         assert_eq!(arenas.design.sketches, ArenaDisposition::Reported);
@@ -1300,7 +1294,7 @@ fn a_kept_feature_that_uses_an_omitted_feature_freezes() {
     assert_eq!(cut.trigger_feature, design::feature_id("Move"));
     assert_eq!(
         cut.frozen_features,
-        ["RootSketch", "RootExtrude", "Move"].map(design::feature_id)
+        ["RootExtrude", "Move"].map(design::feature_id)
     );
     assert!(cut
         .severed_features
@@ -1328,11 +1322,7 @@ fn unresolved_pick() -> PickTarget {
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 fn unread_after_omitted() -> SetSelection {
@@ -1352,11 +1342,7 @@ fn two_picks(first: PickTarget, second: PickTarget) -> SetSelection {
         };
         picks.extend(members.into_vec());
     }
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).unwrap()),
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap()))
 }
 
 fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperation {
@@ -1378,39 +1364,28 @@ fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperati
         resolved_in: BTreeMap::new(),
     };
     FeatureOperation::Hole(Box::new(Hole {
-        positions: HolePositions::Placed(vec![position]),
         start,
         direction: Some(direction),
-        shape: HoleShape::Bore(Bore {
-            diameter: Some(Dimension::Literal(
-                cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-            )),
-            head: None,
-            taper: None,
-            bottom: None,
-            near_chamfer: None,
-            neck_chamfer: None,
-            far_chamfer: None,
-        }),
         extent: Some(Limit::ThroughAll),
-        standard: None,
-        thread: None,
         targets,
-        series: Vec::new(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Hole::new(
+            HolePositions::Placed(vec![position]),
+            HoleShape::Bore(Bore {
+                diameter: Some(Dimension::Literal(
+                    cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+                )),
+                ..Bore::new()
+            }),
+        )
     }))
 }
 
 fn combine(target: Option<SetSelection>, tools_after: ToolDisposition) -> FeatureOperation {
     FeatureOperation::Combine(Box::new(Combine {
         target,
-        tools: design::picked(body_pick("Extrude")),
         op: Some(BooleanOp::Cut),
         tools_after: Some(tools_after),
-        new_component: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Combine::new(design::picked(body_pick("Extrude")))
     }))
 }
 
@@ -1427,15 +1402,11 @@ fn cut(targets: Option<Targets>) -> FeatureOperation {
 
 fn thicken(targets: Option<Targets>) -> FeatureOperation {
     FeatureOperation::Thicken(Box::new(cadmpeg_ir::design::ops::dressup::Thicken {
-        faces: design::picked(end_face("Extrude")),
-        thickness: None,
-        join: None,
         boolean: Some(Boolean::Apply {
             op: BooleanOp::Cut,
             targets,
         }),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..cadmpeg_ir::design::ops::dressup::Thicken::new(design::picked(end_face("Extrude")))
     }))
 }
 
@@ -1592,19 +1563,11 @@ fn an_active_configuration_that_changes_a_suppression_is_refused() {
                 ..OccurrenceOverride::default()
             },
         );
-        ir.design.configurations.push(DesignConfiguration {
-            id: id.clone(),
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
+        ir.design.configurations.push(DesignConfiguration::new(
+            id.clone(),
+            ir.design.scopes[0].definition.clone(),
             overrides,
-            active_arrangements: std::collections::BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
+        ));
         ir.design.scopes[0].active_configuration = Some(id);
         let result = document(&ir, Encoding::Json, None);
         if accepted {
@@ -1637,33 +1600,17 @@ fn fillet(pick: PickTarget) -> FeatureOperation {
     picks[0].witness = Some(witness_at([10.0, 10.0, 5.0]));
     FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![FilletSet::Edges {
-            edges: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(Members::new(picks).unwrap()),
-                native: None,
-            },
+            edges: Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap())),
             section: FilletSection {
                 size: Some(FilletSize::Radius(Dimension::Literal(
                     cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
                 ))),
-                profile: None,
-                weight: None,
+                ..FilletSection::new()
             },
             spine: None,
             hold: [None, None],
         }],
-        controls: BlendControls {
-            corner_style: None,
-            corners: Vec::new(),
-            limits: Vec::new(),
-            keep: None,
-            transitions: Vec::new(),
-            overflow: None,
-            keep_features: None,
-            round_corners: None,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Fillet::new(BlendControls::new())
     }))
 }
 

@@ -106,7 +106,7 @@ pub(crate) enum AllocationReferenceEncoding {
     TaggedU24,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AllocationReference {
     pub(crate) value: u32,
     pub(crate) encoding: AllocationReferenceEncoding,
@@ -170,6 +170,17 @@ pub(crate) fn finite_f64_lane(bytes: &[u8]) -> Option<Vec<FiniteReal>> {
         values.push(FiniteReal::new(view.f64_le()?)?);
     }
     Some(values)
+}
+
+pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
+    let first = *bytes.get(*position)?;
+    *position = position.checked_add(1)?;
+    if first != 0xff {
+        return Some(usize::from(first));
+    }
+    let value = View::u32_le_at(bytes, *position)?;
+    *position = position.checked_add(4)?;
+    usize::try_from(value).ok()
 }
 
 #[cfg(test)]

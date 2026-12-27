@@ -3,7 +3,8 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{item_names, navigator, Kind, Listed, Navigator};
+use super::{item_names, navigator, Navigator};
+use crate::feature_list::{Kind, Listed};
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{
     cluster_and_map, feature_document, names_stream, navigator_body, part_body, type_table,
@@ -901,4 +902,172 @@ fn expand_hole_groups_advances_built_count_past_inserted_holes() {
         assert_eq!(built_mid, Some(4));
         assert_eq!(expanded_mid.len(), 5);
     });
+}
+
+#[test]
+fn sync_coorsys_owner_does_not_trigger_navigator_absent() {
+    let classes = ["CLSID_JMPartOwner"];
+    let mut sync_owner = vec![0_u8; 64];
+    let name = b"SYNC_COORSYS\0";
+    sync_owner[4..8].copy_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+    sync_owner[8..8 + name.len()].copy_from_slice(name);
+    with_cluster(
+        &[Object {
+            id: 10,
+            form: 0,
+            flags: 0x2000,
+            body: sync_owner,
+        }],
+        &classes,
+        |cluster, types| {
+            assert!(!super::has_feature_objects(cluster, types));
+        },
+    );
+    let mut part_owner = vec![0_u8; 64];
+    let stream_name = b"STREAM0\0";
+    part_owner[4..8].copy_from_slice(&u32::try_from(stream_name.len()).unwrap().to_le_bytes());
+    part_owner[8..8 + stream_name.len()].copy_from_slice(stream_name);
+    with_cluster(
+        &[Object {
+            id: 11,
+            form: 0,
+            flags: 0x2000,
+            body: part_owner,
+        }],
+        &classes,
+        |cluster, types| {
+            assert!(super::has_feature_objects(cluster, types));
+        },
+    );
+}
+
+#[test]
+fn multibody_boolean_rib_and_construction_functions_map_to_operation_families() {
+    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+    for (kind, expected) in [
+        (
+            Kind::Function(Some("JMMultibodyBooleanFunction".to_owned())),
+            OperationFamily::Combine,
+        ),
+        (
+            Kind::Function(Some("JMRibAssocFunction".to_owned())),
+            OperationFamily::Rib,
+        ),
+        (
+            Kind::Construction(Some("SEFaceOffsetAssocFunction".to_owned())),
+            OperationFamily::Offset,
+        ),
+        (
+            Kind::Construction(Some("JMCopySurfaceAssocFunc".to_owned())),
+            OperationFamily::Extract,
+        ),
+        (
+            Kind::Construction(Some("SEDerivedCurveAssocFunction".to_owned())),
+            OperationFamily::Curve,
+        ),
+    ] {
+        let (op, unmapped) = super::operation(&kind).unwrap();
+        assert!(unmapped.is_none(), "expected family mapping for {kind:?}");
+        assert!(matches!(op, FeatureOperation::Unresolved { family, .. } if family == expected));
+    }
+    for name in [
+        "JMCopySurfaceAssocFunc",
+        "SEFaceOffsetAssocFunction",
+        "SEDerivedCurveAssocFunction",
+    ] {
+        let mut bytes = vec![0_u8; 32];
+        let count = u32::try_from(name.len() + 1).unwrap();
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&[0_u8; 16]);
+        let (parsed, end) = crate::feature_list::construction_function(&bytes).unwrap();
+        assert_eq!(parsed, name);
+        assert_eq!(end, 32 + 4 + name.len() + 1);
+    }
+}
+
+#[test]
+fn rollback_at_listed_folder_uses_folder_position() {
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Folder(Some(vec![11, 12])),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 12,
+            kind: Kind::Function(Some("JMCutoutFunction".to_owned())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 13,
+            kind: Kind::Function(Some("JMRoundFunction".to_owned())),
+            suppressed: Some(false),
+        },
+    ];
+    let positions = std::collections::BTreeMap::from([(11, 0), (12, 1), (13, 2)]);
+    let mut losses = Vec::new();
+    let built = super::members_through(10, &positions, &listed, 3, &mut losses);
+    assert_eq!(built, Some(2));
+}
+
+#[test]
+fn a_navigator_entry_that_repeats_keeps_the_features_and_charges_one_loss() {
+    let part = |id| Object {
+        id,
+        form: 1,
+        flags: 0,
+        body: part_body("JMCutoutFunction"),
+    };
+    let navigator = Object {
+        id: 50,
+        form: 2,
+        flags: 0,
+        body: navigator_body([1, 2, 3], &[10, 11, 10]),
+    };
+    let objects = [plane(1), plane(2), plane(3), part(10), part(11), navigator];
+    let classes = ["ReferencePlaneObject", "CLSID_JMPart", "Nav"];
+    let (cluster, map) = cluster_and_map(&objects);
+    let result = crate::test_support::decode(crate::test_support::document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", crate::test_support::cluster_table(&[0])),
+        ("PSMtypetable", type_table(&classes, &[])),
+    ]));
+    let design = &result.ir().design;
+    let ids: Vec<_> = design.features.iter().map(|feature| &feature.id).collect();
+    assert_eq!(ids, [&super::feature_id(10), &super::feature_id(11)]);
+    let unread = crate::test_support::messages(&result, "feature.storage-unread");
+    assert_eq!(unread.len(), 1);
+    assert!(unread[0].contains("0xa"));
+}
+
+#[test]
+fn the_containers_of_an_assembly_leave_the_sole_feature_of_the_part_timeline() {
+    use cadmpeg_ir::design::container::Container;
+    let result =
+        crate::test_support::decode(feature_document(&[Feature::Part("JMCutoutFunction")]));
+    let mut ir = result.ir().clone();
+    assert_eq!(crate::feature_list::sole_changing_feature(&ir), Some(0));
+    let mut other = ir.design.containers[0].clone();
+    let Container::Ordered {
+        id,
+        members,
+        rollback,
+        ..
+    } = &mut other
+    else {
+        panic!("expected an ordered container");
+    };
+    *id = cadmpeg_ir::design::ids::ContainerId::mint("solidedge:test:container#1").unwrap();
+    members.clear();
+    *rollback = None;
+    ir.design.containers.push(other);
+    assert_eq!(crate::feature_list::sole_changing_feature(&ir), Some(0));
 }

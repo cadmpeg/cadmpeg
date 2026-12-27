@@ -11,7 +11,7 @@ use crate::codec::FormatId;
 use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
 use crate::report::strictness::code_name;
-use crate::validate::design::fixture::{id, unresolved};
+use crate::test_support::design::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 
@@ -805,8 +805,7 @@ fn an_output_holds_no_carrier_that_only_a_dropped_record_reached() {
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     for document in &documents {
         assert!(ids_of(document, "unknowns").is_empty());
-        let unreached =
-            crate::validate::carriers_parameterization::unreached_carriers(&ctx, document).unwrap();
+        let unreached = crate::queries::carrier_use::unreached_carriers(&ctx, document).unwrap();
         assert!(unreached.is_empty(), "{unreached:?}");
     }
 }

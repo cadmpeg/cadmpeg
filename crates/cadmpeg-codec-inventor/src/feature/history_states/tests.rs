@@ -67,6 +67,23 @@ fn a_tag_that_the_history_section_name_wraps_has_the_form_of_its_own_name() {
     assert_eq!(naming_tag(&wrapped(tagged(other, &longs(&values)))), None);
 }
 
+#[test]
+fn a_base_and_an_import_tag_name_the_sources_of_their_faces() {
+    let sources = |family: &str, values: &[i64]| naming_tag(&custom(family, values));
+    for family in ["INV_NMX_BASE_TAG", "INV_NMX_IMPORT_TAG"] {
+        assert_eq!(
+            sources(family, &[1, 44, 1, 60, -1, 7]),
+            Some((44, vec![60]))
+        );
+        assert_eq!(
+            sources(family, &[1, 44, 2, 60, -1, 61, 3, 7]),
+            Some((44, vec![60, 61]))
+        );
+        assert_eq!(sources(family, &[1, 44, 2, 60, -1]), None);
+    }
+    assert_eq!(sources("INV_NMX_BASE", &[1, 44, 1, 60, -1, 7]), None);
+}
+
 const BINARY_FILE_8_LEN: usize = 47;
 const BINARY_FILE_4_LEN: usize = 31;
 
@@ -640,4 +657,26 @@ fn result_wrapper_link_supplies_a_non_base_feature_body_key() {
     );
     assert_eq!(records[0].binding, Binding::Bound);
     assert_eq!(records[0].body_key, Some(7));
+}
+
+#[test]
+fn each_reader_that_a_work_limit_cut_charges_one_loss() {
+    let projection = Projection {
+        cut: vec![
+            (StateReader::TreatmentEdges, 2),
+            (StateReader::StepEffects, 1),
+        ],
+        ..Projection::without_records(None)
+    };
+    let codes = losses(&projection)
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        codes,
+        [
+            crate::loss::InventorLossCode::FeatureInputStateBounded.kind(),
+            crate::loss::InventorLossCode::FeatureInputStateBounded.kind(),
+        ]
+    );
 }

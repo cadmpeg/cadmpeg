@@ -13,9 +13,8 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 
 use super::{
     bool_list, bool_value, object_placement, parse_placement_list, parse_vector_list,
-    product_cycle_nodes, product_kind, properties_by_owner, scale_property, single_link,
-    single_value, stored, ParentMap, Placed, ProductKind, ProductNodes, Stored,
-    MAX_LINK_ARRAY_ELEMENTS,
+    product_cycle_nodes, product_kind, scale_property, single_link, single_value, stored,
+    ParentMap, Placed, ProductKind, ProductNodes, Stored, MAX_LINK_ARRAY_ELEMENTS,
 };
 use crate::loss::FreecadLossCode;
 use crate::native::frame::FiniteFrame;
@@ -74,6 +73,38 @@ impl<'a> Document<'a> {
                 && !property.side_entries().is_empty()
         })
     }
+
+    fn placement(&self, ctx: &DecodeContext<'_>, object: &str) -> Result<Transform, Refusal> {
+        let Some(property) = self
+            .owned(object)
+            .iter()
+            .find(|property| property.name == "Placement")
+        else {
+            return Ok(Transform::identity());
+        };
+        if let Some(frame) = crate::placement::own_placement_matrix(property)? {
+            return Ok(frame.transform());
+        }
+        let Some(shape) = self
+            .owned(object)
+            .iter()
+            .find(|property| property.name == "Shape")
+        else {
+            return Ok(Transform::identity());
+        };
+        let payload = crate::brep::stored_payload(ctx, shape, self.shapes)?
+            .ok_or("its Base Shape has no readable payload for the transient placement")?;
+        let tables = crate::brep::Tables::from_shape(&payload)
+            .ok_or("its Base Shape is null and states no transient placement")?;
+        let [root] = tables.roots else {
+            return Err("its Base Shape has no single root for the transient placement".into());
+        };
+        let location = root.location.resolve(tables.locations)?;
+        if !location.is_proper_rigid() {
+            return Err("its Base Shape root location is not rigid".into());
+        }
+        Ok(location)
+    }
 }
 
 pub(crate) fn repeats_copies(property: &PropertyRecord, records: &[ProductNodeRecord]) -> bool {
@@ -92,7 +123,7 @@ pub(crate) fn transfer<'a>(
     shapes: &'a [EntryRecord<'a>],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (by_owner, _) = properties_by_owner(properties);
+    let by_owner = crate::native::properties_by_owner(properties);
     let arrays = objects
         .iter()
         .filter(|object| {
@@ -222,15 +253,24 @@ fn record(object: &ObjectRecord, link: LinkOccurrence) -> ProductNodeRecord {
     }
 }
 
-pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+pub(crate) fn is_draft_path_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
     object.type_name == "Part::FeaturePython"
+        && properties
+            .iter()
+            .filter(|property| property.name == "Proxy")
+            .any(|proxy| proxy.is_python_class("draftobjects.patharray", "PathArray"))
+}
+
+pub(crate) fn is_draft_array(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {
+    (object.type_name == "Part::FeaturePython"
         && properties
             .iter()
             .filter(|property| property.name == "Proxy")
             .any(|proxy| {
                 proxy.is_python_class("draftobjects.array", "Array")
                     || proxy.is_python_class("draftobjects.pointarray", "PointArray")
-            })
+            }))
+        || is_draft_path_array(object, properties)
 }
 
 fn array(
@@ -246,8 +286,17 @@ fn array(
     if flag(owned, "ExpandArray")? {
         return Err("ExpandArray keeps their placements in other objects".into());
     }
+    let path_array = document
+        .objects
+        .get(object)
+        .is_some_and(|record| is_draft_path_array(record, owned));
     let target = value(stored(owned, "Base", |property| {
-        Ok(single_link(property, "App::PropertyLink", "Link", "Base")?.cloned())
+        let expected = if path_array && property.type_name == "App::PropertyLinkGlobal" {
+            "App::PropertyLinkGlobal"
+        } else {
+            "App::PropertyLink"
+        };
+        Ok(single_link(property, expected, "Link", "Base")?.cloned())
     }))?
     .flatten();
     let base = target
@@ -262,7 +311,8 @@ fn array(
     if product_kind(&source.type_name) == Some(ProductKind::Occurrence) {
         return Err("Base is a link".into());
     }
-    if crate::design::is_datum_object(&source.type_name) || !parents.has_product_placement(base) {
+    if crate::type_names::is_datum_object(&source.type_name) || !parents.has_product_placement(base)
+    {
         return Err("Base is no part of its own".into());
     }
     let count = value(stored(owned, "Count", count))?.ok_or("it stores no Count")?;
@@ -279,16 +329,7 @@ fn array(
             if let Some(taker) = document.takers.get(object) {
                 return Err(Refusal::Reason(format!("{taker} takes its shape")));
             }
-            let placement = match document
-                .owned(base)
-                .iter()
-                .find(|property| property.name == "Placement")
-            {
-                Some(placement) => crate::placement::placement_matrix_unreported(placement)
-                    .ok_or("the placement of its Base does not read")?
-                    .transform(),
-                None => Transform::identity(),
-            };
+            let placement = document.placement(ctx, base)?;
             let stored = crate::brep::copies::read(ctx, shape, document.shapes, placement)?;
             let frame = |transform: Transform| {
                 FiniteFrame::try_from(transform.rows())
@@ -464,7 +505,11 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
             .any(|link| link.object().is_some())
     });
     let placement = match property("Placement") {
-        Some(placement) => crate::placement::placement_matrix_unreported(placement)?,
+        Some(placement) => match crate::placement::own_placement_matrix(placement).ok()? {
+            Some(frame) => frame,
+            None if property("Shape").is_none() => FiniteFrame::default(),
+            None => return None,
+        },
         None => FiniteFrame::default(),
     };
     if selects_plane || placement.transform() != Transform::identity() {

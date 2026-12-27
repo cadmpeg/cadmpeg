@@ -117,9 +117,10 @@ or scalar roles in other fields.
 ### SE-09. Remaining plane-envelope scalar forms
 
 **Question.** Which complete encodings, numeric values, and state transitions
-apply to the remaining positional plane-envelope and bounded outline forms?
+apply to plane envelopes without a complete admitted row rotation, and to
+bounded named outline forms?
 
-**Known.** `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
+**Known.** `creo_prt.md` §3.4 "A complete positional plane row stores two scalar groups." defines the ten envelope slots, canonical terminal reference, twelve rotation and origin slots, positional first-instance wrapper, scalar widths, bounded repeats, rectangle-to-box check, and point-box placement. `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
 `73` and `bb` mappings to IEEE high words `3f e8` and `bf e8`. Those two
 mappings do not define every scalar prefix or every envelope field.
 
@@ -231,11 +232,11 @@ that stores the same real in text form and in binary form shows it.
 
 ### GS-01. Cone half-angle overrides
 
-**Question.** What complete grammar, scalar roles, and placement apply to per-instance cone bodies outside the terminal positive-DICT, complete support-apex, and complete planar-envelope productions?
+**Question.** What complete grammar, scalar roles, and placement apply to per-instance cone bodies outside the terminal positive-DICT, complete local-system, and complete planar-envelope productions?
 
-**Known.** `creo_prt.md` §3.2 defines the terminal positive-DICT half-angle, the complete support-apex operand whose angle need not terminate the row, and the planar-envelope distance/radial-bound construction. A lexical angle followed by `e3` does not select the support-apex form without its complete preceding fields.
+**Known.** `creo_prt.md` §3.2 defines the terminal positive-DICT half-angle, the complete local-system operand whose angle need not terminate the row, and the planar-envelope distance/radial-bound construction. A lexical angle followed by `e3` does not select the local-system form without its complete preceding fields.
 
-**Need.** Establish each remaining body's complete boundaries, scalar roles, and unique carrier construction before deriving its angle or placement. Resolve the support-apex three-byte field before assigning it a geometric role. Agreement on an angle alone does not establish ownership or a frame.
+**Need.** Establish each remaining body's complete boundaries, scalar roles, and unique carrier construction before deriving its angle or placement. Resolve the value of a model-reference origin image before placing an apex with it. Agreement on an angle alone does not establish ownership or a frame.
 
 ### GS-02. Torus and sphere radius overrides
 
@@ -305,7 +306,9 @@ that stores the same real in text form and in binary form shows it.
 
 **Need.** Establish the Y coordinate lane, including the `41` form, and the join from the complete corners, axial bounds, local system and radius to one signed axis and origin. The decoded carriers must retain every vertex that adjacent carriers already establish.
 
-**Conflict.** A plane chart beside a short axial cylinder can map a shared vertex off the cylinder ruling. The row between them then lacks a line that contains both endpoints, and its curve stays unsolved. Reading the envelope selects the ruling and removes other vertices that adjacent carriers establish.
+**Conflict.** A neutral chart derived from a held-coordinate plane outline
+does not establish the origin or reference direction of its native UV chart.
+A plane chart beside a short axial cylinder can map a shared vertex off the cylinder ruling. The row between them then lacks a line that contains both endpoints, and its curve stays unsolved. Reading the envelope selects the ruling and removes other vertices that adjacent carriers establish.
 
 ### GS-15. Other bare curve-matrix declarations
 
@@ -410,7 +413,7 @@ nonzero finite endpoints or complete cap charts are promoted.
 
 **Question.** Where does a positional `srf_array` row with a packed `c0..df XX YY` `geom_id` begin when it follows a row body without a row-close `e3`?
 
-**Known.** `creo_prt.md` §3 defines the packed tier of `geom_id`, `feat_id`, and `next_geom_ptr`. The positional scan finds a row from its type byte and reads the identifier backwards. The decoder reads each payload twice: with the one- and two-byte tiers, and with the packed tier where it applies. In the packed reading, a positional packed `geom_id` lies inside a counted frame, starts at the frame start or after an `e3` byte, and no one- or two-byte identifier that ends at the same type byte starts at such a position. A packed field ends before the next frame label and before its namespace end, and its two value bytes hold no `e3` and start no named-record header. A positional `feat_id` whose packed reading is not followed by valid discriminators, and a named field or a positional `feat_id` or `next_geom_ptr` with no packed reading, take the one- or two-byte reading, which reads a lone `c0..ff` byte as its own value. The payload keeps the packed reading when, with every boundary type and with boundary types `00` and `06`, it keeps at least as many rows as the one- and two-byte reading in every counted frame and outside the frames. Otherwise the payload keeps the one- and two-byte reading, and a named datum plane reads its identifiers as reference identifiers. `geometry.surface-row-packed-reading` counts, per frame and outside the frames, the kept rows of the one- and two-byte reading that the packed reading replaces, and `geometry.surface-row-compact-reading` counts the kept rows of the packed reading that the one- and two-byte reading replaces.
+**Known.** `creo_prt.md` §3 defines the packed tier of `geom_id`, `feat_id`, and `next_geom_ptr`. The positional scan finds a row from its type byte and reads the identifier backwards. The decoder reads each payload twice: with the one- and two-byte tiers, and with the packed tier where it applies. In the packed reading, a positional packed `geom_id` lies inside a counted frame, starts at the frame start or after an `e3` byte, and no one- or two-byte identifier that ends at the same type byte starts at such a position. A packed field ends before the next frame label and before its namespace end, and its two value bytes hold no `e3` and start no named-record header. Such a header has a complete name and its null terminator; a packed value can end in `e0`. A positional `feat_id` whose packed reading is not followed by valid discriminators, and a named field or a positional `feat_id` or `next_geom_ptr` with no packed reading, take the one- or two-byte reading, which reads a lone `c0..ff` byte as its own value. The payload keeps the packed reading when, with every boundary type and with boundary types `00` and `06`, it keeps at least as many rows as the one- and two-byte reading in every counted frame and outside the frames. Otherwise the payload keeps the one- and two-byte reading, and a named datum plane reads its identifiers as reference identifiers. `geometry.surface-row-packed-reading` counts, per frame and outside the frames, the kept rows of the one- and two-byte reading that the packed reading replaces, and `geometry.surface-row-compact-reading` counts the kept rows of the packed reading that the one- and two-byte reading replaces.
 
 **Need.** A row-body grammar that bounds every body, so that each row start is known before its identifier is read.
 
@@ -432,11 +435,11 @@ nonzero finite endpoints or complete cap charts are promoted.
 
 ### GS-22. Remaining fillet spline forms and unvalidated instances
 
-**Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, `offset_type` values other than `0`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
+**Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, binary `offset_type` values other than `0`, legacy ASCII `offset_type` values outside `{0, 1}`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
 
-**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes both named `srf_prim_ptr(fillet_srf)` prototypes and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, the grouped lattice forms `0x19..=0x4a` of §9.1 (including form 3), `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, nonzero `offset_type`, and other `tan_cond` values remain unresolved.
+**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes named `srf_prim_ptr(fillet_srf)` prototypes (`offset_type = 0` in binary layouts, `offset_type` in `{0, 1}` in legacy ASCII layouts) and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, the grouped lattice forms `0x19..=0x4a` of §9.1 (including form 3), `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, binary nonzero `offset_type`, legacy ASCII `offset_type` outside `{0, 1}`, and other `tan_cond` values remain unresolved.
 
-**Need.** Obtain controlled asymmetric examples for `shrsrf_data`, nonzero `offset_type`, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
+**Need.** Obtain controlled asymmetric examples for `shrsrf_data`, unresolved `offset_type` values, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
 
 ### GS-23. Round carrier ownership and generated-entry extents
 
@@ -624,7 +627,8 @@ unique constant-angle paths on both incident cone charts and agreeing solved
 vertices and midpoints. It also defines the sampled clamped cubic B-spline
 carrier for a parallel-axis circular cylinder and cone pair selected by a
 complete paired chart sample path with monotone cylinder angles and solved
-edge endpoints, and for a placed NURBS or analytic face pair with a complete
+edge endpoints, and for a placed NURBS or analytic face pair (with plane,
+cylinder, circular cone, sphere, or torus residual surfaces) with a complete
 two-chart sample path, one monotone face parameter, and solved edge endpoints.
 The general carrier includes nonparallel cone and cylinder pairs and fillet
 boundary curves.
@@ -655,8 +659,46 @@ lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`). It accepts
 `major_radius >= 0.0` (sphere when `0`, torus when positive) and
 `minor_radius > 0.0`, and takes precedence over the unverified suffix fallback.
 
-**Need.** Type-26 positional rows that all three forms reject, with
+The complete row in §3.2 reads its envelope, local system, and both radii
+with one scalar lane. It precedes the partial forms above. A complete row
+with a shortened extent uses the assumption in GS-4066.
+
+**Need.** Type-26 positional rows that the complete row and all three partial forms reject, with
 independently known center, axis, and radii.
+
+### GS-5205. Spline extent inheritance
+
+**Question.** Which stored declaration determines an omitted spline array extent?
+
+**Known.** A complete type-40 row has tangent conditions `00 e4` and six arrays:
+`i_points`, `end_u_tangts`, `end_v_tangts`, `end_uv_deriv`, `u_params`, and
+`v_params`. Positional arrays can state `fc <count_ci>` for vectors or
+`f8 <count_ci>` for parameters. The grid cardinalities are `U * V`, `2 * V`,
+`2 * U`, `4`, `U`, and `V`. The reader assumes an omitted extent comes from
+the preceding complete spline row in the counted frame and charges
+`creo/geometry.spline-row-extents-assumed`. The complete reader handles `e7`
+repeat counts in `1..127`; longer repeat-count encodings remain unread by this
+grammar.
+
+**Need.** Save two splines, then change each parameter count separately.
+Compare the named arrays and following positional arrays before and after
+each change, including a repeat run longer than 127 scalars.
+
+### GS-4066. Shortened extent in a complete revolved row
+
+**Question.** Which stored field defines the shortening of one model-space
+extent in a complete cone, torus, or sphere row?
+
+**Known.** The complete row stores ten envelope scalars, a right-handed
+local system, and the family suffix. Five stored extrema can equal the extrema
+of its parameter rectangle while the sixth lies strictly inside. A cone can
+have several such extents across its axis. The stored
+frame and radii or angle remain complete. The assumption in §3.2 retains this
+carrier and charges `geometry.revolved-row-extent-assumed`.
+
+**Need.** Save one revolved face before and after a trim that shortens one
+extent. Keep its carrier and parameter rectangle fixed. Compare the envelope,
+contour chain, frame, and suffix to identify the owner of the shortening.
 
 ### GS-4065. Undefined scalar lead bytes in named surface-prototype fields
 
@@ -687,9 +729,10 @@ stored envelope?
   complete field admission (`geometry.plane-angular-frame-unresolved`).
 - Angular endpoint bodies contain full-width subunit literals whose signed
   ownership is unresolved (`geometry.angular-endpoint-literal-unresolved`).
-- Rotation-cylinder records carry a complete signed frame and radius that
-  disagree with the stored bounded envelope
-  (`geometry.cylinder-rotation-envelope-unresolved`).
+- Rotation-cylinder records can have a frame and radius whose patch conflicts
+  with the stored bounded envelope (`geometry.cylinder-rotation-envelope-unresolved`).
+  The complete-row production resolves rows whose per-layout scalar lanes
+  misread the frame. One-point outlines remain the subject of GS-4065E.
 
 **Need.** Controlled saves varying only the plane orientation, endpoint angle,
 or cylinder axis sign and comparing the local-system slots, endpoint scalar
@@ -704,7 +747,9 @@ fields select a unique circle parameter interval on a revolution face?
 **Known.** Unresolved cylinder rows fail the agreeing rotation-field,
 positive-radius, and bounded-envelope gate
 (`geometry.revolution-carrier-unresolved`), leaving their source records
-native. On revolution faces, boundary curves can have no unique circle interval
+native. The complete-row production reads the limits, outline, frame, origin,
+and radius in one scalar lane. Unread cylinder tokens remain in GS-4065F.
+On revolution faces, boundary curves can have no unique circle interval
 inside the stored revolution domains
 (`geometry.revolution-boundary-interval-unresolved`).
 
@@ -743,6 +788,38 @@ transfers no reference ellipses from it.
 **Need.** Save a model containing an elliptical reference curve with its flip
 state reversed between saves, and compare the bytes immediately preceding the
 ellipse frame in `MdlRefInfo`.
+
+### GS-4065E. One-point cylinder outlines
+
+**Question.** What does a cylinder outline whose two XYZ corners are equal store?
+
+**Known.** `creo_prt.md` §3.2 "A cylinder row of the model surface arrays also"
+reads the ten envelope slots and the following frame and radius in one scalar
+lane. Two identical corners state no patch extent. A half-turn row admits its
+stored frame and radius under the
+`geometry.cylinder-point-outline-assumed` assumption. The point can lie off
+the cylinder axis and off the cylinder. Other one-point rows store angular
+spans of pi/4 or pi/8; their frames have no outline confirmation.
+
+**Need.** Save a drilled hole with its hidden construction rows. Change the
+hole diameter, entry plane, depth, and angular span separately. Compare each
+one-point outline with the visible bore outline and the boundary charts.
+
+### GS-4065F. Unread tokens in complete cylinder rows
+
+**Question.** Which values do the remaining scalar forms store in complete
+cylinder rows?
+
+**Known.** `creo_prt.md` §3.2 "A cylinder row of the model surface arrays also"
+defines one scalar lane for limits, outline, frame, origin, and radius. Tokens
+`07`, `09`, `0a`, `0c`, `17`, `ee`, and the fourth form of each grouped lattice
+have no reading in this production. A repeat stays within its enclosing slot
+run. Other scalar lanes assign values to some of these prefixes; the cylinder
+lane has no independent confirmation of those values.
+
+**Need.** Save one cylinder with a known radius, origin, and tilted axis.
+Change one component at a time until each unread form occurs. Compare the
+complete scalar images and patch outlines between saves.
 
 ## 3. Section solving and feature placement
 
@@ -1536,9 +1613,14 @@ solid-root `next_geom_ptr` chain can cross disconnected shell components.
 Legacy `frst_geom_ptr` is separate from the quilt discriminator; when
 `Sld_GeomDepend.frst_geom_ptr` is positive and its complete `next_geom_ptr`
 chain closes over unique visible `srf_array` rows, that chain assigns the
-solid body and active `Sld_VisGeom.active_geom.qlt_array` chains outside it
-remain native as quilt-owned faces. Quilt-only legacy files with
-`frst_geom_ptr = 0` and modern `body_array` multibody rosters remain open. Modern
+solid body and each separate active `Sld_VisGeom.active_geom.qlt_array` chain
+outside it is a sheet body. When `Sld_GeomDepend.frst_geom_ptr` is zero
+and `Sld_GeomDepend.first_quilt_ptr` is positive, a complete acyclic
+`quilt_id -> next_quilt_ptr` walk over unique active `qlt_array` entries with
+non-empty pairwise-disjoint `next_geom_ptr` surface chains assigns each quilt
+to its body and marks unclaimed visible surface rows unowned. Incomplete or
+overlapping legacy quilt chains and modern `body_array` multibody rosters
+remain open. Modern
 `body_array` rows distinguish `body_id` from their first material-geometry
 reference. In ND layouts, the `srf_array` row owner (`list_id`, `list_type`)
 assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping
@@ -1552,7 +1634,23 @@ as a non-body component. An unmaterialized next target
 prevents a complete roster; equal opaque body-ID images alone do not establish
 a general multibody grammar.
 
-**Need.** Parse and bind complete body/root records, every unique chain target,
+The ND single-root form stores a positive `Geomlists.frst_geom_ptr`, a
+nonzero `first_quilt_ptr`, no `n_bodies`, and surface rows without `list_id`.
+Its counted quilt records can be complete while a surface chain reaches an
+unread target. Boundary-`00` rows outside unused quilt lists are assumed to
+belong to the one solid; boundary-`06`, `08`, and `f6` rows are assumed
+unowned. A boundary-`01` row can be assumed to belong to the unique
+same-feature quilt with an unread chain target. These assumptions have
+`topology.row-owners-inferred` notes. They do not establish the missing
+chain targets or a complete material roster. A used quilt names the solid
+root separately from the unused quilt rosters.
+
+**Need.** Save a single solid with a construction surface, then change that
+surface to a quilt, consume the quilt, and save again in both root and
+explicit-owner layouts. Compare the surface owner fields, boundary bytes,
+solid chain targets, quilt records, and same-feature rows. Save two solids
+with disconnected shells and compare their complete body/root records and
+material rosters. Bind every unique chain target
 and the same-model material regime before assigning shells. Preserve missing
 or conflicting membership and distinguish solids from nonsolid quilts.
 
@@ -1891,9 +1989,10 @@ join the native half-edge and face-loop graph when all carrier and vertex
 admission invariants hold.
 
 **Need.** We must know the semantic axis order of multidimensional type-2
-arrays outside the settled geometry records, the character-set selection for
-non-UTF-8 type-10 strings, type-10 continuation semantics, remaining geometry
-and design-history graph joins, and non-attribute section grammar to
+arrays outside the settled geometry records, the character set of string
+payloads that are neither UTF-8 nor proved EUC-JP, type-10 continuation
+semantics, the meaning of a nonzero `Sld_BasicData.fixed_model_eps`, remaining
+geometry and design-history graph joins, and non-attribute section grammar to
 transfer the rest of legacy persistence.
 
 ### PP-22. Binary geometric-tolerance array framing
@@ -2293,3 +2392,23 @@ the placement instructions, `moved_comp`, and `bom_count`.
 **Known.** `creo_prt.md` §2.3 reads `2d` as positive and `46` as negative in the chart bounds, outline corners and local-system origin of positional plane and cylinder rows. The decoder's token walk over a positional surface row still reads `2d` as negative and `46` as positive, and some round-envelope frames take their corners from those tokens. Cone, torus, sphere, spline and fillet rows have no envelope that was checked against their surface.
 
 **Need.** One part with a rounded edge, a cone and a torus whose outlines span both sides of the origin in each axis, saved at two positions that differ by a translation along all three axes, so that each stored coordinate changes by a known signed amount.
+
+### GS-5204. Curve-body scalar lanes and competing suffixes
+
+**Question.** Which complete owned productions select one scalar lane for all
+curve-body slots and separate counted chart samples from cap-circle points?
+
+**Known.** Complete eight-slot endpoint frames and complete four-column sample
+runs can select one competing topology-suffix start without a materialized
+face. Token-boundary `0d` is positive one quarter in endpoint and two-chart
+bodies, and repeats inherit that value. The remaining curve readers retain
+field-specific constant replacements, grouped scalar forms, and cap-circle
+point productions. Raw type `05` alone does not select an endpoint grammar.
+A complete scalar extent does not establish a carrier placement or an arc's
+side. Successor and predecessor links can constrain suffix faces independently
+of a scalar extent, but unresolved or competing links do not select a row.
+
+**Need.** Save controlled curves with each remaining constant replacement,
+filled scalar, and raw-type-05 body. Change one parameter at a time and retain
+complete row bounds. Establish chart agreement and independent edge placement
+for each production before unifying scalar lanes or classifying divided bodies.

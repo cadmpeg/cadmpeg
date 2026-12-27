@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::io::SeekFrom;
+use std::sync::Arc;
 
 use crate::{CodecError, ReadSeek};
 
@@ -10,10 +11,10 @@ use super::arena::DecodeArena;
 use super::budget::{DecodeBudget, DepthGuard};
 use super::demand::{DecodeDemand, Product};
 use super::depth::DecodeDepth;
-use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::policy::DecodePolicy;
-use super::space::{ByteRange, SpaceId};
 use super::view::{u64_from_index, BoundedCount, View};
+use crate::error::resource::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+use crate::space::{ByteRange, SpaceId};
 
 #[derive(Clone, Copy)]
 enum ExpansionAllowance {
@@ -22,6 +23,19 @@ enum ExpansionAllowance {
 }
 
 const RESERVE_CLAMP: usize = 8 * 1024 * 1024;
+
+/// Shared bytes of the root input, summarized by length in `Debug` output.
+#[derive(Clone)]
+pub(super) struct SourceImage(Arc<[u8]>);
+
+impl std::fmt::Debug for SourceImage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SourceImage")
+            .field("len", &self.0.len())
+            .finish()
+    }
+}
 
 /// Shared monotonic decode state.
 #[derive(Debug)]
@@ -32,6 +46,7 @@ pub struct DecodeContext<'a> {
     pub(super) derived_spaces: Cell<usize>,
     pub(super) companions: Option<&'a dyn super::companion::Companions>,
     pub(super) spool: Option<&'a dyn super::spool::Spool>,
+    pub(super) source_image: Option<SourceImage>,
 }
 
 impl<'a> DecodeContext<'a> {
@@ -48,6 +63,7 @@ impl<'a> DecodeContext<'a> {
             derived_spaces: Cell::new(0),
             companions: None,
             spool: None,
+            source_image: None,
         }
     }
 
@@ -145,8 +161,27 @@ impl<'a> DecodeContext<'a> {
             derived_spaces: Cell::new(0),
             companions: None,
             spool: None,
+            source_image: None,
         };
         Ok((ctx, View::over_space(bytes, SpaceId::ROOT)))
+    }
+
+    /// Attaches the shared bytes of the root input this session reads.
+    ///
+    /// Attaching the image charges nothing: the caller has already admitted
+    /// the bytes as input. Work lent this session's resources through
+    /// [`Self::with_arena`] sees the same image; an independent task resumed
+    /// from a [`super::DecodeCheckpoint`] does not.
+    #[must_use]
+    pub fn with_source_image(mut self, image: Arc<[u8]>) -> Self {
+        self.source_image = Some(SourceImage(image));
+        self
+    }
+
+    /// The shared bytes of the root input, where the session holds them.
+    #[must_use]
+    pub fn source_image(&self) -> Option<&Arc<[u8]>> {
+        self.source_image.as_ref().map(|image| &image.0)
     }
 
     /// Returns the decode policy in force.
@@ -802,5 +837,34 @@ mod tests {
             .expect_err("space IDs are exhausted");
         assert!(matches!(error, crate::CodecError::NotImplemented(_)));
         assert!(ctx.register_slice(root, range).is_err());
+    }
+
+    #[test]
+    fn lent_work_shares_the_source_image_and_a_resumed_task_holds_none() {
+        let image: std::sync::Arc<[u8]> = std::sync::Arc::from(&b"root image"[..]);
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        assert!(ctx.source_image().is_none());
+        let ctx = ctx.with_source_image(std::sync::Arc::clone(&image));
+        let shared = |ctx: &DecodeContext<'_>| {
+            ctx.source_image()
+                .is_some_and(|held| std::sync::Arc::ptr_eq(held, &image))
+        };
+        assert!(shared(&ctx));
+        assert!(format!("{ctx:?}").contains("SourceImage { len: 10 }"));
+
+        let lent_arena = DecodeArena::new();
+        assert!(ctx.with_arena(&lent_arena, shared));
+        assert!(ctx.with_arena_nesting(&lent_arena, 4, shared));
+        assert!(ctx.with_arena(&lent_arena, |lent| {
+            let nested = DecodeArena::new();
+            lent.with_arena(&nested, shared)
+        }));
+        assert!(shared(&ctx));
+
+        let resumed_arena = DecodeArena::new();
+        let resumed = ctx.checkpoint().resume(&resumed_arena);
+        assert!(resumed.source_image().is_none());
+        assert_eq!(std::sync::Arc::strong_count(&image), 2);
     }
 }

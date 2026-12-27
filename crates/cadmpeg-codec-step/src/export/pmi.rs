@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_check::validate::PmiContexts;
+use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
@@ -10,55 +12,38 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::NonzeroVector;
-use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
+use super::charges::{Charged, Charges};
 use super::drawing::{Placement as DrawingPlacement, Plan};
 use super::Builder;
 use crate::geometry;
-use crate::loss::StepLossCode;
+use crate::loss::{told, StepLossCode};
 use crate::pmi_words;
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod aspects;
 mod dimensions;
 mod measures;
+mod notes;
 mod presentations;
 mod tolerances;
 
-use aspects::{Aspects, Side};
+use aspects::{Aspects, Part, Side};
 pub(super) use presentations::{literal, occurrence, Drawn};
 
 const SHAPE_ASPECT: &str = "SHAPE_ASPECT";
 const DATUM_FEATURE: &str = "DATUM_FEATURE";
 
-#[derive(Default)]
-struct Charges<'a> {
-    not_written: BTreeMap<&'static str, BTreeSet<&'a str>>,
-    reduced: BTreeMap<&'static str, BTreeSet<&'a str>>,
-    restated: BTreeMap<&'static str, BTreeSet<&'a str>>,
-    assumed_kinds: BTreeSet<&'a str>,
-}
+impl Charged for PmiAnnotation {
+    const NOUN: &'static str = "PMI annotation(s)";
+    const OMITTED: StepLossCode = StepLossCode::PmiAnnotationNotWritten;
+    const REDUCED: StepLossCode = StepLossCode::PmiAnnotationReduced;
+    const ASSUMED: StepLossCode = StepLossCode::PmiDimensionKindAssumed;
 
-impl<'a> Charges<'a> {
-    fn not_written(&mut self, annotation: &'a PmiAnnotation, why: &'static str) {
-        let ids = self.not_written.entry(why).or_default();
-        ids.insert(annotation.id.as_str());
+    fn id(&self) -> &str {
+        self.id.as_str()
     }
-
-    fn reduced(&mut self, annotation: &'a PmiAnnotation, what: &'static str) {
-        let ids = self.reduced.entry(what).or_default();
-        ids.insert(annotation.id.as_str());
-    }
-
-    fn fit_restated(&mut self, annotation: &'a PmiAnnotation, why: &'static str) {
-        let ids = self.restated.entry(why).or_default();
-        ids.insert(annotation.id.as_str());
-    }
-}
-
-pub(super) fn listed<'i>(ids: impl IntoIterator<Item = &'i str>) -> String {
-    ids.into_iter().collect::<Vec<_>>().join(", ")
 }
 
 enum ValueFormat<'a> {
@@ -71,15 +56,19 @@ struct Writer<'b, 'a> {
     context: Ref,
     contexts: PmiContexts<'a>,
     aspects: Aspects,
-    charges: Charges<'a>,
+    charges: Charges<'a, PmiAnnotation>,
+    restated: BTreeMap<&'static str, BTreeSet<&'a str>>,
     records: HashMap<&'a str, Ref>,
     shapes: HashMap<&'a str, Ref>,
     options: HashSet<(&'a str, &'static str)>,
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
     surfaces: HashMap<&'a str, Vec<FaceId>>,
+    /// The parameters that a nominal can bind.
+    parameters: HashMap<&'a str, &'a DesignParameter>,
     assumed: HashSet<&'a str>,
     systems: HashSet<(Ref, String)>,
+    text_property: Option<Ref>,
     drawn: Vec<DrawingPlacement<'a>>,
 }
 
@@ -90,30 +79,41 @@ impl<'a> Builder<'a> {
         drawings: &Plan<'a>,
     ) -> Vec<DrawingPlacement<'a>> {
         let ir = self.ir;
-        let count = ir.model.pmi.len();
-        if count == 0 {
+        if ir.model.pmi.is_empty() {
             return Vec::new();
         }
-        let all = || ir.model.pmi.iter().map(|annotation| annotation.id.as_str());
         if !self.schema.supports_semantic_pmi() {
             let schema = self.schema.file_schema();
-            self.loss(
+            let (notes, others) = ir.model.pmi.iter().partition::<Vec<_>, _>(|annotation| {
+                matches!(annotation.definition, PmiDefinition::Note { .. })
+            });
+            self.losses.extend(told(
                 StepLossCode::PmiAnnotationNotWritten,
-                format!(
-                    "{count} PMI annotation(s) were not written to STEP; {schema} does not carry semantic PMI, which requires an AP242 edition target: {}",
-                    listed(all())
+                "PMI annotation(s)",
+                &format!(
+                    "were not written to STEP; {schema} does not carry semantic PMI, which \
+                     requires an AP242 edition target"
                 ),
-            );
+                others.iter().map(|annotation| &annotation.id),
+            ));
+            for note in notes {
+                self.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "the note {} was not written to STEP; {schema} does not carry semantic text, which requires an AP242 edition target",
+                        note.id
+                    ),
+                );
+            }
             return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
-            self.loss(
+            self.losses.extend(told(
                 StepLossCode::PmiAnnotationNotWritten,
-                format!(
-                    "{count} PMI annotation(s) were not written to STEP: no product definition was written: {}",
-                    listed(all())
-                ),
-            );
+                "PMI annotation(s)",
+                "were not written to STEP: no product definition was written",
+                ir.model.pmi.iter().map(|annotation| &annotation.id),
+            ));
             return Vec::new();
         };
         let written = ir
@@ -136,26 +136,34 @@ impl<'a> Builder<'a> {
             let faces = surfaces.entry(face.surface.as_str()).or_default();
             faces.push(face.id.clone());
         }
+        let parameters = ir.design.parameters.iter();
+        let parameters = parameters
+            .map(|parameter| (parameter.id.as_str(), parameter))
+            .collect();
         let mut writer = Writer {
             b: self,
             context,
             contexts: PmiContexts::new(ir),
             aspects: Aspects::new(assumed),
             charges: Charges::default(),
+            restated: BTreeMap::new(),
             records: HashMap::new(),
             shapes: HashMap::new(),
             options: HashSet::new(),
             formats: HashMap::new(),
             formatted: HashMap::new(),
             surfaces,
+            parameters,
             assumed: HashSet::new(),
             systems: HashSet::new(),
+            text_property: None,
             drawn: Vec::new(),
         };
         writer.annotations(ir, drawings);
         writer.usages();
         let Writer {
             charges,
+            restated,
             records,
             drawn,
             ..
@@ -163,46 +171,12 @@ impl<'a> Builder<'a> {
         for (id, reference) in records {
             self.pmi_step_refs.insert(id.to_owned(), reference);
         }
-        self.charge_pmi(&charges);
-        drawn
-    }
-
-    fn charge_pmi(&mut self, charges: &Charges<'_>) {
-        let groups = [
-            (&charges.not_written, StepLossCode::PmiAnnotationNotWritten),
-            (&charges.reduced, StepLossCode::PmiAnnotationReduced),
-        ];
-        for (group, code) in groups {
-            for (what, ids) in group {
-                let verb = match code {
-                    StepLossCode::PmiAnnotationReduced => "were written to STEP without",
-                    _ => "were not written to STEP;",
-                };
-                self.loss(
-                    code,
-                    format!(
-                        "{} PMI annotation(s) {verb} {what}: {}",
-                        ids.len(),
-                        listed(ids.iter().copied())
-                    ),
-                );
-            }
-        }
-        for (why, ids) in &charges.restated {
-            let restated = cadmpeg_ir::codec::write::fit_restated("STEP", why, ids.iter().copied());
+        self.charge(&charges);
+        for (why, ids) in restated {
+            let restated = cadmpeg_ir::codec::write::fit_restated("STEP", why, ids);
             self.losses.extend(restated);
         }
-        let assumed = &charges.assumed_kinds;
-        if !assumed.is_empty() {
-            self.loss(
-                StepLossCode::PmiDimensionKindAssumed,
-                format!(
-                    "{} PMI dimension(s) were written under an assumed or restated characteristic: {}",
-                    assumed.len(),
-                    listed(assumed.iter().copied())
-                ),
-            );
-        }
+        drawn
     }
 }
 
@@ -254,6 +228,11 @@ impl<'a> Writer<'_, 'a> {
         }
         for annotation in all {
             self.composite(annotation);
+        }
+        for annotation in all {
+            if let PmiDefinition::Note { text } = &annotation.definition {
+                self.semantic_text(annotation, text);
+            }
         }
         self.presentations(all, drawings);
         for annotation in all {
@@ -315,6 +294,10 @@ impl<'a> Writer<'_, 'a> {
             self.charges
                 .reduced(annotation, "a target that has no item in the file");
         }
+        self.charge_named(annotation, side);
+    }
+
+    fn charge_named(&mut self, annotation: &'a PmiAnnotation, side: &Side) {
         if side.named() {
             self.charges
                 .reduced(annotation, "the item of a target that only its name states");
@@ -446,13 +429,15 @@ impl<'a> Writer<'_, 'a> {
             );
         }
         let region = self.side_of_shape(basis, shape);
-        let items = region.items();
-        if !basis.is_empty() && (items.is_none() || !region.complete) {
+        if !basis.is_empty() && (!region.complete || !matches!(region.parts[..], [Part::Items(_)]))
+        {
             self.charges
                 .reduced(annotation, "the geometry that gives its region");
         }
-        if let Some(items) = items {
-            self.aspects.usage(shape, target, items);
+        for part in region.parts {
+            if let Part::Items(items) = part {
+                self.aspects.usage(shape, target, items);
+            }
         }
         if let Some(datum) = datum {
             match self.records.get(datum.as_str()).copied() {

@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::swept::{
     Apex, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, HelixTaper,
     SectionPlacement, SectionShape, SpiralLaw,
 };
-use cadmpeg_ir::design::options::{BodyForm, Hand, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{BodyForm, Hand, SolidOutput};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::parallel::planes;
@@ -108,25 +108,22 @@ pub(super) fn coil(stored: &DesignCoilScope, source: &mut Source<'_>) -> Feature
     }
     let (shape, reversed) = shape(source);
     let helix = Helix {
-        placement: placement(stored, reversed, source),
         start: Some(HelixStart::Radius {
             radius: diameter.map(|id| RadialDimension::Diameter(Dimension::Parameter(id))),
             angle: None,
         }),
-        shape,
         hand,
+        ..Helix::new(placement(stored, reversed, source), shape)
     };
     let output = result(source);
-    FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Generated {
+    FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
+        HelicalSection::Generated {
             shape: section,
             placement: section_placement,
         },
         helix,
         output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 fn placement(
@@ -154,6 +151,9 @@ fn placement(
     });
     if reversed && resolved.is_some() {
         source.mark("value.helix.placement.resolved", Exactness::Derived);
+    }
+    if support.is_some() && resolved.is_none() {
+        source.unstated("the placement frame");
     }
     let reference = match (support, &resolved) {
         (Some(support), _) => {
@@ -189,7 +189,7 @@ fn placement(
     )
 }
 
-fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
+pub(super) fn coplanar(left: &PlaneValue, right: &PlaneValue) -> bool {
     const EPS_NORMAL: f64 = 1.0e-9;
     const EPS_DISTANCE_MM: f64 = 1.0e-6;
     planes(
@@ -325,14 +325,15 @@ fn result(source: &mut Source<'_>) -> SolidOutput {
         source.unstated("the result operation");
         return SolidOutput {
             body: Some(BodyForm::Solid),
-            boolean: None,
+            ..SolidOutput::new()
         };
     };
     let groups = source.read.groups(scope).iter().copied().filter(|group| {
         scope.coil_target_group_admits(group.role(), group.scope_reference_ordinal)
     });
     let groups = groups.collect::<Vec<_>>();
-    let targets = source.targets(operation, !groups.is_empty(), |source| {
+    let held = groups.iter().any(|group| !group.members().is_empty());
+    let targets = source.targets(operation, held, |source| {
         let group = match groups.as_slice() {
             [group] => Some(*group),
             _ => None,

@@ -114,6 +114,12 @@ pub(super) fn decode(
         .filter(|(_, mesh)| matches!(mesh.of, Meshed::Definition { .. }))
         .map(|(i, mesh)| (mesh.id.clone(), i))
         .collect::<HashMap<_, _>>();
+    let body_meshes = ir
+        .model
+        .tessellations
+        .iter()
+        .filter_map(|mesh| Some((mesh.id.clone(), mesh.of.body()?.clone())))
+        .collect::<HashMap<_, _>>();
     let occurrence_indices_by_id = ir
         .model
         .occurrences
@@ -132,10 +138,7 @@ pub(super) fn decode(
         if let Some(rel_id) = named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
             .and_then(ValueExt::reference)
         {
-            cdsr_by_relationship
-                .entry(rel_id)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(id));
+            cadmpeg_core::decode::insert_unique(&mut cdsr_by_relationship, rel_id, id);
         }
     }
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
@@ -143,6 +146,7 @@ pub(super) fn decode(
     let mut hidden_layer_ids = BTreeSet::new();
     let mut hidden_occurrence_indices = BTreeSet::new();
     let mut deferred_invisibility = BTreeMap::<u64, (bool, BTreeSet<u64>, BTreeSet<u64>)>::new();
+    let mut hidden_body_meshes = Vec::new();
     for (&id, record) in exchange.records() {
         if record.partial("INVISIBILITY").is_none() {
             continue;
@@ -196,6 +200,7 @@ pub(super) fn decode(
                 .records()
                 .get(target)
                 .is_some_and(super::drawing::is_supported_invisibility_target)
+                || super::drawing::is_saved_view(target, exchange)
             {
                 continue;
             }
@@ -212,6 +217,10 @@ pub(super) fn decode(
                 if let Meshed::Definition { visible, .. } = &mut mesh.of {
                     *visible = Some(false);
                 }
+                continue;
+            }
+            if let Some(body) = body_meshes.get(&mesh_id) {
+                hidden_body_meshes.push((id, target, body));
                 continue;
             }
             let (body_ids, target_supported) =
@@ -234,6 +243,20 @@ pub(super) fn decode(
             typed.insert(id);
         } else if !style_targets.is_empty() || !layer_targets.is_empty() {
             deferred_invisibility.insert(id, (supported, style_targets, layer_targets));
+        }
+    }
+    // The mesh of a body has no visibility of its own.
+    for (id, target, body) in hidden_body_meshes {
+        let body = body_indices.get(body.as_str());
+        if body.is_some_and(|index| ir.geometry.bodies[*index].visible == Some(false)) {
+            continue;
+        }
+        losses.push(StepLossCode::DecodeWarning.note(format!(
+            "INVISIBILITY #{id} hides mesh #{target} of a body that it does not hide"
+        )));
+        typed.remove(&id);
+        if let Some((supported, _, _)) = deferred_invisibility.get_mut(&id) {
+            *supported = false;
         }
     }
     for (&layer_id, layer) in exchange.records() {
@@ -297,13 +320,13 @@ pub(super) fn decode(
             append_presentation_items(id, exchange, topology, &entity_ids, &mut items);
         }
         ir.model.presentation_layers.push(PresentationLayer {
-            id: LayerId::from(ids::presentation(kind!("layer"), layer_id)),
-            name,
-            parent: None,
             description,
             visible: hidden_layer_ids.contains(&layer_id).then_some(false),
             items: items.into_iter().map(InstanceTarget::new).collect(),
-            native_ref: None,
+            ..PresentationLayer::new(
+                LayerId::from(ids::presentation(kind!("layer"), layer_id)),
+                name,
+            )
         });
         typed.insert(layer_id);
     }
@@ -535,12 +558,12 @@ pub(super) fn decode(
 }
 
 #[derive(Default)]
-struct SuppressedScopes {
+struct ScopeSet {
     unscoped: bool,
     paths: BTreeSet<OccurrencePath>,
 }
 
-impl SuppressedScopes {
+impl ScopeSet {
     fn covers(&self, path: Option<&OccurrencePath>) -> bool {
         if self.unscoped {
             return true;
@@ -561,6 +584,36 @@ impl SuppressedScopes {
                     self.paths.insert(path.clone());
                 }
             }
+        }
+    }
+}
+
+#[derive(Default)]
+struct SuppressedScopes {
+    all: ScopeSet,
+    by_target: HashMap<u64, ScopeSet>,
+}
+
+impl SuppressedScopes {
+    fn is_all_unscoped(&self) -> bool {
+        self.all.unscoped
+    }
+
+    fn covers_target(&self, target_step: u64, path: Option<&OccurrencePath>) -> bool {
+        self.all.covers(path)
+            || self
+                .by_target
+                .get(&target_step)
+                .is_some_and(|scope| scope.covers(path))
+    }
+
+    fn insert_all(&mut self, path: Option<&OccurrencePath>) {
+        self.all.insert(path);
+    }
+
+    fn insert_target(&mut self, target_step: u64, path: Option<&OccurrencePath>) {
+        if !self.all.unscoped {
+            self.by_target.entry(target_step).or_default().insert(path);
         }
     }
 }
@@ -663,7 +716,7 @@ impl StyleResolver<'_, '_, '_> {
         if self
             .suppressed_scopes
             .get(&style_id)
-            .is_some_and(|scope| scope.unscoped)
+            .is_some_and(SuppressedScopes::is_all_unscoped)
         {
             resolved.claims.push(style_id);
             return Ok(resolved);
@@ -788,7 +841,15 @@ impl StyleResolver<'_, '_, '_> {
         let mut style_hidden_cached: Option<Option<bool>> =
             self.hidden_style_ids.is_empty().then_some(None);
         let mut transferred = false;
+        let mut transferred_targets = BTreeSet::new();
         for (ordinal, step) in target_steps.into_iter().enumerate() {
+            if self
+                .suppressed_scopes
+                .get(&style_id)
+                .is_some_and(|scope| scope.covers_target(step, None))
+            {
+                continue;
+            }
             let targets = appearance_targets(step, self.exchange, self.topology, self.entity_ids);
             if targets
                 .iter()
@@ -800,6 +861,7 @@ impl StyleResolver<'_, '_, '_> {
                     target_step: step,
                 });
                 transferred = true;
+                transferred_targets.insert(step);
                 continue;
             }
             if targets.is_empty() {
@@ -837,6 +899,7 @@ impl StyleResolver<'_, '_, '_> {
                     visible,
                 });
                 transferred = true;
+                transferred_targets.insert(step);
             }
         }
         resolved.claims.push(style_id);
@@ -846,6 +909,7 @@ impl StyleResolver<'_, '_, '_> {
         if transferred {
             propagate_suppression(
                 style_id,
+                &transferred_targets,
                 None,
                 self.exchange,
                 &mut self.suppressed_scopes,
@@ -1134,7 +1198,7 @@ impl StyleResolver<'_, '_, '_> {
                     if self
                         .suppressed_scopes
                         .get(&style_id)
-                        .is_some_and(|scope| scope.covers(Some(&path)))
+                        .is_some_and(|scope| scope.covers_target(step, Some(&path)))
                     {
                         continue;
                     }
@@ -1181,9 +1245,14 @@ impl StyleResolver<'_, '_, '_> {
         } else if all_branches_claimed {
             resolved.claims.push(style_id);
         }
+        let context_targets: BTreeSet<u64> = expanded_targets
+            .iter()
+            .map(|&(_, step, _, _)| step)
+            .collect();
         for path in transferred_paths {
             propagate_suppression(
                 style_id,
+                &context_targets,
                 Some(&path),
                 self.exchange,
                 &mut self.suppressed_scopes,
@@ -1278,21 +1347,34 @@ fn resolve_style_color(
 
 fn propagate_suppression(
     origin: u64,
+    origin_targets: &BTreeSet<u64>,
     path: Option<&OccurrencePath>,
     exchange: &Exchange,
     suppressed: &mut HashMap<u64, SuppressedScopes>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
+    if origin_targets.is_empty() {
+        return Ok(());
+    }
     let mut visited = BTreeSet::new();
     visited.insert(origin);
     if let Some(ancestor) = exchange.records().get(origin).and_then(overridden_style) {
-        propagate_suppression_at(ancestor, path, exchange, &mut visited, suppressed, ctx)?;
+        propagate_suppression_at(
+            ancestor,
+            origin_targets,
+            path,
+            exchange,
+            &mut visited,
+            suppressed,
+            ctx,
+        )?;
     }
     Ok(())
 }
 
 fn propagate_suppression_at(
     current: u64,
+    origin_targets: &BTreeSet<u64>,
     path: Option<&OccurrencePath>,
     exchange: &Exchange,
     visited: &mut BTreeSet<u64>,
@@ -1303,9 +1385,43 @@ fn propagate_suppression_at(
         return Ok(());
     }
     let _nested = ctx.enter_nested("step_presentation_style_override_walk")?;
-    suppressed.entry(current).or_default().insert(path);
+    let current_targets = exchange
+        .records()
+        .get(current)
+        .and_then(styled_item_parts)
+        .and_then(|parts| parts.target.reference())
+        .map(|target| {
+            let mut set_claims = HashSet::new();
+            expand_style_targets(target, exchange, &mut set_claims, &mut BTreeSet::new(), ctx)
+        })
+        .transpose()?
+        .unwrap_or_default();
+    if !current_targets.is_empty()
+        && current_targets
+            .iter()
+            .all(|target| origin_targets.contains(target))
+    {
+        suppressed.entry(current).or_default().insert_all(path);
+    } else {
+        for target in current_targets {
+            if origin_targets.contains(&target) {
+                suppressed
+                    .entry(current)
+                    .or_default()
+                    .insert_target(target, path);
+            }
+        }
+    }
     if let Some(ancestor) = exchange.records().get(current).and_then(overridden_style) {
-        propagate_suppression_at(ancestor, path, exchange, visited, suppressed, ctx)?;
+        propagate_suppression_at(
+            ancestor,
+            origin_targets,
+            path,
+            exchange,
+            visited,
+            suppressed,
+            ctx,
+        )?;
     }
     Ok(())
 }
@@ -2165,8 +2281,8 @@ fn find_color(
             Some(ColorResolution::Candidate(candidate)) => {
                 candidate.color = candidate
                     .color
-                    .with_alpha(1.0 - transparency.get())
-                    .unwrap_or(candidate.color);
+                    .with_alpha(transparency.get())
+                    .map_or(candidate.color, Color::invert_alpha);
             }
             Some(ColorResolution::Ambiguous { .. }) => {}
             None => {}
@@ -2176,7 +2292,7 @@ fn find_color(
     Ok(result)
 }
 
-struct TransparencyDetails<'a>(&'a [(u64, Fraction)]);
+struct TransparencyDetails<'a>(&'a [(u64, f64)]);
 
 impl std::fmt::Display for TransparencyDetails<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2185,7 +2301,7 @@ impl std::fmt::Display for TransparencyDetails<'_> {
             self.0,
             ", ",
             |formatter, (property_id, transparency)| {
-                write!(formatter, "#{property_id}={}", transparency.get())
+                write!(formatter, "#{property_id}={transparency}")
             },
         )
     }
@@ -2224,7 +2340,7 @@ fn surface_transparency(
             )));
         }
     }
-    let mut candidates = Vec::new();
+    let mut stated = Vec::new();
     for property_id in record
         .partials
         .iter()
@@ -2245,25 +2361,39 @@ fn surface_transparency(
             .iter()
             .find(|partial| partial.name == "SURFACE_STYLE_TRANSPARENT")
             .and_then(|partial| partial.parameters.first())
-            .and_then(ValueExt::number)
-            .and_then(Fraction::new)
+            .and_then(ValueExt::typed_number)
+            .filter(|transparency| transparency.is_finite())
         else {
             continue;
         };
-        candidates.push((property_id, transparency));
+        stated.push((property_id, transparency));
     }
-    match candidates.as_slice() {
-        [] => Ok(None),
-        [(_, transparency)] => Ok(Some(*transparency)),
-        _ => {
-            let details = TransparencyDetails(&candidates);
+    let (admitted, outside): (Vec<_>, Vec<_>) = stated
+        .into_iter()
+        .partition(|&(_, transparency)| Fraction::new(transparency).is_some());
+    let (selected, reading) = match (admitted.as_slice(), outside.as_slice()) {
+        ([], []) => return Ok(None),
+        ([(_, transparency)], _) => (*transparency, "the value inside the range is read"),
+        ([], [(_, transparency)]) => (
+            transparency.clamp(0.0, 1.0),
+            "the nearer end of the range is read",
+        ),
+        ([], several) | (several, _) => {
+            let details = TransparencyDetails(several);
             let message = format!(
                 "surface style rendering #{id} has conflicting transparency properties ({details}); transparency omitted"
             );
             losses.push(StepLossCode::SurfaceTransparencyConflict.note(message));
-            Ok(None)
+            return Ok(None);
         }
+    };
+    if !outside.is_empty() {
+        let details = TransparencyDetails(&outside);
+        losses.push(StepLossCode::SurfaceTransparencyOutOfRange.note(format!(
+            "surface style rendering #{id} has a transparency outside 0.0..=1.0 ({details}); {reading}"
+        )));
     }
+    Ok(Fraction::new(selected))
 }
 
 fn surface_side_rank(

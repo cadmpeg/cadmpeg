@@ -44,9 +44,21 @@ pub(crate) const FIXED_TYPE: [u8; 16] = [
     0x1c, 0x0e, 0x24, 0x4f, 0xd9, 0x45, 0xb8, 0xfa, 0xb2, 0x3a, 0xd5, 0xaf, 0x63, 0xdb, 0x21, 0xa5,
 ];
 
-pub(crate) const POINT_TYPE: [u8; 16] = crate::feature::WORK_POINT_TYPE;
+pub(crate) const CENTER_POINT_TYPE: [u8; 16] = [
+    0x05, 0xc5, 0x74, 0x25, 0x39, 0x45, 0x68, 0xb8, 0x3e, 0xf5, 0xd1, 0xb5, 0x0c, 0x90, 0x88, 0x1b,
+];
 
-pub(crate) const LINE_TYPE: [u8; 16] = crate::feature::WORK_AXIS_TYPE;
+pub(crate) const WORK_POINT_TYPE: [u8; 16] = [
+    0x3e, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
+];
+
+pub(crate) const POINT_TYPE: [u8; 16] = WORK_POINT_TYPE;
+
+pub(crate) const WORK_AXIS_TYPE: [u8; 16] = [
+    0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
+];
+
+pub(crate) const LINE_TYPE: [u8; 16] = WORK_AXIS_TYPE;
 
 pub(crate) const SPLINE_TYPE: [u8; 16] = [
     0xde, 0xab, 0x44, 0x7c, 0xd2, 0x11, 0x7a, 0x25, 0x60, 0x00, 0x8c, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
@@ -115,6 +127,7 @@ impl RecordPayload for ArcPayload {
 pub(crate) enum ConstraintKind {
     PointOnCurve,
     Fixed,
+    CenterPoint,
 }
 
 /// A spatial sketch relation with the plain envelope.
@@ -303,19 +316,10 @@ pub(crate) fn inventory(
     document: &RseInventory<'_>,
 ) -> Result<Inventory, CodecError> {
     let mut inventory = Inventory::default();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.version_major() else {
-            continue;
-        };
+    for (segment, version, table) in document.record_tables(&[SegmentKind::PmDc]) {
         if !matches!(version, 15..=31) {
             continue;
         }
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
         let token = segment.pair.token.key();
         let by_ordinal = table
             .records
@@ -330,9 +334,8 @@ pub(crate) fn inventory(
                         ctx,
                         &mut inventory.records,
                         payload,
-                        TYPE,
                         token,
-                        record.ordinal,
+                        record,
                         "admit Inventor spatial sketch record",
                     )?;
                     admitted.insert(record.ordinal);
@@ -376,9 +379,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.arcs,
                             payload,
-                            ARC_TYPE,
                             token,
-                            ordinal,
+                            member,
                             "admit Inventor spatial sketch arc",
                         )
                     }),
@@ -387,9 +389,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.splines,
                             payload,
-                            SPLINE_TYPE,
                             token,
-                            ordinal,
+                            member,
                             "admit Inventor spatial sketch spline",
                         )
                     }),
@@ -398,9 +399,8 @@ pub(crate) fn inventory(
                             ctx,
                             &mut inventory.routes,
                             payload,
-                            ROUTE_TYPE,
                             token,
-                            ordinal,
+                            member,
                             "admit Inventor spatial sketch route line",
                         )
                     }),
@@ -410,9 +410,8 @@ pub(crate) fn inventory(
                                 ctx,
                                 &mut inventory.ellipse_arcs,
                                 payload,
-                                ELLIPSE_ARC_TYPE,
                                 token,
-                                ordinal,
+                                member,
                                 "admit Inventor spatial sketch ellipse arc",
                             )
                         })
@@ -423,27 +422,27 @@ pub(crate) fn inventory(
                                 ctx,
                                 &mut inventory.copied_curves,
                                 payload,
-                                COPIED_CURVE_TYPE,
                                 token,
-                                ordinal,
+                                member,
                                 "admit Inventor spatial sketch copied curve",
                             )
                         })
                     }
-                    POINT_ON_CURVE_TYPE | FIXED_TYPE => {
+                    POINT_ON_CURVE_TYPE | FIXED_TYPE | CENTER_POINT_TYPE => {
                         let kind = if member.type_id == POINT_ON_CURVE_TYPE {
                             ConstraintKind::PointOnCurve
-                        } else {
+                        } else if member.type_id == FIXED_TYPE {
                             ConstraintKind::Fixed
+                        } else {
+                            ConstraintKind::CenterPoint
                         };
                         parse_constraint(member.payload, version, kind).and_then(|payload| {
                             push_record(
                                 ctx,
                                 &mut inventory.constraints,
                                 payload,
-                                member.type_id,
                                 token,
-                                ordinal,
+                                member,
                                 "admit Inventor spatial sketch constraint",
                             )
                         })
@@ -611,7 +610,7 @@ fn parse_route(source: View<'_>, version: u8) -> Result<RoutePayload, CodecError
     let entity_flags = cursor.u32("spatial route entity flags")?;
     let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list(&mut cursor, 2, "spatial route point list")?;
-    let marker = crate::feature::frame_marker(&mut cursor, "spatial route frame marker")?;
+    let marker = crate::pmdc::frame_marker(&mut cursor, "spatial route frame marker")?;
     let origin = cursor.f64_array("spatial route origin")?;
     let span = cursor.f64_array("spatial route span")?;
     let state = cursor.u8("spatial route state")?;

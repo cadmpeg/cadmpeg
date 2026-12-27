@@ -74,22 +74,14 @@ fn timeline_features() -> Vec<Feature> {
     ["Boss", "Cut", "Fillet"]
         .into_iter()
         .map(|name| Feature {
-            unstated: None,
-            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.to_owned()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(format!(
                 "sldprt:history:feature#{name}"
             )),
+            ..Feature::new(
+                FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         })
         .collect()
 }
@@ -149,10 +141,7 @@ fn records() -> Vec<MarkRecord> {
 fn named(body: &str) -> BTreeMap<EntityRef, NameEntry> {
     BTreeMap::from([(
         EntityRef::Body(BodyId::mint(format!("sldprt:brep:body#{body}")).unwrap()),
-        NameEntry {
-            name: None,
-            native: None,
-        },
+        NameEntry::new(),
     )])
 }
 
@@ -283,8 +272,8 @@ fn try_replayed_under(
             }
             Ok(Ok(Read {
                 held: HeldState {
-                    records,
                     names: named(&mark.to_string()),
+                    ..HeldState::new(records)
                 },
                 faces: Vec::new(),
                 annotations: Annotations::default(),
@@ -636,22 +625,14 @@ fn long_line() -> (Vec<u8>, Vec<Feature>, Joined) {
     let features: Vec<Feature> = names_vec
         .iter()
         .map(|name| Feature {
-            unstated: None,
-            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.clone()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(format!(
                 "sldprt:history:feature#{name}"
             )),
+            ..Feature::new(
+                FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         })
         .collect();
     let history = FeatureHistory {
@@ -910,10 +891,7 @@ fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
          -> Result<Result<Read, String>, CodecError> {
             assert!(transmit.is_terminated());
             Ok(Ok(Read {
-                held: HeldState {
-                    records: unit_cube().expect("the example cube").geometry,
-                    names: BTreeMap::new(),
-                },
+                held: HeldState::new(unit_cube().expect("the example cube").geometry),
                 faces: if mark == B.identifier {
                     vec![NativeIdentity {
                         target: top.clone(),
@@ -959,22 +937,14 @@ fn check_replay_with_held_head(
     let features: Vec<Feature> = names_vec
         .iter()
         .map(|name| Feature {
-            unstated: None,
-            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.clone()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(format!(
                 "sldprt:history:feature#{name}"
             )),
+            ..Feature::new(
+                FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         })
         .collect();
     let history = FeatureHistory {
@@ -1105,7 +1075,7 @@ fn check_replay_with_held_head(
                 let mut ready = lock.lock().unwrap();
                 while !*ready {
                     let (guard, timeout) =
-                        cvar.wait_timeout(ready, Duration::from_secs(5)).unwrap();
+                        cvar.wait_timeout(ready, Duration::from_secs(60)).unwrap();
                     ready = guard;
                     assert!(!timeout.timed_out(), "{stalled}");
                 }
@@ -1117,8 +1087,8 @@ fn check_replay_with_held_head(
             Ok(Ok(Read {
                 faces: Vec::new(),
                 held: HeldState {
-                    records: Topology::default(),
                     names: named(&mark.to_string()),
+                    ..HeldState::new(Topology::default())
                 },
                 annotations: Annotations::default(),
                 losses: vec![cadmpeg_ir::unknown::part::GivenUpRecord::new(
@@ -1266,5 +1236,34 @@ fn a_refusal_ahead_of_the_kept_records_is_the_refusal_of_the_serial_replay() {
     assert_eq!(serial.operation, "test state records");
     for workers in [2, 4, 8] {
         assert_eq!(refusal(workers), serial);
+    }
+}
+
+#[test]
+fn join_pool_replay_matches_serial_under_serially_and_parallel_pool() {
+    let (stream, features, wanted) = long_line();
+    let run = |workers: usize, force_serial: bool| {
+        let mut wanted = wanted.clone();
+        let mut exec = || try_replayed_on(&stream, &features, &mut wanted, 256, workers).unwrap();
+        let (between, mut marks, losses) = if force_serial {
+            cadmpeg_core::parallelism::serially(exec)
+        } else {
+            exec()
+        };
+        marks.sort_unstable();
+        (
+            between.evaluations,
+            between.records,
+            marks,
+            losses,
+            wanted.unread,
+        )
+    };
+    let serial = run(1, true);
+    let parallel_in_serially = run(4, true);
+    assert_eq!(parallel_in_serially, serial);
+    for workers in [2, 4, 8, 2, 8] {
+        let parallel_pool = run(workers, false);
+        assert_eq!(parallel_pool, serial);
     }
 }

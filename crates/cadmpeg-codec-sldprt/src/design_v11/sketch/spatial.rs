@@ -27,8 +27,8 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::records::{self, only, Records};
-use super::relations::{native_name, operand_options};
+use super::records::{self, Records};
+use super::relations::{self, native_name, operand_options, Minted};
 use super::{Context, Sketches};
 use crate::design_read::spatial_sketches::{
     self as record, SpatialSketchConstraintDefinitionInput as Kind,
@@ -75,7 +75,7 @@ pub(super) fn restate(
 ) {
     let unread = records::Spatial::default();
     let stated = context.records.spatial(&read.id).unwrap_or(&unread);
-    let carried = only(
+    let carried: HashMap<_, _> = cadmpeg_core::decode::unique_entries(
         stated
             .entities
             .iter()
@@ -84,16 +84,13 @@ pub(super) fn restate(
     let mut restated = Restated {
         configuration: read.configuration.clone(),
         sketch: SpatialSketch {
-            id: read.id.clone(),
-            owner: owner.clone(),
             name: read.name.clone(),
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: read.native_ref.clone().and_then(native_record_id),
+            ..SpatialSketch::new(
+                read.id.clone(),
+                owner.clone(),
+                SketchSolve::new(EvaluationStatus::Current),
+            )
         },
         entities: Vec::new(),
         constraints: Vec::new(),
@@ -111,27 +108,25 @@ pub(super) fn restate(
             Geometry::Point { .. } => "point",
             Geometry::Line { .. } => "line",
             Geometry::Arc(_) => "arc",
+            Geometry::Nurbs(_) | Geometry::UnreadSpline => "spline",
         };
         if curve.is_none() {
             restated.native_entities.push(entity.id().clone());
         }
         restated.entities.push(SketchEntity {
-            id: entity.id().clone(),
-            sketch: read.id.clone(),
-            definition: curve.map_or_else(
-                || EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(native_name(shape))),
-                    solved: None,
-                },
-                EntityDefinition::Free,
-            ),
-            roles: Vec::new(),
             construction: entity.construction,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(
+                entity.id().clone(),
+                read.id.clone(),
+                curve.map_or_else(
+                    || EntityDefinition::Defined {
+                        form: Box::new(EntityForm::Native(native_name(shape))),
+                        solved: None,
+                    },
+                    EntityDefinition::Free,
+                ),
+            )
         });
     }
     let mut places = Places(
@@ -141,23 +136,27 @@ pub(super) fn restate(
             .map(|entity| (entity.id(), &entity.geometry))
             .collect(),
     );
+    let mut minted = Minted::default();
     for constraint in &stated.constraints {
         let id = constraint.id.clone();
         let kind = constraint.definition.kind();
         let dimension = dimension(kind, context.records);
-        let bound = dimension.filter(|(parameter, _)| context.entries.contains(parameter));
-        out.bound
-            .extend(bound.map(|(parameter, quantity)| (parameter.clone(), quantity)));
-        if dimension.is_some() && bound.is_none() {
+        let binding = dimension.and_then(|dimension| {
+            relations::binding(context, owner, dimension, constraint.driving, &minted)
+        });
+        if dimension.is_some() && binding.is_none() {
             restated.unbound.push(id.clone());
         }
-        let value = dimension.and_then(|(parameter, quantity)| match bound {
+        let value = dimension.and_then(|(parameter, quantity)| match &binding {
             Some(_) => ScalarDimension::bound(parameter.clone(), quantity),
             None => {
                 let source = context.records.parameter(parameter)?;
                 ScalarDimension::literal(source.stored(quantity)?, quantity)
             }
         });
+        if let Some(binding) = binding {
+            minted.bind(binding, constraint.driving, context, out);
+        }
         let (name, stated, stored, native_options) = match kind {
             Kind::PointLineDistance { point, line, .. } => (
                 "point_line_distance",
@@ -187,7 +186,11 @@ pub(super) fn restate(
             ),
         };
         let statement = stated
-            .typed(&mut places, value.as_ref(), false)
+            .typed(
+                &mut places,
+                value.as_ref(),
+                constraint.driving == Some(false),
+            )
             .unwrap_or_else(|| {
                 restated.native_relations.push(id.clone());
                 let values = value.into_iter().collect();
@@ -207,6 +210,7 @@ pub(super) fn restate(
             ),
         );
     }
+    out.driven.extend(minted.parameters);
     out.spatial.push(restated);
 }
 
@@ -217,6 +221,10 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
             BoundedCurve::segment(*start, *end).map(SpatialCurve::Bounded)
         }
         Geometry::Arc(arc) => arc_curve(arc),
+        Geometry::Nurbs(curve) => Some(SpatialCurve::Bounded(BoundedCurve::new(
+            InlineCurve::Nurbs(curve.clone()),
+        ))),
+        Geometry::UnreadSpline => None,
     }
 }
 
@@ -240,8 +248,8 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     };
     let circle = CircleCurve::try_new(center, normal, across, radius).ok()?;
     Some(SpatialCurve::Bounded(BoundedCurve {
-        carrier: InlineCurve::Circle(circle),
         range: Some(IncreasingParameterInterval::new([0.0, turn])?),
+        ..BoundedCurve::new(InlineCurve::Circle(circle))
     }))
 }
 
@@ -275,6 +283,7 @@ impl SketchPlaces<Spatial> for Places<'_> {
             Geometry::Point { .. } => EntityClass::Point,
             Geometry::Line { .. } => EntityClass::Line,
             Geometry::Arc(_) => EntityClass::Circle,
+            Geometry::Nurbs(_) | Geometry::UnreadSpline => EntityClass::Curve,
         })
     }
 }

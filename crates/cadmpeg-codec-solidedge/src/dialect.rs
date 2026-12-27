@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge source identity.
 
-use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
+use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::{Carrier, OwnedSchemaToken};
 
@@ -10,6 +10,11 @@ use crate::loss::SolidEdgeLossCode;
 #[path = "dialect/registry_ids.rs"]
 pub(crate) mod registry_ids;
 use self::registry_ids::SOLIDEDGE_CFB;
+
+impl crate::SolidEdgeCodec {
+    /// Parasolid dialect grammars this host verifies under their own identities.
+    pub const VERIFIED_PARASOLID_GRAMMARS: &'static [DialectId] = &[];
+}
 
 pub(crate) fn layers() -> DialectLayers {
     DialectLayers::of(DialectMatch::admitted(SOLIDEDGE_CFB))
@@ -20,7 +25,11 @@ pub(crate) fn classify_layers(
     losses: &mut Vec<LossNote>,
 ) -> DialectLayers {
     let mut layers = layers();
-    let report = cadmpeg_parasolid::add_layers(&mut layers, kernels, &[]);
+    let report = cadmpeg_parasolid::add_layers(
+        &mut layers,
+        kernels,
+        crate::SolidEdgeCodec::VERIFIED_PARASOLID_GRAMMARS,
+    );
     for message in report.collisions {
         losses.push(SolidEdgeLossCode::DialectLayerCollision.note(message));
     }

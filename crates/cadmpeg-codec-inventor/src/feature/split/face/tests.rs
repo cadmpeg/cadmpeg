@@ -15,7 +15,6 @@ use crate::{
         PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
         PmDcFeatureReferenceFamily, ProjectionIndex,
     },
-    pmdc::PmDcReferenceList,
     record_identity::{Located, RecordTypeId},
 };
 
@@ -38,7 +37,8 @@ fn face_split_preserves_both_controls_and_uses_the_input_body_as_result() {
             source.identity.record_ordinal,
         );
         let plane = work_plane(42, [0.0, 0.0, 1.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-        let plane_id = crate::feature::history_feature_id(&plane.identity).expect("plane id");
+        let plane_id =
+            crate::record_identity::history_feature_id(&plane.identity).expect("plane id");
         let index = ProjectionIndex {
             properties: properties
                 .iter()
@@ -194,7 +194,12 @@ fn admit(
     split::noted(
         source,
         property_by_index(properties),
-        |_| Some(crate::feature::history_feature_id(&source.identity).expect("synthetic plane")),
+        |_| {
+            Some(
+                crate::record_identity::history_feature_id(&source.identity)
+                    .expect("synthetic plane"),
+            )
+        },
         |_| None,
     )
 }
@@ -202,7 +207,7 @@ fn admit(
 fn sketch_face_fixture() -> (
     PmDcFeature,
     Vec<PmDcFeatureProperty>,
-    crate::feature::PmDcFeatureLabel,
+    crate::label::PmDcFeatureLabel,
     crate::sketch::PmDcSketch,
     crate::sketch::PmDcSketchEntity,
     crate::feature::PmDcEntityStyleLink,
@@ -214,13 +219,13 @@ fn sketch_face_fixture() -> (
     use crate::feature::profile::{EdgeName, ProfileBody, ProfileEdge, ProfileWire};
     use crate::feature::tests::test_property;
     use crate::feature::{
-        PmDcEntityStyleLinkPayload, PmDcFeatureLabelPayload, PmDcFeatureLabelPayloadWire,
-        PmDcKernelEntityLinkPayload, PmDcLinkedHeader, ENTITY_STYLE_LINK_TYPE,
+        PmDcEntityStyleLinkPayload, PmDcKernelEntityLinkPayload, ENTITY_STYLE_LINK_TYPE,
         KERNEL_ENTITY_LINK_TYPE,
     };
-    use crate::pmdc::PmDcContentHeader;
+    use crate::label::PmDcFeatureLabelPayloadWire;
+    use crate::label::{PmDcFeatureLabelPayload, PmDcLinkedHeader};
     use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes};
-    use crate::sketch::{PmDcSketchEntity, PmDcSketchPayload};
+    use crate::sketch::PmDcSketchEntity;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::design::ids::{FeatureId, SketchId};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -261,31 +266,8 @@ fn sketch_face_fixture() -> (
     let raw_entity_ordinal = 25;
     let body_ordinal = 90;
     let link_ordinal = 80;
-    let sketch_record = Located::new(
-        PmDcSketchPayload {
-            save_version_major: 25,
-            header: PmDcContentHeader {
-                flags: 0,
-                flags_extension: None,
-                context: reference(0),
-                next: reference(0),
-                header_value: 0,
-                header_id: 0,
-                source_index: 1,
-                stamps: Vec::new(),
-            },
-            state: 0,
-            count_value: 0,
-            entities: PmDcReferenceList::new(8, None, Vec::new()).expect("empty entity list"),
-            transform: reference(0),
-            direction: reference(0),
-            values: [0; 2],
-            auxiliary: None,
-        },
-        RecordTypeId::try_from("114d8790d011f8d10008cabc0663dc09".to_owned()).expect("sketch GUID"),
-        token.clone(),
-        sketch_ordinal,
-    );
+    let sketch_record =
+        crate::test_support::sketch_curves::empty_sketch(25, sketch_ordinal, [0, 0]);
     let raw_entity: PmDcSketchEntity = json::from_value(cadmpeg_core::json!({
         "id": format!("inventor:pmdc:sketch-entity#{}-{raw_entity_ordinal}", token.as_str()),
         "type_id": "3bdf52ced011d0d20008ccbc0663dc09",
@@ -350,7 +332,7 @@ fn sketch_face_fixture() -> (
             participants: reference_list(&[sketch_ordinal + 1]),
         })
         .expect("valid label"),
-        RecordTypeId::from_bytes(crate::feature::FEATURE_LABEL_TYPE),
+        RecordTypeId::from_bytes(crate::label::FEATURE_LABEL_TYPE),
         token.clone(),
         100,
     );
@@ -385,7 +367,7 @@ fn sketch_face_fixture() -> (
             start: FinitePoint2::new(Point2::new(0.0, 0.0)).expect("start"),
             end: FinitePoint2::new(Point2::new(10.0, 0.0)).expect("end"),
         }),
-        construction: false,
+        construction: Some(false),
         native_ref: Some(raw_entity.id()),
         endpoint_refs: Vec::new(),
     };

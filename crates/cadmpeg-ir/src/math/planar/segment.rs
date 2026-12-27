@@ -2,8 +2,8 @@
 //! Bounded lines and circular arcs in a plane, and distances to them.
 
 use super::{
-    line_circle_intersections, line_projection_parameter, orientation, point_segment_distance,
-    ray_crosses,
+    joined_bounds, line_circle_intersections, line_projection_parameter, orientation,
+    point_segment_distance, ray_crosses, same_circle,
 };
 use crate::math::portable::Portable;
 use crate::math::{interpolate, Point2};
@@ -14,7 +14,14 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const EPS_FULL_TURN: f64 = 1.0e-9;
 
+/// The error of a crossing in units of the radius, and the depth of a chord
+/// that counts as a tangent in units of the distance from the origin.
 const EPS_CROSSING: f64 = 128.0 * f64::EPSILON;
+
+/// The error of a crossing in units of the distance of its circle from the
+/// origin. A coordinate of a crossing is the coordinate of the center plus two
+/// offsets, and each of the two sums rounds by half a unit in the last place.
+const EPS_COORDINATE_SUM: f64 = f64::EPSILON;
 
 /// A bounded line, or a circular arc from one angle to another. An arc whose
 /// end angle is below its start angle runs clockwise.
@@ -163,9 +170,11 @@ impl PlanarSegment {
                     else {
                         continue;
                     };
-                    if gap(center, other_center) <= tolerance
-                        && (radius.get() - other_radius.get()).abs() <= tolerance
-                    {
+                    if same_circle(
+                        (center, radius.get()),
+                        (other_center, other_radius.get()),
+                        tolerance,
+                    ) {
                         let offset = (from.min(to) - low).rem_euclid(TAU);
                         let extent = (to - from).abs();
                         spans.push([offset, offset + extent]);
@@ -180,8 +189,7 @@ impl PlanarSegment {
     /// The low and the high corner of a box that holds the segment.
     pub fn bounds(&self) -> [Point2; 2] {
         let (first, last) = self.ends();
-        let mut low = Point2::new(first.u.min(last.u), first.v.min(last.v));
-        let mut high = Point2::new(first.u.max(last.u), first.v.max(last.v));
+        let mut bounds = joined_bounds([first; 2], [last; 2]);
         if let Self::Arc {
             center,
             radius,
@@ -199,12 +207,11 @@ impl PlanarSegment {
             for angle in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
                 if passes_angle(angle, *start_angle, *end_angle) {
                     let point = on_circle(*center, radius, angle);
-                    low = Point2::new(low.u.min(point.u), low.v.min(point.v));
-                    high = Point2::new(high.u.max(point.u), high.v.max(point.v));
+                    bounds = joined_bounds(bounds, [point; 2]);
                 }
             }
         }
-        [low, high]
+        bounds
     }
 
     /// The distance from `point` to the segment.
@@ -306,12 +313,14 @@ impl PlanarSegment {
         let Some(crossings) = line_circle_intersections(start, end, *center, radius) else {
             return Some(points);
         };
+        let crossings = crossings.map(|(_, crossing)| crossing);
+        let allowance = crossing_allowance(*center, radius, crossings.map(FinitePoint2::get));
         let chord = FinitePoint2::new(start).zip(FinitePoint2::new(end));
-        for (_, crossing) in crossings {
+        for crossing in crossings {
             let point = crossing.get();
             if chord.is_some_and(|(start, end)| {
-                point_segment_distance(crossing, start, end) <= EPS_CROSSING * radius
-            }) && (gap(point, *center) - radius).abs() <= EPS_CROSSING * radius
+                point_segment_distance(crossing, start, end) <= allowance
+            }) && (gap(point, *center) - radius).abs() <= allowance
                 && on_arc(point)
                 && !points.contains(&Some(point))
             {
@@ -419,6 +428,23 @@ fn chord_ray_winding(point: Point2, start: Point2, end: Point2) -> i32 {
     }
 }
 
+/// The distance from a line and from a circle within which their computed
+/// `crossings` lie on both.
+///
+/// The rounding of the coordinates counts only where the line enters the circle
+/// deeper than a tangent can by the rounding of its inputs. The square of the
+/// half chord is at most twice the product of the radius and that depth.
+fn crossing_allowance(center: Point2, radius: f64, [first, second]: [Point2; 2]) -> f64 {
+    let own = EPS_CROSSING * radius;
+    let from_origin = center.u.portable_hypot(center.v);
+    let half_chord = 0.5 * gap(first, second) / radius;
+    if half_chord * half_chord > 2.0 * EPS_CROSSING * (from_origin / radius) {
+        EPS_COORDINATE_SUM.mul_add(from_origin, own)
+    } else {
+        own
+    }
+}
+
 fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
@@ -504,6 +530,7 @@ pub fn counterclockwise_sweep(start: f64, end: f64) -> f64 {
 /// than a correction. A projection outside the interval is not an error: it
 /// states that the point projects beyond an end, and the nearest point of the
 /// line is then that end.
+#[inline]
 pub fn point_chord_distance(point: Point2, (start, end): (Point2, Point2)) -> f64 {
     const SAFE_BOUND: f64 = 1.0e100;
     const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
@@ -530,6 +557,12 @@ pub fn point_chord_distance(point: Point2, (start, end): (Point2, Point2)) -> f6
             }
         }
     }
+    point_chord_distance_slow(point, start, end)
+}
+
+#[cold]
+#[inline(never)]
+fn point_chord_distance_slow(point: Point2, start: Point2, end: Point2) -> f64 {
     let Some(parameter) = line_projection_parameter(start, end, point) else {
         return gap(point, start).min(gap(point, end));
     };

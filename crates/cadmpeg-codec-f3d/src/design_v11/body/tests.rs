@@ -303,30 +303,23 @@ impl Document {
     ) -> Self {
         let ordinal = self.parameters.len();
         self.parameters.push(DesignParameter {
-            id: cadmpeg_ir::design::ids::ParameterId::mint(format!(
-                "f3d:model:parameter#{ordinal}"
-            ))
-            .unwrap(),
-            scope: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
             owner: Some(ParameterOwner::Feature(self.id())),
-            position: None,
-            name: None,
             kind: Some(kind),
-            unit: None,
-            definition: ParameterDefinition::Unset,
             value: Some(value),
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: NativeOptions::new(),
             source_settings: BTreeMap::from([(
                 cadmpeg_ir::codec_name!("f3d:role"),
                 NativeOption::Text(Dimension::Literal(
                     cadmpeg_core::text::NonBlankString::new(role).unwrap(),
                 )),
             )]),
-            native_ref: None,
+            ..DesignParameter::new(
+                cadmpeg_ir::design::ids::ParameterId::mint(format!(
+                    "f3d:model:parameter#{ordinal}"
+                ))
+                .unwrap(),
+                cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
+                ParameterDefinition::Unset,
+            )
         });
         self
     }
@@ -366,11 +359,7 @@ impl Document {
             &self.records,
             &self.ir.model.assets,
             None,
-            (
-                &self.ir.geometry.bodies,
-                &self.ir.geometry.subds,
-                &self.ir.geometry.procedural_surfaces,
-            ),
+            &self.ir.geometry,
             &self.ir.design.features,
         );
         index.body_tails = self.body_tails.clone();
@@ -381,24 +370,20 @@ impl Document {
             ));
         }
         read.tolerances = self.ir.tolerances;
-        read.sketch_components = self.sketch_components.clone();
+        read.sketch_components = self
+            .sketch_components
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let mut features = [Feature {
-            unstated: None,
-            id: self.id(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Combine),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
             component: self.component.clone(),
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(
                 self.records.design_parameter_scopes[0].id.clone(),
             ),
+            ..Feature::new(
+                self.id(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Combine)),
+            )
         }];
         let mut joined = super::super::place::creations(
             &mut features,
@@ -1048,8 +1033,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
         };
         let at = |value| Located { value, offset: 0 };
         *slot = Some(DesignMirrorConstruction {
-            count_record_index: 11,
-            count_offset: 0,
+            count_record_index: Some(at(11)),
             stitch_tolerance: None,
             seed_group_record_index: 20,
             plane_group_record_index: 30,
@@ -1057,6 +1041,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
             plane_scope_record_index: Some(at(73)),
             plane_selection_record_index: None,
             plane: None,
+            plane_frame: None,
             construction_plane_scope: None,
             assumed_plane_scope: None,
             combine: Some(Located {
@@ -1071,10 +1056,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
     let code = F3dLossCode::FeaturePatternFeatureSeedSubstituted;
     for (seed_feature, assumed) in [(None, false), (Some(40), true)] {
         let stated = mirrored(seed_feature);
-        assert_eq!(
-            noted_with(&stated, code, "no earlier feature of the design"),
-            assumed
-        );
+        assert_eq!(noted_with(&stated, code, "scope record 40 "), assumed);
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };
@@ -1110,8 +1092,10 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
             panic!("mirror scope")
         };
         *slot = Some(DesignMirrorConstruction {
-            count_record_index: 11,
-            count_offset: 0,
+            count_record_index: Some(Located {
+                value: 11,
+                offset: 0,
+            }),
             stitch_tolerance: owned.then(|| DesignMirrorStitchTolerance {
                 value: cadmpeg_ir::scalar::PositiveReal::new(0.001).unwrap(),
                 offset: 0,
@@ -1133,6 +1117,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                     )
                 })
                 .flatten(),
+            plane_frame: None,
             construction_plane_scope: None,
             assumed_plane_scope: by_assumption.then_some(
                 cadmpeg_f3d_native::records::feature::mirror::DesignMirrorAssumedPlaneScope {
@@ -1358,6 +1343,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
                 record_indexes: (30..36).collect(),
                 value_offsets: Vec::new(),
                 orientation: None,
+                chain_selection: None,
                 solid_flag: None,
             }),
             sweep_profile: None,

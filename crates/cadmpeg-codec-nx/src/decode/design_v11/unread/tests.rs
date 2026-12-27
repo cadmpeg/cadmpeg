@@ -47,7 +47,11 @@ fn an_unread_operand_is_charged_by_the_label_of_its_operation() {
     let operations = || {
         vec![
             operation("a", "THRU_CURVE", Definition::Loft),
-            operation("b", "CHAMFER", Definition::Chamfer),
+            operation(
+                "b",
+                "CHAMFER",
+                Definition::Chamfer(crate::native::operation::ChamferRecord::default()),
+            ),
             operation("c", "DATUM_AXIS", Definition::Datum(DatumKind::Axis(None))),
             operation(
                 "d",

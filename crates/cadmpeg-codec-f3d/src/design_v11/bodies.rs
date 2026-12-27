@@ -20,6 +20,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use crate::design::feature_project::move_owners::move_parameter_owners;
@@ -85,14 +86,13 @@ pub(super) fn thicken(
         },
     });
     FeatureOperation::Thicken(Box::new(Thicken {
-        faces,
         thickness,
         join: stored
             .and_then(|stored| stored.rounded_corners)
             .map(super::body::offset_join),
         boolean,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Thicken::new(faces)
     }))
 }
 
@@ -156,6 +156,7 @@ fn motion(stored: &DesignMoveOperation, source: &mut Source<'_>) -> Transformati
     Transformation {
         steps: vec![step],
         resolved: fixed,
+        ..Transformation::new()
     }
 }
 
@@ -193,11 +194,8 @@ pub(super) fn assume_references(
 
 fn transform_bodies(bodies: SetSelection, transformation: Transformation) -> FeatureOperation {
     FeatureOperation::TransformBodies(Box::new(TransformBodies {
-        bodies,
-        transformation,
         mode: Some(TransformMode::Move),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..TransformBodies::new(bodies, transformation)
     }))
 }
 
@@ -210,6 +208,15 @@ pub(super) fn move_bodies(
     let motion = motion(stored, source);
     if motion.resolved.is_some() {
         let scope = source.scope;
+        if stored.scope_body_group.is_some()
+            && source.component.is_some()
+            && !source.read.in_root_component(scope)
+        {
+            source.assume(
+                F3dLossCode::FeatureMoveTransformAssumed,
+                "the matrix that the scope stores is read in the coordinates of the component that owns the feature (DR-306)",
+            );
+        }
         let owners = scope
             .reference_members()
             .values()
@@ -338,26 +345,31 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             .chain(stored.further_body_group_record_indices.iter().copied()),
         "the scaled bodies",
     );
-    if stored.matrix_offset.is_some() {
-        let unlisted = source
-            .read
-            .groups(source.scope)
-            .iter()
-            .filter(|group| group.role() == DesignOperandRole::BODIES_A)
-            .map(|group| group.record_index)
-            .filter(|record| {
-                *record != stored.body_group_record_index
-                    && !stored.further_body_group_record_indices.contains(record)
-            })
-            .collect::<Vec<_>>();
-        if !unlisted.is_empty() {
-            source.assume(
-                F3dLossCode::FeatureScaleUnlistedGroupsAssumed,
-                format_args!(
-                    "the body groups {unlisted:?} that the operation does not list are assumed to select the scaled bodies"
-                ),
-            );
-        }
+    let unlisted = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::BODIES_A)
+        .map(|group| group.record_index)
+        .filter(|record| {
+            *record != stored.body_group_record_index
+                && !stored.further_body_group_record_indices.contains(record)
+        })
+        .collect::<Vec<_>>();
+    if !unlisted.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureScaleUnlistedGroupsAssumed,
+            format_args!(
+                "the body groups {unlisted:?} that the operation does not list are assumed to select the scaled bodies"
+            ),
+        );
+    }
+    let resolved = stored.center_position.and_then(|center| {
+        let [x, y, z] = center.value.map(FiniteReal::get);
+        FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
+    });
+    if resolved.is_none() {
+        source.unstated("the position of the center");
     }
     let factor = |value, role, source: &Source<'_>| match source
         .role(role, &ValueKind::Quantity(Quantity::REAL))
@@ -380,13 +392,15 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             frame: None,
         },
     };
-    let resolved = stored.center_position.and_then(|center| {
-        let [x, y, z] = center.value.map(FiniteReal::get);
-        FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
-    });
     let reference =
         ConstructionInput::coincident(source.records([stored.center_record_index], "the center"));
     let center: Construction<_> = Construction::new(vec![reference], resolved);
+    if stored.assumed_layout || !unlisted.is_empty() {
+        source.mark("value.bodies", Exactness::Inferred);
+    }
+    if stored.assumed_layout {
+        source.mark("value.transformation", Exactness::Inferred);
+    }
     transform_bodies(
         bodies,
         Transformation {
@@ -394,28 +408,22 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
                 center: Some(Locus::Point(Box::new(center))),
                 factors: Some(factors),
             }],
-            resolved: None,
+            ..Transformation::new()
         },
     )
 }
 
 pub(super) fn remove_bodies(source: &mut Source<'_>) -> FeatureOperation {
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: bodies(source, "the removed bodies"),
         retain: Some(Retention::DeleteSelected),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteBodies::new(bodies(source, "the removed bodies"))
     }))
 }
 
 fn offset(sets: Vec<OffsetSet>, result: OffsetResult) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {
         sets,
-        result,
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Offset::new(result)
     }))
 }
 
@@ -461,7 +469,13 @@ pub(super) fn offset_faces(
     if distance.is_none() {
         source.unstated("the distance");
     }
-    offset(vec![OffsetSet { faces, distance }], OffsetResult::Move {})
+    offset(
+        vec![OffsetSet {
+            distance,
+            ..OffsetSet::new(faces)
+        }],
+        OffsetResult::Move {},
+    )
 }
 
 pub(super) fn offset_surface(
@@ -495,10 +509,14 @@ pub(super) fn offset_surface(
         source.unstated("the distance");
     }
     offset(
-        vec![OffsetSet { faces, distance }],
+        vec![OffsetSet {
+            distance,
+            ..OffsetSet::new(faces)
+        }],
         OffsetResult::Copy(SheetOutput {
             solid: Some(Solidify::Sheet),
             boolean: Some(Boolean::NewBody),
+            ..SheetOutput::new()
         }),
     )
 }
@@ -521,7 +539,10 @@ pub(super) fn replace_faces(
             if stored.trailing_identity.as_str() != NULL_GUID {
                 source.assume(
                     F3dLossCode::ReplaceFaceIdentityAssumed,
-                    "the trailing identity is assumed not to change the operation (DR-810)",
+                    format_args!(
+                        "the trailing identity {} is assumed not to change the operation (DR-810)",
+                        stored.trailing_identity.as_str()
+                    ),
                 );
             }
         }
@@ -559,10 +580,8 @@ pub(super) fn replace_faces(
         }
     };
     FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces {
-        faces,
-        replacement,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ReplaceFaces::new(faces, replacement)
     }))
 }
 

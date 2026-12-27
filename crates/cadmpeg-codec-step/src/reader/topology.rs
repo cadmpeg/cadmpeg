@@ -12,20 +12,21 @@ use super::{
     entity_type, inherited_attribute, last_reference, listed_pcurves, record_values,
     source_numeric_id, RecordExt, ValueExt,
 };
+use cadmpeg_check::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::eval::foot::pcurve_foot;
+use cadmpeg_ir::eval::foot::{pcurve_foot, FootAxis};
 use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::eval::swept::SweptSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -65,6 +66,7 @@ const EPS_TOPOLOGY_READ_DEGENERATE: f64 = 1.0e-10;
 const EPS_TOPOLOGY_READ_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 mod admissions;
+pub(super) mod outer_bounds;
 mod pcurve_identity;
 pub(super) mod representation_bodies;
 pub(crate) mod roots;
@@ -106,17 +108,7 @@ pub(super) fn retain_noncanonical_face_sources(
             continue;
         };
 
-        let outer_count = info
-            .bounds
-            .iter()
-            .filter(|id| {
-                exchange
-                    .records()
-                    .get(**id)
-                    .is_some_and(|record| record.partial("FACE_OUTER_BOUND").is_some())
-            })
-            .count();
-        if outer_count > 1 {
+        if outer_bounds::count(&info.bounds, exchange) > 1 {
             typed.remove(face_step);
             for id in info.typed.into_iter().chain(info.bounds) {
                 typed.remove(id);
@@ -1325,15 +1317,16 @@ impl LooseWire {
             let (start, end) = edge.curve_vertices();
             used_vertices.extend([start, end]);
             edges.push(Edge {
-                id,
-                carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
-                    edge_id, edge, exchange, losses,
-                )),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     vertex_id(start),
                     vertex_id(end),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    id,
+                    cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
+                        edge_id, edge, exchange, losses,
+                    )),
+                )
             });
         }
         let mut vertices = Vec::new();
@@ -1344,11 +1337,10 @@ impl LooseWire {
             if sources.point_positions.get(vertex.point).is_none() {
                 return Ok(None);
             }
-            vertices.push(Vertex {
-                id: vertex_id(id),
-                point: PointId::from(ids::data(kind!("point"), vertex.point)),
-                tolerance: None,
-            });
+            vertices.push(Vertex::new(
+                vertex_id(id),
+                PointId::from(ids::data(kind!("point"), vertex.point)),
+            ));
         }
         let (source, entity) = (self.source, self.entity);
         let mut refuse = |error: &dyn std::fmt::Display| {
@@ -1614,6 +1606,11 @@ fn build_geometric_set(
             continue;
         };
         let Some(set_type) = entity_type(set, &["GEOMETRIC_SET", "GEOMETRIC_CURVE_SET"]) else {
+            if set.partial("AXIS2_PLACEMENT_3D").is_some()
+                || set.partial("AXIS2_PLACEMENT_2D").is_some()
+            {
+                continue;
+            }
             losses.push(StepLossCode::DecodeWarning.note(format!(
                 "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #{id} skipped non-set member #{set_id}"
             )));
@@ -1697,16 +1694,7 @@ fn build_geometric_set(
                         face_loops
                     }
                 };
-                let face = Face {
-                    id: face_id,
-                    shell: face_shell,
-                    surface,
-                    sense: Sense::Forward,
-                    loops: face_loops,
-                    name: None,
-                    color: None,
-                    tolerance: None,
-                };
+                let face = Face::new(face_id, face_shell, surface, Sense::Forward, face_loops);
                 faces.push(face);
             }
         }
@@ -1744,15 +1732,7 @@ fn build_geometric_set(
             shells.iter().map(|shell| shell.id.clone()).collect(),
         ),
         shells,
-        body: Body {
-            id: body,
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        },
+        body: Body::new(body, BodyKind::Sheet),
     });
     match staged {
         Ok(built) => Ok(Some(built)),
@@ -1820,14 +1800,12 @@ fn curve_bounded_face_loops(
     };
     let support = entity_parameter(record, "CURVE_BOUNDED_SURFACE", 1)
         .and_then(Value::reference)
-        .and_then(|support| {
+        .map(|support| SurfaceId::from(ids::data(kind!("surface"), support)))
+        .filter(|support| {
             sources
                 .index
-                .surfaces(
-                    SurfaceId::from(ids::data(kind!("surface"), support)).as_str(),
-                    cadmpeg_ir::index::StandardIndex,
-                )
-                .and_then(|surface| surface.geometry.solved())
+                .surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_some()
         });
     let implicit_outer = entity_parameter(record, "CURVE_BOUNDED_SURFACE", 3)
         .and_then(Value::logical)
@@ -1844,7 +1822,7 @@ fn curve_bounded_face_loops(
             .records()
             .get(boundary_step)
             .is_some_and(|boundary| boundary.partial("OUTER_BOUNDARY_CURVE").is_some());
-        let area = match support {
+        let area = match support.as_ref() {
             Some(support) => boundary_parameter_area(support, &segments, sources)?,
             None => None,
         };
@@ -1961,10 +1939,32 @@ fn boundary_segments(
 }
 
 fn boundary_parameter_area(
-    support: &SolvedSurfaceGeometry,
+    support_id: &SurfaceId,
     segments: &[BoundarySegment],
     sources: CurveBoundedSources<'_, '_>,
 ) -> Result<Option<f64>, CodecError> {
+    let Some(surface) = sources
+        .index
+        .surfaces(support_id.as_str(), cadmpeg_ir::index::StandardIndex)
+    else {
+        return Ok(None);
+    };
+    let solved = surface.geometry.solved();
+    let periods = solved.map_or_else(
+        || procedural_surface_periods(sources.index, support_id),
+        SolvedSurfaceGeometry::parameter_periods,
+    );
+    let domains = if solved.is_some() {
+        [None, None]
+    } else {
+        surface_selection_parameter_domains(
+            sources.index,
+            support_id,
+            &surface.geometry,
+            sources.ctx,
+        )?
+    };
+    let mut previous_uv: Option<[f64; 2]> = None;
     let mut uvs: Vec<Point2> = Vec::new();
     for segment in segments {
         for step in 0..BOUNDARY_WINDING_SAMPLES {
@@ -1987,14 +1987,22 @@ fn boundary_parameter_area(
                 }
                 Err(_) => return Ok(None),
             };
-            let Some(uv) = cadmpeg_ir::eval::analytic_surface_parameters_solved(support, point)
-            else {
-                return Ok(None);
+            let uv = if let Some(uv) =
+                solved.and_then(|s| cadmpeg_ir::eval::analytic_surface_parameters_solved(s, point))
+            {
+                uv.get()
+            } else {
+                let Some(uv) =
+                    boundary_surface_foot(support_id, domains, point, previous_uv, sources)?
+                else {
+                    return Ok(None);
+                };
+                uv
             };
-            uvs.push(uv.get());
+            previous_uv = Some([uv.u, uv.v]);
+            uvs.push(uv);
         }
     }
-    let periods = support.parameter_periods();
     unwrap_lane(periods, &mut uvs);
     let (Some(first), Some(last)) = (uvs.first(), uvs.last()) else {
         return Ok(None);
@@ -2004,6 +2012,121 @@ fn boundary_parameter_area(
         return Ok(None);
     }
     Ok(polygon_area_twice(&uvs).map(cadmpeg_ir::scalar::FiniteReal::get))
+}
+
+fn procedural_surface_periods(index: &ModelIndex<'_>, surface_id: &SurfaceId) -> [Option<f64>; 2] {
+    match index
+        .procedural_surface_for_surface(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+    {
+        Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => [Some(std::f64::consts::TAU), None],
+        _ => [None, None],
+    }
+}
+
+fn boundary_surface_foot(
+    surface_id: &SurfaceId,
+    domains: [Option<[f64; 2]>; 2],
+    target: Point3,
+    previous: Option<[f64; 2]>,
+    sources: CurveBoundedSources<'_, '_>,
+) -> Result<Option<Point2>, CodecError> {
+    let periods = procedural_surface_periods(sources.index, surface_id);
+    let axes = std::array::from_fn(|axis| match (domains[axis], periods[axis]) {
+        (None, _) => FootAxis::Free,
+        (Some(domain), None) => FootAxis::between(domain),
+        (Some(domain), Some(_)) => FootAxis::around(domain),
+    });
+    let bound = sources.tolerance.max(COINCIDENCE_TOLERANCE);
+    let search = cadmpeg_ir::eval::foot::FootSearch {
+        axes,
+        reach: bound * 0.1,
+        steps: 24,
+        trials: 8,
+    };
+    let eval_jet = |params: [FiniteReal; 2],
+                    _: f64|
+     -> Result<Option<cadmpeg_ir::eval::foot::FootJet<2>>, CodecError> {
+        let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx);
+        let point = match model_surface_point_by_id(
+            admission,
+            sources.index,
+            surface_id,
+            params[0].get(),
+            params[1].get(),
+        ) {
+            Ok(point) => point,
+            Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                return Err(CodecError::ResourceLimit(limit));
+            }
+            Err(_) => return Ok(None),
+        };
+        let partials = match model_surface_partials_by_id(
+            admission,
+            sources.index,
+            surface_id,
+            params[0].get(),
+            params[1].get(),
+        ) {
+            Ok(partials) => Some([partials.du, partials.dv]),
+            Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => {
+                return Err(CodecError::ResourceLimit(limit));
+            }
+            Err(_) => None,
+        };
+        Ok(Some(cadmpeg_ir::eval::foot::FootJet {
+            partials,
+            ..cadmpeg_ir::eval::foot::FootJet::new(point)
+        }))
+    };
+    let try_seed = |seed: [f64; 2]| -> Result<Option<(f64, Point2)>, CodecError> {
+        let (Some(u), Some(v)) = (FiniteReal::new(seed[0]), FiniteReal::new(seed[1])) else {
+            return Ok(None);
+        };
+        let Some(foot) = cadmpeg_ir::eval::foot::surface_foot(&search, target, [u, v], eval_jet)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            foot.distance,
+            Point2::new(foot.parameters[0].get(), foot.parameters[1].get()),
+        )))
+    };
+    if let Some(prev) = previous {
+        if let Some((dist, uv)) = try_seed(prev)? {
+            if dist <= bound {
+                return Ok(Some(uv));
+            }
+        }
+    }
+    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(sources.ctx);
+    let start = match (SweptSurface::of(sources.index, surface_id), domains) {
+        (Some(swept), _) => {
+            finite_or_refusal(swept.seed(admission, sources.index, surface_id, target))?.flatten()
+        }
+        (None, [Some(u), Some(v)]) => {
+            let mut nearest: Option<(f64, [f64; 2])> = None;
+            for step in 0_u8..25 {
+                let at =
+                    |[low, high]: [f64; 2], step: u8| low + (high - low) * f64::from(step) / 4.0;
+                let uv = [at(u, step / 5), at(v, step % 5)];
+                let point =
+                    model_surface_point_by_id(admission, sources.index, surface_id, uv[0], uv[1]);
+                if let Some(point) = finite_or_refusal(point)? {
+                    let distance = point.get().distance(target);
+                    if nearest.is_none_or(|(least, _)| distance < least) {
+                        nearest = Some((distance, uv));
+                    }
+                }
+            }
+            nearest.map(|(_, uv)| uv)
+        }
+        _ => None,
+    };
+    let Some((distance, uv)) = start.map(try_seed).transpose()?.flatten() else {
+        return Ok(None);
+    };
+    Ok((distance <= bound).then_some(uv))
 }
 
 fn stage_boundary_loop(
@@ -2035,11 +2158,9 @@ fn stage_boundary_loop(
             cadmpeg_ir::units::FinitePoint3::new(start)?,
             None,
         ));
-        parts.vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
-            tolerance: None,
-        });
+        parts
+            .vertices
+            .push(Vertex::new(vertex_id.clone(), point_id));
         vertex_ids.push(vertex_id);
     }
     let loop_id = LoopId::from(ids::data(kind!("loop"), key.clone()));
@@ -2056,28 +2177,27 @@ fn stage_boundary_loop(
             (second, first)
         };
         parts.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(segment.curve.clone()),
-                Some(segment.range),
-            )
-            .ok()?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
-            tolerance: None,
+            ..Edge::new(
+                edge_id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::new(
+                    Some(segment.curve.clone()),
+                    Some(segment.range),
+                )
+                .ok()?,
+            )
         });
-        parts.coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_id,
-            radial_next: coedge_id.clone(),
-            sense: if segment.same_sense {
+        parts.coedges.push(Coedge::new(
+            coedge_id.clone(),
+            loop_id.clone(),
+            edge_id,
+            coedge_id.clone(),
+            if segment.same_sense {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
         coedge_ids.push(coedge_id);
     }
     let ring = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new()).ok()?;
@@ -2954,17 +3074,15 @@ fn build_one(
     let mut shells = Vec::new();
     let mut region = Region::new(rid.clone(), bid.clone(), Vec::new());
     let body = Body {
-        id: bid,
-        kind: if solid {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        },
-        transform: None,
         name: name.map(str::to_owned),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(
+            bid,
+            if solid {
+                BodyKind::Solid
+            } else {
+                BodyKind::Sheet
+            },
+        )
     };
     let mut used_v = BTreeSet::<(u64, u64)>::new();
     let mut used_e = BTreeSet::<(u64, u64)>::new();
@@ -3076,31 +3194,7 @@ fn build_one(
             if !shell_forward {
                 face_info.reverse();
             }
-            let outer_bound_count = face_info
-                .bounds
-                .iter()
-                .filter(|bound_step| {
-                    exchange
-                        .records()
-                        .get(**bound_step)
-                        .is_some_and(|bound| bound.partial("FACE_OUTER_BOUND").is_some())
-                })
-                .count();
-            if outer_bound_count > 1 {
-                let note = StepLossCode::FaceMultipleOuterBounds.note(format!(
-                    "face #{face_step} declares {outer_bound_count} FACE_OUTER_BOUND loops; keeping all bound loops in source order without outer/inner classification"
-                ));
-                losses.push(
-                    note.with_provenance(
-                        cadmpeg_ir::SourceProvenance::root(
-                            crate::dialect::registry_ids::FORMAT,
-                            u64_from_index(fr.span.start),
-                        )
-                        .with_tag("face"),
-                    ),
-                );
-            }
-            let multiple_outer_bounds = outer_bound_count > 1;
+            let multiple_outer_bounds = outer_bounds::count(&face_info.bounds, exchange) > 1;
             for claim in face_info.typed {
                 typed.insert(claim);
             }
@@ -3117,9 +3211,9 @@ fn build_one(
                 ));
                 if !implicit_surface_ids.contains(&surface_id) {
                     implicit_surface_ids.insert(surface_id.clone());
-                    surfaces.push(Surface {
-                        id: surface_id.clone(),
-                        geometry: require_carrier(
+                    surfaces.push(Surface::new(
+                        surface_id.clone(),
+                        require_carrier(
                             implicit_face_plane(
                                 &face_info.bounds,
                                 exchange,
@@ -3131,8 +3225,7 @@ fn build_one(
                             CarrierKind::ImplicitFacePlane,
                         )
                         .ok_or(BuildError::Absent)?,
-                        source_object: None,
-                    });
+                    ));
                 }
                 surface_id
             };
@@ -3313,19 +3406,17 @@ fn build_one(
                                 .with_tail(&face_suffix),
                         ));
                         coedge_ids.push(cid.clone());
-                        coedges.push(Coedge {
-                            id: cid.clone(),
-                            owner_loop: lid.clone(),
-                            edge: edge_id.clone(),
-                            radial_next: cid,
-                            sense: if (canonical_start, canonical_end) == (start_point, end_point) {
+                        coedges.push(Coedge::new(
+                            cid.clone(),
+                            lid.clone(),
+                            edge_id.clone(),
+                            cid,
+                            if (canonical_start, canonical_end) == (start_point, end_point) {
                                 Sense::Forward
                             } else {
                                 Sense::Reversed
                             },
-                            pcurves: Vec::new(),
-                            use_curve: None,
-                        });
+                        ));
                         typed.insert(loop_step);
                     }
                     let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(coedge_ids, Vec::new())
@@ -3555,11 +3646,7 @@ fn build_one(
                             Some(interval) => {
                                 PcurveUse::over(pcurve, interval, sense == Sense::Reversed)
                             }
-                            None => Ok(PcurveUse {
-                                pcurve,
-                                isoparametric: None,
-                                parameter_range: None,
-                            }),
+                            None => Ok(PcurveUse::new(pcurve)),
                         };
                         match pcurve_use {
                             Ok(pcurve_use) => pcurve_uses.push(pcurve_use),
@@ -3574,13 +3661,14 @@ fn build_one(
                     }
                     coedge_ids.push(cid.clone());
                     coedges.push(Coedge {
-                        id: cid.clone(),
-                        owner_loop: lid.clone(),
-                        edge: scoped_edge_id(o.edge, id, shell_step, scope_edges, scope_root),
-                        radial_next: cid,
-                        sense,
                         pcurves: pcurve_uses,
-                        use_curve: None,
+                        ..Coedge::new(
+                            cid.clone(),
+                            lid.clone(),
+                            scoped_edge_id(o.edge, id, shell_step, scope_edges, scope_root),
+                            cid,
+                            sense,
+                        )
                     });
                     used_e.insert((shell_step, o.edge));
                     for vertex in [edge.vertices().0, edge.vertices().1] {
@@ -3623,18 +3711,18 @@ fn build_one(
                 None => cadmpeg_ir::topology::FaceLoops::unspecified(inner),
             };
             faces.push(Face {
-                id: fid.clone(),
-                shell: sid.clone(),
-                surface: surface_id,
-                sense: if face_same_sense {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
-                loops: face_loops,
                 name,
-                color: None,
-                tolerance: None,
+                ..Face::new(
+                    fid.clone(),
+                    sid.clone(),
+                    surface_id,
+                    if face_same_sense {
+                        Sense::Forward
+                    } else {
+                        Sense::Reversed
+                    },
+                    face_loops,
+                )
             });
             face_ids.push(fid);
             typed.insert(face_step);
@@ -3642,10 +3730,8 @@ fn build_one(
         let mut component_edges = Vec::new();
         let mut component_edge = |id, start, end| {
             component_edges.push(Edge {
-                id,
-                carrier: EdgeCarrier::Free,
                 ends: Some(EdgeEnds::new(start, end)),
-                tolerance: None,
+                ..Edge::new(id, EdgeCarrier::Free)
             });
         };
         for (_, edge_id) in used_e.range((shell_step, 0)..=(shell_step, u64::MAX)) {
@@ -3743,15 +3829,16 @@ fn build_one(
         .ok_or(BuildError::Absent)?;
         let (start, end) = e.curve_vertices();
         edges.push(Edge {
-            id: scoped_edge_id(edge_id, id, shell_step, scope_edges, scope_root),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
-                edge_id, e, exchange, losses,
-            )),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 scoped_vertex_id(start, id, shell_step, scope_edges, scope_root),
                 scoped_vertex_id(end, id, shell_step, scope_edges, scope_root),
             )),
-            tolerance: None,
+            ..Edge::new(
+                scoped_edge_id(edge_id, id, shell_step, scope_edges, scope_root),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(edge_curve_id_reported(
+                    edge_id, e, exchange, losses,
+                )),
+            )
         });
     }
     for ((shell_step, edge_identity), (start, end)) in poly_edges {
@@ -3771,17 +3858,18 @@ fn build_one(
         .ok_or(BuildError::Absent)?;
         curves.push(curve);
         edges.push(Edge {
-            id: edge_identity,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, length]))
-                .map_err(|_| {
-                    note_failure(failure, start, CarrierKind::PolyLoopPointCarrier);
-                    BuildError::Absent
-                })?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 scoped_poly_vertex_id(start, id, shell_step, scope_edges, scope_root),
                 scoped_poly_vertex_id(end, id, shell_step, scope_edges, scope_root),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge_identity,
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, length]))
+                    .map_err(|_| {
+                        note_failure(failure, start, CarrierKind::PolyLoopPointCarrier);
+                        BuildError::Absent
+                    })?,
+            )
         });
     }
     for (shell_step, vertex_id) in used_v {
@@ -3799,11 +3887,10 @@ fn build_one(
             CarrierKind::VertexPoint,
         )
         .ok_or(BuildError::Absent)?;
-        vertices.push(Vertex {
-            id: scoped_vertex_id(vertex_id, id, shell_step, scope_edges, scope_root),
-            point: PointId::from(ids::data(kind!("point"), v.point)),
-            tolerance: None,
-        });
+        vertices.push(Vertex::new(
+            scoped_vertex_id(vertex_id, id, shell_step, scope_edges, scope_root),
+            PointId::from(ids::data(kind!("point"), v.point)),
+        ));
         typed.insert(vertex_id);
     }
     for (shell_step, point_id) in poly_points {
@@ -3814,11 +3901,10 @@ fn build_one(
             CarrierKind::PolyVertexPoint,
         )
         .ok_or(BuildError::Absent)?;
-        vertices.push(Vertex {
-            id: scoped_poly_vertex_id(point_id, id, shell_step, scope_edges, scope_root),
-            point: PointId::from(ids::data(kind!("point"), point_id)),
-            tolerance: None,
-        });
+        vertices.push(Vertex::new(
+            scoped_poly_vertex_id(point_id, id, shell_step, scope_edges, scope_root),
+            PointId::from(ids::data(kind!("point"), point_id)),
+        ));
         typed.insert(point_id);
     }
     radial_rings::link(&mut coedges);
@@ -4050,14 +4136,12 @@ fn poly_segment_curve(
     let direction = UnitVector3::normalized(end.vector_from(start))?;
     let origin = cadmpeg_ir::units::FinitePoint3::new(start)?;
     Some((
-        cadmpeg_ir::geometry::Curve {
+        cadmpeg_ir::geometry::Curve::new(
             id,
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(origin, direction),
             )),
-            parameter_range: None,
-            source_object: None,
-        },
+        ),
         length,
     ))
 }
@@ -4206,23 +4290,8 @@ fn implicit_face_plane(
     {
         return None;
     }
-    let mut u_axis = None;
-    let mut u_axis_norm = 0.0;
-    for axis in [
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-    ] {
-        let projected = axis - normal.as_raw().scale(axis.dot(*normal.as_raw()));
-        let norm = projected.norm();
-        if norm > u_axis_norm {
-            u_axis_norm = norm;
-            u_axis = UnitVector3::normalized(projected);
-        }
-    }
-    let u_axis = u_axis?;
     let origin = cadmpeg_ir::units::FinitePoint3::new(origin)?;
-    let frame = OrthonormalFrame3::from_units(normal, u_axis)?;
+    let frame = OrthonormalFrame3::from_units(normal, normal.derived_reference())?;
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
     )))
@@ -4408,7 +4477,7 @@ fn select_associated_pcurve(
         let middle = || edge_middle(ctx, index, exchange, edge, witness);
         pcurve_interval_of_edge(ctx, index, &surface_id, geometry, witness, middle, &seeds)?
     };
-    let is_proved = edge
+    let is_proved = match edge
         .curve()
         .and_then(|curve| curve_carrier_record(curve, exchange))
         .and_then(|curve| {
@@ -4416,10 +4485,21 @@ fn select_associated_pcurve(
                 ids::data(kind!("curve"), curve).as_str(),
                 cadmpeg_ir::index::StandardIndex,
             )
-        })
-        .is_some_and(|curve| {
-            pcurve_identity::is_curve(&surface.geometry, geometry, &curve.geometry, bound)
-        });
+        }) {
+        Some(curve) => pcurve_identity::is_curve_in_model(
+            &pcurve_identity::PcurveModelProof {
+                index,
+                surface_id: &surface_id,
+                surface: &surface.geometry,
+                pcurve: geometry,
+                pcurve_ends: [endpoint.start_parameter, endpoint.end_parameter],
+                curve: &curve.geometry,
+                bound,
+            },
+            ctx,
+        )?,
+        None => false,
+    };
     Ok(SelectedPcurve {
         id: candidate,
         curve_interval,

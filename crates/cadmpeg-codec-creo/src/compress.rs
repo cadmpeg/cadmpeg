@@ -2,11 +2,73 @@
 //! Bounded decoder for the historical Unix `compress` (`.Z`) LZW stream.
 
 use crate::layout::unix_compress_header as unix_compress;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec};
+use cadmpeg_core::decode::{
+    u64_from_index, DecodeContext, ExpandSpec, LimitScope, ResourceDimension, ResourceLimit,
+};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::Cause;
+
+pub(crate) const UNIX_COMPRESS_MAGIC: &[u8] = &unix_compress::MAGIC_VALUE;
 
 const BLOCK_MODE: u8 = 0x80;
 const CLEAR: u16 = 256;
+
+// resource-cap: MAX_EXPANDED_SECTION = 2
+const MAX_EXPANDED_SECTION: usize = 256 * 1024 * 1024;
+
+pub(crate) struct SectionExpansionLoss {
+    pub(crate) section_offset: usize,
+    pub(crate) message: String,
+    pub(crate) cause: Cause,
+}
+
+impl SectionExpansionLoss {
+    pub(crate) fn omitted(
+        name: &str,
+        section_offset: usize,
+        payload_offset: usize,
+        payload: &[u8],
+        (cause, reason): (Cause, String),
+    ) -> Self {
+        let stored = payload.len();
+        Self {
+            section_offset,
+            message: format!(
+                "section `{name}` at offset {payload_offset}, {stored} stored bytes: \
+                 {reason}; expansion omitted; source bytes retained"
+            ),
+            cause,
+        }
+    }
+}
+
+/// Expands the Unix-compress `payload` of one section. The inner error is the
+/// reason to keep the stored bytes instead.
+pub(crate) fn expand_lzw_section(
+    ctx: &DecodeContext<'_>,
+    payload: &[u8],
+    expected_length: Option<usize>,
+) -> Result<Result<Vec<u8>, (Cause, String)>, CodecError> {
+    let refusal = match ctx.run_part(|| decode(ctx, payload, expected_length))? {
+        Ok(Some(expanded)) => return Ok(Ok(expanded)),
+        Ok(None) => (
+            Cause::Unreadable,
+            "invalid or incomplete LZW framing".to_owned(),
+        ),
+        Err(CodecError::Malformed(reason)) => (Cause::Unreadable, reason),
+        Err(CodecError::ResourceLimit(limit)) => {
+            let expansion = expected_length.map_or("expansion".to_owned(), |length| {
+                format!("declared expansion of {length} bytes")
+            });
+            (
+                Cause::Undecoded,
+                format!("{expansion} exceeds the limit of {} bytes", limit.limit),
+            )
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Err(refusal))
+}
 
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
@@ -26,6 +88,7 @@ pub(crate) fn decode(
     if !(9..=16).contains(&max_bits) || flags & !(BLOCK_MODE | 0x1f) != 0 {
         return Ok(None);
     }
+    admit_length(expected_length.unwrap_or(0))?;
     let block_mode = flags & BLOCK_MODE != 0;
     let dictionary_limit = 1usize << max_bits;
     let mut output = ctx.begin_expand(expected_length.map_or(ExpandSpec::Unknown, |length| {
@@ -87,6 +150,7 @@ pub(crate) fn decode(
                     "Creo LZW expansion exceeds its TOC length",
                 ));
             }
+            admit_length(written)?;
             output.write(&[final_byte])?;
             continue;
         }
@@ -130,6 +194,7 @@ pub(crate) fn decode(
                 "Creo LZW expansion exceeds its TOC length",
             ));
         }
+        admit_length(next_written)?;
         output.write(&[final_byte])?;
         stack.reverse();
         output.write(&stack)?;
@@ -158,6 +223,21 @@ pub(crate) fn decode(
         ));
     }
     output.finalize_owned().map(Some)
+}
+
+fn admit_length(length: usize) -> Result<(), CodecError> {
+    if length <= MAX_EXPANDED_SECTION {
+        return Ok(());
+    }
+    Err(ResourceLimit::budget_exceeded(
+        ResourceDimension::DecompressedBytes,
+        u64_from_index(MAX_EXPANDED_SECTION),
+        0,
+        u64_from_index(length),
+        "creo LZW section",
+    )
+    .with_scope(LimitScope::Part)
+    .into())
 }
 
 struct CodeReader<'a> {
@@ -287,6 +367,16 @@ mod tests {
                 Some(b"ABC".to_vec())
             );
         });
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        policy.limits.max_decompressed_bytes_per_expand = 2;
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
+                .expect("small compressed input is admitted");
+        assert!(matches!(
+            super::decode(&ctx, &stream, None),
+            Err(cadmpeg_core::CodecError::ResourceLimit(limit)) if limit.limit == 2
+        ));
     }
 
     #[test]

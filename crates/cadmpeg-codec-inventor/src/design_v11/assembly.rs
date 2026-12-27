@@ -28,10 +28,7 @@ fn occurrence_index<T>(ir: &CadIr, value: impl Fn(&Occurrence) -> T) -> HashMap<
         let Ok(id) = key.parse::<u32>() else {
             continue;
         };
-        index
-            .entry(id)
-            .and_modify(|entry| *entry = None)
-            .or_insert_with(|| Some(value(occurrence)));
+        cadmpeg_core::decode::insert_unique_with(&mut index, id, || Some(value(occurrence)));
     }
     index
 }
@@ -136,7 +133,7 @@ pub(crate) fn stateless_history(
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
     super::omissions::charge(
-        token,
+        (&ctx.policy().limits, token),
         ir,
         reads,
         (results, bodies),
@@ -312,7 +309,7 @@ mod tests {
         let curve = ReadEntity {
             id: entity.clone(),
             sketch: sketch.clone(),
-            construction: false,
+            construction: Some(false),
             native_ref: None,
             endpoint_refs: Vec::new(),
             curve: ReadCurve::geometric(PlanarCurve::Line {
@@ -354,7 +351,7 @@ mod tests {
             entities: vec![curve],
             open_entities: Vec::new(),
             constraints: vec![constraint],
-            projected_edges: Vec::new(),
+            ..SketchReads::EMPTY
         };
         let mut ir = crate::test_support::root_part_ir();
         ir.model.product_definitions[0].kind =
@@ -424,7 +421,7 @@ mod tests {
         losses.clear();
         super::super::omissions::charge_unprojected(&ir, input, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
-        let errors = cadmpeg_ir::validate::validate_neutral(&ir)
+        let errors = cadmpeg_check::validate::validate_neutral(&ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -514,7 +511,7 @@ mod tests {
             cadmpeg_ir::units::UnitVector3::Z_AXIS
         );
         assert_eq!(plane_ir.design.sketches[0].id, sketch);
-        let errors = cadmpeg_ir::validate::validate_neutral(&plane_ir)
+        let errors = cadmpeg_check::validate::validate_neutral(&plane_ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -654,7 +651,7 @@ mod tests {
         assert_eq!(ir.design.scopes.len(), 1);
         assert!(ir.design.scopes[0].roots.is_empty());
         assert_eq!(ir.design.parameters.len(), 4);
-        let errors = cadmpeg_ir::validate::validate_neutral(&ir)
+        let errors = cadmpeg_check::validate::validate_neutral(&ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -823,7 +820,7 @@ mod tests {
         )
         .expect("projection");
         let design_errors = |ir: &CadIr| {
-            cadmpeg_ir::validate::validate_neutral(ir)
+            cadmpeg_check::validate::validate_neutral(ir)
                 .expect("validation")
                 .findings
                 .into_iter()

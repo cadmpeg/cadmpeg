@@ -4,10 +4,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::outputs::unstated_outputs;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
@@ -73,7 +74,7 @@ fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
 }
 
 pub(crate) fn charge(
-    token: NativeToken,
+    (limits, token): (&ResourceLimits, NativeToken),
     ir: &CadIr,
     reads: Reads<'_>,
     (results, bodies): (&[FeatureResult], &HashMap<String, BodyId>),
@@ -89,17 +90,14 @@ pub(crate) fn charge(
         })
     };
     ir.evaluation_resolver().resolve_each(
-        &cadmpeg_core::decode::ResourceLimits::default(),
+        limits,
         |evaluation| {
-            matches!(
-                &evaluation.of,
-                Evaluated::State(Position::After(Member::Feature(feature))) if holds_result(feature)
-            )
+            let after = evaluation.of.state().and_then(Position::feature);
+            after.is_some_and(holds_result)
         },
         |index, result| {
-            if let (Ok(state), Evaluated::State(Position::After(Member::Feature(feature)))) =
-                (result, &ir.design.evaluations[index].of)
-            {
+            let after = ir.design.evaluations[index].of.state();
+            if let (Ok(state), Some(feature)) = (result, after.and_then(Position::feature)) {
                 for body in &state.records().bodies {
                     results_held.insert((body.id.clone(), feature.clone()));
                 }
@@ -121,6 +119,15 @@ pub(crate) fn charge(
         .into_iter()
         .flatten()
         .map(cadmpeg_ir::native::NativeRecord::id)
+        .collect::<HashSet<_>>();
+    let body_records = ir
+        .native
+        .own(token)
+        .and_then(|namespace| namespace.arenas().get("pm_dc_kernel_entity_links"))
+        .into_iter()
+        .flatten()
+        .map(cadmpeg_ir::native::NativeRecord::id)
+        .chain(properties.iter().copied())
         .collect::<HashSet<_>>();
     let mut picked = HashSet::new();
     for (node, operation) in reads.nodes.stated() {
@@ -150,7 +157,7 @@ pub(crate) fn charge(
         let missing_members = result
             .bodies
             .iter()
-            .any(|body| !properties.contains(body.as_str()))
+            .any(|body| !body_records.contains(body.as_str()))
             || result
                 .edges
                 .iter()

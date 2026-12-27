@@ -54,7 +54,8 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace_any("rhino").is_some());
 }
@@ -611,6 +612,31 @@ fn mesh_subd_proxy_future_payload_retains_parent_mesh_record() {
 }
 
 #[test]
+fn the_stored_states_of_a_mesh_are_no_content() {
+    let archive = ArchiveVersion::V5;
+    let decode_with = |states: [u8; 3]| {
+        let mut payload = support::mesh_payload(3, 5, false, true);
+        let at = payload.len() - states.len();
+        payload[at..].copy_from_slice(&states);
+        let mesh = object_record_with_payload(archive, 0x20, MESH_CLASS, &payload);
+        let result = decode(support::archive_writer("50", 202_608_010, &[mesh]));
+        assert_valid(&result);
+        assert_eq!(result.ir().model.tessellations.len(), 1);
+        assert!(
+            !result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::ObjectDecodeDiagnostic.kind()
+            }),
+            "{states:?}"
+        );
+        result.ir().model.tessellations.clone()
+    };
+    let unset = decode_with([0, 0, 0]);
+    for states in [[1, 1, 1], [2, 2, 2], [1, 2, 3], [0xff, 4, 9]] {
+        assert_eq!(decode_with(states), unset, "{states:?}");
+    }
+}
+
+#[test]
 fn brep_nested_mesh_userdata_future_payload_retains_parent_record() {
     let archive = ArchiveVersion::V5;
     let future_ngon_payload = crc_chunk(
@@ -1039,8 +1065,8 @@ fn decode_counts(path: &Path) -> Option<(u64, usize, usize)> {
             eprintln!("  {}: {}", loss.code, loss.message);
         }
     }
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| !matches!(
             finding.severity,

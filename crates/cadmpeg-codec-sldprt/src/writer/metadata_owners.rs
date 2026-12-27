@@ -9,6 +9,7 @@ use cadmpeg_ir::Annotations;
 
 use super::{Held, Unwritten};
 use crate::container::ContainerScan;
+use crate::sole::sole;
 use crate::SourceRecord;
 
 #[derive(Debug, Default)]
@@ -94,11 +95,7 @@ pub(super) fn metadata_owners(
 }
 
 fn named_member_holds(scan: &ContainerScan<'_>, stream: &str, bytes: &[u8]) -> bool {
-    let mut members = scan
-        .sections()
-        .filter(|section| section.source_stream().as_str() == stream);
-    matches!(
-        (members.next(), members.next()),
-        (Some(member), None) if member.name() == Some(stream) && member.payload() == bytes
-    )
+    let members = scan.sections();
+    sole(members.filter(|section| section.source_stream().as_str() == stream))
+        .is_some_and(|member| member.name() == Some(stream) && member.payload() == bytes)
 }

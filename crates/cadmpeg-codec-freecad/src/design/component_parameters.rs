@@ -14,7 +14,8 @@ use super::cell_content::formula::{self, Reference};
 use super::cell_content::{self, CellContent};
 use super::names::Names;
 use super::stored::{StoredParameter, StoredValue};
-use super::{design_identity_text, feature_id, is_feature_object, property};
+use super::{design_identity_text, feature_id, is_feature_object};
+use crate::native::property;
 use crate::native::{ObjectRecord, PropertyBody, PropertyRecord};
 
 struct Component<'a> {
@@ -27,6 +28,7 @@ fn component<'a>(
     owned: &[&'a PropertyRecord],
     path: &[&str],
     bound: bool,
+    link_label: bool,
 ) -> Option<Component<'a>> {
     let source = property(owned, path.first()?)?;
     let matrix = || Some(crate::placement::placement_matrix_unreported(source)?.rows());
@@ -44,7 +46,7 @@ fn component<'a>(
             (StoredValue::Boolean(value), text.to_owned())
         }
         [_] if dynamic => dynamic_component(source)?,
-        [_] if bound && source.type_name == "App::PropertyString" => {
+        [_] if (bound || link_label) && source.type_name == "App::PropertyString" => {
             let text = crate::facts::attribute(source, "String")?;
             (StoredValue::String(text.to_owned()), text.to_owned())
         }
@@ -142,6 +144,7 @@ struct Need<'a> {
     object: &'a ObjectRecord,
     path: Vec<String>,
     binding: Option<(&'a str, &'a str)>,
+    link_label: bool,
 }
 
 #[derive(Default)]
@@ -156,6 +159,7 @@ impl<'a> Wanted<'a> {
         object: &'a ObjectRecord,
         path: Vec<String>,
         binding: Option<(&'a str, &'a str)>,
+        link_label: bool,
     ) {
         let next = self.needs.len();
         let position = *self
@@ -167,10 +171,12 @@ impl<'a> Wanted<'a> {
                 object,
                 path,
                 binding,
+                link_label,
             });
         } else {
-            let known = &mut self.needs[position].binding;
-            *known = known.or(binding);
+            let need = &mut self.needs[position];
+            need.binding = need.binding.or(binding);
+            need.link_label |= link_label;
         }
     }
 
@@ -188,17 +194,19 @@ impl<'a> Wanted<'a> {
             let Reference::Path(path) = reference else {
                 continue;
             };
-            let Some(named) = names
-                .resolve(owner, path)
-                .filter(|named| is_feature(named.object))
-            else {
+            let Some(named) = names.resolve(owner, path) else {
                 continue;
             };
+            let link_label = !named.links.is_empty()
+                && matches!(named.rest, [name] if name == "Label" || name == "Label2");
+            if !link_label && !is_feature(named.object) {
+                continue;
+            }
             if let [quantity @ .., last] = named.rest {
                 if last == "Value" {
-                    self.add(named.object, quantity.to_vec(), None);
+                    self.add(named.object, quantity.to_vec(), None, false);
                 }
-                self.add(named.object, named.rest.to_vec(), None);
+                self.add(named.object, named.rest.to_vec(), None, link_label);
             }
         }
     }
@@ -217,12 +225,14 @@ pub(super) fn append<'a>(
             .map_or(&[][..], Vec::as_slice)
     };
     let is_feature = |object: &ObjectRecord| is_feature_object(object, properties_by_owner);
-    let is_legacy_draft_array = |object: &ObjectRecord| {
-        object.type_name == "Part::FeaturePython"
-            && owned(object)
+    let is_array_without_feature = |object: &ObjectRecord| {
+        let owned = owned(object);
+        (object.type_name == "Part::FeaturePython"
+            && owned
                 .iter()
                 .filter(|property| property.name == "Proxy")
-                .any(|proxy| proxy.is_python_class("Draft", "_Array"))
+                .any(|proxy| proxy.is_python_class("Draft", "_Array")))
+            || crate::product::copies::is_draft_path_array(object, owned)
     };
     let mut existing = HashSet::<ParameterId>::new();
     let mut existing_owned = HashSet::<(FeatureId, String)>::new();
@@ -241,7 +251,7 @@ pub(super) fn append<'a>(
     for object in objects.iter().filter(|object| {
         is_feature(object)
             || body_members.contains_key(object.id().as_str())
-            || is_legacy_draft_array(object)
+            || is_array_without_feature(object)
     }) {
         if super::is_spreadsheet(&object.type_name) {
             for text in cells.get(&feature_id(object)?).into_iter().flatten() {
@@ -259,13 +269,19 @@ pub(super) fn append<'a>(
                 object,
                 binding.path.split('.').map(str::to_owned).collect(),
                 Some((engine.id.as_str(), expression)),
+                false,
             );
             wanted.add_references(object, expression, names, is_feature);
         }
     }
     for need in wanted.needs {
         let path = need.path.iter().map(String::as_str).collect::<Vec<_>>();
-        let Some(component) = component(owned(need.object), &path, need.binding.is_some()) else {
+        let Some(component) = component(
+            owned(need.object),
+            &path,
+            need.binding.is_some(),
+            need.link_label,
+        ) else {
             continue;
         };
         let owned_by_feature =

@@ -101,16 +101,12 @@ impl ExtrudeTravel {
         }
     }
 
-    pub(crate) fn follows_profile_plane(&self) -> bool {
-        let follows =
-            |end: &TravelEnd| !matches!(end, TravelEnd::Faces { .. } | TravelEnd::ThroughAll);
-        matches!(
-            self.start,
-            TravelStart::ProfilePlane | TravelStart::Offset(_)
-        ) && match &self.sides {
-            TravelSides::Two(first, second) => follows(first) || follows(second),
-            TravelSides::Symmetric(end) => follows(end),
-            TravelSides::One(_) | TravelSides::Unread => true,
+    /// How far the two ends are apart, where each side is a distance.
+    pub(crate) fn distance(&self) -> Option<f64> {
+        match &self.sides {
+            TravelSides::One(end) | TravelSides::Symmetric(end) => end.length(),
+            TravelSides::Two(first, second) => Some(first.length()? + second.length()?),
+            TravelSides::Unread => None,
         }
     }
 

@@ -5,7 +5,11 @@ use cadmpeg_test_support::bytes::{put_u16, put_u32};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureOperation};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_test_support::design::bare_feature;
 
 use crate::SolidEdgeCodec;
 
@@ -859,6 +863,20 @@ pub(crate) struct Slots {
     pub(crate) angle: Slot,
 }
 
+/// A document with these features in the active state and nothing else.
+pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperation)>) -> CadIr {
+    let mut ir = CadIr::empty();
+    ir.design.features.extend(
+        features
+            .into_iter()
+            .map(|(object, operation)| DesignFeature {
+                suppressed: Some(Dimension::Literal(false)),
+                ..bare_feature(crate::feature_list::feature_id(object), operation)
+            }),
+    );
+    ir
+}
+
 const SLOT_OBJECT: u32 = 400;
 pub(crate) const EXTENT_SET: u32 = 100;
 
@@ -1421,6 +1439,7 @@ fn slotted_document(
                 length,
             } => {
                 let mut bytes = proxy_geometry_prefix();
+                bytes[1..5].copy_from_slice(&1_u32.to_le_bytes());
                 bytes.push(3);
                 for value in start.iter().chain(direction.iter()) {
                     bytes.extend_from_slice(&value.to_le_bytes());
@@ -1444,6 +1463,9 @@ fn slotted_document(
                         bytes.extend_from_slice(&value.to_le_bytes());
                     }
                 }
+                if !edges.is_empty() {
+                    bytes[1..5].copy_from_slice(&u32::try_from(edges.len()).unwrap().to_le_bytes());
+                }
                 Some(Object {
                     id,
                     form: 19,
@@ -1451,12 +1473,17 @@ fn slotted_document(
                     body: bytes,
                 })
             }
-            Dress::Spline { poles, knots } => Some(Object {
-                id,
-                form: 19,
-                flags: 0,
-                body: spline_edge_record(0, poles, knots),
-            }),
+            Dress::Spline { poles, knots } => {
+                let mut body = 1_u32.to_le_bytes().to_vec();
+                body.extend_from_slice(&[0_u8; 5]);
+                body.extend(spline_edge_record(0, poles, knots));
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body,
+                })
+            }
             Dress::Vertex(point) => {
                 let mut bytes = proxy_geometry_prefix();
                 for value in point {
@@ -1553,12 +1580,12 @@ pub(crate) use assembly::{
     assembly_document, assembly_document_with_list, assembly_document_with_names,
     assembly_document_with_relation_classes, assembly_document_with_relations,
     assembly_document_with_structure, assembly_document_with_table, assembly_pattern_document,
-    assembly_pattern_document_named, assembly_with_embedded_document, assembly_with_embedded_files,
-    document_of, family_document, family_document_with_streams, family_info, link_stream,
-    member_table, member_table_of, member_table_with_replacements, plane_pick_bytes,
-    relation_list_body, structure_entry, structure_items, structure_node, structure_stream,
-    words_bytes, AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec, OccurrenceSpec,
-    RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
+    assembly_pattern_document_named, assembly_streams, assembly_with_embedded_document,
+    assembly_with_embedded_files, document_of, family_document, family_document_with_streams,
+    family_info, link_stream, member_table, member_table_of, member_table_with_replacements,
+    plane_pick_bytes, relation_list_body, structure_entry, structure_items, structure_node,
+    structure_stream, words_bytes, AssemblyPatternSpec, BodyCopySpec, CopySpec, MemberSpec,
+    OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;
@@ -1667,12 +1694,12 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 
 mod partitions;
 pub(crate) use partitions::{
-    body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
-    general_acorn_and_wire_partition, intersection_swept_support_partition, older_body_entry,
-    role_partition, role_partition_with_identifier, solid_with_cavity_partition, sphere_partition,
-    spun_partition, swept_ring_partition, two_solid_regions_partition, two_sphere_bodies_partition,
-    uncarried_ring_partition, uncarried_swept_ring_partition, wire_members_partition,
-    AcornVertexCase,
+    body_entry, carrier_partition, construction_tolerant_partition, cube_partition, disc_partition,
+    edge_sp_partition, general_acorn_and_wire_partition, intersection_swept_support_partition,
+    older_body_entry, project_partition, relinked, role_partition, role_partition_with_identifier,
+    solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
+    two_solid_regions_partition, two_sphere_bodies_partition, uncarried_ring_partition,
+    uncarried_swept_ring_partition, wire_members_partition, AcornVertexCase,
 };
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
@@ -1759,6 +1786,21 @@ pub(crate) fn body_record(
     bytes
 }
 
+/// A record of a live section: a name in place of the creator.
+pub(crate) fn live_section_record(body: u32, style: u32, name: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0_u8, 0x80, 2, 0x84];
+    bytes.extend(0x24_u32.to_le_bytes());
+    bytes.extend(body.to_le_bytes());
+    bytes.extend(style.to_le_bytes());
+    bytes.push(2);
+    bytes.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
+    bytes.extend(name);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(10_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes
+}
+
 /// A `CLSID_JMPartOwner` object, frame included, with `entries` table entries,
 /// at least one (§12.3).
 pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
@@ -1773,10 +1815,27 @@ pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
+/// The object cluster of a document whose one object is a `CLSID_JMPartOwner`
+/// with these body records.
+pub(crate) fn owner_streams(records: &[Vec<u8>]) -> Vec<(&'static str, Vec<u8>)> {
+    let (cluster, map) = cluster_and_map(&[Object {
+        id: 50,
+        form: 0,
+        flags: 0,
+        body: part_owner_bodies(1, records)[8..].to_vec(),
+    }]);
+    vec![
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMclustertable", cluster_table(&[0])),
+        ("PSMtypetable", type_table(&["CLSID_JMPartOwner"], &[])),
+    ]
+}
+
 pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
     let mut ir = result.ir().clone();
     ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
+    cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
         .into_iter()

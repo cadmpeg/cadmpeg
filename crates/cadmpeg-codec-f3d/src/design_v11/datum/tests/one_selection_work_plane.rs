@@ -303,11 +303,10 @@ fn add_sketch(
     document.records.design_sketch_placements.push(placement);
     let normal = Vector3::from(x_axis).cross(Vector3::from(y_axis));
     let owner = document.id();
-    document.sketches.records.push(Sketch {
-        id: sketch.clone(),
+    document.sketches.records.push(Sketch::new(
+        sketch.clone(),
         owner,
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
+        SketchPlane::Placed(Box::new(Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
@@ -318,18 +317,10 @@ fn add_sketch(
                 y_axis: unit(y_axis),
                 z_axis: UnitVector3::normalized(normal).unwrap(),
             }),
-            resolved_in: BTreeMap::default(),
+            resolved_in: std::collections::BTreeMap::default(),
         })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
-    });
+        SketchSolve::new(cadmpeg_ir::design::evaluation::EvaluationStatus::Current),
+    ));
     let native = "f3d:Design/BulkStream.dat:sketch-curve-identity#1".to_owned();
     document
         .records
@@ -358,16 +349,9 @@ fn add_sketch(
         });
     let entity = SketchEntityId::mint("f3d:model:sketch-entity#11".to_owned()).unwrap();
     document.sketches.entities.push(SketchEntity {
-        id: entity.clone(),
-        sketch,
-        definition: EntityDefinition::Free(curve),
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
         native_ref: cadmpeg_ir::native::native_record_id(native),
+        ..SketchEntity::new(entity.clone(), sketch, EntityDefinition::Free(curve))
     });
     entity
 }
@@ -602,9 +586,13 @@ fn add_origin_types(document: &mut Document) {
     }
 }
 
+/// Add the `WorkAxis` scope at `record` that references `axis_entity`, whose
+/// line runs along `displacement` from `origin` in centimeters, list
+/// `identity` as an axis entity, and return the pick of the scope.
 fn add_work_axis(
     document: &mut Document,
     identity: u32,
+    (record, axis_entity): (u32, Option<u32>),
     origin: [f64; 3],
     displacement: [f64; 3],
 ) -> PickTarget {
@@ -616,18 +604,16 @@ fn add_work_axis(
 
     let real = |value| ReadField::Value(FiniteReal::new(value).unwrap());
     let mut scope = DesignParameterScope::try_empty(
-        &format!(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#{}",
-            identity + 1
-        ),
+        &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}"),
         DesignFeatureKind::WorkAxis,
-        identity + 1,
+        record,
     )
     .unwrap();
     let DesignScopePayloadMut::WorkAxis(slot) = scope.payload_mut() else {
         panic!("axis payload")
     };
     *slot = Some(DesignWorkAxisConstruction {
+        axis_entity,
         candidates: vec![DesignWorkAxisCandidate {
             origin: origin.map(real),
             displacement: displacement.map(real),
@@ -669,15 +655,28 @@ fn add_work_axis(
 fn a_line_angle_work_plane_names_the_construction_axis_that_its_solved_frame_holds() {
     const AXIS: u32 = 900;
     let native = PickTarget::Native { within: None };
-    for (label, identity, origin, held, note) in [
-        ("held", u64::from(AXIS), [1.0, 2.0, 4.0], true, HELD_NOTE),
-        ("apart", u64::from(AXIS), [1.0, 2.0, 5.0], false, APART_NOTE),
-        ("no scope", 950, [1.0, 2.0, 4.0], false, UNRESOLVED_NOTE),
+    let next = (AXIS + 1, None);
+    let away = (AXIS + 4, Some(AXIS));
+    let other = (AXIS + 1, Some(AXIS - 3));
+    let on = [1.0, 2.0, 4.0];
+    for (label, identity, scope, origin, held, note) in [
+        ("held", u64::from(AXIS), next, on, true, HELD_NOTE),
+        ("referenced", u64::from(AXIS), away, on, true, HELD_NOTE),
+        ("other", u64::from(AXIS), other, on, false, UNRESOLVED_NOTE),
+        (
+            "apart",
+            u64::from(AXIS),
+            next,
+            [1.0, 2.0, 5.0],
+            false,
+            APART_NOTE,
+        ),
+        ("no scope", 950, next, on, false, UNRESOLVED_NOTE),
     ] {
         let mut document = document(4, Selection::Entity, Table::PlacementFirst, Alter::Nothing);
         set_frame(&mut document, 2, [2.0, 3.0, 4.0]);
         add_origin_types(&mut document);
-        let axis = add_work_axis(&mut document, AXIS, origin, [1.0, 0.0, 0.0]);
+        let axis = add_work_axis(&mut document, AXIS, scope, origin, [1.0, 0.0, 0.0]);
         record_inputs(
             &mut document,
             vec![DesignWorkPlaneInput::Entity(

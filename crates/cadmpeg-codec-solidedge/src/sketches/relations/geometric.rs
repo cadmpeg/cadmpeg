@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
@@ -14,6 +14,7 @@ use cadmpeg_ir::scalar::Length;
 
 use super::super::current_members::curve_ends;
 use super::dimensions::SavedGeometry;
+use super::origin_proxy;
 use super::{
     aligned_to_x, constraint_id, constraint_id_indexed, point_position, MemberOutcome, PointKind,
     RelationCtx,
@@ -171,6 +172,69 @@ fn project_pair(
     };
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing pair"));
+    }
+    let (has_first, has_second) = (
+        rctx.sketch.curves.contains_key(&first),
+        rctx.sketch.curves.contains_key(&second),
+    );
+    if has_first ^ has_second && matches!(kind, PairKind::Collinear | PairKind::Tangent) {
+        let (curve_member, proxy_member, proxy_first) = if has_first {
+            (first, second, false)
+        } else {
+            (second, first, true)
+        };
+        if let Some(line) = origin_proxy::resolve_ref_plane_line(
+            rctx.cluster,
+            rctx.types,
+            rctx.listed_index,
+            rctx.sketch.user_object,
+            &rctx.sketch.frame,
+            proxy_member,
+        ) {
+            if let Some((curve_id, curve)) = rctx.sketch.curves.get(&curve_member) {
+                let fits = match (kind, curve) {
+                    (PairKind::Collinear, PlanarCurve::Line { start, end }) => {
+                        let (a, b) = (start.get(), end.get());
+                        line.signed_distance((a.u, a.v)).abs() <= EPS_OFFSET_MM
+                            && line.signed_distance((b.u, b.v)).abs() <= EPS_OFFSET_MM
+                    }
+                    (
+                        PairKind::Tangent,
+                        PlanarCurve::Circle { center, radius }
+                        | PlanarCurve::Arc { center, radius, .. },
+                    ) => {
+                        let c = center.get();
+                        (line.signed_distance((c.u, c.v)).abs() - radius.get()).abs() <= EPS_TAN_MM
+                    }
+                    _ => false,
+                };
+                if fits {
+                    let curve_op = Operand::Entity(curve_id.clone());
+                    let (a, b) = if proxy_first {
+                        (line.operand, curve_op)
+                    } else {
+                        (curve_op, line.operand)
+                    };
+                    let relation = match kind {
+                        PairKind::Collinear => Some(SketchRelation::Collinear { a, b }),
+                        PairKind::Tangent => Some(SketchRelation::Tangent {
+                            a,
+                            b,
+                            contact: None,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(relation) = relation {
+                        rctx.emit(
+                            constraint_id(rctx.source_profile, object.id),
+                            "project Solid Edge sketch pair constraint",
+                            relation,
+                        )?;
+                        return Ok(MemberOutcome::Emitted);
+                    }
+                }
+            }
+        }
     }
     let (Some((id_a, ca)), Some((id_b, cb))) = (
         rctx.sketch.curves.get(&first),
@@ -666,18 +730,16 @@ fn project_offset(
     object: &Object<'_>,
 ) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
-    let Some(remaining) = b.len().checked_sub(OFFSET_MIN_LEN) else {
+    let Some((rows, _)) = crate::counted_rows(
+        b,
+        offset_cns_2d::COUNT,
+        OFFSET_FIRST_ENTRY,
+        OFFSET_ENTRY_LEN,
+    )
+    .filter(|(rows, _)| !rows.is_empty() && rows.len() + OFFSET_MIN_LEN == b.len()) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let Some(raw_count) = View::u32_le_at(b, offset_cns_2d::COUNT) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    };
-    let Some(count) = bounded_len(u64::from(raw_count), OFFSET_ENTRY_LEN, remaining) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    };
-    if count == 0 || count * OFFSET_ENTRY_LEN != remaining {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
+    let count = rows.len() / OFFSET_ENTRY_LEN;
     let mut pairs = Vec::with_capacity(count);
     let mut sources = BTreeSet::new();
     let mut results = BTreeSet::new();
@@ -743,7 +805,7 @@ fn project_offset(
         "project Solid Edge sketch offset constraint",
         SketchRelation::Offset(SketchOffset {
             pairs,
-            distance: Dimension::Literal(length),
+            ..SketchOffset::new(Dimension::Literal(length))
         }),
     )?;
     Ok(MemberOutcome::Emitted)

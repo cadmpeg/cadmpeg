@@ -9,6 +9,8 @@ use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::ids::mint;
 
+mod blocks;
+
 #[derive(Clone, Copy)]
 enum Geometry {
     Point {
@@ -127,7 +129,7 @@ fn add_entity(ir: &mut Fixture, name: &str, geometry: Geometry, construction: bo
         id: entity_id(name),
         sketch: sketch_id(),
         curve: crate::sketch::read::ReadCurve::geometric(curve),
-        construction,
+        construction: Some(construction),
         native_ref: Some(format!("inventor:pmdc:entity#{name}")),
         endpoint_refs: Vec::new(),
     });
@@ -149,7 +151,7 @@ fn project_reads(
         entities: ir.entities.clone(),
         open_entities: Vec::new(),
         constraints,
-        projected_edges: Vec::new(),
+        ..crate::sketch::read::SketchReads::EMPTY
     };
     change(&mut sketches);
     let nodes = [ir.node.clone()];
@@ -206,6 +208,44 @@ fn incomplete_sketch_keeps_its_frame_and_marks_missing_members() {
     assert_eq!(
         losses[0].code.local_code(),
         "feature.design-operation-native"
+    );
+}
+
+#[test]
+fn a_curve_of_every_kind_states_the_construction_flag_that_it_stores() {
+    let mut ir = fixture();
+    let radius = cadmpeg_ir::scalar::Length::new(2.0).expect("length");
+    let angle = |value| cadmpeg_ir::scalar::Angle::new(value).expect("angle");
+    for construction in [false, true] {
+        add_entity(
+            &mut ir,
+            &format!("circle-{construction}"),
+            Geometry::Circle {
+                center: Point2::new(0.0, 0.0),
+                radius,
+            },
+            construction,
+        );
+        add_entity(
+            &mut ir,
+            &format!("arc-{construction}"),
+            Geometry::Arc {
+                center: Point2::new(9.0, 0.0),
+                radius,
+                start_angle: angle(0.0),
+                end_angle: angle(1.0),
+            },
+            construction,
+        );
+    }
+    run(&mut ir);
+    let mut stated = (ir.design.sketch_entities.iter())
+        .map(|entity| (entity.id.as_str().contains("true"), entity.construction))
+        .collect::<Vec<_>>();
+    stated.sort_unstable();
+    assert_eq!(
+        stated,
+        [false, false, true, true].map(|stored| (stored, Some(stored)))
     );
 }
 
@@ -273,7 +313,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
                 end: *end
             })
         );
-        assert_eq!(target.construction, Some(source.construction));
+        assert_eq!(target.construction, source.construction);
     }
     let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
         panic!("placed")
@@ -351,7 +391,7 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
                 start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
                 end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
             }),
-            construction: false,
+            construction: Some(false),
             native_ref: None,
             endpoint_refs: vec!["shared-start".into(), "shared-end".into()],
         })
@@ -567,6 +607,34 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
         },
         false,
     );
+    add_entity(
+        &mut ir,
+        "ellipse",
+        Geometry::Circle {
+            center: Point2::new(8.0, 0.0),
+            radius: length(1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "hub",
+        Geometry::Point {
+            position: Point2::new(8.0, 0.0),
+        },
+        false,
+    );
+    for entity in &mut ir.entities {
+        if entity.id == entity_id("ellipse") {
+            let radius = |value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("radius");
+            entity.curve = crate::sketch::read::ReadCurve::geometric(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2::new(8.0, 0.0)).expect("center"),
+                major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).expect("axis"),
+                radii: [radius(3.0), radius(2.0)],
+                range: None,
+            });
+        }
+    }
     let entities = ir.entities.clone();
     let center = |name: &str, curve: &str, point: &str| {
         crate::sketch::read::design_constraint(
@@ -597,14 +665,15 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
     };
     let constraints = vec![
         center("bound", "circle", "center"),
+        center("ellipse-center", "ellipse", "hub"),
         center("beside", "arc", "beside"),
         center("concentric", "circle", "arc"),
     ];
-    let held = ["arc", "beside", "center", "circle"]
+    let held = ["arc", "beside", "center", "circle", "ellipse", "hub"]
         .map(|name| format!("inventor:pmdc:entity#{name}"))
         .into_iter()
         .chain(
-            ["bound", "beside", "concentric"]
+            ["bound", "ellipse-center", "beside", "concentric"]
                 .map(|name| format!("inventor:pmdc:constraint#{name}")),
         )
         .chain(["inventor:pmdc:sketch#test".to_owned()])
@@ -630,13 +699,15 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
             .find(|entity| entity.id == entity_id(name))
             .expect("point entity")
     };
-    assert_eq!(
-        point("center").roles,
-        [EntityRole {
-            of: entity_id("circle"),
-            role: DefiningRole::Center,
-        }]
-    );
+    for (name, curve) in [("center", "circle"), ("hub", "ellipse")] {
+        assert_eq!(
+            point(name).roles,
+            [EntityRole {
+                of: entity_id(curve),
+                role: DefiningRole::Center,
+            }]
+        );
+    }
     assert!(point("beside").roles.is_empty());
     let kept = ir
         .design
@@ -665,7 +736,7 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
             .count(),
         2
     );
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation")
         .findings
         .into_iter()

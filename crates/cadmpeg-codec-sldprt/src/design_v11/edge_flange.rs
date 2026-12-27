@@ -10,7 +10,8 @@
 //! sheet is the prism of the wall's profile. The flange stays native unless
 //! the edge is the one such edge, no feature that changes the sheet lies
 //! between the wall and the flange, and the final B-rep holds the flange's
-//! two bend faces over the whole edge.
+//! two bend faces over the whole edge, or over a part of it as wide as the
+//! rectangle of the flange's outline sketch.
 
 use std::collections::HashMap;
 
@@ -23,14 +24,15 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendPosition, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, NormalSide, RadiusSide,
     SheetMetalKind, SheetMetalRule,
 };
-use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
+use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::array::cross;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::NonNegativeLength;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use self::sheet::{Sheet, Vec3};
@@ -44,23 +46,11 @@ use crate::loss::SldprtLossCode;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::edge_flanges::{Datum, EdgeFlange, Position};
 use crate::resolved_features::template_dimensions::TemplateDimensions;
+use crate::stored::NATIVE_TO_IR;
 
 mod sheet;
 
-const MM_PER_M: f64 = 1000.0;
 const ANGLE_CEILING: f64 = std::f64::consts::PI;
-
-const NEUTRAL_KINDS: [&str; 9] = [
-    "sldprt:Sheet-Metal",
-    "sldprt:Flat-Pattern",
-    "sldprt:Sketch Transformation",
-    "sldprt:Cut-List-Item",
-    "sldprt:Quantity",
-    "sldprt:Blech",
-    "sldprt:Abwicklung",
-    "sldprt:Skizzen-Transformation",
-    "sldprt:Zuschnittslistenelement",
-];
 
 #[derive(Default)]
 pub(super) struct EdgeFlanges {
@@ -103,6 +93,7 @@ fn producer(
 
 struct Built {
     flange: Flange,
+    unclassed: Vec<FeatureId>,
 }
 
 pub(super) fn name(
@@ -158,6 +149,24 @@ pub(super) fn project(
                         "{}: flange relief settings remain unread in the native record",
                         features[at].id
                     )));
+                if let Some(FlangeWidth::FromEnds { .. }) = &built.flange.width {
+                    out.notes
+                        .push(SldprtLossCode::DesignSheetFlangeExtentAssumed.note(format!(
+                            "{}: the stored extent option of the flange along its edge is not \
+                             read; its distances from the two ends of the edge are those of its \
+                             bend in the final body",
+                            features[at].id
+                        )));
+                }
+                if !built.unclassed.is_empty() {
+                    out.notes
+                        .push(SldprtLossCode::DesignSheetFlangeSheetAssumed.note(format!(
+                            "{}: the records between the wall and the flange that state no class \
+                             are read as records that do not change the sheet: {}",
+                            features[at].id,
+                            NamedCount::of(&built.unclassed),
+                        )));
+                }
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 restate_native(
                     &mut features[at].definition.operation,
@@ -260,28 +269,43 @@ fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::Sketch
     }
 }
 
-fn leaves_sheet(feature: &Feature, histories: &[crate::records::FeatureHistory]) -> bool {
-    let bookkeeping = || {
-        let native = feature.native_ref.as_ref()?.as_str();
-        histories.iter().find_map(|history| {
-            let record = history.features.iter().find(|record| record.id == native)?;
-            Some(super::sheet_native::is_bookkeeping(
-                record,
-                &history.features,
-            ))
-        })
-    };
+/// What a feature between the wall and the flange does to the sheet.
+enum Between {
+    Leaves,
+    /// Its record states no class, so it is read as one that leaves the sheet.
+    Unclassed,
+    Changes,
+}
+
+fn between(feature: &Feature, histories: &[crate::records::FeatureHistory]) -> Between {
     let operation = &feature.definition.operation;
-    operation.cannot_change_state()
-        || match operation {
-            FeatureOperation::Native { kind, .. } => {
-                NEUTRAL_KINDS.contains(&kind.as_str()) || bookkeeping() == Some(true)
+    let leaves = match operation {
+        FeatureOperation::Native { .. } => {
+            let native = feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str);
+            let record = histories.iter().find_map(|history| {
+                let mut records = history.features.iter();
+                let record = records.find(|record| Some(record.id.as_str()) == native)?;
+                Some((record, &history.features))
+            });
+            match record {
+                Some((record, all)) if super::sheet_native::is_bookkeeping(record, all) => true,
+                Some((record, _)) if record.input_class.is_none() => return Between::Unclassed,
+                _ => false,
             }
-            FeatureOperation::SheetMetal(sheet) => {
-                matches!(sheet.kind, SheetMetalKind::FlatPattern { .. })
-            }
-            _ => false,
         }
+        FeatureOperation::SheetMetal(sheet) => {
+            matches!(sheet.kind, SheetMetalKind::FlatPattern { .. })
+        }
+        _ => false,
+    };
+    if leaves || operation.cannot_change_state() {
+        Between::Leaves
+    } else {
+        Between::Changes
+    }
 }
 
 fn point3(point: Vec3) -> Option<FinitePoint3> {
@@ -293,6 +317,7 @@ struct PickedEdge {
     end: Vec3,
     thickness: f64,
     rule: SheetMetalRule,
+    unclassed: Vec<FeatureId>,
 }
 
 fn picked_edge(
@@ -315,7 +340,7 @@ fn picked_edge(
             .and_then(|native| sources.get(native))
             .copied()
     };
-    let metres = |point: [f64; 3]| point.map(|value| value * MM_PER_M);
+    let metres = |point: [f64; 3]| point.map(|value| value * NATIVE_TO_IR);
     let faces = [metres(picks.faces[0]), metres(picks.faces[1])];
     let on_edge = metres(picks.edge);
     let mut found: Option<PickedEdge> = None;
@@ -351,7 +376,7 @@ fn picked_edge(
                     .find(|item| item.feature == template)
             })
             .and_then(|template| template.thickness)
-            .map(|metres| metres * MM_PER_M)
+            .map(|metres| metres * NATIVE_TO_IR)
         else {
             continue;
         };
@@ -379,20 +404,27 @@ fn picked_edge(
         if found.is_some() {
             return Err("the flange's pick points lie on the sheets of more than one wall");
         }
-        if !features.iter().all(|between| {
-            source_of(between).is_none_or(|between_source| {
-                between_source <= wall_source
-                    || between_source >= source
-                    || leaves_sheet(between, inputs.histories)
-            })
-        }) {
-            return Err("a feature that changes the sheet lies between the wall and the flange");
+        let mut unclassed = Vec::new();
+        for feature in features {
+            if !source_of(feature).is_some_and(|at| wall_source < at && at < source) {
+                continue;
+            }
+            match between(feature, inputs.histories) {
+                Between::Leaves => {}
+                Between::Unclassed => unclassed.push(feature.id.clone()),
+                Between::Changes => {
+                    return Err(
+                        "a feature that changes the sheet lies between the wall and the flange",
+                    )
+                }
+            }
         }
         found = Some(PickedEdge {
             start: edge.start,
             end: edge.end,
             thickness,
             rule: rule.clone(),
+            unclassed,
         });
     }
     found.ok_or("no edge of a base flange's sheet holds the flange's pick points")
@@ -464,16 +496,20 @@ fn build(
                     .map(cadmpeg_ir::ids::Identity::as_str)
         })
         .and_then(|item| item.radius)
-        .map(|metres| metres * MM_PER_M);
+        .map(|metres| metres * NATIVE_TO_IR);
     let radius = match own_radius {
         Some(id) => length_of(parameters, id),
         None => template_radius,
     }
     .filter(|value| *value > 0.0)
     .ok_or("the flange's bend radius is not stored")?;
-    if !sheet::bend_spans_edge(brep, picked.start, picked.end, radius, picked.thickness) {
-        return Err("the final body holds no bend of that radius over the whole picked edge");
-    }
+    let span = sheet::bend_span(brep, picked.start, picked.end, radius, picked.thickness)
+        .ok_or("the final body holds no one bend of that radius along the picked edge")?;
+    let outline = flange
+        .outline
+        .as_deref()
+        .and_then(|record| outline_width(features, record, inputs));
+    let width = width(&span, outline)?;
     let radius_dimension = match own_radius {
         Some(id) => Some(Dimension::Parameter(id.clone())),
         None => picked.rule.bend.radius.clone(),
@@ -484,23 +520,92 @@ fn build(
         .ok_or("the picked edge has no valid input topology")?;
     let edges = selection(vec![edge_pick])?;
     Ok(Built {
+        unclassed: picked.unclassed,
         flange: Flange {
-            edges,
             height: Some(FlangeHeight::Distance(Dimension::Parameter(height.clone()))),
             angle: Some(Dimension::Parameter(angle.clone())),
-            width: Some(FlangeWidth::Full),
-            bend: BendSpec {
-                radius: Some(radius_dimension),
-                radius_side: Some(RadiusSide::Inside),
-                relief: None,
-            },
+            width: Some(width),
             rule: Some(picked.rule.id),
             height_datum: Some(datum),
             position: Some(position),
-            corner: None,
-            outline: None,
+            ..Flange::new(
+                edges,
+                BendSpec {
+                    radius: Some(radius_dimension),
+                    radius_side: Some(RadiusSide::Inside),
+                    ..BendSpec::new()
+                },
+            )
         },
     })
+}
+
+/// The width of the flange whose bend covers `span` of the picked edge: the
+/// whole edge, or the part of it that the bend covers where the outline of
+/// the flange is as wide.
+fn width(span: &sheet::BendSpan, outline: Option<f64>) -> Result<FlangeWidth, &'static str> {
+    if span.is_full() {
+        return Ok(FlangeWidth::Full);
+    }
+    let outline = outline
+        .ok_or("its bend covers a part of the edge and its outline is not read as a rectangle")?;
+    if (outline - (span.high - span.low)).abs() > sheet::PICK_TOLERANCE {
+        return Err("its bend covers a part of the edge that is not as wide as its outline");
+    }
+    let setback = |value: f64| {
+        NonNegativeLength::new(value)
+            .map(|value| Some(Dimension::Literal(value)))
+            .ok_or("its bend runs past an end of the edge")
+    };
+    Ok(FlangeWidth::FromEnds {
+        first: setback(span.low)?,
+        second: setback(span.length - span.high)?,
+    })
+}
+
+/// The width of the rectangle that the sketch of the history record `record`
+/// draws. The first axis of the sketch runs along the picked edge.
+fn outline_width(features: &[Feature], record: &str, inputs: &Inputs<'_>) -> Option<f64> {
+    let feature = &features[super::sheet_metal::position(features, record)?];
+    let FeatureOperation::Sketch(sketch) = &feature.definition.operation else {
+        return None;
+    };
+    let sides = super::profile_check::curves(sketch, inputs.entities)
+        .ok()?
+        .into_values()
+        .map(|curve| match curve {
+            PlanarCurve::Line { start, end } => Some([start.get(), end.get()]),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    rectangle_width(&sides)
+}
+
+/// The extent along the first axis of the rectangle that the four lines
+/// `sides` draw, two along each axis.
+fn rectangle_width(sides: &[[Point2; 2]]) -> Option<f64> {
+    let near = |a: f64, b: f64| (a - b).abs() <= sheet::PICK_TOLERANCE;
+    let (across, up) = sides
+        .iter()
+        .partition::<Vec<&[Point2; 2]>, _>(|[start, end]| near(start.v, end.v));
+    let ([bottom, top], [left, right]) = (across.as_slice(), up.as_slice()) else {
+        return None;
+    };
+    let ordered = |a: f64, b: f64| (a.min(b), a.max(b));
+    let same = |a: (f64, f64), b: (f64, f64)| near(a.0, b.0) && near(a.1, b.1);
+    let along = |side: &[Point2; 2]| ordered(side[0].u, side[1].u);
+    let height = |side: &[Point2; 2]| ordered(side[0].v, side[1].v);
+    let (columns, rows) = (
+        ordered(left[0].u, right[0].u),
+        ordered(bottom[0].v, top[0].v),
+    );
+    (near(left[0].u, left[1].u)
+        && near(right[0].u, right[1].u)
+        && [bottom, top].iter().all(|side| same(along(side), columns))
+        && [left, right].iter().all(|side| same(height(side), rows))
+        && !near(columns.0, columns.1)
+        && !near(rows.0, rows.1))
+    .then_some(columns.1 - columns.0)
 }
 
 fn edge_pick(

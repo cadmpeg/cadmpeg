@@ -4,12 +4,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
+};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{solve, BlendCache, BlendInputs, Spine, SpineDomain, SpineExtent};
+use super::{solve, BlendCache, BlendInputs, ProjectedSpine, Spine, SpineDomain, SpineExtent};
 use crate::xt::emitted::evaluate::nurbs_surface_point;
 use cadmpeg_core::CodecError;
 
@@ -80,7 +82,7 @@ fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
     let cache = solve_holding(
         &ctx,
         &BlendInputs {
-            spine: &spine,
+            spine: &ProjectedSpine::new(&spine),
             supports: [&floor, &wall],
             radius: 2.0,
             boundary: &boundary,
@@ -128,7 +130,7 @@ fn a_cache_runs_from_its_first_support_and_faces_away_from_its_spine() {
             let cache = solve_holding(
                 &ctx,
                 &BlendInputs {
-                    spine: &spine,
+                    spine: &ProjectedSpine::new(&spine),
                     supports,
                     radius: 2.0,
                     boundary: &boundary,
@@ -189,7 +191,7 @@ fn ring_around_a_boss_covers_the_whole_spine_as_a_torus() {
     let cache = solve_holding(
         &ctx,
         &BlendInputs {
-            spine: &spine,
+            spine: &ProjectedSpine::new(&spine),
             supports: [&floor, &boss],
             radius: 2.0,
             boundary: &boundary,
@@ -202,7 +204,7 @@ fn ring_around_a_boss_covers_the_whole_spine_as_a_torus() {
     let partial = solve_holding(
         &ctx,
         &BlendInputs {
-            spine: &spine,
+            spine: &ProjectedSpine::new(&spine),
             supports: [&floor, &boss],
             radius: 2.0,
             boundary: &boundary[..18],
@@ -245,12 +247,12 @@ fn whole_period_extent_is_marked_where_its_width_rounds() {
     let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
     ));
+    let projected = ProjectedSpine::new(&curve);
     let spine = Spine {
-        curve: &curve,
+        projected: &projected,
         domain: SpineDomain::Periodic([16383.0, 16384.0]),
         knots: Vec::new(),
         degree: 1,
-        samples: std::cell::OnceCell::new(),
     };
     let start = 16383.5_f64.next_up();
     let mut parameters = (0..16)
@@ -265,6 +267,33 @@ fn whole_period_extent_is_marked_where_its_width_rounds() {
         1.0_f64.to_bits()
     );
     assert!(spine.widen(extent) == extent);
+}
+
+#[test]
+fn a_shared_spine_gives_the_parameters_of_a_fresh_one() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+        EllipseCurve::try_new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            7.0,
+            5.0,
+        )
+        .unwrap(),
+    ));
+    let shared = ProjectedSpine::new(&curve);
+    let parameter = |spine: &ProjectedSpine<'_>, point: Point3| {
+        let spine = Spine::new(&ctx, spine).unwrap().unwrap();
+        spine.project(&ctx, point).unwrap().unwrap().to_bits()
+    };
+    for point in [[9.0, 2.5, 3.0], [-4.0, 8.0, 1.0], [9.0, 2.5, 3.0]] {
+        let point = Point3::new(point[0], point[1], point[2]);
+        let fresh = parameter(&ProjectedSpine::new(&curve), point);
+        assert_eq!(parameter(&shared, point), fresh);
+    }
+    assert_eq!(shared.parameters.borrow().len(), 2);
 }
 
 fn check_closed_chart(origin: f64) {
@@ -314,7 +343,7 @@ fn check_closed_chart(origin: f64) {
     let cache = solve_holding(
         &ctx,
         &BlendInputs {
-            spine: &spine,
+            spine: &ProjectedSpine::new(&spine),
             supports: [&floor, &boss],
             radius: 2.0,
             boundary: &boundary,
@@ -355,7 +384,7 @@ fn a_vertex_miss_is_the_largest_vertex_distance_from_the_cache() {
     let cache = solve_holding(
         &ctx,
         &BlendInputs {
-            spine: &spine,
+            spine: &ProjectedSpine::new(&spine),
             supports: [&floor, &wall],
             radius: 2.0,
             boundary: &boundary,
@@ -366,7 +395,7 @@ fn a_vertex_miss_is_the_largest_vertex_distance_from_the_cache() {
     .unwrap()
     .expect("a quarter cylinder");
     let miss = |vertices: &[Point3]| {
-        super::vertex_miss(&ctx, &cache, &spine, vertices)
+        super::vertex_miss(&ctx, &cache, &ProjectedSpine::new(&spine), vertices)
             .unwrap()
             .unwrap()
     };
@@ -409,7 +438,7 @@ fn a_spine_knot_beside_a_stretch_end_cuts_no_patch() {
     let cache = solve_holding(
         &ctx,
         &BlendInputs {
-            spine: &spine,
+            spine: &ProjectedSpine::new(&spine),
             supports: [&floor, &wall],
             radius: 2.0,
             boundary: &boundary,

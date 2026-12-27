@@ -14,10 +14,10 @@
 //! [`XtKind`], and the host's chart point layout as data. The chart preamble
 //! length comes from [`FixedLayout::chart`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::bytes::find_iter;
-use cadmpeg_core::decode::{unique_index, View};
+use cadmpeg_core::decode::{unique_entries, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
@@ -30,11 +30,13 @@ pub mod blend_bound_state;
 use blend_bound_state::BlendBoundState;
 pub mod chart_samples;
 pub mod limit_state;
+pub(crate) mod native_parameters;
 pub(crate) mod seam;
 pub mod support_uv_values;
 use support_uv_values::{SupportUvPacking, SupportUvValues};
 
 use chart_samples::{ChartPreamble, ChartSamples, SourceChartData, MISSING_PARAMETER};
+use native_parameters::PointChart;
 
 use crate::xmt::{NonNullXmt, XmtTarget};
 use crate::xt::framing::read_xmt_width as read_xmt;
@@ -310,6 +312,8 @@ pub struct IntersectionCurve {
     /// Type-tag offset of the construction record.
     pub pos: usize,
     pub(crate) samples: ChartSamples,
+    /// The stored points of a chart that states no parameters.
+    pub(crate) point_chart: Option<PointChart>,
     /// Chart chordal error in millimetres; `None` when the chart states a
     /// null chordal error.
     pub(crate) fit_tolerance: Option<FitTolerance>,
@@ -658,7 +662,11 @@ fn enrich(
             .and_then(|target| terms.get(&u32::from(target)))
             .copied(),
     ];
-    let (samples, terminator_extended) = terminated_samples(chart, witnesses)?;
+    let support_uv_rows = construction.references[5]
+        .and_then(|target| uv.get(&u32::from(target)))
+        .map(SupportUvValues::row_count);
+    let (samples, point_chart, terminator_extended) =
+        terminated_samples(chart, witnesses, support_uv_rows)?;
     let chart_endpoints = samples.endpoints();
     let serialized_terms = witnesses.map(|witness| witness.map(|witness| witness.point));
     let closed_chart = serialized_terms.iter().all(Option::is_none)
@@ -725,6 +733,7 @@ fn enrich(
         secondary_support,
         pos: construction.pos,
         samples,
+        point_chart,
         fit_tolerance: chart.fit_tolerance,
         support_uv,
         ext_support_uv,
@@ -734,33 +743,62 @@ fn enrich(
     })
 }
 
+/// A terminator past the chart endpoint that it replaces has the endpoint's
+/// parameter plus its distance at the scale of the chart there: the parameter
+/// that a trimmed curve stores for it.
 fn terminated_samples(
     chart: &Chart,
     witnesses: [Option<TermWitness>; 2],
-) -> Result<(ChartSamples, [bool; 2]), Rejection> {
+    support_uv_rows: Option<usize>,
+) -> Result<(ChartSamples, Option<PointChart>, [bool; 2]), Rejection> {
     let tolerance = chart_allowance(chart.fit_tolerance);
     let endpoints = chart.samples.endpoints();
+    let extendable = [0usize, 1].map(|end| {
+        chart.chord_scale.is_some()
+            && witnesses[end].is_some_and(|witness| {
+                witness.point != endpoints[end]
+                    && witness.branch.is_some_and(|branch| {
+                        branch != witness.point
+                            && Point3::distance(branch, endpoints[end]) <= tolerance
+                    })
+            })
+    });
+    let extend_for_uv = support_uv_rows.is_some_and(|rows| {
+        rows == chart.samples.len() + usize::from(extendable[0]) + usize::from(extendable[1])
+    });
     let mut samples = chart.samples.clone();
+    let mut point_chart = chart.chord_scale.map(|scale| {
+        PointChart::new(
+            chart.samples.iter_finite_points().collect(),
+            chart.samples.parameter_range()[0],
+            scale,
+        )
+    });
     let mut extended = [false, false];
     for (end, witness) in witnesses.into_iter().enumerate() {
-        let Some(witness) = witness else {
+        let Some(TermWitness { point, branch }) = witness else {
             continue;
         };
-        if Point3::distance(witness.point, endpoints[end]) <= tolerance {
-            samples = samples
-                .with_endpoint(end, witness.point)
-                .ok_or(Rejection::EndpointMismatch)?;
-            continue;
-        }
-        samples = witness
-            .branch
-            .filter(|branch| Point3::distance(*branch, endpoints[end]) <= tolerance)
-            .zip(chart.chord_scale)
-            .and_then(|(_, scale)| samples.extended_to(end, witness.point, scale))
-            .ok_or(Rejection::EndpointMismatch)?;
-        extended[end] = true;
+        (samples, extended[end]) = if extend_for_uv && extendable[end] {
+            let scale = chart.chord_scale.ok_or(Rejection::EndpointMismatch)?;
+            (
+                samples
+                    .extended_to(end, point, scale)
+                    .ok_or(Rejection::EndpointMismatch)?,
+                true,
+            )
+        } else {
+            samples
+                .terminated(end, (point, branch), tolerance, chart.chord_scale)
+                .ok_or(Rejection::EndpointMismatch)?
+        };
+        point_chart = if extended[end] {
+            point_chart.and_then(|chart| chart.extended_to(end, point))
+        } else {
+            point_chart.map(|chart| chart.ended_at(end, point))
+        };
     }
-    Ok((samples, extended))
+    Ok((samples, point_chart, extended))
 }
 
 fn construction_supports(
@@ -807,10 +845,8 @@ fn construction_has_endpoint_terms(
 }
 
 fn sole_records<T>(records: impl IntoIterator<Item = (u32, T)>) -> BTreeMap<u32, T> {
-    unique_index(records)
-        .into_iter()
-        .filter_map(|(xmt, record)| Some((xmt, record?)))
-        .collect()
+    let sole: HashMap<_, _> = unique_entries(records);
+    sole.into_iter().collect()
 }
 
 fn blend_bound_records(stream: &[u8], starts: RecordStarts<'_>) -> BTreeMap<u32, u32> {
@@ -939,9 +975,10 @@ fn is_surface(graph: &topology::Graph, xmt: u32) -> bool {
     .any(|kind| graph.get(kind, xmt).is_some())
 }
 
-/// The distance within which a chart point matches a witness: the chart's
+/// The distance in millimetres within which a chart point matches a witness: the chart's
 /// chordal error, or the linear resolution for a null chordal error.
-pub(crate) fn chart_allowance(fit_tolerance: Option<FitTolerance>) -> f64 {
+#[must_use]
+pub fn chart_allowance(fit_tolerance: Option<FitTolerance>) -> f64 {
     fit_tolerance.map_or(
         crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
         FitTolerance::get,

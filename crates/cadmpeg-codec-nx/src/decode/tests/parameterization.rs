@@ -13,6 +13,7 @@ use cadmpeg_test_support::{edit, EditableDecodeResult};
 use crate::test_support::test_bytes::record_offset;
 use crate::test_support::test_deltas::fully_extend_common_header;
 use crate::test_support::test_deltas::offset_surface_with_fully_extended_common_header;
+use crate::test_support::test_deltas::swept_surface_topology_partition_stream;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_streams::blend_surface_with_extended_support_reference;
 use crate::test_support::test_streams::blend_surface_with_forward_blend_support;
@@ -25,7 +26,7 @@ use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::surface_curve_topology_partition_stream;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref};
 use cadmpeg_parasolid::test_support::fixed_streams::blend_surface_topology_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::bspline_partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::offset_surface_topology_partition_stream;
@@ -173,14 +174,13 @@ fn offset_surface_parameter_solver_preserves_support_parameters() {
         translated
             .geometry
             .surfaces
-            .push(cadmpeg_ir::geometry::Surface {
-                id: nested_surface.clone(),
-                geometry: SurfaceGeometry::Procedural {
+            .push(cadmpeg_ir::geometry::Surface::new(
+                nested_surface.clone(),
+                SurfaceGeometry::Procedural {
                     construction: nested_construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            });
+            ));
         translated
             .geometry
             .procedural_surfaces
@@ -307,9 +307,9 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
         let construction =
             mint::<ProceduralSurfaceId>("test:model:entity#synthetic:wavy-offset-construction");
         let mut ir = cadmpeg_ir::document::CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::from_lanes(
                     cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                         3,
@@ -334,16 +334,14 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
                 )
                 .expect("valid wavy support"),
             )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: offset.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            offset.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
             ProceduralSurfaceDefinition::Offset(
@@ -390,14 +388,13 @@ fn offset_surface_parameter_solver_retries_a_bad_continuation_seed() {
         let nested_construction = mint::<ProceduralSurfaceId>(
             "test:model:entity#synthetic:wavy-nested-offset-construction",
         );
-        ir.geometry.surfaces.push(Surface {
-            id: nested.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            nested.clone(),
+            SurfaceGeometry::Procedural {
                 construction: nested_construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             nested_construction,
             ProceduralSurfaceDefinition::Offset(
@@ -587,7 +584,7 @@ fn decode_lifts_pcurve_only_fin_carrier_to_its_surface() {
         cadmpeg_core::decode::DecodeDepth::Design,
     );
     let mut approximator =
-        cadmpeg_ir::codec::write::approximation::Approximator::new(result.ir(), &context);
+        cadmpeg_ir::eval::approximation::Approximator::new(result.ir(), &context);
     assert!(matches!(
         approximator.curve(carrier.id.as_str()),
         Some(SolvedCurveGeometry::Nurbs(_))
@@ -623,6 +620,41 @@ fn decode_transfers_a_blend_of_an_undocumented_subtype_by_assumption() {
         loss.code == crate::loss::NxLossCode::CarrierBlendSubtypeAssumed.kind()
             && loss.message.contains("subtype E")
     }));
+}
+
+#[test]
+fn a_blend_of_subtype_e_states_no_assumption_where_a_support_is_an_edge_canal() {
+    let mut stream = blend_surface_with_forward_blend_support();
+    let blend = record_offset(&stream, 56, 12);
+    let support = record_offset(&stream, 56, 20);
+    stream[blend + 19] = b'E';
+    let assumed = |stream: &[u8]| {
+        decode_prt(prt_with_partition(stream))
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::NxLossCode::CarrierBlendSubtypeAssumed.kind())
+    };
+    assert!(assumed(&stream));
+    put_f64(&mut stream, support + 26, 0.0);
+    put_f64(&mut stream, support + 34, 0.0);
+    assert!(!assumed(&stream));
+}
+
+#[test]
+fn a_swept_scale_states_no_assumption_where_it_is_the_radius_of_the_section() {
+    let mut stream = swept_surface_topology_partition_stream();
+    let swept = record_offset(&stream, 67, 12);
+    let assumed = |stream: &[u8]| {
+        decode_prt(prt_with_partition(stream))
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::NxLossCode::CarrierSweptScaleAssumed.kind())
+    };
+    assert!(assumed(&stream));
+    put_f64(&mut stream, swept + 45, 1.0e4);
+    assert!(!assumed(&stream));
 }
 
 #[test]
@@ -829,9 +861,7 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
                     context:
                         cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                             [
-                                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                    surface: Some(surface),
-                                    pcurve: Some(
+                                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide { surface: Some(surface), pcurve: Some(
                                         PcurveGeometry::Nurbs {
                                             nurbs: PcurveNurbs::from_lanes(
                                                 1,
@@ -843,12 +873,8 @@ fn assert_completed_intersection_support_lane(present_fin: bool) {
                                             .expect("valid support pcurve"),
                                         }
                                         .into(),
-                                    ),
-                                },
-                                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                    surface: None,
-                                    pcurve: None,
-                                },
+                                    ), ..cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new() },
+                                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new(),
                             ],
                             [0.0, 1.0],
                             [Vec::new(), Vec::new(), Vec::new()],
@@ -961,10 +987,9 @@ fn linear_intersection_endpoint_witness_requires_a_clamped_linear_curve() {
     let first = Point3::new(1.0, 2.0, 3.0);
     let last = Point3::new(4.0, 5.0, 6.0);
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -974,8 +999,7 @@ fn linear_intersection_endpoint_witness_requires_a_clamped_linear_curve() {
             )
             .expect("valid clamped witness curve"),
         )),
-        source_object: None,
-    });
+    ));
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
 
     assert_eq!(
@@ -1079,9 +1103,9 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                 "test:model:entity#synthetic:serialized-seed-intersection",
             );
             let mut ir = cadmpeg_ir::document::CadIr::empty();
-            ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            ir.geometry.surfaces.push(Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                     NurbsSurface::from_lanes(
                         cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                             1,
@@ -1104,20 +1128,17 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                     )
                     .expect("valid serialized-seed surface"),
                 )),
-                source_object: None,
-            });
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            ));
+            ir.geometry.curves.push(Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
             let _attached = ir.geometry.add_procedural_curve(
                 &curve_id,
                 ProceduralCurve::new(
@@ -1127,12 +1148,9 @@ fn support_uv_completion_uses_a_finite_serialized_lane_as_a_nurbs_seed() {
                             [
                                 IntcurveSupportSide {
                                     surface: Some(surface_id),
-                                    pcurve: None,
+                                    ..IntcurveSupportSide::new()
                                 },
-                                IntcurveSupportSide {
-                                    surface: None,
-                                    pcurve: None,
-                                },
+                                IntcurveSupportSide::new(),
                             ],
                             [0.0, 1.0],
                             [Vec::new(), Vec::new(), Vec::new()],
@@ -1231,9 +1249,9 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
         ];
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.extend([
-            Surface {
-                id: base_surfaces[0].clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface::new(
+                base_surfaces[0].clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(1.0, 0.0, 0.0),
@@ -1241,11 +1259,10 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: base_surfaces[1].clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ),
+            Surface::new(
+                base_surfaces[1].clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 1.0, 0.0),
@@ -1253,18 +1270,16 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
         for (side, surface) in procedural_surfaces.iter().enumerate() {
-            ir.geometry.surfaces.push(Surface {
-                id: surface.clone(),
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Procedural {
                     construction: constructions[side].clone(),
                     cache: None,
                 },
-                source_object: None,
-            });
+            ));
             ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
                 constructions[side].clone(),
                 ProceduralSurfaceDefinition::Offset(
@@ -1287,12 +1302,10 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
         let procedural_id =
             mint::<ProceduralCurveId>("test:model:entity#synthetic:coupled-intersection");
         let carrier = mint::<CurveId>("test:model:entity#synthetic:coupled-carrier");
-        ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-            parameter_range: None,
-            id: carrier.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+            carrier.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         let _attached = ir.geometry.add_procedural_curve(
             &carrier,
             ProceduralCurve::new(
@@ -1303,7 +1316,7 @@ fn coupled_uv_completion_fills_both_missing_procedural_lanes_from_the_chart() {
                             .clone()
                             .map(|surface| IntcurveSupportSide {
                                 surface: Some(surface),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             }),
                         [0.0, 5.0],
                         [Vec::new(), Vec::new(), Vec::new()],
@@ -1413,9 +1426,9 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
             let u_axis = *plane_surface.frame().reference().as_raw();
             let id = SurfaceId::mint(format!("test:model:entity#synthetic:offset-support-{side}"))
                 .expect("identity grammar");
-            result.ir_mut().geometry.surfaces.push(Surface {
-                id: id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            result.ir_mut().geometry.surfaces.push(Surface::new(
+                id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         cadmpeg_ir::math::Point3::new(
                             origin.x + radius * normal.x,
@@ -1427,21 +1440,19 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
             id
         });
         let blend = mint::<SurfaceId>("test:model:entity#synthetic:dependent-blend");
         let blend_construction =
             mint::<ProceduralSurfaceId>("test:model:entity#synthetic:dependent-blend-definition");
-        result.ir_mut().geometry.surfaces.push(Surface {
-            id: blend.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        result.ir_mut().geometry.surfaces.push(Surface::new(
+            blend.clone(),
+            SurfaceGeometry::Procedural {
                 construction: blend_construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         result
             .ir_mut()
             .geometry

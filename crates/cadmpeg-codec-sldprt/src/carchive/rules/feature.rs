@@ -7,22 +7,26 @@ pub(crate) mod axis;
 pub(crate) mod base_body;
 pub(crate) mod bend_data;
 mod blend;
+mod body_move;
 mod bounding_box;
 pub(crate) mod dome;
 pub(crate) mod loft;
 pub(crate) mod pmark_close;
+pub(crate) mod wrap;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod cut_list_material;
 mod detail_folder;
 pub(crate) mod dimension;
 mod direction_face;
+pub(crate) mod draft;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod framed_end;
 mod guid_pairs;
 pub(crate) mod helix;
 mod hole_data;
+mod knit;
 mod mark_word_guid;
 mod mirror_faces;
 pub(crate) mod mirror_stock;
@@ -33,8 +37,10 @@ pub(crate) mod ref_plane;
 mod revolve_head;
 mod short_head;
 mod sketched_bend;
+pub(crate) mod split_line;
 pub(crate) mod surface_extension;
 mod sweep_options;
+pub(crate) mod table_pattern;
 mod thread;
 
 /// Version preference for the named-object header (DR-1245).
@@ -1192,10 +1198,9 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
-use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, RadiusForm, Reader, Res, Stop, ThreadValues,
-    WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
+    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -1204,6 +1209,7 @@ use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
 use super::refs::{pmark_guid_refs_at, refblock};
 use super::{contact, ctx, sketch};
+use crate::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
@@ -1229,6 +1235,7 @@ use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::revolution_end_spec as rev_end;
+use crate::sole::sole;
 use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
@@ -1546,10 +1553,10 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         .last()
         .filter(|(class, _)| PROFILE_OWNERS.contains(&class.as_ref()))
     {
-        let mut profiles = kids
-            .iter()
-            .filter(|kid| kid.class() == Some("moProfileFeature_c"));
-        if let (Some(kid), None) = (profiles.next(), profiles.next()) {
+        if let Some(kid) = sole(
+            kids.iter()
+                .filter(|kid| kid.class() == Some("moProfileFeature_c")),
+        ) {
             let profile = match kid {
                 Ptr::Ref { index, .. } => reader
                     .positions
@@ -3465,26 +3472,23 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
 /// and the center are recorded under `name`.
 fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
     r.u32()?;
-    let mut k = Vec::new();
-    for _ in 0..3 {
-        k.push(V::from(r.f64()?));
-    }
+    let factors = [r.f64()?, r.f64()?, r.f64()?];
     let Some(center) = crate::carchive::reader::ScaleCenter::from_word(r.u32()?) else {
         return Err(bad("scale center word"));
     };
     r.expect_zeros(2, "scale u16 0")?;
-    if let [Some(x), Some(y), Some(z)] = [k[0].as_f64(), k[1].as_f64(), k[2].as_f64()] {
+    if crate::carchive::reader::Scale::is_stated(factors) {
         r.scale_tails.push(crate::carchive::reader::ScaleTail {
             name: name.map(str::to_owned),
             scale: crate::carchive::reader::Scale {
-                factors: [x, y, z],
+                factors,
                 center,
                 bodies: None,
             },
         });
     }
     scaled_bodies(r)?;
-    Ok(k)
+    Ok(factors.map(V::from).to_vec())
 }
 
 /// The bytes of a `moScale_c` after its flag word and u16 `0`: a u16 body
@@ -3600,7 +3604,7 @@ fn selector_after_zeros(r: &mut Reader<'_>) -> Res<()> {
 /// and a little-endian u16 count.
 const SCOPE_BODIES_LEAD: usize = 14;
 
-const BODY_SELECTOR_IDS: u32 = 4096;
+pub(super) const BODY_SELECTOR_IDS: u32 = 4096;
 
 const THREAD_EDGE_REACH: usize = 200;
 
@@ -3751,6 +3755,8 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         // An end at a face: zero bytes and the face reference after the end condition.
         r.p = face_at;
         let face = r.ptr(None)?;
+        let named = r.entity_in(face_at..r.p);
+        r.turn_faces.push((start, named));
         // The face's handle block and box, the end's values and zero bytes up to the next object.
         let Some(next) = r
             .find(&M12345, r.p, r.p + REVOLVE_FACE_REACH)
@@ -6743,8 +6749,13 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moShell_c")?;
     r.skip(58);
     r.ptr(Some(PMARK))?;
-    if isclass(r, r.p, SUOBLIST)? && !empty_list_at(r, r.p) {
-        return Err(bad("shell: face list after the mark record"));
+    if isclass(r, r.p, SUOBLIST)? {
+        if !empty_list_at(r, r.p) {
+            // The face list stands after the mark record: the block's objects are read in turn.
+            return Err(bad("shell: face list after the mark record"));
+        }
+        // It is the first list of the shell all the same.
+        r.note_empty_list(r.p);
     }
     let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
         return Err(bad("shell tail: no thickness"));
@@ -6811,6 +6822,11 @@ fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     } else {
         feature(r, &class)?
     };
+    if class == "moSewRefSurface_c" {
+        if let Some(at) = r.open.last().map(|(_, at)| *at) {
+            knit::note(r, at);
+        }
+    }
     let mut parts = Vec::new();
     if let Some(q) = FRAMED_IDENTITY_OWNERS
         .contains(&class.as_str())
@@ -6866,8 +6882,7 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     };
     let (before, after) = parts.split_at(contact);
     let curve = |part: &&&Ptr| is(part, "moGeneralCurveRef_w");
-    let mut sections = before.iter().filter(curve);
-    let section = sections.next().filter(|_| sections.next().is_none());
+    let section = sole(before.iter().filter(curve));
     let Some(path) = after.iter().find(curve) else {
         return Ok(n);
     };
@@ -7455,7 +7470,12 @@ const MOVE_COPY_TAIL_REACH: usize = 512;
 /// 3x3 rotation of nine f64 and the transform block up to the
 /// `moMatrixIndexHelper_c` object.
 pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
+    let data = r.p;
     let point = r.ptr(None)?;
+    let reference = (!point.is_null()).then(|| TurnReference {
+        line: point.obj_class() == Some("moLineRef_w"),
+        entity: r.entity_in(data..r.p),
+    });
     let mut axis = V::None;
     if point.obj_class() == Some("moLineRef_w") {
         // A line reference: zero bytes and the line's axis tail.
@@ -7489,6 +7509,7 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
         let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
+    body_move::note(r, data, r.p, reference, n);
     let rotation = f64s(r, 9)?;
     let Some(tail) = (r.p..r.p + MOVE_COPY_TAIL_REACH)
         .find(|&q| isclass(r, q, &["moMatrixIndexHelper_c"]).unwrap_or(false))
@@ -8686,7 +8707,9 @@ fn combine_end(r: &mut Reader<'_>) -> bool {
 /// `moCircleRef_w`) and u32 `0`, or the edge's handle block and values up to the next named
 /// object.
 pub(crate) fn edgecentrepoint(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
     let circle = r.ptr(None)?;
+    r.note_point_reference(start..r.p, PointPlace::EdgeCenter);
     if let Some(next) = r
         .find(&M12345, r.p, r.p + EDGE_CENTRE_HANDLE_REACH)
         .and_then(|run| next_named_object(r, run, EDGE_CENTRE_VALUES_REACH).transpose())
@@ -8710,14 +8733,16 @@ const EDGE_CENTRE_VALUES_REACH: usize = 512;
 
 const ALONG_CURVE_BLOB_REACH: usize = 512;
 /// The zero bytes after an along-curve point's eight `ff` bytes.
-const ALONG_CURVE_ZEROS: usize = 12;
+const ALONG_CURVE_ZEROS: usize = 6;
 
-/// `moAlongCurveRefPointData_c`: the curve reference (`moGeneralCurveRef_w`),
-/// its handle block ending with the curve's parameter range (two f64), a
-/// byte `1` and a compressed body, eight `ff` bytes, twelve zero bytes, a
-/// u16, the f64 distance along the curve, u32 `0` and a u32.
+/// `moAlongCurveRefPointData_c`: the curve reference (`moGeneralCurveRef_w`), its handle block
+/// ending with the curve's parameter range (two f64), a byte `1` and a compressed body, eight `ff`
+/// bytes, six zero bytes, the f64 percentage of the curve, the f64 distance along it, a u32 mode
+/// (`0`: the distance) and a u32 number of points.
 pub(crate) fn alongcurvepoint(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
     let curve = r.ptr(None)?;
+    let curve_end = r.p;
     let Some(at) = (r.p..r.p + ALONG_CURVE_BLOB_REACH)
         .find(|&q| r.eq(q, &[1]) && isblob(r, q + 1).unwrap_or(false) && r.eq(q + 11, &BLOB_MARK))
     else {
@@ -8728,16 +8753,20 @@ pub(crate) fn alongcurvepoint(r: &mut Reader<'_>) -> Res<V> {
     super::sketch::blob(r)?;
     r.expect_bytes(&[0xff; 8], "along-curve point -1")?;
     r.expect_zeros(ALONG_CURVE_ZEROS, "along-curve point zero bytes")?;
-    let word = r.u16()?;
+    let percentage = r.f64()?;
     let distance = r.f64()?;
-    r.expect_zeros(4, "along-curve point u32 0")?;
-    let flag = r.u32()?;
+    let mode = r.u32()?;
+    let count = r.u32()?;
+    if (mode, count) == (0, 1) {
+        r.note_point_reference(start..curve_end, PointPlace::AlongCurve(distance));
+    }
     Ok(V::map([
         ("curve", V::from(curve)),
         ("range", V::List(range)),
-        ("word", V::from(word)),
+        ("percentage", V::from(percentage)),
         ("distance", V::from(distance)),
-        ("flag", V::from(flag)),
+        ("mode", V::from(mode)),
+        ("count", V::from(count)),
     ]))
 }
 
@@ -8982,6 +9011,7 @@ fn attribute_parameter_at(r: &Reader<'_>, at: usize) -> bool {
 /// record, then a block that ends at the next named object.
 pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moAPattern_c")?;
+    let mut fill = WalkedFill::new(r.p);
     n.set("head", bodyhead(r, "moAPattern_c")?);
     n.set("mark", V::from(r.ptr(Some(PMARK))?));
     let mut parts = Vec::new();
@@ -9006,8 +9036,16 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("fill pattern: no rings at +{}", r.p)));
         };
         r.p = next;
-        parts.push(r.ptr(None)?);
+        let part = r.ptr(None)?;
+        note_fill_part(r, &mut fill, &parts, &part, next..r.p);
+        parts.push(part);
     };
+    if let Some(seeds) = seed_list(&parts) {
+        if !is_empty_list(seeds) {
+            fill.shape = None;
+        }
+        r.note_pattern_seeds(seeds);
+    }
     r.p = rings_at;
     let count = r.u32()?;
     let mut rings = Vec::new();
@@ -9021,7 +9059,10 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
         for _ in 0..points {
             let index = r.u32()?;
             r.expect_bytes(&[0], "fill pattern point u8 0")?;
+            let place = r.p;
             let point = f64s(r, 3)?;
+            let place = [r.pf64(place)?, r.pf64(place + 8)?, r.pf64(place + 16)?];
+            fill.points.push(place);
             if r.f64()? != 1.0 {
                 return Err(bad("fill pattern point weight"));
             }
@@ -9035,9 +9076,62 @@ pub(crate) fn fillpattern(r: &mut Reader<'_>) -> Res<V> {
     } else {
         r.expect_bytes(&[1, 0, 0, 0, 0], "fill pattern u32 1 and u8 0")?;
     }
+    r.fills.push(fill);
     n.set("parts", V::from(parts));
     n.set("rings", V::List(rings));
     Ok(n)
+}
+
+/// The list of the seed features among the objects of a fill pattern. A second mark record can stand
+/// before it.
+fn seed_list(parts: &[Ptr]) -> Option<&Ptr> {
+    parts
+        .iter()
+        .find(|part| part.obj_class() == Some("suObList"))
+}
+
+fn is_empty_list(list: &Ptr) -> bool {
+    let entries = list.value().and_then(V::as_list);
+    entries.is_some_and(<[V]>::is_empty)
+}
+
+/// Whether the display dimension of the seed can follow the objects `parts` of a fill pattern: no
+/// reference stands among them.
+fn before_references(parts: &[Ptr]) -> bool {
+    let mut classes = parts.iter().filter_map(Ptr::class);
+    classes.all(|class| !FILL_REFERENCES.contains(&class))
+}
+
+const FILL_REFERENCES: [&str; 3] = ["moLineRef_w", "moGeneralCurveRef_w", "moSingleFaceRef_w"];
+
+/// Keep what the object `part` of a fill pattern, which stands in `span` after `parts`, names or
+/// follows.
+fn note_fill_part(
+    r: &Reader<'_>,
+    fill: &mut WalkedFill,
+    parts: &[Ptr],
+    part: &Ptr,
+    span: std::ops::Range<usize>,
+) {
+    let Ptr::Obj { class, .. } = part else {
+        return;
+    };
+    match &**class {
+        // The seed that the pattern makes: its shape stands before its size.
+        "moDisplayRadialDim_c" | "moDisplayDistanceDim_c"
+            if fill.shape.is_none() && before_references(parts) =>
+        {
+            let shape = span.start.checked_sub(4).and_then(|at| r.pu32(at).ok());
+            fill.shape = shape.filter(|shape| *shape != 0);
+        }
+        "moLineRef_w" if fill.direction.is_none() && fill.line.is_none() => {
+            fill.direction = r.referred(span.start);
+            let mut lines = r.lines.iter().rev();
+            fill.line = lines.find(|line| span.contains(&line.at)).copied();
+        }
+        "moGeneralCurveRef_w" | "moSingleFaceRef_w" => fill.boundary.push(r.referred(span.start)),
+        _ => {}
+    }
 }
 
 const FILL_DIRECTION_UNIT_TOLERANCE: f64 = 1.0e-9;
@@ -9395,6 +9489,7 @@ pub(crate) fn meshbody(r: &mut Reader<'_>) -> Res<V> {
     r.expect_zeros(4, "mesh body u32 0")?;
     n.set("extent", list(extent));
     n.set("index", V::from(index));
+    note_imported_mesh(r, &n);
     Ok(n)
 }
 
@@ -9406,5 +9501,15 @@ pub(crate) fn meshcontainer(r: &mut Reader<'_>) -> Res<V> {
     let count = r.u32()?;
     n.set("extent", list(extent));
     n.set("count", V::from(count));
+    note_imported_mesh(r, &n);
     Ok(n)
+}
+
+/// Keep that the mesh of the feature `head` comes from the import itself: its object names no
+/// other mesh.
+fn note_imported_mesh(r: &mut Reader<'_>, head: &V) {
+    let number = head.get("oid").as_int();
+    if let Some(number) = number.and_then(|number| u32::try_from(number).ok()) {
+        r.mesh_sources.push((number, MeshSource::Held));
+    }
 }

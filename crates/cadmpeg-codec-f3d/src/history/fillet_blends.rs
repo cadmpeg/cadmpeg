@@ -3,15 +3,17 @@
 //! and the binding of `Fillet` and `Chamfer` edges from their transitions.
 
 use super::blend_spine::{
-    blend_spines, cylinder_axes, edge_ends, edge_points, plane_rows, BlendSpine, CylinderAxis,
-    EdgeGeometry, EdgeRows,
+    blend_spines, cylinder_axes, edge_points, plane_rows, BlendSpine, CylinderAxis, EdgeGeometry,
+    EdgeRows,
 };
+use super::tied_members::ReplacedEdges;
 use super::topology_cache::BoundaryEdges;
 use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
 use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
@@ -22,8 +24,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-const FILLET_BLEND_RADIUS_TOLERANCE: f64 = 1.0e-6;
-const FILLET_BLEND_EXTENT_TOLERANCE: f64 = 1.0e-6;
+pub(super) const FILLET_BLEND_RADIUS_TOLERANCE: f64 = 1.0e-6;
+pub(super) const FILLET_BLEND_EXTENT_TOLERANCE: f64 = 1.0e-6;
 const FILLET_BLEND_COVER_TOLERANCE: f64 = 1.0e-6;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,7 +90,7 @@ struct BlendRows<'a> {
     output_boundaries: &'a BoundaryEdges,
     input_carriers: &'a FastMap<i64, Option<i64>>,
     input_points: FastMap<i64, Option<Point3>>,
-    input_ends: FastMap<i64, Option<[Point3; 2]>>,
+    input_ends: VertexPositions,
     output_points: FastMap<i64, Option<Point3>>,
     planes: FastMap<i64, Option<(Point3, Vector3)>>,
     owners: FastMap<i64, Vec<i64>>,
@@ -115,7 +117,7 @@ impl<'a> BlendRows<'a> {
             output_boundaries,
             input_carriers,
             input_points: edge_points(input),
-            input_ends: edge_ends(input),
+            input_ends: VertexPositions::new(input),
             output_points: edge_points(output),
             planes: plane_rows(input),
             owners,
@@ -142,7 +144,7 @@ impl<'a> BlendRows<'a> {
         let (low, high) = self.extent(blend_face, axis)?;
         let mut edges = Vec::new();
         for edge in shared {
-            let [start, end] = self.input_ends.get(edge).copied().flatten()?;
+            let [start, end] = self.input_ends.edge_ends(*edge)?;
             let (start, end) = (axis.position(start), axis.position(end));
             if start.min(end) > high + FILLET_BLEND_COVER_TOLERANCE
                 || start.max(end) < low - FILLET_BLEND_COVER_TOLERANCE
@@ -699,6 +701,9 @@ pub(crate) struct TreatmentBlendBindings {
     pub(crate) notes: Vec<LossNote>,
     pub(crate) equal_radius_blend_groups: HashSet<String>,
     pub(crate) inferred_scope_histories: Vec<(String, String)>,
+    /// What the transition of each scope with an open set shows of its deleted
+    /// edges, by scope id.
+    pub(crate) replaced_edges: HashMap<String, ReplacedEdges>,
 }
 
 pub(crate) fn bind_treatment_edges(
@@ -760,7 +765,7 @@ pub(crate) fn bind_treatment_edges(
     }
     let treatments_ref: &[Treatment<'_>] = treatments;
     let batches = super::binding_histories::visit_histories_with_topology(
-        super::binding_histories::BindingHistories::Shared(histories),
+        histories,
         jobs,
         true,
         |all,
@@ -768,7 +773,7 @@ pub(crate) fn bind_treatment_edges(
          previous_index,
          input,
          group,
-         out: &mut Vec<(usize, Option<usize>, _, Vec<LossNote>, GroupBinding)>| {
+         out: &mut Vec<(usize, Option<usize>, _, Vec<LossNote>, _)>| {
             let Some(history) = all.get(history_index) else {
                 return;
             };
@@ -815,17 +820,28 @@ pub(crate) fn bind_treatment_edges(
                     (transition, input, output),
                     &mut local_notes,
                 );
-                out.push((position, candidate, bound.sets, local_notes, binding));
+                let open =
+                    candidate.is_none() && bound.sets.iter().any(|set| replaceable(set).is_some());
+                let replaced = open
+                    .then(|| super::tied_members::replaced_edges(transition, input, output))
+                    .flatten();
+                out.push((
+                    position,
+                    candidate,
+                    bound.sets,
+                    local_notes,
+                    (binding, replaced),
+                ));
             }
         },
     );
     let mut primary_results: FastMap<usize, _> = FastMap::default();
     let mut candidate_results = FastMap::default();
     for batch in batches {
-        for (position, candidate, sets, local_notes, binding) in batch {
+        for (position, candidate, sets, local_notes, (binding, replaced)) in batch {
             match candidate {
                 None => {
-                    primary_results.insert(position, (sets, local_notes));
+                    primary_results.insert(position, (sets, local_notes, replaced));
                 }
                 Some(idx) => {
                     candidate_results
@@ -838,6 +854,7 @@ pub(crate) fn bind_treatment_edges(
     }
     let mut notes = Vec::new();
     let mut inferred_scope_histories = Vec::new();
+    let mut replaced_edges = HashMap::new();
     for (position, ((treatment, state), candidates)) in treatments
         .iter_mut()
         .zip(states)
@@ -845,9 +862,11 @@ pub(crate) fn bind_treatment_edges(
         .enumerate()
     {
         if state.is_some() {
-            if let Some((sets, mut primary_notes)) = primary_results.remove(&position) {
+            if let Some((sets, mut primary_notes, replaced)) = primary_results.remove(&position) {
                 treatment.sets = sets;
                 notes.append(&mut primary_notes);
+                replaced_edges
+                    .extend(replaced.map(|replaced| (treatment.scope.id.clone(), replaced)));
             }
             continue;
         }
@@ -919,6 +938,7 @@ pub(crate) fn bind_treatment_edges(
         notes,
         equal_radius_blend_groups,
         inferred_scope_histories,
+        replaced_edges,
     }
 }
 

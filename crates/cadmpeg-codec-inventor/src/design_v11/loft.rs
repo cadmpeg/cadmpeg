@@ -66,9 +66,7 @@ pub(super) fn project(
                     continue;
                 };
                 for (index, reference) in references.iter().enumerate() {
-                    let Some(ordinal) =
-                        reference.record_ordinal().filter(|_| reference.qualified())
-                    else {
+                    let Some(ordinal) = reference.record_ordinal() else {
                         continue;
                     };
                     let Some(read) = parameter(ordinal) else {
@@ -81,8 +79,11 @@ pub(super) fn project(
                     .ok_or_else(|| {
                         CodecError::malformed("Inventor section parameter key is blank")
                     })?;
+                    let Some(option) = parameter_option(read) else {
+                        continue;
+                    };
                     ctx.charge_entities(1, "retain Inventor loft section parameter")?;
-                    options.insert(key, parameter_option(read));
+                    options.insert(key, option);
                 }
             }
             let mut sections = Vec::with_capacity(partial.sections.len());
@@ -94,12 +95,8 @@ pub(super) fn project(
                 };
                 unread_sections += usize::from(!read);
                 sections.push(Section {
-                    form: SectionForm::Profile(profile),
-                    flip: None,
-                    seam: None,
                     condition: condition.clone(),
-                    trim_support: None,
-                    spine_point: None,
+                    ..Section::new(SectionForm::Profile(profile))
                 });
             }
             if sections.len() != partial.sections.len() {
@@ -112,11 +109,7 @@ pub(super) fn project(
                     continue;
                 };
                 read_rails += usize::from(read);
-                guides.push(Guide {
-                    path,
-                    tangency: None,
-                    influence: None,
-                });
+                guides.push(Guide::new(path));
             }
             if guides.len() != partial.rails.len() {
                 return Ok(None);
@@ -161,30 +154,22 @@ pub(super) fn project(
                 );
             }
             let operation = FeatureOperation::Loft(Box::new(Loft {
-                start: None,
                 sections,
-                end: None,
-                cross: Vec::new(),
                 spine,
                 guides,
-                correspondence: None,
-                shape: LoftShape {
-                    style: None,
-                    max_degree: None,
-                    rebuild: None,
-                    ruled: None,
-                    closed: partial.closed.then_some(Dimension::Literal(true)),
-                    relimit: None,
-                    merge_tangent_faces: None,
-                    smoothing: None,
-                    section_law: None,
-                },
-                output: SolidOutput {
-                    body: partial_body(source, inventory),
-                    boolean: Some(partial.boolean),
-                },
                 native_options: options,
                 source_settings: settings,
+                ..Loft::new(
+                    LoftShape {
+                        closed: partial.closed.then_some(Dimension::Literal(true)),
+                        ..LoftShape::new()
+                    },
+                    SolidOutput {
+                        body: partial_body(source, inventory),
+                        boolean: Some(partial.boolean),
+                        ..SolidOutput::new()
+                    },
+                )
             }));
             let retained = if unread_sections == 0 {
                 format!("Loft {} reads its section selections", source.id())
@@ -198,13 +183,11 @@ pub(super) fn project(
             losses.push(InventorLossCode::FeatureLoftDefinitionPartial.note(format!(
             "{retained}; section order and parameter bindings are retained, and section members, correspondence, shape controls, and result-body joins remain unresolved."
         )));
-            if read_rails != 0 {
-                losses.push(InventorLossCode::FeatureLoftGuideRailsEffectUnresolved.note(format!(
+            losses.extend(InventorLossCode::FeatureLoftGuideRailsEffectUnresolved.counted(read_rails, |read_rails| format!(
                 "Loft {} reads {} guide-rail selection(s) as sketch curves; the rail effect on the lofted surface is unresolved (DE-54).",
                 source.id(),
                 read_rails
             )));
-            }
             if read_rails != partial.rails.len() {
                 losses.push(InventorLossCode::FeatureLoftGuideRailsNative.note(format!(
                 "Loft {} retains {} guide-rail selection(s) as unread paths; the rail effect on the lofted surface is unresolved.",
@@ -257,13 +240,11 @@ pub(super) fn project(
                 .iter()
                 .filter(|condition| condition.is_some())
                 .count();
-            if non_free != 0 {
-                losses.push(InventorLossCode::FeatureLoftSectionConditionNative.note(format!(
+            losses.extend(InventorLossCode::FeatureLoftSectionConditionNative.counted(non_free, |non_free| format!(
                 "Loft {} keeps {} section condition(s) native; the condition meaning is unresolved.",
                 source.id(),
                 non_free
             )));
-            }
             Ok(Some(operation))
         },
     )
@@ -334,9 +315,7 @@ fn section_condition<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>>(
     };
     if entity_link.index() == 0
         || (source_value != 1 && source_value != record.header.source_index)
-        || parameters
-            .iter()
-            .any(|reference| !reference.qualified() || reference.index() == 0)
+        || parameters.iter().any(|reference| reference.index() == 0)
     {
         return None;
     }

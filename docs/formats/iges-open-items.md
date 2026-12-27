@@ -71,7 +71,7 @@ from a conformant file.
 
 **Question.** Should a Type 314 Form 0 color definition remain usable when its Directory color field lies outside `0..=8`?
 
-**Known.** IGES 5.3 §4.76 defines Type 314 Form 0 RGB percentages in Parameter Data. `iges.md` retains Type 314 entries with valid RGB percentages, valid optional name, valid fallback color in `0..=8`, and valid-but-noncanonical subordinate switch or entity-use flag under `iges/directory.metadata-noncanonical`. `crates/cadmpeg-codec-iges/src/entities/presentation.rs` still refuses a Type 314 entry with `record.unreadable` and `iges/presentation.display-data-not-projected` when its Directory color field lies outside `0..=8` or its status code is undefined.
+**Known.** IGES 5.3 §4.76 defines Type 314 Form 0 RGB percentages in Parameter Data. `iges.md` retains Type 314 entries with valid RGB percentages, valid optional name (or a delimited `0H` zero-length Hollerith name retained without a name under `iges/parameter.literal-unusable`), valid fallback color in `0..=8`, and valid-but-noncanonical subordinate switch or entity-use flag under `iges/directory.metadata-noncanonical`. `crates/cadmpeg-codec-iges/src/entities/presentation.rs` still refuses a Type 314 entry with `record.unreadable` and `iges/presentation.display-data-not-projected` when its Directory color field lies outside `0..=8` or its status code is undefined.
 
 **Need.** Controlled saves from systems that emit a Type 314 Directory color field outside `0..=8`, compared against how receiving CAD tools resolve the referencing entities' colors.
 
@@ -95,7 +95,7 @@ from a conformant file.
 
 **Question.** What repair rule applies when a Type 124 linear part fails orthonormality under declared-real interval arithmetic and its canonical frame can move a model point by the Global minimum resolution or more?
 
-**Known.** `iges.md` admits a matrix by its declared-real precision intervals, or when Global fields 19 and 20 show that the canonical frame moves no model point by the minimum resolution. The second rule needs a nonzero field 20 and a matrix without a parent. In all other cases every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `iges.md` admits a matrix by its declared-real precision intervals, or when the canonical frame moves no model point by the minimum resolution. A Type 100 arc bounds its own points for the second rule; for every other entity the rule needs a nonzero Global field 20. The rule needs a matrix without a parent. In all other cases every referencing curve (such as Type 100 arcs and Type 104 conics) fails projection with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Producer files with an unspecified maximum coordinate or a larger deviation, compared against receiving systems to establish whether receivers admit a wider tolerance, re-orthonormalize the basis, or reject referencing entities.
 
@@ -105,7 +105,7 @@ from a conformant file.
 
 **Question.** What join tolerance and transformed-child projection rule apply when a Type 102 composite curve has child endpoints separated past the Global minimum resolution, or carries a Directory transformation when child concatenation fails?
 
-**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:2236-2326` concatenates children only within the Global minimum resolution. Without a Directory transformation, a failed join retains an ordered native composite carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
+**Known.** `crates/cadmpeg-codec-iges/src/entities/composite.rs:1685-1795` concatenates children only within the Global minimum resolution. Without a Directory transformation, children that join within it once some of them are reversed state an ordered native composite carrier with those children reversed and charge `iges/curve.composite-child-sense-assumed`; any other failed join retains the children as stated in that carrier and charges `iges/curve.composite-carrier-degraded`. With a Directory transformation present, any child refusal, concatenation failure, or endpoint gap drops the entity with `record.undecoded` and `iges/geometry.not-projected`.
 
 **Need.** Exports of Type 102 composite curves with gaps above Global minimum resolution and with Directory transformations, checked in receiving systems for join tolerance and child-placement behavior.
 
@@ -115,7 +115,7 @@ from a conformant file.
 
 **Question.** What disposition applies when a boundary parameter curve leaves the finite parameter domain of its support surface by a step that is discernible in model space?
 
-**Known.** `iges.md` admits an excess that moves the support by less than the Global minimum resolution. For a larger excess the decoder charges `iges/topology.boundary-pcurve-outside-support-domain`. An authoritative pcurve then fails the boundary, and an alternate pcurve is omitted and the model-space curve is kept.
+**Known.** `iges.md` admits a NURBS or linear parameter curve whose rational Bézier convex hull stays inside the finite support bounds after midpoint subdivision, or whose source control poles (with high-precision decimal real uncertainty intervals floored at `0.5 × 10^(e - f)` for tokens with at least 7 decimal places past the unit and 5 significant digits, or 4 significant digits at 9 or more decimal places) either meet the support bounds or have any remaining excess move the support by less than the Global minimum resolution. For a larger excess the decoder charges `iges/topology.boundary-pcurve-outside-support-domain`. An authoritative pcurve then fails the boundary, and an alternate pcurve is omitted and the model-space curve is kept.
 
 **Need.** Producer files with such pcurves must establish the correct disposition for each path.
 
@@ -147,7 +147,7 @@ from a conformant file.
 
 **Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image, no verified closed curved-surface preimage, and no planar model-space image, or encloses zero area at the sampling resolution?
 
-**Known.** `iges.md` describes how the decoder orients closed parameter-space images, planar model-space images, verified curved-surface model-space preimages, and turning boundaries on single-periodic supports. For any remaining open, seam-turning, off-surface, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
+**Known.** `iges.md` describes how the decoder orients closed parameter-space images (including images unwrapped across integer-period jumps along closed support axes), open parameter-space images closing along a verified degenerate pole, planar model-space images, verified curved-surface model-space preimages (including loops visiting a single collapsed pole isocurve on a surface closed on exactly one axis), and turning boundaries on single-periodic analytic, NURBS, and procedural supports. For any remaining open, seam-turning, off-surface, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
 
 **Need.** Controlled Type 144 faces with open, single-turning, or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
 
@@ -157,7 +157,7 @@ from a conformant file.
 
 **Question.** What output and nesting limits bound product occurrence expansion?
 
-**Known.** The decoder stops expansion at a configured output limit and charges `iges/occurrence.expansion-output-truncated` (`reader.rs:804`). It stops at a configured nesting-depth limit and charges `iges/occurrence.expansion-depth-truncated` (`reader.rs:813`).
+**Known.** The decoder stops expansion at a configured output limit and charges `iges/occurrence.expansion-output-truncated`. It stops at a configured nesting-depth limit and charges `iges/occurrence.expansion-depth-truncated`.
 
 **Need.** The largest honest product structure in producer files must establish limits that admit it, or a source rule must bound nesting.
 
@@ -165,7 +165,7 @@ from a conformant file.
 
 **Question.** What disposition applies when a Type 422 attribute table instance states a count that no row grid supports?
 
-**Known.** The decoder charges `iges/parameter.attribute-table-count-unstatable` and skips the attribute rows (`reader.rs:874`). `iges.md` states the Type 322 and Type 422 layout.
+**Known.** The decoder charges `iges/parameter.attribute-table-count-unstatable` once on the instance and skips the attribute rows. `iges.md` states the Type 322 and Type 422 layout.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
@@ -247,7 +247,7 @@ from a conformant file.
 
 **Question.** What pins writer output for targets other than IGES 5.3?
 
-**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:87-92`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
+**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only. Readback tests in `integration_tests/write_targets.rs` cover the declared version and permitted entity forms at all five targets, and check topology and geometry for supported constructions. Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden.
 
 **Need.** Encode goldens for the remaining targets, or a settled statement that the 5.3 golden pins the shared writer path, must establish coverage.
 

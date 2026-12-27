@@ -23,6 +23,7 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use cadmpeg_f3d_native::records::scene::{DisplayPose, SceneBinding};
@@ -299,15 +300,26 @@ impl InstanceTree {
             .take(self.parents.len())
     }
 
+    /// The owners of an occurrence, innermost first, where they end.
+    pub(crate) fn owner_chain(
+        &self,
+        position: usize,
+    ) -> Result<impl Iterator<Item = usize> + '_, OwnerPoseError> {
+        if self.parents.len() == self.owners(position).count() {
+            return Err(OwnerPoseError::Cycle);
+        }
+        Ok(self.owners(position))
+    }
+
     pub(crate) fn owner_records<T>(
         &self,
         occurrences: &[Occurrence],
         position: usize,
         outer: Option<usize>,
         record: impl Fn(&Occurrence) -> Option<T>,
-    ) -> OwnerRecords<T> {
+    ) -> Result<OwnerRecords<T>, OwnerPoseError> {
         let mut owners = self
-            .owners(position)
+            .owner_chain(position)?
             .take_while(|&owner| Some(owner) != outer)
             .filter_map(|owner| occurrences.get(owner));
         let mut records = Vec::new();
@@ -320,7 +332,7 @@ impl InstanceTree {
                 None => break owner.native_ref.is_none() && owners.next().is_none(),
             }
         };
-        OwnerRecords { records, complete }
+        Ok(OwnerRecords { records, complete })
     }
 
     pub(crate) fn owner_world(
@@ -329,21 +341,14 @@ impl InstanceTree {
         position: usize,
         outer: Option<usize>,
     ) -> Result<Transform, OwnerPoseError> {
-        let mut chain = Vec::new();
-        for owner in self.owners(position) {
-            if Some(owner) == outer {
-                return world_pose(&chain);
-            }
-            chain.push(
-                occurrences
-                    .get(owner)
+        let chain = (self.owner_chain(position)?)
+            .take_while(|&owner| Some(owner) != outer)
+            .map(|owner| {
+                (occurrences.get(owner))
                     .and_then(|occurrence| occurrence.transform)
-                    .unwrap_or_default(),
-            );
-        }
-        if !chain.is_empty() && chain.len() == self.parents.len() {
-            return Err(OwnerPoseError::Cycle);
-        }
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
         world_pose(&chain)
     }
 }
@@ -454,8 +459,9 @@ pub(crate) struct Owned {
 
 #[derive(Default)]
 struct OwnLosses {
-    partial: usize,
+    partial: NamedRecords,
     shared_references: usize,
+    shared_names: NamedRecords,
 }
 
 pub(crate) fn own_once(
@@ -512,8 +518,11 @@ pub(crate) fn own_once(
         .copied()
         .collect::<BTreeSet<_>>();
 
-    let mut assigned =
-        std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut assigned = std::collections::HashMap::<
+        usize,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >::default();
     for (definition, row) in definitions.iter().enumerate() {
         if placements[definition].len() < 2 {
             continue;
@@ -538,14 +547,14 @@ pub(crate) fn own_once(
     let mut first_placement = std::collections::HashMap::<
         usize,
         Option<usize>,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >::default();
     let mut canonical_children = BTreeMap::<usize, Vec<usize>>::new();
     let mut by_relative = HashMap::<(usize, String), usize>::new();
     let mut identities = std::collections::HashMap::<
         usize,
         OccurrenceId,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >::default();
     let mut used = BTreeSet::<OccurrenceId>::new();
     let mut losses = OwnLosses::default();
@@ -570,7 +579,7 @@ pub(crate) fn own_once(
         } else {
             let found = by_relative.get(&(owner, relative.clone())).copied();
             if found.is_none() {
-                losses.partial += 1;
+                losses.partial.push(occurrences[occurrence].id.as_str());
             }
             found
         };
@@ -644,8 +653,11 @@ pub(crate) fn own_once(
     };
 
     let mut stated = Vec::<Occurrence>::new();
-    let mut stated_at =
-        std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut stated_at = std::collections::HashMap::<
+        usize,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >::default();
     for (&canonical, members) in &instances {
         let node = &nodes[canonical];
         if node.transparent {
@@ -712,13 +724,7 @@ pub(crate) fn own_once(
             Some(position) => position,
             None => {
                 let position = entries.len();
-                entries.push(NestedOverride {
-                    path,
-                    transform: None,
-                    suppressed: None,
-                    visible: None,
-                    representation: None,
-                });
+                entries.push(NestedOverride::new(path));
                 position
             }
         };
@@ -975,6 +981,7 @@ pub(crate) fn own_once(
         map: &identity_map,
         shared: &shared,
         count: 0,
+        named: BTreeSet::new(),
     };
     let mut old = std::mem::take(&mut ir.model);
     old.product_definitions.clear();
@@ -991,17 +998,18 @@ pub(crate) fn own_once(
         }
     }
     ir.model.extend_rewritten(old, &mut rewrite)?;
-    let shared_references = rewrite.count;
+    let shared_references = (rewrite.count, rewrite.named.clone());
     for (position, binding) in placed_bindings {
         let binding = rewrite.rewrite(binding)?;
         ir.model.appearance_bindings.insert(position, binding);
     }
-    rewrite.count = shared_references;
+    (rewrite.count, rewrite.named) = shared_references;
     *joints = std::mem::take(joints)
         .into_iter()
         .map(|joint| rewrite.rewrite(joint))
         .collect::<Result<_, _>>()?;
     losses.shared_references = rewrite.count;
+    losses.shared_names = rewrite.named.iter().copied().collect();
     rename_bound(ctx, token, ir, &identity_map)?;
     ir.model.product_definitions = product_definitions;
     ir.model.occurrences = stated;
@@ -1034,16 +1042,16 @@ pub(crate) fn own_once(
     for scope in ambiguous_scope_placements {
         notes.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!("{scope}: multiple placed occurrence references fold to one occurrence; the scope keeps its original references")));
     }
-    if losses.partial != 0 {
-        notes.push(F3dLossCode::PlacementChildrenDiffer.note(format!(
-            "{} nested occurrence(s) are held by only some placements of the definition that owns them; the definition owns each once, so every placement shows it",
-            losses.partial
-        )));
+    if !losses.partial.is_empty() {
+        notes.push(F3dLossCode::PlacementChildrenDiffer.note_records(
+            &losses.partial,
+            "nested occurrence(s) are held by only some placements of the definition that owns them; the definition owns each once, so every placement shows it.",
+        ));
     }
     if losses.shared_references != 0 {
         notes.push(F3dLossCode::InstanceReferenceShared.note(format!(
-            "{} reference(s) name one placed instance of a nested occurrence whose definition is placed more than once; each names the occurrence, which every placement shows",
-            losses.shared_references
+            "{} reference(s) name one placed instance of a nested occurrence whose definition is placed more than once; each names the occurrence, which every placement shows. Occurrences: {}.",
+            losses.shared_references, losses.shared_names
         )));
     }
     Ok(Owned {
@@ -1157,6 +1165,7 @@ struct SharedIdentities<'a, 'c> {
     map: &'a HashMap<String, String>,
     shared: &'a BTreeSet<String>,
     count: usize,
+    named: BTreeSet<&'a str>,
 }
 
 impl EntityRewrite for SharedIdentities<'_, '_> {
@@ -1168,9 +1177,11 @@ impl EntityRewrite for SharedIdentities<'_, '_> {
     ) -> Result<T, CodecError> {
         let (map, shared) = (self.map, self.shared);
         let mut count = 0;
+        let named = &mut self.named;
         let rewritten = cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, |id| {
-            if shared.contains(id) {
+            if let Some(shared) = shared.get(id) {
                 count += 1;
+                named.insert(shared.as_str());
             }
             Ok(map.get(id).cloned().unwrap_or_else(|| id.to_owned()))
         })?;

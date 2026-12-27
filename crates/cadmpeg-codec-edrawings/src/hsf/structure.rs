@@ -21,7 +21,7 @@ use super::emit::MAX_LISTED;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::tree::{
     for_each_option, latin1, parse_rgb_floats, parse_unit_float, slot_segment, user_index_name,
-    RecordKind, SegmentId, SegmentTree, SlotKind, Span,
+    RecordKind, Segment, SegmentId, SegmentTree, SlotKind, Span,
 };
 use super::walk::Record;
 
@@ -141,7 +141,10 @@ const NODE_PREFIXES: [&str; 3] = ["assempart", "instance", "subassem"];
 const PART_SEGMENT: &str = "part";
 const REFERENCE_SEGMENT: &str = "reference";
 const REFNAME_SEGMENT: &str = "refname";
+const CONFIGNAME_SEGMENT: &str = "configname";
 const NAME_SEGMENT: &str = "name";
+const FULL_DESCRIPTION_SEGMENT: &str = "fulldescriptionname";
+const COMPONENT_DESCRIPTION_SEGMENT: &str = "componentdescription";
 const CONFIG_NAME_SEGMENT: &str = "config name";
 const DISPLAY_STATES_SEGMENT: &str = "displaystates";
 const INCLUDES_SEGMENT: &str = "includes";
@@ -190,6 +193,9 @@ pub(super) struct Node {
     pub(super) body_path_ids: Vec<u32>,
     pub(super) refname_slot: Option<u32>,
     pub(super) name_slot: Option<u32>,
+    pub(super) config_name_slot: Option<u32>,
+    pub(super) full_description_slot: Option<u32>,
+    pub(super) component_description_slot: Option<u32>,
     pub(super) axis_line_seg: Option<u32>,
     pub(super) index_name: Option<String>,
     pub(super) user_name: Option<String>,
@@ -299,6 +305,28 @@ pub(super) fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
         .all(|(&got, want)| (f64::from(got) - f64::from(want)).abs() <= IDENTITY_MATRIX_TOL)
 }
 
+/// The matrix that applies to `segment`, the first that it holds, and the
+/// number of later ones that differ from the identity and do not apply.
+pub(super) fn first_segment_matrix(
+    tree: &SegmentTree<'_>,
+    segment: &Segment<'_>,
+) -> (Option<[f32; 12]>, usize) {
+    let mut first = None;
+    let mut extra = 0_usize;
+    for record in &segment.records {
+        if let RecordKind::ModellingMatrix(span) = record.kind {
+            if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
+                if first.is_none() {
+                    first = Some(m);
+                } else if !is_identity_matrix(&m) {
+                    extra += 1;
+                }
+            }
+        }
+    }
+    (first, extra)
+}
+
 /// The largest [`Transform::rigid_deviation`] of a rotation that a stream
 /// matrix or a product of stream matrices rounds to single precision.
 pub(super) const RIGID_MATRIX_TOL: f64 = 1.0e-5;
@@ -314,24 +342,19 @@ pub(super) fn column_transform(matrix: &[f32; 12], unit_scale: f64) -> Option<Tr
     ])
 }
 
-pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {
-    let [a0, a1, a2, a3, a4, a5, a6, a7, a8, ax, ay, az] = inner.map(f64::from);
-    let [b0, b1, b2, b3, b4, b5, b6, b7, b8, bx, by, bz] = outer.map(f64::from);
-    let to_f32 = |v: f64| f32_from_f64(v).unwrap_or(f32::NAN);
-    [
-        to_f32(a0 * b0 + a1 * b3 + a2 * b6),
-        to_f32(a0 * b1 + a1 * b4 + a2 * b7),
-        to_f32(a0 * b2 + a1 * b5 + a2 * b8),
-        to_f32(a3 * b0 + a4 * b3 + a5 * b6),
-        to_f32(a3 * b1 + a4 * b4 + a5 * b7),
-        to_f32(a3 * b2 + a4 * b5 + a5 * b8),
-        to_f32(a6 * b0 + a7 * b3 + a8 * b6),
-        to_f32(a6 * b1 + a7 * b4 + a8 * b7),
-        to_f32(a6 * b2 + a7 * b5 + a8 * b8),
-        to_f32(ax * b0 + ay * b3 + az * b6 + bx),
-        to_f32(ax * b1 + ay * b4 + az * b7 + by),
-        to_f32(ax * b2 + ay * b5 + az * b8 + bz),
-    ]
+pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> Option<[f32; 12]> {
+    let composed = column_transform(outer, 1.0)?
+        .compose(column_transform(inner, 1.0)?)
+        .ok()?;
+    let [r0, r1, r2] = composed.affine_rows();
+    let raw = [
+        r0[0], r1[0], r2[0], r0[1], r1[1], r2[1], r0[2], r1[2], r2[2], r0[3], r1[3], r2[3],
+    ];
+    let mut out = [0.0_f32; 12];
+    for (slot, value) in out.iter_mut().zip(raw) {
+        *slot = f32_from_f64(value)?;
+    }
+    Some(out)
 }
 
 pub(super) fn is_numbered(name: &str, prefix: &str) -> bool {
@@ -837,6 +860,71 @@ impl Extractor<'_, '_, '_> {
         self.structure.paths.intern_path_from(self.ctx, 0, trimmed)
     }
 
+    fn register_library_body(&mut self, id: SegmentId, name: &str) -> Result<usize, CodecError> {
+        let path_id = self.intern_canonical_path(name)?;
+        match self.body_index.get(&path_id).copied() {
+            Some(index) => {
+                self.structure
+                    .duplicate_bodies
+                    .push(self.structure.paths.format_path(path_id, true));
+                Ok(index)
+            }
+            None => {
+                let index = self.structure.bodies.len();
+                self.ctx.retain_bytes(
+                    u64_from_index(std::mem::size_of::<LibraryBody>()),
+                    RETAIN_STRUCTURE,
+                )?;
+                self.body_index.insert(path_id, index);
+                self.structure.bodies.push(LibraryBody {
+                    seg_id: id,
+                    path_id,
+                    ..LibraryBody::default()
+                });
+                Ok(index)
+            }
+        }
+    }
+
+    fn visit_inactive_config(
+        &mut self,
+        seg_id: SegmentId,
+        enclosing_body: Option<usize>,
+    ) -> Result<(), CodecError> {
+        let Some(segment) = self.tree.segment(seg_id) else {
+            return Ok(());
+        };
+        let name = segment.name.as_str();
+        let body = if (name.starts_with(LIBRARY_PREFIX) || name.starts_with(RELATIVE_PREFIX))
+            && name.contains(BODY_INFIX)
+            && enclosing_body.is_none()
+        {
+            Some(self.register_library_body(seg_id, name)?)
+        } else {
+            enclosing_body
+        };
+        self.path_stack.push(name);
+        if let Some(body_idx) = body {
+            for record in &segment.records {
+                if let RecordKind::Slot {
+                    id,
+                    kind: SlotKind::Shell,
+                    ..
+                } = record.kind
+                {
+                    if let Some(library) = self.structure.bodies.get_mut(body_idx) {
+                        library.slots.push(id);
+                    }
+                }
+            }
+        }
+        for &child in &segment.children {
+            self.visit_inactive_config(child, body)?;
+        }
+        self.path_stack.pop();
+        Ok(())
+    }
+
     fn classify(
         &mut self,
         id: SegmentId,
@@ -851,30 +939,7 @@ impl Extractor<'_, '_, '_> {
             && name.contains(BODY_INFIX)
             && enclosing_body.is_none()
         {
-            let path_id = self.intern_canonical_path(name)?;
-            let index = match self.body_index.get(&path_id).copied() {
-                Some(index) => {
-                    self.structure
-                        .duplicate_bodies
-                        .push(self.structure.paths.format_path(path_id, true));
-                    index
-                }
-                None => {
-                    let index = self.structure.bodies.len();
-                    self.ctx.retain_bytes(
-                        u64_from_index(std::mem::size_of::<LibraryBody>()),
-                        RETAIN_STRUCTURE,
-                    )?;
-                    self.body_index.insert(path_id, index);
-                    self.structure.bodies.push(LibraryBody {
-                        seg_id: id,
-                        path_id,
-                        ..LibraryBody::default()
-                    });
-                    index
-                }
-            };
-            Ok(Role::Body(index))
+            Ok(Role::Body(self.register_library_body(id, name)?))
         } else if is_model_view || is_node_segment(name) {
             let index = self.structure.nodes.len();
             self.ctx.retain_bytes(
@@ -973,7 +1038,7 @@ impl Extractor<'_, '_, '_> {
             && is_numbered(&segment.name, "config")
             && self.active_config_seg != Some(seg_id)
         {
-            return Ok(());
+            return self.visit_inactive_config(seg_id, None);
         }
         let role = if is_root {
             Role::Other
@@ -1058,46 +1123,28 @@ impl Extractor<'_, '_, '_> {
                     let Some(Record::ModellingMatrix(matrix)) = self.tree.parse_record(span) else {
                         continue;
                     };
-                    if matches!(role, Role::Part | Role::Node(_)) {
-                        if let Some(target) =
-                            node.and_then(|index| self.structure.nodes.get_mut(index))
-                        {
-                            if seen_matrix {
-                                if !is_identity_matrix(&matrix) {
-                                    self.structure.ignored_matrices += 1;
-                                    if !self
-                                        .structure
-                                        .ignored_matrix_segments
-                                        .contains(&segment.name)
-                                    {
-                                        self.structure
-                                            .ignored_matrix_segments
-                                            .insert(segment.name.clone());
-                                    }
+                    let ignored = if matches!(role, Role::Part | Role::Node(_)) {
+                        node.and_then(|index| self.structure.nodes.get_mut(index))
+                            .is_some_and(|target| {
+                                if std::mem::replace(&mut seen_matrix, true) {
+                                    return true;
                                 }
-                            } else {
-                                seen_matrix = true;
-                                target.matrix = Some(match target.matrix {
-                                    Some(outer) => compose_row(&matrix, &outer),
-                                    None => matrix,
-                                });
-                            }
-                        }
-                    } else if !is_drawing_2d
-                        && !is_drawing_3d
-                        && (body.is_some() || node.is_some())
-                        && !is_identity_matrix(&matrix)
-                    {
+                                let placed = match &target.matrix {
+                                    Some(outer) => compose_row(&matrix, outer),
+                                    None => Some(matrix),
+                                };
+                                let overflows = placed.is_none();
+                                target.matrix = placed.or(target.matrix);
+                                overflows
+                            })
+                    } else {
+                        !is_drawing_2d && !is_drawing_3d && (body.is_some() || node.is_some())
+                    };
+                    if ignored && !is_identity_matrix(&matrix) {
                         self.structure.ignored_matrices += 1;
-                        if !self
-                            .structure
+                        self.structure
                             .ignored_matrix_segments
-                            .contains(&segment.name)
-                        {
-                            self.structure
-                                .ignored_matrix_segments
-                                .insert(segment.name.clone());
-                        }
+                            .insert(segment.name.clone());
                     }
                 }
                 RecordKind::Include { path, .. } => {
@@ -1342,6 +1389,33 @@ impl Extractor<'_, '_, '_> {
                             }
                         }
                     },
+                    Some(CONFIGNAME_SEGMENT) if closed_parent == Some(Role::Reference) => {
+                        if let Some(target) =
+                            node.and_then(|index| self.structure.nodes.get_mut(index))
+                        {
+                            target.config_name_slot = target.config_name_slot.or(Some(id));
+                        }
+                    }
+                    Some(FULL_DESCRIPTION_SEGMENT)
+                        if matches!(closed_parent, Some(Role::Node(_))) =>
+                    {
+                        if let Some(target) =
+                            node.and_then(|index| self.structure.nodes.get_mut(index))
+                        {
+                            target.full_description_slot =
+                                target.full_description_slot.or(Some(id));
+                        }
+                    }
+                    Some(COMPONENT_DESCRIPTION_SEGMENT)
+                        if matches!(closed_parent, Some(Role::Node(_))) =>
+                    {
+                        if let Some(target) =
+                            node.and_then(|index| self.structure.nodes.get_mut(index))
+                        {
+                            target.component_description_slot =
+                                target.component_description_slot.or(Some(id));
+                        }
+                    }
                     Some(NAME_SEGMENT) => match closed_parent {
                         Some(Role::Node(_)) => {
                             if let Some(target) =

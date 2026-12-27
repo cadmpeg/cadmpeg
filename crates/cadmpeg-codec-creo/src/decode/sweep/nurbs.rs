@@ -22,25 +22,6 @@ const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
 const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
 const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
 
-fn saved_spline_record(
-    spline: &crate::feature::definitions::FeatureSavedSpline,
-) -> impl std::fmt::Display + '_ {
-    struct Record<'a>(&'a crate::feature::definitions::FeatureSavedSpline);
-    impl std::fmt::Display for Record<'_> {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            match self.0.entity_id {
-                Some(entity_id) => write!(
-                    f,
-                    "creo saved-spline entity {entity_id} at offset {}",
-                    self.0.offset
-                ),
-                None => write!(f, "creo saved-spline entity at offset {}", self.0.offset),
-            }
-        }
-    }
-    Record(spline)
-}
-
 pub(in super::super) fn extruded_geometry_surface(
     transform: &crate::placement::FeatureSectionTransform,
     geometry: &SectionGeometry,
@@ -168,66 +149,58 @@ impl InterpolationSystem {
     }
 }
 
+/// The clamped cubic through `points` at `parameters`, or the reason that there
+/// is none.
+fn interpolated_curve(
+    ctx: &DecodeContext<'_>,
+    points: &[[f64; 3]],
+    parameters: &[f64],
+    endpoint_derivatives: [[f64; 3]; 2],
+) -> Result<Result<NurbsCurve, String>, CodecError> {
+    let Some(system) = InterpolationSystem::new(ctx, parameters)? else {
+        return Ok(Err("its parameters do not form an increasing row".into()));
+    };
+    let Some(controls) = system.controls(points, endpoint_derivatives) else {
+        return Ok(Err("it has not one parameter for each point".into()));
+    };
+    let control_points = controls.into_iter().map(Point3::from).collect();
+    Ok(
+        NurbsCurve::from_lanes(3, system.knots, control_points, None, false)
+            .map_err(|error| error.to_string()),
+    )
+}
+
 pub(in crate::decode) fn interpolation_nurbs_curve(
     ctx: &DecodeContext<'_>,
     points: &[[f64; 3]],
     parameters: &[f64],
     endpoint_derivatives: [[f64; 3]; 2],
 ) -> Result<Option<NurbsCurve>, CodecError> {
-    let Some(system) = InterpolationSystem::new(ctx, parameters)? else {
-        return Ok(None);
-    };
-    let Some(controls) = system.controls(points, endpoint_derivatives) else {
-        return Ok(None);
-    };
-    let control_points = controls.into_iter().map(Point3::from).collect();
-    Ok(NurbsCurve::from_lanes(3, system.knots, control_points, None, false).ok())
+    Ok(interpolated_curve(ctx, points, parameters, endpoint_derivatives)?.ok())
 }
 
+/// The curve of a saved spline, or the reason that it forms none.
 pub(in super::super) fn saved_spline_nurbs(
     ctx: &DecodeContext<'_>,
     spline: &crate::feature::definitions::FeatureSavedSpline,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<NurbsCurve>, CodecError> {
-    if spline
-        .declared_point_count
-        .and_then(|count| usize::try_from(count).ok())
-        .is_none_or(|count| count != spline.interpolation_points.len())
-    {
-        return Ok(None);
+) -> Result<Result<NurbsCurve, String>, CodecError> {
+    let points = &spline.interpolation_points;
+    let Some(declared) = spline.declared_point_count else {
+        return Ok(Err("it declares no point count".into()));
+    };
+    if usize::try_from(declared).ok() != Some(points.len()) {
+        return Ok(Err(format!(
+            "it declares {declared} interpolation points and {} are read",
+            points.len()
+        )));
     }
-    let Some(parameters) = spline
-        .parameters
-        .as_ref()
-        .map(|parameters| &parameters.value)
-    else {
-        return Ok(None);
+    let Some(parameters) = &spline.parameters else {
+        return Ok(Err("its point parameters are not read".into()));
     };
-    let Some(tangents) = spline
-        .endpoint_tangents
-        .as_ref()
-        .map(|tangents| tangents.value)
-    else {
-        return Ok(None);
+    let Some(tangents) = &spline.endpoint_tangents else {
+        return Ok(Err("its end tangents are not read".into()));
     };
-    let Some(system) = InterpolationSystem::new(ctx, parameters)? else {
-        return Ok(None);
-    };
-    let Some(control_points) = system.controls(&spline.interpolation_points, tangents) else {
-        return Ok(None);
-    };
-    let mut converted_controls = Vec::new();
-    converted_controls.extend(control_points.into_iter().map(Point3::from));
-    match NurbsCurve::from_lanes(3, system.knots, converted_controls, None, false) {
-        Ok(curve) => Ok(Some(curve)),
-        Err(error) => {
-            refusal.note(
-                format_args!("{} NURBS record", saved_spline_record(spline)),
-                &error,
-            );
-            Ok(None)
-        }
-    }
+    interpolated_curve(ctx, points, &parameters.value, tangents.value)
 }
 
 fn saved_spline_off_plane_input(
@@ -266,17 +239,15 @@ impl std::fmt::Display for OffPlaneInput {
 pub(in super::super) fn saved_spline_sketch_geometry(
     ctx: &DecodeContext<'_>,
     spline: &crate::feature::definitions::FeatureSavedSpline,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<Option<SectionGeometry>, CodecError> {
+) -> Result<Result<SectionGeometry, String>, CodecError> {
     if let Some((subject, z)) = saved_spline_off_plane_input(spline) {
-        refusal.note(
-            format_args!("{} sketch geometry record", saved_spline_record(spline)),
-            &format_args!("{subject} is not on the sketch plane: z states {z}"),
-        );
-        return Ok(None);
+        return Ok(Err(format!(
+            "{subject} is not on the sketch plane: z states {z}"
+        )));
     }
-    let Some(nurbs) = saved_spline_nurbs(ctx, spline, refusal)? else {
-        return Ok(None);
+    let nurbs = match saved_spline_nurbs(ctx, spline)? {
+        Ok(nurbs) => nurbs,
+        Err(reason) => return Ok(Err(reason)),
     };
     let knots = nurbs.knots().clone();
     let mut controls = Vec::new();
@@ -308,21 +279,14 @@ pub(in super::super) fn saved_spline_sketch_geometry(
         } else {
             cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { points: controls }
         };
-    match cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
+    Ok(cadmpeg_ir::geometry::pcurve::PcurveNurbs::new(
         nurbs.degree(),
         knots,
         poles,
         nurbs.periodic(),
-    ) {
-        Ok(pcurve) => Ok(Some(SectionGeometry::Nurbs { curve: pcurve })),
-        Err(error) => {
-            refusal.note(
-                format_args!("{} sketch geometry record", saved_spline_record(spline)),
-                &error,
-            );
-            Ok(None)
-        }
-    }
+    )
+    .map(|curve| SectionGeometry::Nurbs { curve })
+    .map_err(|error| error.to_string()))
 }
 
 pub(in super::super) fn interpolation_spline_surface(
@@ -397,8 +361,8 @@ pub(in super::super) fn interpolation_spline_surface(
         let Some(controls) = u_system.controls(
             &samples,
             [
-                corner_mixed_derivatives[v_boundary * 2],
-                corner_mixed_derivatives[v_boundary * 2 + 1],
+                corner_mixed_derivatives[v_boundary],
+                corner_mixed_derivatives[v_boundary + 2],
             ],
         ) else {
             return Ok(None);
@@ -776,6 +740,103 @@ fn transform_frame_point(
         .into_iter()
         .all(f64::is_finite)
         .then(|| Point3::new(world[0], world[1], world[2]))
+}
+
+pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
+    ctx: &DecodeContext<'_>,
+    frame: crate::surface::PositionalFrame,
+    profile: &crate::legacy_geometry::LegacyHermiteSpline,
+    u_bounds: [f64; 2],
+) -> Result<Option<NurbsSurface>, CodecError> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    const REVOLUTION_ANGLE_STEP: f64 = 0.01;
+
+    let [u0, u1] = u_bounds;
+    let sweep = u1 - u0;
+    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
+        return Ok(None);
+    }
+    let segment_count_f64 = (sweep / REVOLUTION_ANGLE_STEP).ceil();
+    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
+        return Ok(None);
+    }
+    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
+    else {
+        return Ok(None);
+    };
+    let segments = usize::from(segments_u16);
+    let delta = sweep / f64::from(segments_u16);
+    let half = 0.5 * delta;
+    let w_mid = half.cos();
+    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
+        return Ok(None);
+    }
+    let inv_w_mid = 1.0 / w_mid;
+
+    let mut u_knots = Vec::with_capacity(2 * segments + 4);
+    u_knots.extend([u0, u0, u0]);
+    for segment in 1..segments {
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let knot = u0 + segment_f64 * delta;
+        u_knots.push(knot);
+        u_knots.push(knot);
+    }
+    u_knots.extend([u1, u1, u1]);
+
+    let u_count = 2 * segments + 1;
+    let mut u_profile = Vec::with_capacity(u_count);
+    for segment in 0..segments {
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let start_angle = u0 + segment_f64 * delta;
+        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
+        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
+        u_profile.push((
+            w_mid,
+            mid_angle.cos() * inv_w_mid,
+            mid_angle.sin() * inv_w_mid,
+        ));
+    }
+    u_profile.push((1.0, u1.cos(), u1.sin()));
+
+    let Some(stations) = normalized_hermite_knots(profile) else {
+        return Ok(None);
+    };
+    let Some((v_poles, v_knots)) = hermite_bezier_poles_and_knots(profile, &stations) else {
+        return Ok(None);
+    };
+    let v_count = v_poles.len();
+    let mut pole_rows = Vec::with_capacity(u_count);
+    let mut weight_rows = Vec::with_capacity(u_count);
+    for (weight, cos_u, sin_u) in u_profile {
+        let mut row = Vec::with_capacity(v_count);
+        for pole in &v_poles {
+            let local = [
+                pole[0] * cos_u - pole[1] * sin_u,
+                pole[0] * sin_u + pole[1] * cos_u,
+                pole[2],
+            ];
+            let Some(world) = transform_frame_point(frame, local) else {
+                return Ok(None);
+            };
+            row.push(world);
+        }
+        pole_rows.push(row);
+        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo revolved spline weights")?);
+    }
+    let Ok(surface) = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, u_knots, false),
+        NurbsSurfaceAxis::new(3, v_knots, false),
+        NurbsSurfaceLanes::new(pole_rows, Some(weight_rows)),
+        false,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(surface))
 }
 
 pub(in crate::decode) fn legacy_tabulated_cylinder_nurbs_surface(
@@ -1478,6 +1539,48 @@ mod tests {
                     "ruled_srf mismatch at ({u}, {frac})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn legacy_revolved_spline_matches_revolved_hermite_profile() {
+        let frame = crate::surface::PositionalFrame::new(
+            [1.0, -2.0, 3.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+        )
+        .expect("frame");
+        let profile = crate::legacy_geometry::LegacyHermiteSpline {
+            points: vec![[2.0, 0.0, 0.0], [3.0, 0.0, 1.0]],
+            tangents: vec![[1.0, 0.0, 1.0], [1.0, 0.0, 1.0]],
+            params: vec![0.0, 1.0],
+        };
+        let nurbs = crate::decode::with_service_context(|ctx| {
+            super::legacy_revolved_spline_nurbs_surface(
+                ctx,
+                frame,
+                &profile,
+                [0.0, std::f64::consts::PI],
+            )
+        })
+        .expect("revolved spline NURBS")
+        .expect("valid revolved NURBS");
+        for (u, v, expected) in [
+            (0.0, 0.0, [3.0, -2.0, 3.0]),
+            (std::f64::consts::FRAC_PI_2, 0.5, [1.0, 0.5, 3.5]),
+            (std::f64::consts::PI, 1.0, [-2.0, -2.0, 4.0]),
+        ] {
+            let pt = cadmpeg_ir::eval::decode::nurbs_surface_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                &nurbs,
+                u,
+                v,
+            )
+            .expect("surface point")
+            .get();
+            assert!((pt.x - expected[0]).abs() < 1.0e-7);
+            assert!((pt.y - expected[1]).abs() < 1.0e-7);
+            assert!((pt.z - expected[2]).abs() < 1.0e-7);
         }
     }
 }

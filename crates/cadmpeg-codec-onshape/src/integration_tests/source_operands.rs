@@ -241,6 +241,26 @@ fn symmetric_draft_uses_the_span_rule_and_clears_the_legacy_loss() {
 }
 
 #[test]
+fn zero_literal_extrude_draft_is_omitted() {
+    let bytes = part_studio("plate-fillet", |document| {
+        let extrude = &mut document["features"][1];
+        rows(extrude).extend([
+            json!({"parameterId":"hasDraft","value":true}),
+            json!({"parameterId":"draftAngle","expression":"0 deg"}),
+            json!({"parameterId":"draftPullDirection","value":true}),
+        ]);
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Plate");
+    assert!(
+        operation["value"].get("draft").is_none(),
+        "unexpected zero draft: {:?}",
+        operation["value"].get("draft")
+    );
+    validate(result);
+}
+
+#[test]
 fn an_explicit_sketch_hole_start_is_charged_without_losing_the_bore() {
     for start in ["PART", "SKETCH"] {
         let bytes = part_studio("hole-forms", |document| {
@@ -568,6 +588,75 @@ fn a_two_direction_extrude_states_its_second_extent_without_the_legacy_loss() {
         .iter()
         .any(|loss| loss.message.starts_with("hasSecondDirection ")));
     validate(result);
+}
+
+fn amount(limit: &Value) -> f64 {
+    assert_eq!(limit["kind"], "amount");
+    limit["value"]["value"].as_f64().unwrap()
+}
+
+#[test]
+fn the_ends_of_an_extrude_lie_on_the_sides_that_its_flags_state() {
+    for (reversed, opposite, start) in [
+        (false, false, 3.0),
+        (false, true, -3.0),
+        (true, false, -3.0),
+        (true, true, 3.0),
+    ] {
+        let bytes = part_studio("plate-fillet", |document| {
+            let extrude = &mut document["features"][1];
+            rows(extrude).retain(|row| row["parameterId"] != "oppositeDirection");
+            rows(extrude).extend([
+                json!({"parameterId":"oppositeDirection","value":reversed}),
+                json!({"parameterId":"hasSecondDirection","value":true}),
+                json!({"parameterId":"secondDirectionBound","value":"BLIND"}),
+                json!({"parameterId":"secondDirectionDepth","expression":"3 mm"}),
+                json!({"parameterId":"secondDirectionOppositeDirection","value":opposite}),
+            ]);
+        });
+        let result = decode(&bytes);
+        let extrude = &design_operation(result.ir(), "Plate")["value"];
+        assert_eq!(extrude["direction"]["reversed"]["value"], json!(reversed));
+        assert_eq!(
+            amount(&extrude["span"]["start"]),
+            start,
+            "{reversed} {opposite}"
+        );
+        assert!(amount(&extrude["span"]["end"]) > 0.0);
+    }
+}
+
+#[test]
+fn a_revolve_with_a_second_end_turns_forward_from_its_start_to_its_end() {
+    for (reversed, back, start, end) in [
+        (false, "30 deg", -30.0, 90.0),
+        (false, "330 deg", 30.0, 90.0),
+        (true, "30 deg", 30.0, -90.0),
+        (true, "330 deg", -30.0, -90.0),
+    ] {
+        let bytes = part_studio("revolve", |document| {
+            let revolve = &mut document["features"][1];
+            parameter(revolve, "revolveType")["value"] = json!("ONE_DIRECTION");
+            rows(revolve).retain(|row| row["parameterId"] != "oppositeDirection");
+            rows(revolve).extend([
+                json!({"parameterId":"oppositeDirection","value":reversed}),
+                json!({"parameterId":"angle","expression":"90 deg"}),
+                json!({"parameterId":"hasStartBound","value":true}),
+                json!({"parameterId":"startBound","value":"BLIND"}),
+                json!({"parameterId":"angleBack","expression":back}),
+            ]);
+        });
+        let result = decode(&bytes);
+        let span = &design_operation(result.ir(), "Ring")["value"]["span"];
+        for (side, degrees) in [("start", start), ("end", end)] {
+            let read = amount(&span[side]).to_degrees();
+            assert!(
+                (read - degrees).abs() < 1e-9,
+                "{reversed} {back} {side}: {read}"
+            );
+        }
+        assert!(parameter_loss(&result, "angleBack", "Ring"));
+    }
 }
 
 #[test]
@@ -1542,4 +1631,106 @@ fn body_face_extrude_refuses_up_to_next() {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "extrude.body-face-unsupported"));
+}
+
+#[test]
+fn an_extrude_charges_each_side_that_no_stored_rule_gives_a_sign() {
+    let draft = [
+        json!({"parameterId":"hasDraft","value":true}),
+        json!({"parameterId":"draftAngle","expression":"5 deg"}),
+        json!({"parameterId":"draftPullDirection","value":true}),
+    ];
+    let offset = [
+        json!({"parameterId":"endBoundEntityFace","queries":[{"deterministicIds":["limit-face"]}]}),
+        json!({"parameterId":"hasOffset","value":true}),
+        json!({"parameterId":"offsetDistance","expression":"2 mm"}),
+        json!({"parameterId":"offsetOppositeDirection","value":false}),
+    ];
+    for (drafted, translated) in [(false, false), (true, false), (false, true), (true, true)] {
+        let bytes = part_studio("plate-fillet", |document| {
+            let extrude = &mut document["features"][1];
+            if drafted {
+                rows(extrude).extend(draft.clone());
+            }
+            if translated {
+                parameter(extrude, "endBound")["value"] = json!("UP_TO_SURFACE");
+                rows(extrude).extend(offset.clone());
+            }
+        });
+        let result = decode(&bytes);
+        assert_eq!(design_operation(result.ir(), "Plate")["kind"], "extrude");
+        for (code, charged) in [
+            ("history.draft-side-assumed", drafted),
+            ("history.limit-offset-side-assumed", translated),
+        ] {
+            let count = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == code)
+                .count();
+            assert_eq!(count, usize::from(charged), "{code}");
+        }
+        validate(result);
+    }
+}
+
+fn unprojected(result: &cadmpeg_ir::codec::DecodeResult, key: &str) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code.local_code() == "history.parameter-not-projected"
+                && loss.message.contains(key)
+        })
+        .count()
+}
+
+#[test]
+fn a_native_feature_names_a_selection_of_an_unknown_shape() {
+    let bytes = part_studio("plate-fillet", |document| {
+        document["features"][2] = feature(
+            "Unknown",
+            "syntheticFeature",
+            json!([
+                {"parameterId":"picked","queries":[{"btType":"SyntheticQuery-1","token":"x"}]},
+                {"parameterId":"empty","queries":[]},
+                {"parameterId":"amount","expression":"2 mm"}
+            ]),
+        );
+    });
+    let result = decode(&bytes);
+    assert_eq!(
+        unprojected(&result, "picked"),
+        1,
+        "{:?}",
+        result.report().losses
+    );
+    assert_eq!(unprojected(&result, "empty"), 0);
+    assert_eq!(unprojected(&result, "amount"), 0);
+    validate(result);
+}
+
+#[test]
+fn a_native_sketch_constraint_names_a_row_that_it_cannot_state() {
+    let bytes = part_studio("plate-fillet", |document| {
+        document["features"][0]["constraints"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"btType":"BTMSketchConstraint-2","entityId":"odd","constraintType":"SYNTHETIC",
+                "parameters":[
+                    {"parameterId":"stated","value":"text"},
+                    {"parameterId":"odd-shape","value":{"nested":1}}
+                ]}));
+    });
+    let result = decode(&bytes);
+    assert_eq!(
+        unprojected(&result, "odd-shape"),
+        1,
+        "{:?}",
+        result.report().losses
+    );
+    assert_eq!(unprojected(&result, "stated"), 0);
+    validate(result);
 }

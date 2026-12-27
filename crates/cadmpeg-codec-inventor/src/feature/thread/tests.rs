@@ -2,7 +2,7 @@
 //! Sizing grammar and native operand controls.
 
 use super::*;
-use crate::test_support::thread::definition_bytes;
+use crate::test_support::thread::{definition_bytes, definition_bytes_with_control_text};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -110,9 +110,19 @@ fn thread_definition_rejects_reversed_units_mismatches_and_unresolved_forms() ->
             .sizing()
             .is_none());
     }
-    for position in [0, 2, 3, 4, 5] {
+    for position in [0, 2, 3] {
         let mut value = parsed("6", "M6x1", "ANSI Metric M Profile", 0x10ea, "1")?;
-        value.controls[position] = 1;
+        value.controls_prefix[position] = 1;
+        assert!(value.sizing().is_none());
+    }
+    {
+        let mut value = parsed("6", "M6x1", "ANSI Metric M Profile", 0x10ea, "1")?;
+        value.control_text = "0.30".to_owned();
+        assert!(value.sizing().is_none());
+    }
+    {
+        let mut value = parsed("6", "M6x1", "ANSI Metric M Profile", 0x10ea, "1")?;
+        value.controls_suffix = 1;
         assert!(value.sizing().is_none());
     }
     assert!(decimal(&"9".repeat(400)).is_none());
@@ -216,5 +226,51 @@ fn tapped_hole_thread_note_states_validated_minor_diameter_and_pitch() -> TestRe
     )
     .is_none());
     assert!(hole_fields(&source, &label, &[], bore).is_none());
+    Ok(())
+}
+
+#[test]
+fn thread_definition_with_control_text_parses_and_transfers_tapped_hole_fields() -> TestResult {
+    use crate::feature::tests::{test_feature_at, test_label};
+    use crate::record_identity::RecordTypeId;
+    let bytes = definition_bytes_with_control_text(
+        1,
+        2,
+        "3",
+        "M3x0.5",
+        "ANSI Metric M Profile",
+        0x10ce,
+        "0.30",
+        "0.5",
+    );
+    let arena = DecodeArena::new();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())?;
+    let mut payload = parse(&ctx, view, 25)?;
+    assert_eq!(payload.control_text, "0.30");
+    assert!(payload.sizing().is_none());
+    payload.values[5] = "2.459".to_owned();
+    let source = test_feature_at(25, 0, 9, &[]);
+    let mut label = test_label(0, 1, crate::feature::HOLE_CLASS_ID, &[]);
+    label.edit(|value| value.save_version_major = 25);
+    let definition = Located::new(
+        payload,
+        RecordTypeId::from_bytes(TYPE),
+        source.identity.segment_token.clone(),
+        2,
+    );
+    let bore = PositiveLength::new(2.459).ok_or("bore diameter")?;
+    let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
+        .ok_or("missing hole thread fields")?;
+    assert_eq!(
+        fields.standard.as_ref().map(NonBlankString::as_str),
+        Some("ANSI Metric M Profile")
+    );
+    assert_eq!(
+        fields.designation.as_ref().map(NonBlankString::as_str),
+        Some("M3x0.5")
+    );
+    assert_eq!(fields.minor_diameter.map(PositiveLength::get), Some(2.459));
+    assert_eq!(fields.pitch.map(PositiveLength::get), Some(0.5));
+    assert!(!fields.is_partial());
     Ok(())
 }

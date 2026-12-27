@@ -32,6 +32,8 @@ pub(super) struct TailBodies<'a> {
     pub(super) nodes: HashSet<OperandKey<'a>>,
     pub(super) slots: HashMap<OperandKey<'a>, TailSlot>,
     pub(super) multi_slots: HashMap<OperandKey<'a>, Vec<TailSlot>>,
+    /// Every operand that names several nodes, also where they do not bind.
+    pub(super) several: HashSet<OperandKey<'a>>,
 }
 
 impl<'a> TailBodies<'a> {
@@ -130,6 +132,7 @@ impl<'a> TailBodies<'a> {
                 }
             }
             for (record, nodes) in multi {
+                bound.several.insert((stream, scope.record_index, record));
                 let mut resolved = Vec::with_capacity(nodes.len());
                 let mut seen_slots = HashSet::with_capacity(nodes.len());
                 let mut complete = true;
@@ -256,7 +259,9 @@ fn disambiguated_history_state_pair<'a>(
     state: i64,
     previous: i64,
 ) -> Option<(&'a IndexedHistoryBodySlots, usize, usize)> {
-    if let Some((index, state, previous)) = body_slots.unique_history_state_pair(state, previous) {
+    if let Some((index, state, previous)) =
+        body_slots.unique_history_state_pair(&scope.id, state, previous)
+    {
         return Some((&body_slots.histories[index], state, previous));
     }
     let consumer_bound = scope_histories.get(&scope.id);
@@ -266,21 +271,23 @@ fn disambiguated_history_state_pair<'a>(
     if consumer_bound.is_none() && creator_bound.is_none() && pair_blob.is_none() {
         return None;
     }
-    let mut matches = body_slots.histories.iter().filter_map(|history| {
-        if consumer_bound.is_some_and(|held| *held != history.id) {
-            return None;
-        }
-        if creator_bound.is_some_and(|held| *held != history.id) {
-            return None;
-        }
-        if pair_blob.is_some_and(|blob| !is_history_of_blob(&history.id, blob)) {
-            return None;
-        }
-        history
-            .links
-            .pair(state, previous)
-            .map(|(state_idx, prev_idx)| (history, state_idx, prev_idx))
-    });
+    let mut matches = body_slots
+        .of_document(&scope.id)
+        .filter_map(|(_, history)| {
+            if consumer_bound.is_some_and(|held| *held != history.id) {
+                return None;
+            }
+            if creator_bound.is_some_and(|held| *held != history.id) {
+                return None;
+            }
+            if pair_blob.is_some_and(|blob| !is_history_of_blob(&history.id, blob)) {
+                return None;
+            }
+            history
+                .links
+                .pair(state, previous)
+                .map(|(state_idx, prev_idx)| (history, state_idx, prev_idx))
+        });
     matches.next().filter(|_| matches.next().is_none())
 }
 
@@ -353,7 +360,7 @@ fn node_slot(
                     && head_consumed
                         .contains_key(&(pair.blob_name().to_owned(), pair.asm_body_key)))
         };
-        let mut histories = body_slots.histories.iter().filter(|history| {
+        let mut histories = body_slots.of_document(&scope.id).filter(|(_, history)| {
             if let Some(bound) = bound {
                 return *bound == history.id;
             }
@@ -361,7 +368,7 @@ fn node_slot(
                 is_history_of_blob(&history.id, pair.blob_name()) && has_pair_body(pair)
             })
         });
-        let (Some(held), None) = (histories.next(), histories.next()) else {
+        let (Some((_, held)), None) = (histories.next(), histories.next()) else {
             return None;
         };
         (
@@ -396,12 +403,15 @@ fn node_slot(
         ([slot], None) => (*slot, true),
         ([slot], Some(Some(named))) if named == *slot => (*slot, false),
         (_, Some(Some(named))) if inserted.len() > 1 => (named, false),
-        ([], _) | (_, Some(None)) => {
-            let candidates = match previous_idx {
-                Some(prev_idx) => history.states[prev_idx].bodies.as_deref()?,
-                None if named == Some(None) => history.states[state_idx].bodies.as_deref()?,
-                None => return None,
-            };
+        (_, Some(None)) => {
+            let candidates = history.states[previous_idx.unwrap_or(state_idx)]
+                .bodies
+                .as_deref()?;
+            let named = match_body(candidates)??;
+            (named, false)
+        }
+        ([], None) => {
+            let candidates = history.states[previous_idx?].bodies.as_deref()?;
             let named = match_body(candidates)??;
             (named, false)
         }

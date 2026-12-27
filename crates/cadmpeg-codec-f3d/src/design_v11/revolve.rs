@@ -66,17 +66,16 @@ pub(super) fn revolve(
     }
     profile_place::state_revolve(&mut profile, &mut line, &mut native_options, source);
     let span = span(stored, &mut native_options, source);
-    let body = body_form(stored.solid);
+    let body = match body_form(stored.solid) {
+        None => source.form(stored.operation),
+        stated => stated,
+    };
     let targets = targets(stored.operation, source);
     FeatureOperation::Revolve(Box::new(Revolve {
-        profile,
-        loops: None,
         axis: Some(Construction::new(vec![line], axis)),
         span: Some(span),
-        fit: None,
-        output: output(stored.operation, body, targets),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(profile, output(stored.operation, body, targets))
     }))
 }
 
@@ -148,11 +147,10 @@ fn span(
             Limit::Amount(angle(travel.into(), stored.angle_record_index, source)),
         ),
         (DesignRevolveTravel::Angle(travel), Some(second)) if second.symmetric => {
-            return Span::Symmetric {
-                amount: Some(angle(travel.into(), stored.angle_record_index, source)),
-                measure: Some(SymmetricMeasure::PerSide),
-                limit: None,
-            }
+            return Span::symmetric(
+                angle(travel.into(), stored.angle_record_index, source),
+                SymmetricMeasure::PerSide,
+            )
         }
         (DesignRevolveTravel::Angle(travel), Some(second)) => (
             Limit::Amount(angle(
@@ -198,7 +196,7 @@ fn assume_work_plane(group: Option<&DesignConstructionOperandGroup>, source: &mu
         source.assume(
             F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
             format_args!(
-                "the target plane is read from work plane scope {}, the record after the identity of its selection (DR-400)",
+                "the target plane is read from work plane scope {}, which the identity of its selection names (DR-400)",
                 work_plane.record_index
             ),
         );

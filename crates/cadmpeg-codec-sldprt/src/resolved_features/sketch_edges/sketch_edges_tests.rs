@@ -18,7 +18,7 @@ fn length(value: f64) -> PositiveLength {
 fn rejects_analytic_carriers_that_do_not_contain_the_edge_vertex() {
     assert!(!circle_contains_point(
         Point2::new(-35.0, -5.85),
-        length(1.25),
+        1.25,
         Point2::new(-75.0, -8.85),
         EPS_ON_CURVE,
     ));
@@ -42,14 +42,16 @@ impl PlanarEdge {
         let start_vertex = mint::<VertexId>("test:model:vertex#start");
         let end_vertex = mint::<VertexId>("test:model:vertex#end");
         let edge = Edge {
-            id: mint::<EdgeId>("test:model:edge#planar"),
-            carrier: EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start_vertex.clone(),
                 end_vertex.clone(),
             )),
             tolerance: tolerance
                 .map(|value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("positive")),
+            ..Edge::new(
+                mint::<EdgeId>("test:model:edge#planar"),
+                EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
+            )
         };
         Self {
             edge,
@@ -68,8 +70,8 @@ impl PlanarEdge {
         range: Option<[f64; 2]>,
     ) -> Option<(crate::design_read::sketches::SketchGeometry, bool)> {
         let vertices = HashMap::from([
-            (&self.start_vertex, &self.start_point),
-            (&self.end_vertex, &self.end_point),
+            (&self.start_vertex, (&self.start_point, None)),
+            (&self.end_vertex, (&self.end_point, None)),
         ]);
         let points = HashMap::from([(&self.start_point, start), (&self.end_point, end)]);
         let curves = HashMap::from([(&self.curve_id, geometry)]);
@@ -78,21 +80,22 @@ impl PlanarEdge {
             &vertices,
             &points,
             &curves,
-            xy_frame(),
+            &xy_plane(),
             range,
             &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
         )
     }
 }
 
-fn xy_frame() -> super::SketchPlaneFrame {
+fn xy_plane() -> cadmpeg_ir::geometry::analytic::PlaneSurface {
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    super::SketchPlaneFrame {
-        origin: Point3::new(0.0, 0.0, 0.0),
-        u_axis: Vector3::new(1.0, 0.0, 0.0),
-        v_axis: Vector3::new(0.0, 1.0, 0.0),
-    }
+    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("the xy plane")
 }
 
 fn segment_carrier(
@@ -253,13 +256,14 @@ fn closed_square_edge(
     let vertex = mint::<VertexId>("test:model:vertex#corner");
     let point = mint::<PointId>("test:model:point#corner");
     let edge = Edge {
-        id: mint::<EdgeId>("test:model:edge#square"),
-        carrier: EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             vertex.clone(),
             vertex.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            mint::<EdgeId>("test:model:edge#square"),
+            EdgeCarrier::new(Some(curve_id.clone()), param_range).expect("edge carrier"),
+        )
     };
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         NurbsCurve::from_lanes(
@@ -285,16 +289,15 @@ fn a_one_vertex_edge_keeps_its_whole_carrier_when_its_range_does_not_clamp() {
     use cadmpeg_ir::math::Point3;
 
     let (edge, vertex, point, curve_id, geometry) = closed_square_edge(Some([5.0, 6.0]));
-    let vertices = HashMap::from([(&vertex, &point)]);
+    let vertices = HashMap::from([(&vertex, (&point, None))]);
     let points = HashMap::from([(&point, Point3::new(0.0, 0.0, 0.0))]);
     let curves = HashMap::from([(&curve_id, &geometry)]);
-    let frame = xy_frame();
     let (geometry, _) = super::project_edge(
         &edge,
         &vertices,
         &points,
         &curves,
-        frame,
+        &xy_plane(),
         Some([5.0, 6.0]),
         &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
@@ -357,15 +360,19 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     let start_point = mint::<PointId>("test:model:point#start");
     let end_point = mint::<PointId>("test:model:point#end");
     let edge = Edge {
-        id: mint::<EdgeId>("test:model:edge#cubic"),
-        carrier: EdgeCarrier::unbounded(Some(curve_id.clone())),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             start_vertex.clone(),
             end_vertex.clone(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            mint::<EdgeId>("test:model:edge#cubic"),
+            EdgeCarrier::unbounded(Some(curve_id.clone())),
+        )
     };
-    let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
+    let vertices = HashMap::from([
+        (&start_vertex, (&start_point, None)),
+        (&end_vertex, (&end_point, None)),
+    ]);
     let start_position = Point3::new(0.75, 0.0, 0.0);
     let end_position = Point3::new(2.25, 0.0, 0.0);
     let points = HashMap::from([(&start_point, start_position), (&end_point, end_position)]);
@@ -384,27 +391,18 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     .expect("valid cubic curve");
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
     let curves = HashMap::from([(&curve_id, &geometry)]);
-    let vertex_tolerances = HashMap::from([(&start_vertex, None), (&end_vertex, None)]);
     let context = cadmpeg_core::decode::test_support::service_decode_context();
-    let range = super::nurbs_edge_trim_range(
-        &context,
-        &edge,
-        &vertices,
-        &vertex_tolerances,
-        &points,
-        &curves,
-    )
-    .expect("trim range")
-    .expect("both vertices invert");
+    let range = super::nurbs_edge_trim_range(&context, &edge, &vertices, &points, &curves)
+        .expect("trim range")
+        .expect("both vertices invert");
     assert!((range[0] - 0.25).abs() < EPS_PARAMETER_E9);
     assert!((range[1] - 0.75).abs() < EPS_PARAMETER_E9);
-    let frame = xy_frame();
     let (geometry, start_aligned) = super::project_edge(
         &edge,
         &vertices,
         &points,
         &curves,
-        frame,
+        &xy_plane(),
         Some(range),
         &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
     )
@@ -436,10 +434,11 @@ fn polyline_trim_range(
     let point_ids =
         ["start", "end"].map(|end| PointId::mint(format!("test:model:point#{end}")).expect("id"));
     let edge = Edge {
-        id: EdgeId::mint("test:model:edge#polyline").expect("edge id"),
-        carrier: EdgeCarrier::unbounded(Some(curve_id.clone())),
         ends: Some(EdgeEnds::new(vertex_ids[0].clone(), vertex_ids[1].clone())),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#polyline").expect("edge id"),
+            EdgeCarrier::unbounded(Some(curve_id.clone())),
+        )
     };
     let mut knots = vec![0.0];
     knots.extend((0..poles.len()).map(|knot| f64::from(u32::try_from(knot).expect("few poles"))));
@@ -449,8 +448,10 @@ fn polyline_trim_range(
     super::nurbs_edge_trim_range(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &edge,
-        &vertex_ids.iter().zip(&point_ids).collect(),
-        &vertex_ids.iter().map(|vertex| (vertex, None)).collect(),
+        &vertex_ids
+            .iter()
+            .zip(point_ids.iter().map(|point| (point, None)))
+            .collect(),
         &point_ids.iter().zip(ends).collect(),
         &HashMap::from([(
             &curve_id,
@@ -747,4 +748,71 @@ fn an_unparameterized_arc_crossing_pi_and_negative_axis_projects_ccw() {
     assert!(
         ((end_angle.get() - start_angle.get()) - (std::f64::consts::TAU - 5.0)).abs() < EPS_ANGLE
     );
+}
+
+#[test]
+fn an_ellipse_edge_is_bounded_at_the_nearest_points_of_its_vertices() {
+    use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::planar::ellipse;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let (radii, tolerance) = ([20.0, 1.0], 0.1);
+    let curve = EllipseCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radii[0],
+        radii[1],
+    )
+    .expect("valid ellipse");
+    let ends = [Point2::new(19.0, 0.4), Point2::new(0.0, 1.0)];
+    let geometry = project_planar_edge(
+        &CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(curve)),
+        ends.map(|end| Point3::new(end.u, end.v, 0.0)),
+        None,
+        Some(tolerance),
+    )
+    .expect("the ellipse edge projects");
+    let crate::design_read::sketches::SketchGeometryDefinition::Ellipse {
+        bounds: Some(bounds),
+        ..
+    } = geometry.definition()
+    else {
+        panic!("the edge is a bounded ellipse");
+    };
+    for (bound, end) in bounds.iter().zip(ends) {
+        let nearest =
+            ellipse::parameter(end, Point2::new(0.0, 0.0), [1.0, 0.0], radii, tolerance).unwrap();
+        assert!(
+            (bound.get() - nearest).abs() < EPS_ANGLE,
+            "{bound:?} {nearest}"
+        );
+    }
+}
+
+#[test]
+fn an_accurate_circle_edge_ends_within_half_the_linear_resolution() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("valid circle");
+    let geometry = project_planar_edge(
+        &CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        [Point3::new(1.000_004, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+        None,
+        None,
+    )
+    .expect("the arc edge projects");
+    assert!(matches!(
+        geometry.definition(),
+        crate::design_read::sketches::SketchGeometryDefinition::Arc { .. }
+    ));
 }

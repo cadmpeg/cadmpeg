@@ -366,3 +366,107 @@ fn direct_inspect_and_decode_reject_missing_creo_signature() {
         }
     }
 }
+
+#[test]
+fn legacy_quilt_only_frst_geom_ptr_zero_assigns_quilt_bodies_and_unowned_rows() {
+    let build = |second_next_quilt: u32, second_first_geom: u32| {
+        let bytes = format!(
+            "\
+#UGC:2 PART 1
+#-END_OF_UGC_HEADER
+#P_OBJECT 6
+@Sld_GeomDepend 1 0
+0 1 ->
+@frst_geom_ptr 2 1
+1 2 0
+@first_quilt_ptr 3 1
+1 3 100
+@Sld_VisGeom 4 0
+0 4 ->
+@active_geom 5 0
+1 5 ->
+@srf_array 6 0
+2 6 [4]
+3 6 ->
+@geom_type 7 1
+4 7 34
+@geom_id 8 1
+4 8 10
+@feat_id 9 1
+4 9 1
+@boundary_type 10 1
+4 10 0
+@orient 18 1
+4 18 1
+@next_geom_ptr 11 1
+4 11 11
+3 6 ->
+4 7 34
+4 8 11
+4 9 1
+4 10 0
+4 18 1
+4 11 0
+3 6 ->
+4 7 34
+4 8 20
+4 9 2
+4 10 0
+4 18 1
+4 11 0
+3 6 ->
+4 7 34
+4 8 99
+4 9 3
+4 10 1
+4 18 1
+4 11 0
+@qlt_array 12 0
+2 12 [2]
+3 12 ->
+@quilt_id 13 1
+4 13 100
+@data_type 14 1
+4 14 57
+@first_geom_ptr 15 1
+4 15 10
+@used_by_feat_id 16 1
+4 16 -1
+@next_quilt_ptr 17 1
+4 17 200
+3 12 ->
+4 13 200
+4 14 57
+4 15 {second_first_geom}
+4 16 -1
+4 17 {second_next_quilt}
+#END_OF_P_OBJECT
+#Pro/ENGINEER  TM  Version H-01-21
+"
+        )
+        .into_bytes();
+        container::scan_bytes_ok(bytes)
+    };
+
+    let valid = build(0, 20);
+    let mut owners: Vec<(u32, crate::surface::owners::SurfaceOwner)> = valid
+        .surfaces
+        .row_owners
+        .iter()
+        .map(|row| (row.surface_id, row.owner))
+        .collect();
+    owners.sort_by_key(|(id, _)| *id);
+    assert_eq!(
+        owners,
+        vec![
+            (10, crate::surface::owners::SurfaceOwner::Body(100)),
+            (11, crate::surface::owners::SurfaceOwner::Body(100)),
+            (20, crate::surface::owners::SurfaceOwner::Body(200)),
+            (99, crate::surface::owners::SurfaceOwner::Unowned),
+        ]
+    );
+
+    // Cyclic quilt chain and overlapping surface chains are refused.
+    assert!(build(100, 20).surfaces.row_owners.is_empty());
+    assert!(build(0, 11).surfaces.row_owners.is_empty());
+}

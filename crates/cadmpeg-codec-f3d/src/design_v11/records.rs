@@ -33,6 +33,7 @@ use cadmpeg_f3d_native::records::dimensions::{
 };
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::derived_context::DesignDerivedContext;
 use cadmpeg_f3d_native::records::feature::joint_motion::DesignJointMotion;
 use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -84,12 +85,52 @@ pub(super) struct IndexedStateBodySlots {
     pub(super) bodies: Option<Vec<i64>>,
 }
 
+/// What the ASM histories of merged documents state and their stored native
+/// records omit.
+#[derive(Debug, Default)]
+pub(crate) struct HistoryFacts {
+    pub(crate) body_states: BTreeSet<String>,
+    body_slots: BodySlotIndex,
+    histories: Vec<AsmHistory>,
+}
+
+impl HistoryFacts {
+    pub(crate) fn merge_mapped(&mut self, other: Self, map_id: impl Fn(&str) -> String) {
+        self.body_states
+            .extend(other.body_states.iter().map(|id| map_id(id)));
+        self.body_slots.merge_mapped(&other.body_slots, &map_id);
+        self.histories
+            .extend(other.histories.into_iter().map(|mut history| {
+                history.id = map_id(&history.id);
+                history
+            }));
+    }
+}
+
+fn same_document(left: &str, right: &str) -> bool {
+    document_prefix(left) == document_prefix(right)
+}
+
 impl BodySlotIndex {
     pub(super) fn is_populated(&self) -> bool {
         self.populated
     }
 
-    pub(crate) fn merge_mapped(&mut self, other: &Self, mut map_id: impl FnMut(&str) -> String) {
+    /// The histories of the document that holds the record `id`.
+    pub(super) fn of_document<'s, 'd>(
+        &'s self,
+        id: &'d str,
+    ) -> impl Iterator<Item = (usize, &'s IndexedHistoryBodySlots)> + Clone + 'd
+    where
+        's: 'd,
+    {
+        self.histories
+            .iter()
+            .enumerate()
+            .filter(move |(_, history)| same_document(&history.id, id))
+    }
+
+    fn merge_mapped(&mut self, other: &Self, mut map_id: impl FnMut(&str) -> String) {
         if !other.populated {
             return;
         }
@@ -114,10 +155,10 @@ impl BodySlotIndex {
     ) -> Option<i64> {
         scope.previous_history_state_id().or_else(|| {
             let state_id = scope.history_state_id()?;
-            let mut holders = self.histories.iter().filter(|history| {
+            let mut holders = self.of_document(&scope.id).filter(|(_, history)| {
                 bound.is_none_or(|id| *id == history.id) && history.links.state(state_id).is_some()
             });
-            let holder = holders.next()?;
+            let (_, holder) = holders.next()?;
             holders
                 .next()
                 .is_none()
@@ -125,13 +166,18 @@ impl BodySlotIndex {
         })
     }
 
+    /// The one history of the document of the scope `scope_id` that links the
+    /// two states.
     pub(super) fn unique_history_state_pair(
         &self,
+        scope_id: &str,
         state_id: i64,
         previous_state_id: i64,
     ) -> Option<(usize, usize, usize)> {
-        let histories = self.histories.iter().map(|history| &history.links);
-        let holders = pair_holders(histories.enumerate(), state_id, previous_state_id);
+        let histories = self
+            .of_document(scope_id)
+            .map(|(index, history)| (index, &history.links));
+        let holders = pair_holders(histories, state_id, previous_state_id);
         let &[index] = holders.as_slice() else {
             return None;
         };
@@ -340,9 +386,9 @@ macro_rules! declare_records {
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
-            pub(crate) body_slots: BodySlotIndex,
+            pub(super) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
-            pub(crate) body_states: BTreeSet<String>,
+            pub(super) body_states: BTreeSet<String>,
             pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
         }
 
@@ -394,6 +440,30 @@ macro_rules! declare_records {
             }
         }
 
+        #[cfg(test)]
+        impl Records {
+            /// Each arena with the fields of its records, also those that the
+            /// comparison of two records leaves out.
+            pub(crate) fn rows(&self) -> Vec<(&'static str, Vec<String>)> {
+                fn sorted<T: std::fmt::Debug>(records: &[T]) -> Vec<String> {
+                    let mut rows: Vec<_> =
+                        records.iter().map(|record| format!("{record:?}")).collect();
+                    rows.sort();
+                    rows
+                }
+                vec![
+                    $((stringify!($field), sorted(&self.$field)),)*
+                    ("design_parameter_scopes", sorted(&self.design_parameter_scopes)),
+                    ("design_dimension_locus_pairs", sorted(&self.design_dimension_locus_pairs)),
+                    (
+                        "design_dimension_null_locus_pairs",
+                        sorted(&self.design_dimension_null_locus_pairs),
+                    ),
+                    ("design_configurations", sorted(&self.design_configurations)),
+                ]
+            }
+        }
+
         impl From<F3dNative> for Records {
             fn from(mut native: F3dNative) -> Self {
                 native.design_parameter_scopes.sort_by(|left, right| left.id.cmp(&right.id));
@@ -428,6 +498,7 @@ declare_records! {
     persistent_design_links: PersistentDesignLink, load_persistent_design_links, |record| &record.id;
     design_feature_timelines: DesignFeatureTimeline, load_design_feature_timelines, |record| record.id();
     design_new_components: DesignNewComponent, load_design_new_components, |record| &record.id;
+    design_derived_contexts: DesignDerivedContext, load_design_derived_contexts, |record| &record.id;
     design_timeline_groups: DesignTimelineGroup, load_design_timeline_groups, |record| &record.id;
     design_types: SegmentType, load_design_types, |record| record.id();
     design_parameter_owners: DesignParameterOwner, load_design_parameter_owners, |record| record.id();
@@ -505,9 +576,39 @@ impl Records {
         } else {
             effective_scope_previous_history_state_id(
                 scope,
-                histories_of_scope(&scope.id, scope_histories, &self.histories),
+                histories_of_scope(&scope.id, scope_histories, self.histories_of(&scope.id)),
             )
         }
+    }
+
+    pub(crate) fn take_history_facts(&mut self) -> HistoryFacts {
+        HistoryFacts {
+            body_states: std::mem::take(&mut self.body_states),
+            body_slots: std::mem::take(&mut self.body_slots),
+            histories: std::mem::take(&mut self.histories),
+        }
+    }
+
+    pub(super) fn attach(&mut self, facts: HistoryFacts) {
+        self.body_states.extend(facts.body_states);
+        self.body_slots
+            .merge_mapped(&facts.body_slots, str::to_owned);
+        self.histories.extend(facts.histories);
+        self.histories
+            .sort_by(|left, right| document_prefix(&left.id).cmp(document_prefix(&right.id)));
+    }
+
+    pub(super) fn without_histories(mut self) -> Self {
+        self.histories = Vec::new();
+        self
+    }
+
+    /// The kept histories of the document that holds the record `id`.
+    pub(super) fn histories_of(&self, id: &str) -> &[AsmHistory] {
+        self.histories
+            .chunk_by(|left, right| same_document(&left.id, &right.id))
+            .find(|run| run.first().is_some_and(|held| same_document(&held.id, id)))
+            .unwrap_or_default()
     }
 
     fn histories_needed_for_scopes(&self, scope_histories: &HashMap<String, String>) -> Vec<bool> {
@@ -515,9 +616,7 @@ impl Records {
         let by_id = self.histories.iter().enumerate().fold(
             FastMap::<&str, Option<usize>>::default(),
             |mut map, (idx, history)| {
-                map.entry(history.id.as_str())
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(idx));
+                cadmpeg_core::decode::insert_unique(&mut map, history.id.as_str(), idx);
                 map
             },
         );
@@ -545,7 +644,7 @@ impl Records {
                     })
             } else {
                 self.body_slots
-                    .unique_history_state_pair(state_id, previous_state_id)
+                    .unique_history_state_pair(&scope.id, state_id, previous_state_id)
                     .map(|(index, _, _)| index)
             };
             if let Some(index) = index {
@@ -680,57 +779,6 @@ mod tests {
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
-    fn make_history(id: &str, state_id: i64, prev_id: i64) -> AsmHistory {
-        crate::test_support::history::history(
-            id.into(),
-            0,
-            None,
-            false,
-            vec![
-                (
-                    cadmpeg_f3d_native::history_records::AsmDeltaState {
-                        id: format!("{id}:state#{prev_id}"),
-                        parent: id.into(),
-                        byte_offset: 0,
-                        state_id: prev_id,
-                        version_flag: 1,
-                        state_flag: 0,
-                        previous_ref: None,
-                        next_ref: None,
-                        node_index: 0,
-                        partner_ref: None,
-                        owner_ref: 0,
-                        bulletin_boards: Vec::new(),
-                        records: Vec::new(),
-                        transition: None,
-                    },
-                    None,
-                    Vec::new(),
-                ),
-                (
-                    cadmpeg_f3d_native::history_records::AsmDeltaState {
-                        id: format!("{id}:state#{state_id}"),
-                        parent: id.into(),
-                        byte_offset: 100,
-                        state_id,
-                        version_flag: 1,
-                        state_flag: 0,
-                        previous_ref: Some(0),
-                        next_ref: Some(0),
-                        node_index: 1,
-                        partner_ref: None,
-                        owner_ref: 0,
-                        bulletin_boards: Vec::new(),
-                        records: Vec::new(),
-                        transition: None,
-                    },
-                    None,
-                    Vec::new(),
-                ),
-            ],
-        )
-    }
-
     fn move_face_scope(
         record_index: u32,
         state_id: i64,
@@ -759,7 +807,11 @@ mod tests {
     #[test]
     fn a_history_that_links_the_states_of_a_scope_in_reverse_is_not_retained() {
         for (state_id, previous_state_id, retained) in [(11, 10, 1), (10, 11, 0)] {
-            let history = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
+            let history = crate::test_support::history::state_pair(
+                "f3d:BREP.move.smbh:asm-history#1",
+                11,
+                10,
+            );
             let scope = move_face_scope(1, state_id, previous_state_id);
             let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
             let mut records = Records {
@@ -774,11 +826,16 @@ mod tests {
 
     #[test]
     fn selective_compact_histories_retains_only_referenced_histories() {
-        let h_move = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
-        let h_combine = make_history("f3d:BREP.combine.smbh:asm-history#2", 21, 20);
-        let h_unused = make_history("f3d:BREP.unused.smbh:asm-history#3", 31, 30);
-        let h_ambiguous_a = make_history("f3d:BREP.ambig_a.smbh:asm-history#4", 41, 40);
-        let h_ambiguous_b = make_history("f3d:BREP.ambig_b.smbh:asm-history#5", 41, 40);
+        let h_move =
+            crate::test_support::history::state_pair("f3d:BREP.move.smbh:asm-history#1", 11, 10);
+        let h_combine =
+            crate::test_support::history::state_pair("f3d:BREP.combine.smbh:asm-history#2", 21, 20);
+        let h_unused =
+            crate::test_support::history::state_pair("f3d:BREP.unused.smbh:asm-history#3", 31, 30);
+        let h_ambiguous_a =
+            crate::test_support::history::state_pair("f3d:BREP.ambig_a.smbh:asm-history#4", 41, 40);
+        let h_ambiguous_b =
+            crate::test_support::history::state_pair("f3d:BREP.ambig_b.smbh:asm-history#5", 41, 40);
 
         let move_scope = move_face_scope(1, 11, 10);
 
@@ -864,7 +921,7 @@ mod tests {
         assert_eq!(records.histories[1].id, h_combine.id);
         assert!(records
             .body_slots
-            .unique_history_state_pair(41, 40)
+            .unique_history_state_pair(&ambiguous_move.id, 41, 40)
             .is_none());
         assert_eq!(
             records.previous_state(&ambiguous_move, &scope_histories),

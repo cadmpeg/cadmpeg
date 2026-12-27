@@ -55,8 +55,16 @@ fn card_crossing_checks_search_the_card_boundaries_of_a_long_record() {
 
 #[test]
 fn a_zero_hollerith_count_is_not_a_null_string() {
+    let (tokens, _) = tokenize(b"116,0H,2,3,0;", &[64], b',', b';', GlobalTable::V5Later)
+        .unwrap_or_else(|_| panic!("delimited zero-length Hollerith keeps later fields framed"));
+    assert_eq!(
+        tokens[1].value,
+        TokenValue::Unreadable(ParameterDefect::HollerithCountZero)
+    );
+    assert_eq!(tokens[2].value, TokenValue::Integer(2));
+
     assert!(matches!(
-        tokenize(b"116,0H,2,3,0;", &[64], b',', b';', GlobalTable::V5Later),
+        tokenize(b"116,0Hx,2,3,0;", &[64], b',', b';', GlobalTable::V5Later),
         Err(TokenizeFailure::Defect(
             ParameterDefect::HollerithCountZero,
             4
@@ -173,7 +181,7 @@ fn a_hollerith_payload_may_cross_a_card_but_its_header_may_not() {
     payload_crosses.extend_from_slice(b",4Habcd,;");
     let (tokens, _) = tokenize(&payload_crosses, &[64], b',', b';', GlobalTable::V5Later)
         .unwrap_or_else(|_| panic!("a Hollerith payload may cross its card boundary"));
-    assert!(matches!(tokens[2].value, TokenValue::String(ref value) if **value == b"abcd"));
+    assert!(matches!(tokens[2].value, TokenValue::String(ref value) if ***value == b"abcd"));
 
     let mut header_crosses = b"116,".to_vec();
     header_crosses.extend(std::iter::repeat_n(b'0', 57));
@@ -195,7 +203,7 @@ fn hollerith_string_bytes_follow_the_declared_dialect() {
         .unwrap_or_else(|_| panic!("IGES 4.0 permits ASCII control bytes in strings"));
     assert!(matches!(
         tokens[1].value,
-        TokenValue::String(ref value) if **value == b"a\0c"
+        TokenValue::String(ref value) if ***value == b"a\0c"
     ));
 
     assert!(matches!(

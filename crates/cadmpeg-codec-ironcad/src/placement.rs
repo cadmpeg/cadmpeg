@@ -25,6 +25,24 @@ pub(crate) const COPY_VERSION: u32 = 1;
 
 pub(crate) const OBJECT_MARKER: [u8; 6] = [0xff, 0xff, 0xff, 0xff, 0xe1, 0xff];
 
+/// Modern `Public Access` tree node tag (`0xffe1`).
+pub(crate) const TREE_NODE_TAG: [u8; 2] = [0xe1, 0xff];
+
+/// Empty-handle item prefix inside a non-root `0xffe1` node header (`+38..+50`).
+const TREE_NODE_SENTINEL: [u8; 12] = [
+    0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
+const TREE_ROOT_KIND_OFFSET: usize = 122;
+const TREE_CHILD_KIND_OFFSET: usize = 114;
+const TREE_NODE_SENTINEL_OFFSET: usize = 38;
+const TREE_KIND_CONTAINER: u32 = 1;
+const TREE_KIND_LEAF: u32 = 4;
+const TREE_KIND_FEATURE: u32 = 5;
+
+// resource-cap: MAX_TREE_DEPTH = 1
+const MAX_TREE_DEPTH: usize = 64;
+
 const PATH_LEAD: usize = 12;
 
 const PATH_OPEN: u32 = 1;
@@ -68,6 +86,9 @@ pub(crate) struct SceneRecord {
     pub(crate) name: String,
     pub(crate) role: Role,
     pub(crate) id: Option<u32>,
+    /// Root-to-node identifier path from the `0xffe1` node tree when present
+    /// and complete.
+    pub(crate) tree_path: Option<Vec<u32>>,
     pub(crate) copy: bool,
     pub(crate) paths: Vec<Vec<u32>>,
     pub(crate) transform: Option<Transform>,
@@ -152,7 +173,144 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
         previous = after;
         at = after;
     }
+    attach_tree_paths(payload, &mut out);
     out
+}
+
+struct TreeNodeInfo {
+    id: u32,
+    is_part: bool,
+    path: Vec<u32>,
+}
+
+/// Walks the `0xffe1` recursive scene-node tree when `payload` opens with a
+/// valid root node (`id == 0`) and attaches exact `(id, tree_path)` to every
+/// scene record in post-order when the tree closes cleanly and matches the
+/// parsed records 1-to-1.
+fn attach_tree_paths(payload: &[u8], records: &mut [SceneRecord]) {
+    if records.is_empty() || records.iter().any(|record| record.copy) {
+        return;
+    }
+    let Some(nodes) = post_order_tree_nodes(payload) else {
+        return;
+    };
+    if nodes.len() != records.len() {
+        return;
+    }
+    let roles_agree = records.iter().zip(&nodes).all(|(record, node)| {
+        let expected = if node.is_part {
+            Role::Part
+        } else {
+            Role::Assembly
+        };
+        record.role == expected
+    });
+    if !roles_agree {
+        return;
+    }
+    for (record, node) in records.iter_mut().zip(nodes) {
+        record.id = Some(node.id);
+        record.tree_path = Some(node.path);
+    }
+}
+
+fn post_order_tree_nodes(payload: &[u8]) -> Option<Vec<TreeNodeInfo>> {
+    struct Frame {
+        id: u32,
+        kind: u32,
+        is_part: bool,
+        remaining_children: u32,
+        path: Vec<u32>,
+    }
+    if payload.get(..2) != Some(TREE_NODE_TAG.as_slice()) {
+        return None;
+    }
+    if View::u32_le_at(payload, 2) != Some(0) {
+        return None;
+    }
+    let mut headers = Vec::new();
+    let mut at = 0usize;
+    while let Some(found) = find_from(payload, &TREE_NODE_TAG, at) {
+        at = found + TREE_NODE_TAG.len();
+        let valid = if found == 0 {
+            found + TREE_ROOT_KIND_OFFSET + 20 <= payload.len()
+        } else {
+            found + TREE_CHILD_KIND_OFFSET + 8 <= payload.len()
+                && payload
+                    .get(found + TREE_NODE_SENTINEL_OFFSET..found + TREE_NODE_SENTINEL_OFFSET + 12)
+                    == Some(TREE_NODE_SENTINEL.as_slice())
+        };
+        if valid {
+            headers.push(found);
+        }
+    }
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut out = Vec::new();
+    for (index, &offset) in headers.iter().enumerate() {
+        let is_root = offset == 0;
+        if index > 0 && stack.is_empty() {
+            return None;
+        }
+        let id = View::u32_le_at(payload, offset + 2)?;
+        let kind_offset = if is_root {
+            TREE_ROOT_KIND_OFFSET
+        } else {
+            TREE_CHILD_KIND_OFFSET
+        };
+        let kind = View::u32_le_at(payload, offset + kind_offset)?;
+        if !matches!(
+            kind,
+            TREE_KIND_CONTAINER | TREE_KIND_LEAF | TREE_KIND_FEATURE
+        ) {
+            return None;
+        }
+        let (is_part, child_count) = if kind == TREE_KIND_LEAF {
+            if View::u32_le_at(payload, offset + kind_offset + 4) != Some(u32::MAX) {
+                return None;
+            }
+            (false, 0)
+        } else {
+            let flag = View::u32_le_at(payload, offset + kind_offset + 12)?;
+            let count = View::u32_le_at(payload, offset + kind_offset + 16)?;
+            (flag == 1, count)
+        };
+        if stack.len() >= MAX_TREE_DEPTH {
+            return None;
+        }
+        let mut path = stack
+            .last()
+            .map(|parent| parent.path.clone())
+            .unwrap_or_default();
+        if let Some(parent) = stack.last_mut() {
+            parent.remaining_children = parent.remaining_children.checked_sub(1)?;
+        }
+        if !is_root {
+            path.push(id);
+        }
+        stack.push(Frame {
+            id,
+            kind,
+            is_part,
+            remaining_children: child_count,
+            path,
+        });
+        while stack
+            .last()
+            .is_some_and(|frame| frame.remaining_children == 0)
+        {
+            let Some(closed) = stack.pop() else {
+                break;
+            };
+            if closed.kind == TREE_KIND_CONTAINER && closed.id != 0 {
+                out.push(TreeNodeInfo {
+                    id: closed.id,
+                    is_part: closed.is_part,
+                    path: closed.path,
+                });
+            }
+        }
+    }
+    stack.is_empty().then_some(out)
 }
 
 /// The name of the record whose name marker is at `at`: an empty name when
@@ -246,6 +404,7 @@ fn scene_record(name: String, role: Role, class: u32, record: &[u8]) -> SceneRec
         name,
         role,
         id: None,
+        tree_path: None,
         copy: false,
         paths: Vec::new(),
         transform: located.map(|(_, transform, _)| transform),

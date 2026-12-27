@@ -12,7 +12,7 @@ use cadmpeg_ir::DecodeResult;
 use serde_json::Value;
 
 use crate::loss::FreecadLossCode;
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::test_archive::{archive, assert_valid_document, rewrite_entry};
 use crate::FcstdCodec;
 
 const EPS_NEAR_VALUE: f64 = 1.0e-6;
@@ -1036,6 +1036,53 @@ fn a_tab_with_sloped_sides_is_charged() {
         near(&read.stored("DressupTag001/Angle"), 45.0_f64.to_radians());
         assert_eq!(read.stored("DressupTag001/Height"), 0.5);
     }
+}
+
+#[test]
+fn a_tag_dressup_whose_disabled_list_is_not_read_is_charged() {
+    let list = r#"<IntegerList count="1">
+                        <I v="1"/>"#;
+    let broken = rewrite_entry(CAM[1].1, "Document.xml", |bytes| {
+        let document = std::str::from_utf8(bytes).expect("document");
+        assert_eq!(document.matches(list).count(), 1);
+        document
+            .replace(list, &list.replace("\"1\"/>", "\"x\"/>"))
+            .into_bytes()
+    });
+    let read = Read::new("", &broken);
+    assert_eq!(read.operation("DressupTag", "/unstated"), "members");
+    assert!(read.charged("Disabled is not read"));
+}
+
+#[test]
+fn an_operation_picks_the_axes_and_planes_of_a_frame() {
+    let job = proxy("Path.Main.Job", "ObjectJob") + &link("Operations", "Operations");
+    let list = link_list_property("Group", &["Slot"]);
+    let slot = proxy("Path.Op.Slot", "ObjectSlot")
+        + r#"<Property name="Base" type="App::PropertyLinkSubList"><LinkSubList count="3"><Link obj="Sketch" sub="H_Axis"/><Link obj="Frame" sub="XY_Plane"/><Link obj="Sketch" sub="Edge1"/></LinkSubList></Property>"#;
+    let placement = r#"<Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>"#;
+    let geometry = r#"<Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="1"><Geometry type="Part::GeomLineSegment"><LineSegment StartX="0" StartY="0" StartZ="0" EndX="1" EndY="0" EndZ="0"/></Geometry></GeometryList></Property>"#;
+    let sketch = geometry.to_owned() + placement;
+    let read = Read::new(
+        "",
+        &document(&[
+            SOLID,
+            ("Sketcher::SketchObject", "Sketch", &sketch),
+            ("PartDesign::CoordinateSystem", "Frame", placement),
+            ("Path::FeaturePython", "Job", &job),
+            ("App::DocumentObjectGroup", "Operations", &list),
+            ("Path::FeaturePython", "Slot", &slot),
+        ]),
+    );
+    let picks = read.operation("Slot", "/geometry/0/source/value/0/selection/picks/value");
+    let kinds: Vec<_> = (0..3).map(|pick| &picks[pick]["target"]["kind"]).collect();
+    assert_eq!(kinds, ["sketch_frame", "datum", "native"], "{picks}");
+    assert_eq!(picks[0]["target"]["value"]["entity"], "x_axis");
+    assert_eq!(
+        picks[1]["target"]["value"]["feature"],
+        "fcstd:design:feature#Frame"
+    );
+    assert_eq!(picks[2]["native"]["value"]["value"], "Edge1");
 }
 
 #[test]

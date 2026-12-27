@@ -67,8 +67,8 @@ struct Members {
     unread: Vec<u32>,
 }
 
-pub(crate) fn charge_native_profiles(
-    extrusions: &[Extrusion<'_>],
+pub(crate) fn charge_native_profiles<'e>(
+    extrusions: impl IntoIterator<Item = &'e Extrusion<'e>>,
     records: &MemberRecords<'_>,
     losses: &mut Vec<LossNote>,
 ) {

@@ -8066,7 +8066,7 @@
             "namespace": "edrawings"
           }
         },
-        "message": "2 occurrences take their visibility from defaultvisibility=off or from a listed ancestor, or keep their own listing against a listed ancestor with the other value, a reading that the format does not settle: Pair-2, Cube-3",
+        "message": "2 occurrences take their visibility from defaultvisibility=off or from a hidden listed ancestor, or keep their own listing against a listed ancestor with the other value, a reading that the format does not settle: Pair-2, Cube-3",
         "severity": "warning"
       },
       {
@@ -8090,7 +8090,7 @@
             "namespace": "edrawings"
           }
         },
-        "message": "19 text objects were not transferred (10 source paths omitted, 0 configuration names, 0 animation texts, 0 non-active configuration annotations, 9 unlinked texts)",
+        "message": "10 text objects were not transferred (10 source paths omitted, 0 configuration names, 0 animation texts, 0 non-active configuration annotations, 0 unlinked texts)",
         "severity": "warning"
       }
     ],

@@ -887,10 +887,7 @@ pub(super) fn pair_standard_vertex_rosters(
     }
     let mut unique_by_len = HashMap::<usize, Option<Vec<u32>>>::new();
     for roster in matched {
-        unique_by_len
-            .entry(roster.len())
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(roster));
+        cadmpeg_core::decode::insert_unique(&mut unique_by_len, roster.len(), roster);
     }
     counts
         .iter()
@@ -935,8 +932,7 @@ pub(super) fn plane_params<S: std::hash::BuildHasher>(
     normals: &HashMap<u32, FiniteVector<3>, S>,
 ) -> Vec<PlaneParams> {
     let mut out = Vec::new();
-    let mut duplicate_targets = HashSet::new();
-    let mut seen_targets = HashSet::new();
+    let mut targets = Vec::new();
     for record in records {
         let StandardSurfaceRecord::Analytic(prefix) = record else {
             continue;
@@ -948,9 +944,7 @@ pub(super) fn plane_params<S: std::hash::BuildHasher>(
             continue;
         };
         let target = prefix.target;
-        if !seen_targets.insert(target) {
-            duplicate_targets.insert(target);
-        }
+        targets.push(target);
         let Some(normal) = normals.get(&target).copied() else {
             continue;
         };
@@ -961,7 +955,8 @@ pub(super) fn plane_params<S: std::hash::BuildHasher>(
             normal,
         });
     }
-    out.retain(|plane| !duplicate_targets.contains(&plane.target));
+    let unique = cadmpeg_core::decode::unique_keys(targets);
+    out.retain(|plane| unique.contains(&plane.target));
     out
 }
 

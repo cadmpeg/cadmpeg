@@ -9,16 +9,10 @@ use super::techdraw::{
     validate_gui_techdraw_list,
 };
 use crate::native::parse_bool;
+use crate::property_type::property_type;
 
 pub(crate) fn has_registered_property_grammar(property_name: &str, type_name: &str) -> bool {
-    gui_value_tag(type_name).is_some()
-        || is_gui_link_type(type_name)
-        || is_gui_custom_type(type_name)
-        || is_visual_layer_list(property_name, type_name)
-        || !matches!(
-            crate::persistence::property_family(type_name),
-            crate::native::PropertyFamily::Unknown
-        )
+    property_type(type_name).is_some() || is_visual_layer_list(property_name, type_name)
 }
 
 pub(super) fn validate_gui_property(
@@ -29,8 +23,9 @@ pub(super) fn validate_gui_property(
     if is_visual_layer_list(property_name, type_name) {
         return validate_visual_layer_list(property, property_name);
     }
-    if is_gui_link_type(type_name) {
-        return crate::persistence::validate_link_property(property, type_name);
+    let known = property_type(type_name);
+    if known.as_ref().is_some_and(|known| known.link.is_some()) {
+        return crate::persistence::parse_link_targets(property, type_name).map(drop);
     }
     match type_name {
         "Mesh::PropertyMeshKernel" => {
@@ -109,10 +104,9 @@ pub(super) fn validate_gui_property(
         "Part::PropertyShapeHistory" | "Part::PropertyShapeCache" => return Ok(()),
         _ => {}
     }
-    let Some(tag) = gui_value_tag(type_name) else {
+    let Some(expected_tag) = known.and_then(|known| known.root) else {
         return Ok(());
     };
-    let expected_tag = tag.as_str();
     let mut roots = property.children().filter(roxmltree::Node::is_element);
     let root = roots.next().ok_or_else(|| {
         CodecError::malformed(format_args!(
@@ -133,15 +127,15 @@ pub(super) fn validate_gui_property(
             ))
         })
     };
-    match tag {
-        GuiValueTag::Bool => {
+    match expected_tag {
+        "Bool" => {
             if parse_bool(scalar("value")?).is_none() {
                 return Err(CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid Boolean"
                 )));
             }
         }
-        GuiValueTag::Integer => {
+        "Integer" => {
             scalar("value")?.parse::<i64>().map_err(|_| {
                 CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid integer"
@@ -151,11 +145,12 @@ pub(super) fn validate_gui_property(
                 validate_gui_constraint_attributes(root, property_name, true)?;
             }
             if type_name == "App::PropertyEnumeration" {
-                validate_gui_enumeration(root, second_root, has_more_roots, property_name)?;
-                return Ok(());
+                return crate::enumeration::check(property).map_err(|fault| {
+                    CodecError::malformed(format_args!("GUI property {property_name} {fault}"))
+                });
             }
         }
-        GuiValueTag::Float => {
+        "Float" => {
             let value = scalar("value")?.parse::<f64>().map_err(|_| {
                 CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid float"
@@ -170,18 +165,14 @@ pub(super) fn validate_gui_property(
                 validate_gui_constraint_attributes(root, property_name, false)?;
             }
         }
-        GuiValueTag::String
-        | GuiValueTag::Python
-        | GuiValueTag::ColorList
-        | GuiValueTag::MaterialList => {
-            let attribute = if matches!(tag, GuiValueTag::ColorList | GuiValueTag::MaterialList) {
+        "String" | "Python" | "ColorList" | "MaterialList" => {
+            let attribute = if matches!(expected_tag, "ColorList" | "MaterialList") {
                 "file"
             } else {
                 "value"
             };
             scalar(attribute)?;
-            if matches!(tag, GuiValueTag::ColorList | GuiValueTag::MaterialList)
-                && has_nested_gui_elements(root)
+            if matches!(expected_tag, "ColorList" | "MaterialList") && has_nested_gui_elements(root)
             {
                 return Err(gui_nested_value_error(property_name, expected_tag));
             }
@@ -195,7 +186,7 @@ pub(super) fn validate_gui_property(
                 }
                 return Ok(());
             }
-            if tag == GuiValueTag::MaterialList {
+            if expected_tag == "MaterialList" {
                 let version = root
                     .attribute("version")
                     .map(str::parse::<u32>)
@@ -213,14 +204,14 @@ pub(super) fn validate_gui_property(
                 }
             }
         }
-        GuiValueTag::PropertyColor => {
+        "PropertyColor" => {
             scalar("value")?.parse::<u32>().map_err(|_| {
                 CodecError::malformed(format_args!(
                     "GUI property {property_name} has an invalid color"
                 ))
             })?;
         }
-        GuiValueTag::PropertyVector => {
+        "PropertyVector" => {
             for attribute in ["valueX", "valueY", "valueZ"] {
                 let value = scalar(attribute)?.parse::<f64>().map_err(|_| {
                     CodecError::malformed(format_args!(
@@ -234,8 +225,8 @@ pub(super) fn validate_gui_property(
                 }
             }
         }
-        GuiValueTag::PropertyMaterial => validate_gui_material(root, property_name)?,
-        GuiValueTag::BoolList => {
+        "PropertyMaterial" => validate_gui_material(root, property_name)?,
+        "BoolList" => {
             if !scalar("value")?
                 .bytes()
                 .all(|byte| matches!(byte, b'0' | b'1'))
@@ -248,11 +239,11 @@ pub(super) fn validate_gui_property(
                 return Err(gui_nested_value_error(property_name, "BoolList"));
             }
         }
-        GuiValueTag::StringList => validate_gui_string_list(root, property_name)?,
-        GuiValueTag::IntegerList => validate_gui_integer_list(root, property_name, false)?,
-        GuiValueTag::IntegerSet => validate_gui_integer_list(root, property_name, true)?,
-        GuiValueTag::Map => validate_gui_map(root, property_name)?,
-        GuiValueTag::PropertyMatrix => {
+        "StringList" => validate_gui_string_list(root, property_name)?,
+        "IntegerList" => validate_gui_integer_list(root, property_name, false)?,
+        "IntegerSet" => validate_gui_integer_list(root, property_name, true)?,
+        "Map" => validate_gui_map(root, property_name)?,
+        "PropertyMatrix" => {
             for row in 1..=4 {
                 for column in 1..=4 {
                     let attribute = format!("a{row}{column}");
@@ -269,8 +260,8 @@ pub(super) fn validate_gui_property(
                 }
             }
         }
-        GuiValueTag::PropertyPlacement => validate_gui_placement(root, property_name)?,
-        GuiValueTag::PropertyRotation => {
+        "PropertyPlacement" => validate_gui_placement(root, property_name)?,
+        "PropertyRotation" => {
             for attribute in ["A", "Ox", "Oy", "Oz"] {
                 let value = scalar(attribute)?.parse::<f64>().map_err(|_| {
                     CodecError::malformed(format_args!(
@@ -284,16 +275,16 @@ pub(super) fn validate_gui_property(
                 }
             }
         }
-        GuiValueTag::Uuid | GuiValueTag::Path => {
+        "Uuid" | "Path" => {
             scalar("value")?;
         }
-        GuiValueTag::FloatList | GuiValueTag::VectorList | GuiValueTag::PlacementList => {
+        "FloatList" | "VectorList" | "PlacementList" => {
             scalar("file")?;
             if has_nested_gui_elements(root) {
                 return Err(gui_nested_value_error(property_name, expected_tag));
             }
         }
-        GuiValueTag::FileIncluded => {
+        "FileIncluded" => {
             let has_file = root.attribute("file").is_some();
             let has_data = root.attribute("data").is_some();
             if has_file == has_data {
@@ -305,6 +296,7 @@ pub(super) fn validate_gui_property(
                 return Err(gui_nested_value_error(property_name, "FileIncluded"));
             }
         }
+        _ => {}
     }
     if second_root.is_some() {
         return Err(CodecError::malformed(format_args!(
@@ -562,156 +554,6 @@ fn validate_gui_placement(
     Ok(())
 }
 
-fn validate_gui_enumeration(
-    integer: roxmltree::Node<'_, '_>,
-    custom_list: Option<roxmltree::Node<'_, '_>>,
-    has_more_roots: bool,
-    property_name: &str,
-) -> Result<(), CodecError> {
-    let custom = integer.attribute("CustomEnum").is_some();
-    if !custom && custom_list.is_none() {
-        return Ok(());
-    }
-    let custom_list = match custom_list {
-        Some(node) if custom && !has_more_roots && node.has_tag_name("CustomEnumList") => node,
-        _ => {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} has an invalid custom enumeration envelope"
-            )));
-        }
-    };
-    let count = custom_list
-        .attribute("count")
-        .and_then(|value| value.parse::<usize>().ok())
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "GUI property {property_name} has an invalid custom enumeration count"
-            ))
-        })?;
-    if custom_list
-        .children()
-        .filter(roxmltree::Node::is_element)
-        .count()
-        != count
-        || custom_list
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .any(|value| !value.has_tag_name("Enum") || value.attribute("value").is_none())
-    {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} custom enumeration count or value is invalid"
-        )));
-    }
-    Ok(())
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GuiValueTag {
-    Bool,
-    Integer,
-    Float,
-    String,
-    PropertyColor,
-    ColorList,
-    PropertyMaterial,
-    MaterialList,
-    PropertyVector,
-    BoolList,
-    FloatList,
-    IntegerList,
-    IntegerSet,
-    StringList,
-    Map,
-    PropertyMatrix,
-    Path,
-    PropertyPlacement,
-    PlacementList,
-    Python,
-    PropertyRotation,
-    Uuid,
-    VectorList,
-    FileIncluded,
-}
-
-impl GuiValueTag {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Bool => "Bool",
-            Self::Integer => "Integer",
-            Self::Float => "Float",
-            Self::String => "String",
-            Self::PropertyColor => "PropertyColor",
-            Self::ColorList => "ColorList",
-            Self::PropertyMaterial => "PropertyMaterial",
-            Self::MaterialList => "MaterialList",
-            Self::PropertyVector => "PropertyVector",
-            Self::BoolList => "BoolList",
-            Self::FloatList => "FloatList",
-            Self::IntegerList => "IntegerList",
-            Self::IntegerSet => "IntegerSet",
-            Self::StringList => "StringList",
-            Self::Map => "Map",
-            Self::PropertyMatrix => "PropertyMatrix",
-            Self::Path => "Path",
-            Self::PropertyPlacement => "PropertyPlacement",
-            Self::PlacementList => "PlacementList",
-            Self::Python => "Python",
-            Self::PropertyRotation => "PropertyRotation",
-            Self::Uuid => "Uuid",
-            Self::VectorList => "VectorList",
-            Self::FileIncluded => "FileIncluded",
-        }
-    }
-}
-
-fn gui_value_tag(type_name: &str) -> Option<GuiValueTag> {
-    if GUI_QUANTITY_TYPES.contains(&type_name) {
-        return Some(GuiValueTag::Float);
-    }
-    let tag = match type_name {
-        "App::PropertyBool" => GuiValueTag::Bool,
-        "App::PropertyEnumeration"
-        | "App::PropertyInteger"
-        | "App::PropertyIntegerConstraint"
-        | "App::PropertyPercent" => GuiValueTag::Integer,
-        "App::PropertyAngle"
-        | "App::PropertyDistance"
-        | "App::PropertyFloat"
-        | "App::PropertyFloatConstraint"
-        | "App::PropertyLength"
-        | "App::PropertyPrecision" => GuiValueTag::Float,
-        "App::PropertyFile"
-        | "App::PropertyFont"
-        | "App::PropertyPersistentObject"
-        | "App::PropertyString" => GuiValueTag::String,
-        "App::PropertyColor" => GuiValueTag::PropertyColor,
-        "App::PropertyColorList" => GuiValueTag::ColorList,
-        "App::PropertyMaterial" => GuiValueTag::PropertyMaterial,
-        "App::PropertyMaterialList" => GuiValueTag::MaterialList,
-        "App::PropertyVector"
-        | "App::PropertyVectorDistance"
-        | "App::PropertyPosition"
-        | "App::PropertyDirection" => GuiValueTag::PropertyVector,
-        "App::PropertyBoolList" => GuiValueTag::BoolList,
-        "App::PropertyFloatList" => GuiValueTag::FloatList,
-        "App::PropertyIntegerList" => GuiValueTag::IntegerList,
-        "App::PropertyIntegerSet" => GuiValueTag::IntegerSet,
-        "App::PropertyStringList" => GuiValueTag::StringList,
-        "App::PropertyMap" => GuiValueTag::Map,
-        "App::PropertyMatrix" => GuiValueTag::PropertyMatrix,
-        "App::PropertyPath" => GuiValueTag::Path,
-        "App::PropertyPlacement" => GuiValueTag::PropertyPlacement,
-        "App::PropertyPlacementList" => GuiValueTag::PlacementList,
-        "App::PropertyPythonObject" => GuiValueTag::Python,
-        "App::PropertyRotation" => GuiValueTag::PropertyRotation,
-        "App::PropertyUUID" => GuiValueTag::Uuid,
-        "App::PropertyVectorList" => GuiValueTag::VectorList,
-        "App::PropertyFileIncluded" => GuiValueTag::FileIncluded,
-        _ => return None,
-    };
-    Some(tag)
-}
-
 fn is_gui_integer_constraint_type(type_name: &str) -> bool {
     matches!(
         type_name,
@@ -732,90 +574,8 @@ fn is_gui_float_constraint_type(type_name: &str) -> bool {
     )
 }
 
-const GUI_QUANTITY_TYPES: &[&str] = &[
-    "App::PropertyAcceleration",
-    "App::PropertyAmountOfSubstance",
-    "App::PropertyAngle",
-    "App::PropertyArea",
-    "App::PropertyCompressiveStrength",
-    "App::PropertyCurrentDensity",
-    "App::PropertyDensity",
-    "App::PropertyDissipationRate",
-    "App::PropertyDistance",
-    "App::PropertyDynamicViscosity",
-    "App::PropertyElectricalCapacitance",
-    "App::PropertyElectricalConductance",
-    "App::PropertyElectricalConductivity",
-    "App::PropertyElectricalInductance",
-    "App::PropertyElectricalResistance",
-    "App::PropertyElectricCharge",
-    "App::PropertySurfaceChargeDensity",
-    "App::PropertyVolumeChargeDensity",
-    "App::PropertyElectricCurrent",
-    "App::PropertyElectricPotential",
-    "App::PropertyFrequency",
-    "App::PropertyForce",
-    "App::PropertyHeatFlux",
-    "App::PropertyInverseArea",
-    "App::PropertyInverseLength",
-    "App::PropertyInverseVolume",
-    "App::PropertyKinematicViscosity",
-    "App::PropertyLength",
-    "App::PropertyLuminousIntensity",
-    "App::PropertyMagneticFieldStrength",
-    "App::PropertyMagneticFlux",
-    "App::PropertyMagneticFluxDensity",
-    "App::PropertyMagnetization",
-    "App::PropertyElectromagneticPotential",
-    "App::PropertyMass",
-    "App::PropertyMoment",
-    "App::PropertyPressure",
-    "App::PropertyPower",
-    "App::PropertyQuantity",
-    "App::PropertyQuantityConstraint",
-    "App::PropertyShearModulus",
-    "App::PropertySpecificEnergy",
-    "App::PropertySpecificHeat",
-    "App::PropertySpeed",
-    "App::PropertyStiffness",
-    "App::PropertyStiffnessDensity",
-    "App::PropertyStress",
-    "App::PropertyTemperature",
-    "App::PropertyThermalConductivity",
-    "App::PropertyThermalExpansionCoefficient",
-    "App::PropertyThermalTransferCoefficient",
-    "App::PropertyTime",
-    "App::PropertyUltimateTensileStrength",
-    "App::PropertyVacuumPermittivity",
-    "App::PropertyVelocity",
-    "App::PropertyVolume",
-    "App::PropertyVolumeFlowRate",
-    "App::PropertyVolumetricThermalExpansionCoefficient",
-    "App::PropertyWork",
-    "App::PropertyYieldStrength",
-    "App::PropertyYoungsModulus",
-];
-
 fn is_visual_layer_list(property_name: &str, type_name: &str) -> bool {
     property_name == "VisualLayerList" && type_name == "BadType"
-}
-
-fn is_gui_link_type(type_name: &str) -> bool {
-    crate::design::is_link_property_type(type_name) || type_name == "App::PropertyPlacementLink"
-}
-
-fn is_gui_custom_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "Materials::PropertyMaterial"
-            | "Part::PropertyPartShape"
-            | "Part::PropertyGeometryList"
-            | "Part::PropertyShapeHistory"
-            | "Part::PropertyFilletEdges"
-            | "Part::PropertyShapeCache"
-            | "Part::PropertyTopoShapeList"
-            | "Sketcher::PropertyConstraintList"
-    )
 }
 
 fn validate_gui_geometry_value(

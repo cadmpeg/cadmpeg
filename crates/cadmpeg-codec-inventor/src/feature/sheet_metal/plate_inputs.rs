@@ -9,14 +9,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_asm::history::materialize_record_table;
+use cadmpeg_asm::history::materialize_record_refs;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 use super::open_history::{self, OpenHistory};
 use super::operands;
-use crate::feature::edge_selection::historical::{self, SelectedEdge};
-use crate::feature::history_states::{Cut, History, Walked};
+use crate::feature::edge_selection::historical::{self, EdgeKey, SelectedEdge};
+use crate::feature::history_states::{Cut, History, StateReader, Walked};
 use crate::feature::{FeatureFamily, FeatureInventory};
 
 // resource-cap: MAX_PLATE_INPUT_WORK = 4
@@ -24,16 +25,11 @@ const MAX_PLATE_INPUT_WORK: usize = 1 << 21;
 
 struct Wanted<'a> {
     plate: &'a crate::feature::PmDcFeature,
-    sources: Vec<u32>,
+    sources: Vec<EdgeKey>,
 }
 
 fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
-    let properties = cadmpeg_core::decode::unique_index(inventory.properties.iter().map(|p| {
-        (
-            (p.identity.segment_token.as_str(), p.identity.record_ordinal),
-            p,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     inventory
         .features
         .iter()
@@ -60,8 +56,8 @@ fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
             })?;
             let missing = sources
                 .into_iter()
-                .filter(|source| {
-                    let key = (token.to_owned(), *source);
+                .filter(|selector| {
+                    let key = (token.to_owned(), *selector);
                     !inventory.edge_inputs.historical.contains_key(&key)
                         && !matches!(inventory.edge_inputs.names.get(&key), Some(Some(_)))
                 })
@@ -74,7 +70,7 @@ fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
         .collect()
 }
 
-type Key = (String, u32);
+type Key = (String, EdgeKey);
 
 fn keep(
     resolved: &mut HashMap<Key, SelectedEdge>,
@@ -134,9 +130,11 @@ pub(in crate::feature) fn read(
         if !work.charge_by(work_units(state.versions.len())) {
             return Err(Cut::Bounded);
         }
-        let Some(table) =
-            materialize_record_table(state.versions, |revision| stream.archive.get(&revision))
-        else {
+        let Some(table) = materialize_record_refs(
+            state.versions,
+            |slot| state.versions.contains_key(&slot),
+            |revision| stream.archive.get(&revision),
+        ) else {
             return Ok(());
         };
         for wanted in before {
@@ -144,12 +142,10 @@ pub(in crate::feature) fn read(
             let Some(stored) = selectors.get(token) else {
                 continue;
             };
-            let mut selected =
-                match historical::selected(ctx, &table, stream.subtypes, stored, schema) {
-                    Ok(selected) => selected,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
-                    Err(_) => continue,
-                };
+            let selected = historical::selected(ctx, &table, stream.subtypes, stored, schema);
+            let Some(mut selected) = readable(selected)? else {
+                continue;
+            };
             for source in &wanted.sources {
                 let key = (token.to_owned(), *source);
                 let Some(edge) = selected.remove(source).filter(|edge| edge.owners == 1) else {
@@ -161,6 +157,7 @@ pub(in crate::feature) fn read(
         Ok(())
     })?;
     if walked == Walked::Bounded {
+        chain.note_cut(StateReader::PlateEdges, plates.len());
         return Ok(());
     }
     for (key, edge) in resolved {
@@ -169,7 +166,7 @@ pub(in crate::feature) fn read(
         }
         let Some(generators) = selectors
             .get(key.0.as_str())
-            .and_then(|stored| stored.iter().find(|selector| selector.source == key.1))
+            .and_then(|stored| stored.iter().find(|selector| selector.key() == Some(key.1)))
             .map(|selector| selector.generators.clone())
         else {
             continue;

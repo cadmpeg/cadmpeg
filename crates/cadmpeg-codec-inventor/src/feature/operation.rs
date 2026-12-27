@@ -350,6 +350,9 @@ pub(crate) enum Operation {
         faces: FaceRead,
         distance: Length,
     },
+    DeleteFaces {
+        faces: FaceRead,
+    },
     MoveFaces {
         faces: FaceRead,
         direction: UnitVector3,
@@ -383,6 +386,11 @@ pub(crate) enum Operation {
         native: String,
         inside_radius: NonNegativeLength,
         plate: Option<operands::UnattachedPlate>,
+        controls: Option<operands::BendControls>,
+    },
+    UnchangedBend {
+        plate: operands::UnattachedPlate,
+        inside_radius: NonNegativeLength,
         controls: Option<operands::BendControls>,
     },
     AttachedPlate {
@@ -463,6 +471,7 @@ impl Operation {
             Self::Shell { removed: faces, .. }
             | Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
+            | Self::DeleteFaces { faces }
             | Self::MoveFaces { faces, .. }
             | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => Some(faces),
@@ -501,6 +510,7 @@ impl Operation {
                 .collect(),
             Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
+            | Self::DeleteFaces { faces }
             | Self::MoveFaces { faces, .. }
             | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => vec![faces],
@@ -590,12 +600,14 @@ impl Operation {
             | Self::Shell { .. }
             | Self::Thicken { .. }
             | Self::OffsetFaces { .. }
+            | Self::DeleteFaces { .. }
             | Self::MoveFaces { .. }
             | Self::Hole(_)
             | Self::Thread { .. }
             | Self::Wall { .. }
             | Self::WallWithUnreadAttachment { .. }
             | Self::BendWithUnreadLine { .. }
+            | Self::UnchangedBend { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
             | Self::CornerSeam { .. }
@@ -630,6 +642,7 @@ impl Operation {
             Self::Shell { .. } => OperationFamily::Shell,
             Self::Thicken { .. } => OperationFamily::Thicken,
             Self::OffsetFaces { .. } => OperationFamily::Offset,
+            Self::DeleteFaces { .. } => OperationFamily::DeleteFaces,
             Self::MoveFaces { .. } => OperationFamily::MoveFaces,
             Self::Hole(_) => OperationFamily::Hole,
             Self::Thread { .. } => OperationFamily::Thread,
@@ -637,6 +650,7 @@ impl Operation {
             Self::Wall { .. }
             | Self::WallWithUnreadAttachment { .. }
             | Self::BendWithUnreadLine { .. }
+            | Self::UnchangedBend { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
             | Self::CornerSeam { .. }
@@ -657,6 +671,7 @@ impl Operation {
                 | Self::WallWithUnreadAttachment { .. }
                 | Self::BendWithUnreadLine { .. }
                 | Self::Shell { .. }
+                | Self::DeleteFaces { .. }
                 | Self::Thicken { .. }
                 | Self::OffsetFaces {
                     unread_controls: true,
@@ -734,6 +749,7 @@ impl Operation {
             Self::SplitFace { .. } => "split_face",
             Self::MoveBody { .. } => "move_body",
             Self::MoveFaces { .. } => "move_face",
+            Self::DeleteFaces { .. } => "delete_face",
             Self::Pattern {
                 law: PatternLaw::Linear { .. },
                 ..
@@ -764,7 +780,9 @@ impl Operation {
             Self::Thread { .. } => "thread",
             Self::Wall { .. } | Self::WallWithUnreadAttachment { .. } => "sheet_metal_face",
             Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
-            Self::Bend(_) | Self::BendWithUnreadLine { .. } => "sheet_metal_bend",
+            Self::Bend(_) | Self::BendWithUnreadLine { .. } | Self::UnchangedBend { .. } => {
+                "sheet_metal_bend"
+            }
             Self::CornerSeam { .. } => "sheet_metal_corner_seam",
             Self::Corner { .. } => "sheet_metal_corner",
             Self::Unfold { .. } => "sheet_metal_unfold",

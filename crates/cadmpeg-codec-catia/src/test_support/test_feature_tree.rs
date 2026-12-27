@@ -6,6 +6,7 @@ use crate::test_support::test_object_graph::{
     catalog_stream, entity_table_record_with_definition_and_value, inline_object_graph_record,
     object_graph_from_records, object_graph_record, value_block_stream,
 };
+use crate::test_support::test_product::linked_identity;
 
 /// Zero-based catalog ordinals, so each compact tag is `ordinal + 0x34`.
 pub(crate) const CATALOG: [&str; 15] = [
@@ -252,6 +253,7 @@ pub(crate) struct NamedEntity {
     pub(crate) fields: Vec<(&'static str, Named)>,
     pub(crate) properties: Vec<(&'static str, Property)>,
     pub(crate) stored: Option<Stored>,
+    pub(crate) copy_of: Option<u8>,
 }
 
 #[derive(Clone)]
@@ -261,6 +263,8 @@ pub(crate) enum Named {
     Roster(Vec<u8>),
     Member(u8, u32),
     FieldOf(u8, &'static str),
+    /// The persistent identity of an entity of another document.
+    Linked(u32),
 }
 
 impl NamedEntity {
@@ -274,6 +278,7 @@ impl NamedEntity {
             fields: Vec::new(),
             properties: Vec::new(),
             stored: None,
+            copy_of: None,
         }
     }
 
@@ -312,6 +317,11 @@ impl NamedEntity {
         self
     }
 
+    pub(crate) fn linked(mut self, field: &'static str, entity_id: u32) -> Self {
+        self.fields.push((field, Named::Linked(entity_id)));
+        self
+    }
+
     pub(crate) fn roster(mut self, field: &'static str, entities: &[u8]) -> Self {
         self.fields.push((field, Named::Roster(entities.to_vec())));
         self
@@ -324,6 +334,11 @@ impl NamedEntity {
 
     pub(crate) fn stores(mut self, stored: Stored) -> Self {
         self.stored = Some(stored);
+        self
+    }
+
+    pub(crate) fn copy_of(mut self, seed: u8) -> Self {
+        self.copy_of = Some(seed);
         self
     }
 }
@@ -382,6 +397,9 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
                 }
                 Named::FieldOf(entity_id, of) => {
                     payload.extend([0xfd, 0x81 + entity_id, names.token(of)]);
+                }
+                Named::Linked(entity_id) => {
+                    payload.extend(linked_identity([7; 16], *entity_id, 0));
                 }
                 Named::Roster(members) => {
                     payload.push(0x81 + u8::try_from(members.len()).expect("member count"));
@@ -462,7 +480,10 @@ fn named_stream_after(opening: &[&'static str], records: &[NamedEntity]) -> Vec<
             value,
             suffix,
         });
-        heads.push(vec![0x12, 0x85, 0x81 + record.owner]);
+        heads.push(match record.copy_of {
+            Some(seed) => vec![0x14, 0x00, 0x81 + seed, 0x81 + record.owner],
+            None => vec![0x12, 0x85, 0x81 + record.owner],
+        });
     }
     stream_with_catalog_values_and_heads(&entities, &heads, &names.0)
 }

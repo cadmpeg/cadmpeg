@@ -8,7 +8,9 @@ mod compact_exterior;
 mod kind_zero_rings;
 mod lengthened_lines;
 mod lost_member_binding;
+mod new_body_sections;
 mod own_rings;
+mod placed_profile;
 mod ring_before_cap;
 mod transition_rings;
 mod union_groups;
@@ -457,6 +459,35 @@ fn bind_typed_region(
     bool,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    let work = ProfileGeometryWork::new();
+    bind_changed_region(
+        &work,
+        shapes,
+        profile,
+        states,
+        scope,
+        linear_tolerance,
+        |extrusion| {
+            if let Some(sides) = travel {
+                extrusion.travel.sides = sides;
+            }
+        },
+    )
+}
+
+fn bind_changed_region(
+    work: &ProfileGeometryWork,
+    shapes: &[(u64, SketchGeometry)],
+    profile: &[u64],
+    states: Vec<crate::test_support::history::State>,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    linear_tolerance: f64,
+    change: impl FnOnce(&mut crate::design::extrusions::Extrusion<'_>),
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     use crate::design::profile_select::{
         bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
     };
@@ -504,10 +535,7 @@ fn bind_typed_region(
         scope,
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)),
     );
-    if let Some(sides) = travel {
-        extrusion.travel.sides = sides;
-    }
-    let work = ProfileGeometryWork::new();
+    change(&mut extrusion);
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
@@ -534,7 +562,7 @@ fn bind_typed_region(
                     scope_histories: &HashMap::new(),
                     linear_tolerance,
                     angular_tolerance: 1.0e-9,
-                    profile_work: &work,
+                    profile_work: work,
                     ctx,
                 },
             },

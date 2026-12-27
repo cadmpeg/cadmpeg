@@ -316,7 +316,7 @@ pub struct DecodeCheckpoint {
 
 /// Charge totals between ordered budget observations and expansion boundaries.
 /// A refused group causes the caller to execute the original operations.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DecodeTrace {
     events: Vec<Event>,
     refused: bool,
@@ -383,7 +383,11 @@ impl DecodeTrace {
         Self { events, refused }
     }
 
-    pub(super) fn refused(&self) -> bool {
+    /// Whether the recorded work was refused. A refused trace holds no
+    /// operations, and no context accepts it: the caller executes the
+    /// original work instead.
+    #[must_use]
+    pub fn is_refused(&self) -> bool {
         self.refused
     }
 
@@ -536,6 +540,7 @@ impl<'a> DecodeContext<'a> {
         local.budget.fork.clone_from(&self.budget.fork);
         local.companions = self.companions;
         local.spool = self.spool;
+        local.source_image.clone_from(&self.source_image);
         local.budget.trace.replace(self.budget.trace.take());
         let result = work(&local);
         self.budget.restore(&local.budget.state());

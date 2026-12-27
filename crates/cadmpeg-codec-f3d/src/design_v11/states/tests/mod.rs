@@ -35,14 +35,15 @@ use crate::loss::F3dLossCode;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 
+use super::consumed::{PlannedWants, RankedWant};
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, body_starts, bridged, contest, creates, held, history_owners, holding,
-    inherited_bodies, linked, mark_current, mark_removals, marked, omitted, parts, placed, plan,
-    poses_assumed, project, resolve, role, stopped, tails_assumed, targets, unresolved, unstated,
-    unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob,
-    Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails,
-    Walk,
+    inferred_features, inherited_bodies, linked, mark_current, mark_removals, marked, omitted,
+    parts, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
+    unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed, Entry,
+    History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope,
+    ScopeCurrentView, StateOf, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -53,13 +54,16 @@ mod hidden_bodies;
 mod independent_stops;
 mod linked_scopes;
 mod member_bindings;
+mod memo_and_pending;
 mod native_carry;
 mod owned_states;
 mod removed_bodies;
 mod revision_changes;
+mod scope_index_and_consumed;
 mod starts;
 mod suppressed_groups;
 mod tail_states;
+mod wave_and_pressure;
 
 fn point(name: &str, x: f64) -> Point {
     Point::new(
@@ -78,13 +82,11 @@ fn points(points: Vec<Point>) -> Topology {
 
 fn body(name: &str, label: Option<&str>) -> Body {
     Body {
-        id: BodyId::mint(format!("f3d:brep:entity#{name}")).expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
         name: label.map(str::to_owned),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(
+            BodyId::mint(format!("f3d:brep:entity#{name}")).expect("identity grammar"),
+            BodyKind::Solid,
+        )
     }
 }
 
@@ -114,10 +116,7 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     let current = points(vec![point("3", 5.0)]);
     let mut delta = StateDelta::default();
     let versions = Versions::new(&head, &Current::new(&current));
-    step(
-        &before, &after, &head, &current, &versions, None, &mut delta,
-    )
-    .expect("the step");
+    step(&before, &after, &head, &current, &versions, &mut delta).expect("the step");
     assert_eq!(delta.records.points, [point("2", 2.0), point("3", 5.0)]);
     assert_eq!(delta.removed, [RecordRef::Point(point("4", 0.0).id)]);
 }
@@ -179,8 +178,7 @@ fn operation(name: &str) -> FeatureOperation {
                     "test:model:occurrence#{occurrence}"
                 ))
                 .expect("identity grammar")],
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..cadmpeg_ir::design::ops::assembly::PlaceSet::new()
             }))
         }
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
@@ -190,6 +188,20 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("component") => native("NewComponent"),
         _ if name.starts_with("unplace") => native("D3DC9613-9714-4DBE-99C4-0A76DB3327F1"),
         _ if name.starts_with("derive") => native("428956BD-1956-4BAF-A4F8-D01D0C465FF1"),
+        _ if name.starts_with("source") => FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: crate::design_v11::derived_context::derived_origin(
+                crate::design_v11::derived_context::LinkSource::Document(
+                    ProductDefinitionId::mint("test:model:definition#source")
+                        .expect("identity grammar"),
+                ),
+                None,
+                None,
+            ),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        },
         _ if name.starts_with("mesh") => native("Base Mesh Feature"),
         _ => family(OperationFamily::Extrude),
     }
@@ -210,22 +222,10 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
     let mut items = BTreeMap::new();
     for (record, name) in (10..).zip(names) {
         let id = feature_id(name);
-        ir.design.features.push(Feature {
-            unstated: None,
-            id: id.clone(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: operation(name),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: None,
-        });
+        ir.design.features.push(Feature::new(
+            id.clone(),
+            FeatureDefinition::new(operation(name)),
+        ));
         members.push(Member::Feature(id.clone()));
         items.insert(id, (STREAM.to_owned(), record));
     }
@@ -239,11 +239,8 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: at.clone(),
             bodies: bodies.iter().map(|body| body.id.clone()).collect(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(at.clone(), EvaluationStatus::Current)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -295,49 +292,7 @@ fn project_blob(
     smbh: &[u8],
     body_states: &[i64],
 ) -> Vec<LossNote> {
-    let bytes = f3d_with_smbh(smbh);
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("the archive opens");
-    let scan = crate::container::scan(&ctx, root).expect("the archive scans");
-    let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
-    let scope_histories = std::collections::HashMap::new();
-    let history_owners = std::collections::HashMap::new();
-    let walk = super::super::Walk {
-        histories: crate::design_v11::states::HistorySource::Member(&scan),
-        scope_histories: &scope_histories,
-        history_owners: &history_owners,
-        fidelity: &fidelity,
-    };
-    let body_states = super::histories(walk.histories)
-        .expect("the archive reads")
-        .unwrap_or_default()
-        .iter()
-        .flat_map(|history| {
-            body_states
-                .iter()
-                .filter_map(move |state| history.states.get(state).cloned())
-        })
-        .collect();
-    let records = super::super::records::Records {
-        body_states,
-        ..Default::default()
-    };
-    let mut losses = Vec::new();
-    let carried = project(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut design.ir,
-        (&records, &walk),
-        &design.scope,
-        tails,
-        &mut losses,
-    )
-    .expect("the states project")
-    .carried;
-    assert!(carried.is_empty());
-    losses
+    starts::project_scopes(design, tails, smbh, body_states, Vec::new()).0
 }
 
 #[test]
@@ -353,17 +308,12 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
     let mut design = design(&["first", "second"], "first", Vec::new());
     let definition = design.scope.definition.clone();
     design.ir.design.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("test:design:configuration#large").expect("identity grammar"),
-        scope: definition.clone(),
         name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
-        parent: None,
-        position: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            ConfigurationId::mint("test:design:configuration#large").expect("identity grammar"),
+            definition.clone(),
+            Overrides::default(),
+        )
     });
     let losses = project_without_blobs(&mut design, &rolled_back(11, 7));
     assert!(design.ir.design.evaluations.is_empty());
@@ -538,33 +488,39 @@ fn walks(
     stopping: Option<&Stopping<'_, '_>>,
     reads: &[Result<HistoryRead, String>],
     histories: &[History<'_>],
-    wants: &[Vec<Option<Want>>],
+    planned_wants: &PlannedWants,
     heads: &[Option<i64>],
     owners: &[Option<ProductDefinitionId>],
     consumed: &[Consumed],
-    current: &cadmpeg_ir::design::edit::state_view::ResolvedState,
+    current: &ScopeCurrentView<'_>,
 ) -> Vec<Result<Walk, String>> {
+    let wants = planned_wants.rows.as_slice();
+    let timelines = planned_wants.timelines.as_slice();
     let names = current
         .names()
         .keys()
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
-    let records = Current::new(current.records());
+    let records = current.current();
     let shared_ids =
         super::SharedDocumentIds::new(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
     let mut reach = Reach::default();
     let mut out = Vec::new();
     for (at, read) in reads.iter().enumerate() {
-        let head = heads[at].map(|state| want(state, &[]));
+        let head = heads[at].map(RankedWant::empty);
         let projected = owners[at].is_some() || !consumed[at].unconsumed().is_empty();
-        let (targets, items) = if stopping.is_some() {
-            reach.targets(head.as_ref(), wants, at, projected)
+        let (ranked_targets, items) = if stopping.is_some() {
+            reach.targets(head, wants, at, projected)
         } else {
-            targets(head.clone(), wants, at, projected)
+            targets(head, wants, at, projected)
         };
+        let targets = ranked_targets
+            .iter()
+            .map(|target| target.map(|want| timelines[at].materialize_want(want)))
+            .collect();
         let walk = read.as_ref().map_err(Clone::clone).map(|fixture| {
             let mut stepper =
-                Stepper::new(targets, projected, &records, &names, &histories[at].space);
+                Stepper::new(targets, projected, records, &names, &histories[at].space);
             if let Some(stopping) = stopping {
                 stepper.set_stop(Box::new(CarryStop {
                     ctx: stopping.ctx,
@@ -590,8 +546,6 @@ fn walks(
                         notes: records.notes.clone(),
                         helix_axes_assumed: records.helix_axes_assumed,
                         sequence: 0,
-                        dirty: None,
-                        prior: None,
                     });
                 stepper.state(found, records);
             }
@@ -607,7 +561,7 @@ fn walks(
                 steps: stepper.finish(),
             }
         });
-        reach.walked(&walk, &items, head.as_ref(), wants, at);
+        reach.walked(&walk, &items, head, wants, at);
         out.push(walk);
     }
     out
@@ -628,8 +582,6 @@ fn records(records: Topology) -> StateRecords {
         notes: Vec::new(),
         helix_axes_assumed: 0,
         sequence: 0,
-        dirty: None,
-        prior: None,
     }
 }
 
@@ -724,13 +676,14 @@ fn run_stopping(
             .expect("the tails"),
         );
     }
-    let wants = wants(&entries, &planned, consumed);
+    let planned_wants = wants(&entries, &planned, consumed).expect("planned wants");
     let current = design
         .ir
         .resolved_current_state(&design.scope.definition, &design.scope.at)
         .expect("the current state");
+    let current_view = ScopeCurrentView::from_resolved(&current);
     let held = vec![design.scope.bodies.clone(); histories.len()];
-    let owners = history_owners(&held, &current);
+    let owners = history_owners(&held, current_view.owners());
     let stops = Stopping {
         ctx: &ctx,
         ir: &design.ir,
@@ -740,11 +693,11 @@ fn run_stopping(
         stopping.then_some(&stops),
         reads,
         &histories,
-        &wants,
+        &planned_wants,
         &heads,
         &owners,
         consumed,
-        &current,
+        &current_view,
     );
     let steps = walks
         .iter()
@@ -753,13 +706,13 @@ fn run_stopping(
     let chain = Chain {
         entries: &entries,
         planned: &planned,
-        wants: &wants,
+        wants: &planned_wants.rows,
         histories: &histories,
         heads: &heads,
         held: &held,
         owners: &owners,
         consumed,
-        current: &current,
+        current: &current_view,
     };
     let tails = Tails::new();
     let pairs = std::collections::HashMap::new();
@@ -787,6 +740,7 @@ fn run_stopping(
         digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
+        inferred: &mut BTreeSet::new(),
     };
     stops.extend(
         reader
@@ -1023,7 +977,9 @@ fn the_states_before_the_first_consumer_of_a_body_want_it_and_the_read_keeps_a_b
     };
     assert_eq!(consumed.unconsumed(), BTreeSet::from([7]));
     assert_eq!(
-        wants(&entries, &planned, &[consumed]),
+        wants(&entries, &planned, &[consumed])
+            .expect("planned wants")
+            .materialize_all(),
         [
             vec![Some(want(3, &[]))],
             vec![Some(want(2, &[6]))],
@@ -1344,10 +1300,7 @@ fn the_attach_bound_covers_the_text_of_each_native_record() {
 fn a_state_keeps_the_current_name_of_a_changed_entity_and_drops_that_of_a_removed_one() {
     let mut design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
     let named = EntityRef::Body(body("1", None).id);
-    let entry = NameEntry {
-        name: None,
-        native: None,
-    };
+    let entry = NameEntry::new();
     design.ir.design.names = BTreeMap::from([(named.clone(), entry)]).into();
     let outcome = run(
         &design,
@@ -1399,13 +1352,12 @@ fn a_state_keeps_the_current_name_of_a_changed_entity_and_drops_that_of_a_remove
 fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, UnknownRecord) {
     let design = design(&["a", "c"], "c", Vec::new());
     let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
-    let surface = Surface {
-        id: SurfaceId::mint("f3d:brep:entity#s").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+    let surface = Surface::new(
+        SurfaceId::mint("f3d:brep:entity#s").expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: Some(spline.clone()),
         }),
-        source_object: None,
-    };
+    );
     let unknown = UnknownRecord::retained(spline, 0, bytes, Vec::new());
     let unreferenced = UnknownRecord::retained(
         UnknownId::mint("f3d:brep:spline#6").expect("identity grammar"),
@@ -1428,8 +1380,6 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
                 notes: Vec::new(),
                 helix_axes_assumed: 0,
                 sequence: 0,
-                dirty: None,
-                prior: None,
             }),
         )],
     ))];

@@ -6,7 +6,7 @@
 
 #[cfg(test)]
 pub(crate) fn topology_streams<'a>(
-    scan: &'a crate::decode::Scan<'_>,
+    scan: &'a crate::scan::Scan<'_>,
 ) -> Result<Vec<&'a [u8]>, cadmpeg_core::CodecError> {
     let streams = crate::parasolid::xt_streams(&scan.streams);
     Ok(

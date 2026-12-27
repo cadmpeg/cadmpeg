@@ -133,7 +133,7 @@ fn push_occurrence_loss(
     }
 }
 
-fn attributed_sequences(losses: &[LossNote]) -> BTreeSet<u32> {
+fn attributed_sequences<'a>(losses: impl IntoIterator<Item = &'a LossNote>) -> BTreeSet<u32> {
     fn rendered_sequence(rendered: &str) -> Option<u32> {
         if rendered.len() > 1 && rendered.starts_with('0')
             || !rendered.bytes().all(|byte| byte.is_ascii_digit())
@@ -144,7 +144,7 @@ fn attributed_sequences(losses: &[LossNote]) -> BTreeSet<u32> {
     }
 
     let sequences = losses
-        .iter()
+        .into_iter()
         .filter_map(|loss| loss.provenance.as_ref()?.tag.as_deref())
         .filter_map(|tag| {
             tag.strip_prefix("directory_entry:D")
@@ -269,7 +269,7 @@ fn unresolved_transfer_target<'a>(
         .entries
         .iter()
         .filter_map(TransferRecord::target)
-        .collect::<std::collections::HashSet<_, cadmpeg_ir::index::FastBuildHasher>>(
+        .collect::<std::collections::HashSet<_, cadmpeg_ir::identity_hash::FastBuildHasher>>(
     );
     let records = ir
         .native
@@ -475,10 +475,7 @@ impl<'a> PhysicalParse<'a> {
         }
         let mut entries = BTreeMap::new();
         for record in &self.parameters {
-            for (index, token) in record.tokens().iter().enumerate() {
-                let parameter::TokenValue::Unreadable(defect) = token.value else {
-                    continue;
-                };
+            record.for_each_unreadable_defect(|index, defect| {
                 if entries.is_empty() {
                     for entry in &self.directory {
                         entries.insert(entry.sequence, entry);
@@ -495,7 +492,8 @@ impl<'a> PhysicalParse<'a> {
                 );
 
                 losses.push(code.note(message).with_provenance(entry.loss_provenance()));
-            }
+                Ok(())
+            })?;
         }
         Ok(losses)
     }
@@ -627,6 +625,11 @@ fn decode_with_limits(
         &parse.directory,
         &quarantined_parameter_sequences,
     );
+    // Free dense Type 126/128 spline token buffers once geometry projection is
+    // complete and before building the native arena. Records with trailing
+    // pointer groups retain their tokens so unresolved pointer diagnostics keep
+    // exact byte offsets.
+    clear_spline_tokens_after_projection(&parse.directory, &mut parse.parameters, &parse.trailing);
     let semantic_structure_admitted = (!ctx.container_only()).then_some(&projection);
     let native::NativeStoreResult {
         occurrence_expansion: product_occurrence_expansion,
@@ -706,6 +709,17 @@ fn decode_with_limits(
         &mut projection.losses,
         ctx,
     );
+    if !ctx.container_only() {
+        entities::implementor_properties::state(
+            &mut ir,
+            projected_directory,
+            &parse.parameters,
+            &parse.trailing.property_owners,
+            &projection.sequences,
+            &mut projection.decoded,
+            ctx,
+        )?;
+    }
     entities::ownership::mark_supports(&mut ir, &parse.directory, &parse.parameters);
     let admission_losses = parse.admission_losses();
     let graph_losses = graph::losses(&parse.references, &parse.scan, &parse.parameters);
@@ -791,6 +805,17 @@ fn decode_with_limits(
             &directory,
         );
     }
+    for source_sequence in product_occurrence_expansion.cyclic_sequences {
+        push_occurrence_loss(
+            &mut losses,
+            IgesLossCode::OccurrenceExpansionCyclic,
+            format_args!(
+                "IGES product occurrence expansion omitted the repetition of an instance that contains itself"
+            ),
+            source_sequence,
+            &directory,
+        );
+    }
     for source_sequence in product_occurrence_expansion.malformed_definition_sequences {
         push_occurrence_loss(&mut losses,
             IgesLossCode::OccurrenceRootInferenceBlocked,
@@ -841,14 +866,16 @@ fn decode_with_limits(
             &directory,
         );
     }
-    for (source_sequence, refusal) in unstatable_attribute_tables {
+    let count_code = IgesLossCode::AttributeTableCountUnstatable;
+    let charged = attributed_sequences(losses.iter().filter(|loss| loss.code == count_code.kind()));
+    for (source_sequence, refusal) in unstatable_attribute_tables
+        .into_iter()
+        .filter(|(sequence, _)| !charged.contains(sequence))
+    {
         push_occurrence_loss(
             &mut losses,
-            IgesLossCode::AttributeTableCountUnstatable,
-            format_args!(
-                "IGES attribute table instance D{source_sequence} {}, so no attribute row was read",
-                refusal.reason()
-            ),
+            count_code,
+            format_args!("{}", refusal.message(source_sequence)),
             source_sequence,
             &directory,
         );
@@ -882,7 +909,7 @@ fn decode_with_limits(
     transfer_ledger
         .entries
         .reserve(directory.len() + quarantined_directory.len() + quarantined_parameters.len());
-    let native_arenas = native::delivers_native_arenas(ctx);
+    let native_arenas = crate::depth::delivers_native_arenas(ctx);
     for entry in directory.iter().filter(|entry| entry.entity_type != 0) {
         let attributed_loss = attributed.contains(&entry.sequence);
         let projected = if ctx.container_only() {
@@ -905,7 +932,7 @@ fn decode_with_limits(
         let source = format!("D{}", entry.sequence);
         let outcome = if native_arenas {
             TransferOutcome::Retained {
-                target: format!("iges:entity:directory#{}", entry.sequence),
+                target: crate::ids::directory_entity(entry.sequence),
                 note: Some(format!("native record retained; {projected}")),
             }
         } else {
@@ -970,10 +997,32 @@ fn decode_with_limits(
     })
 }
 
+fn clear_spline_tokens_after_projection(
+    directory: &[directory::DirectoryEntry],
+    parameters: &mut [parameter::ParameterRecord],
+    trailing: &parameter::TrailingPointers,
+) {
+    let dir_types = directory::SeqIndex::from_pairs(
+        directory.len(),
+        directory
+            .iter()
+            .map(|entry| (entry.sequence, entry.entity_type)),
+    );
+    for record in parameters {
+        if matches!(dir_types.get(record.directory_sequence), Some(126 | 128))
+            && matches!(
+                trailing.analysis.get(&record.directory_sequence),
+                None | Some(parameter::TrailingPointerAnalysis::Ambiguous { candidates: 0, .. })
+            )
+        {
+            record.clear_tokens();
+        }
+    }
+}
+
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
-    let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir)?;
-    Ok(validation
-        .findings
+    let findings = cadmpeg_check::validate::validate_neutral_errors_for_decode(ctx, ir)?;
+    Ok(findings
         .iter()
         .filter(|finding| finding.severity >= Severity::Error)
         .map(|finding| {

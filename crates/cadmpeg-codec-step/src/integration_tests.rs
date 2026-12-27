@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Integration contracts over synthesized STEP Part 21 exchanges.
 
+mod ap242_editions;
 mod assembly_bodies;
 mod body_names;
 mod closed_faces;
@@ -15,6 +16,7 @@ mod partial_geometry;
 mod plant_units;
 mod pmi_scope;
 mod presentation_units;
+mod saved_views;
 mod schema_module_edition;
 mod spindle_sheets;
 mod tessellated_parts;
@@ -35,6 +37,7 @@ use crate::{StepCodec, StepSchema, StepWriteOptions};
 
 mod measured_geometry;
 mod nist_pmi_conformance;
+mod semantic_text;
 mod validation_properties;
 
 fn assert_valid(result: &EditableDecodeResult) {
@@ -165,7 +168,11 @@ mod tolerance_order;
 
 mod near_coincident_edges;
 mod reflected_and_visibility;
+mod scaled_bodies;
+mod scaled_occurrences;
 
 mod tolerant_edges;
 
 mod projection_offsets;
+
+mod revolved_spheres;

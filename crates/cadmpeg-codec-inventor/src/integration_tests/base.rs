@@ -95,7 +95,7 @@ fn stored_base_keeps_history_order_suppression_and_native_result_identity() {
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("synthetic Base decode")
         .into_parts();
-    let neutral = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+    let neutral = cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
         .expect("neutral validation");
     assert!(
         !neutral
@@ -251,7 +251,8 @@ fn base_source_body_uses_its_local_carrier_and_independent_key() {
     let document = crate::rse::RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default())
         .expect("RSe inventory");
     let inventory = crate::test_support::features(&ctx, &document).expect("feature inventory");
-    let design_inventory = crate::design::inventory(&ctx, &document).expect("design inventory");
+    let (design_inventory, _) =
+        crate::decode::design_records::inventory(&ctx, &document).expect("design inventory");
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
     let (bounded, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
@@ -305,7 +306,8 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
         RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default()).expect("RSe inventory");
     let features = crate::test_support::features(&ctx, &document).expect("feature inventory");
     let ir = decode(&design, &base);
-    let design = crate::design::inventory(&ctx, &document).expect("design inventory");
+    let (design, _) =
+        crate::decode::design_records::inventory(&ctx, &document).expect("design inventory");
     let keys = ir
         .native
         .namespace_any("inventor")

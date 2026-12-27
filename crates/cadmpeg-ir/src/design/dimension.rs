@@ -45,7 +45,8 @@ pub enum Dimension<T, P = ParameterId> {
 }
 
 impl<T: Copy, P> Dimension<T, P> {
-    pub(crate) fn literal(&self) -> Option<T> {
+    #[doc(hidden)]
+    pub fn literal(&self) -> Option<T> {
         match self {
             Self::Literal(value) => Some(*value),
             Self::Parameter(_) | Self::Negated(_) => None,
@@ -152,9 +153,10 @@ impl<T: JsonSchema, P: JsonSchema> JsonSchema for Dimension<T, P> {
 }
 
 /// A reference to a design parameter of any scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ParameterRef {
     /// The parameter.
     pub target: RefTarget,
@@ -189,6 +191,7 @@ impl ParameterRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RefTarget {
     /// A parameter of this document.
     Parameter(ParameterId),

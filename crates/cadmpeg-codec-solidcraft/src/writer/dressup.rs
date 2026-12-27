@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferMeasure, ChamferSize, Fillet, FilletProfile, FilletSet,
     FilletSize,
 };
+use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, PickDomain, Picks, Selection, SelectionRule,
 };
@@ -514,24 +515,23 @@ pub(super) fn hole(
         DepthTo, HoleBottom, HoleHead, HolePositions, HoleShape,
     };
     use cadmpeg_ir::design::ops::shared::Limit;
-    use cadmpeg_ir::design::options::Targets;
     if value.standard.is_some()
         || value.thread.is_some()
         || !value.series.is_empty()
         || !value.native_options.is_empty()
-        || !matches!(
-            &value.targets,
-            None | Some(Targets::Selected(
-                cadmpeg_ir::design::selection::Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Unread,
-                    native: None
-                }
-            ))
-        )
     {
         return Err(refuse("hole options are unsupported"));
     }
+    // A hole without a read target is in the only body, or it is refused below.
+    let stated = value.targets.as_ref().filter(|targets| {
+        !matches!(targets, Targets::Selected(body)
+            if body.at == Anchor::Input && body.picks == Picks::Unread)
+    });
+    let target = match super::body_ops::targets(lineage, stated)?.as_deref() {
+        None => None,
+        Some([body]) => Some(body.clone()),
+        Some(_) => return Err(refuse("hole requires one target body")),
+    };
     let HolePositions::Placed(positions) = &value.positions else {
         return Err(refuse("hole positions are unsupported"));
     };
@@ -604,8 +604,13 @@ pub(super) fn hole(
         let [face] = selected.as_slice() else {
             return Err(refuse("hole requires one start face"));
         };
+        if target.is_some_and(|body| body != face.body) {
+            return Err(refuse("hole starts on a face of another body"));
+        }
         record["face_names"] = json!([face.name]);
         record["body"] = json!(face.body);
+    } else if let Some(body) = target {
+        record["body"] = json!(body);
     } else {
         lineage.refuse_untargeted()?;
         match lineage.sole_active_body()? {
@@ -632,25 +637,19 @@ mod tests {
             ..Default::default()
         };
         let mut value = ShellFeature {
-            bodies: None,
-            removed: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(Members::new(vec![]).unwrap()),
-                native: Some(vec!["group".to_owned()].try_into().unwrap()),
-            },
             thickness: Some(Thickness::OneSide {
                 value: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
                 side: Some(WallSide::Inside),
             }),
-            faces: vec![],
-            join: None,
-            face_meeting: None,
-            native_options: std::collections::BTreeMap::new(),
             source_settings: [(
                 cadmpeg_ir::codec_name!("test:display"),
                 NativeOption::Bool(Dimension::Literal(true)),
             )]
             .into(),
+            ..ShellFeature::new(Selection {
+                native: Some(vec!["group".to_owned()].try_into().unwrap()),
+                ..Selection::new(Anchor::Input, Picks::Named(Members::new(vec![]).unwrap()))
+            })
         };
         let write = |value: &ShellFeature| shell(&ir, &lineage, value, 2, "Shell", false);
         let record = write(&value).unwrap();

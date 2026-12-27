@@ -55,10 +55,15 @@ pub(crate) enum SolidcraftLossCode {
     AssemblyLinksUndecoded,
     PendingChangeUnread,
     SplitSideInferred,
+    SelectionUnread,
     LookOpacityUnread,
+    LookUnplaced,
+    LookParameterUnread,
     WriterHistoryStepFallback,
     WriterTextParameterOmitted,
     WriterSpreadsheetLayoutOmitted,
+    WriterDatumOmitted,
+    WriterSketchRelationOmitted,
     WriterSketchTextOmitted,
     WriterSketchJointAssumed,
     WriterPresentationFeatureOmitted,
@@ -72,6 +77,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedOccurrenceOmitted,
     WriterSuppressedComponentOmitted,
     WriterSuppressedOccurrenceFeatureOmitted,
+    WriterJointOptionOmitted,
+    WriterLookOmitted,
 }
 
 impl SolidcraftLossCode {
@@ -117,10 +124,15 @@ impl SolidcraftLossCode {
         Self::AssemblyLinksUndecoded,
         Self::PendingChangeUnread,
         Self::SplitSideInferred,
+        Self::SelectionUnread,
         Self::LookOpacityUnread,
+        Self::LookUnplaced,
+        Self::LookParameterUnread,
         Self::WriterHistoryStepFallback,
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
+        Self::WriterDatumOmitted,
+        Self::WriterSketchRelationOmitted,
         Self::WriterSketchTextOmitted,
         Self::WriterSketchJointAssumed,
         Self::WriterPresentationFeatureOmitted,
@@ -133,6 +145,8 @@ impl SolidcraftLossCode {
         Self::WriterSuppressedOccurrenceOmitted,
         Self::WriterSuppressedComponentOmitted,
         Self::WriterSuppressedOccurrenceFeatureOmitted,
+        Self::WriterJointOptionOmitted,
+        Self::WriterLookOmitted,
     ];
 
     #[must_use]
@@ -178,10 +192,15 @@ impl SolidcraftLossCode {
             Self::AssemblyLinksUndecoded => "assembly.links-undecoded",
             Self::PendingChangeUnread => "document.pending-change-unread",
             Self::SplitSideInferred => "history.split-side-inferred",
+            Self::SelectionUnread => "history.selection-unread",
             Self::LookOpacityUnread => "appearance.opacity-unread",
+            Self::LookUnplaced => "appearance.look-unplaced",
+            Self::LookParameterUnread => "appearance.parameter-unread",
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
+            Self::WriterDatumOmitted => "writer.datum-omitted",
+            Self::WriterSketchRelationOmitted => "writer.sketch-relation-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
             Self::WriterSketchJointAssumed => "writer.sketch-joint-assumed",
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
@@ -196,6 +215,8 @@ impl SolidcraftLossCode {
             Self::WriterSuppressedOccurrenceFeatureOmitted => {
                 "writer.suppressed-occurrence-feature-omitted"
             }
+            Self::WriterJointOptionOmitted => "writer.joint-option-omitted",
+            Self::WriterLookOmitted => "writer.look-omitted",
         }
     }
 
@@ -247,6 +268,8 @@ impl SolidcraftLossCode {
             | Self::PendingChangeUnread
             | Self::LookOpacityUnread
             | Self::WriterHistoryStepFallback
+            | Self::WriterDatumOmitted
+            | Self::WriterSketchRelationOmitted
             | Self::WriterSketchTextOmitted
             | Self::WriterSketchJointAssumed
             | Self::WriterPositionHistoryBaked
@@ -256,6 +279,11 @@ impl SolidcraftLossCode {
             | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterSuppressedComponentOmitted
             | Self::WriterSuppressedOccurrenceFeatureOmitted
+            | Self::SelectionUnread
+            | Self::LookUnplaced
+            | Self::LookParameterUnread
+            | Self::WriterJointOptionOmitted
+            | Self::WriterLookOmitted
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -285,6 +313,9 @@ impl SolidcraftLossCode {
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSketchPlaneBaked
+            | Self::WriterDatumOmitted
+            | Self::WriterSketchRelationOmitted
+            | Self::SelectionUnread
             | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved
             | Self::AssemblyJointCopyAssumed
@@ -318,6 +349,10 @@ impl SolidcraftLossCode {
             Self::LookOpacityUnread
             | Self::WriterSketchTextOmitted
             | Self::HeaderControlsOmitted
+            | Self::LookUnplaced
+            | Self::LookParameterUnread
+            | Self::WriterJointOptionOmitted
+            | Self::WriterLookOmitted
             | Self::WriterSpreadsheetLayoutOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::PcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::FaceShared => LossTaxonomy::TopologyNotTransferred,
@@ -388,10 +423,15 @@ mod tests {
                 "assembly.links-undecoded",
                 "document.pending-change-unread",
                 "history.split-side-inferred",
+                "history.selection-unread",
                 "appearance.opacity-unread",
+                "appearance.look-unplaced",
+                "appearance.parameter-unread",
                 "writer.history-step-fallback",
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
+                "writer.datum-omitted",
+                "writer.sketch-relation-omitted",
                 "writer.sketch-text-omitted",
                 "writer.sketch-joint-assumed",
                 "writer.presentation-feature-omitted",
@@ -404,6 +444,8 @@ mod tests {
                 "writer.suppressed-occurrence-omitted",
                 "writer.suppressed-component-omitted",
                 "writer.suppressed-occurrence-feature-omitted",
+                "writer.joint-option-omitted",
+                "writer.look-omitted",
             ]
         );
     }

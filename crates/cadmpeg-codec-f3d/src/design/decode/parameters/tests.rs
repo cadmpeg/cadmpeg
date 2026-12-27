@@ -25,6 +25,7 @@ use cadmpeg_f3d_native::records::{
 
 mod comment_field;
 mod compact_null_owner;
+mod count_forms;
 mod expression_flags;
 mod header_flag;
 mod registered_tail;

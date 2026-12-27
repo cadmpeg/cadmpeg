@@ -174,21 +174,23 @@ pub(super) fn rules(
                 )));
             }
             entry.insert(SheetMetalRule {
-                id,
-                scope: definition.clone(),
                 name,
                 thickness: thickness.map(Dimension::Literal),
-                bend: BendSpec {
-                    radius: radius.map(Dimension::Literal),
-                    radius_side: radius.map(|_| RadiusSide::Inside),
-                    relief,
-                },
                 allowance: stored
                     .k_factor
                     .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor))),
                 native_options,
-                source_settings: NativeOptions::new(),
                 native_ref: native_record_id(stored.named_by.to_owned()),
+                ..SheetMetalRule::new(
+                    id,
+                    definition.clone(),
+                    BendSpec {
+                        radius: radius.map(Dimension::Literal),
+                        radius_side: radius.map(|_| RadiusSide::Inside),
+                        relief,
+                        ..BendSpec::new()
+                    },
+                )
             });
         }
     }
@@ -207,10 +209,8 @@ fn rule_bend_radius(settings: &DesignSheetMetalSettings) -> Option<NonNegativeLe
 
 fn sheet_metal(kind: SheetMetalKind, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
-        allowance: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..SheetMetal::new(kind)
     }))
 }
 
@@ -901,20 +901,20 @@ pub(super) fn edge_flange(
     }
     sheet_metal(
         SheetMetalKind::Flange(Flange {
-            edges,
             height,
             angle,
             width,
-            bend: BendSpec {
-                radius,
-                radius_side: Some(RadiusSide::Inside),
-                relief: None,
-            },
             rule,
             height_datum,
             position,
-            corner: None,
-            outline: None,
+            ..Flange::new(
+                edges,
+                BendSpec {
+                    radius,
+                    radius_side: Some(RadiusSide::Inside),
+                    ..BendSpec::new()
+                },
+            )
         }),
         native_options,
     )
@@ -1053,8 +1053,6 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
     };
     sheet_metal(
         SheetMetalKind::Hem(Hem {
-            edges,
-            form,
             side: Some(if stored.flipped {
                 HemSide::OppositeFace
             } else {
@@ -1065,6 +1063,7 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
                 SheetMetalHemBendPosition::Tangent => BendPosition::TangentToSide,
             }),
             rule: rule(Some(stored.settings_record_index), source),
+            ..Hem::new(edges, form)
         }),
         native_options,
     )
@@ -1104,10 +1103,13 @@ pub(super) fn contour_flange(
             .map(NativeOption::Length),
         None => role("AlongDistance", source),
     };
-    if travel.is_some_and(|travel| travel.owner_role_assumed) && distance.is_some() {
+    if let Some(travel) = travel.filter(|travel| travel.owner_role_assumed && distance.is_some()) {
         source.assume(
             F3dLossCode::ContourVectorOwnerDistanceRoleAssumed,
-            "the one registered owner reference after a unit vector is read as the AlongDistance owner",
+            format_args!(
+                "owner record {} after a unit vector, the one registered owner there, is read as the AlongDistance owner",
+                travel.owner.value
+            ),
         );
     }
     let current = stored.and_then(|stored| stored.current.as_ref());
@@ -1171,7 +1173,10 @@ pub(super) fn contour_flange(
         if rule.values_assumed && rule.k_factor.is_some() {
             source.assume(
                 F3dLossCode::ContourMaterialScalarFactorAssumed,
-                "the material scalar of the linked version-0 rule is read as the neutral-axis factor",
+                format_args!(
+                    "the material scalar of the linked version-0 rule {} is read as the neutral-axis factor",
+                    rule.record_index
+                ),
             );
         }
     }
@@ -1341,16 +1346,23 @@ pub(super) fn unfold(
         source.unstated("the operation frame");
     }
     if let Some(stored) = stored.filter(|stored| stored.rule_k_factor.is_some()) {
+        let rule = stored
+            .rule_record_index
+            .map_or_else(String::new, |record| format!(" {record}"));
         if stored.rule_reference_assumed {
             source.assume(
                 F3dLossCode::UnfoldSettingsRuleReferenceAssumed,
-                "the one registered rule before the settings tail is read as the linked rule",
+                format_args!(
+                    "the one registered rule{rule} before the settings tail is read as the linked rule"
+                ),
             );
         }
         if stored.rule_values_assumed {
             source.assume(
                 F3dLossCode::UnfoldMaterialScalarFactorAssumed,
-                "the material scalar of the linked version-0 rule is read as the neutral-axis factor",
+                format_args!(
+                    "the material scalar of the linked version-0 rule{rule} is read as the neutral-axis factor"
+                ),
             );
         }
     }
@@ -1570,10 +1582,13 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
         cadmpeg_ir::codec_name!("f3d:bend_stationary"),
         NativeOption::Selection(source.members(stationary, "the stationary face")),
     );
-    if stationary.is_some() {
+    if let Some(stationary) = stationary {
         source.assume(
             F3dLossCode::BendStationaryRoleAssumed,
-            "the group of role 0x10 is read as the stationary face",
+            format_args!(
+                "group {} of role 0x10 is read as the stationary face",
+                stationary.record_index
+            ),
         );
     }
     sheet_metal(
@@ -1641,23 +1656,12 @@ pub(super) fn convert(
         source.unstated("the thickness");
     }
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Convert(Convert {
-            body,
-            fixed,
-            thickness: thickness.map(Dimension::Literal),
-            from: ConvertFrom::ThinSolid,
-            rips: Vec::new(),
-            bend: BendSpec {
-                radius: None,
-                radius_side: None,
-                relief: None,
-            },
-            keep_solid: None,
-            rule: made.map(|(_, rule)| rule),
-        }),
-        allowance: None,
-        native_options: NativeOptions::new(),
         source_settings,
+        ..SheetMetal::new(SheetMetalKind::Convert(Convert {
+            thickness: thickness.map(Dimension::Literal),
+            rule: made.map(|(_, rule)| rule),
+            ..Convert::new(body, fixed, ConvertFrom::ThinSolid, BendSpec::new())
+        }))
     }))
 }
 

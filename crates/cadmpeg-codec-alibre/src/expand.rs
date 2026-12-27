@@ -8,6 +8,7 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,7 +50,8 @@ use crate::assembly::{
 };
 use crate::configurations;
 use crate::container::{
-    AlibreContainer, DocumentKind, CONSTITUENTS_STREAM, STEP_STREAM, VERSION_STREAM,
+    AlibreContainer, DocumentKind, CONSTITUENTS_STREAM, LIGHT_CONFIGURATION_STREAM,
+    PROPERTIES_STREAM, STEP_STREAM, VERSION_STREAM,
 };
 use crate::dialect::classify_assembly;
 use crate::loss::AlibreLossCode;
@@ -210,33 +212,60 @@ fn decode_assembly_with_facts<'a>(
         facts.elements.datums = assembly::datums(&part);
     }
     facts.configurations = configurations::stated(&part);
+    let own = own_reference(ctx, container)?;
+    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?.and_then(|stream| {
+        crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly)
+    });
+    let light_config_carried = readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?
+        .is_some_and(|stream| {
+            crate::light_config::is_carried(stream, &part, DocumentKind::Assembly)
+        });
+    let version_carried = own
+        .as_ref()
+        .is_some_and(|record| record.is_carried_version(2));
+    let step_props = crate::properties::step_document_properties(&part);
     let mut attributes = BTreeMap::new();
     if let Some(version) = &model.product_version {
         attributes.insert("product_version".to_owned(), version.clone());
     }
-    let ir = CadIr::decoded(SourceMeta::classified(
+    if let Some(meta) = &prop_meta {
+        for (key, value) in &meta.attributes {
+            attributes
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
+    }
+    let mut ir = CadIr::decoded(SourceMeta::classified(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    let constituents = match container.stream(ctx, CONSTITUENTS_STREAM) {
-        Ok(stream) => references::constituents(stream),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
-    let own = own_reference(ctx, container)?;
-    losses.extend(
-        container.undecoded_assembly_streams_loss(
-            ctx,
-            constituents
-                .as_deref()
-                .is_some_and(|records| references::repeats(records, own.as_ref())),
-        ),
-    );
+    let constituents =
+        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.and_then(references::constituents);
+    let mut carried = Vec::new();
+    if constituents
+        .as_deref()
+        .is_some_and(|records| references::repeats(records, own.as_ref()))
+    {
+        carried.push(CONSTITUENTS_STREAM);
+    }
+    if prop_meta.is_some() {
+        carried.push(PROPERTIES_STREAM);
+    }
+    if version_carried {
+        carried.push(VERSION_STREAM);
+    }
+    if light_config_carried {
+        carried.push(LIGHT_CONFIGURATION_STREAM);
+    }
+    losses.extend(container.undecoded_streams_loss(ctx, &carried));
     losses.extend(reference_losses(&model, constituents.as_deref()));
     if let Some(message) = part.unread.message() {
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));
     }
     losses.extend(model_losses(&model));
+    let settings = crate::presentation::read(&part);
+    losses.extend(settings.note());
+    settings.state(ctx, token, &mut ir, None)?;
     let mut build = Build {
         ir,
         fidelity: cadmpeg_ir::SourceFidelity::new(digest),
@@ -341,13 +370,19 @@ fn decode_assembly_with_facts<'a>(
         &mut build.losses,
     )?;
     build.ir.design.parameters.extend(stated);
-    if let Some(definition) =
-        build
-            .ir
-            .state_root_definition(ctx, root.clone(), ExternalDocument::default())?
+    let root_document = own
+        .as_ref()
+        .map_or_else(ExternalDocument::default, |record| {
+            ExternalDocument::document_id(record.document_id())
+        });
+    if let Some(definition) = build
+        .ir
+        .state_root_definition(ctx, root.clone(), root_document)?
     {
         definition.kind = Some(ProductDefinitionKind::Assembly);
         definition.source_name = name;
+        definition.description = step_props.description;
+        definition.part_number = step_props.part_number;
         definition.units = model.display_units.system();
         definition.occurrences.clone_from(&owned);
     }
@@ -468,11 +503,7 @@ fn own_reference<'a>(
     ctx: &DecodeContext<'a>,
     container: &AlibreContainer<'a>,
 ) -> Result<Option<references::Record>, CodecError> {
-    match container.stream(ctx, VERSION_STREAM) {
-        Ok(stream) => Ok(references::version(stream)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(readable(container.stream(ctx, VERSION_STREAM))?.and_then(references::version))
 }
 
 fn reference_losses(
@@ -534,13 +565,6 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         )));
     }
     losses.extend(model.losses.iter().cloned());
-    losses.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        match (model.display_units.length, model.display_units.angle) {
-            (Some(_), Some(_)) => "document profile pairs other than Default Units and the primary length and angle units, measurement format controls, font, hatch, and version records of the assembly are not mapped",
-            (Some(_), None) => "document profile pairs other than Default Units and the primary length unit, measurement format controls, font, hatch, and version records of the assembly are not mapped",
-            (None, _) => "document profile pairs other than Default Units, measurement format, font, hatch, and version records of the assembly are not mapped",
-        },
-    ));
     if model.relation_references > 0 {
         losses.push(AlibreLossCode::AssemblyEntitiesUnread.note(format!(
             "the assembly entity lists {} reference(s) at attributes 22 and 23, which the reader does not map",
@@ -653,26 +677,9 @@ struct Opened<'a> {
     view: View<'a>,
 }
 
-fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
-    stated
-        .iter()
-        .map(|(_, tolerances)| *tolerances)
-        .reduce(|largest, next| Tolerances {
-            linear: if next.linear.get() > largest.linear.get() {
-                next.linear
-            } else {
-                largest.linear
-            },
-            angular: if next.angular.get() > largest.angular.get() {
-                next.angular
-            } else {
-                largest.angular
-            },
-        })
-}
-
 fn state_tolerances(build: &mut Build) {
-    let Some(largest) = largest_tolerances(&build.tolerances) else {
+    let stated = build.tolerances.iter().map(|(_, tolerances)| *tolerances);
+    let Some(largest) = stated.reduce(Tolerances::larger) else {
         return;
     };
     build.ir.tolerances = largest;
@@ -882,6 +889,7 @@ fn load<'a>(
         expansion.stack.pop();
         match result {
             Ok(FileDecode::Decoded(decoded, facts)) => {
+                let facts = *facts;
                 let differs = inclusion
                     .reference
                     .as_ref()
@@ -933,7 +941,7 @@ fn load<'a>(
 }
 
 enum FileDecode {
-    Decoded(Box<Decoded>, Facts),
+    Decoded(Box<Decoded>, Box<Facts>),
     /// The file states another document GUID than the inclusion references.
     OtherDocument(String),
 }
@@ -972,7 +980,7 @@ fn decode_file<'a>(
             &mut facts,
         )?,
     };
-    Ok(FileDecode::Decoded(Box::new(decoded), facts))
+    Ok(FileDecode::Decoded(Box::new(decoded), Box::new(facts)))
 }
 
 fn place(
@@ -1147,11 +1155,8 @@ fn own(
 
 fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     NestedOverride {
-        path: steps.iter().cloned().collect(),
-        transform: None,
-        suppressed: None,
         visible: Some(visible),
-        representation: None,
+        ..NestedOverride::new(steps.iter().cloned().collect())
     }
 }
 
@@ -1434,14 +1439,10 @@ fn mate(
         }
     };
     Ok(Feature {
-        unstated: None,
-        id: joint_id(constraint),
         name: NonBlankString::new(constraint.name.clone()).map(|name| name.as_str().to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Joint(Box::new(Joint {
-                connectors: [first.connector, second.connector],
-                kind,
+        ..Feature::new(
+            joint_id(constraint),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                 alignment,
                 native_options: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("alibre:mate-logicals"),
@@ -1453,16 +1454,9 @@ fn mate(
                             .collect(),
                     ),
                 )]),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+                ..Joint::new([first.connector, second.connector], kind)
+            }))),
+        )
     })
 }
 
@@ -1625,30 +1619,22 @@ fn configure(
                         OccurrenceOverride {
                             suppressed,
                             visible,
-                            representation: None,
-                            transform: None,
-                            configuration: None,
-                            prototype: None,
-                            grounded: None,
                             flexible,
                             nested,
+                            ..OccurrenceOverride::new()
                         },
                     );
                 }
             }
         }
         records.push(DesignConfiguration {
-            id: ConfigurationId::compose(&namespace, configuration.id),
-            scope: root.clone(),
             name: cadmpeg_core::text::NonBlankString::new(configuration.name.clone()),
             position: configuration.position,
-            parent: None,
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(
+                ConfigurationId::compose(&namespace, configuration.id),
+                root.clone(),
+                overrides,
+            )
         });
     }
     build.ir.design.configurations.extend(records);

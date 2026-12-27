@@ -24,10 +24,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::transform::Transform2;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;
+use crate::record_identity::RecordIdentity;
 
 #[derive(Clone)]
 pub(crate) struct ReadCurve {
@@ -60,7 +62,8 @@ pub(crate) struct ReadEntity {
     pub(crate) id: SketchEntityId,
     pub(crate) sketch: SketchId,
     pub(crate) curve: ReadCurve,
-    pub(crate) construction: bool,
+    /// `None` where the source flags do not state it.
+    pub(crate) construction: Option<bool>,
     pub(crate) native_ref: Option<String>,
     pub(crate) endpoint_refs: Vec<String>,
 }
@@ -68,6 +71,14 @@ pub(crate) struct ReadEntity {
 impl ReadEntity {
     pub(crate) fn is_point(&self) -> bool {
         matches!(self.curve.planar, Some(PlanarCurve::Point(_)))
+    }
+
+    pub(crate) fn is_construction(&self) -> bool {
+        self.construction == Some(true)
+    }
+
+    pub(crate) fn construction_unread(&self) -> bool {
+        self.construction.is_none() && !self.is_point()
     }
 
     pub(crate) fn class(&self) -> Option<EntityClass> {
@@ -111,7 +122,7 @@ impl<'a> From<&'a ReadEntity> for ArrangedEntity<'a> {
         Self {
             id: &entity.id,
             sketch: &entity.sketch,
-            construction: entity.construction,
+            construction: entity.is_construction(),
             curve: entity.curve.planar.as_ref().map(Cow::Borrowed),
         }
     }
@@ -164,13 +175,49 @@ fn center_binding(decision: &RelationDecision, entities: &[ReadEntity]) -> Optio
     (native_kind.as_str() == CIRCLE_CENTER_KIND
         && matches!(
             planar(curve),
-            Some(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+            Some(
+                PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. }
+            )
         )
         && matches!(planar(point), Some(PlanarCurve::Point(_))))
     .then(|| CenterBinding {
         curve: curve.clone(),
         point: point.clone(),
     })
+}
+
+/// The folder of a part that lists a block definition.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BlockFolder {
+    pub(crate) key: String,
+    pub(crate) name: Option<String>,
+}
+
+/// A block definition, with its entities and relations in its coordinates.
+#[derive(Clone)]
+pub(crate) struct ReadBlock {
+    pub(crate) id: SketchId,
+    pub(crate) record: RecordIdentity,
+    pub(crate) owner: FeatureId,
+    pub(crate) name: Option<String>,
+    pub(crate) folder: Option<BlockFolder>,
+    pub(crate) native_ref: String,
+    pub(crate) entities: Vec<ReadEntity>,
+    pub(crate) constraints: Vec<ReadConstraint>,
+}
+
+/// A placed block definition. Its placed curves are entities of `sketch`.
+#[derive(Clone)]
+pub(crate) struct ReadBlockInstance {
+    pub(crate) id: SketchEntityId,
+    pub(crate) sketch: SketchId,
+    pub(crate) block: SketchId,
+    pub(crate) placement: Transform2,
+    pub(crate) native_ref: String,
+    /// The definition curve of each placed curve.
+    pub(crate) placed: BTreeMap<SketchEntityId, SketchEntityId>,
+    /// The member links whose relations are neutral relations.
+    pub(crate) links: Vec<String>,
 }
 
 pub(crate) struct SketchReads {
@@ -180,6 +227,8 @@ pub(crate) struct SketchReads {
     pub(crate) open_entities: Vec<ReadEntity>,
     pub(crate) constraints: Vec<ReadConstraint>,
     pub(crate) projected_edges: Vec<(String, u32)>,
+    pub(crate) blocks: Vec<ReadBlock>,
+    pub(crate) block_instances: Vec<ReadBlockInstance>,
 }
 
 impl SketchReads {
@@ -190,6 +239,8 @@ impl SketchReads {
         open_entities: Vec::new(),
         constraints: Vec::new(),
         projected_edges: Vec::new(),
+        blocks: Vec::new(),
+        block_instances: Vec::new(),
     };
 }
 
@@ -274,6 +325,9 @@ pub(crate) fn quantity(dimension: PmDcUnitDimension) -> Quantity {
         PmDcUnitDimension::Length => Quantity::LENGTH,
         PmDcUnitDimension::Angle => Quantity::ANGLE,
         PmDcUnitDimension::Dimensionless => Quantity::REAL,
+        PmDcUnitDimension::Force => crate::design::FORCE_QUANTITY,
+        PmDcUnitDimension::Mass => crate::design::MASS_QUANTITY,
+        PmDcUnitDimension::Time => crate::design::TIME_QUANTITY,
     }
 }
 
@@ -419,11 +473,10 @@ fn recorded_entity(
 
 fn stored_operand(operand: &NativeOperand) -> StoredOperand<'_> {
     StoredOperand {
-        kind: &operand.kind,
         field: Some(&operand.field),
-        role: None,
         index: Some(operand.index),
         record: operand.record.as_deref(),
+        ..StoredOperand::new(&operand.kind)
     }
 }
 
@@ -566,7 +619,7 @@ mod tests {
             id: entity_id(name),
             sketch: sketch.clone(),
             curve: ReadCurve::native(cadmpeg_core::nonblank_literal!("point")),
-            construction: false,
+            construction: Some(false),
             native_ref: Some(format!("inventor:pmdc:entity#{name}")),
             endpoint_refs: Vec::new(),
         }

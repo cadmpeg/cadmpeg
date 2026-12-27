@@ -6,7 +6,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::ArchiveParameterClass;
 use crate::test_support::carchive::{
     compound_parameters, declaration, resolved_features_stream, sldprt_with_archive_parameter,
-    sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
+    sldprt_with_resolved_features, sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
 };
 use crate::test_support::container::{make_block, outer_header, scan};
 use crate::test_support::recursion_depth_policy;
@@ -35,6 +35,24 @@ fn a_reconciled_archive_walk_types_the_lane_scalar() {
     );
     assert_eq!(lanes[0].scalars[0].archive_object_id, Some(1));
     assert_eq!(losses.len(), 0);
+}
+
+#[test]
+fn a_parameter_whose_name_no_scalar_takes_charges_a_loss() {
+    let mut stream = resolved_features_stream();
+    let name = [0xff, 0xfe, 0xff, 1, b'A', 0];
+    let at = stream
+        .windows(name.len())
+        .position(|cells| cells == name)
+        .expect("the parameter name");
+    stream[at + 4] = 1;
+    let (lanes, losses) = lanes_of(&sldprt_with_resolved_features(&stream));
+    assert_eq!(lanes[0].scalars.len(), 0);
+    let codes = losses.iter().map(|loss| loss.code.local_code());
+    assert_eq!(
+        codes.collect::<Vec<_>>(),
+        ["feature.input-parameter-without-scalar"]
+    );
 }
 
 #[test]
@@ -242,4 +260,102 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
             && note.message.contains("nesting limit")
     }));
     assert!(ctx.resource_refusal().is_none());
+}
+
+/// Only a length parameter outside the feature objects gives a length.
+#[test]
+fn a_configuration_stream_gives_its_loose_length_parameters() {
+    use crate::resolved_features::{NAME_MARKER, SCALAR_HEADER};
+    use crate::test_support::carchive::declaration;
+    use crate::test_support::container::{make_block, outer_header};
+
+    let parameter = |class: &str, name: u8, value: f64| {
+        let mut bytes = declaration(class);
+        bytes.extend(NAME_MARKER);
+        bytes.extend([2, b'D', 0, name, 0]);
+        bytes.extend(SCALAR_HEADER);
+        bytes.extend(value.to_le_bytes());
+        bytes.push(0);
+        bytes
+    };
+    let mut stream = parameter("moLengthParameter_c", b'1', 0.01);
+    stream.extend(parameter("moScalerParameter_c", b'2', 0.5));
+    stream.extend(declaration("moEnvFolder_c"));
+    stream.extend(NAME_MARKER);
+    stream.extend([1, b'A', 0]);
+    stream.extend([0; 64]);
+    let mut bytes = outer_header();
+    bytes.extend(make_block(0x20, "Contents/Config-0", &stream));
+    let scan = scan(&bytes);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let read = super::configuration_parameters(&ctx, &scan).unwrap();
+    assert_eq!(read, [("D1".to_owned(), 0.01)]);
+}
+
+/// The search for a class map walks the stream, and a second walk would charge its objects again.
+#[test]
+fn a_configuration_stream_with_a_kept_walk_is_not_walked_again() {
+    let config = crate::test_support::carchive::inline_declaration("moPart_c");
+    let policy = recursion_depth_policy(0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&config, &arena, &policy).unwrap();
+    let source = outer_header();
+    let scan = scan(&source);
+    let lane = crate::records::FeatureInputLane {
+        native_payload: config.clone().into(),
+        ..crate::test_support::history::bare_lane("lane")
+    };
+    let read = |kept: bool| {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        if kept {
+            exact.config_walks.insert(lane.id.clone(), None);
+        }
+        let lanes = std::slice::from_ref(&lane);
+        super::walk_config_lanes(
+            &ctx,
+            &scan,
+            lanes,
+            &mut exact,
+            &mut super::WalkedPatterns::default(),
+        )
+    };
+    assert!(read(true).is_ok());
+    assert!(read(false).is_err());
+}
+
+/// The object of a feature can stand in the `Config-N` stream only, with other features in place
+/// in it. The bytes after those are its own there too.
+#[test]
+fn a_configuration_stream_keeps_the_features_that_stand_in_place() {
+    let policy = recursion_depth_policy(0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let empty = [0; 6];
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&empty, &arena, &policy).unwrap();
+    let classes = std::collections::BTreeMap::new();
+    let walk = crate::carchive::walk_configuration(&ctx, &classes, &empty, Some(17000), &[]);
+    let mut walk = walk.unwrap().expect("the stream holds a count");
+    walk.nested_features = vec![crate::carchive::reader::NestedFeature {
+        parent: 33,
+        at: 20,
+        end: 40,
+        headed: false,
+    }];
+    let lane = crate::test_support::history::bare_lane("lane");
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    exact.config_walks.insert(lane.id.clone(), Some(walk));
+    let source = outer_header();
+    super::walk_config_lanes(
+        &ctx,
+        &scan(&source),
+        std::slice::from_ref(&lane),
+        &mut exact,
+        &mut super::WalkedPatterns::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        exact.own_spans(&lane.id, 33, 10..20 + 1, |_| 60),
+        [10..20, 40..60]
+    );
 }

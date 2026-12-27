@@ -3,8 +3,8 @@
 
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, Planar, PlanarCurve,
-    SketchEntity, SketchPlane,
+    DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, Operand, Planar,
+    PlanarCurve, SketchEntity, SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -17,8 +17,8 @@ use crate::loss::CatiaLossCode;
 use crate::test_support::test_container::outer_container_catpart;
 use crate::test_support::test_feature_tree::{
     early_named_stream, escaped, named_part, part, part_records, stream_with_catalog_values,
-    NamedEntity, Property, ValuedEntity, CATALOG, CURRENT_FEATURE, FTR_LIST, REFERENCE_PLANES,
-    SKETCH,
+    NamedEntity, Property, Stored, ValuedEntity, CATALOG, CURRENT_FEATURE, FTR_LIST,
+    REFERENCE_PLANES, SKETCH,
 };
 
 const FIRST_CLASS: u8 = 0x45;
@@ -447,6 +447,8 @@ fn a_projected_element_has_its_source_and_its_curve() {
     for (class, mode, loses) in [
         ("R7ProjectedGeometrySet", DerivationMode::Project, false),
         ("IntersectedGeomSet", DerivationMode::Intersect, false),
+        ("R6SilhouetteGeometrySet", DerivationMode::Silhouette, false),
+        ("SilhouetteGeomSet", DerivationMode::Silhouette, false),
         (
             "OffsetGeometrySet",
             DerivationMode::Native(cadmpeg_core::nonblank_literal!("catia:OffsetGeometrySet")),
@@ -511,6 +513,84 @@ fn a_projected_element_without_a_curve_keeps_its_source() {
             CatiaLossCode::DesignSketchEntitiesUnread,
             sketch.id.as_str()
         ));
+        assert_eq!(design_findings(&result), Vec::<String>::new());
+    }
+}
+
+/// A constraint can relate a projected element whose curve has no reading. It
+/// stays native where the element itself is not stated.
+#[test]
+fn a_constraint_relates_a_projected_element_without_a_curve() {
+    for (kind, operands, source, transfers) in [
+        (34, &[9, 8][..], Some(4), true),
+        (32, &[8], Some(4), true),
+        (34, &[9, 8], None, false),
+        (32, &[8], None, false),
+        // A distance needs the curve.
+        (33, &[9, 8], Some(4), false),
+    ] {
+        let mut set = NamedEntity::new(7, "R7ProjectedGeometrySet").list("_FtrList", &[8]);
+        if let Some(source) = source {
+            set = set.one("ImportedGeometry", source);
+        }
+        let mut constraint = NamedEntity::new(10, "ConstraintDYS")
+            .linked("ftype", kind)
+            .list("elts", operands);
+        if kind == 33 {
+            constraint = constraint.list("values", &[11]);
+        }
+        let mut records = vec![
+            NamedEntity::new(5, "PRTSketch")
+                .named("Sketch")
+                .one("AbsoluteAxis", 6)
+                .list("_FtrList", &[6, 7, 9, 10]),
+            set,
+            reals(
+                NamedEntity::new(8, "R7Imported3DGeometry"),
+                &[0.0, 0.0, 1.0],
+            )
+            .property("DataType", Property::Integer(24)),
+            reals(NamedEntity::new(9, "2DPoint"), &[0.0, 0.0]),
+            constraint,
+            NamedEntity::new(11, "LENGTH").stores(Stored::Real(1.0)),
+        ];
+        records.extend(support(
+            6,
+            ["2DAxis_Origin", "2DAxis_HDirection", "2DAxis_VDirection"],
+        ));
+        let result = super::decode(
+            outer_container_catpart(&named_part(&[5], records)).0,
+            &DecodeOptions::default(),
+        );
+        let design = &result.ir().design;
+        let relations = design.sketch_constraints.iter().map(|it| &it.relation);
+        let related = relations
+            .map(|relation| match relation {
+                SketchRelation::Coincident { b, .. } => b,
+                SketchRelation::Fixed { of } => of,
+                other => panic!("a coincidence or a fixed element: {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        let projected = sketch_entities(&result)
+            .into_iter()
+            .filter(|it| matches!(it.definition, EntityDefinition::Defined { .. }))
+            .map(|it| Operand::Entity(it.id))
+            .collect::<Vec<_>>();
+        assert_eq!(projected.len(), usize::from(source.is_some()));
+        let expected = if transfers {
+            projected.iter().collect()
+        } else {
+            Vec::new()
+        };
+        assert_eq!(related, expected);
+        assert_eq!(
+            has_loss(
+                &result,
+                CatiaLossCode::DesignSketchConstraintsUnstated,
+                design.sketches[0].id.as_str()
+            ),
+            !transfers
+        );
         assert_eq!(design_findings(&result), Vec::<String>::new());
     }
 }

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# The layers of the top-level production modules of each crate, read by the
+# `module_layers` rule of scripts/check-source-policy.py (docs/source-policy.md).
+#
+# `order` lists modules from the lowest layer to the highest: a module uses only
+# its own layer and lower ones. A module that `order` does not name may be used
+# from anywhere, but takes part in no cycle.
+#
+# `backward` lists, for a module, the modules that it still uses against that
+# direction. Remove an entry when the last reference is gone; the rule fails on an
+# entry that no longer closes a cycle. Do not add one. To list the references:
+#     python3 scripts/module_layers.py CRATE
+
+[cadmpeg-check.backward]
+validate = ["draft"]
+
+[cadmpeg-codec-f3d]
+order = [
+    ["archive_pool", "clock", "dialect", "layout", "loss", "manifest", "metastream", "paramesh", "record_ids", "zip_write"],
+    ["container"],
+    ["design"],
+    ["history"],
+    ["design_v11"],
+    ["decode"],
+    ["f3z"],
+    ["writer"],
+]
+
+[cadmpeg-f3d-native]
+order = [
+    ["bytes", "scoped"],
+    ["ids"],
+    ["layout"],
+    ["records"],
+    ["history_records"],
+    ["native"],
+]
+
+[cadmpeg-ir.backward]
+annotations = ["document", "give_up"]
+bounds = ["document", "give_up", "hash"]
+design = ["document", "eval", "pmi", "process", "report", "unknown"]
+document = ["codec", "give_up", "repro"]
+drawings = ["pmi"]
+geometry = ["document", "eval", "index", "report"]
+hash = ["document", "native"]
+ids = ["annotations", "codec", "schema"]
+math = ["scalar", "units"]
+native = ["codec", "document", "give_up", "unknown"]
+one_zero = ["document", "ids"]
+products = ["design", "document", "pmi"]
+provenance = ["design"]
+references = ["design"]
+report = ["codec", "document", "unknown"]
+scalar = ["geometry", "topology", "units"]
+schema = ["native"]
+source_fidelity = ["codec", "document"]
+tessellation = ["design"]
+topology = ["document", "geometry", "index"]
+units = ["geometry", "schema", "topology", "transform"]
+unknown = ["codec", "document", "source_fidelity"]

@@ -856,6 +856,18 @@ fn terminator_singularity_beyond_the_chart_extends_it_by_the_chord() {
     assert!(Point3::distance(points[2], Point3::new(10.5, 0.0, 0.0)) <= 1e-12);
     let parameters = curve.samples.parameters();
     assert!((parameters[2] - (parameters[1] + 0.0005)).abs() <= 1e-15);
+    // The native parameters start from the chart without the terminator.
+    let stored = stored_point_chart().extended_to(1, points[2]);
+    assert_eq!(curve.point_chart, stored);
+}
+
+/// What the charted intersection without a terminator states of its chart.
+fn stored_point_chart() -> super::native_parameters::PointChart {
+    let scan = scan_partition(&charted_intersection_curve_topology_partition_stream());
+    let [curve] = scan.curves.as_slice() else {
+        panic!("one charted intersection")
+    };
+    curve.point_chart.clone().expect("a chart of points alone")
 }
 
 #[test]
@@ -872,6 +884,28 @@ fn a_terminator_within_the_chart_allowance_replaces_its_endpoint() {
     let last = points.last().copied().unwrap();
     assert!(Point3::distance(last, Point3::new(10.0, 1.0e-6, 0.0)) <= 1e-15);
     assert_eq!(curve.samples.parameters(), stored.samples.parameters());
+}
+
+/// A terminator 6e-8 m past the last chart point takes its place, at the
+/// parameter that the chord scale gives over that distance.
+#[test]
+fn a_terminator_past_its_endpoint_carries_the_parameter_on() {
+    let term = [0.01 + 6.0e-8, 0.0, 0.0];
+    let stream = stream_with_end_terminator(term, term);
+    let stored = scan_partition(&charted_intersection_curve_topology_partition_stream());
+    let scan = scan_partition(&stream);
+    let ([stored], [curve]) = (stored.curves.as_slice(), scan.curves.as_slice()) else {
+        panic!("one charted intersection")
+    };
+    assert_eq!(curve.terminator_extended, [false, false]);
+    let [start, end] = stored.samples.parameter_range();
+    let range = curve.samples.parameter_range();
+    assert!((range[0] - start).abs() <= 1.0e-15);
+    assert!((range[1] - (end + 6.0e-8)).abs() <= 1.0e-15, "{range:?}");
+    let limit = curve.samples.points()[1];
+    let moved = stored_point_chart().ended_at(1, limit);
+    assert_ne!(moved, stored_point_chart());
+    assert_eq!(curve.point_chart, Some(moved));
 }
 
 #[test]
@@ -1026,4 +1060,47 @@ fn a_declared_intersection_keeps_a_sixth_reference_that_reads_as_a_record_tag() 
         declared.references[5],
         crate::xmt::XmtTarget::from_wire(u32::from(NodeKind::Region.code()))
     );
+}
+
+#[test]
+fn terminator_within_chordal_error_extends_chart_when_support_uv_covers_it() {
+    let mut stream = stream_with_end_terminator([0.0101, 0.0, 0.0], [0.01, 0.0, 0.0]);
+    let chart = stream
+        .windows(8)
+        .position(|window| window == [0, 40, 0, 0, 0, 2, 0, 20])
+        .expect("chart record");
+    put_f64(&mut stream, chart + 28, 0.001);
+    let intersection = stream
+        .windows(4)
+        .position(|window| window == [0, 38, 0, 12])
+        .expect("intersection record");
+    put_ref(&mut stream, intersection + 29, 30);
+
+    let mut uv = record(204, 9 + 12 * 8);
+    put_ref(&mut uv, 6, 30);
+    uv[2..6].copy_from_slice(&12u32.to_be_bytes());
+    uv[8] = 4;
+    for (idx, row) in [
+        [0.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 1.0, 0.0],
+        [1.01, 0.0, 1.01, 0.0],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (j, value) in row.into_iter().enumerate() {
+            put_f64(&mut uv, 9 + (idx * 4 + j) * 8, value);
+        }
+    }
+    stream.extend_from_slice(&uv);
+
+    let scan = scan_partition(&stream);
+    let [curve] = scan.curves.as_slice() else {
+        panic!("one charted intersection");
+    };
+    assert_eq!(curve.terminator_extended, [false, true]);
+    assert_eq!(curve.samples.len(), 3);
+    assert!(Point3::distance(curve.samples.points()[2], Point3::new(10.1, 0.0, 0.0)) <= 1e-12);
+    assert_eq!(curve.support_uv[0].as_ref().map(|lane| lane.len()), Some(3));
+    assert_eq!(curve.support_uv[1].as_ref().map(|lane| lane.len()), Some(3));
 }

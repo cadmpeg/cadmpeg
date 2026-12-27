@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::brep::attrib::NativeIdentity;
+use crate::test_support::carchive::walk_of;
 use crate::test_support::tessellation::open_top_mesh;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
@@ -315,7 +316,9 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
     for (producer, known) in [(8, true), (999, false)] {
         let body = Termination::Body {
             condition: FaceCondition::ToFace,
-            list: vec![74, producer, 7, 0, 1],
+            body: Box::new(crate::carchive::reader::WalkedEntity::Body(Some(vec![
+                74, producer, 7, 0, 1,
+            ]))),
         };
         let boss = ended(&[], Some(body));
         let (_, Limit::ToGeometry { target, .. }) = ends(&boss) else {
@@ -334,7 +337,9 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
 fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
     let body = Termination::Body {
         condition: FaceCondition::ToFace,
-        list: vec![74, 8, 7, 0, 1],
+        body: Box::new(crate::carchive::reader::WalkedEntity::Body(Some(vec![
+            74, 8, 7, 0, 1,
+        ]))),
     };
     let boss = ended(&[("D1", "10")], Some(body));
     let (_, Limit::ToGeometry { offset: None, .. }) = ends(&boss) else {
@@ -395,6 +400,54 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
         };
         assert_eq!(boss.extrude.origin, Some(ExtrudeOrigin::Offset(distance)));
         assert!(!boss.unread("where an extrude starts"));
+    }
+}
+
+/// A symmetric extrude goes to both sides of its start. Where its profile plane has no place, the
+/// span of the offset gives the direction. Another extrude has a side of its own.
+#[test]
+fn a_symmetric_extrude_without_a_placed_profile_goes_along_its_start_offset() {
+    let start = |end: Termination, span: Option<[f64; 3]>| {
+        boss_with_read(
+            &[("D1", "10"), ("D19", "5")],
+            None,
+            |objects, record, read| {
+                read.sketches[0].placement = SketchPlacement::Unresolved {};
+                let spec = EndSpec {
+                    start: Some(StartCondition::Offset),
+                    start_offset: Some(StartOffset {
+                        dimension: "D19".to_owned(),
+                        span,
+                    }),
+                    ..end_spec(Some(end), None, None)
+                };
+                objects.end_specs.insert(record.to_owned(), spec);
+            },
+        )
+    };
+    let side = "the side of the profile plane where an extrude starts";
+    let span = Some([-0.005, 0.0, 0.0]);
+    let symmetric = start(Termination::Symmetric, span);
+    let Some(ExtrudeDirection::Along { direction, .. }) = &symmetric.extrude.direction else {
+        panic!("a direction")
+    };
+    let resolved = direction.resolved.unwrap();
+    assert_eq!(*resolved.as_raw(), Vector3::new(-1.0, 0.0, 0.0));
+    let distance = Dimension::Parameter(symmetric.dimensions["D19"].clone());
+    assert_eq!(
+        symmetric.extrude.origin,
+        Some(ExtrudeOrigin::Offset(distance))
+    );
+    assert!(!symmetric.unread(side));
+    for other in [
+        start(Termination::Blind { depth_m: None }, span),
+        start(Termination::Symmetric, None),
+    ] {
+        assert!(!matches!(
+            other.extrude.direction,
+            Some(ExtrudeDirection::Along { .. })
+        ));
+        assert!(other.unread(side));
     }
 }
 
@@ -1269,7 +1322,7 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
             }
             stated.sketches[0].profiles = crate::design_read::sketches::SketchProfiles::default();
             let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-            exact.insert_thin_walls(&lane.id, vec![(at, 3)]);
+            walk_of(&mut exact, &lane.id).thin_walls = vec![(at, 3)];
             objects.witnessed.exact_profiles = Box::leak(Box::new(exact));
             let spec = end_spec(
                 Some(Termination::Blind { depth_m: None }),
@@ -1334,4 +1387,120 @@ fn a_wall_on_both_sides_of_an_open_profile_takes_its_sides_from_the_solid() {
     let unshown = sized("4mm", "3mm", [74, 78]);
     assert_eq!(sides(&unshown), None);
     assert!(unshown.unread("the wall of a thin feature"));
+}
+
+/// The point of the origin feature is the origin of the part, not a point of a sketch.
+#[test]
+fn an_extrude_up_to_the_point_of_the_origin_feature_ends_at_the_origin() {
+    use crate::carchive::reader::WalkedEntity;
+    use cadmpeg_ir::design::construction::InputReference;
+
+    let keywords = boss_keywords(&[("D1", "10")]).replacen(
+        "<Sketch ",
+        r#"<Sketch Name="Origin" Type="OriginProfileFeature" id="106"/><Sketch "#,
+        1,
+    );
+    let (ir, native, stated) = fixture(keywords.as_bytes());
+    let mut records = native.feature_histories[0].features.iter();
+    let record = records.find(|record| record.name == "Boss").unwrap();
+    let ends_at = |sketch| {
+        let termination = Termination::ToVertex {
+            reference: "vertex".to_owned(),
+            point: None,
+            entity: Some(WalkedEntity::SketchPoint {
+                sketch,
+                slot: None,
+                held: None,
+            }),
+            foreign: None,
+        };
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        let spec = end_spec(Some(termination), Some(false), None);
+        objects.end_specs.insert(record.id.clone(), spec);
+        let (timeline, _, _) =
+            typed_timeline_with_ids(&ir, &native, None, objects, &stated, None, no_ids());
+        let feature = timeline_feature(&timeline, "Boss");
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("expected typed extrude");
+        };
+        let Some(Span::Between { end, .. }) = &extrude.span else {
+            panic!("expected one side")
+        };
+        let Limit::ToPoint(point) = end.as_ref() else {
+            panic!("expected a point")
+        };
+        let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+            panic!("expected picks")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected a named point")
+        };
+        picks.as_slice()[0].target.clone()
+    };
+    // The design holds the origin feature as a datum.
+    let PickTarget::Datum {
+        feature,
+        part: None,
+    } = ends_at(106)
+    else {
+        panic!("expected the origin feature")
+    };
+    let mut records = native.feature_histories[0].features.iter();
+    let origin = records.find(|record| record.name == "Origin").unwrap();
+    let origin = crate::history::project::neutral_feature_id(&origin.id).unwrap();
+    assert_eq!(feature, origin);
+    assert!(matches!(ends_at(8), PickTarget::Native { .. }));
+}
+
+/// A vertex by the identities of the edges that meet there, or as an end of an
+/// edge, is a vertex that the feature of the edge makes.
+#[test]
+fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
+    use crate::carchive::reader::{WalkedEntity, WalkedFaceHop};
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::names::{Generator, NameKind, TopoName};
+
+    let hop = |class: &str, fid| WalkedFaceHop {
+        class: class.to_owned(),
+        fid,
+        ts: 7,
+        own: vec![1, 0, 0, 0],
+        wraps: None,
+    };
+    let edge = |fid| hop("moTopEdgeIdRep_c", fid);
+    let corner = |fid| WalkedEntity::Corner(vec![hop("moFromSktEntSurfIdRep_c", 8), edge(fid)]);
+    let end = WalkedEntity::End(Box::new(WalkedEntity::Identity(Box::new(edge(8)))));
+    for (entity, named) in [(corner(8), true), (end, true), (corner(999), false)] {
+        let boss = boss(&[("D1", "10")], None, |objects, record| {
+            let termination = Termination::ToVertex {
+                reference: "vertex".to_owned(),
+                point: None,
+                entity: Some(entity),
+                foreign: None,
+            };
+            let spec = end_spec(Some(termination), Some(false), None);
+            objects.end_specs.insert(record.to_owned(), spec);
+        });
+        let Some(Span::Between { end, .. }) = &boss.extrude.span else {
+            panic!("expected one side")
+        };
+        let Limit::ToPoint(point) = end.as_ref() else {
+            panic!("expected a point")
+        };
+        let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+            panic!("expected picks")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected a named vertex")
+        };
+        let of_edge = |name: &TopoName| {
+            matches!(name, TopoName::Generated { kind: NameKind::Vertex, generator: Some(Generator::Entity(edge)), .. }
+                if edge.kind() == Some(NameKind::Edge))
+        };
+        let target = &picks.as_slice()[0].target;
+        assert_eq!(
+            matches!(target, PickTarget::Entity(name) if of_edge(name)),
+            named
+        );
+    }
 }

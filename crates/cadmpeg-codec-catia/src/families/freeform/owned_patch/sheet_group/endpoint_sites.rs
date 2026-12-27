@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
-use super::super::{curve_point, Patch, GAP_MM};
-use super::ANCHOR_AGREEMENT_MM;
+use super::super::{curve_point, midpoint_of_ends, Patch, GAP_MM};
+use super::face_passes::{agreed_point, keep_agreeing_point, ANCHOR_AGREEMENT_MM};
 
 // resource-cap: MAX_ENDPOINT_GAP_MM = N
 const MAX_ENDPOINT_GAP_MM: f64 = 0.005;
@@ -84,18 +84,8 @@ impl EndpointSites {
                     for site in sites.iter().filter(|site| {
                         site.face != patch.face && site.point.distance(point) <= ANCHOR_AGREEMENT_MM
                     }) {
-                        witnesses
-                            .entry(site.face)
-                            .or_default()
-                            .entry(vertex)
-                            .and_modify(|prior| {
-                                if prior
-                                    .is_some_and(|p| p.distance(site.point) > ANCHOR_AGREEMENT_MM)
-                                {
-                                    *prior = None;
-                                }
-                            })
-                            .or_insert(Some(site.point));
+                        let known = witnesses.entry(site.face).or_default();
+                        keep_agreeing_point(known, vertex, site.point);
                     }
                 }
             }
@@ -218,25 +208,14 @@ fn boundary_station(sites: &[Site]) -> Option<Point3> {
 }
 
 fn fit_boundary_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {
-    let (end, gap) = ends
-        .iter()
-        .map(|&end| (end, end.distance(point)))
-        .max_by(|a, b| a.1.total_cmp(&b.1))?;
-    if gap <= GAP_MM {
+    if ends.iter().all(|end| end.distance(point) <= GAP_MM) {
         return None;
     }
-    let center = Point3::new(
-        point.x.midpoint(end.x),
-        point.y.midpoint(end.y),
-        point.z.midpoint(end.z),
-    );
-    (point.distance(center) <= GAP_MM && ends.iter().all(|end| end.distance(center) <= GAP_MM))
-        .then_some(center)
+    midpoint_of_ends(&[&[point], ends].concat())
 }
 
 fn corroborate(sites: &[Site]) -> Option<Point3> {
-    let mut result = None::<Point3>;
-    for site in sites.iter().filter(|site| site.primary) {
+    let corroborated = |site: &&Site| {
         let agrees = |other: &&Site| other.point.distance(site.point) <= ANCHOR_AGREEMENT_MM;
         let peers = sites.iter().filter(agrees).collect::<Vec<_>>();
         let same_edge = peers.iter().any(|peer| {
@@ -255,23 +234,14 @@ fn corroborate(sites: &[Site]) -> Option<Point3> {
                         && other.point.distance(peer.point) <= SAME_STATION_MM
                 })
         });
-        if !(dual_primary || (same_edge && another_edge)) {
-            continue;
-        }
-        if let Some(previous) = result {
-            if previous.distance(site.point) > ANCHOR_AGREEMENT_MM {
-                return None;
-            }
-        } else {
-            result = Some(site.point);
-        }
-    }
-    result
+        dual_primary || (same_edge && another_edge)
+    };
+    let primary = sites.iter().filter(|site| site.primary);
+    agreed_point(primary.filter(corroborated).map(|site| site.point))
 }
 
 fn corroborate_affine(sites: &[Site]) -> Option<Point3> {
-    let mut result: Option<Point3> = None;
-    for site in sites.iter().filter(|site| site.affine) {
+    let corroborated = |site: &&Site| {
         let matching = sites
             .iter()
             .filter(|other| other.affine && other.point.distance(site.point) <= SAME_STATION_MM)
@@ -281,22 +251,13 @@ fn corroborate_affine(sites: &[Site]) -> Option<Point3> {
                 .iter()
                 .any(|other| other.edge == site.edge && other.face != site.face)
         };
-        if !confirmed(site)
-            || !matching
+        confirmed(site)
+            && matching
                 .iter()
                 .any(|other| other.edge != site.edge && confirmed(other))
-        {
-            continue;
-        }
-        if let Some(prior) = result {
-            if prior.distance(site.point) > ANCHOR_AGREEMENT_MM {
-                return None;
-            }
-        } else {
-            result = Some(site.point);
-        }
-    }
-    result
+    };
+    let affine = sites.iter().filter(|site| site.affine);
+    agreed_point(affine.filter(corroborated).map(|site| site.point))
 }
 
 fn fit_affine_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {

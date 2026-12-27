@@ -42,7 +42,7 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
     program: &[i32],
     budget: &WorkBudget,
 ) -> Option<usize> {
-    let tag = |word: i32| matches!(word, -1..=1);
+    let tag = is_recipe_ordinal_tag;
     if let Some([-1, -1, 2, 0, first, 1, second]) = program.get(..7) {
         return (budget.charge_by(7) && tag(*first) && tag(*second)).then_some(7);
     }
@@ -63,7 +63,8 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
 }
 
 pub(crate) fn names_faces_without_clauses(program: &[i32]) -> bool {
-    matches!(program, [-1, -1, 2, 0, -1..=1, 1, -1..=1, 0, -1..=1])
+    matches!(program, [-1, -1, 2, 0, first, 1, second, 0, -1..=1]
+        if is_recipe_ordinal_tag(*first) && is_recipe_ordinal_tag(*second))
 }
 
 pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
@@ -210,7 +211,7 @@ pub(super) fn edge_recipe_structure_tail(
     if side_count == 0 {
         return Ok(None);
     }
-    let Some(delimited) = recipe_ordinal_tag(remaining) else {
+    let Some(delimited) = RecipeSideGrammar::Edge.delimiter(remaining) else {
         return Ok(None);
     };
     remaining = delimited;
@@ -295,14 +296,21 @@ pub(super) enum RecipeSideGrammar {
 impl RecipeSideGrammar {
     pub(super) fn delimiter(self, words: &[i32]) -> Option<&[i32]> {
         match self {
-            Self::Edge => recipe_ordinal_tag(words),
+            Self::Edge => matches!(words.first(), Some(-1..=1)).then(|| &words[1..]),
             Self::Face => recipe_delimiter(words),
         }
     }
 }
 
+/// Whether `word` can follow a prefix-operand ordinal: `-1`, or the zero-based
+/// ordinal of an entry of the closing table of the recipe prefix.
+pub(crate) const fn is_recipe_ordinal_tag(word: i32) -> bool {
+    word >= -1
+}
+
 pub(crate) fn recipe_ordinal_tag(words: &[i32]) -> Option<&[i32]> {
-    matches!(words.first(), Some(-1..=1)).then(|| &words[1..])
+    let (&tag, remaining) = words.split_first()?;
+    is_recipe_ordinal_tag(tag).then_some(remaining)
 }
 
 pub(crate) fn recipe_delimiter(words: &[i32]) -> Option<&[i32]> {
@@ -677,13 +685,19 @@ pub(super) fn edge_recipe_topology_triplet(
     words: &[i32],
     boundary_edge_count: std::num::NonZeroU32,
 ) -> Option<DesignTopologyRecipeTriplet> {
-    let [outer, middle, repeated_outer] = words else {
+    let [outer, middle, third] = words else {
         return None;
     };
-    if outer != repeated_outer {
-        return None;
+    let vertex = |word: i32| std::num::NonZeroU32::new(u32::try_from(word).ok()?);
+    let (outer, third) = (vertex(*outer)?, vertex(*third)?);
+    if third != outer {
+        return (third <= boundary_edge_count).then_some(DesignTopologyRecipeTriplet {
+            outer,
+            middle: *middle,
+            outer_end: Some(third),
+            incident: None,
+        });
     }
-    let outer = std::num::NonZeroU32::new(u32::try_from(*outer).ok()?)?;
     let vertex_ordinal = outer.get().checked_sub(1)?;
     let incident = if *middle == i32::try_from(outer.get()).ok()? {
         Some((
@@ -704,6 +718,7 @@ pub(super) fn edge_recipe_topology_triplet(
     Some(DesignTopologyRecipeTriplet {
         outer,
         middle: *middle,
+        outer_end: None,
         incident: incident.map(|(side, ordinal)| {
             cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyIncident {
                 ordinal,

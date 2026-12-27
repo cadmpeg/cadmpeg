@@ -81,3 +81,48 @@ fn an_optional_record_that_states_no_field_is_no_empty_map() {
         .expect("the hole reads back");
     assert!(found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn a_delta_map_entry_written_null_is_a_distinct_value() {
+    let mut document = json::to_value(cadmpeg_ir::CadIr::empty()).expect("a CadIr serializes");
+    let eval = |id: &str, owners: serde_json::Value| {
+        cadmpeg_core::json!({
+            "content": {
+                "base": {"kind": "empty"},
+                "delta": {
+                    "instance_bodies": [],
+                    "members": {},
+                    "names": [],
+                    "owners": owners,
+                    "poses": [],
+                    "records": cadmpeg_ir::document::Topology::default(),
+                    "removed": [],
+                },
+            },
+            "id": id,
+            "of": {"kind": "state", "value": {"kind": "start", "value": "test:sweep:container#0"}},
+            "scope": "test:sweep:product-definition#0",
+            "status": "current",
+        })
+    };
+    document["design"]["evaluations"] = cadmpeg_core::json!([
+        eval(
+            "test:sweep:evaluation#0",
+            cadmpeg_core::json!({
+                "test:sweep:body#0": null,
+                "test:sweep:body#1": "test:sweep:product-definition#0",
+            }),
+        ),
+        eval(
+            "test:sweep:evaluation#1",
+            cadmpeg_core::json!({
+                "test:sweep:body#0": "test:sweep:product-definition#0",
+                "test:sweep:body#2": null,
+            }),
+        ),
+    ]);
+    let mut sweep = SpellingSweep::default();
+    sweep.learn(&document);
+    let found = sweep.sweep(&document).expect("the evaluations read back");
+    assert!(found.is_empty(), "{found:?}");
+}

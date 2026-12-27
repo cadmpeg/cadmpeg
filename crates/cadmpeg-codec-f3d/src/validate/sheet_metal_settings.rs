@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate the common settings carrier's indexed and typed links.
 
-use super::{design_stream, registered_row, type_table, Ctx};
+use super::{design_stream, Ctx};
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
+use cadmpeg_f3d_native::records::entity_header::{registered_row, type_table};
 use cadmpeg_f3d_native::records::sheet_metal_settings::{
     slot_roles_hold, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
 };
@@ -15,11 +16,10 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let mut indices = std::collections::HashSet::new();
     for settings in &ctx.native.design_sheet_metal_settings {
         let stream = design_stream(settings.id());
-        let rows = type_table(ctx.native, stream);
+        let rows = type_table(&ctx.native.design_types, stream);
         let typed = |index: u64, guid: &str| {
             rows.iter().any(|row| {
-                row.type_guid.as_str().eq_ignore_ascii_case(guid)
-                    && row.entities.values().any(|entity| *entity == index)
+                row.is_type(guid) && row.entities.values().any(|entity| *entity == index)
             })
         };
         let unique = indices.insert((stream, settings.record_index));
@@ -29,8 +29,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         let class_matches = header
             .and_then(|header| registered_row(&rows, &header.class_tag, settings.record_index))
             .is_some_and(|row| {
-                row.type_guid.as_str().eq_ignore_ascii_case(SETTINGS_GUID)
-                    && row.version == settings.inputs.version()
+                row.is_type(SETTINGS_GUID) && row.version == settings.inputs.version()
             });
         let expected_pair = header.and_then(|header| {
             let header_width =

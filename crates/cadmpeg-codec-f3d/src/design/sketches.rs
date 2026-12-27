@@ -114,6 +114,11 @@ impl SketchGeometry {
         }
     }
 
+    /// The box of [`PlanarCurve::bounds`], also for an arc that runs clockwise.
+    pub(crate) fn bounds(&self) -> Option<[Point2; 2]> {
+        neutral_curve(self.curve()?).bounds()
+    }
+
     /// The bounded line or circular arc, in its stored direction. `None` for
     /// every other geometry, a full circle included.
     pub(crate) fn segment(&self) -> Option<PlanarSegment> {
@@ -134,6 +139,20 @@ impl SketchGeometry {
                 end_angle: end.get(),
             }),
             _ => None,
+        }
+    }
+
+    /// The bounded line or circular arc, with a full circle as an arc of a whole
+    /// turn from the angle zero.
+    pub(crate) fn whole_segment(&self) -> Option<PlanarSegment> {
+        match self.curve()? {
+            PlanarCurve::Circle { center, radius } => Some(PlanarSegment::Arc {
+                center: center.get(),
+                radius: *radius,
+                start_angle: 0.0,
+                end_angle: std::f64::consts::TAU,
+            }),
+            _ => self.segment(),
         }
     }
 
@@ -312,6 +331,8 @@ pub(crate) struct SketchPatternDirection {
     pub(crate) count_parameter: Option<ParameterId>,
 }
 
+/// A rectangular pattern: its rows of instances, the seed first. A suppressed
+/// instance holds no entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchRectangularPattern {
     pub(crate) directions: [SketchPatternDirection; 2],
@@ -319,6 +340,8 @@ pub(crate) struct SketchRectangularPattern {
 }
 
 impl SketchRectangularPattern {
+    /// Whether the directions are perpendicular and each row holds as many
+    /// instances, each of as many entities or of none, every entity once.
     fn consistent(&self) -> bool {
         let Some(row) = self.rows.first() else {
             return false;
@@ -332,7 +355,10 @@ impl SketchRectangularPattern {
         arity != 0
             && (first[0] * second[0] + first[1] * second[1]).abs() <= EPS_FRAME_ORTHOGONALITY
             && self.rows.iter().all(|other| {
-                other.len() == row.len() && other.iter().all(|instance| instance.len() == arity)
+                other.len() == row.len()
+                    && other
+                        .iter()
+                        .all(|instance| instance.is_empty() || instance.len() == arity)
             })
             && self
                 .rows
@@ -343,16 +369,29 @@ impl SketchRectangularPattern {
     }
 }
 
+/// An instance of a circular pattern. A suppressed instance holds no entity.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchCircularPatternInstance {
     pub(crate) angle: NonZeroAngle,
     pub(crate) entities: Vec<SketchEntityId>,
 }
 
+/// The part of the pattern angle between two instances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CircularStep {
+    /// The angle divided by the instance count: the next step returns to the
+    /// seed of a full turn.
+    PerInstance,
+    /// The angle divided by the gaps between the instances: the last instance
+    /// stands at the angle.
+    PerGap,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchCircularPattern {
     pub(crate) center: SketchEntityId,
     pub(crate) angle: Angle,
+    pub(crate) step: CircularStep,
     pub(crate) angle_parameter: Option<ParameterId>,
     pub(crate) count_parameter: Option<ParameterId>,
     pub(crate) seed: Vec<SketchEntityId>,
@@ -360,14 +399,15 @@ pub(crate) struct SketchCircularPattern {
 }
 
 impl SketchCircularPattern {
+    /// Whether each instance holds as many entities as the seed or none, every
+    /// entity once and none the center.
     fn consistent(&self) -> bool {
         let mut entities = HashSet::from([&self.center]);
         !self.seed.is_empty()
             && !self.instances.is_empty()
-            && self
-                .instances
-                .iter()
-                .all(|instance| instance.entities.len() == self.seed.len())
+            && self.instances.iter().all(|instance| {
+                instance.entities.is_empty() || instance.entities.len() == self.seed.len()
+            })
             && self
                 .seed
                 .iter()
@@ -405,6 +445,16 @@ impl<'a> From<&'a SketchNativeOperand> for StoredOperand<'a> {
             record: operand.native_ref.as_deref(),
         }
     }
+}
+
+/// The angle swept from the start-to-end direction of one line to that of
+/// another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AngleSweep {
+    /// The direction of the second line is reversed.
+    pub(crate) second_reversed: bool,
+    /// The angle is swept clockwise about the sketch normal.
+    pub(crate) clockwise: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -535,6 +585,9 @@ pub(crate) enum SketchConstraintDefinition {
     Angle {
         first: SketchEntityId,
         second: SketchEntityId,
+        /// Which angle between the lines the parameter is, where the frame
+        /// of the dimension states it.
+        sweep: Option<AngleSweep>,
         parameter: ParameterId,
     },
     AngleToAxis {
@@ -736,6 +789,19 @@ pub(crate) enum SpatialSketchGeometry {
     },
 }
 
+/// The same piece of a circle or an ellipse with a range that runs up. `across`
+/// is the normal or the minor axis: the point at the angle `t` about it is the
+/// point at `-t` about the opposite one.
+fn ascending(across: Vector3, [start, end]: [Angle; 2]) -> Option<(Vector3, [Angle; 2])> {
+    if start.get() <= end.get() {
+        return Some((across, [start, end]));
+    }
+    Some((
+        across.scale(-1.0),
+        [Angle::new(-start.get())?, Angle::new(-end.get())?],
+    ))
+}
+
 impl SpatialSketchGeometry {
     pub(crate) fn straight(&self) -> Option<Straight> {
         match self.point_or_line()? {
@@ -796,8 +862,9 @@ impl SpatialSketchGeometry {
         normal: Vector3,
         reference_direction: Vector3,
         radius: Length,
-        [start_angle, end_angle]: [Angle; 2],
+        range: [Angle; 2],
     ) -> Option<Self> {
+        let (normal, [start_angle, end_angle]) = ascending(normal, range)?;
         let Self::Circle {
             center,
             normal,
@@ -823,6 +890,13 @@ impl SpatialSketchGeometry {
         [major_radius, minor_radius]: [PositiveLength; 2],
         range: Option<[Angle; 2]>,
     ) -> Option<Self> {
+        let (minor, range) = match range {
+            Some(range) => {
+                let (minor, range) = ascending(minor, range)?;
+                (minor, Some(range))
+            }
+            None => (minor, None),
+        };
         let normal =
             FiniteVector3::new(major.cross(minor)).and_then(UnitVector3::normalized_nonzero)?;
         let reference_direction = UnitVector3::new(major)?;
@@ -1066,8 +1140,28 @@ pub(crate) fn text_admits(text: &SketchText) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::SketchFrame;
+    use super::{SketchFrame, SketchGeometry};
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
+    use cadmpeg_ir::units::FinitePoint2;
+    use std::f64::consts::PI;
+
+    #[test]
+    fn the_box_of_an_arc_is_the_same_in_both_directions() {
+        for [start, end] in [[0.0, PI], [PI, 0.0]] {
+            let arc = SketchGeometry::Curve(PlanarCurve::Arc {
+                center: FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+                radius: PositiveLength::new(2.0).unwrap(),
+                start: Angle::new(start).unwrap(),
+                end: Angle::new(end).unwrap(),
+            });
+            let wanted = [Point2::new(-1.0, 2.0), Point2::new(3.0, 4.0)];
+            for (found, wanted) in arc.bounds().unwrap().into_iter().zip(wanted) {
+                assert!((found.u - wanted.u).hypot(found.v - wanted.v) < 1.0e-12);
+            }
+        }
+    }
 
     #[test]
     fn a_placed_point_projects_to_its_sketch_coordinates() {

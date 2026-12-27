@@ -3,9 +3,11 @@
 use crate::parasolid::control_vertices::construction_curve;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::HashMap;
 
 /// The largest pivot at which the normal equations of a fit are singular.
@@ -28,11 +30,12 @@ pub(crate) fn fitted(
     histories: &[crate::records::FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
 ) -> Result<HashMap<String, Fit>, CodecError> {
-    use crate::classification::{classify, FeatureClass};
+    use crate::classification::FeatureClass;
     use crate::history::literals::{
         parse_angle_rad, parse_dimension_display_length, parse_length_mm, parse_point3_mm,
         parse_positive_length_mm, parse_vector3, valid_direction,
     };
+    use crate::records::classify;
     use crate::resolved_features::scalars::FeatureObjects;
 
     if !histories
@@ -73,9 +76,15 @@ pub(crate) fn fitted(
             continue;
         }
         let Some((rise, revolutions, start_angle)) = (|| {
-            let rise = parse_dimension_display_length(parameters.get("D3")?)?;
             let turns =
                 cadmpeg_ir::scalar::PositiveReal::new(parameters.get("D5")?.trim().parse().ok()?)?;
+            // A helix of a pitch and turns shows no height: its height is the pitch times
+            // the turns, and gives the sense of the axis alone.
+            let rise = parameters.get("D3").or_else(|| {
+                let cylinder = !parameters.contains_key("D6");
+                parameters.get("D4").filter(|_| cylinder)
+            });
+            let rise = parse_dimension_display_length(rise?)?;
             let angle = parse_angle_rad(parameters.get("D7")?)?;
             Some((rise, turns, angle))
         })() else {
@@ -225,24 +234,15 @@ fn linear_model(
         }
         solve_dense(&mut normal, &mut rhs, SINGULAR_PIVOT)?;
         let [_, _, cosine, sine] = rhs.map(|row| Vector3::new(row[0], row[1], row[2]));
-        let mut axis = cosine.cross(sine);
-        let axis_length = axis.norm();
-        if !axis_length.is_finite() || axis_length <= 0.0 {
-            return None;
-        }
-        axis = Vector3::new(
-            axis.x / axis_length,
-            axis.y / axis_length,
-            axis.z / axis_length,
-        );
+        let (axis, _) = UnitVector3::normalized_with_length(cosine.cross(sine))?;
         let radius_estimate =
-            (subtract_axis(cosine, axis).norm() + subtract_axis(sine, axis).norm()) * 0.5;
+            (axis.perpendicular_part(cosine).norm() + axis.perpendicular_part(sine).norm()) * 0.5;
         if !radius_estimate.is_finite() || radius_estimate <= 0.0 {
             return None;
         }
         Some(LinearModel {
             coefficients: rhs,
-            axis,
+            axis: *axis.as_raw(),
             radius_estimate,
             sweep,
             total,
@@ -333,7 +333,11 @@ pub(super) fn fit_conical_polyline(
             if cone.max_error > cone.mean_radius * HELIX_MAX_RELATIVE_RESIDUAL {
                 continue;
             }
-            let sweep = sweep_about(points, &cone)?;
+            let Some((sweep, _)) =
+                axial_sweep(points, cone.origin, cone.axis, std::f64::consts::FRAC_PI_2)
+            else {
+                continue;
+            };
             let stated_sweep = std::f64::consts::TAU * revolutions.get();
             if (sweep.abs() - stated_sweep).abs() > stated_sweep * HELIX_MAX_RELATIVE_RESIDUAL {
                 continue;
@@ -346,7 +350,7 @@ pub(super) fn fit_conical_polyline(
         let (growth, sweep, cone) = accepted?;
         Some(ConeFit {
             origin: cone.origin,
-            axis: cone.axis,
+            axis: *cone.axis.as_raw(),
             radius: cone.radius,
             clockwise: sweep * advancing < 0.0,
             taper: cadmpeg_ir::scalar::Angle::new(growth * advancing * magnitude)?,
@@ -355,7 +359,7 @@ pub(super) fn fit_conical_polyline(
 }
 
 struct RefinedCone {
-    axis: Vector3,
+    axis: UnitVector3,
     origin: Point3,
     radius: f64,
     max_error: f64,
@@ -364,31 +368,31 @@ struct RefinedCone {
 
 fn cone_residuals(
     points: &[Point3],
-    seed: Vector3,
+    seed: UnitVector3,
     frame: (Vector3, Vector3),
     centre: Point3,
     slope: f64,
     x: [f64; 5],
-) -> Option<(Vec<f64>, Vector3, Point3)> {
+) -> Option<(Vec<f64>, UnitVector3, Point3)> {
     let (u, v) = frame;
-    let axis = Vector3::new(
-        seed.x + x[0] * u.x + x[1] * v.x,
-        seed.y + x[0] * u.y + x[1] * v.y,
-        seed.z + x[0] * u.z + x[1] * v.z,
-    )
-    .unit()?;
+    let raw_seed = *seed.as_raw();
+    let axis = UnitVector3::normalized(Vector3::new(
+        raw_seed.x + x[0] * u.x + x[1] * v.x,
+        raw_seed.y + x[0] * u.y + x[1] * v.y,
+        raw_seed.z + x[0] * u.z + x[1] * v.z,
+    ))?;
     let origin = Point3::new(
         centre.x + x[2] * u.x + x[3] * v.x,
         centre.y + x[2] * u.y + x[3] * v.y,
         centre.z + x[2] * u.z + x[3] * v.z,
     );
-    let first_height = points.first()?.vector_from(origin).dot(axis);
+    let first_height = points.first()?.vector_from(origin).dot(*axis.as_raw());
     let residuals = points
         .iter()
         .map(|point| {
             let offset = point.vector_from(origin);
-            let height = offset.dot(axis);
-            subtract_axis(offset, axis).norm() - (x[4] + slope * (height - first_height))
+            let height = offset.dot(*axis.as_raw());
+            axis.perpendicular_part(offset).norm() - (x[4] + slope * (height - first_height))
         })
         .collect::<Vec<_>>();
     residuals
@@ -404,7 +408,9 @@ fn refine_cone(
     radius: f64,
     slope: f64,
 ) -> Option<RefinedCone> {
-    let frame = perpendicular_frame(seed)?;
+    let seed = UnitVector3::normalized(seed)?;
+    let [u, v] = seed.derived_basis().map(Vector3::from);
+    let frame = (u, v);
     let mut x = [0.0, 0.0, 0.0, 0.0, radius];
     let evaluate = |x: [f64; 5]| cone_residuals(points, seed, frame, centre, slope, x);
     let steps = [1.0, 1.0, radius, radius, radius].map(|scale| scale * CONE_STEP);
@@ -448,16 +454,17 @@ fn refine_cone(
     }
     let (residuals, axis, origin) = evaluate(x)?;
     let first = points.first()?;
-    let plane = first.vector_from(origin).dot(axis);
+    let raw_axis = *axis.as_raw();
+    let plane = first.vector_from(origin).dot(raw_axis);
     let origin = Point3::new(
-        origin.x + plane * axis.x,
-        origin.y + plane * axis.y,
-        origin.z + plane * axis.z,
+        origin.x + plane * raw_axis.x,
+        origin.y + plane * raw_axis.y,
+        origin.z + plane * raw_axis.z,
     );
     let count = f64::from(u32::try_from(points.len()).ok()?);
     let mean_radius = points
         .iter()
-        .map(|point| subtract_axis(point.vector_from(origin), axis).norm())
+        .map(|point| axis.perpendicular_part(point.vector_from(origin)).norm())
         .sum::<f64>()
         / count;
     (x[4] > 0.0 && mean_radius.is_finite() && mean_radius > 0.0).then_some(RefinedCone {
@@ -469,53 +476,61 @@ fn refine_cone(
     })
 }
 
-/// The signed angle the points sweep about the cone's axis, counted
-/// counterclockwise about it. `None` where two successive points sweep a
-/// quarter turn or more, which are too few points to count turns with.
-fn sweep_about(points: &[Point3], cone: &RefinedCone) -> Option<f64> {
-    let (u, v) = perpendicular_frame(cone.axis)?;
-    let mut previous: Option<f64> = None;
-    let mut total = 0.0;
-    for point in points {
-        let offset = point.vector_from(cone.origin);
-        let angle = offset.dot(v).atan2(offset.dot(u));
-        if let Some(before) = previous {
-            let mut delta = angle - before;
-            if delta > std::f64::consts::PI {
-                delta -= std::f64::consts::TAU;
-            } else if delta < -std::f64::consts::PI {
-                delta += std::f64::consts::TAU;
-            }
-            if delta.abs() >= std::f64::consts::FRAC_PI_2 {
-                return None;
-            }
-            total += delta;
-        }
-        previous = Some(angle);
-    }
-    Some(total)
+/// The pole rows of `surface` that run along v, or along u.
+pub(crate) fn pole_lines(surface: &NurbsSurface, along_v: bool) -> Option<Vec<Vec<Point3>>> {
+    let (u, v) = (surface.u_count(), surface.v_count());
+    let (across, along) = if along_v { (u, v) } else { (v, u) };
+    let pole = |at, step| {
+        let pole = if along_v {
+            surface.pole(at, step)
+        } else {
+            surface.pole(step, at)
+        };
+        pole.map(FinitePoint3::get)
+    };
+    (0..across)
+        .map(|at| (0..along).map(|step| pole(at, step)).collect())
+        .collect()
 }
 
-fn perpendicular_frame(axis: Vector3) -> Option<(Vector3, Vector3)> {
-    let helper = if axis.x.abs() <= axis.y.abs() && axis.x.abs() <= axis.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if axis.y.abs() <= axis.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
+/// Signed unwrapped angular turn and axial advance of `points` about
+/// `(origin, axis)`, counted counterclockwise about `axis`. Returns `None`
+/// when fewer than two points are given, any point lies on the axis, or two
+/// successive points turn by at least `max_step`.
+pub(crate) fn axial_sweep(
+    points: &[Point3],
+    origin: Point3,
+    axis: UnitVector3,
+    max_step: f64,
+) -> Option<(f64, f64)> {
+    let [first, .., last] = points else {
+        return None;
     };
-    let mut u = axis.cross(helper);
-    let u_length = u.norm();
-    if !u_length.is_finite() || u_length <= 0.0 {
+    if !max_step.is_finite() || max_step <= 0.0 {
         return None;
     }
-    u = Vector3::new(u.x / u_length, u.y / u_length, u.z / u_length);
-    let v = axis.cross(u);
-    Some((u, v))
+    let radial = |point: &Point3| axis.perpendicular_part(point.vector_from(origin)).unit();
+    let mut previous = radial(first)?;
+    let mut turn = 0.0;
+    for point in &points[1..] {
+        let current = radial(point)?;
+        let step = axis
+            .as_raw()
+            .dot(previous.cross(current))
+            .atan2(previous.dot(current));
+        if !step.is_finite() || step.abs() >= max_step {
+            return None;
+        }
+        turn += step;
+        previous = current;
+    }
+    let advance = last.vector_from(*first).dot(*axis.as_raw());
+    (turn.is_finite() && advance.is_finite()).then_some((turn, advance))
 }
 
 fn fit_circle_on_axis(points: &[Point3], axis: Vector3) -> Option<(Point3, f64)> {
-    let (u, v) = perpendicular_frame(axis)?;
+    let axis = UnitVector3::normalized(axis)?;
+    let [u, v] = axis.derived_basis().map(Vector3::from);
     let reference = *points.first()?;
     let planar = points
         .iter()
@@ -534,15 +549,6 @@ fn fit_circle_on_axis(points: &[Point3], axis: Vector3) -> Option<(Point3, f64)>
     origin.is_finite().then_some((origin, radius))
 }
 
-fn subtract_axis(vector: Vector3, axis: Vector3) -> Vector3 {
-    let axial = vector.dot(axis);
-    Vector3::new(
-        vector.x - axial * axis.x,
-        vector.y - axial * axis.y,
-        vector.z - axial * axis.z,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use crate::parasolid::control_vertices::ConstructionCurve;
@@ -552,6 +558,43 @@ mod tests {
 
     fn revolutions(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
         cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive revolutions")
+    }
+
+    #[test]
+    fn axial_sweep_measures_turns_and_rejects_degenerate_or_aliased_steps() {
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::units::UnitVector3;
+
+        let origin = Point3::new(1.0, -2.0, 3.0);
+        let axis = UnitVector3::Z_AXIS;
+        let points: Vec<Point3> = (0_u8..=24)
+            .map(|step| {
+                let angle = f64::from(step) * std::f64::consts::TAU / 12.0;
+                Point3::new(
+                    origin.x + 3.0 * angle.cos(),
+                    origin.y + 3.0 * angle.sin(),
+                    origin.z + 0.5 * f64::from(step),
+                )
+            })
+            .collect();
+        let (turn, advance) =
+            super::axial_sweep(&points, origin, axis, std::f64::consts::FRAC_PI_2).unwrap();
+        assert!((turn - 2.0 * std::f64::consts::TAU).abs() < EPS_COORD_E9);
+        assert!((advance - 12.0).abs() < EPS_COORD_E9);
+
+        let on_axis = [origin, Point3::new(1.0, -2.0, 5.0)];
+        assert_eq!(
+            super::axial_sweep(&on_axis, origin, axis, std::f64::consts::FRAC_PI_2),
+            None
+        );
+        let aliased = [
+            Point3::new(origin.x + 2.0, origin.y, origin.z),
+            Point3::new(origin.x, origin.y + 2.0, origin.z + 1.0),
+        ];
+        assert_eq!(
+            super::axial_sweep(&aliased, origin, axis, std::f64::consts::FRAC_PI_2),
+            None
+        );
     }
 
     #[test]
@@ -569,6 +612,23 @@ mod tests {
         assert_eq!(origin.y, 0.0);
         assert_eq!(origin.z, 0.0);
         assert_eq!(radius, 5.0);
+    }
+
+    #[test]
+    fn circle_fit_normalizes_non_unit_axis() {
+        use cadmpeg_ir::math::{Point3, Vector3};
+        let points = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(-5.0, -5.0, 0.0),
+            Point3::new(-2.0, -4.0, 0.0),
+            Point3::new(-1.0, 3.0, 0.0),
+        ];
+        let (origin, radius) =
+            super::fit_circle_on_axis(&points, Vector3::new(0.0, 0.0, 2.0)).unwrap();
+        assert!((origin.x + 5.0).abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!(origin.y.abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!(origin.z.abs() < EPS_COORD_E9, "got {origin:?}");
+        assert!((radius - 5.0).abs() < EPS_COORD_E9, "got {radius}");
     }
 
     #[test]
@@ -877,6 +937,100 @@ mod tests {
             &multiplicities,
             &distinct,
         )
+    }
+
+    fn helix_with(dimensions: &[(&str, &str)]) -> (Vec<u8>, crate::records::FeatureHistory) {
+        let mut payload = vec![0; 16];
+        payload.extend(interpolating_helix_stream(65));
+        let record = crate::records::Feature {
+            id: "coil".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: crate::records::FeatureSource::from_value(9),
+            ordinal: 9,
+            name: "Coil".into(),
+            kind: "Helix/Spiral".into(),
+            input_class: Some("moHelix_c".into()),
+            suppressed: false,
+            parameters: dimensions
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        cadmpeg_core::text::NonBlankString::new(*name).unwrap(),
+                        (*value).to_owned(),
+                    )
+                })
+                .collect(),
+            dimension_properties: std::collections::BTreeMap::new(),
+            properties: std::collections::BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        let history = crate::records::FeatureHistory {
+            id: "history".into(),
+            part_name: None,
+            properties: std::collections::BTreeMap::new(),
+            content: Vec::new(),
+            configurations: Vec::new(),
+            features: vec![record],
+        };
+        (payload, history)
+    }
+
+    fn lane_of(payload: Vec<u8>) -> crate::records::FeatureInputLane {
+        crate::records::FeatureInputLane {
+            id: "lane#1".into(),
+            configuration: None,
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![crate::records::FeatureInputName {
+                id: "name:coil".into(),
+                parent: "lane#1".into(),
+                ordinal: 0,
+                offset: 0,
+                object_id: crate::records::ObjectId::from_value(9),
+                value: "Coil".into(),
+            }],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    }
+
+    /// A helix of a pitch and turns shows no height.
+    #[test]
+    fn a_record_without_a_height_is_fitted_with_its_pitch_and_turns() {
+        for (dimensions, fits) in [
+            (&[("D4", "5"), ("D5", "2"), ("D7", "0°")][..], true),
+            (
+                &[("D4", "5"), ("D5", "2"), ("D6", "3°"), ("D7", "0°")][..],
+                false,
+            ),
+            (&[("D5", "2"), ("D7", "0°")][..], false),
+        ] {
+            let (payload, history) = helix_with(dimensions);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                &payload,
+                &arena,
+                &cadmpeg_core::decode::DecodePolicy::service(),
+            )
+            .unwrap();
+            let lanes = [lane_of(payload.clone())];
+            let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
+            let radius = read.get("coil").map(|fit| fit.radius.get());
+            assert_eq!(
+                radius.is_some_and(|radius| (radius - 10.0).abs() < 1.0e-2),
+                fits
+            );
+        }
     }
 
     #[test]

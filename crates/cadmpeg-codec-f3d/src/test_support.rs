@@ -30,6 +30,7 @@ pub(crate) mod act_links;
 pub(crate) mod appended_records;
 pub(crate) mod archive_session;
 pub(crate) mod canvas;
+pub(crate) mod combine_lists;
 pub(crate) mod configuration_table;
 pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
@@ -40,6 +41,7 @@ pub(crate) mod hem_fixture;
 pub(crate) mod inline_mesh_fixture;
 pub(crate) mod mesh_design_fixture;
 pub(crate) mod mesh_feature;
+pub(crate) mod occurrence_tree;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
 pub(crate) mod own_path_fixture;
@@ -57,6 +59,7 @@ pub(crate) mod sketch_container;
 pub(crate) mod sketch_relations;
 pub(crate) mod sketch_text;
 pub(crate) mod split_face;
+pub(crate) mod stored_states;
 pub(crate) mod two_clause_edge_recipe;
 pub(crate) mod verification;
 
@@ -149,17 +152,13 @@ pub(crate) fn parameter_frame_given_up(loss: &cadmpeg_ir::report::loss::LossNote
 }
 
 pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
-    cadmpeg_ir::topology::Face {
-        id: cadmpeg_ir::ids::FaceId::mint(id).expect("identity grammar"),
-        shell: cadmpeg_ir::ids::ShellId::mint(shell).expect("identity grammar"),
-        surface: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#bare")
-            .expect("identity grammar"),
-        sense: cadmpeg_ir::topology::Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    }
+    cadmpeg_ir::topology::Face::new(
+        cadmpeg_ir::ids::FaceId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::ids::ShellId::mint(shell).expect("identity grammar"),
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#bare").expect("identity grammar"),
+        cadmpeg_ir::topology::Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+    )
 }
 
 pub(crate) fn component_occurrence(
@@ -700,6 +699,7 @@ pub(crate) mod work_point;
 
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;
+pub(crate) mod remove_instance;
 pub(crate) mod roster_design;
 
 pub(crate) mod round_trip;

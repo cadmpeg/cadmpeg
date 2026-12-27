@@ -11,10 +11,12 @@ pub(crate) fn enrich(
     bodies: &[BaseBody],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let mut counts = std::collections::BTreeMap::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        *counts.entry(feature.name.clone()).or_insert(0_usize) += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .map(|feature| feature.name.clone()),
+    );
     let mut bound = std::collections::BTreeSet::new();
     for feature in histories
         .iter_mut()
@@ -50,7 +52,7 @@ pub(crate) fn enrich(
                 body.lane
             ));
         }
-        if counts.get(&feature.name) != Some(&1) {
+        if !unique_names.contains(&feature.name) {
             reasons.push("another feature of the same name is in a second history".to_owned());
         }
         let held = body
@@ -101,7 +103,7 @@ pub(crate) fn recover(
     histories: &[FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
     bodies: &mut Vec<BaseBody>,
-    version: Option<u32>,
+    version: impl Fn(&crate::records::FeatureInputLane) -> Option<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use super::scalars::FeatureObjects;
@@ -157,7 +159,7 @@ pub(crate) fn recover(
                 &lane.native_payload[..span.end],
                 span.start,
                 &feature.name,
-                version,
+                version(lane),
             )?;
             if reading.depth_stopped {
                 losses.push(crate::loss::SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(

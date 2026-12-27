@@ -95,3 +95,29 @@ fn legacy_v11_cm_based_length_scale_matches_without_conflict() {
     assert!(scene.unrecognized.is_empty());
     assert!(scene.conflicts.is_empty());
 }
+
+#[test]
+fn legacy_v14_pounds_mass_scale_matches_within_tolerance_and_contradiction_conflicts() {
+    let make = |mass_scale: f64| {
+        let mut out = 0x14_u32.to_le_bytes().to_vec();
+        out.resize(48, 0);
+        out.extend_from_slice(&legacy_entry(0.0254, "Inches", "in", "2,2,2,2"));
+        out.extend_from_slice(&legacy_entry(
+            std::f64::consts::PI / 180.0,
+            "Degrees",
+            "deg",
+            "",
+        ));
+        out.extend_from_slice(&legacy_entry(2540.0, "Inches", "in", "2,2,2,2"));
+        out.extend_from_slice(&legacy_entry(mass_scale, "Pounds", "lb", ""));
+        out
+    };
+    let ok = scene_units(&make(0.453_592_432));
+    assert_eq!(ok.units.unwrap().mass, Some(UnitSymbol::Lb));
+    assert!(ok.conflicts.is_empty());
+    assert!(ok.unrecognized.is_empty());
+
+    let bad = scene_units(&make(1.0));
+    assert_eq!(bad.units.unwrap().mass, Some(UnitSymbol::Lb));
+    assert_eq!(bad.conflicts.len(), 1);
+}

@@ -9,11 +9,13 @@
 
 use cadmpeg_container::compression::{inflate_zlib_exact_owned, inflate_zlib_member};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
-use cadmpeg_parasolid::xt::stream::{description_kind, mesh_file_after, DescriptionKind};
+use cadmpeg_parasolid::stream::{description_kind, mesh_file_after, DescriptionKind};
 use std::ops::Range;
 
-use crate::container::{contains_ascii_case_insensitive, WRAPPED_PAYLOAD_MAGIC};
+use crate::ascii_case::contains_ascii_case_insensitive;
+use crate::layout::zlb_wrapper_header as zlb_hdr;
 use crate::layout::{
     parasolid_chain_frame_header as chain_frame_hdr,
     parasolid_chain_section_header as chain_section_hdr,
@@ -83,7 +85,7 @@ pub(crate) fn extract_streams_in_section(
             return Ok(direct);
         }
     }
-    let dedup = !section.is_some_and(crate::decode::is_local_bodies_section);
+    let dedup = !section.is_some_and(crate::parasolid::is_local_bodies_section);
     extract_streams_with_offsets_mode(payload, ctx, dedup)
 }
 
@@ -188,12 +190,12 @@ fn extract_streams_with_offsets_mode(
                 probe_capped = true;
                 break;
             }
-            let inner = match inflate_zlib_member(
+            let inner = match readable(inflate_zlib_member(
                 ctx,
                 View::over_retained(&payload[i..]),
                 ExpandSpec::Unknown,
-            ) {
-                Ok((view, consumed)) if view.window().starts_with(b"PS\0\0") => {
+            ))? {
+                Some((view, consumed)) if view.window().starts_with(b"PS\0\0") => {
                     if let Some(header) = stream_header(view.window())? {
                         Some(ExtractedStream {
                             offset: i,
@@ -206,9 +208,7 @@ fn extract_streams_with_offsets_mode(
                         None
                     }
                 }
-                Ok(_) => None,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => None,
+                _ => None,
             };
             if let Some(stream) = inner {
                 if !stream_payload_present(&out, &stream.payload) {
@@ -308,9 +308,8 @@ fn chained_wrapped_stream(
     let Some(mut frame_at) = magic_at.checked_add(WRAPPED_PAYLOAD_MAGIC.len()) else {
         return Ok(Wrapped::None);
     };
-    let mut frame_outputs = Vec::new();
-    let mut first_frame = None;
-    let cut = loop {
+    let mut frames = Vec::new();
+    let header_cut = loop {
         if frame_at >= section_end {
             break None;
         }
@@ -330,12 +329,37 @@ fn chained_wrapped_stream(
         if frame.is_empty() {
             continue;
         }
-        let Some(bytes) = inflate_kernel_frame(ctx, payload, &frame)? else {
-            break Some(start);
-        };
-        first_frame.get_or_insert(start..frame_at);
-        frame_outputs.push(bytes);
+        frames.push((start, frame));
     };
+    let mut frame_outputs = Vec::with_capacity(frames.len());
+    let mut first_frame = None;
+    let helpers = cadmpeg_core::parallelism::available_helpers();
+    let parallel_workers = (1 + helpers)
+        .min(cadmpeg_core::parallelism())
+        .min(frames.len());
+    let start_serial = if frames.len() >= 4 && parallel_workers > 1 {
+        let inflated = ctx.fork_prefix(parallel_workers, &frames, |fork_ctx, (_, frame)| {
+            inflate_kernel_frame(fork_ctx, payload, frame).ok()?
+        });
+        let count = inflated.len();
+        if count > 0 {
+            let (start, ref frame) = frames[0];
+            first_frame = Some(start..frame.member.end);
+        }
+        frame_outputs.extend(inflated);
+        count
+    } else {
+        0
+    };
+    let mut cut = header_cut;
+    for &(start, ref frame) in &frames[start_serial..] {
+        let Some(bytes) = inflate_kernel_frame(ctx, payload, frame)? else {
+            cut = Some(start);
+            break;
+        };
+        first_frame.get_or_insert(start..frame.member.end);
+        frame_outputs.push(bytes);
+    }
     let whole = |cut: Option<usize>| match cut {
         Some(_) => Wrapped::Unread(chain_len_at..section_end),
         None => Wrapped::None,
@@ -412,6 +436,11 @@ impl ZlibFrame {
         self.uncompressed_size == 0 || self.member.is_empty()
     }
 
+    /// The offset after the member, where the next frame starts.
+    pub(crate) fn end(&self) -> usize {
+        self.member.end
+    }
+
     pub(crate) fn expand(
         &self,
         ctx: &DecodeContext<'_>,
@@ -421,11 +450,10 @@ impl ZlibFrame {
             return Ok(None);
         };
         let size = ExpandSpec::Exact(u64_from_index(self.uncompressed_size));
-        match inflate_zlib_exact_owned(ctx, View::over_retained(member), size) {
-            Ok(expanded) => Ok(Some(expanded)),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(None),
-        }
+        readable(
+            inflate_zlib_exact_owned(ctx, View::over_retained(member), size)
+                .map_err(CodecError::from),
+        )
     }
 }
 
@@ -458,10 +486,9 @@ pub(crate) struct StreamHeader {
 }
 
 pub(crate) fn stream_header(payload: &[u8]) -> Result<Option<StreamHeader>, CodecError> {
-    let Some(header) = cadmpeg_parasolid::xt::stream::read(
-        payload,
-        cadmpeg_parasolid::xt::stream::TransmitForm::Windowed,
-    ) else {
+    let Some(header) =
+        cadmpeg_parasolid::stream::read(payload, cadmpeg_parasolid::stream::TransmitForm::Windowed)
+    else {
         return Ok(None);
     };
     let Some(token) = header.schema else {
@@ -547,6 +574,22 @@ pub(crate) fn following_mesh_file(streams: &[ExtractedStream], offset: usize) ->
 }
 
 pub(crate) mod control_vertices;
+
+/// Test whether a section holds the bodies of imported features (spec §3.3).
+pub(crate) fn is_local_bodies_section(name: &str) -> bool {
+    let name = name.replace('\\', "/");
+    let mut parts = name.rsplit('/');
+    parts
+        .next()
+        .is_some_and(|last| last.eq_ignore_ascii_case("LocalBodies"))
+        && parts
+            .next()
+            .is_some_and(|folder| contains_ascii_case_insensitive(folder, "FeatureBodies"))
+}
+
+pub(crate) const WRAPPED_PAYLOAD_MAGIC: [u8; 16] = zlb_hdr::MAGIC_VALUE;
+
+pub(crate) const XT_PRODUCT_LABEL: &str = "SLDPRT";
 
 #[cfg(test)]
 mod tests;

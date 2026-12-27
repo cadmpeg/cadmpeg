@@ -121,10 +121,11 @@ fn instance_member_candidate_is_rejected_at_the_local_entity_limit() {
         context.set_expansion_limits([16, 16, 0]);
         select_instance_member(&mut context);
         let error = context
-            .validate_candidate(|ir, _| {
+            .validate_candidate_fallible(|ir, _| {
                 ir.geometry
                     .points
                     .push(associated_point("rhino:test:point#one", "one"));
+                Ok::<_, CandidateError>(())
             })
             .expect_err("candidate exceeds zero entities");
         assert!(matches!(&error, CandidateError::Admission(message)

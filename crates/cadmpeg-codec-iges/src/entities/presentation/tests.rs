@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{code_has_text, decode, reports_text, source_tag};
+use crate::test_support::{code_count, code_has_text, decode, reports_text, source_tag};
 
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
@@ -615,16 +615,10 @@ fn a_level_function_describes_the_layer_of_its_level() {
 }
 
 #[test]
-fn a_level_function_of_a_level_without_geometry_is_charged() {
+fn a_level_function_describes_a_level_without_geometry() {
     let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", 7)]));
-    assert_eq!(layers, [layer("5", None)]);
-    assert_eq!(
-        unread,
-        [
-            "level function D3: no stated body, face, or carrier lies on level 7, so the level \
-          has no layer to describe"
-        ]
-    );
+    assert_eq!(layers, [layer("5", None), layer("7", Some("BOLTS"))]);
+    assert!(unread.is_empty(), "{unread:?}");
 }
 
 fn differs(sequence: u32, other: u32) -> String {
@@ -651,14 +645,11 @@ fn a_level_function_on_definition_levels_describes_each_listed_level() {
         (1, "406,2,5,7;", 0),
         (3, "406,2,0,5HBOLTS;", -3),
     ]));
-    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
     assert_eq!(
-        unread,
-        [
-            "level function D5: no stated body, face, or carrier lies on level 7, so the level \
-          has no layer to describe"
-        ]
+        layers,
+        [layer("5", Some("BOLTS")), layer("7", Some("BOLTS"))]
     );
+    assert!(unread.is_empty(), "{unread:?}");
 }
 
 #[test]
@@ -707,4 +698,42 @@ fn conflicting_name_properties_leave_the_face_unnamed() {
             vec!["IGES face D9 has conflicting valid Type 406 Form 15 names".to_owned()]
         )
     );
+}
+
+#[test]
+fn type314_with_zero_length_hollerith_name_retains_rgb_and_colors_referencing_entity() {
+    let bytes = owned_test_file_with_global_and_directory_fields(
+        &[
+            OwnedTestEntity::new(314, 0, "COLOR", "00000200", "314,60.,40.,20.,0H;"),
+            OwnedTestEntity::new(110, 0, "LINE", "00000000", "110,0,0,0,5,0,0;"),
+        ],
+        GLOBAL_V5_3,
+        &[(3, -1)],
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    let result = decode(bytes);
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::ParameterLiteralUnusable),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::DisplayDataNotProjected),
+        0,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(result.ir().model.appearances.len(), 1);
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert_eq!(result.ir().model.appearances[0].name, None);
+    let color = result.ir().model.appearances[0]
+        .base_color
+        .expect("retained RGB base_color");
+    assert!((color.r.get() - 0.6).abs() < 1e-12);
+    assert!((color.g.get() - 0.4).abs() < 1e-12);
+    assert!((color.b.get() - 0.2).abs() < 1e-12);
 }

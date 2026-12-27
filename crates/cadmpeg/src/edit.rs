@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::anyhow;
 use cadmpeg_core::text::number_length;
+use cadmpeg_ir::changes::Literal;
 use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::dimension::{Dimension, RefTarget};
-use cadmpeg_ir::design::edit::{DependencyNode, EditError, Literal, ParameterDrivers};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId, ParameterId};
@@ -17,6 +17,9 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::queries::history::DependencyNode;
+use cadmpeg_ir::queries::EditError;
+use cadmpeg_ir::queries::ParameterDrivers;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::CadIr;
@@ -25,6 +28,7 @@ use serde::Serialize;
 use crate::application::document::{DocumentEdit, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 use crate::design_projection::{self, DesignIndex};
+use cadmpeg_check::edit::Editor;
 
 pub(crate) enum EditRequest<'a> {
     Parameters(&'a [String]),
@@ -260,9 +264,8 @@ fn set_parameters<'a>(
 ) -> Result<CadIr, ApplicationError> {
     let mut document = original.clone();
     let edits = edits.collect::<Vec<_>>();
-    let mut editor = document
-        .edit(&Strictness::default())
-        .map_err(|error| rejected(&error))?;
+    let mut editor =
+        Editor::new(&mut document, &Strictness::default()).map_err(|error| rejected(&error))?;
     for edit in &edits {
         editor
             .set_dimension(&edit.id, edit.literal.clone())
@@ -312,8 +315,7 @@ fn edit_configuration(
     }
     let before = parameter_caches(original, true, true).map_err(|error| rejected(&error))?;
     let mut document = original.clone();
-    document
-        .edit(&Strictness::default())
+    Editor::new(&mut document, &Strictness::default())
         .and_then(|mut editor| editor.set_active_configuration(scope, configuration))
         .map_err(|error| rejected(&error))?;
     let after = parameter_caches(&document, true, false).map_err(|error| rejected(&error))?;

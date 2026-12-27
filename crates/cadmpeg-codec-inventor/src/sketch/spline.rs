@@ -26,7 +26,7 @@ use crate::reader::Cursor;
 
 const OPEN_ARRAY_TOLERANCE: f64 = 1.0e-9;
 const OPEN_POLE_TOLERANCE: f64 = 1.0e-12;
-const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
+pub(super) const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
 /// The first word of a type-2 list, read as one little-endian u32.
 const LIST_MARKER_WORD: u32 = 0x3000_0002;
 
@@ -174,8 +174,6 @@ impl SplineRecord {
             || curve.tolerance.get() != OPEN_ARRAY_TOLERANCE
             || curve.pole_tolerance.get() != OPEN_POLE_TOLERANCE
             || curve.values != [1, 1]
-            || curve.weight_value != 0
-            || !curve.weights.is_empty()
             || usize::try_from(curve.knot_value).ok()? != curve.knots.len()
             || curve.pole_value != open_poles::POLE_VALUE_VALUE
             || curve.terminal_value != FiniteReal::ZERO
@@ -198,7 +196,6 @@ impl SplineRecord {
             || self.secondary_present != 1
             || curve != &self.secondary
             || curve.form != 1
-            || curve.degree == 0
             || curve.values != [1, 1]
             || curve.poles.first()? != curve.poles.last()?
             || self.state != 0
@@ -215,8 +212,6 @@ impl SplineRecord {
             || self.secondary_prefix != 0
             || self.secondary_state != 0
             || self.terminal_values != [2, 0, 0, 0, 0, 0, 0, 0, 0]
-            || curve.weight_value != 0
-            || !curve.weights.is_empty()
             || curve.terminal_value != FiniteReal::ZERO
             || usize::try_from(curve.pole_value).ok()? != curve.poles.len()
         {
@@ -276,6 +271,7 @@ impl SplineRecord {
             [references[first], references[last]],
             poles,
             curve.periodic(),
+            EPS_SPLINE_END_ON_POLE_CM,
             entities,
         )?;
         Ok(curve)
@@ -287,6 +283,7 @@ pub(super) fn verify_endpoint_points(
     ends: [PmDcReference; 2],
     poles: [[FiniteReal; 2]; 2],
     periodic: bool,
+    tolerance_cm: f64,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Result<(), CurveRefusal> {
     if ends[0] == ends[1] && !periodic {
@@ -313,7 +310,7 @@ pub(super) fn verify_endpoint_points(
         if !position
             .iter()
             .zip(pole.iter())
-            .all(|(a, b)| (a.get() - b.get()).abs() <= EPS_SPLINE_END_ON_POLE_CM)
+            .all(|(a, b)| (a.get() - b.get()).abs() <= tolerance_cm)
         {
             return Err(CurveRefusal::EndpointPosition);
         }
@@ -323,80 +320,26 @@ pub(super) fn verify_endpoint_points(
 
 impl SplineCurve {
     pub(super) fn domain_curve(&self) -> Result<PcurveNurbs, CurveRefusal> {
-        let curve = self;
-        let degree = usize::try_from(curve.degree).map_err(|_| CurveRefusal::Controls)?;
-        let poles = curve.poles.len();
-        if degree == 0
-            || poles == 0
-            || curve.knots.len() != poles + degree + 1
-            || curve.weight_value != 0
-            || !curve.weights.is_empty()
-        {
-            return Err(CurveRefusal::Controls);
-        }
-        if !curve.knots.windows(2).all(|pair| pair[0] <= pair[1]) {
-            return Err(CurveRefusal::Controls);
-        }
-        let first = curve.knots[degree];
-        let last = curve.knots[poles];
-        if first >= last {
-            return Err(CurveRefusal::Controls);
-        }
-        if !curve.knots[..=degree].iter().all(|knot| *knot == first)
-            || !curve.knots[poles..].iter().all(|knot| *knot == last)
-        {
-            return Err(CurveRefusal::Controls);
-        }
-        if curve.interval != [first, last] {
+        let domain = self.clamped_domain().ok_or(CurveRefusal::Controls)?;
+        if self.interval != domain {
             return Err(CurveRefusal::TrimmedInterval);
         }
-        let periodic = curve.poles.first() == curve.poles.last();
-        PcurveNurbs::from_lanes(
-            curve.degree,
-            curve.knots.iter().map(|x| x.get()).collect::<Vec<_>>(),
-            curve
-                .poles
-                .iter()
-                .map(|p| Point2::new(p[0].get(), p[1].get()))
-                .collect(),
-            None,
-            periodic,
-        )
-        .map_err(|_| CurveRefusal::Controls)
+        self.polynomial(self.poles.first() == self.poles.last())
+            .ok_or(CurveRefusal::Controls)
     }
 
     fn clamped_curve(&self, periodic: bool) -> Option<PcurveNurbs> {
-        let curve = self;
-        let degree = usize::try_from(curve.degree).ok()?;
-        if curve.interval
-            != [
-                *curve.knots.get(degree)?,
-                *curve.knots.get(curve.poles.len())?,
-            ]
-        {
+        if self.clamped_domain()? != self.interval {
             return None;
         }
-        let first = *curve.knots.get(degree)?;
-        let last = *curve.knots.get(curve.poles.len())?;
-        if first >= last
-            || !curve
-                .knots
-                .get(..=degree)?
-                .iter()
-                .all(|knot| *knot == first)
-            || !curve
-                .knots
-                .get(curve.poles.len()..)?
-                .iter()
-                .all(|knot| *knot == last)
-        {
-            return None;
-        }
+        self.polynomial(periodic)
+    }
+
+    fn polynomial(&self, periodic: bool) -> Option<PcurveNurbs> {
         PcurveNurbs::from_lanes(
-            curve.degree,
-            curve.knots.iter().map(|x| x.get()).collect::<Vec<_>>(),
-            curve
-                .poles
+            self.degree,
+            self.knots.iter().map(|x| x.get()).collect::<Vec<_>>(),
+            self.poles
                 .iter()
                 .map(|p| Point2::new(p[0].get(), p[1].get()))
                 .collect(),
@@ -526,9 +469,9 @@ pub(super) fn point_matches_polynomial_at(
 }
 
 pub(crate) fn point_relation_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| crate::loss::InventorLossCode::SketchSplinePointNative.note(format!(
+    crate::loss::InventorLossCode::SketchSplinePointNative.counted(count, |count| format!(
         "Retained {count} Inventor spline-point relation(s): the spline has no resolved polynomial curve, or the point does not lie on it, so the locus and the curve parameter stay unresolved."
-    )))
+    ))
 }
 
 pub(super) fn is_closed(curve: &super::read::ReadCurve) -> bool {

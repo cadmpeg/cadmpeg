@@ -19,7 +19,7 @@ use cadmpeg_f3d_native::records::topology::entity_selection::{
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
-fn group() -> DesignConstructionOperandGroup {
+pub(super) fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             paired_class_tag: "277".to_owned().try_into().unwrap(),
@@ -37,7 +37,7 @@ fn group() -> DesignConstructionOperandGroup {
     .unwrap()
 }
 
-fn selection() -> DesignProfileCurveSelection {
+pub(super) fn selection() -> DesignProfileCurveSelection {
     let mut selection = DesignProfileCurveSelection {
         id: "stream:selection".into(),
         scope_record_index: 7,

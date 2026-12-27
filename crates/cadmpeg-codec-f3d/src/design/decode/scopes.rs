@@ -2,13 +2,12 @@
 //! Parse parameter scopes and exact feature-construction frames.
 
 pub(crate) mod align;
+mod as_built_joint_code;
 mod assembly_alignment;
 mod assembly_carrier_paths;
 mod assembly_operand_frames;
-pub(crate) mod assembly_v3;
-pub(crate) use assembly_operand_frames::wide_family_frame_offsets;
-mod as_built_joint_code;
 mod assembly_operand_paths;
+pub(crate) mod assembly_v3;
 mod axial_assembly;
 pub(crate) mod base_feature;
 mod boundary_fill;
@@ -23,7 +22,7 @@ mod contour;
 mod convert;
 mod copy_paste_bodies;
 mod corner_closure;
-mod derived_instance;
+pub(super) mod derived_instance;
 pub(super) use derived_instance::{occurrence_step, OccurrenceStep};
 pub(crate) mod direct_face;
 pub(in crate::design) mod draft;
@@ -46,7 +45,7 @@ mod motion_link;
 pub(crate) mod occurrence_transfer;
 pub(crate) mod parameter_scope;
 mod path_feature;
-mod path_pattern;
+pub(crate) mod path_pattern;
 mod pattern;
 pub(crate) mod pipe;
 pub(in crate::design) mod point_data;

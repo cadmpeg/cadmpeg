@@ -11,8 +11,9 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::classification::{classify, FeatureClass};
+use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
 use crate::history::classify::joins_by_default;
+use crate::records::classify;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::feature_sources::FeatureIndex;
@@ -20,6 +21,7 @@ use crate::resolved_features::holes::catalog::HoleData;
 use crate::resolved_features::holes::hole_data;
 use crate::resolved_features::projections::VariableFilletObjects;
 use crate::resolved_features::scalars::LaneObjects;
+use crate::sole::sole;
 
 use self::objects::Objects;
 use self::selections::Hops;
@@ -183,27 +185,36 @@ impl<'a> Read<'a> {
         if hole.ordinal.checked_add(1) != Some(profile.ordinal) {
             return None;
         }
-        let mut before = self
-            .histories
-            .iter()
-            .filter(|history| history.id == hole.parent)
-            .flat_map(|history| &history.features)
-            .filter(|record| record.ordinal.checked_add(1) == Some(hole.ordinal))
-            .filter(|record| classify(record) == Some(FeatureClass::Sketch));
-        let sketch = before.next()?;
-        before.next().is_none().then_some(sketch)
+        sole(
+            self.histories
+                .iter()
+                .filter(|history| history.id == hole.parent)
+                .flat_map(|history| &history.features)
+                .filter(|record| record.ordinal.checked_add(1) == Some(hole.ordinal))
+                .filter(|record| classify(record) == Some(FeatureClass::Sketch)),
+        )
     }
 
     pub(super) fn record_of_name(&self, name: &str) -> Option<&'a records::Feature> {
         self.unique(|record| record.name == name)
     }
 
+    /// The record with the number `source`. Where an inserted part keeps the numbers of its own
+    /// features, a node of the document can share one, and no operand names that node.
     pub(super) fn record_of_source(&self, source: u32) -> Option<&'a records::Feature> {
-        self.unique(|record| record.source_value() == Some(source))
+        let numbered = |record: &records::Feature| record.source_value() == Some(source);
+        self.unique(numbered)
+            .or_else(|| self.unique(|record| numbered(record) && !is_document_node(record)))
     }
 
     fn unique(&self, holds: impl Fn(&records::Feature) -> bool) -> Option<&'a records::Feature> {
         let records = self.histories.iter().flat_map(|history| &history.features);
         crate::sole::sole(records.filter(|record| holds(record)))
     }
+}
+
+/// Whether `record` is a node of the feature tree that is no feature.
+fn is_document_node(record: &records::Feature) -> bool {
+    let class = record.input_class.as_deref().map(native_object_class);
+    matches!(class, Some(NativeClassKind::TreeNode(_)))
 }

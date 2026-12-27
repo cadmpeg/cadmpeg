@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The parameter lines of the line and circle edges of cylinder and cone
-//! faces with a coedge that carries no pcurve, and the patch pcurves of the NURBS
-//! edges of such faces on a cylinder or a cone of circular section.
+//! The pcurves of the faces of revolution with a coedge that carries none: a
+//! parameter line for each edge that follows one, a patch pcurve for another edge
+//! on a cylinder or a cone of circular section, and the stated pcurve of the
+//! coedge where neither exists.
 
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
+use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::periods::{Joint, LoopWalk};
@@ -18,13 +18,16 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::{Coedge, LoopBoundary, PcurveUse, Sense};
+use cadmpeg_ir::topology::{Coedge, Edge, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_lower::parameter_line::ParameterLine;
 
 use super::super::exact::projected::{Projection, Support};
+use super::super::stated_write_tolerance;
 
 pub(super) mod apex;
 pub(super) mod band;
@@ -47,11 +50,15 @@ fn is_bare_ring(index: &ModelIndex<'_>, id: &LoopId) -> bool {
     })
 }
 
-fn ruled_form(geometry: &SurfaceGeometry) -> Option<RevolvedForm> {
-    let SurfaceGeometry::Solved(geometry) = geometry else {
-        return None;
-    };
-    RevolvedForm::of(geometry).filter(|form| matches!(form.profile, RevolvedProfile::Ruled { .. }))
+/// A face of revolution whose trims are computed.
+struct FaceChart<'a, 'ir> {
+    index: &'a ModelIndex<'a>,
+    surface: &'a SurfaceGeometry,
+    form: RevolvedForm,
+    periods: [Option<f64>; 2],
+    /// The surface that the pcurves of the face name as their support.
+    support: &'a str,
+    records: &'a TopologyRecords<'ir>,
 }
 
 fn projected_support(form: &RevolvedForm) -> Result<Support, String> {
@@ -68,8 +75,9 @@ fn projected_support(form: &RevolvedForm) -> Result<Support, String> {
             radius,
             slope,
         }),
-        RevolvedProfile::Ruled { .. } | RevolvedProfile::Circular { .. } => {
-            Err("its cone has an elliptic section".into())
+        RevolvedProfile::Ruled { .. } => Err("its cone has an elliptic section".into()),
+        RevolvedProfile::Circular { .. } => {
+            Err("it follows no parallel and no meridian of its sphere or torus".into())
         }
     }
 }
@@ -92,66 +100,75 @@ fn parameter_line(
         return None;
     }
     let line = ParameterLine::of(&line, range, range[0]);
-    line.ends(Sense::Forward)
-        .iter()
-        .any(|end| form.radius_at(end.v) > 0.0)
-        .then_some(line)
+    let ends = line.ends(Sense::Forward);
+    match form.profile {
+        RevolvedProfile::Ruled { .. } => ends.iter().any(|end| form.radius_at(end.v) > 0.0),
+        RevolvedProfile::Circular { offset: 0.0, .. } => ends
+            .iter()
+            .all(|end| end.v.abs() <= FRAC_PI_2 || form.is_pole(end.v)),
+        RevolvedProfile::Circular { .. } => true,
+    }
+    .then_some(line)
 }
 
-struct Line {
+struct Trace {
     coedge: CoedgeId,
     sense: Sense,
-    image: ParameterLine,
+    /// How far the edge may be from its image, and so from the next edge.
+    tolerance: f64,
+    path: Path,
 }
 
-enum Trace {
-    Line(Line),
+enum Path {
+    Line(ParameterLine),
     Projected {
-        coedge: CoedgeId,
         edge: EdgeId,
-        sense: Sense,
         projection: Projection,
     },
-}
-
-enum Untraced {
-    Uncovered,
-    Refused(String),
+    /// The pcurves that the coedge states, joined and run along it.
+    Stated(HomogeneousSpline),
 }
 
 impl Trace {
+    fn is_line(&self) -> bool {
+        matches!(self.path, Path::Line(_))
+    }
+
+    fn is_stated(&self) -> bool {
+        matches!(self.path, Path::Stated(_))
+    }
+
     fn ends(&self) -> [Point2; 2] {
-        match self {
-            Self::Line(line) => line.image.ends(line.sense),
-            Self::Projected {
-                sense, projection, ..
-            } => {
-                let [start, end] = projection.ends();
-                match sense {
-                    Sense::Forward => [start, end],
-                    Sense::Reversed => [end, start],
-                }
-            }
+        let [start, end] = match &self.path {
+            Path::Line(line) => return line.ends(self.sense),
+            Path::Stated(spline) => return super::spline_ends(spline).map(Point2::from),
+            Path::Projected { projection, .. } => projection.ends(),
+        };
+        match self.sense {
+            Sense::Forward => [start, end],
+            Sense::Reversed => [end, start],
         }
     }
 
-    fn shift(&mut self, turn: f64) {
-        match self {
-            Self::Line(line) => line.image.shift([turn, 0.0]),
-            Self::Projected { projection, .. } => projection.shift(turn),
+    fn shift(&mut self, shift: [f64; 2]) {
+        match &mut self.path {
+            Path::Line(line) => line.shift(shift),
+            Path::Projected { projection, .. } => projection.shift(shift[0]),
+            Path::Stated(spline) => super::shift_spline(spline, shift),
         }
     }
 
-    fn hull(&self) -> Hull {
-        match self {
-            Self::Line(line) => {
-                let [start, end] = line.image.ends(line.sense);
-                (
+    fn bounds(&self) -> Option<[[f64; 2]; 2]> {
+        match &self.path {
+            Path::Line(line) => {
+                let [start, end] = line.ends(self.sense);
+                Some([
                     [start.u.min(end.u), start.u.max(end.u)],
                     [start.v.min(end.v), start.v.max(end.v)],
-                )
+                ])
             }
-            Self::Projected { projection, .. } => projection.hull(),
+            Path::Projected { projection, .. } => Some(projection.hull().into()),
+            Path::Stated(spline) => super::parameter_bounds(super::spline_points([spline])),
         }
     }
 }
@@ -169,33 +186,29 @@ pub(super) struct Projected {
     pub(super) apexes: Vec<apex::ApexTrim>,
 }
 
-fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcurve>), Untraced> {
+fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcurve>), String> {
     let mut u = [f64::INFINITY, f64::NEG_INFINITY];
     let mut v = [f64::INFINITY, f64::NEG_INFINITY];
     for trace in traces {
-        let (trace_u, trace_v) = trace.hull();
+        let [trace_u, trace_v] = trace
+            .bounds()
+            .ok_or("a stated pcurve has no control point")?;
         u = [u[0].min(trace_u[0]), u[1].max(trace_u[1])];
         v = [v[0].min(trace_v[0]), v[1].max(trace_v[1])];
     }
     if !(u[0] < u[1] && v[0] < v[1]) {
-        return Err(Untraced::Uncovered);
+        return Err("its edges span no parameter area of its surface".into());
     }
     for _ in 0..=MAX_HULL_WIDENINGS {
         let mut pcurves = Vec::new();
         for trace in traces {
-            let Trace::Projected {
-                coedge,
-                edge,
-                sense,
-                projection,
-            } = trace
-            else {
+            let Path::Projected { edge, projection } = &trace.path else {
                 continue;
             };
             let spline = projection
-                .pcurve(u, *sense == Sense::Reversed)
-                .map_err(|reason| Untraced::Refused(format!("edge {}: {reason}", edge.as_str())))?;
-            pcurves.push((coedge.clone(), edge.clone(), spline));
+                .pcurve(u, trace.sense == Sense::Reversed)
+                .map_err(|reason| format!("edge {}: {reason}", edge.as_str()))?;
+            pcurves.push((trace.coedge.clone(), edge.clone(), spline));
         }
         let mut reach = u;
         for point in pcurves.iter().flat_map(|(_, _, spline)| spline.points()) {
@@ -210,13 +223,114 @@ fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcur
             u[1] + HULL_WIDENING * (reach[1] - u[1]),
         ];
     }
-    Err(Untraced::Refused(format!(
+    Err(format!(
         "surface {surface}: the control points of its patch pcurves leave its angular \
          interval after {MAX_HULL_WIDENINGS} widenings"
-    )))
+    ))
 }
 
-pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected, ResourceLimit> {
+/// The pcurves of a face: those of its patch where an edge needs one, and the
+/// traces that become parameter lines.
+type FacePcurves = (Option<(Hull, Vec<PatchPcurve>)>, Vec<Trace>);
+
+fn face_pcurves(
+    ctx: &DecodeContext<'_>,
+    chart: &FaceChart<'_, '_>,
+    surface: &str,
+    face_loops: &[Vec<&Coedge>],
+) -> Result<Result<FacePcurves, String>, ResourceLimit> {
+    let mut chains = Vec::with_capacity(face_loops.len());
+    for coedges in face_loops {
+        let mut traced = Vec::with_capacity(coedges.len());
+        for coedge in coedges {
+            match chart.trace(ctx, coedge)? {
+                Ok(trace) => traced.push(trace),
+                Err(reason) => return Ok(Err(reason)),
+            }
+        }
+        match chart.chained(traced) {
+            Ok(chain) => chains.push(chain),
+            Err(reason) => return Ok(Err(reason)),
+        }
+    }
+    let traces = match beside_each_other(chart.periods, chains) {
+        Ok(traces) => traces,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    if !traces
+        .iter()
+        .any(|trace| matches!(trace.path, Path::Projected { .. }))
+    {
+        return Ok(Ok((None, traces)));
+    }
+    Ok(patch_pcurves(surface, &traces).map(|patch| (Some(patch), traces)))
+}
+
+/// The traces of all loops, each loop moved by the whole periods that bring its
+/// middle nearest that of the first one. A loop with a stated pcurve keeps its
+/// place.
+fn beside_each_other(
+    periods: [Option<f64>; 2],
+    chains: Vec<Vec<Trace>>,
+) -> Result<Vec<Trace>, String> {
+    let bounds = |chain: &Vec<Trace>| {
+        let ends = chain.iter().flat_map(Trace::ends);
+        super::parameter_bounds(ends.map(<[f64; 2]>::from))
+    };
+    let held = |chain: &Vec<Trace>| chain.iter().any(Trace::is_stated);
+    let first = chains.iter().find(|chain| held(chain)).or(chains.first());
+    let reference = first.and_then(bounds);
+    let mut traces = Vec::new();
+    for mut chain in chains {
+        let shift = super::turns_beside(reference, bounds(&chain), periods);
+        if shift != [0.0; 2] {
+            if held(&chain) {
+                return Err("the stated pcurves of its loops lie on different turns".into());
+            }
+            for trace in &mut chain {
+                trace.shift(shift);
+            }
+        }
+        traces.append(&mut chain);
+    }
+    Ok(traces)
+}
+
+/// The identity and the spline that the coedge of an identity gets.
+type MintedPcurve = (String, (PcurveId, HomogeneousSpline));
+
+fn patch_identities(
+    index: &ModelIndex<'_>,
+    pcurves: Vec<PatchPcurve>,
+) -> Result<Vec<MintedPcurve>, String> {
+    pcurves
+        .into_iter()
+        .map(|(coedge, edge, spline)| {
+            let id = super::derived_id(coedge.as_str(), "pcurve", "analytic")
+                .and_then(|id| PcurveId::try_from(id).ok())
+                .ok_or_else(|| {
+                    format!(
+                        "coedge {}: its patch pcurve has no identity",
+                        coedge.as_str()
+                    )
+                })?;
+            if index.pcurves(id.as_str(), StandardIndex).is_some() {
+                return Err(format!(
+                    "edge {}: the identity {} of its patch pcurve is taken",
+                    edge.as_str(),
+                    id.as_str()
+                ));
+            }
+            Ok((coedge.as_str().to_owned(), (id, spline)))
+        })
+        .collect()
+}
+
+pub(super) fn state(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    origins: &HashMap<String, String>,
+) -> Result<Projected, ResourceLimit> {
     let mut computed = Vec::new();
     let mut projected = Projected::default();
     let mut bands = Vec::new();
@@ -224,11 +338,15 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
     {
         let geometry = &ir.geometry;
         let index = ModelIndex::new_model_only(ir);
+        let records = TopologyRecords::new(geometry);
         for face in &geometry.faces {
             let Some(surface) = index.surfaces(face.surface.as_str(), StandardIndex) else {
                 continue;
             };
-            let Some(form) = ruled_form(&surface.geometry) else {
+            let SurfaceGeometry::Solved(solved) = &surface.geometry else {
+                continue;
+            };
+            let Some(form) = RevolvedForm::of(solved) else {
                 continue;
             };
             let Some(face_loops) = face
@@ -255,111 +373,50 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
             {
                 continue;
             }
-            if let Some((chain, band)) =
-                band::seam(ctx, &index, face, &surface.geometry, &form, &face_loops)?
-            {
+            let chart = FaceChart {
+                index: &index,
+                surface: &surface.geometry,
+                form,
+                periods: solved.parameter_periods(),
+                support: origins
+                    .get(face.surface.as_str())
+                    .map_or(face.surface.as_str(), String::as_str),
+                records: &records,
+            };
+            if let Some((chain, band)) = band::seam(ctx, &chart, face, &face_loops)? {
                 bands.push(band);
-                computed.extend(chain.into_iter().filter_map(|trace| match trace {
-                    Trace::Line(line) => Some(line),
-                    Trace::Projected { .. } => None,
-                }));
+                computed.extend(chain);
                 continue;
             }
-            if let Some((chain, apex)) =
-                apex::trim(ctx, &index, face, &surface.geometry, &form, &face_loops)?
-            {
+            if let Some((chain, apex)) = apex::trim(ctx, &chart, face, &face_loops)? {
                 apexes.push(apex);
-                computed.extend(chain.into_iter().filter_map(|trace| match trace {
-                    Trace::Line(line) => Some(line),
-                    Trace::Projected { .. } => None,
-                }));
+                computed.extend(chain);
                 continue;
             }
-            let mut traces = Vec::new();
-            let mut middles = Vec::new();
-            let mut untraced = None;
-            for loop_coedges in &face_loops {
-                let mut chain =
-                    match loop_lines(ctx, &index, &surface.geometry, &form, loop_coedges)? {
-                        Ok(chain) => chain,
-                        Err(Untraced::Uncovered) => {
-                            untraced = Some(Untraced::Uncovered);
-                            break;
-                        }
-                        Err(refused) => {
-                            untraced.get_or_insert(refused);
-                            continue;
-                        }
-                    };
-                let (low, high) = chain
-                    .iter()
-                    .flat_map(Trace::ends)
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), point| {
-                        (low.min(point.u), high.max(point.u))
-                    });
-                let middle = f64::midpoint(low, high);
-                let turn = middles
-                    .first()
-                    .map_or(0.0, |first| whole_periods(first - middle, TAU));
-                for trace in &mut chain {
-                    trace.shift(turn);
+            let stated = face_pcurves(ctx, &chart, surface.id.as_str(), &face_loops)?.and_then(
+                |(patch, traces)| {
+                    let patch = patch
+                        .map(|(hull, pcurves)| {
+                            patch_identities(&index, pcurves).map(|pcurves| (hull, pcurves))
+                        })
+                        .transpose()?;
+                    Ok::<_, String>((patch, traces))
+                },
+            );
+            match stated {
+                Ok((patch, traces)) => {
+                    if let Some((hull, pcurves)) = patch {
+                        projected.hulls.insert(face.id.as_str().to_owned(), hull);
+                        projected.pcurves.extend(pcurves);
+                    }
+                    computed.extend(traces);
                 }
-                middles.push(middle + turn);
-                traces.extend(chain);
-            }
-            let refuse = |projected: &mut Projected, why: Untraced| {
-                if let Untraced::Refused(reason) = why {
+                Err(reason) => {
                     projected
                         .refusals
                         .insert(face.id.as_str().to_owned(), reason);
                 }
-            };
-            if let Some(why) = untraced {
-                refuse(&mut projected, why);
-                continue;
             }
-            if traces.is_empty() {
-                continue;
-            }
-            if traces
-                .iter()
-                .any(|trace| matches!(trace, Trace::Projected { .. }))
-            {
-                let identified =
-                    patch_pcurves(surface.id.as_str(), &traces).and_then(|(hull, pcurves)| {
-                        let pcurves = pcurves
-                            .into_iter()
-                            .map(|(coedge, edge, spline)| {
-                                let id = super::derived_id(coedge.as_str(), "pcurve", "analytic")
-                                    .and_then(|id| PcurveId::try_from(id).ok())
-                                    .ok_or(Untraced::Uncovered)?;
-                                if index.pcurves(id.as_str(), StandardIndex).is_some() {
-                                    return Err(Untraced::Refused(format!(
-                                        "edge {}: the identity {} of its patch pcurve is taken",
-                                        edge.as_str(),
-                                        id.as_str()
-                                    )));
-                                }
-                                Ok((coedge.as_str().to_owned(), (id, spline)))
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        Ok((hull, pcurves))
-                    });
-                match identified {
-                    Ok((hull, pcurves)) => {
-                        projected.hulls.insert(face.id.as_str().to_owned(), hull);
-                        projected.pcurves.extend(pcurves);
-                    }
-                    Err(why) => {
-                        refuse(&mut projected, why);
-                        continue;
-                    }
-                }
-            }
-            computed.extend(traces.into_iter().filter_map(|trace| match trace {
-                Trace::Line(line) => Some(line),
-                Trace::Projected { .. } => None,
-            }));
         }
     }
     projected
@@ -381,8 +438,11 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
         .enumerate()
         .map(|(position, coedge)| (coedge.id.clone(), position))
         .collect::<HashMap<_, _>>();
-    for line in computed {
-        let Some(id) = super::derived_id(line.coedge.as_str(), "pcurve", "analytic")
+    for trace in computed {
+        let Path::Line(line) = trace.path else {
+            continue;
+        };
+        let Some(id) = super::derived_id(trace.coedge.as_str(), "pcurve", "analytic")
             .and_then(|id| PcurveId::try_from(id).ok())
         else {
             continue;
@@ -390,23 +450,22 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
         if pcurves.contains(&id) {
             continue;
         }
-        let [from, to] = line.image.range();
-        let (Some(nurbs), Some(range)) = (line.image.spline(), FiniteVector::new([from, to]))
-        else {
+        let [from, to] = line.range();
+        let (Some(nurbs), Some(range)) = (line.spline(), FiniteVector::new([from, to])) else {
             continue;
         };
-        let parameter_range = match line.sense {
+        let parameter_range = match trace.sense {
             Sense::Forward => None,
             Sense::Reversed => DirectedParameterRange::new([to, from]).ok(),
         };
-        let Some(&position) = coedges.get(&line.coedge) else {
+        let Some(&position) = coedges.get(&trace.coedge) else {
             continue;
         };
         let coedge = &mut ir.geometry.coedges[position];
         coedge.pcurves = vec![PcurveUse {
-            pcurve: id.clone(),
             isoparametric: Some(true),
             parameter_range,
+            ..PcurveUse::new(id.clone())
         }];
         pcurves.insert(id.clone());
         ir.geometry.pcurves.push(Pcurve {
@@ -421,131 +480,148 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Projected
     Ok(projected)
 }
 
-fn loop_lines(
-    ctx: &DecodeContext<'_>,
-    index: &ModelIndex<'_>,
-    surface: &SurfaceGeometry,
-    form: &RevolvedForm,
-    coedges: &[&Coedge],
-) -> Result<Result<Vec<Trace>, Untraced>, ResourceLimit> {
-    let mut traced = Vec::with_capacity(coedges.len());
-    let mut refusal = None;
-    for coedge in coedges {
-        match coedge_trace(ctx, index, surface, form, coedge)? {
-            Ok(trace) => traced.push(trace),
-            Err(Untraced::Uncovered) => return Ok(Err(Untraced::Uncovered)),
-            Err(Untraced::Refused(reason)) => {
-                refusal.get_or_insert(reason);
-            }
-        }
-    }
-    if let Some(reason) = refusal {
-        return Ok(Err(Untraced::Refused(reason)));
-    }
-    Ok(chained(index.ir(), form, traced).ok_or(Untraced::Uncovered))
-}
-
-fn joint_tolerance(ir: &CadIr) -> f64 {
-    super::super::stated_write_tolerance(None, ir).max(f64::EPSILON)
-}
-
-fn chained(ir: &CadIr, form: &RevolvedForm, traced: Vec<Trace>) -> Option<Vec<Trace>> {
-    let tolerance = joint_tolerance(ir);
-    let meets = |joint: Joint| {
-        joint.gap[0].abs() * form.radius_at(0.0).max(1.0) <= tolerance
-            && joint.gap[1].abs() <= tolerance
-    };
-    let mut walk = LoopWalk::new([Some(TAU), None]);
-    let mut chain: Vec<Trace> = Vec::with_capacity(traced.len());
-    for mut trace in traced {
-        let ends = trace.ends().map(<[f64; 2]>::from);
-        let joint = walk.joint(ends);
-        if !meets(joint) {
-            return None;
-        }
-        let shift = if chain.is_empty() {
-            let start = ends[0][0];
-            [whole_periods(start.rem_euclid(TAU) - start, TAU), 0.0]
-        } else {
-            joint.shift
+impl FaceChart<'_, '_> {
+    /// Whether a use with the tolerance `tolerance` that starts at the height `v`
+    /// goes on from the use before it.
+    fn meets(&self, joint: Joint, v: f64, tolerance: f64) -> bool {
+        let climb = match self.form.profile {
+            RevolvedProfile::Ruled { .. } => 1.0,
+            RevolvedProfile::Circular { radius, .. } => radius.abs().max(1.0),
         };
-        walk.advance(ends, shift);
-        trace.shift(shift[0]);
-        chain.push(trace);
+        joint.gap[0].abs() * self.form.radius_at(v).abs().max(1.0) <= tolerance
+            && joint.gap[1].abs() * climb <= tolerance
     }
-    let closing = walk.closing()?;
-    (closing.shift[0] == 0.0 && meets(closing)).then_some(chain)
-}
 
-fn coedge_trace(
-    ctx: &DecodeContext<'_>,
-    index: &ModelIndex<'_>,
-    surface: &SurfaceGeometry,
-    form: &RevolvedForm,
-    coedge: &Coedge,
-) -> Result<Result<Trace, Untraced>, ResourceLimit> {
-    let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
-        return Ok(Err(Untraced::Uncovered));
-    };
-    let Some(curve) = edge
-        .curve()
-        .and_then(|id| index.curves(id.as_str(), StandardIndex))
-    else {
-        return Ok(Err(Untraced::Uncovered));
-    };
-    let Some(solved) = curve.geometry.solved() else {
-        return Ok(Err(Untraced::Uncovered));
-    };
-    let Some(range) = edge.param_range().map(FiniteVector::get) else {
-        return Ok(Err(Untraced::Uncovered));
-    };
-    let [from, to] = range;
-    let line = match solved {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Line(_) => {
-            match parameter_line(form, solved, range) {
-                Some(line) => line,
-                None => return Ok(Err(Untraced::Uncovered)),
+    /// The traces of a loop, each moved by the whole periods that start it where
+    /// the one before it ends. A stated pcurve keeps its place, and the first
+    /// trace starts within the first turn where the loop has none.
+    fn chained(&self, mut traced: Vec<Trace>) -> Result<Vec<Trace>, String> {
+        let mut walk = LoopWalk::new(self.periods);
+        let mut shifts = Vec::with_capacity(traced.len());
+        let mut before = traced.last().map_or(0.0, |trace| trace.tolerance);
+        let last = before;
+        for trace in &traced {
+            let ends = trace.ends().map(<[f64; 2]>::from);
+            let joint = walk.joint(ends);
+            if !self.meets(joint, ends[0][1], trace.tolerance.max(before)) {
+                return Err(format!(
+                    "coedge {} starts {:?} from the end of the coedge before it in the \
+                     parameters of its surface",
+                    trace.coedge.as_str(),
+                    joint.gap
+                ));
+            }
+            let shift = if shifts.is_empty() {
+                let start = ends[0][0];
+                [whole_periods(start.rem_euclid(TAU) - start, TAU), 0.0]
+            } else {
+                joint.shift
+            };
+            walk.advance(ends, shift);
+            shifts.push(shift);
+            before = trace.tolerance;
+        }
+        let (Some(closing), Some(first)) = (walk.closing(), traced.first()) else {
+            return Err("a loop of the face has no edge".into());
+        };
+        let tolerance = first.tolerance.max(last);
+        if closing.shift != [0.0; 2] || !self.meets(closing, first.ends()[0].v, tolerance) {
+            return Err(format!(
+                "the loop of coedge {} does not close in the parameters of its surface",
+                first.coedge.as_str()
+            ));
+        }
+        let held = traced
+            .iter()
+            .position(Trace::is_stated)
+            .map_or([0.0; 2], |stated| shifts[stated]);
+        for (trace, shift) in traced.iter_mut().zip(shifts) {
+            let shift = [shift[0] - held[0], shift[1] - held[1]];
+            if shift != [0.0; 2] {
+                if trace.is_stated() {
+                    return Err(format!(
+                        "the stated pcurve of coedge {} lies on another turn than the one \
+                         before it",
+                        trace.coedge.as_str()
+                    ));
+                }
+                trace.shift(shift);
             }
         }
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            if from.partial_cmp(&to) != Some(std::cmp::Ordering::Less) {
-                return Ok(Err(Untraced::Uncovered));
+        Ok(traced)
+    }
+
+    fn trace(
+        &self,
+        ctx: &DecodeContext<'_>,
+        coedge: &Coedge,
+    ) -> Result<Result<Trace, String>, ResourceLimit> {
+        let edge = coedge.edge.as_str();
+        let Some(edge) = self.index.edges(edge, StandardIndex) else {
+            return Ok(Err(format!("edge {edge} is missing")));
+        };
+        let tolerance = stated_write_tolerance(edge.tolerance, self.index.ir());
+        Ok(self
+            .computed(ctx, edge, tolerance)?
+            .or_else(|reason| self.stated(edge, coedge).ok_or(reason))
+            .map(|path| Trace {
+                coedge: coedge.id.clone(),
+                sense: coedge.sense,
+                tolerance,
+                path,
+            })
+            .map_err(|reason| format!("edge {}: {reason}", edge.id.as_str())))
+    }
+
+    fn computed(
+        &self,
+        ctx: &DecodeContext<'_>,
+        edge: &Edge,
+        tolerance: f64,
+    ) -> Result<Result<Path, String>, ResourceLimit> {
+        let Some(curve) = edge
+            .curve()
+            .and_then(|id| self.index.curves(id.as_str(), StandardIndex))
+        else {
+            return Ok(Err("it has no curve to compute a pcurve from".into()));
+        };
+        let Some(solved) = curve.geometry.solved() else {
+            return Ok(Err("its curve has no solved form".into()));
+        };
+        let Some(range) = edge.param_range().map(FiniteVector::get) else {
+            return Ok(Err("it states no parameter range".into()));
+        };
+        if let Some(line) = parameter_line(&self.form, solved, range) {
+            if line.follows(
+                EvaluationAdmission::Write(ctx),
+                self.index,
+                self.surface,
+                &curve.geometry,
+                tolerance,
+            )? {
+                return Ok(Ok(Path::Line(line)));
             }
-            let tolerance = super::super::stated_write_tolerance(edge.tolerance, index.ir());
-            return Ok(projected_support(form)
-                .and_then(|support| {
-                    HomogeneousSpline::from(nurbs)
-                        .restricted([from, to], RANGE_ROUNDING)
-                        .map_err(|error| error.to_string())
-                        .and_then(|spline| Projection::new(&spline, &support, tolerance))
-                })
-                .map(|projection| Trace::Projected {
-                    coedge: coedge.id.clone(),
-                    edge: edge.id.clone(),
-                    sense: coedge.sense,
-                    projection,
-                })
-                .map_err(|reason| {
-                    Untraced::Refused(format!("edge {}: {reason}", edge.id.as_str()))
-                }));
         }
-        _ => return Ok(Err(Untraced::Uncovered)),
-    };
-    let tolerance = super::super::stated_write_tolerance(edge.tolerance, index.ir());
-    let follows = line.follows(
-        EvaluationAdmission::Write(ctx),
-        index,
-        surface,
-        &curve.geometry,
-        tolerance,
-    )?;
-    Ok(if follows {
-        Ok(Trace::Line(Line {
-            coedge: coedge.id.clone(),
-            sense: coedge.sense,
-            image: line,
-        }))
-    } else {
-        Err(Untraced::Uncovered)
-    })
+        Ok(projected_support(&self.form)
+            .and_then(|support| {
+                let spline = HomogeneousSpline::from(&super::curve_nurbs(solved, range)?);
+                Projection::new(&spline, &support, tolerance)
+            })
+            .map(|projection| Path::Projected {
+                edge: edge.id.clone(),
+                projection,
+            }))
+    }
+
+    fn stated(&self, edge: &Edge, coedge: &Coedge) -> Option<Path> {
+        let range = edge.param_range().map(FiniteVector::get);
+        let rule = super::PcurveRule::Rebuilt;
+        match super::coedge_pcurve(coedge, self.support, range, self.records, rule) {
+            Ok(Some(super::CoedgePcurve {
+                form: super::PcurveForm::Stated(spline),
+                ..
+            })) => Some(Path::Stated(spline)),
+            _ => None,
+        }
+    }
 }

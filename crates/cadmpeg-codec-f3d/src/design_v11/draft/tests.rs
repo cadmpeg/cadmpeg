@@ -260,6 +260,44 @@ fn an_angle_outside_the_slope_domain_is_not_stated() {
     assert_eq!(angle(&stated), None);
 }
 
+#[test]
+fn a_draft_of_two_angles_states_the_one_that_is_a_slope_and_names_the_other() {
+    let two = |angle: f64, opposite: Option<f64>, flipped| {
+        let mut stored = stored(Some(DesignDraftFlags {
+            flipped,
+            tangent_chain: false,
+            two_sided: Some(DesignDraftTwoSided::TwoAngles),
+            parting: None,
+        }));
+        stored.angle = Angle::new(angle).unwrap();
+        stored.opposite_angle = opposite.and_then(Angle::new);
+        document(Some(stored)).stated()
+    };
+    let stated = two(0.1, None, false);
+    assert_eq!(
+        angle(&stated),
+        Some(&DraftAngle::Two {
+            first: slope(0.1),
+            second: None,
+        })
+    );
+    assert!(stated.marked && stated.lost("the angle of the opposite side"));
+
+    let stated = two(3.0, Some(0.2), true);
+    assert_eq!(
+        angle(&stated),
+        Some(&DraftAngle::Two {
+            first: slope(-0.2),
+            second: None,
+        })
+    );
+    assert!(stated.marked && stated.lost("the angle of the first side"));
+
+    let stated = two(3.0, None, false);
+    assert_eq!(angle(&stated), None);
+    assert!(stated.marked && stated.lost("the angle"));
+}
+
 fn face_document(flags: Option<DesignDraftFlags>, reversed: bool) -> Document {
     let mut document = document(Some(stored(flags)));
     document.records.design_entity_selection_operands.clear();
@@ -308,6 +346,59 @@ fn a_neutral_face_gives_its_plane_and_the_pull_out_of_the_body() {
         assert_eq!(
             Vector3::from(draft.pull.as_ref().unwrap().resolved.unwrap()).z,
             pull_z
+        );
+    }
+}
+
+#[test]
+fn a_draft_whose_side_is_not_read_is_stated_unflipped_with_a_loss() {
+    let stated = face_document(None, true).stated();
+    assert!(stated.noted(F3dLossCode::DraftSidesAssumed));
+    assert!(!stated.noted(F3dLossCode::DraftNeutralAnchorAssumed));
+    let pull = draft(&stated).pull.as_ref().unwrap();
+    assert_eq!(Vector3::from(pull.resolved.unwrap()).z, -1.0);
+    assert!(pull.after.is_empty());
+
+    assert!(document(None)
+        .stated()
+        .noted(F3dLossCode::DraftSidesAssumed));
+    let read = face_document(Some(DesignDraftFlags::default()), true).stated();
+    assert!(!read.noted(F3dLossCode::DraftSidesAssumed));
+}
+
+#[test]
+fn a_neutral_face_without_a_state_stays_assumed() {
+    let mut stateless = face_document(Some(DesignDraftFlags::default()), false);
+    stateless.records.design_parameter_scopes[0]
+        .input_states
+        .clear();
+    let stated = stateless.stated();
+    assert!(stated.noted(F3dLossCode::DraftNeutralAnchorAssumed));
+    assert_eq!(draft(&stated).neutral.as_ref().unwrap().resolved, None);
+}
+
+/// A member that selects several faces states a plane when they lie in one
+/// plane and have one outward side.
+#[test]
+fn several_neutral_faces_state_the_plane_that_they_share() {
+    for (height, reversed, shared) in [(5.0, false, true), (5.0, true, false), (6.0, false, false)]
+    {
+        let mut document = face_document(Some(DesignDraftFlags::default()), false);
+        document.records.design_face_operands[0].resolved_face_slots = vec![7, 8];
+        let mut second = face_at(8, height);
+        second.reversed = reversed;
+        document.records.design_parameter_scopes[0].input_states[0]
+            .entities
+            .push(second);
+        let stated = document.stated();
+        let neutral = draft(&stated).neutral.as_ref().unwrap();
+        assert_eq!(
+            neutral.resolved.as_ref().map(|plane| plane.origin.get().z),
+            shared.then_some(5.0)
+        );
+        assert_eq!(
+            stated.noted(F3dLossCode::DraftNeutralAnchorAssumed),
+            !shared
         );
     }
 }

@@ -16,7 +16,10 @@ mod component_insert_tail_forms;
 mod component_properties;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
+mod consumed_outputs;
+mod damaged_scopes;
 mod definition_incomplete;
+mod derived_context;
 mod design_containment;
 mod design_parameters;
 mod design_v11;
@@ -64,6 +67,7 @@ mod fusion_extrude_extents;
 mod fusion_extrude_face_side;
 mod fusion_extrude_other_component;
 mod fusion_extrude_root_sketch;
+mod fusion_extrude_spatial_start;
 mod fusion_extrude_start_offset;
 mod fusion_extrude_to_object;
 mod fusion_feature_owners;
@@ -73,6 +77,7 @@ mod fusion_hidden_contained;
 mod fusion_hole_on_edge;
 mod fusion_hole_participants;
 mod fusion_join_participants;
+mod fusion_joint_offset_limits;
 mod fusion_joint_record_lanes;
 mod fusion_joint_tail;
 mod fusion_linked_items;
@@ -123,7 +128,6 @@ mod measured_geometry;
 mod merged_history_rows;
 mod mesh_current_bodies;
 mod modeling_history_slice;
-mod module_layering;
 mod occurrence_appearances;
 mod optional_payloads;
 mod patch_session;
@@ -135,6 +139,7 @@ mod procedural_support;
 mod product_owners;
 mod profile_region_selection;
 mod reference_rows;
+mod removed_occurrences;
 mod roster_owners;
 mod ruled_surface_controls;
 mod saved_cadir;
@@ -202,7 +207,8 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

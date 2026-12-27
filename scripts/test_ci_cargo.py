@@ -95,12 +95,12 @@ class CommandTests(unittest.TestCase):
             env = dict(os.environ, CI_RUSTC_LOCK_FILE=f"{tmp}/budget", CI_RUSTC_MEMORY_GIB="12",
                        CI_RUSTC_LOG=f"{tmp}/units.tsv")
             env.pop("CARGO_MANIFEST_DIR", None)
-            # `cadmpeg_codec_f3d` takes 47 of 48 slots (11.75 GiB), `cadmpeg_ir`
-            # takes 42 slots (10.50 GiB), and `serde` takes 2 slots (0.50 GiB).
-            # Stage launch order so `f3d` acquires first, `ir` queues on byte 0
-            # behind `f3d`, and `serde` launches once `ir` holds slots (byte 0
-            # free), deterministically proving `f3d`/`ir` do not overlap while
-            # `serde` shares `ir`'s remaining 6 slots.
+            # `cadmpeg_codec_f3d` and `cadmpeg_ir` each take 40 of 48 slots
+            # (10.00 GiB), and `serde` takes 2 slots (0.50 GiB). Stage launch
+            # order so `f3d` acquires first, `ir` queues on byte 0 behind `f3d`,
+            # and `serde` launches once `ir` holds slots (byte 0 free),
+            # deterministically proving `f3d`/`ir` do not overlap while `serde`
+            # shares `ir`'s remaining 8 slots.
             script = "import sys, time; open(sys.argv[-1], 'w').write(f'{time.time()} '); time.sleep(0.6); open(sys.argv[-1], 'a').write(f'{time.time()}')"
 
             def spawn(name: str, *flags: str) -> tuple[str, Path, subprocess.Popen]:
@@ -148,7 +148,7 @@ class CommandTests(unittest.TestCase):
             )
             self.assertEqual(
                 peak_gib(["--crate-name", "cadmpeg_codec_f3d", "--test"], tmp),
-                11.75,
+                10.00,
             )
             self.assertEqual(
                 peak_gib(["--crate-name", "serde"], tmp),
@@ -162,7 +162,7 @@ class CommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(
                 peak_gib(["--crate-name", "cadmpeg_codec_f3d", "--test"], tmp, clippy=True),
-                6.75,
+                5.50,
             )
             self.assertEqual(
                 peak_gib(["--crate-name", "cadmpeg_ir"], tmp, clippy=True),
@@ -170,7 +170,11 @@ class CommandTests(unittest.TestCase):
             )
             self.assertEqual(
                 peak_gib(["--crate-name", "cadmpeg_f3d_native", "--test"], tmp, clippy=True),
-                5.00,
+                2.25,
+            )
+            self.assertEqual(
+                peak_gib(["--crate-name", "cadmpeg", "--test"], tmp, clippy=True),
+                1.25,
             )
             self.assertEqual(
                 peak_gib(["--crate-name", "cadmpeg_parasolid", "--test"], tmp, clippy=True),

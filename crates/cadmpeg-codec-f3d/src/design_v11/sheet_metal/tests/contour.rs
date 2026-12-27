@@ -100,7 +100,7 @@ fn a_contour_owner_of_an_assumed_role_states_the_distance_with_a_loss() {
             noted_with(
                 &stated,
                 F3dLossCode::ContourVectorOwnerDistanceRoleAssumed,
-                "AlongDistance owner"
+                "owner record 20 "
             ),
             assumed
         );
@@ -232,18 +232,15 @@ fn typed_document(mut stored: DesignContourFlangeOperation) -> Document {
             fixed: Some(false),
         });
     document.sketches.entities.push(SketchEntity {
-        id: SketchEntityId::mint("f3d:model:sketch-entity#11").unwrap(),
-        sketch: crate::record_ids::neutral_sketch_id(&placement),
-        definition: EntityDefinition::Free(PlanarCurve::Point(
-            FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
-        )),
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: cadmpeg_ir::native::native_record_id(curve),
+        ..SketchEntity::new(
+            SketchEntityId::mint("f3d:model:sketch-entity#11").unwrap(),
+            crate::record_ids::neutral_sketch_id(&placement),
+            EntityDefinition::Free(PlanarCurve::Point(
+                FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+            )),
+        )
     });
     document.records.design_sketch_placements.push(placement);
     document

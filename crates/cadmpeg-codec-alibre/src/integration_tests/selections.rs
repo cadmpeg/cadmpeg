@@ -220,24 +220,53 @@ fn a_face_that_a_later_feature_trims_stays_one_face() {
 }
 
 #[test]
-fn a_face_that_a_later_feature_splits_is_not_one_of_its_pieces() {
+fn a_face_split_by_a_later_feature_resolves_before_the_split_and_splits_in_the_final_body() {
     let result = decode(T04B);
     let ir = result.ir();
+    no_unresolved_selection(&result);
     assert_fillet_edges(ir, "Fillet3", &[[PLUS_X, PLUS_Y]]);
     let pieces = faces_at(ir, TOP);
     assert_eq!(pieces.len(), 2);
-    for feature in ["Sketch4", "Sketch6"] {
-        assert!(sketch_face(ir, feature).is_none(), "{feature}");
-    }
-    let losses: Vec<_> = result
-        .report()
-        .losses
+    let base_extrude = ir
+        .design
+        .features
         .iter()
-        .filter(|loss| loss.code == AlibreLossCode::HistoryFaceSelectionUnresolved.kind())
-        .collect();
-    assert_eq!(losses.len(), 2);
-    for loss in losses {
-        assert!(loss.message.contains("split into 2 faces"), "{loss:?}");
+        .find(|feature| feature.name.as_deref() == Some("Extrude2"))
+        .expect("Extrude2")
+        .id
+        .clone();
+    let expected_unsplit = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: base_extrude.clone(),
+        role: Some(GenerationRole::End),
+        generator: None,
+        index: None,
+    };
+    for feature in ["Sketch4", "Sketch6"] {
+        let FeatureOperation::Sketch(id) = operation(ir, feature) else {
+            panic!("sketch feature");
+        };
+        let sketch = ir.design.sketches.iter().find(|s| &s.id == id).unwrap();
+        let SketchPlane::Placed(plane) = &sketch.plane else {
+            panic!("placed sketch");
+        };
+        let [input] = plane.inputs.as_slice() else {
+            panic!("one input");
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("picks");
+        };
+        let Picks::Named(members) = &selection.picks else {
+            panic!("{feature} should resolve before the split");
+        };
+        let [pick] = members.as_slice() else {
+            panic!("one face");
+        };
+        assert_eq!(
+            pick.target,
+            PickTarget::Entity(expected_unsplit.clone()),
+            "{feature}"
+        );
     }
     let mut names = Vec::new();
     for piece in pieces {
@@ -250,16 +279,8 @@ fn a_face_that_a_later_feature_splits_is_not_one_of_its_pieces() {
         else {
             panic!("a piece of a split face");
         };
-        let TopoName::Generated {
-            kind: NameKind::Face,
-            feature: base,
-            role: Some(GenerationRole::End),
-            ..
-        } = &**from
-        else {
-            panic!("the end face of the extrusion");
-        };
-        assert_ne!(cut, base);
+        assert_eq!(&**from, &expected_unsplit);
+        assert_ne!(cut, &base_extrude);
         names.push(*wall);
     }
     names.sort_unstable();

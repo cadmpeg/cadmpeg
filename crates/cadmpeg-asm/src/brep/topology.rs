@@ -2,7 +2,7 @@
 //! Walk the reachable topology graph, collect wire and shell chains, and
 //! classify edge curve senses.
 
-mod intcurve_recovery;
+pub(crate) mod intcurve_recovery;
 
 use super::dense::{
     DenseEmit, IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks,
@@ -29,10 +29,9 @@ use std::ops::ControlFlow;
 
 use intcurve_recovery::{
     edge_endpoints_and_tolerance, edge_raw_range, recover_cacheless_intcurve, EdgeUseContext,
-    RecoveredCurve,
 };
 
-use super::{FastMap, FastSet};
+use crate::fast_hash::{FastMap, FastSet};
 
 use super::attributes::unknown_record_id;
 use super::geometry::{
@@ -111,7 +110,7 @@ pub(super) fn keep_faces_and_carriers_dense(
     reach: &mut ReachableBits,
     id_cache: &mut IdCache,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut sentinels: super::FastSet<_> = out
+    let mut sentinels: crate::fast_hash::FastSet<_> = out
         .mesh_surface_sentinels
         .iter()
         .filter_map(|s| usize::try_from(s.record_index).ok())
@@ -134,10 +133,9 @@ pub(super) fn keep_faces_and_carriers_dense(
         procedural_surface_defs,
         ..
     } = &mut *carriers;
-    let mut decoded = super::FastSet::default();
+    let mut decoded = crate::fast_hash::FastSet::default();
     for &pos in &view.faces {
         let r = records[pos].as_ref();
-        out.mark(super::units::Pass::Faces, r.index);
         if view.ref_at(pos, r, 5).is_none() {
             continue;
         }
@@ -169,13 +167,8 @@ pub(super) fn keep_faces_and_carriers_dense(
             {
                 if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
                     let procedural = procedural?;
-                    if procedural.has_unprojected_native_fields()
-                        && !procedural_surface_defs.contains_key(&surf_ref)
-                    {
-                        count_kind(
-                            &mut out.stats.other_record_kinds,
-                            super::stats::SURFACE_FIELDS_UNPROJECTED,
-                        );
+                    if !procedural_surface_defs.contains_key(&surf_ref) {
+                        out.stats.count_dropped_fields(&procedural);
                     }
                     procedural_surface_defs.insert(surf_ref, procedural);
                 }
@@ -201,13 +194,8 @@ pub(super) fn keep_faces_and_carriers_dense(
                 || decodes.procedural_surface(ctx, &surf_rec.tokens),
             ) {
                 let procedural = procedural?;
-                if procedural.has_unprojected_native_fields()
-                    && !procedural_surface_defs.contains_key(&surf_ref)
-                {
-                    count_kind(
-                        &mut out.stats.other_record_kinds,
-                        super::stats::SURFACE_FIELDS_UNPROJECTED,
-                    );
+                if !procedural_surface_defs.contains_key(&surf_ref) {
+                    out.stats.count_dropped_fields(&procedural);
                 }
                 procedural_surface_defs.insert(surf_ref, procedural);
             }
@@ -302,7 +290,7 @@ pub(super) fn keep_faces_and_carriers_dense(
             reach.mark_unknown_surface(surf_pos);
             reach.insert(surf_pos, R_UNDECODED_CARRIER);
             if surf_kind == RecordKind::MeshSurface && surf_rec.chunks().next().is_none() {
-                if !reach.neutral && out.order.is_none() && sentinels.insert(surf_rec.index) {
+                if !reach.neutral && !reach.unit && sentinels.insert(surf_rec.index) {
                     out.mesh_surface_sentinels.push(MeshSurfaceSentinel {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
@@ -341,7 +329,7 @@ struct FaceWalkState<'a> {
     view: &'a RecordTableView,
     carriers: &'a mut Carriers,
     reach: &'a mut ReachableBits,
-    edge_coedge_uses: &'a mut super::FastMap<i64, Vec<CoedgeUseRef>>,
+    edge_coedge_uses: &'a mut crate::fast_hash::FastMap<i64, Vec<CoedgeUseRef>>,
     pending_intcurve_edges: &'a mut std::collections::BTreeMap<i64, Vec<i64>>,
 }
 
@@ -603,7 +591,8 @@ pub(super) fn walk_reachable_topology_dense(
     carriers: &mut Carriers,
     reach: &mut ReachableBits,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut edge_coedge_uses: super::FastMap<i64, Vec<CoedgeUseRef>> = super::FastMap::default();
+    let mut edge_coedge_uses: crate::fast_hash::FastMap<i64, Vec<CoedgeUseRef>> =
+        crate::fast_hash::FastMap::default();
     let mut pending_intcurve_edges: std::collections::BTreeMap<i64, Vec<i64>> =
         std::collections::BTreeMap::new();
 
@@ -735,7 +724,6 @@ pub(super) fn collect_wire_topology_dense(
     let mut walked_coedges = FastSet::default();
     for &shell_pos in &view.shells {
         let shell = records[shell_pos].as_ref();
-        out.mark(super::units::Pass::WireShells, shell.index);
         let shell_index = view.indices[shell_pos];
         let mut wire_guard = FastSet::default();
         let mut shell_edges = FastSet::default();
@@ -828,7 +816,7 @@ pub(super) fn collect_wire_topology_dense(
                         }
                     }
                 }
-                if let Some(side) = side.filter(|_| !reach.neutral && out.order.is_none()) {
+                if let Some(side) = side.filter(|_| !reach.neutral && !reach.unit) {
                     out.wire_topologies.push(WireTopology {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
@@ -1018,23 +1006,16 @@ fn keep_recovered_curve(
         count_kind(&mut out.stats.procedural_curve_kinds, record.head());
         return Ok(());
     };
-    let curve = match recovered {
-        RecoveredCurve::Exact(curve) => curve,
-        RecoveredCurve::Approximated {
-            curve,
-            max_residual,
-        } => {
-            reach
-                .approximated_procedural_curves
-                .insert(index, max_residual);
-            curve
-        }
-    };
+    recovered.count_in(&mut out.stats);
+    if let Some(max_residual) = recovered.max_residual {
+        reach
+            .approximated_procedural_curves
+            .insert(index, max_residual);
+    }
     carriers.curve_geo.insert(
         index,
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(recovered.curve)),
     );
-    out.stats.nurbs_curves += 1;
     reach.mark_curve(pos);
     Ok(())
 }

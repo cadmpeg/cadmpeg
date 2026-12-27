@@ -130,12 +130,16 @@ pub(super) fn resolve_document_length_unit(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<DocumentLengthUnitOutcome, CodecError> {
+    let presentation_only = super::presentation_only_contexts(exchange);
     let mut contexts = Vec::new();
     let mut context_scales = Vec::new();
     let mut first_unresolved: Option<(u64, String, &'static str)> = None;
     let mut first_conflicting_context: Option<u64> = None;
 
     for (&context_id, record) in exchange.records() {
+        if presentation_only.contains(&context_id) {
+            continue;
+        }
         let unit_ids = assigned_units_of(record, "LENGTH_UNIT", exchange).collect::<Vec<_>>();
         if unit_ids.is_empty() {
             continue;

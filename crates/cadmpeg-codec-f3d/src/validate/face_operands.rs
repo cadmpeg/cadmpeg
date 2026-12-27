@@ -10,8 +10,8 @@ use super::{design_stream, push_constant_finding, push_unread_operand_finding, C
 use crate::design;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{BTreeSet, HashSet};
 
@@ -85,9 +85,7 @@ pub(super) fn validate_face_operands<'a>(
         let stream_types = stream_types_by_stream
             .entry(native_stream)
             .or_insert_with(|| {
-                native_stream
-                    .strip_prefix("f3d:")
-                    .and_then(ids::decode_identity_key_component)
+                cadmpeg_f3d_native::ids::stream_entry_name(native_stream)
                     .map(|entry| {
                         design::decode::meta::stream_types_by_entity(&native.design_types, &entry)
                     })
@@ -541,13 +539,7 @@ pub(super) fn validate_face_operands<'a>(
                                 records::recipes::ConstructionRecipeKind::Face
                                 | records::recipes::ConstructionRecipeKind::BoundedFace),
                             Some(design::DesignFeatureFamily::Assemble)
-                                if scope.kind()
-                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-                                    && design::assembly::legacy_as_built_421_generation(
-                                        scope.frame_length(),
-                                        scope.class_tag.as_str(),
-                                        scope.paired_class_tag.as_str(),
-                                    )
+                                if design::assembly::LegacyAsBuilt421Generation::for_scope(scope)
                                     .is_some() =>
                             {
                                 matches!(
@@ -677,7 +669,7 @@ pub(super) fn validate_face_group_member_resolution(
             )
         })
         .collect::<std::collections::HashSet<_>>();
-    let native_profiles = scopes
+    let sketch_profiles = scopes
         .iter()
         .flat_map(|scope| {
             let stream = design_stream(&scope.id);
@@ -685,11 +677,12 @@ pub(super) fn validate_face_group_member_resolution(
                 .extrude_native_profiles()
                 .into_iter()
                 .flatten()
+                .chain(scope.extrude_profile())
                 .map(move |profile| (stream, scope.record_index, profile.record_index))
         })
         .collect::<HashSet<_>>();
     for member in face_group_members {
-        if !native_profiles.contains(&member)
+        if !sketch_profiles.contains(&member)
             && !face_operand_records.contains(&member)
             && !identity_group_members.contains(&member)
             && !entity_selection_records.contains(&member)

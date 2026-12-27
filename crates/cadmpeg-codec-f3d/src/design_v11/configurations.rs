@@ -33,7 +33,6 @@ use cadmpeg_ir::design::configuration::{
     DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     PartNumber,
 };
-use cadmpeg_ir::design::edit::Formulas;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
@@ -42,6 +41,7 @@ use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::queries::formulas::Formulas;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::units::Tolerances;
@@ -115,11 +115,13 @@ pub(crate) fn rows(
                         })
                     })
             })
-            .count();
-        if unbound_rules != 0 {
-            losses.push(F3dLossCode::ConfigurationRuleUnbound.note(format!(
-                "{unbound_rules} nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target."
-            )));
+            .map(|rule| rule.id())
+            .collect::<Vec<_>>();
+        if !unbound_rules.is_empty() {
+            losses.push(F3dLossCode::ConfigurationRuleUnbound.note_records(
+                &unbound_rules.iter().map(String::as_str).collect(),
+                "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
+            ));
         }
         all.extend(rows);
     }
@@ -191,17 +193,10 @@ pub(crate) fn project(
         let base = definitions.get(scope).copied();
         let overrides = projected(row, scope, features, parameters, base, &mut omitted);
         out.records.push(DesignConfiguration {
-            id: row.id.clone(),
-            scope: scope.clone(),
             name: row.name.clone().and_then(NonBlankString::new),
             position: Some(row.ordinal),
-            parent: None,
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
             native_ref: native_record_id(row.document.clone()),
-            unstated: None,
+            ..DesignConfiguration::new(row.id.clone(), scope.clone(), overrides)
         });
     }
     for (code, count, what, named) in [
@@ -364,6 +359,7 @@ fn overrides(
             ParameterOverride {
                 expression: Some(vocabulary.expression(&cell.expression, parameter)),
                 value,
+                ..ParameterOverride::new()
             },
         );
     }
@@ -373,7 +369,7 @@ fn overrides(
                 id.clone(),
                 FeatureStateOverride {
                     suppressed: Some(!computed),
-                    definition: None,
+                    ..FeatureStateOverride::new()
                 },
             );
         } else {
@@ -730,18 +726,21 @@ fn resolved(chain: &[&DesignConfiguration]) -> Overrides {
                 inherited.expression.clone()
             });
             let value = state.value.clone();
-            out.parameters
-                .insert(id.clone(), ParameterOverride { expression, value });
+            out.parameters.insert(
+                id.clone(),
+                ParameterOverride {
+                    expression,
+                    value,
+                    ..ParameterOverride::new()
+                },
+            );
         }
         out.occurrences.extend(stated.occurrences.clone());
         for (id, state) in &stated.features {
             let held = out
                 .features
                 .entry(id.clone())
-                .or_insert(FeatureStateOverride {
-                    suppressed: None,
-                    definition: None,
-                });
+                .or_insert(FeatureStateOverride::new());
             if state.suppressed.is_some() {
                 held.suppressed = state.suppressed;
             }

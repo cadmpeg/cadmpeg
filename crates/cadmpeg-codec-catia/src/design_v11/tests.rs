@@ -59,7 +59,7 @@ fn principal_plane_part(plane: &str) -> Vec<u8> {
 }
 
 pub(super) fn design_findings(result: &EditableDecodeResult) -> Vec<String> {
-    cadmpeg_ir::validate_neutral(result.ir())
+    cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .findings
         .iter()
@@ -615,7 +615,7 @@ fn the_new_body_of_a_first_solid_feature_is_inferred() {
         let result = part_listing(&[class, "Pad"]);
         let annotations = &result.source_fidelity().annotations;
         let unresolved =
-            cadmpeg_ir::validate::validate_neutral_with_annotations(result.ir(), annotations)
+            cadmpeg_check::validate::validate_neutral_with_annotations(result.ir(), annotations)
                 .unwrap()
                 .findings
                 .into_iter()
@@ -800,6 +800,31 @@ fn a_set_whose_kind_is_unread_is_an_unordered_geometrical_set() {
     ));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
+}
+
+/// A set in work has no position that a rollback states. A member of an
+/// unread set can have one (§5.2).
+#[test]
+fn an_in_work_set_has_no_unread_rollback() {
+    let rollback_unread = |in_work: u8| {
+        let mut records = part();
+        records[0].2[21] = 0x88;
+        records[0].2[19] = in_work;
+        records[3].1 = compact(0x0c, GSM_PLANE);
+        records[4].1 = compact(0x0c, GSM_PLANE);
+        let result = decode(
+            outer_container_catpart(&stream(&records)).0,
+            &DecodeOptions::default(),
+        );
+        assert!(matches!(
+            container(result.ir(), "catia:outer:container", 3),
+            Container::Unordered { .. }
+        ));
+        assert!(has_loss(&result, CatiaLossCode::DesignSetKindUnread, ""));
+        has_loss(&result, CatiaLossCode::DesignRollbackUnread, "")
+    };
+    assert!(!rollback_unread(0x84), "the set");
+    assert!(rollback_unread(0x86), "a member of the set");
 }
 
 /// A `HybridBody` that `MainTool` does not select and that lists a solid
@@ -1072,11 +1097,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         Anchor::Pinned(Position::After(Member::Container(tool.id().clone())))
     );
     assert_eq!(body_results(&combine.tools.picks), [9]);
-    assert!(has_loss(
-        &result,
-        CatiaLossCode::DesignSetsUnlisted,
-        "(HybridBody, the tool of "
-    ));
+    assert!(!has_loss(&result, CatiaLossCode::DesignSetsUnlisted, ""));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
 
@@ -1117,29 +1138,21 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         CatiaLossCode::DesignBooleanToolUnread,
         "select different bodies"
     ));
-    assert!(!has_loss(
-        &conflict,
-        CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
-    ));
+    assert!(has_loss(&conflict, CatiaLossCode::DesignSetsUnlisted, ""));
 
     records[6].2 = vec![FTR_LIST, 0x83, 0x81, 0x8a, 0x81, 0x8c, 0x81, 0xfe];
     let reversed = decode_records(&records);
     assert_unread_tool(&reversed);
-    assert!(!has_loss(
-        &reversed,
-        CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
-    ));
+    assert!(has_loss(&reversed, CatiaLossCode::DesignSetsUnlisted, ""));
 
     records[7].1 = compact(0x08, 0x46);
     records[6].2 = vec![FTR_LIST, 0x83, 0x81, 0x8c, 0x81, 0x8a, 0x81, 0xfe];
     let geometrical_set = decode_records(&records);
     assert_unread_tool(&geometrical_set);
-    assert!(!has_loss(
+    assert!(has_loss(
         &geometrical_set,
         CatiaLossCode::DesignSetsUnlisted,
-        "the tool of"
+        ""
     ));
 }
 
@@ -1866,4 +1879,53 @@ fn an_absent_udf_component_is_charged_as_unstated() {
         "UdfComponents member of entity 4 is absent"
     ));
     assert_eq!(design_findings(&result), Vec::<String>::new());
+}
+
+#[test]
+fn a_udf_expanded_assemble_in_a_body_holds_its_unlisted_tool_body() {
+    let build = |udf_in_body: bool, tool_is_same_body: bool| {
+        let tool_id = if tool_is_same_body { 3 } else { 9 };
+        let mut records = vec![
+            NamedEntity::new(2, "MechanicalPart")
+                .named("Part1")
+                .list("_FtrList", if udf_in_body { &[3] } else { &[3, 12] })
+                .one("MainTool", 3),
+            NamedEntity::new(3, "MechanicalTool")
+                .list("_FtrList", if udf_in_body { &[5, 6] } else { &[5] }),
+            NamedEntity::new(5, "Pad"),
+            NamedEntity::new(6, "UdfFeature").list("UdfComponents", &[8]),
+            NamedEntity::new(8, "Assemble")
+                .list("_FtrList", &[11, tool_id])
+                .list("ToolList", &[tool_id]),
+            NamedEntity::new(9, "HybridBody").list("_FtrList", &[10]),
+            NamedEntity::new(10, "Pad"),
+            NamedEntity::new(11, "Solid"),
+        ];
+        if !udf_in_body {
+            records.push(NamedEntity::new(12, "GSMTool").list("_FtrList", &[6]));
+        }
+        decode(
+            outer_container_catpart(&named_stream(&records)).0,
+            &DecodeOptions::default(),
+        )
+    };
+
+    let held = build(true, false);
+    assert!(!has_loss(&held, CatiaLossCode::DesignSetsUnlisted, ""));
+    assert!(!has_loss(&held, CatiaLossCode::DesignBooleanToolUnread, ""));
+    assert_eq!(design_findings(&held), Vec::<String>::new());
+
+    let in_unordered_set = build(false, false);
+    assert!(has_loss(
+        &in_unordered_set,
+        CatiaLossCode::DesignSetsUnlisted,
+        ""
+    ));
+
+    let self_tool = build(true, true);
+    assert!(has_loss(
+        &self_tool,
+        CatiaLossCode::DesignBooleanToolUnread,
+        ""
+    ));
 }

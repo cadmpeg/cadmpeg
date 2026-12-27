@@ -3299,7 +3299,7 @@
             "namespace": "edrawings"
           }
         },
-        "message": "8 text objects were not transferred (6 source paths omitted, 0 configuration names, 0 animation texts, 0 non-active configuration annotations, 2 unlinked texts)",
+        "message": "6 text objects were not transferred (6 source paths omitted, 0 configuration names, 0 animation texts, 0 non-active configuration annotations, 0 unlinked texts)",
         "severity": "warning"
       }
     ],

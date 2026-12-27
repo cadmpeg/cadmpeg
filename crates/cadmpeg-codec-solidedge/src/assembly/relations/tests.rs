@@ -5,7 +5,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::refs::Member;
 use serde_json::Value;
 
@@ -547,6 +547,31 @@ fn unknown_collection_form_is_read_as_form_3_with_a_loss() {
     assert_eq!(count(&result, "assembly.old-list-assumed"), 1);
 }
 
+#[test]
+fn a_relation_entry_can_store_a_flag_or_a_name() {
+    let mut list = relation_list_body(&[]);
+    list[8] = 3;
+    list.push(0b001);
+    list.extend_from_slice(&30_u32.to_le_bytes());
+    list.extend_from_slice(&31_u32.to_le_bytes());
+    list.extend_from_slice(b"\x0cR1\0");
+    list.extend_from_slice(&32_u32.to_le_bytes());
+    list.push(0);
+    let relation = |id| RelationSpec::Ground {
+        id,
+        reference: FIRST,
+        rotation: IDENTITY,
+        translation: [0.0; 3],
+    };
+    let relations = [relation(30), relation(31), relation(32)];
+    let result = decode_list(&occurrences(), Some(list), &relations);
+    let objects: Vec<_> = records(&result)
+        .iter()
+        .map(|record| record["object"].as_u64())
+        .collect();
+    assert_eq!(objects, [Some(30), Some(31), Some(32)]);
+}
+
 fn axis_pick_bytes(high_word: u16, tag: u8, point: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
     use crate::layout::assembly_axis_pick as axis;
     let mut bytes = [0_u8; axis::LEN];
@@ -707,4 +732,437 @@ fn a_planar_relation_compares_the_angle_of_its_normals_and_not_their_length() {
         notes[0].contains("plane normal sense mismatch"),
         "{notes:?}"
     );
+}
+
+#[test]
+fn fixed_offset_planar_relations_emit_typed_coincident_joints_and_refuse_free_or_mismatched() {
+    let pick = |id, point, normal| RelationSpec::Raw {
+        id,
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes(point, normal)[8..].to_vec(),
+    };
+    // SECOND is at x=0.01 (10 mm), FIRST is at x=0.
+    // First pick on SECOND at (0,0,0) -> world x=10, normal (-1,0,0).
+    // Second pick on FIRST at (0.004,0,0) -> world x=4, normal (1,0,0).
+    // Signed distance (p2 - p1) . n1 = (4 - 10) * (-1) = +6 mm.
+    let opposed_ok = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3002, 0.006),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    let found = joints(&opposed_ok);
+    assert_eq!(found.len(), 1);
+    let JointKind::Coincident {
+        offset: Some(Dimension::Literal(length)),
+    } = &found[0].kind
+    else {
+        panic!("expected offset coincident joint: {:?}", found[0].kind);
+    };
+    assert!((length.get() - 6.0).abs() <= EPS_VALUE);
+    assert_eq!(count(&opposed_ok, "assembly.relation-not-typed"), 0);
+
+    // Aligned negative offset: first pick world x=10, n=(1,0,0); second pick world x=4, n=(1,0,0) -> -6 mm.
+    let aligned_neg = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3000, -0.006),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    let found_neg = joints(&aligned_neg);
+    assert_eq!(found_neg.len(), 1);
+    let JointKind::Coincident {
+        offset: Some(Dimension::Literal(length)),
+    } = &found_neg[0].kind
+    else {
+        panic!("expected negative offset joint: {:?}", found_neg[0].kind);
+    };
+    assert!((length.get() + 6.0).abs() <= EPS_VALUE);
+    assert_eq!(count(&aligned_neg, "assembly.relation-not-typed"), 0);
+
+    // Free-offset flag bit 0x4 emits a Parallel joint with matching alignment.
+    let free_off = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3006, 0.002),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    let found_free = joints(&free_off);
+    assert_eq!(found_free.len(), 1);
+    assert_eq!(found_free[0].kind, JointKind::Parallel);
+    assert_eq!(found_free[0].alignment, Some(Alignment::Opposed));
+    assert_eq!(count(&free_off, "assembly.relation-not-typed"), 0);
+
+    // Free-offset flag with mismatched normal sense fails verification and stays native.
+    let free_bad_sense = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3004, 0.006),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    assert!(joints(&free_bad_sense).is_empty());
+    assert_eq!(count(&free_bad_sense, "assembly.relation-not-typed"), 1);
+
+    // Wrong stored offset fails verification and stays native.
+    let wrong_off = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3002, 0.002),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    assert!(joints(&wrong_off).is_empty());
+    assert_eq!(count(&wrong_off, "assembly.relation-not-typed"), 1);
+}
+
+fn asm_ref_plane_body(name: &str, point: [f64; 3], normal: [f64; 3], x_axis: [f64; 3]) -> Vec<u8> {
+    let units: Vec<u16> = name.encode_utf16().collect();
+    let mut body = Vec::new();
+    body.extend_from_slice(&0x4101_u32.to_le_bytes());
+    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+    for u in units {
+        body.extend_from_slice(&u.to_le_bytes());
+    }
+    body.extend_from_slice(&[0x01, 0x19, 0x00, 0x07, 0x00, 0x00, 0x00, 0x0E]);
+    for v in point.into_iter().chain(normal).chain(x_axis) {
+        body.extend_from_slice(&v.to_le_bytes());
+    }
+    body.extend_from_slice(&[0_u8; 32]);
+    body
+}
+
+#[test]
+fn jasm_ref_plane_planar_relation_emits_typed_joint_and_refuses_bad_header() {
+    let pick = |id, point, normal| RelationSpec::Raw {
+        id,
+        form: 9,
+        bytes: crate::test_support::plane_pick_bytes(point, normal)[8..].to_vec(),
+    };
+    let ref_plane = RelationSpec::Raw {
+        id: PICKS[1],
+        form: 16,
+        bytes: asm_ref_plane_body(
+            "Front (xz)",
+            [0.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ),
+    };
+    let ok = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            RelationSpec::Planar {
+                id: 31,
+                operands: [FIRST, 0],
+                picks: PICKS,
+                offset: 0.0,
+                flags: 0x3000,
+                dimension: 50,
+            },
+            pick(PICKS[0], [0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+            ref_plane,
+        ],
+    );
+    assert_eq!(count(&ok, "assembly.ref-plane-pick-assumed"), 0);
+    assert_eq!(count(&ok, "assembly.relation-not-typed"), 0);
+    let found = joints(&ok);
+    assert_eq!(found.len(), 1);
+    assert!(matches!(
+        found[0].kind,
+        JointKind::Coincident { offset: None }
+    ));
+    let JointConnector::Plane(ref p2) = found[0].connectors[1] else {
+        panic!("expected plane connector");
+    };
+    assert_eq!(
+        p2.after,
+        vec![cadmpeg_ir::design::construction::PostStep::Flip(
+            Dimension::Literal(true)
+        )]
+    );
+    let report = cadmpeg_check::validate::validate_neutral(ok.ir()).unwrap();
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.severity >= cadmpeg_ir::report::Severity::Error),
+        "{:?}",
+        report.findings
+    );
+
+    // Corrupted header falls back to ref-plane-pick-assumed and native-only.
+    let mut bad_bytes = asm_ref_plane_body(
+        "Front (xz)",
+        [0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [1.0, 0.0, 0.0],
+    );
+    bad_bytes[0] = 0xFF;
+    let bad = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            RelationSpec::Planar {
+                id: 31,
+                operands: [FIRST, 0],
+                picks: PICKS,
+                offset: 0.0,
+                flags: 0x3000,
+                dimension: 50,
+            },
+            pick(PICKS[0], [0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 16,
+                bytes: bad_bytes,
+            },
+        ],
+    );
+    assert_eq!(count(&bad, "assembly.ref-plane-pick-assumed"), 1);
+    assert_eq!(count(&bad, "assembly.relation-not-typed"), 1);
+    assert!(joints(&bad).is_empty());
+}
+
+#[test]
+fn parallel_offset_axial_relation_emits_distance_joint_and_refuses_mismatched_or_negative() {
+    let axis = |id| RelationSpec::Raw {
+        id,
+        form: 9,
+        bytes: axis_pick_bytes(0, 3, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0])[8..].to_vec(),
+    };
+    // FIRST at (0,0,0), SECOND at (10 mm, 0, 0): parallel Z axes separated by 10 mm.
+    let ok = decode_with_picks(
+        &occurrences(),
+        &[30, 32],
+        &[
+            ground_first(),
+            RelationSpec::Axial {
+                id: 32,
+                operands: [SECOND, FIRST],
+                picks: PICKS,
+                flags: 0x8020_3000,
+                offset: 0.01,
+            },
+            axis(PICKS[0]),
+            axis(PICKS[1]),
+        ],
+    );
+    assert_eq!(count(&ok, "assembly.relation-not-typed"), 0);
+    let found = joints(&ok);
+    assert_eq!(found.len(), 1);
+    let JointKind::Distance {
+        distance: Some(Dimension::Literal(dist)),
+        limits: None,
+    } = &found[0].kind
+    else {
+        panic!("expected Distance joint: {:?}", found[0].kind);
+    };
+    assert!((dist.get() - 10.0).abs() <= EPS_VALUE);
+    let report = cadmpeg_check::validate::validate_neutral(ok.ir()).unwrap();
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.severity >= cadmpeg_ir::report::Severity::Error),
+        "{:?}",
+        report.findings
+    );
+
+    // Wrong offset and negative offset stay native.
+    for bad_offset in [0.025, -0.01] {
+        let bad = decode_with_picks(
+            &occurrences(),
+            &[30, 32],
+            &[
+                ground_first(),
+                RelationSpec::Axial {
+                    id: 32,
+                    operands: [SECOND, FIRST],
+                    picks: PICKS,
+                    flags: 0x8020_3000,
+                    offset: bad_offset,
+                },
+                axis(PICKS[0]),
+                axis(PICKS[1]),
+            ],
+        );
+        assert!(joints(&bad).is_empty());
+        assert_eq!(count(&bad, "assembly.relation-not-typed"), 1);
+    }
+}
+
+fn cylinder_pick_bytes(point: [f64; 3], axis: [f64; 3], radius_vec: [f64; 3], tag: u8) -> Vec<u8> {
+    use crate::layout::assembly_axis_pick as ap;
+    let mut bytes = [0_u8; 96];
+    bytes[ap::MARKER..ap::MARKER + 2].copy_from_slice(&ap::MARKER_VALUE.to_le_bytes());
+    bytes[ap::TAG] = tag;
+    for (at, values) in [(ap::POINT, point), (ap::DIRECTION, axis), (71, radius_vec)] {
+        for (index, value) in values.into_iter().enumerate() {
+            bytes[at + index * 8..at + (index + 1) * 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes[8..].to_vec()
+}
+
+fn tangent_bytes(
+    operands: [u32; 2],
+    picks: [u32; 2],
+    offset_m: f64,
+    state: u32,
+    flags: u32,
+    dimension: u32,
+) -> Vec<u8> {
+    let mut raw = [0_u8; 60];
+    raw[8..12].copy_from_slice(&operands[0].to_le_bytes());
+    raw[12..16].copy_from_slice(&operands[1].to_le_bytes());
+    raw[16..20].copy_from_slice(&picks[0].to_le_bytes());
+    raw[20..24].copy_from_slice(&picks[1].to_le_bytes());
+    raw[24..32].copy_from_slice(&offset_m.to_le_bytes());
+    raw[32..36].copy_from_slice(&state.to_le_bytes());
+    raw[36..40].copy_from_slice(&flags.to_le_bytes());
+    raw[40..44].copy_from_slice(&dimension.to_le_bytes());
+    raw[52..56].copy_from_slice(&4_u32.to_le_bytes());
+    raw[8..].to_vec()
+}
+
+#[test]
+fn cylinder_tangent_relation_emits_typed_joint_and_rejects_invalid_cases() {
+    use cadmpeg_ir::design::ops::shared::TangentContact;
+
+    // FIRST at (0,0,0), SECOND at (10 mm, 0, 0).
+    // External tangent: r1 = 4 mm, r2 = 6 mm => |r1 + r2| = 10 mm.
+    let ext = decode_with_picks(
+        &occurrences(),
+        &[30, 33],
+        &[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 33,
+                form: 7,
+                bytes: tangent_bytes([FIRST, SECOND], PICKS, 0.0, 1, 0x3002, 51),
+            },
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 9,
+                bytes: cylinder_pick_bytes([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.004, 0.0, 0.0], 23),
+            },
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 9,
+                bytes: cylinder_pick_bytes([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.006, 0.0, 0.0], 23),
+            },
+        ],
+    );
+    assert_eq!(count(&ext, "assembly.relation-not-typed"), 0);
+    let found = joints(&ext);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].kind,
+        JointKind::Tangent {
+            contact: Some(TangentContact::Outside)
+        }
+    );
+    assert!(matches!(found[0].connectors[0], JointConnector::Entity(_)));
+    assert!(matches!(found[0].connectors[1], JointConnector::Entity(_)));
+    let report = cadmpeg_check::validate::validate_neutral(ext.ir()).unwrap();
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| f.severity >= cadmpeg_ir::report::Severity::Error),
+        "{:?}",
+        report.findings
+    );
+
+    // Internal tangent: r1 = 14 mm, r2 = 4 mm => |r1 - r2| = 10 mm.
+    let inner = decode_with_picks(
+        &occurrences(),
+        &[30, 33],
+        &[
+            ground_first(),
+            RelationSpec::Raw {
+                id: 33,
+                form: 7,
+                bytes: tangent_bytes([FIRST, SECOND], PICKS, 0.0, 1, 0x3002, 51),
+            },
+            RelationSpec::Raw {
+                id: PICKS[0],
+                form: 9,
+                bytes: cylinder_pick_bytes([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.014, 0.0, 0.0], 23),
+            },
+            RelationSpec::Raw {
+                id: PICKS[1],
+                form: 9,
+                bytes: cylinder_pick_bytes(
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, -1.0],
+                    [0.004, 0.0, 0.0],
+                    23,
+                ),
+            },
+        ],
+    );
+    assert_eq!(count(&inner, "assembly.relation-not-typed"), 0);
+    assert_eq!(
+        joints(&inner)[0].kind,
+        JointKind::Tangent {
+            contact: Some(TangentContact::Inside)
+        }
+    );
+
+    // Non-zero offset, suppressed, non-tangent radii, and non-perpendicular radius vector stay native.
+    let cases = [
+        (0.005, 1, [0.004, 0.0, 0.0], [0.006, 0.0, 0.0]),
+        (0.0, 0x8000_0200, [0.004, 0.0, 0.0], [0.006, 0.0, 0.0]),
+        (0.0, 1, [0.004, 0.0, 0.0], [0.004, 0.0, 0.0]),
+        (0.0, 1, [0.004, 0.0, 0.004], [0.006, 0.0, 0.0]),
+    ];
+    for (offset, state, rv1, rv2) in cases {
+        let bad = decode_with_picks(
+            &occurrences(),
+            &[30, 33],
+            &[
+                ground_first(),
+                RelationSpec::Raw {
+                    id: 33,
+                    form: 7,
+                    bytes: tangent_bytes([FIRST, SECOND], PICKS, offset, state, 0x3002, 51),
+                },
+                RelationSpec::Raw {
+                    id: PICKS[0],
+                    form: 9,
+                    bytes: cylinder_pick_bytes([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], rv1, 23),
+                },
+                RelationSpec::Raw {
+                    id: PICKS[1],
+                    form: 9,
+                    bytes: cylinder_pick_bytes([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], rv2, 23),
+                },
+            ],
+        );
+        assert!(joints(&bad).is_empty());
+        assert_eq!(count(&bad, "assembly.relation-not-typed"), 1);
+    }
 }

@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed `PmDc` parameters, expression nodes, and unit records.
 
-use cadmpeg_core::decode::unique_index;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::expr::{
     self, shortest_decimal, AddOp, BinaryOp, Function, MulOp, Node, UnaryOp,
 };
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, Unit};
 use cadmpeg_ir::report::loss::LossNote;
@@ -20,23 +19,22 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::Tolerances;
 use serde::{Deserialize, Serialize};
 
-use crate::assembly::constraints::MM_PER_CM;
 use crate::loss::InventorLossCode;
 use crate::pmdc::{
     content_header, inventor_id, PmDcContentHeader, PmDcPairedReferenceList, PmDcReference,
 };
 use crate::reader::Cursor;
-use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
-use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RseInventory, SegmentKind, SegmentMetaState};
+use crate::record_identity::{record_index, Located, RecordPayload};
+use crate::record_issue::RecordIssue;
+use crate::units::MM_PER_CM;
 
 pub(crate) mod scope;
 
-use scope::{BrepSegmentName, BrepSegmentRole, ParameterScope, ParameterScopes};
+use scope::{BrepSegmentName, ParameterScope, ParameterScopes};
 
-const EXPRESSION_FUNCTION_TYPE: [u8; 16] = expression_id(0xf8a7_7a03);
-const EXPRESSION_VALUE_TYPE: [u8; 16] = expression_id(0xf8a7_7a04);
-const EXPRESSION_REFERENCE_TYPE: [u8; 16] = expression_id(0xf8a7_7a05);
+pub(crate) const EXPRESSION_FUNCTION_TYPE: [u8; 16] = expression_id(0xf8a7_7a03);
+pub(crate) const EXPRESSION_VALUE_TYPE: [u8; 16] = expression_id(0xf8a7_7a04);
+pub(crate) const EXPRESSION_REFERENCE_TYPE: [u8; 16] = expression_id(0xf8a7_7a05);
 const EXPRESSION_ADD_TYPE: [u8; 16] = expression_id(0xf8a7_7a06);
 const EXPRESSION_SUBTRACT_TYPE: [u8; 16] = expression_id(0xf8a7_7a07);
 const EXPRESSION_MULTIPLY_TYPE: [u8; 16] = expression_id(0xf8a7_7a08);
@@ -45,7 +43,7 @@ const EXPRESSION_MODULO_TYPE: [u8; 16] = expression_id(0xf8a7_7a0a);
 const EXPRESSION_POWER_TYPE: [u8; 16] = expression_id(0xf8a7_7a0b);
 const EXPRESSION_NEGATE_TYPE: [u8; 16] = expression_id(0xf8a7_7a0c);
 const EXPRESSION_PARENTHESES_TYPE: [u8; 16] = expression_id(0xf8a7_7a0d);
-const UNIT_TYPE: [u8; 16] = expression_id(0xf8a7_79fd);
+pub(crate) const UNIT_TYPE: [u8; 16] = expression_id(0xf8a7_79fd);
 
 /// Builds an expression or unit type identifier from the `time_low` field of
 /// its GUID.
@@ -89,6 +87,25 @@ const DIMENSIONLESS_TYPE: [u8; 16] = [
 const UNITLESS_TYPE: [u8; 16] = [
     0x22, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
 ];
+const KILOGRAM_TYPE: [u8; 16] = expression_id(0xf8a7_79f1);
+const SECOND_TYPE: [u8; 16] = [
+    0x25, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
+];
+const FORCE_ALIAS_TYPES: [[u8; 16]; 2] = [
+    [
+        0xa1, 0xeb, 0xaf, 0x40, 0xd2, 0x11, 0x72, 0x0f, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3,
+        0xb0,
+    ],
+    [
+        0xa3, 0xeb, 0xaf, 0x40, 0xd2, 0x11, 0x72, 0x0f, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3,
+        0xb0,
+    ],
+];
+const FORCE_SYMBOL: &str = "kg*m/s^2";
+const FORCE_SCALE_TO_INTERNAL: f64 = 100.0;
+pub(crate) const FORCE_QUANTITY: Quantity = Quantity::of(1, 1, 0, -2);
+pub(crate) const MASS_QUANTITY: Quantity = Quantity::of(0, 1, 0, 0);
+pub(crate) const TIME_QUANTITY: Quantity = Quantity::of(0, 0, 0, 1);
 
 const UNDEFINED_BASE_UNIT_TYPE: [u8; 16] = [
     0x70, 0x5e, 0xfe, 0x5d, 0x42, 0x4e, 0x6e, 0x12, 0x69, 0x2a, 0x3e, 0xb4, 0x19, 0xb8, 0x8a, 0x89,
@@ -119,7 +136,10 @@ impl DocumentDisplayUnits {
         match dimension {
             PmDcUnitDimension::Length => self.length,
             PmDcUnitDimension::Angle => self.angle,
-            PmDcUnitDimension::Dimensionless => None,
+            PmDcUnitDimension::Dimensionless
+            | PmDcUnitDimension::Mass
+            | PmDcUnitDimension::Time
+            | PmDcUnitDimension::Force => None,
         }
     }
 }
@@ -163,7 +183,13 @@ fn choose_display<'a>(
     own: &ResolvedUnit<'a>,
     display: &DocumentDisplayUnits,
 ) -> (&'a str, f64, DisplayUse) {
-    if own.dimension == PmDcUnitDimension::Dimensionless {
+    if matches!(
+        own.dimension,
+        PmDcUnitDimension::Dimensionless
+            | PmDcUnitDimension::Mass
+            | PmDcUnitDimension::Time
+            | PmDcUnitDimension::Force
+    ) {
         return (own.symbol, own.scale_to_internal.get(), DisplayUse::Native);
     }
     let Some(unit) = display.of(own.dimension) else {
@@ -178,7 +204,7 @@ fn choose_display<'a>(
     (unit.symbol, unit.scale_to_internal, DisplayUse::Document)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct DesignInventory {
     pub(crate) parameters: Vec<PmDcParameter>,
     pub(crate) expressions: Vec<PmDcExpression>,
@@ -188,22 +214,7 @@ pub(crate) struct DesignInventory {
     pub(crate) brep_segments: Vec<BrepSegmentName>,
     pub(crate) issues: Vec<RecordIssue>,
     pub(crate) opaque_base_units: HashMap<(String, u32), [u8; 16]>,
-    pub(crate) assembly: AssemblyDesignRecords,
     pub(crate) display_units: DocumentDisplayUnits,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct AssemblyDesignRecords {
-    pub(crate) labels: Vec<crate::feature::PmDcFeatureLabel>,
-    pub(crate) work_planes: Vec<crate::feature::PmDcWorkPlane>,
-    pub(crate) work_axes: Vec<crate::feature::PmDcFeatureProperty>,
-    pub(crate) work_points: Vec<crate::feature::PmDcFeatureProperty>,
-    pub(crate) roots: Vec<crate::record_identity::RecordIdentity>,
-    pub(crate) end_markers: Vec<crate::record_identity::RecordIdentity>,
-    pub(crate) tables: Vec<scope::PmDcParameterTable>,
-    pub(crate) face_placements: Vec<crate::sketch::FacePlacement>,
-    pub(crate) feature_items: Vec<Located<crate::assembly::features::FeatureItemPayload>>,
-    pub(crate) feature_item_records: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -451,318 +462,9 @@ pub(crate) enum PmDcUnitDimension {
     Length,
     Angle,
     Dimensionless,
-}
-
-pub(crate) fn inventory(
-    ctx: &DecodeContext<'_>,
-    document: &RseInventory<'_>,
-) -> Result<DesignInventory, CodecError> {
-    let mut inventory = DesignInventory {
-        parameters: Vec::new(),
-        expressions: Vec::new(),
-        units: Vec::new(),
-        parameter_tables: Vec::new(),
-        model_roots: Vec::new(),
-        brep_segments: Vec::new(),
-        issues: Vec::new(),
-        opaque_base_units: std::collections::HashMap::default(),
-        assembly: AssemblyDesignRecords::default(),
-        display_units: DocumentDisplayUnits::default(),
-    };
-    for segment in &document.segments {
-        let role = match segment.kind {
-            SegmentKind::PmBRep => BrepSegmentRole::Document,
-            SegmentKind::MbBRep => BrepSegmentRole::FlatPattern,
-            _ => continue,
-        };
-        let SegmentMetaState::Parsed(meta) = &segment.meta else {
-            continue;
-        };
-        inventory.brep_segments.push(BrepSegmentName {
-            display_name: meta.display_name.clone(),
-            role,
-        });
-    }
-    for segment in &document.segments {
-        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        for record in &table.records {
-            let result = if record.type_id == PARAMETER_FULL_TYPE {
-                parse_parameter(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.parameters,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc parameter record",
-                    )
-                })
-            } else if let Some(operation) = binary_operation(record.type_id) {
-                parse_binary_expression(record.payload, version, operation).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_FUNCTION_TYPE {
-                parse_function_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if let Some(operation) = unary_operation(record.type_id) {
-                parse_unary_expression(record.payload, version, operation).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == scope::PARAMETER_TABLE_TYPE
-                && segment.kind == SegmentKind::PmDc
-            {
-                scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.parameter_tables,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc parameter table record",
-                    )
-                })
-            } else if record.type_id == scope::MODEL_ROOT_TYPE && segment.kind == SegmentKind::PmDc
-            {
-                scope::parse_model_root(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.model_roots,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc model root record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::feature::FEATURE_LABEL_TYPE
-            {
-                crate::feature::parse_label(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.labels,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc feature label record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::feature::WORK_PLANE_TYPE
-            {
-                crate::feature::parse_work_plane(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.work_planes,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc work plane record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::feature::WORK_AXIS_TYPE
-            {
-                crate::feature::parse_work_axis(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.work_axes,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc work axis record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::feature::WORK_POINT_TYPE
-            {
-                crate::feature::parse_work_point(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.work_points,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc work point record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc && record.type_id == ASSEMBLY_ROOT_TYPE {
-                push_identity(
-                    ctx,
-                    &mut inventory.assembly.roots,
-                    record.type_id,
-                    segment.pair.token.key(),
-                    record.ordinal,
-                    "admit Inventor AmDc browser root record",
-                )
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == ASSEMBLY_END_MARKER_TYPE
-            {
-                push_identity(
-                    ctx,
-                    &mut inventory.assembly.end_markers,
-                    record.type_id,
-                    segment.pair.token.key(),
-                    record.ordinal,
-                    "admit Inventor AmDc end marker record",
-                )
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == ASSEMBLY_FEATURE_ITEM_TYPE
-            {
-                inventory.assembly.feature_item_records += 1;
-                crate::assembly::features::parse_feature_item(record.payload, version).and_then(
-                    |value| {
-                        push_record(
-                            ctx,
-                            &mut inventory.assembly.feature_items,
-                            value,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor AmDc feature item record",
-                        )
-                    },
-                )
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == scope::PARAMETER_TABLE_TYPE
-            {
-                scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.tables,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc parameter table node record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::sketch::FACE_PLACEMENT_TYPE
-            {
-                crate::sketch::parse_face_placement(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.face_placements,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc face placement record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_VALUE_TYPE {
-                parse_value_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_REFERENCE_TYPE {
-                parse_reference_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == UNIT_TYPE {
-                parse_unit_definition(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.units,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc unit record",
-                    )
-                })
-            } else if let Some((dimension, scale)) = base_unit(record.type_id) {
-                parse_base_unit(record.payload, version, dimension, scale).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.units,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc unit record",
-                    )
-                })
-            } else {
-                if has_unscaled_base_unit_layout(record.payload) {
-                    inventory.opaque_base_units.insert(
-                        (segment.pair.token.key().to_string(), record.ordinal),
-                        record.type_id,
-                    );
-                }
-                continue;
-            };
-            if let Err(error) = result {
-                RecordIssue::admit(
-                    ctx,
-                    &mut inventory.issues,
-                    RecordIssueFamily::Design {
-                        type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
-                    },
-                    segment.pair.token.key(),
-                    record.ordinal,
-                    "admit Inventor PmDc design issue",
-                    error,
-                )?;
-            }
-        }
-    }
-    Ok(inventory)
+    Mass,
+    Time,
+    Force,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -770,6 +472,7 @@ pub(crate) enum ParameterValue {
     Length(Length),
     Angle(Angle),
     Real(FiniteReal),
+    Force(FiniteReal),
 }
 
 #[derive(Clone, Default)]
@@ -791,6 +494,33 @@ pub(crate) struct ReadParameter {
     pub(crate) native_ref: String,
 }
 
+/// The read parameter that a stored reference selects.
+pub(crate) struct ParameterIndex<'a> {
+    records: HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+    reads: HashMap<&'a str, Option<&'a ReadParameter>>,
+}
+
+impl<'a> ParameterIndex<'a> {
+    pub(crate) fn new(records: &'a [PmDcParameter], reads: &'a [ReadParameter]) -> Self {
+        Self {
+            records: record_index(records),
+            reads: unique_index(
+                reads
+                    .iter()
+                    .map(|parameter| (parameter.native_ref.as_str(), parameter)),
+            ),
+        }
+    }
+
+    pub(crate) fn at(&self, token: &str, ordinal: u32) -> Option<&'a ReadParameter> {
+        self.read(&(*self.records.get(&(token, ordinal))?)?.id())
+    }
+
+    pub(crate) fn read(&self, native_ref: &str) -> Option<&'a ReadParameter> {
+        *self.reads.get(native_ref)?
+    }
+}
+
 impl ReadParameter {
     pub(crate) fn value(&self) -> Option<ParameterValue> {
         let number = self.number?;
@@ -800,6 +530,8 @@ impl ReadParameter {
                 Some(ParameterValue::Angle(Angle::from_assigned_real(number)))
             }
             PmDcUnitDimension::Dimensionless => Some(ParameterValue::Real(number)),
+            PmDcUnitDimension::Force => Some(ParameterValue::Force(number)),
+            PmDcUnitDimension::Mass | PmDcUnitDimension::Time => None,
         }
     }
 }
@@ -831,25 +563,62 @@ pub(crate) fn layout_assumed_loss(assumed: &BTreeMap<[u8; 16], usize>) -> Option
     )))
 }
 pub(crate) fn bounded_expression_loss(bounded: usize) -> Option<LossNote> {
-    (bounded != 0).then(|| {
-        InventorLossCode::ParameterExpressionBounded.note(format!(
-            "Retained {bounded} Inventor parameter record(s) whose expression text would pass the {MAX_EXPRESSION_TEXT_BYTES}-byte expression text cap."
+    InventorLossCode::ParameterExpressionBounded.counted(bounded, |bounded| format!(
+            "Transferred {bounded} Inventor parameter(s) with their exact value and no expression text: the text would pass the {MAX_EXPRESSION_TEXT_BYTES}-byte expression text cap, or the expression graph is deeper than the recursion limit."
         ))
-    })
 }
 
-pub(crate) fn parameter_scopes(inventory: &DesignInventory) -> Result<ParameterScopes, CodecError> {
+pub(crate) fn parameter_scopes(
+    inventory: &DesignInventory,
+    assembly_roots: &[crate::record_identity::RecordIdentity],
+    assembly_tables: &[scope::PmDcParameterTable],
+) -> Result<ParameterScopes, CodecError> {
     let mut scopes = scope::resolve_scopes(
         &inventory.model_roots,
         &inventory.parameter_tables,
         &inventory.brep_segments,
     )?;
-    scope::resolve_assembly_scopes(
-        &inventory.assembly.roots,
-        &inventory.assembly.tables,
-        &mut scopes,
-    );
+    scope::resolve_assembly_scopes(assembly_roots, assembly_tables, &mut scopes);
     Ok(scopes)
+}
+
+/// Parameter flag bit set on independent formula-owning parameters; clear on
+/// dependent parameters and placeholder value records.
+const PARAMETER_FLAG_INDEPENDENT: u32 = 0x10000;
+/// Literal expression `value_type` sentinel marking an untyped value record
+/// whose cached `value` need not track `model_value`.
+const LITERAL_VALUE_TYPE_UNSET: u16 = u16::MAX;
+
+fn is_secondary_placeholder_literal(
+    parameter: &PmDcParameter,
+    scopes: &ParameterScopes,
+    expressions: &HashMap<(&str, u32), Option<&PmDcExpression>>,
+) -> bool {
+    let token = parameter.identity.segment_token.as_str();
+    if parameter.header.flags & PARAMETER_FLAG_INDEPENDENT != 0
+        || !scopes.is_delegated_secondary(
+            token,
+            parameter.header.context,
+            parameter.identity.record_ordinal,
+            &parameter.name,
+        )
+    {
+        return false;
+    }
+    let Some(ordinal) = parameter.formula.index().checked_sub(1) else {
+        return false;
+    };
+    matches!(
+        expressions.get(&(token, ordinal)).and_then(Option::as_ref),
+        Some(expression)
+            if matches!(
+                expression.kind,
+                PmDcExpressionKind::Value {
+                    value_type: LITERAL_VALUE_TYPE_UNSET,
+                    ..
+                }
+            )
+    )
 }
 
 pub(crate) fn project_parameters(
@@ -860,33 +629,9 @@ pub(crate) fn project_parameters(
     tolerances: &Tolerances,
     admitted_entities: &mut u64,
 ) -> Result<ParameterProjection, CodecError> {
-    let expressions = unique_index(inventory.expressions.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let units = unique_index(inventory.units.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let parameters = unique_index(inventory.parameters.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let expressions = crate::record_identity::record_index(&inventory.expressions);
+    let units = crate::record_identity::record_index(&inventory.units);
+    let parameters = crate::record_identity::record_index(&inventory.parameters);
     let mut renderer = ExpressionRenderer::new(ctx, &expressions, &units, &parameters, display);
     let mut projected: Vec<ReadParameter> = Vec::new();
     let mut unresolved = 0usize;
@@ -937,27 +682,28 @@ pub(crate) fn project_parameters(
             &units,
             &inventory.opaque_base_units,
         );
-        let shape = renderer.shape(token, parameter.formula.index())?;
-        match shape {
-            ExpressionShape::Text(_) => {}
-            ExpressionShape::Open if opaque_unit.is_some() => {}
-            ExpressionShape::Open => {
-                unresolved += 1;
-                continue;
+        let shape = match ctx.run_part(|| renderer.shape(token, parameter.formula.index()))? {
+            Ok(shape) => shape,
+            Err(error) => {
+                renderer.visiting.clear();
+                match error {
+                    CodecError::ResourceLimit(_) => ExpressionShape::Bounded,
+                    _ => ExpressionShape::Open,
+                }
             }
-            ExpressionShape::Bounded => {
-                bounded += 1;
-                continue;
-            }
-        }
+        };
         let value = match unit.dimension {
             PmDcUnitDimension::Length => {
-                Length::new(parameter.model_value.get() * 10.0).map(ParameterValue::Length)
+                Length::new(parameter.model_value.get() * MM_PER_CM).map(ParameterValue::Length)
             }
             PmDcUnitDimension::Angle => Some(ParameterValue::Angle(Angle::from_assigned_real(
                 parameter.model_value,
             ))),
             PmDcUnitDimension::Dimensionless => Some(ParameterValue::Real(parameter.model_value)),
+            PmDcUnitDimension::Force => {
+                FiniteReal::new(parameter.model_value.get() * MM_PER_CM).map(ParameterValue::Force)
+            }
+            PmDcUnitDimension::Mass | PmDcUnitDimension::Time => None,
         };
         let Some(value) = value else {
             unresolved += 1;
@@ -966,7 +712,7 @@ pub(crate) fn project_parameters(
         let number = match &value {
             ParameterValue::Length(value) => FiniteReal::new(value.get()),
             ParameterValue::Angle(value) => FiniteReal::new(value.get()),
-            ParameterValue::Real(value) => Some(*value),
+            ParameterValue::Real(value) | ParameterValue::Force(value) => Some(*value),
         };
         let Some(number) = number else {
             unresolved += 1;
@@ -978,28 +724,45 @@ pub(crate) fn project_parameters(
             "project Inventor parameter",
         )?;
         let id = parameter_id(parameter)?;
-        let formula = if let ExpressionShape::Text(length) = shape {
-            let (formula, evaluated) = renderer.emit(token, parameter.formula.index(), length)?;
-            if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
-                formula
-            } else {
-                formula_mismatches += 1;
-                DisplayedLiteral::of(parameter.model_value.get(), symbol, scale_to_internal).map_or(
-                    formula,
-                    |literal| Formula {
+        let formula = match shape {
+            ExpressionShape::Text(length) => {
+                let displayed = || {
+                    let literal = DisplayedLiteral::of(
+                        parameter.model_value.get(),
+                        symbol,
+                        scale_to_internal,
+                    )?;
+                    Some(Formula {
                         text: literal.text(),
                         references: Vec::new(),
                         tree: literal.tree(),
-                    },
-                )
+                    })
+                };
+                if is_secondary_placeholder_literal(parameter, scopes, &expressions) {
+                    displayed().unwrap_or_default()
+                } else {
+                    let (formula, evaluated) =
+                        renderer.emit(token, parameter.formula.index(), length)?;
+                    if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
+                        formula
+                    } else {
+                        formula_mismatches += 1;
+                        displayed().unwrap_or(formula)
+                    }
+                }
             }
-        } else {
-            if let Some(unit_type) = opaque_unit.filter(|unit| *unit != UNDEFINED_BASE_UNIT_TYPE) {
-                *layout_assumed.entry(unit_type).or_insert(0) += 1;
-            } else {
-                value_only += 1;
+            ExpressionShape::Bounded => {
+                bounded += 1;
+                Formula::default()
             }
-            Formula::default()
+            ExpressionShape::Open => {
+                match opaque_unit {
+                    None => unresolved += 1,
+                    Some(UNDEFINED_BASE_UNIT_TYPE) => value_only += 1,
+                    Some(unit_type) => *layout_assumed.entry(unit_type).or_insert(0) += 1,
+                }
+                Formula::default()
+            }
         };
         projected.push(ReadParameter {
             id,
@@ -1062,7 +825,7 @@ fn opaque_literal_formula(
     opaque.get(&(token.to_owned(), base_ordinal)).copied()
 }
 
-fn has_unscaled_base_unit_layout(source: View<'_>) -> bool {
+pub(crate) fn has_unscaled_base_unit_layout(source: View<'_>) -> bool {
     let mut cursor = Cursor::new(source);
     let parsed = (|| {
         cursor.u32("base-unit header value")?;
@@ -1099,12 +862,40 @@ fn states_display_unit(type_id: &crate::record_identity::RecordTypeId) -> bool {
         FOOT_TYPE,
         RADIAN_TYPE,
         SECOND_DEGREE_TYPE,
+        FORCE_ALIAS_TYPES[0],
+        FORCE_ALIAS_TYPES[1],
     ]
     .iter()
     .any(|stated| *type_id == crate::record_identity::RecordTypeId::from_bytes(*stated))
 }
 
-fn resolve_unit<'a>(
+fn is_force_alias(base: &PmDcUnit) -> bool {
+    FORCE_ALIAS_TYPES
+        .iter()
+        .any(|id| base.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(*id))
+        && matches!(
+            &base.kind,
+            PmDcUnitKind::Base {
+                dimension: PmDcUnitDimension::Force,
+                magnitude,
+                factor,
+                ..
+            } if magnitude.get().to_bits() == 1.0_f64.to_bits()
+                && factor.get().to_bits() == 1.0_f64.to_bits()
+        )
+}
+
+fn base_at<'a>(
+    token: &str,
+    reference: u32,
+    units: &HashMap<(&str, u32), Option<&'a PmDcUnit>>,
+) -> Option<&'a PmDcUnit> {
+    let ordinal = reference.checked_sub(1)?;
+    let base = units.get(&(token, ordinal)).and_then(Option::as_ref)?;
+    matches!(base.kind, PmDcUnitKind::Base { .. }).then_some(base)
+}
+
+fn resolve_force_alias<'a>(
     token: &str,
     reference: u32,
     units: &HashMap<(&str, u32), Option<&'a PmDcUnit>>,
@@ -1126,8 +917,90 @@ fn resolve_unit<'a>(
     {
         return None;
     }
-    let base_ordinal = numerators.references()[0].index().checked_sub(1)?;
-    let base = units.get(&(token, base_ordinal)).and_then(Option::as_ref)?;
+    let base = base_at(token, numerators.references()[0].index(), units)?;
+    is_force_alias(base).then_some(ResolvedUnit {
+        dimension: PmDcUnitDimension::Force,
+        symbol: FORCE_SYMBOL,
+        scale_to_internal: FiniteReal::new(FORCE_SCALE_TO_INTERNAL)?,
+        states_display: true,
+    })
+}
+
+fn resolve_unit<'a>(
+    token: &str,
+    reference: u32,
+    units: &HashMap<(&str, u32), Option<&'a PmDcUnit>>,
+) -> Option<ResolvedUnit<'a>> {
+    let ordinal = reference.checked_sub(1)?;
+    let definition = units.get(&(token, ordinal)).and_then(Option::as_ref)?;
+    let PmDcUnitKind::Definition {
+        numerators,
+        denominators,
+        derived,
+        ..
+    } = &definition.kind
+    else {
+        return None;
+    };
+    if numerators.references().len() == 2
+        && denominators.references().len() == 2
+        && derived.index() != 0
+    {
+        let n0 = base_at(token, numerators.references()[0].index(), units)?;
+        let n1 = base_at(token, numerators.references()[1].index(), units)?;
+        let d0 = base_at(token, denominators.references()[0].index(), units)?;
+        let d1 = base_at(token, denominators.references()[1].index(), units)?;
+        let is_kg = |u: &PmDcUnit| {
+            u.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(KILOGRAM_TYPE)
+                && matches!(
+                    &u.kind,
+                    PmDcUnitKind::Base {
+                        dimension: PmDcUnitDimension::Mass,
+                        magnitude,
+                        factor,
+                        ..
+                    } if magnitude.get().to_bits() == 1000.0_f64.to_bits()
+                        && factor.get().to_bits() == 1.0_f64.to_bits()
+                )
+        };
+        let is_m = |u: &PmDcUnit| {
+            u.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(METRE_TYPE)
+                && matches!(
+                    &u.kind,
+                    PmDcUnitKind::Base {
+                        dimension: PmDcUnitDimension::Length,
+                        magnitude,
+                        factor,
+                        ..
+                    } if magnitude.get().to_bits() == 1.0_f64.to_bits()
+                        && factor.get().to_bits() == 1.0_f64.to_bits()
+                )
+        };
+        let is_s = |u: &PmDcUnit| {
+            u.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(SECOND_TYPE)
+                && matches!(
+                    &u.kind,
+                    PmDcUnitKind::Base {
+                        dimension: PmDcUnitDimension::Time,
+                        magnitude,
+                        factor,
+                        ..
+                    } if magnitude.get().to_bits() == 1.0_f64.to_bits()
+                        && factor.get().to_bits() == 1.0_f64.to_bits()
+                )
+        };
+        if ((is_kg(n0) && is_m(n1)) || (is_m(n0) && is_kg(n1))) && is_s(d0) && is_s(d1) {
+            return resolve_force_alias(token, derived.index(), units);
+        }
+        return None;
+    }
+    if numerators.references().len() != 1
+        || !denominators.references().is_empty()
+        || derived.index() != 0
+    {
+        return None;
+    }
+    let base = base_at(token, numerators.references()[0].index(), units)?;
     let PmDcUnitKind::Base {
         dimension,
         symbol,
@@ -1138,6 +1011,12 @@ fn resolve_unit<'a>(
     else {
         return None;
     };
+    if matches!(dimension, PmDcUnitDimension::Mass | PmDcUnitDimension::Time) {
+        return None;
+    }
+    if *dimension == PmDcUnitDimension::Force && !is_force_alias(base) {
+        return None;
+    }
     Some(ResolvedUnit {
         dimension: *dimension,
         symbol,
@@ -1476,10 +1355,7 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                     references.push((start..text.len(), id.clone()));
                     operands.push(ExpressionOperand {
                         value: target.model_value.get(),
-                        tree: Some(Node::Reference(ParameterRef {
-                            target: RefTarget::Parameter(id),
-                            through: None,
-                        })),
+                        tree: Some(Node::Reference(ParameterRef::new(RefTarget::Parameter(id)))),
                     });
                 }
                 PmDcExpressionKind::Function {
@@ -1550,6 +1426,9 @@ fn formula_reproduces(
         PmDcUnitDimension::Length => (MM_PER_CM, Quantity::LENGTH),
         PmDcUnitDimension::Angle => (1.0, Quantity::ANGLE),
         PmDcUnitDimension::Dimensionless => (1.0, Quantity::REAL),
+        PmDcUnitDimension::Force => (MM_PER_CM, FORCE_QUANTITY),
+        PmDcUnitDimension::Mass => (1.0, MASS_QUANTITY),
+        PmDcUnitDimension::Time => (1.0, TIME_QUANTITY),
     };
     let value = |value| Value::Number { value, quantity };
     FiniteReal::new(evaluated * scale)
@@ -1655,7 +1534,7 @@ fn admit_cached_expression_depth(
     admit_cached_expression_depth(ctx, remaining - 1)
 }
 
-fn parse_parameter(
+pub(crate) fn parse_parameter(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
@@ -1710,7 +1589,7 @@ fn parse_expression(
     })
 }
 
-fn parse_value_expression(
+pub(crate) fn parse_value_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
@@ -1730,7 +1609,7 @@ fn parse_value_expression(
     })
 }
 
-fn parse_reference_expression(
+pub(crate) fn parse_reference_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
@@ -1745,7 +1624,7 @@ fn parse_reference_expression(
     )
 }
 
-fn parse_unary_expression(
+pub(crate) fn parse_unary_expression(
     source: View<'_>,
     version: u8,
     operation: PmDcUnaryOperation,
@@ -1756,7 +1635,7 @@ fn parse_unary_expression(
     })
 }
 
-fn parse_function_expression(
+pub(crate) fn parse_function_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
@@ -1779,7 +1658,7 @@ const fn formula_function(function: u32) -> Option<Function> {
     }
 }
 
-fn parse_binary_expression(
+pub(crate) fn parse_binary_expression(
     source: View<'_>,
     version: u8,
     operation: PmDcBinaryOperation,
@@ -1795,7 +1674,10 @@ fn parse_binary_expression(
     })
 }
 
-fn parse_unit_definition(source: View<'_>, version: u8) -> Result<PmDcUnitPayload, CodecError> {
+pub(crate) fn parse_unit_definition(
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcUnitPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("unit header value")?;
     let header_id = cursor.u16("unit header id")?;
@@ -1817,7 +1699,7 @@ fn parse_unit_definition(source: View<'_>, version: u8) -> Result<PmDcUnitPayloa
     })
 }
 
-fn parse_base_unit(
+pub(crate) fn parse_base_unit(
     source: View<'_>,
     version: u8,
     dimension: PmDcUnitDimension,
@@ -1855,12 +1737,12 @@ fn parse_base_unit(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum BaseUnitScale {
+pub(crate) enum BaseUnitScale {
     TypeId(&'static str, f64),
     Magnitude,
 }
 
-fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
+pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
     match type_id {
         MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("mm", 0.1))),
         METRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::Magnitude)),
@@ -1882,6 +1764,12 @@ fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
             PmDcUnitDimension::Dimensionless,
             BaseUnitScale::TypeId("ul", 1.0),
         )),
+        KILOGRAM_TYPE => Some((PmDcUnitDimension::Mass, BaseUnitScale::TypeId("kg", 1.0))),
+        SECOND_TYPE => Some((PmDcUnitDimension::Time, BaseUnitScale::TypeId("s", 1.0))),
+        t if FORCE_ALIAS_TYPES.contains(&t) => Some((
+            PmDcUnitDimension::Force,
+            BaseUnitScale::TypeId(FORCE_SYMBOL, FORCE_SCALE_TO_INTERNAL),
+        )),
         _ => None,
     }
 }
@@ -1902,7 +1790,7 @@ const fn unary_prefix(operation: PmDcUnaryOperation) -> &'static str {
     }
 }
 
-fn unary_operation(type_id: [u8; 16]) -> Option<PmDcUnaryOperation> {
+pub(crate) fn unary_operation(type_id: [u8; 16]) -> Option<PmDcUnaryOperation> {
     match type_id {
         EXPRESSION_NEGATE_TYPE => Some(PmDcUnaryOperation::Negate),
         EXPRESSION_PARENTHESES_TYPE => Some(PmDcUnaryOperation::Parentheses),
@@ -1910,7 +1798,7 @@ fn unary_operation(type_id: [u8; 16]) -> Option<PmDcUnaryOperation> {
     }
 }
 
-fn binary_operation(type_id: [u8; 16]) -> Option<PmDcBinaryOperation> {
+pub(crate) fn binary_operation(type_id: [u8; 16]) -> Option<PmDcBinaryOperation> {
     match type_id {
         EXPRESSION_ADD_TYPE => Some(PmDcBinaryOperation::Add),
         EXPRESSION_SUBTRACT_TYPE => Some(PmDcBinaryOperation::Subtract),
@@ -2061,19 +1949,14 @@ mod tests {
     use super::ParameterValue;
     use super::Tolerances;
     use super::{
-        bounded_expression_loss, inventory, metre_unit, project_parameters,
-        ratio_parameter_records, scope, DesignInventory, DocumentDisplayUnits, ExpressionRenderer,
-        ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind, PmDcExpressionPayload,
-        PmDcParameterPayload, PmDcUnaryOperation, PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload,
-        ReadParameter, EXPRESSION_REFERENCE_TYPE, MAX_EXPRESSION_TEXT_BYTES,
+        bounded_expression_loss, metre_unit, project_parameters, DesignInventory,
+        DocumentDisplayUnits, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
+        PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation,
+        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, MAX_EXPRESSION_TEXT_BYTES,
     };
     use crate::loss::InventorLossCode;
     use crate::pmdc::{PmDcContentHeader, PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
-    use crate::rse::SegmentKind;
-    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
-    use crate::test_support::test_fixtures::with_first_record;
-    use crate::test_support::test_fixtures::{primary_envelope_fixture_with, EnvelopeDeclarations};
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::serde_erase::json;
@@ -2087,90 +1970,6 @@ mod tests {
 
     fn real(value: f64) -> FiniteReal {
         FiniteReal::new(value).expect("finite test scalar")
-    }
-
-    fn inventory_with_record(
-        type_id: [u8; 16],
-        payload: &[u8],
-        policy: DecodePolicy,
-    ) -> Result<DesignInventory, CodecError> {
-        inventory_with_record_in_segment(
-            SegmentKind::PmDc,
-            type_id,
-            payload,
-            policy,
-            EnvelopeDeclarations::default(),
-        )
-    }
-
-    fn inventory_with_record_in_segment(
-        kind: SegmentKind,
-        type_id: [u8; 16],
-        payload: &[u8],
-        policy: DecodePolicy,
-        declarations: EnvelopeDeclarations,
-    ) -> Result<DesignInventory, CodecError> {
-        with_first_record(
-            &primary_envelope_fixture_with(declarations),
-            type_id,
-            payload,
-            policy,
-            |segment| segment.kind = kind,
-            inventory,
-        )
-    }
-
-    #[test]
-    fn amdc_segment_reads_its_table_nodes_and_no_model_root() {
-        let records = ratio_parameter_records();
-        let table = &records[5];
-        assert_eq!(table.0, scope::PARAMETER_TABLE_TYPE);
-        let root = &records[4];
-        assert_eq!(root.0, scope::MODEL_ROOT_TYPE);
-        let amdc = inventory_with_record_in_segment(
-            SegmentKind::AmDc,
-            table.0,
-            &table.1,
-            DecodePolicy::service(),
-            EnvelopeDeclarations::default(),
-        )
-        .expect("assembly segment reads its table node");
-        assert_eq!(amdc.assembly.tables.len(), 1);
-        assert!(amdc.parameter_tables.is_empty());
-        assert!(amdc.model_roots.is_empty());
-        assert!(amdc.issues.is_empty());
-        let amdc = inventory_with_record_in_segment(
-            SegmentKind::AmDc,
-            root.0,
-            &root.1,
-            DecodePolicy::service(),
-            EnvelopeDeclarations::default(),
-        )
-        .expect("assembly segment skips the model-root record");
-        assert!(amdc.assembly.tables.is_empty());
-        assert!(amdc.assembly.roots.is_empty());
-        assert!(amdc.parameter_tables.is_empty());
-        assert!(amdc.model_roots.is_empty());
-        assert!(amdc.issues.is_empty());
-        let pmdc = inventory_with_record_in_segment(
-            SegmentKind::PmDc,
-            table.0,
-            &table.1,
-            DecodePolicy::service(),
-            EnvelopeDeclarations::default(),
-        )
-        .expect("part segment reads the record");
-        assert!(!pmdc.parameter_tables.is_empty());
-        assert!(pmdc.assembly.tables.is_empty());
-        assert!(pmdc.issues.is_empty());
-    }
-
-    #[test]
-    fn pmdc_design_issue_refuses_entity_limit_before_push() {
-        assert_issue_refused_before_push("admit Inventor PmDc design issue", |policy| {
-            inventory_with_record(EXPRESSION_REFERENCE_TYPE, &[], policy)
-                .map(|found| found.issues.len())
-        });
     }
 
     #[test]
@@ -2405,13 +2204,7 @@ mod tests {
             parameters: vec![first, second],
             expressions: vec![literal, reference_expression],
             units: vec![base, unit],
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
-            display_units: DocumentDisplayUnits::default(),
+            ..DesignInventory::default()
         };
         let scopes = document_scopes(&[("width", 3), ("height", 5)]);
         let arena = DecodeArena::new();
@@ -2536,13 +2329,7 @@ mod tests {
             parameters: vec![parameter],
             expressions: vec![literal],
             units: vec![base, unit],
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
-            display_units: DocumentDisplayUnits::default(),
+            ..DesignInventory::default()
         }
     }
 
@@ -3045,13 +2832,7 @@ mod tests {
             parameters,
             expressions,
             units: vec![base, unit],
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
-            display_units: DocumentDisplayUnits::default(),
+            ..DesignInventory::default()
         }
     }
 
@@ -3095,8 +2876,9 @@ mod tests {
             project(&DecodePolicy::service(), &inventory).expect("one parameter is projected");
 
         assert_eq!((projection.unresolved, projection.bounded), (0, 1));
-        assert_eq!(projection.reads.len(), 1);
+        assert_eq!(projection.reads.len(), 2);
         assert_eq!(projection.reads[0].name, "p0");
+        assert_eq!(projection.reads[1].formula.text, "");
         let widest = (0..13).fold("1".to_owned(), |text, _| format!("({text}) + ({text})"));
         assert_eq!(projection.reads[0].formula.text, widest);
         assert!(widest.len() <= MAX_EXPRESSION_TEXT_BYTES);
@@ -3108,10 +2890,55 @@ mod tests {
             loss.code,
             InventorLossCode::ParameterExpressionBounded.kind()
         );
-        assert!(loss
-            .message
-            .starts_with("Retained 1 Inventor parameter record(s)"));
-        assert!(loss.message.contains("65536-byte expression text cap"));
+    }
+
+    #[test]
+    fn a_formula_without_text_keeps_the_stored_value_of_its_parameter() {
+        let negate = |node| PmDcExpressionKind::Unary {
+            operation: PmDcUnaryOperation::Negate,
+            operand: formula_node(node),
+        };
+        let deep = std::iter::once(value_one())
+            .chain((0..6).map(negate))
+            .collect::<Vec<_>>();
+        let open = vec![
+            value_one(),
+            PmDcExpressionKind::ParameterReference {
+                operand: reference(0, false),
+            },
+        ];
+        let cycle = vec![value_one(), negate(2), negate(1)];
+        let wide = doubling_chain(14);
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_recursion_depth = 5;
+        for (name, policy, kinds, counts) in [
+            ("deep", &policy, deep, (0, 1)),
+            ("open", &policy, open, (1, 0)),
+            ("cycle", &policy, cycle, (1, 0)),
+            ("wide", &DecodePolicy::service(), wide, (0, 1)),
+        ] {
+            let last = u32::try_from(kinds.len() - 1).expect("small fixture");
+            let mut inventory = formula_inventory(kinds, &[formula_node(0), formula_node(0)]);
+            inventory.parameters[0].edit(|parameter| {
+                parameter.formula = formula_node(last);
+                parameter.model_value = real(2.5);
+            });
+            let projection = project(policy, &inventory).unwrap_or_else(|error| {
+                panic!("the {name} formula stops the whole projection: {error}")
+            });
+            assert_eq!(
+                (projection.unresolved, projection.bounded),
+                counts,
+                "{name}"
+            );
+            let [unread, read] = projection.reads.as_slice() else {
+                panic!("{name}: {} parameter(s)", projection.reads.len());
+            };
+            assert_eq!(unread.name, "p0");
+            assert_eq!(unread.formula.text, "");
+            assert_eq!(unread.value(), Some(ParameterValue::Real(real(2.5))));
+            assert_eq!(read.formula.text, "1");
+        }
     }
 
     #[test]
@@ -3153,10 +2980,14 @@ mod tests {
             (projection.unresolved, projection.bounded),
             (OPEN_SHARERS, 0)
         );
-        assert_eq!(projection.reads.len(), CLOSED_SHARERS);
+        assert_eq!(projection.reads.len(), OPEN_SHARERS + CLOSED_SHARERS);
         let expected = (0..12).fold("1".to_owned(), |text, _| format!("({text}) + ({text})"));
         assert_eq!(expected.len(), (8 << 12) - 7);
-        assert!(projection.reads.iter().all(|parameter| {
+        let (open, closed) = projection.reads.split_at(OPEN_SHARERS);
+        assert!(open
+            .iter()
+            .all(|parameter| parameter.formula.text.is_empty()));
+        assert!(closed.iter().all(|parameter| {
             parameter.formula.text == expected && parameter.formula.references.is_empty()
         }));
     }
@@ -3274,6 +3105,413 @@ mod tests {
         let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
         assert_eq!(projection.formula_mismatches, 1);
         assert_eq!(projection.reads[0].formula.text, "2");
+    }
+
+    fn placeholder_projection(
+        delegated_secondary: bool,
+        flags: u32,
+        kinds: Vec<PmDcExpressionKind>,
+        root: PmDcReference,
+        stored: f64,
+    ) -> super::ParameterProjection {
+        let mut inventory = stored_formula_inventory(kinds, root, stored);
+        inventory.parameters[0].edit(|parameter| {
+            parameter.header.flags = flags;
+        });
+        let named = inventory
+            .parameters
+            .iter()
+            .map(|parameter| super::scope::PmDcNamedReference {
+                name: parameter.name.clone(),
+                reference: reference(parameter.identity.record_ordinal + 1, true),
+            })
+            .collect::<Vec<_>>();
+        let scopes = if delegated_secondary {
+            super::ParameterScopes::delegated_secondary_table(
+                "segment",
+                DOCUMENT_TABLE_INDEX - 1,
+                &named,
+            )
+        } else {
+            super::ParameterScopes::document_table("segment", DOCUMENT_TABLE_INDEX - 1, &named)
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("synthetic context");
+        let mut admitted_entities = 0;
+        project_parameters(
+            &ctx,
+            &inventory,
+            &scopes,
+            &inventory.display_units,
+            &Tolerances::default(),
+            &mut admitted_entities,
+        )
+        .expect("projection")
+    }
+
+    #[test]
+    fn secondary_placeholder_literal_uses_model_value_without_mismatch() {
+        for cached in [0.0, 0.75] {
+            let kinds = vec![PmDcExpressionKind::Value {
+                value: real(cached),
+                value_type: u16::MAX,
+                state: 0,
+            }];
+            let projection = placeholder_projection(true, 0x24200, kinds, formula_node(0), 4.0);
+            assert_eq!(projection.formula_mismatches, 0);
+            assert_eq!(projection.reads.len(), 1);
+            assert_eq!(projection.reads[0].formula.text, "4");
+            assert!(projection.reads[0].formula.references.is_empty());
+            assert_eq!(projection.reads[0].number, Some(real(4.0)));
+        }
+    }
+
+    #[test]
+    fn non_placeholder_literals_and_formulas_still_report_mismatch() {
+        let untyped = || {
+            vec![PmDcExpressionKind::Value {
+                value: real(0.0),
+                value_type: u16::MAX,
+                state: 0,
+            }]
+        };
+        let typed = vec![PmDcExpressionKind::Value {
+            value: real(0.0),
+            value_type: 0,
+            state: 0,
+        }];
+        let compound = vec![
+            PmDcExpressionKind::Value {
+                value: real(1.0),
+                value_type: u16::MAX,
+                state: 0,
+            },
+            PmDcExpressionKind::Value {
+                value: real(2.0),
+                value_type: u16::MAX,
+                state: 0,
+            },
+            PmDcExpressionKind::Binary {
+                operation: PmDcBinaryOperation::Add,
+                left: formula_node(0),
+                right: formula_node(1),
+            },
+        ];
+
+        // Primary table with untyped value.
+        assert_eq!(
+            placeholder_projection(false, 0x24200, untyped(), formula_node(0), 4.0)
+                .formula_mismatches,
+            1
+        );
+        // Delegated secondary table with independent flag set.
+        assert_eq!(
+            placeholder_projection(true, 0x34200, untyped(), formula_node(0), 4.0)
+                .formula_mismatches,
+            1
+        );
+        // Delegated secondary table with typed literal.
+        assert_eq!(
+            placeholder_projection(true, 0x24200, typed, formula_node(0), 4.0).formula_mismatches,
+            1
+        );
+        // Delegated secondary table with compound expression.
+        assert_eq!(
+            placeholder_projection(true, 0x24200, compound, formula_node(2), 4.0)
+                .formula_mismatches,
+            1
+        );
+    }
+
+    #[test]
+    fn compound_force_unit_resolves_for_both_orders_and_aliases_and_rejects_bad_forms() {
+        use super::{
+            neutral_unit, record_index, resolve_unit, EXPRESSION_NEGATE_TYPE,
+            EXPRESSION_VALUE_TYPE, FORCE_ALIAS_TYPES, FORCE_SCALE_TO_INTERNAL, FORCE_SYMBOL,
+            KILOGRAM_TYPE, METRE_TYPE, PARAMETER_FULL_TYPE, SECOND_TYPE, UNIT_TYPE,
+        };
+        use cadmpeg_ir::ids::IdentityKey;
+        let make_base = |ordinal: u32, type_id: [u8; 16], dim, sym: &str, scale, mag, fac| {
+            Located::new(
+                PmDcUnitPayload {
+                    save_version_major: 17,
+                    header_value: 0,
+                    header_id: 0,
+                    kind: PmDcUnitKind::Base {
+                        dimension: dim,
+                        symbol: sym.into(),
+                        scale_to_internal: real(scale),
+                        magnitude: real(mag),
+                        factor: real(fac),
+                    },
+                },
+                crate::record_identity::RecordTypeId::from_bytes(type_id),
+                IdentityKey::try_new("segment").expect("token"),
+                ordinal,
+            )
+        };
+        let make_def =
+            |ordinal: u32, nums: Vec<PmDcReference>, dens: Vec<PmDcReference>, derived| {
+                Located::new(
+                    PmDcUnitPayload {
+                        save_version_major: 17,
+                        header_value: 0,
+                        header_id: 0,
+                        kind: PmDcUnitKind::Definition {
+                            numerators: PmDcPairedReferenceList::new(
+                                (!nums.is_empty()).then_some([0, 0]),
+                                nums,
+                            )
+                            .expect("nums"),
+                            denominators: PmDcPairedReferenceList::new(
+                                (!dens.is_empty()).then_some([0, 0]),
+                                dens,
+                            )
+                            .expect("dens"),
+                            visible: true,
+                            derived,
+                        },
+                    },
+                    crate::record_identity::RecordTypeId::from_bytes(UNIT_TYPE),
+                    IdentityKey::try_new("segment").expect("token"),
+                    ordinal,
+                )
+            };
+        let token = IdentityKey::try_new("segment").expect("token");
+        let build = |flip_num: bool,
+                     alias: [u8; 16],
+                     mags: [f64; 3],
+                     has_derived: bool,
+                     model_val: f64,
+                     negate: bool| {
+            let [kg_mag, m_mag, s_mag] = mags;
+            let kg = make_base(
+                0,
+                KILOGRAM_TYPE,
+                PmDcUnitDimension::Mass,
+                "kg",
+                1.0,
+                kg_mag,
+                1.0,
+            );
+            let m = make_base(
+                1,
+                METRE_TYPE,
+                PmDcUnitDimension::Length,
+                "m",
+                100.0,
+                m_mag,
+                1.0,
+            );
+            let s0 = make_base(
+                2,
+                SECOND_TYPE,
+                PmDcUnitDimension::Time,
+                "s",
+                1.0,
+                s_mag,
+                1.0,
+            );
+            let s1 = make_base(
+                3,
+                SECOND_TYPE,
+                PmDcUnitDimension::Time,
+                "s",
+                1.0,
+                s_mag,
+                1.0,
+            );
+            let al = make_base(
+                4,
+                alias,
+                PmDcUnitDimension::Force,
+                FORCE_SYMBOL,
+                FORCE_SCALE_TO_INTERNAL,
+                1.0,
+                1.0,
+            );
+            let der_def = make_def(5, vec![reference(5, false)], vec![], reference(0, false));
+            let nums = if flip_num {
+                vec![reference(2, false), reference(1, false)]
+            } else {
+                vec![reference(1, false), reference(2, false)]
+            };
+            let compound = make_def(
+                6,
+                nums,
+                vec![reference(3, false), reference(4, false)],
+                reference(if has_derived { 6 } else { 0 }, false),
+            );
+            let mut exprs = vec![Located::new(
+                PmDcExpressionPayload {
+                    save_version_major: 17,
+                    header_value: 0,
+                    header_id: 0,
+                    unit: reference(6, false),
+                    kind: PmDcExpressionKind::Value {
+                        value: real(model_val.abs()),
+                        value_type: 0,
+                        state: 0,
+                    },
+                },
+                crate::record_identity::RecordTypeId::from_bytes(EXPRESSION_VALUE_TYPE),
+                token.clone(),
+                0,
+            )];
+            let formula_ref = if negate {
+                exprs.push(Located::new(
+                    PmDcExpressionPayload {
+                        save_version_major: 17,
+                        header_value: 0,
+                        header_id: 0,
+                        unit: reference(6, false),
+                        kind: PmDcExpressionKind::Unary {
+                            operation: PmDcUnaryOperation::Negate,
+                            operand: reference(1, false),
+                        },
+                    },
+                    crate::record_identity::RecordTypeId::from_bytes(EXPRESSION_NEGATE_TYPE),
+                    token.clone(),
+                    1,
+                ));
+                reference(2, false)
+            } else {
+                reference(1, false)
+            };
+            let param = Located::new(
+                PmDcParameterPayload {
+                    save_version_major: 17,
+                    header: PmDcContentHeader {
+                        header_value: 0,
+                        header_id: 0,
+                        next: reference(0, false),
+                        flags: 0,
+                        flags_extension: None,
+                        context: reference(DOCUMENT_TABLE_INDEX, true),
+                        source_index: 0,
+                        stamps: Vec::new(),
+                    },
+                    name: "sa_0".into(),
+                    name_value: 0,
+                    unit: reference(7, false),
+                    formula: formula_ref,
+                    nominal_value: real(model_val),
+                    model_value: real(model_val),
+                    tolerance: 0,
+                    terminal_value: -1,
+                },
+                crate::record_identity::RecordTypeId::from_bytes(PARAMETER_FULL_TYPE),
+                token.clone(),
+                0,
+            );
+            let arena = DecodeArena::new();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("ctx");
+            let mut admitted = 0;
+            let inv = DesignInventory {
+                parameters: vec![param],
+                expressions: exprs,
+                units: vec![kg, m, s0, s1, al, der_def, compound],
+                ..DesignInventory::default()
+            };
+            project_parameters(
+                &ctx,
+                &inv,
+                &document_scopes(&[("sa_0", 0)]),
+                &DocumentDisplayUnits::default(),
+                &Tolerances::default(),
+                &mut admitted,
+            )
+            .expect("project")
+        };
+
+        for flip in [false, true] {
+            for alias in FORCE_ALIAS_TYPES {
+                let p = build(flip, alias, [1000.0, 1.0, 1.0], true, -850_000.0, true);
+                assert_eq!(p.unresolved, 0);
+                assert_eq!(p.formula_mismatches, 0);
+                assert_eq!(p.display_assumed, (0, 0));
+                assert_eq!(p.reads.len(), 1);
+                assert_eq!(p.reads[0].dimension, PmDcUnitDimension::Force);
+                assert_eq!(p.reads[0].number, Some(real(-8_500_000.0)));
+                assert_eq!(p.reads[0].symbol.as_deref(), Some(FORCE_SYMBOL));
+                assert_eq!(p.reads[0].formula.text, "-(8500 kg*m/s^2)");
+                assert!(neutral_unit(FORCE_SYMBOL).is_some());
+            }
+        }
+        // Negative cases: wrong magnitudes, missing derived, unknown alias.
+        assert_eq!(
+            build(
+                false,
+                FORCE_ALIAS_TYPES[0],
+                [1.0, 1.0, 1.0],
+                true,
+                100.0,
+                false
+            )
+            .unresolved,
+            1
+        );
+        assert_eq!(
+            build(
+                false,
+                FORCE_ALIAS_TYPES[0],
+                [1000.0, 0.001, 1.0],
+                true,
+                100.0,
+                false
+            )
+            .unresolved,
+            1
+        );
+        assert_eq!(
+            build(
+                false,
+                FORCE_ALIAS_TYPES[0],
+                [1000.0, 1.0, 60.0],
+                true,
+                100.0,
+                false
+            )
+            .unresolved,
+            1
+        );
+        assert_eq!(
+            build(
+                false,
+                FORCE_ALIAS_TYPES[0],
+                [1000.0, 1.0, 1.0],
+                false,
+                100.0,
+                false
+            )
+            .unresolved,
+            1
+        );
+        assert_eq!(
+            build(false, [0x99; 16], [1000.0, 1.0, 1.0], true, 100.0, false).unresolved,
+            1
+        );
+        // Standalone mass/time definitions must not resolve.
+        let kg = make_base(
+            0,
+            KILOGRAM_TYPE,
+            PmDcUnitDimension::Mass,
+            "kg",
+            1.0,
+            1000.0,
+            1.0,
+        );
+        let kg_def = make_def(1, vec![reference(1, false)], vec![], reference(0, false));
+        let list = [kg, kg_def];
+        let map = record_index(&list);
+        assert!(resolve_unit("segment", 2, &map).is_none());
+        let s = make_base(0, SECOND_TYPE, PmDcUnitDimension::Time, "s", 1.0, 1.0, 1.0);
+        let s_def = make_def(1, vec![reference(1, false)], vec![], reference(0, false));
+        let slist = [s, s_def];
+        let smap = record_index(&slist);
+        assert!(resolve_unit("segment", 2, &smap).is_none());
     }
 
     mod display_units;

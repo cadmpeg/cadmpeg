@@ -29,7 +29,9 @@ fn malformed_face_names_preserve_geometry_and_report_source_only_metadata() {
             cadmpeg_test_support::wire::coverage_count(result.report(), "bytes_unclassified"),
             0
         );
-        assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(result.ir())
+            .unwrap()
+            .is_ok());
     }
 }
 
@@ -277,18 +279,19 @@ fn semantic_decode_admits_ir_entities_at_stage_boundaries() {
         let (ctx, _) =
             cadmpeg_core::decode::DecodeContext::from_root_bytes(source, &arena, &policy)
                 .expect("root fits the test policy");
-        let error = crate::reader::decode(
-            source,
+        let root = cadmpeg_core::decode::View::over_retained(source);
+        let error = cadmpeg_ir::codec::CodecBackend::decode_impl(
+            &crate::StepCodec::default(),
             &ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::StepCodec::default()),
-            Packaging::Bare,
+            root,
         )
         .expect_err("a model entity must be admitted before the next semantic stage");
         let cadmpeg_core::CodecError::ResourceLimit(limit) = error else {
             continue;
         };
         if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-            && limit.operation == "step_dependency_decode"
+            && limit.operation == "step_carrier_index"
         {
             entity_limit = Some(limit);
             break;
@@ -330,7 +333,7 @@ pub(crate) fn decode_preserves_named_opaque_records_with_exact_byte_spans() {
 
 #[test]
 fn decode_retains_signature_opaque_without_verification_result() {
-    let bytes = include_bytes!("../signature/tests/data/sg04_openssl_detached.p21");
+    let bytes = include_bytes!("../parse/signature/tests/data/sg04_openssl_detached.p21");
     let result = EditableDecodeResult::from(decode_source(bytes));
 
     let signature = result
@@ -412,7 +415,8 @@ fn decode_user_defined_entities_as_named_opaque_records() {
         result.report(),
         "!VENDOR_ENTITY instance(s) as named opaque STEP records"
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.findings.is_empty(), "{:#?}", validation.findings);
 }
 

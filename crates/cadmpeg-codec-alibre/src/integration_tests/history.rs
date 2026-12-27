@@ -204,7 +204,7 @@ fn profile_sketch(selection: &cadmpeg_ir::design::selection::OrderedSelection) -
 fn every_specimen_checks_with_a_design() {
     for (name, bytes) in super::specimens() {
         let result = decode(bytes);
-        let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
         let errors: Vec<_> = report
             .findings
             .iter()
@@ -809,10 +809,9 @@ fn a_sheet_metal_radius_is_an_equation_of_the_thickness() {
     };
     assert_eq!(
         **first,
-        Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(thickness.id.clone()),
-            through: None
-        })
+        Node::Reference(ParameterRef::new(RefTarget::Parameter(
+            thickness.id.clone()
+        )))
     );
     assert!(matches!(
         rest.as_slice(),
@@ -868,16 +867,16 @@ fn a_sheet_metal_part_has_its_base_feature_history() {
     close(extrude_depth(ir, "E1"), 1.5);
 }
 
-mod synthetic {
+pub(super) mod synthetic {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::ids::ProductDefinitionId;
 
     use super::*;
-    use crate::history::{
-        Curve, End, Feature, Frame, History, Operation, Parameter, ParameterKind, Primitive,
-        Sketch, Support,
-    };
+    use crate::frame::Frame;
+    use crate::history::{End, Feature, History, Operation, Parameter};
+    use crate::sketch::{Curve, Primitive, Sketch, Support};
+    use crate::units::ParameterKind;
 
     fn frame() -> Frame {
         Frame {
@@ -918,7 +917,7 @@ mod synthetic {
             })
             .collect();
         History {
-            dimension_annotations: Vec::new(),
+            dimension_annotations: std::collections::BTreeMap::new(),
             parameters: vec![
                 parameter(1, "D1", Some("{0F0E-GUID}"), 6.0),
                 parameter(2, "R1", None, 2.0),
@@ -1257,7 +1256,9 @@ mod synthetic {
         }
     }
 
-    fn project_of(history: &History) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    pub(in crate::integration_tests) fn project_of(
+        history: &History,
+    ) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();

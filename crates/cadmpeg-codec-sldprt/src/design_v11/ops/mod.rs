@@ -2,6 +2,7 @@
 //! The operation of a feature, stated from its record.
 
 mod body;
+mod body_move;
 mod chamfer_witness;
 pub(super) mod datum;
 mod draft_witness;
@@ -47,19 +48,33 @@ pub(super) struct Foreign {
 
 #[derive(Default)]
 pub(super) struct Out {
+    /// The deforms and the freeforms.
+    deformations: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
     lofts: swept::LoftLosses,
     sweep_merges: Vec<FeatureId>,
+    /// The wraps whose kind byte is `0`.
+    raised_wraps: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
+    /// The body moves whose stored rotation is not that of their angles.
+    body_move_angles: Vec<FeatureId>,
+    /// The body moves whose mates do not tell the connector on a moved body.
+    body_mate_sides: Vec<FeatureId>,
     thin_corners: Vec<FeatureId>,
+    /// The split lines whose projection is taken to run both ways.
+    split_line_ways: Vec<FeatureId>,
     body_deletions: Vec<FeatureId>,
     sweep_paths: Vec<FeatureId>,
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
+    /// The drafts whose object names parting edges and no face.
+    draft_edges: Vec<FeatureId>,
+    /// The drafts whose pull runs along the normal of its reference.
+    draft_pulls: Vec<FeatureId>,
     chamfer_orders: Vec<FeatureId>,
     chamfer_references: Vec<FeatureId>,
     chamfer_flags: Vec<FeatureId>,
@@ -67,8 +82,11 @@ pub(super) struct Out {
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     pub(super) bound: Vec<(ParameterId, ValueKind)>,
     pub(super) conic_ratio: Vec<ParameterId>,
+    /// The parameters a helix bound as its number of turns.
+    pub(super) turns: Vec<ParameterId>,
     fillet_radii: Vec<FeatureId>,
     unread: Vec<(FeatureId, &'static str)>,
+    table_pattern_unread: Vec<(FeatureId, &'static str)>,
     sketch_pattern_layouts: Vec<(FeatureId, usize)>,
     sketch_pattern_counts: Vec<(FeatureId, usize, Option<usize>)>,
     native: Vec<FeatureId>,
@@ -80,9 +98,13 @@ pub(super) struct Out {
     hole_body_ids: Vec<FeatureId>,
     hole_chains: Vec<FeatureId>,
     hole_positions: Vec<FeatureId>,
+    /// The holes whose references name as many points as their position sketch has.
+    referenced_positions: Vec<FeatureId>,
     free_positions: Vec<FeatureId>,
     face_named_seeds: Vec<FeatureId>,
     copied_seeds: Vec<FeatureId>,
+    /// The fill patterns.
+    fill_patterns: Vec<FeatureId>,
     named_bodies: Vec<FeatureId>,
     partly_named_seeds: Vec<FeatureId>,
     contradicted_axes: Vec<FeatureId>,
@@ -95,7 +117,17 @@ pub(super) struct Out {
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
+    /// The helices whose axis and start follow from their words.
+    helix_frames: Vec<FeatureId>,
 }
+
+/// The operands whose missing reading has a loss code of its own.
+const EXTRUDE_PROFILE: &str = "the profile of an extrude";
+const PATTERN_SEEDS: &str = "the seeds of a pattern";
+const PATTERN_AXIS: &str = "the axis of a circular pattern";
+const PATTERN_COUNT: &str = "the count of a pattern";
+const PATTERN_ANGLE: &str = "the angle of a circular pattern";
+const PATTERN_SPACING: &str = "the spacing interpretation of a circular pattern";
 
 impl Out {
     pub(super) fn picked_sketches(&self) -> Vec<(FeatureId, Option<String>, SketchId)> {
@@ -114,7 +146,15 @@ impl Out {
         self.extrudes.profiles.differs.clone()
     }
 
+    #[cfg(test)]
     pub(super) fn notes(&self) -> Vec<LossNote> {
+        self.notes_with_configured(&[])
+    }
+
+    pub(super) fn notes_with_configured(
+        &self,
+        configured_unread: &[(FeatureId, &'static str)],
+    ) -> Vec<LossNote> {
         let mut notes = self.datums.notes();
         for (feature, points, instances) in &self.sketch_pattern_counts {
             let instances =
@@ -165,7 +205,8 @@ impl Out {
             notes.push(SldprtLossCode::DesignHoleBodyChainAssumed.note(format!(
                 "{feature}: the scope of the hole names its bodies by identifiers alone, which are \
                  kept as native text. Assumed: they run from the last feature that changed each \
-                 body back to the one that made it, and that one names the body"
+                 body back to the one that made it, that one names the body, and a mirror of \
+                 bodies between them joins its result to the body"
             )));
         }
         for feature in &self.hole_body_ids {
@@ -181,6 +222,13 @@ impl Out {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
                 "{feature}: no face that the hole made passes through some points of its \
                  position sketch; every point stays a position (EV-252)"
+            )));
+        }
+        for feature in &self.referenced_positions {
+            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
+                "{feature}: no face that the hole made passes through some points of its \
+                 position sketch, but the references of the file name its faces at as many \
+                 points as the sketch has. Assumed: every point is a position (EV-252)"
             )));
         }
         for feature in &self.free_positions {
@@ -212,6 +260,12 @@ impl Out {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
                 "{feature}: no copy face names a seed, so the copy identities name the seeds; \
                  the roster can lack seeds and can name features that are not seeds (DI-41)"
+            )));
+        }
+        for feature in &self.raised_wraps {
+            notes.push(SldprtLossCode::DesignWrapKindAssumed.note(format!(
+                "{feature}: the kind byte of the wrap is 0. Assumed: the wrap raises its sketch, \
+                 the one kind that the bytes 1 and 2 do not state"
             )));
         }
         for feature in &self.named_bodies {
@@ -249,6 +303,16 @@ impl Out {
                  stored point and direction stay native options"
             )));
         }
+        if !self.helix_frames.is_empty() {
+            let features = self.helix_frames.iter();
+            notes.push(SldprtLossCode::DesignHelixFrameAssumed.note(format!(
+                "{} helices have no curve in the solid: {}. Their turn words and their circle \
+                 give the axis, the radius and the hand. Assumed: the start angle turns from the \
+                 x axis of the sketch about its normal.",
+                self.helix_frames.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.extension_methods.is_empty() {
             notes.push(SldprtLossCode::DesignExtensionMethodAssumed.note(format!(
                 "{} surface extensions store no method that the decoder reads: {}. Assumed: one \
@@ -262,7 +326,8 @@ impl Out {
             notes.push(
                 SldprtLossCode::DesignFilletDistanceSideAssumed.note(format!(
                     "{} fillets have two distances and do not tell which face each lies on: {}. \
-                 Assumed: the first distance lies on the face whose loop runs with the edge.",
+                 Assumed: the first distance lies on the face whose loop runs with the edge, or on \
+                 the first faces of a face fillet.",
                     self.fillet_distances.len(),
                     NamedCount::of(&self.fillet_distances),
                 )),
@@ -292,6 +357,35 @@ impl Out {
                 "{} scales store center word 1, which is read as the model origin; the reading \
                  is assumed until stored parts settle it (EV-249): {}",
                 self.origin_centers.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.split_line_ways.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignSplitLineDirectionAssumed.note(format!(
+                "{} split lines state the direction of their projection by one byte: {}. Assumed: \
+                 the sketch is projected both ways along its normal where the byte is 0, and one \
+                 way where it is 1.",
+                self.split_line_ways.len(),
+                NamedCount::of(&self.split_line_ways),
+            )),
+            );
+        }
+        if !self.body_move_angles.is_empty() {
+            let features = self.body_move_angles.iter();
+            notes.push(SldprtLossCode::DesignBodyMoveAnglesDiffer.note(format!(
+                "the angles that {} body moves store do not make the transform that they store, \
+                 which the design states in place of turns: {}",
+                self.body_move_angles.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.body_mate_sides.is_empty() {
+            let features = self.body_mate_sides.iter();
+            notes.push(SldprtLossCode::DesignBodyMateSideAssumed.note(format!(
+                "{} body moves have a mate of which not exactly one entity is known to be on a \
+                 moved body. Assumed: the first entity of such a mate is on a moved body: {}",
+                self.body_mate_sides.len(),
                 NamedCount::of(features)
             )));
         }
@@ -366,6 +460,23 @@ impl Out {
                  they merge: {}",
                 self.sweep_merges.len(),
                 NamedCount::of(features)
+            )));
+        }
+        if !self.draft_pulls.is_empty() {
+            notes.push(SldprtLossCode::DesignDraftPullSenseAssumed.note(format!(
+                "{} drafts state the plane that gives their pull and no sense that the decoder \
+                 reads: {}. Assumed: the pull runs along the normal of the plane.",
+                self.draft_pulls.len(),
+                NamedCount::of(&self.draft_pulls),
+            )));
+        }
+        if !self.draft_edges.is_empty() {
+            let features = self.draft_edges.iter();
+            notes.push(SldprtLossCode::DesignDraftSideNative.note(format!(
+                "{} drafts take the faces beside their parting edges; the word of each edge, which \
+                 can state the side, is a native option: {}",
+                self.draft_edges.len(),
+                NamedCount::of(features),
             )));
         }
         if !self.draft_roles.is_empty() {
@@ -455,7 +566,7 @@ impl Out {
         let profiles = self
             .unread
             .iter()
-            .filter(|(_, operand)| *operand == "the profile of an extrude")
+            .filter(|(_, operand)| *operand == EXTRUDE_PROFILE)
             .map(|(feature, _)| feature.as_str().to_owned())
             .collect::<Vec<_>>();
         if !profiles.is_empty() {
@@ -464,33 +575,59 @@ impl Out {
                 NamedCount::of(profiles)
             )));
         }
-        let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
-        for (feature, operand) in &self.unread {
-            match operands.iter_mut().find(|(known, _)| known == operand) {
-                Some((_, features)) => features.push(feature),
-                None => operands.push((operand, vec![feature])),
-            }
-        }
-        for (operand, features) in &operands {
+        for (operand, features) in &by_operand(&self.unread) {
             let code = match *operand {
-                "the seeds of a pattern" => SldprtLossCode::DesignPatternSeedsUnread,
-                "the axis of a circular pattern" => SldprtLossCode::DesignPatternAxisUnread,
-                "the count of a pattern" => SldprtLossCode::DesignPatternCountUnread,
-                "the angle of a circular pattern" => SldprtLossCode::DesignPatternAngleUnread,
-                "the spacing interpretation of a circular pattern" => {
-                    SldprtLossCode::DesignPatternSpacingNative
-                }
+                PATTERN_SEEDS => SldprtLossCode::DesignPatternSeedsUnread,
+                PATTERN_AXIS => SldprtLossCode::DesignPatternAxisUnread,
+                PATTERN_COUNT => SldprtLossCode::DesignPatternCountUnread,
+                PATTERN_ANGLE => SldprtLossCode::DesignPatternAngleUnread,
+                PATTERN_SPACING => SldprtLossCode::DesignPatternSpacingNative,
                 _ => continue,
             };
             notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
         }
-        notes.extend(operand_note(&self.unread));
+        if !self.fill_patterns.is_empty() {
+            let features = self.fill_patterns.iter();
+            notes.push(SldprtLossCode::DesignPatternLayoutNative.note(format!(
+                "{} fill patterns keep their layout, and the seed that a pattern makes itself, as \
+                 native options: {}",
+                self.fill_patterns.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.deformations.is_empty() {
+            let features = self.deformations.iter();
+            notes.push(SldprtLossCode::DesignDeformationNative.note(format!(
+                "{} deforms and freeforms name the faces that they shape; the curves, points and \
+                 control values that state the new shape stay in the native records: {}",
+                self.deformations.len(),
+                NamedCount::of(features),
+            )));
+        }
+        notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
     }
 
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
         self.unread.clone()
     }
+
+    pub(super) fn table_pattern_unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
+        self.table_pattern_unread.clone()
+    }
+}
+
+pub(super) fn merge_unread(
+    base: &[(FeatureId, &'static str)],
+    extra: &[(FeatureId, &'static str)],
+) -> Vec<(FeatureId, &'static str)> {
+    let mut merged = base.to_vec();
+    for item in extra {
+        if !merged.contains(item) {
+            merged.push(item.clone());
+        }
+    }
+    merged
 }
 
 pub(super) fn adds_material(record: &records::Feature) -> bool {
@@ -500,7 +637,9 @@ pub(super) fn adds_material(record: &records::Feature) -> bool {
     )
 }
 
-pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+fn by_operand<'u>(
+    unread: &'u [(FeatureId, &'static str)],
+) -> Vec<(&'static str, Vec<&'u FeatureId>)> {
     let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
     for (feature, operand) in unread {
         match operands.iter_mut().find(|(known, _)| known == operand) {
@@ -508,7 +647,11 @@ pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossN
             None => operands.push((operand, vec![feature])),
         }
     }
-    let operands = operands
+    operands
+}
+
+pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+    let operands = by_operand(unread)
         .iter()
         .map(|(operand, features)| {
             let features = features.iter().map(|feature| feature.as_str().to_owned());
@@ -537,6 +680,14 @@ impl Reader<'_> {
         let unread = (self.feature.id.clone(), operand);
         if self.out.unread.last() != Some(&unread) {
             self.out.unread.push(unread);
+        }
+    }
+
+    fn table_pattern_unread(&mut self, operand: &'static str) {
+        self.unread(operand);
+        let unread = (self.feature.id.clone(), operand);
+        if !self.out.table_pattern_unread.contains(&unread) {
+            self.out.table_pattern_unread.push(unread);
         }
     }
 
@@ -629,6 +780,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             let free = !shown
                 && names.any(|name| {
                     let parameter = context.entries.owned(&feature.id, name);
+                    let parameter = parameter.filter(|own| !context.entries.repeats(own));
                     parameter.is_some_and(|parameter| {
                         let mut held = out.bound[bound..].iter().map(|(held, _)| held);
                         !((offset && name == "D1") || held.any(|held| held == parameter))

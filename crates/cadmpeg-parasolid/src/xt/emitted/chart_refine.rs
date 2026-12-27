@@ -25,6 +25,10 @@
 //! Where the supports touch, a chart point that lies on both supports within
 //! the tolerance stays where it is stored and takes the tangent of the
 //! circular arc through its neighbour.
+//!
+//! A contact track support is the track, not the pipe of its ball. The pipe
+//! continues past the contact on both sides, and a point beside the track
+//! leaves the pipe by only the square of its offset.
 
 use crate::xt::emitted::blend_fit::BlendGeometry;
 use crate::xt::emitted::evaluate;
@@ -43,7 +47,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 /// resolution (spec §7.2).
 pub(crate) const REFINED_CHORD_TOLERANCE_MM: f64 =
     crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
-const REFINED_CHORD_LIMIT_MM: f64 = 1.0e-3;
+pub(crate) const REFINED_CHORD_LIMIT_MM: f64 = 1.0e-3;
 /// Distance between successive Newton iterates at which a point has converged,
 /// where the rounding of the point is smaller.
 const NEWTON_STEP_TOLERANCE_MM: f64 = 1.0e-11;
@@ -62,6 +66,25 @@ const NON_MIDPOINT_CHECK_FRACTIONS: [f64; 6] = [0.125, 0.25, 0.375, 0.625, 0.75,
 pub(crate) struct RefinedChart {
     pub(crate) curve: NurbsCurve,
     pub(crate) chord_error_mm: f64,
+    /// The parameter of each stored point that lies off the intersection by
+    /// more than [`REFINED_CHORD_TOLERANCE_MM`], and its distance from the
+    /// refined chart, millimetres.
+    pub(crate) left_points: Vec<(f64, f64)>,
+}
+
+impl RefinedChart {
+    /// The largest distance of a stored point with a parameter in `range` from
+    /// the refined chart. It is zero where each lies on the intersection.
+    ///
+    /// The stored points are on the native curve, so a larger distance shows
+    /// that a decoded support is not the native one there.
+    pub(crate) fn departure_from_stored(&self, range: [f64; 2]) -> f64 {
+        let [low, high] = [range[0].min(range[1]), range[0].max(range[1])];
+        self.left_points
+            .iter()
+            .filter(|(parameter, _)| (low..=high).contains(parameter))
+            .fold(0.0, |largest, (_, distance)| largest.max(*distance))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -235,6 +258,7 @@ fn refine_with(
     }
     let mut stored = Vec::with_capacity(points.len());
     let mut stored_seeds = Vec::with_capacity(points.len());
+    let mut left_points = Vec::new();
     for (index, point) in points.iter().enumerate() {
         let parameter = *knots.get(index + 1)?;
         let before = (*refiner.seeds.borrow(), *refiner.span_hints.borrow());
@@ -256,6 +280,7 @@ fn refine_with(
                 *refiner.span_hints.borrow_mut() = after.1;
             }
         }
+        let stored_point = point.get();
         let (point, tangent) = match projected {
             Some((point, tangent)) => (point, Some(tangent)),
             None if point_within_supports(refiner, point.get(), REFINED_CHORD_TOLERANCE_MM)? => {
@@ -263,6 +288,10 @@ fn refine_with(
             }
             None => return None,
         };
+        let distance = stored_point.distance(point);
+        if distance > REFINED_CHORD_TOLERANCE_MM {
+            left_points.push((parameter, distance));
+        }
         stored.push((parameter, point, tangent));
         stored_seeds.push(*refiner.seeds.borrow());
     }
@@ -358,6 +387,7 @@ fn refine_with(
     Some(RefinedChart {
         curve,
         chord_error_mm,
+        left_points,
     })
 }
 
@@ -447,7 +477,7 @@ fn first_point_within_supports(
     for (slot, support) in refiner.supports.into_iter().enumerate() {
         let (foot, normal) = match support {
             Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
-            Support::Track(blend, _) => blend.pipe_foot(point)?,
+            Support::Track(blend, side) => track_foot(blend, side, point)?,
         };
         if matches!(
             support,
@@ -512,13 +542,25 @@ fn point_within_supports(refiner: &Refiner<'_, '_>, point: Point3, tolerance: f6
     for (slot, support) in refiner.supports.into_iter().enumerate() {
         let (foot, _) = match support {
             Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
-            Support::Track(blend, _) => blend.pipe_foot(point)?,
+            Support::Track(blend, side) => track_foot(blend, side, point)?,
         };
         if foot.distance(point) > tolerance {
             return Some(false);
         }
     }
     Some(true)
+}
+
+/// The point of the contact track of side `side` nearest `point`, or the foot
+/// on the ball's pipe where the track has no solution.
+fn track_foot(
+    blend: &BlendGeometry<'_, '_>,
+    side: usize,
+    point: Point3,
+) -> Option<(Point3, Vector3)> {
+    blend
+        .track_point(side, point)
+        .or_else(|| blend.pipe_foot(point))
 }
 
 fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
@@ -756,6 +798,7 @@ fn support_foot(
                 point,
                 seed,
                 &mut span_hint,
+                evaluate::CollapsedNormal::AlongFoot,
             );
             refiner.span_hints.borrow_mut()[slot] = span_hint;
             match outcome {

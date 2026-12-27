@@ -19,15 +19,18 @@ use cadmpeg_ir::topology::owners::BodyOwners;
 
 use crate::face_family::{FaceFamilies, FaceFamily, FaceGroup};
 use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, parse_vertex_table};
-use crate::families::standard::point_run::{self, parse_count, Plane};
-use crate::families::standard::topology::{EdgeRow, TrimRecord};
-use crate::families::standard::trim_packet::{handle_width, read_handle};
+use crate::families::standard::point_run;
+use crate::families::standard::point_run::Plane;
+use crate::families::standard::topology::EdgeRow;
 use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
+use crate::trim_packet::TrimRecord;
+use crate::trim_packet::{handle_width, read_handle};
 use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
+use crate::wire::bytes::parse_count;
 
 struct FaceRun {
     face_start: usize,
@@ -86,9 +89,16 @@ pub(crate) fn attach(
                 paired.push((&run.run, Some(rows)));
             } else {
                 let stored = row_bits(rows);
+                let all_tables = tables.is_from_main().then(|| tables.tables());
                 paired.extend(runs.iter().map(|run| {
-                    let reads_table = holds_most_vertices(&stored, run);
-                    (&run.run, reads_table.then_some(rows))
+                    let chosen = if holds_most_vertices(&stored, run) {
+                        Some(rows)
+                    } else {
+                        all_tables
+                            .filter(|all| all.len() > 1)
+                            .and_then(|all| select_table(run, all).map(|i| all[i].rows.as_slice()))
+                    };
+                    (&run.run, chosen)
                 }));
             }
             let foreign: usize = paired
@@ -1529,15 +1539,10 @@ mod tests {
         let region = cadmpeg_ir::ids::RegionId::mint("catia:standard:region#0").expect("id");
         let shell = cadmpeg_ir::ids::ShellId::mint("catia:standard:shell#0").expect("id");
         let surface = cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("id");
-        ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            id: body.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(cadmpeg_ir::topology::Body::new(
+            body.clone(),
+            cadmpeg_ir::topology::BodyKind::Solid,
+        ));
         ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
             region.clone(),
             body,
@@ -1550,16 +1555,13 @@ mod tests {
         for ordinal in 0..count {
             let face = cadmpeg_ir::ids::FaceId::mint(format!("catia:standard:face#{ordinal}"))
                 .expect("id");
-            ir.geometry.faces.push(cadmpeg_ir::topology::Face {
-                id: face.clone(),
-                shell: shell.clone(),
-                surface: surface.clone(),
-                sense: cadmpeg_ir::topology::Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::Unspecified { loops: Vec::new() },
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
+                face.clone(),
+                shell.clone(),
+                surface.clone(),
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::Unspecified { loops: Vec::new() },
+            ));
             families
                 .record_standard(face, ordinal)
                 .expect("standard face ordinal");
@@ -2176,5 +2178,50 @@ mod tests {
             ]
         );
         assert_eq!(decoded.ir.model.appearance_bindings.len(), 2 * FACE_COUNT);
+    }
+
+    #[test]
+    fn multi_run_falls_back_to_counted_table_when_one_wide_table_covers_another_run() {
+        let first = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+        let second = [[100.0, 0.0, 0.0], [110.0, 0.0, 0.0], [100.0, 10.0, 0.0]];
+        let unmatched = [[500.0, 0.0, 0.0], [510.0, 0.0, 0.0], [500.0, 10.0, 0.0]];
+
+        let mut main = mode1(&first);
+        main.extend_from_slice(&spine(&[triangle([0, 1, 2])], None, &first));
+        main.extend_from_slice(&counted_mode1(&second));
+        main.extend_from_slice(&spine(&[triangle([0, 1, 2])], None, &second));
+
+        let mut ir = CadIr::empty();
+        let mut body = report();
+        attach(
+            &VisualizationTables::select(&main, Some(&main)),
+            &main,
+            &mut ir,
+            &mut body,
+            &crate::face_family::FaceFamilies::default(),
+        );
+        assert!(body.losses.is_empty(), "{:?}", body.losses);
+        assert_eq!(ir.model.tessellations.len(), 2);
+        assert!(ir.model.tessellations[1]
+            .vertices()
+            .iter()
+            .any(|point| point.x == 110.0 && point.y == 0.0 && point.z == 0.0));
+
+        // A third run matching neither the wide table nor any counted table is omitted and charged.
+        main.extend_from_slice(&spine(&[triangle([0, 1, 2])], None, &unmatched));
+        let mut ir_unmatched = CadIr::empty();
+        let mut unmatched_body = report();
+        attach(
+            &VisualizationTables::select(&main, Some(&main)),
+            &main,
+            &mut ir_unmatched,
+            &mut unmatched_body,
+            &crate::face_family::FaceFamilies::default(),
+        );
+        assert_eq!(ir_unmatched.model.tessellations.len(), 2);
+        assert!(unmatched_body
+            .losses
+            .iter()
+            .any(|loss| loss.code == CatiaLossCode::GeometryDisplayMeshFacesUnmapped.kind()));
     }
 }

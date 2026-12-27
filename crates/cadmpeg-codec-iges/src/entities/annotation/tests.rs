@@ -20,7 +20,9 @@ use crate::test_support::test_drawing_and_trimming::{
     dimension_forms_file_with_note_form, inverted_sectioned_area_file,
     out_of_table_sectioned_area_pattern_file, symbol_and_sectioned_area_file,
 };
-use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
+use crate::test_support::test_owned::{
+    owned_test_file, owned_test_file_with_global, OwnedTestEntity,
+};
 use crate::test_support::test_solids_and_structure::test_annotation_variants::out_of_table_annotation_font_values_file;
 use crate::test_support::test_solids_and_structure::{
     defaulted_new_general_note_file, malformed_general_note_parameter_types_file,
@@ -84,7 +86,7 @@ fn malformed_flag_note_width_sum_refuses_without_overflow() {
             values.len(),
             values
                 .into_iter()
-                .map(|value| Token { value, span: 0..0 })
+                .map(|value| Token::from_test(value, 0..0))
                 .collect(),
             Vec::new(),
         )
@@ -316,11 +318,9 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
         let mut ir = CadIr::empty();
         for (sequence, z) in [(1, 0.0), (3, 0.0)] {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(format!("iges:model:curve#D{sequence}"))
-                    .expect("identity grammar"),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            ir.geometry.curves.push(Curve::new(
+                CurveId::mint(format!("iges:model:curve#D{sequence}")).expect("identity grammar"),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                     cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                         Point3::new(0.0, 0.0, z),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -329,8 +329,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
         }
         let pattern_plane = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
         assert!(sectioned_area_curves_coplanar(
@@ -411,7 +410,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
             record_values.len(),
             record_values
                 .into_iter()
-                .map(|value| Token { value, span: 0..0 })
+                .map(|value| Token::from_test(value, 0..0))
                 .collect(),
             Vec::new(),
         );
@@ -524,4 +523,54 @@ fn decode_type230_form1_preserves_inverted_crosshatching() {
         "iges:entity:directory#1"
     );
     assert_lossless(&result);
+}
+
+#[test]
+fn type212_with_valid_noncanonical_use_flag_retains_note_and_refuses_undefined_flag() {
+    for status in ["00000000", "00000200"] {
+        let bytes = owned_test_file(&[OwnedTestEntity::new(
+            212,
+            0,
+            "NOTE",
+            status,
+            "212,1,4,20.0,4.0,1,1.5707963267948966,0.0,0,0,0.0,0.0,0.0,4HTEST;",
+        )]);
+        let result = decode(bytes);
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::EntityNotProjected),
+            0,
+            "status={status}: {:#?}",
+            result.report().losses
+        );
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::DirectoryMetadataNoncanonical),
+            1,
+            "status={status}: {:#?}",
+            result.report().losses
+        );
+        assert_eq!(iges_arena(&result, "annotations").len(), 1);
+        assert_eq!(result.ir().model.pmi.len(), 1);
+    }
+
+    // Undefined use flag (06 in IGES 4.0) remains refused
+    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
+    let invalid = decode(owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            212,
+            0,
+            "NOTE",
+            "00000600",
+            "212,1,4,20.0,4.0,1,1.5707963267948966,0.0,0,0,0.0,0.0,0.0,4HTEST;",
+        )],
+        global_v4,
+    ));
+    assert!(
+        invalid.report().losses.iter().any(|loss| {
+            loss.message
+                .contains("Entity Use Flag 06 is outside the effective specification family")
+        }),
+        "{:#?}",
+        invalid.report().losses
+    );
+    assert!(invalid.ir().model.pmi.is_empty());
 }

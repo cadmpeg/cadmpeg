@@ -128,7 +128,8 @@ fn component_rows_place_external_children_under_the_root() {
         1
     );
     assert!(loss_messages(&result, CreoLossCode::AssemblyMemberTableIncomplete).is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -169,7 +170,8 @@ fn config_names_record_occurrence_configurations_without_renaming_components() {
         ["2 component occurrence(s) carry a ConfigName attribute; \
              it is read as the prototype's family-table configuration name"]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

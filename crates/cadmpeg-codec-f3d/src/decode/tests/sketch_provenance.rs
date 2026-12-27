@@ -256,3 +256,50 @@ fn derived_only_annotations_keep_planar_z_noise_endpoint_marks() {
         );
     }
 }
+
+#[test]
+fn a_translation_in_a_325_byte_placement_frame_charges_its_assumed_unit() {
+    let matrix = |x: f64| {
+        [
+            [1.0, 0.0, 0.0, x],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap()
+    };
+    let entity = SketchEntityId::mint("f3d:model:sketch-entity#30").unwrap();
+    for (form, projected, expected) in [
+        (DesignSketchFrameForm::ScopeLegacy325(matrix(2.5)), true, 1),
+        (DesignSketchFrameForm::ScopeLegacy325(matrix(2.5)), false, 0),
+        (DesignSketchFrameForm::ScopeLegacy325(matrix(0.0)), true, 0),
+        (DesignSketchFrameForm::ScopeLegacy305(matrix(2.5)), true, 0),
+        (DesignSketchFrameForm::ScopeExplicit(matrix(2.5)), true, 0),
+    ] {
+        let native = F3dNative {
+            design_sketch_placements: vec![DesignSketchPlacement {
+                frame: DesignSketchFrame::new(600, form).unwrap(),
+                ..placement(20)
+            }],
+            sketch_points: vec![point()],
+            ..F3dNative::default()
+        };
+        let mut sketches = one_entity_sketches(&native, &entity, &native.sketch_points[0].id);
+        sketches.planar[0].native_ref =
+            projected.then(|| native.design_sketch_placements[0].id.clone());
+        let mut report =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ));
+        crate::decode::report_design_projection_gaps(&mut report, &native, &sketches).unwrap();
+        let code = crate::loss::F3dLossCode::SketchPlacementUnitAssumed.kind();
+        let charged = report
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .count();
+        assert_eq!(charged, expected);
+    }
+}

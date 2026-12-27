@@ -22,10 +22,10 @@ use cadmpeg_ir::{
 
 use crate::design::{PmDcExpression, PmDcExpressionKind, PmDcParameter, PmDcUnit, PmDcUnitKind};
 use crate::feature::{
-    PmDcEntityStyleLink, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureTerminator, PmDcKernelEntityLink, PmDcPatternFeature,
-    PmDcWorkPlane,
+    PmDcEntityStyleLink, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureTerminator, PmDcKernelEntityLink, PmDcPatternFeature, PmDcWorkPlane,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::sketch::{
     PmDcDirection, PmDcSketch, PmDcSketchConstraint, PmDcSketchConstraintKind, PmDcSketchEntity,
     PmDcSketchEntityKind, PmDcTransform, PointTail,
@@ -128,6 +128,7 @@ const ARENAS: &[&str] = &[
 const OPTIONAL_ARENAS: &[&str] = &[
     "component_instances",
     "database_references",
+    "pm_dc_sketch_block_definitions",
     "pm_dc_spatial_sketches",
     "pm_dc_spatial_sketch_arcs",
     "pm_dc_spatial_sketch_constraints",
@@ -496,6 +497,29 @@ fn validate_sketches(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
     check_records(
         findings,
         stored,
+        "sketch-block-definition",
+        &data.pm_dc_sketch_block_definitions,
+        |definition, references| {
+            references.extend([
+                definition.header.next,
+                definition.header.context,
+                definition.transform,
+                definition.direction,
+                definition.insertion,
+            ]);
+            for list in [
+                &definition.entities,
+                &definition.auxiliary,
+                &definition.instances,
+            ] {
+                references.extend(list.references());
+            }
+        },
+        |_| true,
+    );
+    check_records(
+        findings,
+        stored,
         "sketch-entity",
         &data.pm_dc_sketch_entities,
         add_entity_references,
@@ -540,19 +564,7 @@ fn validate_sketches(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
 }
 
 fn validate_point_tails(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut Vec<Finding>) {
-    let entities = data
-        .pm_dc_sketch_entities
-        .iter()
-        .map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let entities = crate::record_identity::record_index(&data.pm_dc_sketch_entities);
     for entity in &data.pm_dc_sketch_entities {
         if !entity.tail_matches_version() {
             findings.push(finding(
@@ -572,7 +584,7 @@ fn validate_point_tails(data: &NativeData, stored: &StoredTypes<'_>, findings: &
         let resolves = paired.operands().iter().all(|reference| {
             reference
                 .record_ordinal()
-                .and_then(|ordinal| entities.get(&(token, ordinal)))
+                .and_then(|ordinal| *entities.get(&(token, ordinal))?)
                 .is_some_and(|operand| {
                     operand.identity.type_id.as_str()
                         == crate::pmdc::type_id_string(operand.kind.record_type_id())
@@ -693,30 +705,9 @@ fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
         },
         |_| true,
     );
-    let properties_by_record = data
-        .pm_dc_feature_properties
-        .iter()
-        .map(|property| {
-            (
-                (
-                    property.identity.segment_token.as_str(),
-                    property.identity.record_ordinal,
-                ),
-                property,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let properties_by_record = crate::record_identity::record_index(&data.pm_dc_feature_properties);
     let selection_list_type = crate::pmdc::type_id_string(crate::feature::SELECTION_LIST_TYPE);
-    let kernel_links =
-        cadmpeg_core::decode::unique_index(data.pm_dc_kernel_entity_links.iter().map(|link| {
-            (
-                (
-                    link.identity.segment_token.as_str(),
-                    link.identity.record_ordinal,
-                ),
-                link,
-            )
-        }));
+    let kernel_links = crate::record_identity::record_index(&data.pm_dc_kernel_entity_links);
     let dimension_type = crate::pmdc::type_id_string(crate::feature::revolve::DIMENSION_TYPE);
     check_records(
         findings,
@@ -744,9 +735,7 @@ fn validate_features(data: &NativeData, stored: &StoredTypes<'_>, findings: &mut
     for property in &data.pm_dc_feature_properties {
         let type_at = |ordinal| stored.type_at(property.identity.segment_token.as_str(), ordinal);
         if !face_property_is_admitted(property, |ordinal| {
-            properties_by_record
-                .get(&(property.identity.segment_token.as_str(), ordinal))
-                .copied()
+            *properties_by_record.get(&(property.identity.segment_token.as_str(), ordinal))?
         }) {
             findings.push(finding(
                 Check::NativeLinks,
@@ -1407,6 +1396,7 @@ struct NativeData {
     pm_dc_model_roots: Vec<crate::design::scope::PmDcModelRoot>,
     design_record_issues: Vec<RecordIssue>,
     pm_dc_sketches: Vec<PmDcSketch>,
+    pm_dc_sketch_block_definitions: Vec<crate::sketch::block::PmDcBlockDefinition>,
     pm_dc_spatial_sketches: Vec<crate::sketch::spatial::Record>,
     pm_dc_spatial_sketch_arcs: Vec<crate::sketch::spatial::LocatedArc>,
     pm_dc_spatial_sketch_constraints: Vec<crate::sketch::spatial::LocatedConstraint>,
@@ -1506,6 +1496,8 @@ impl NativeData {
             pm_dc_model_roots: namespace.arena_as_for_decode(ctx, "pm_dc_model_roots")?,
             design_record_issues: namespace.arena_as_for_decode(ctx, "design_record_issues")?,
             pm_dc_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_sketches")?,
+            pm_dc_sketch_block_definitions: namespace
+                .arena_as_for_decode(ctx, "pm_dc_sketch_block_definitions")?,
             pm_dc_spatial_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_spatial_sketches")?,
             pm_dc_spatial_sketch_arcs: namespace
                 .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_arcs")?,
@@ -2307,13 +2299,12 @@ fn validate_assembly(
 const META_HEADER_REGISTRY_MAJOR: usize = 5;
 
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
-    let mut entries = HashMap::<&str, usize>::new();
-    for entry in &data.registry {
-        *entries.entry(entry.segment_id.as_str()).or_default() += 1;
-    }
+    let unique_segments = cadmpeg_core::decode::unique_keys(
+        data.registry.iter().map(|entry| entry.segment_id.as_str()),
+    );
     data.metadata
         .iter()
-        .filter(|meta| entries.get(meta.segment_id.as_str()) == Some(&1))
+        .filter(|meta| unique_segments.contains(meta.segment_id.as_str()))
         .map(|meta| {
             let [major, _] = meta.header_values[META_HEADER_REGISTRY_MAJOR].to_le_bytes();
             (meta.token.as_str(), major)
@@ -2412,12 +2403,13 @@ fn unique<T: Eq + std::hash::Hash>(
 
 fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
     Finding {
-        related: Vec::new(),
-        check,
-        rule: cadmpeg_ir::rule_name!("inventor/validate.native-records"),
-        severity: Severity::Error,
-        message,
         entity,
+        ..Finding::new(
+            check,
+            cadmpeg_ir::rule_name!("inventor/validate.native-records"),
+            Severity::Error,
+            message,
+        )
     }
 }
 
@@ -2605,6 +2597,7 @@ impl NativeData {
             pm_dc_model_roots: Vec::new(),
             design_record_issues: Vec::new(),
             pm_dc_sketches: Vec::new(),
+            pm_dc_sketch_block_definitions: Vec::new(),
             pm_dc_sketch_entities: Vec::new(),
             pm_dc_sketch_constraints: Vec::new(),
             pm_dc_transforms: Vec::new(),

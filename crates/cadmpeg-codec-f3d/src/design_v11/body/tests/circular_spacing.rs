@@ -392,21 +392,12 @@ fn work_axis(x: f64, z: f64) -> DesignParameterScope {
 }
 
 fn sketch_in(id: cadmpeg_ir::design::ids::SketchId, frame: FrameValue) -> Sketch {
-    Sketch {
+    Sketch::new(
         id,
-        owner: crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::WorkAxis, 470)),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction::new(Vec::new(), Some(frame)))),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
-    }
+        crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::WorkAxis, 470)),
+        SketchPlane::Placed(Box::new(Construction::new(Vec::new(), Some(frame)))),
+        SketchSolve::new(cadmpeg_ir::design::evaluation::EvaluationStatus::Current),
+    )
 }
 
 fn named_axis(x: f64, z: f64, identity: u64, curve: Option<u64>, own: (f64, f64)) -> Stated {
@@ -576,5 +567,60 @@ fn a_face_axis_within_the_linear_tolerance_is_the_axis_selection() {
         let (stated, _) = axis_input(6, Some(surface));
         assert_eq!(stated.lost("the selection of the axis"), !agrees);
         assert_eq!(axis(&stated).inputs[0].reversed, agrees.then_some(false));
+    }
+}
+
+#[test]
+fn a_pattern_count_binds_one_owner_parameter_before_comparing_values() {
+    for (values, bound) in [
+        (vec![6], true),
+        (vec![5], false),
+        (vec![5, 6], false),
+        (vec![6, 5], false),
+        (vec![6, 6], false),
+        (vec![], false),
+    ] {
+        let scope = circular_with(6, std::f64::consts::TAU, Some((false, vec![])), false);
+        let record = scope
+            .circular_pattern_construction()
+            .unwrap()
+            .count_record_index;
+        let mut document =
+            Document::new([scope]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)]);
+        for value in &values {
+            document = place_last_parameter(
+                document.parameter("Count", ValueKind::Integer, ParameterValue::Integer(*value)),
+                record,
+                6.0,
+            );
+        }
+        let id = document
+            .parameters
+            .first()
+            .map(|parameter| parameter.id.clone());
+        let stated = document.stated();
+        assert_eq!(
+            stated
+                .losses
+                .iter()
+                .filter(|loss| { loss.code == F3dLossCode::FeatureParameterValueUnbound.kind() })
+                .count(),
+            usize::from(!bound && !values.is_empty())
+        );
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("expected a pattern")
+        };
+        let PatternLayout::Circular(layout) = pattern.layout else {
+            panic!("expected a circular layout")
+        };
+        let Spacing::Span { count, .. } = layout.angular.spacing else {
+            panic!("expected a span")
+        };
+        let expected = if bound {
+            Dimension::Parameter(id.unwrap())
+        } else {
+            Dimension::Literal(6)
+        };
+        assert_eq!(count, Some(expected));
     }
 }

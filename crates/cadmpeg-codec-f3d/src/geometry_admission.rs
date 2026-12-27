@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::surface_curves::SpringLayout;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -45,11 +46,12 @@ impl Note {
                 } else {
                     "its parameter is its vertex's projection onto the line"
                 };
-                F3dLossCode::LineEndpointOffCarrier
-                    .note(format!("Edge {key} endpoint {end} is off its line carrier; {parameter}"))
+                F3dLossCode::LineEndpointOffCarrier.note(format!(
+                    "Edge {key} endpoint {end} is off its line carrier; {parameter}"
+                ))
             }
             Self::SupportChart { side, .. } => F3dLossCode::ProceduralSupportChartUnresolved.note(
-                format!("Curve {key} support side {side} retains its native support fields without a neutral surface chart"),
+                cadmpeg_asm::brep::loss::unmapped_support_chart_message(key, *side),
             ),
             Self::SpringPcurve { .. } => F3dLossCode::SpringSupportPcurveUnresolved.note(format!(
                 "Curve {key} retains native support pcurves whose endpoint relation is unresolved"
@@ -153,7 +155,7 @@ pub(crate) fn support_notes(curve: &cadmpeg_ir::geometry::ProceduralCurve, notes
     }
 }
 
-fn check_spring_candidate(
+pub(crate) fn check_spring_candidate(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
     slot: usize,
@@ -163,7 +165,7 @@ fn check_spring_candidate(
     let ProceduralCurveDefinition::Spring(spring) = curve.definition() else {
         return Ok(None);
     };
-    let sides = cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+    let sides = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
         ctx,
         index,
         owner,
@@ -195,10 +197,7 @@ pub(crate) fn spring_supports(
     let mut owners = FastMap::default();
     for curve in &ir.geometry.curves {
         if let Some(construction) = curve.geometry.procedural_construction() {
-            owners
-                .entry(construction)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(curve));
+            cadmpeg_core::decode::insert_unique(&mut owners, construction, curve);
         }
     }
     let mut candidates = Vec::new();
@@ -238,32 +237,15 @@ pub(crate) fn project_line_endpoints(
 }
 
 fn project_edges(ir: &mut CadIr) -> Result<Vec<Projection>, CodecError> {
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .filter_map(|curve| line(curve).map(|line| (curve.id.as_str(), line)))
-        .collect::<FastMap<_, _>>();
-    let vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| (vertex.id.as_str(), vertex))
-        .collect::<FastMap<_, _>>();
-    let points = ir
-        .geometry
-        .points
-        .iter()
-        .map(|point| (point.id.as_str(), point))
-        .collect::<FastMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let linear = ir.tolerances.linear.get();
     let project_one = |edge: &cadmpeg_ir::topology::Edge| {
-        let line = edge.curve().and_then(|id| curves.get(id.as_str()).copied());
+        let line = (edge.curve()).and_then(|id| line(records.curves(id.as_str())?));
         let ends = edge.ends.as_ref().map(|ends| {
             [&ends.start, &ends.end].map(|id| {
-                vertices
-                    .get(id.as_str())
-                    .map(|vertex| (*vertex, points.get(vertex.point.as_str()).copied()))
+                records
+                    .vertices(id.as_str())
+                    .map(|vertex| (vertex, records.points(vertex.point.as_str())))
             })
         });
         compute_edge_projection(edge, linear, line, ends.unwrap_or_default())
@@ -305,7 +287,7 @@ pub(crate) type End<'a> = Option<(
 /// not the vertex, misses (CADIR §2.3).
 const OFF_RANGE_FACTOR: f64 = 2.0;
 
-fn compute_edge_projection(
+pub(crate) fn compute_edge_projection(
     edge: &cadmpeg_ir::topology::Edge,
     linear: f64,
     line: Option<&cadmpeg_ir::geometry::analytic::LineCurve>,
@@ -367,21 +349,6 @@ fn compute_edge_projection(
             }),
     );
     (Some(parameters), out)
-}
-
-pub(crate) fn project_edge(
-    edge: &mut cadmpeg_ir::topology::Edge,
-    linear: f64,
-    line: Option<&cadmpeg_ir::geometry::analytic::LineCurve>,
-    ends: [End<'_>; 2],
-) -> Result<Projection, CodecError> {
-    let (parameters, out) = compute_edge_projection(edge, linear, line, ends);
-    if let Some(parameters) = parameters {
-        edge.carrier =
-            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(parameters))
-                .map_err(CodecError::malformed)?;
-    }
-    Ok(out)
 }
 
 pub(crate) fn record_projected(coverage: &mut cadmpeg_ir::report::decode::Coverage, count: usize) {

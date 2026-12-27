@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact surface extend, offset, boundary and stitch operation scopes.
 
+use super::shared_frames::{marked_reference_run, zeros_in, MARKED_REFERENCE_LEN};
 use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_fixed_scalar;
@@ -115,8 +116,7 @@ fn surface_extend_method(
     let at = |offset: usize| start.checked_add(offset);
     let all_zero = |from: Option<usize>, to: Option<usize>| {
         from.zip(to)
-            .and_then(|(from, to)| bytes.get(from..to))
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+            .is_some_and(|(from, to)| zeros_in(bytes, from..to))
     };
     let names_distance = |offset: Option<usize>| {
         offset.and_then(|offset| marked_record_reference(bytes, offset))
@@ -140,7 +140,6 @@ fn surface_extend_method(
     Some((View::u32_le_at(bytes, method)?, u64_from_index(method)))
 }
 
-const MARKED_REFERENCE_LEN: usize = 11;
 const U32_LEN: usize = 4;
 
 pub(super) fn exact_surface_untrim_operation(
@@ -210,7 +209,7 @@ pub(super) fn exact_surface_untrim_operation(
             "SurfaceUntrim {} reads the uniquely closed unpadded reference runs as the same loop-removal frame (DR-600).", scope.id
         )));
     }
-    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at)? else {
+    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at) else {
         return Ok(None);
     };
     if identity.as_str() != "00000000-0000-0000-0000-000000000000" {
@@ -240,23 +239,11 @@ fn surface_untrim_frame<'a>(
     let bytes = bytes.get(..prefix_end)?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let count_at = start.checked_add(untrim::LOOP_GROUP_COUNT)?;
-    if bytes
-        .get(start.checked_add(untrim::ZERO_RUN)?..count_at)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
+    if !zeros_in(bytes, start.checked_add(untrim::ZERO_RUN)?..count_at) {
         return None;
     }
     let mut view = View::over_retained(bytes.get(count_at..)?);
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), MARKED_REFERENCE_LEN)?.get();
-    let groups = view.take(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
-    if groups
-        .chunks_exact(MARKED_REFERENCE_LEN)
-        .any(|chunk| marked_record_reference(chunk, 0).is_none())
-    {
-        return None;
-    }
+    let groups = marked_reference_run(&mut view)?;
     let mut cursor = count_at.checked_add(view.position())?;
     let extension_record_index = marked_record_reference(bytes, cursor)?;
     cursor = cursor.checked_add(MARKED_REFERENCE_LEN)?;

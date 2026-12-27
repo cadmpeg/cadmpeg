@@ -142,7 +142,7 @@ pub(crate) struct IntersectionEntityStarts {
     pub(crate) procedural_curves: usize,
 }
 
-type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 #[derive(Default)]
 pub(crate) struct IntersectionIncidenceIndex {
@@ -506,7 +506,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+    type FastMap<K, V> =
+        std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
     if serialized.is_empty() {
         return Ok(());
     }
@@ -1722,19 +1723,23 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
         let mut cursor = 0_usize;
         let workers = workers.max(1);
         let batch_cap = workers.max(16);
-        if workers > 1 && tasks.len() >= 2 {
+        if workers > 1 && tasks.len() >= 8 {
             let projections = Projections::current();
             while cursor < tasks.len() && geometry_budget.remaining() >= lane_work {
-                let Some(frozen) = geometry_budget.frozen_blend_frame_cache() else {
-                    break;
-                };
                 let end = cursor
                     .checked_add(batch_cap)
                     .map_or(tasks.len(), |end| end.min(tasks.len()));
                 let batch = &tasks[cursor..end];
+                if batch.len() < 4 {
+                    break;
+                }
+                let Some(frozen) = geometry_budget.frozen_blend_frame_cache() else {
+                    break;
+                };
+                let batch_workers = workers.min(batch.len() / 2).max(1);
                 let mut fork_iter = geometry_budget
                     .ctx
-                    .fork_each(workers, batch, |fork, task| {
+                    .fork_each(batch_workers, batch, |fork, task| {
                         let (_, _, serialized, context, owner) = task;
                         let work = GeometryWorkBudget::forked(fork, lane_work, &frozen);
                         let (reaches, unverified_lane) =
@@ -2660,8 +2665,7 @@ fn exact_boundary_pcurve_with_index(
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = carrier.geometry.solved() else {
         return Ok(None);
     };
-    let Some(domain) = surface_parameter_domain_with_index(index, surface, geometry_budget.ctx)?
-    else {
+    let Some(domain) = surface_parameter_domain_with_index(index, surface) else {
         return Ok(None);
     };
     let axes = domain;
@@ -4428,28 +4432,14 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
                 .map(|parameter| parameter.map(FinitePoint2::get))
         }
         None => {
-            if let Some(parameters) =
-                super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )?
-            {
-                return Ok(Some(parameters));
-            }
-            if let Some(parameters) =
-                super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )?
-            {
+            if let Some(parameters) = super::swept::swept_surface_parameters_with_index_and_budget(
+                index,
+                surface,
+                point,
+                seed,
+                tolerance,
+                geometry_budget,
+            )? {
                 return Ok(Some(parameters));
             }
             let offset = match seed {
@@ -4813,15 +4803,13 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
             .derived(&procedural_id, "definition")
             .map_err(cadmpeg_core::CodecError::from)?;
 
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Procedural {
                 construction: procedural_id.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
 
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
     }
@@ -5048,45 +5036,6 @@ pub(crate) fn pcurve_endpoint_check_with_index_and_budget(
     )
 }
 
-pub(crate) fn pcurve_ends_need_blend_spine_tolerance(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    edge_id: &EdgeId,
-    surface_id: &SurfaceId,
-    geometry: &PcurveGeometry,
-    parameter_range: Option<[f64; 2]>,
-    fit_tolerance: Option<f64>,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let without_spine = fit_tolerance.map_or(LINEAR_RESOLUTION_MM, |tolerance| {
-        tolerance.max(LINEAR_RESOLUTION_MM)
-    });
-    let with_spine = blend_spine_cache_fit_tolerance_with_index(index, surface_id, without_spine);
-    if with_spine <= without_spine {
-        return Ok(false);
-    }
-    let Some(coincident_surface) = pcurve_surface_endpoints_with_index_and_budget(
-        index,
-        surface_id,
-        geometry,
-        parameter_range,
-        geometry_budget,
-    )?
-    else {
-        return Ok(false);
-    };
-    Ok(pcurve_matches_edge_endpoints_with_index(
-        index,
-        edge_id,
-        coincident_surface,
-        Some(with_spine),
-    )? && !pcurve_matches_edge_endpoints_with_index(
-        index,
-        edge_id,
-        coincident_surface,
-        Some(without_spine),
-    )?)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DeferredFinPcurve {
     pub(crate) coedge: CoedgeId,
@@ -5095,6 +5044,8 @@ pub(crate) struct DeferredFinPcurve {
     pub(crate) pcurve: PcurveId,
     pub(crate) witness_range: Option<[f64; 2]>,
     pub(crate) use_range: Option<[f64; 2]>,
+    /// The FIN states an interval that the pcurve does not cover.
+    pub(crate) drops_interval: bool,
     pub(crate) missed_before_completion: bool,
 }
 
@@ -5102,6 +5053,7 @@ pub(crate) struct DeferredFinPcurve {
 pub(crate) struct DeferredFinAttachment {
     pub(crate) assumed: usize,
     pub(crate) rejected: usize,
+    pub(crate) dropped_intervals: usize,
 }
 
 #[cfg(test)]
@@ -5128,7 +5080,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
 ) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
     use crate::xt::carrier::blend::rail_inputs;
     use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashMap;
 
     let mut outcome = DeferredFinAttachment::default();
@@ -5359,10 +5311,10 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
             .transpose()
             .map_err(cadmpeg_core::CodecError::malformed)?;
         if let Some(uses) = coedges.get_mut(&candidate.coedge).and_then(Vec::pop) {
+            outcome.dropped_intervals += usize::from(candidate.drops_interval);
             uses.push(cadmpeg_ir::topology::PcurveUse {
-                pcurve: candidate.pcurve.clone(),
-                isoparametric: None,
                 parameter_range,
+                ..cadmpeg_ir::topology::PcurveUse::new(candidate.pcurve.clone())
             });
         }
     }

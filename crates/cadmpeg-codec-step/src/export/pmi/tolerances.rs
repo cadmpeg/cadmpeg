@@ -45,14 +45,16 @@ impl<'a> Writer<'_, 'a> {
             let why = "STEP has no name for the unit area of a tolerance";
             return self.charges.not_written(annotation, why);
         }
-        let system = datum_system
-            .as_ref()
-            .map(|system| self.records.get(system.as_str()).copied());
-        if system == Some(None) {
-            let why = "a tolerance names a datum system that was not written";
-            return self.charges.not_written(annotation, why);
-        }
-        let system = system.flatten();
+        let system = match datum_system {
+            Some(system) => {
+                let Some(system) = self.records.get(system.as_str()).copied() else {
+                    let why = "a tolerance names a datum system that was not written";
+                    return self.charges.not_written(annotation, why);
+                };
+                Some(system)
+            }
+            None => None,
+        };
         if needs_datums(tolerance) && system.is_none() {
             let why = "STEP requires a datum system, which a tolerance does not state";
             return self.charges.not_written(annotation, why);
@@ -156,7 +158,7 @@ impl<'a> Writer<'_, 'a> {
                         .zip(self.shapes.get(id).copied())
                         .ok_or("a tolerance is of a dimension that was not written");
                 }
-                PmiTarget::Product { product } if target.path.is_none() => {
+                PmiTarget::Product { product } if target.current().is_some() => {
                     let whole = self.b.definition_shapes.get(product.as_str()).copied();
                     return whole
                         .map(|shape| (shape, shape))
@@ -208,7 +210,7 @@ impl<'a> Writer<'_, 'a> {
             &format!("'','',{shape},.F.,({tolerance}),{form}"),
         );
         for projection in &zone.projections {
-            if !self.projection(projection, zone_ref, shape) {
+            if !self.projection(annotation, projection, zone_ref, shape) {
                 self.charges.reduced(
                     annotation,
                     "a projected zone whose boundary or end has no item in the file",
@@ -217,7 +219,13 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    fn projection(&mut self, projection: &'a ToleranceProjection, zone: Ref, shape: Ref) -> bool {
+    fn projection(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        projection: &'a ToleranceProjection,
+        zone: Ref,
+        shape: Ref,
+    ) -> bool {
         let boundaries = projection
             .boundaries
             .chunks(1)
@@ -227,6 +235,9 @@ impl<'a> Writer<'_, 'a> {
         let mut sides = boundaries.iter().chain([&end]);
         if sides.any(|side| side.parts.is_empty() || !side.complete) {
             return false;
+        }
+        for side in boundaries.iter().chain([&end]) {
+            self.charge_named(annotation, side);
         }
         let boundaries = boundaries
             .iter()

@@ -643,3 +643,22 @@ fn bounded_draft_preamble_is_retained_with_an_explicit_loss() {
         0
     );
 }
+
+#[test]
+fn draft_header_entities_empty_slots_and_inline_constructors_parse_without_errors() {
+    let source = "STEP;\nHEADER;\nFILE_IDENTIFICATION('TEST','19890814.115134','author','org','1.0','sys','auth');\nFILE_DESCRIPTION('draft');\nIMP_LEVEL('1.0');\nENDSEC;\nDATA;\n@1 = CARTESIAN_POINT( , 1.0, 2.0, 3.0);\n@2 = DIRECTION( , 0.0, 0.0, 1.0);\n@3 = PLANE( , AXIS2_PLACEMENT( , #1, #2, ));\n@4 = VERTEX( #1);\n@5 = EDGE( #4, #4, CURVE_LOGICAL_STRUCTURE(#1, .T.));\nENDSEC;\nENDSTEP;";
+    let (parsed, diagnostics) =
+        with_service_context(source.as_bytes(), parse_inner).expect("draft exchange parses");
+    assert!(parsed.given_up().is_empty(), "{:#?}", parsed.given_up());
+    assert_eq!(parsed.records().len(), 5);
+    assert!(!diagnostics.iter().any(|d| matches!(
+        d.kind,
+        ParseDiagnosticKind::HeaderMetadataNoncanonical | ParseDiagnosticKind::EntityNameUnreadable
+    )));
+    let decoded = decode_source(source);
+    assert!(given_up_losses(decoded.report()).is_empty());
+    assert!(decoded.report().losses.iter().all(|loss| {
+        loss.code != StepLossCode::HeaderMetadataNoncanonical.kind()
+            && loss.code != StepLossCode::MetadataStringInvalid.kind()
+    }));
+}

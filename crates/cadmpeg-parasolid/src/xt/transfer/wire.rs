@@ -286,7 +286,7 @@ fn resolve_wire_edge(
     };
     let curve_xmt = fields.curve.map(u32::from).filter(|xmt| *xmt > 1);
     let curve = curve_xmt.and_then(|xmt| curves.carrier(xmt));
-    let resolved = if graph.closed_null_fin_edge(fin_xmt) {
+    let resolved = if graph.closed_null_fin_edge(fin_xmt) || graph.closed_wire_ring_edge(fin_xmt) {
         match curve {
             Some((curve, geometry, limits)) => whole_curve(ctx, curve, geometry, limits)?
                 .map(|(carrier, start)| (carrier, WireEnds::Ring(start))),
@@ -410,9 +410,8 @@ fn attach_wire_vertex(
     }
     if vertices.insert(fact.vertex.clone()) {
         ir.geometry.vertices.push(Vertex {
-            id: fact.vertex.clone(),
-            point: fact.point.clone(),
             tolerance: fact.tolerance.and_then(PositiveLength::new),
+            ..Vertex::new(fact.vertex.clone(), fact.point.clone())
         });
         annotations.note(
             &fact.vertex,
@@ -524,10 +523,9 @@ pub(crate) fn attach_wire_topology(
                         }
                     };
                     ir.geometry.edges.push(Edge {
-                        id: edge.edge.clone(),
-                        carrier: edge.carrier.clone(),
                         ends: Some(ends),
                         tolerance,
+                        ..Edge::new(edge.edge.clone(), edge.carrier.clone())
                     });
                     annotations.note(
                         &edge.edge,
@@ -638,15 +636,9 @@ pub(crate) fn attach_wire_topology(
                 }
             } else {
                 body_slots.insert(body_fact.body.clone(), ir.geometry.bodies.len());
-                ir.geometry.bodies.push(Body {
-                    id: body_fact.body.clone(),
-                    kind: BodyKind::Wire,
-                    transform: None,
-                    name: None,
-                    color: None,
-                    visible: None,
-                    unstated: None,
-                });
+                ir.geometry
+                    .bodies
+                    .push(Body::new(body_fact.body.clone(), BodyKind::Wire));
                 annotations.note(
                     &body_fact.body,
                     stream,

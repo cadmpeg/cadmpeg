@@ -214,6 +214,42 @@ fn every_curve_of_a_spatial_sketch_is_an_entity() {
 }
 
 #[test]
+fn a_spatial_arc_that_runs_down_is_stated_about_the_opposite_normal() {
+    let center = Point3::new(1.0, 2.0, 3.0);
+    let [x, y, z] = [
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ];
+    let angles = |range: [f64; 2]| range.map(|angle| Angle::new(angle).unwrap());
+    let arc = |normal, range| {
+        SpatialSketchGeometry::arc(
+            center,
+            normal,
+            x,
+            cadmpeg_ir::scalar::Length::new(4.0).unwrap(),
+            angles(range),
+        )
+        .unwrap()
+    };
+    assert_eq!(arc(z, [1.5, 0.5]), arc(z.scale(-1.0), [-1.5, -0.5]));
+
+    let ellipse = |minor, range| {
+        SpatialSketchGeometry::ellipse(
+            center,
+            [x, minor],
+            [
+                PositiveLength::new(4.0).unwrap(),
+                PositiveLength::new(2.0).unwrap(),
+            ],
+            Some(angles(range)),
+        )
+        .unwrap()
+    };
+    assert_eq!(ellipse(y, [1.5, 0.5]), ellipse(y.scale(-1.0), [-1.5, -0.5]));
+}
+
+#[test]
 fn a_concentric_relation_of_a_spatial_sketch_names_its_circles() {
     let placement = placement();
     let sketch = crate::record_ids::neutral_spatial_sketch_id(&placement);

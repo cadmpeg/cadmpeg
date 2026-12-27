@@ -19,6 +19,7 @@ use crate::native::{LinkTarget, ObjectRecord};
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadSpacing {
     Extent(FiniteReal),
+    Fit,
     Gaps(ReadGaps),
 }
 
@@ -55,6 +56,8 @@ pub(super) struct ReadLinear {
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
     pub(super) count: u32,
+    pub(super) count_name: Option<&'static str>,
+    pub(super) offset_name: Option<&'static str>,
     pub(super) spacing: Option<ReadSpacing>,
 }
 
@@ -65,6 +68,7 @@ pub(super) struct ReadPolar {
     pub(super) reference: ReadReference,
     pub(super) reversed: bool,
     pub(super) count: u32,
+    pub(super) count_name: Option<&'static str>,
     pub(super) spacing: Option<ReadSpacing>,
 }
 
@@ -102,6 +106,7 @@ pub(super) enum ReadSeeds {
     WholeShape {
         base: Option<FeatureId>,
         originals: Vec<FeatureId>,
+        join: bool,
     },
 }
 
@@ -130,7 +135,7 @@ impl<'a> Index<'a> {
             let Some(owned) = properties.get(object.id().as_str()) else {
                 continue;
             };
-            if let Some(members) = super::body_membership_property(owned) {
+            if let Some(members) = crate::native::body_membership_property(owned) {
                 let mut seen = std::collections::HashSet::new();
                 let mut prior: Option<&FeatureId> = None;
                 for member in members
@@ -148,12 +153,12 @@ impl<'a> Index<'a> {
                     }
                 }
             }
-            let Some(transformations) = super::property(owned, "Transformations") else {
+            let Some(transformations) = crate::native::property(owned, "Transformations") else {
                 continue;
             };
-            let Some(originals) = super::property(owned, "Originals")
+            let Some(originals) = crate::native::property(owned, "Originals")
                 .filter(|p| !p.links().is_empty())
-                .or_else(|| super::property(owned, "BaseFeature"))
+                .or_else(|| crate::native::property(owned, "BaseFeature"))
             else {
                 continue;
             };
@@ -200,16 +205,17 @@ pub(super) fn read(
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadPattern>, CodecError> {
     let originals = seeds(owner, properties, sources);
-    let mode = super::enumeration_selector(ctx, properties, "TransformMode", 0)?;
+    let mode = super::enumeration_selector(properties, "TransformMode", 0);
     let seeds = match mode {
         Some(1) => ReadSeeds::WholeShape {
             base: base(owner, properties, sources),
             originals: originals.unwrap_or_default(),
+            join: true,
         },
         _ => ReadSeeds::Features(required!(originals)),
     };
     let layout = if kind.ends_with("MultiTransform") {
-        let transformations = required!(super::property(properties, "Transformations"));
+        let transformations = required!(crate::native::property(properties, "Transformations"));
         if transformations.links().is_empty() {
             return Ok(None);
         }
@@ -243,7 +249,7 @@ fn base(
     properties: &[&PropertyRecord],
     sources: Sources<'_, '_>,
 ) -> Option<FeatureId> {
-    let Some(property) = super::property(properties, "BaseFeature") else {
+    let Some(property) = crate::native::property(properties, "BaseFeature") else {
         return implicit_predecessor(owner, sources).cloned();
     };
     let object = property
@@ -264,10 +270,10 @@ fn seeds(
         references,
         ..
     } = sources;
-    let originals = super::property(properties, "Originals")
+    let originals = crate::native::property(properties, "Originals")
         .filter(|property| !property.links().is_empty())
         .or_else(|| {
-            super::property(properties, "BaseFeature").filter(|property| {
+            crate::native::property(properties, "BaseFeature").filter(|property| {
                 property
                     .links()
                     .iter()
@@ -317,7 +323,7 @@ fn read_layout(
 ) -> Result<Option<ReadLayout>, CodecError> {
     let references = sources.references;
     if kind.ends_with("Mirrored") {
-        let reference = required!(super::property(properties, "MirrorPlane"));
+        let reference = required!(crate::native::property(properties, "MirrorPlane"));
         let selection = links.selection(reference);
         let (selection, plane) = match super::plane_reference(
             properties,
@@ -356,7 +362,7 @@ fn read_layout(
         )?
     });
     let count = required!(admitted_count(count));
-    let mode = required!(super::enumeration_selector(ctx, properties, "Mode", 0)?);
+    let mode = required!(super::enumeration_selector(properties, "Mode", 0));
     if kind.ends_with("Scaled") {
         let factor = required!(PositiveReal::from_finite(required!(super::scalar_named(
             ctx, properties, "Factor"
@@ -378,7 +384,7 @@ fn read_layout(
         if count2 == 1 {
             return Ok(Some(ReadLayout::Single(ReadStage::Linear(first))));
         }
-        let mode2 = required!(super::enumeration_selector(ctx, properties, "Mode2", 0)?);
+        let mode2 = required!(super::enumeration_selector(properties, "Mode2", 0));
         let second = required!(read_linear(
             ctx, properties, "2", count2, mode2, links, sources
         )?);
@@ -410,10 +416,163 @@ fn read_layout(
             reference: reference(properties, "Axis", links, pick),
             reversed,
             count,
+            count_name: None,
             spacing,
         }))));
     }
     Ok(None)
+}
+
+const FULL_TURN_DEGREES: f64 = 360.0;
+const FULL_TURN_ANGLE_TOLERANCE_DEG: f64 = 1e-9;
+
+pub(super) fn read_legacy_draft_array(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    sources: Sources<'_, '_>,
+) -> Result<Option<ReadPattern>, CodecError> {
+    let base_prop = required!(crate::native::property(properties, "Base"));
+    let [Some(link)] = base_prop.links() else {
+        return Ok(None);
+    };
+    if link.document().is_some() || !link.subelements().is_empty() {
+        return Ok(None);
+    }
+    let base_object = required!(link.object());
+    let base_feature = required!(sources.features.get(base_object)).clone();
+    let fuse = required!(super::bool_selector(ctx, properties, "Fuse", false)?);
+    let array_type = required!(super::enumeration_selector(properties, "ArrayType", 0));
+    let layout = match array_type {
+        0 => {
+            let mut runs = Vec::new();
+            for (count_prop, interval_prop) in [
+                ("NumberX", "IntervalX"),
+                ("NumberY", "IntervalY"),
+                ("NumberZ", "IntervalZ"),
+            ] {
+                let raw_count = required!(super::unsigned_selector(
+                    ctx,
+                    properties,
+                    count_prop,
+                    &["App::PropertyInteger", "App::PropertyIntegerConstraint"],
+                    1,
+                )?);
+                let count = required!(admitted_count(raw_count));
+                if count <= 1 {
+                    continue;
+                }
+                let vector = required!(crate::native::property(properties, interval_prop)
+                    .filter(|p| matches!(
+                        p.type_name.as_str(),
+                        "App::PropertyVector" | "App::PropertyVectorDistance"
+                    ))
+                    .and_then(|p| p.sole_value("PropertyVector"))
+                    .and_then(crate::facts::vector_value));
+                let [vx, vy, vz] = vector.get();
+                let length = (vx * vx + vy * vy + vz * vz).sqrt();
+                if !length.is_finite() || length <= 0.0 {
+                    return Ok(None);
+                }
+                let direction = required!(UnitVector3::normalized(cadmpeg_ir::math::Vector3 {
+                    x: vx,
+                    y: vy,
+                    z: vz,
+                }));
+                let offset = required!(FiniteReal::new(length));
+                runs.push(ReadLinear {
+                    direction: Some(direction),
+                    reference: ReadReference::Vector,
+                    reversed: false,
+                    count,
+                    count_name: Some(count_prop),
+                    offset_name: None,
+                    spacing: Some(ReadSpacing::Gaps(ReadGaps {
+                        offset,
+                        spacings: Vec::new(),
+                        pattern: Vec::new(),
+                        fits: true,
+                    })),
+                });
+            }
+            let mut runs = runs.into_iter();
+            match (runs.next(), runs.next(), runs.next()) {
+                (Some(first), None, None) => ReadLayout::Single(ReadStage::Linear(first)),
+                (Some(first), Some(second), None) => {
+                    ReadLayout::Single(ReadStage::Grid(Box::new([first, second])))
+                }
+                _ => return Ok(None),
+            }
+        }
+        1 => {
+            let raw_count = required!(super::unsigned_selector(
+                ctx,
+                properties,
+                "NumberPolar",
+                &["App::PropertyInteger", "App::PropertyIntegerConstraint"],
+                1,
+            )?);
+            let count = required!(admitted_count(raw_count));
+            let angle = required!(super::scalar_named(ctx, properties, "Angle")?);
+            if count > 1
+                && (angle.get() <= 0.0
+                    || angle.get() > FULL_TURN_DEGREES + FULL_TURN_ANGLE_TOLERANCE_DEG)
+            {
+                return Ok(None);
+            }
+            let axis_vec = required!(crate::native::property(properties, "Axis")
+                .filter(|p| p.type_name == "App::PropertyVector")
+                .and_then(|p| p.sole_value("PropertyVector"))
+                .and_then(crate::facts::vector_value));
+            let [ax, ay, az] = axis_vec.get();
+            let norm = (ax * ax + ay * ay + az * az).sqrt();
+            if !norm.is_finite() || norm <= 0.0 {
+                return Ok(None);
+            }
+            let direction = required!(UnitVector3::normalized(cadmpeg_ir::math::Vector3 {
+                x: ax,
+                y: ay,
+                z: az,
+            }));
+            let center_vec = required!(crate::native::property(properties, "Center")
+                .filter(|p| matches!(
+                    p.type_name.as_str(),
+                    "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyPosition"
+                ))
+                .and_then(|p| p.sole_value("PropertyVector"))
+                .and_then(crate::facts::vector_value));
+            let [cx, cy, cz] = center_vec.get();
+            let origin = required!(FinitePoint3::new(cadmpeg_ir::math::Point3 {
+                x: cx,
+                y: cy,
+                z: cz
+            }));
+            let spacing =
+                if (angle.get() - FULL_TURN_DEGREES).abs() <= FULL_TURN_ANGLE_TOLERANCE_DEG {
+                    ReadSpacing::Fit
+                } else {
+                    ReadSpacing::Extent(angle)
+                };
+            ReadLayout::Single(ReadStage::Polar(ReadPolar {
+                origin,
+                direction,
+                reference: ReadReference::Vector,
+                reversed: false,
+                count,
+                count_name: Some("NumberPolar"),
+                spacing: Some(spacing),
+            }))
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(ReadPattern {
+        seeds: ReadSeeds::WholeShape {
+            base: Some(base_feature),
+            originals: Vec::new(),
+            join: fuse,
+        },
+        layout,
+        mode_is_read: true,
+    }))
 }
 
 fn admitted_count(count: u64) -> Option<u32> {
@@ -429,7 +588,7 @@ fn reference(
     links: &Links<'_>,
     pick: ReadLinePick,
 ) -> ReadReference {
-    match super::property(properties, name) {
+    match crate::native::property(properties, name) {
         Some(property) if property.type_name == "App::PropertyVector" => ReadReference::Vector,
         property => ReadReference::Link(
             property.map(|property| axis_line::picked(links.selection(property), pick)),
@@ -480,6 +639,12 @@ fn read_linear(
         reference: reference(properties, &name("Direction"), links, pick),
         reversed,
         count,
+        count_name: None,
+        offset_name: Some(if suffix.is_empty() {
+            "Offset"
+        } else {
+            "Offset2"
+        }),
         spacing,
     }))
 }
@@ -493,7 +658,7 @@ pub(super) fn read_spacing(
     entries: &std::collections::HashMap<&str, &[u8]>,
 ) -> Result<Option<ReadSpacing>, CodecError> {
     let name = |base: &str| format!("{base}{suffix}");
-    let list = |name: &str| match super::property(properties, name) {
+    let list = |name: &str| match crate::native::property(properties, name) {
         Some(property) => super::numeric_list(ctx, property, entries),
         None => Ok(Some(Vec::new())),
     };

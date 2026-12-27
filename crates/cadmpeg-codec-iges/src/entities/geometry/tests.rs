@@ -88,18 +88,16 @@ fn composite_coplanarity_refuses_recursion_depth() {
     use cadmpeg_ir::CadIr;
 
     let child_id = CurveId::mint("iges:model:curve#D1").unwrap();
-    let child = Curve {
-        parameter_range: None,
-        id: child_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    let child = Curve::new(
+        child_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    };
+    );
     let segments = CompositeCurveSegments::try_from(vec![CompositeCurveSegment {
         curve: child_id,
         same_sense: true,
@@ -162,33 +160,29 @@ fn composite_coplanarity_reads_a_repeated_member_once() {
 
     let id = |level: u32| CurveId::mint(format!("iges:model:curve#D{}", 2 * level + 1)).unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id(0),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        id(0),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     for level in 1..=60 {
         let segment = CompositeCurveSegment {
             curve: id(level - 1),
             same_sense: true,
             transition: CompositeCurveTransition::Continuous,
         };
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(level),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        ir.geometry.curves.push(Curve::new(
+            id(level),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
                 segments: CompositeCurveSegments::try_from(vec![segment.clone(), segment]).unwrap(),
                 self_intersect: None,
             }),
-            source_object: None,
-        });
+        ));
     }
     let index = ModelIndex::build(&ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -432,7 +426,8 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
         "{:?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
@@ -555,7 +550,8 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
         "{point:?}"
     );
     assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -752,34 +748,23 @@ fn decode_preserves_actual_weights_when_polynomial_claim_disagrees() {
 
 #[test]
 fn decode_clamps_bspline_parameter_range_within_declared_real_significance() {
-    for (range_start, decoded) in [("0.12345695", true), ("0.12", false)] {
+    for (range_start, expected_start, extended) in
+        [("0.12345695", 0.123_457, false), ("0.12", 0.12, true)]
+    {
         let parameters =
             format!("126,1,1,1,0,1,0,0.123457,0.123457,1,1,1,1,0,0,0,2,0,0,{range_start},1,0,0,1;");
         let result = decode(polynomial_nurbs_curve_file(parameters.as_bytes()));
 
         assert_eq!(
-            result.ir().geometry.edges.len(),
-            usize::from(decoded),
-            "{range_start}"
+            result.ir().geometry.edges[0]
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get),
+            Some([expected_start, 1.0])
         );
-        if decoded {
-            assert_eq!(
-                result.ir().geometry.edges[0]
-                    .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
-                Some([0.123_457, 1.0])
-            );
-            assert!(result.report().losses.is_empty());
+        if extended {
+            assert_single_loss(&result, IgesLossCode::SplineDomainExtended);
         } else {
-            assert_eq!(
-                result.report().losses[0].code,
-                cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
-            );
-            assert!(
-                result.report().losses[0].message.contains("knot domain"),
-                "{:?}",
-                result.report().losses
-            );
+            assert_lossless(&result);
         }
     }
 }
@@ -806,7 +791,7 @@ fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded
         .decode(
             &mut Cursor::new(transformed_circular_arc_file(
                 b"124,1.0000051,0,0,0,0,1,0,0,0,0,1,0;",
-                b"100,0,0,0,1,0,0,1;",
+                b"100,0,1000,0,1001,0,1000,1;",
             )),
             &pinned,
         )
@@ -824,8 +809,8 @@ fn decode_applies_declared_double_precision_to_transform_coefficients() {
     let result = decode(transformed_circular_arc_file_with_global(
         0,
         b"124,.8D0,-.6000001D0,0,0,.6D0,.8D0,0,0,0,0,1,0;",
-        b"100,0,0,0,1,0,0,1;",
-        &matrix_resolution::global("0.001", "0.0"),
+        b"100,0,1000,0,1001,0,1000,1;",
+        &matrix_resolution::global("0.00001", "0.0"),
     ));
 
     assert!(result.ir().geometry.curves.is_empty());
@@ -902,8 +887,8 @@ fn decode_preserves_semi_bounded_and_unbounded_line_domains_natively() {
             native.arenas()["entities"][0].fields().unwrap()["form"],
             form
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }

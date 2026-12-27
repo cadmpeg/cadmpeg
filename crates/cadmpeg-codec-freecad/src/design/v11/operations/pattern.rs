@@ -43,7 +43,7 @@ pub(super) fn state(
             };
             (seeds, Center::Centroid(first))
         }
-        ReadSeeds::WholeShape { base, .. } => {
+        ReadSeeds::WholeShape { base, join, .. } => {
             let held = base.as_ref().and_then(|base| stating.result(base));
             if held.is_none() {
                 dropped.push("pattern seed");
@@ -60,7 +60,7 @@ pub(super) fn state(
             }
             let seeds = PatternSeeds::Bodies {
                 bodies,
-                join: Some(true),
+                join: Some(*join),
             };
             (seeds, Center::Placement(base.clone()))
         }
@@ -94,11 +94,8 @@ pub(super) fn state(
     } = layout;
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Pattern(Box::new(Pattern {
-        seeds,
-        layout: stated,
-        instances: PatternInstances::Implicit(Vec::new()),
         native_options,
-        source_settings: BTreeMap::new(),
+        ..Pattern::new(seeds, stated, PatternInstances::Implicit(Vec::new()))
     }));
     Some((operation, unstated))
 }
@@ -130,11 +127,10 @@ fn features(
         return None;
     };
     let selection = |picks| -> Option<OrderedSelection> {
-        Some(Selection {
-            at: at.clone(),
-            picks: Picks::Named(Members::new(picks).ok()?),
-            native: None,
-        })
+        Some(Selection::new(
+            at.clone(),
+            Picks::Named(Members::new(picks).ok()?),
+        ))
     };
     Some((selection(picks)?, selection(vec![first])?))
 }
@@ -154,8 +150,8 @@ enum Center {
     Placement(Option<FeatureId>),
 }
 
-struct Layout<'a> {
-    stating: &'a Stating<'a>,
+struct Layout<'a, 'c> {
+    stating: &'a Stating<'c>,
     member: Option<&'a ReadMember>,
     center: Center,
     dropped: &'a mut Vec<&'static str>,
@@ -163,7 +159,7 @@ struct Layout<'a> {
     native_options: NativeOptions,
 }
 
-impl Layout<'_> {
+impl Layout<'_, '_> {
     fn stage(&mut self, stage: &ReadStage) -> Option<CompositeStage> {
         Some(match stage {
             ReadStage::Linear(read) => CompositeStage::Linear(self.linear(read, None)?),
@@ -172,17 +168,16 @@ impl Layout<'_> {
                 CompositeStage::Linear(self.linear(first, Some(second))?)
             }
             ReadStage::Polar(read) => CompositeStage::Circular(self.polar(read)?),
-            ReadStage::Mirror { reference, plane } => CompositeStage::Mirror(MirrorLayout {
-                plane: self.stating.mirror_plane(
+            ReadStage::Mirror { reference, plane } => {
+                CompositeStage::Mirror(MirrorLayout::new(self.stating.mirror_plane(
                     self.selection(Some(reference)),
                     plane.map(|(origin, normal)| super::plane(origin, normal)),
-                ),
-                stitch_tolerance: None,
-            }),
+                )))
+            }
             ReadStage::Scale { factor, count } => CompositeStage::Scale(ScaleLayout {
                 factor: Some(self.dimension("Factor", *factor, factor.get())),
                 count: Some(self.dimension("Occurrences", *count, f64::from(*count))),
-                center: Locus::Point(Box::new(self.scale_center())),
+                ..ScaleLayout::new(Locus::Point(Box::new(self.scale_center())))
             }),
         })
     }
@@ -203,7 +198,7 @@ impl Layout<'_> {
             }),
             reference: Some(reference),
             value,
-            reversed: None,
+            ..ConstructionInput::new()
         };
         let base = match &self.center {
             Center::Centroid(first) => {
@@ -244,12 +239,12 @@ impl Layout<'_> {
 
     fn linear(&mut self, first: &ReadLinear, second: Option<&ReadLinear>) -> Option<LinearLayout> {
         Some(LinearLayout {
-            first: self.linear_run(first, "")?,
             second: match second {
                 Some(second) => Some(self.linear_run(second, "2")?),
                 None => None,
             },
             seed_only: second.map(|_| Dimension::Literal(false)),
+            ..LinearLayout::new(self.linear_run(first, "")?)
         })
     }
 
@@ -269,6 +264,8 @@ impl Layout<'_> {
         let spacing = self.spacing(
             read.spacing.as_ref(),
             read.count,
+            read.count_name,
+            read.offset_name,
             ("Length", suffix),
             Length::new,
         )?;
@@ -280,7 +277,14 @@ impl Layout<'_> {
 
     fn polar(&mut self, read: &ReadPolar) -> Option<CircularLayout> {
         let angle = |degrees: f64| Angle::new(degrees.to_radians());
-        let spacing = self.spacing(read.spacing.as_ref(), read.count, ("Angle", ""), angle)?;
+        let spacing = self.spacing(
+            read.spacing.as_ref(),
+            read.count,
+            read.count_name,
+            Some("Offset"),
+            ("Angle", ""),
+            angle,
+        )?;
         let mut axis = Construction::<kinds::Axis>::new(
             self.reference(&read.reference, Relation::Coincident),
             Some(AxisValue {
@@ -294,10 +298,8 @@ impl Layout<'_> {
             axis.after = self.unreversed("");
         }
         Some(CircularLayout {
-            axis,
-            angular: PatternRun::new(spacing, Some(RunSides::One)),
-            radial: None,
             orientation: Some(InstanceOrientation::Follow),
+            ..CircularLayout::new(axis, PatternRun::new(spacing, Some(RunSides::One)))
         })
     }
 
@@ -305,15 +307,21 @@ impl Layout<'_> {
         &mut self,
         read: Option<&ReadSpacing>,
         count: u32,
+        count_name: Option<&'static str>,
+        offset_name: Option<&'static str>,
         (extent, suffix): (&str, &str),
         value: impl Fn(f64) -> Option<Q>,
     ) -> Option<Spacing<Q>> {
         let stated = |layout: &Self| {
-            let name = format!("Occurrences{suffix}");
+            let name = count_name.map_or_else(|| format!("Occurrences{suffix}"), str::to_owned);
             Some(layout.dimension(&name, count, f64::from(count)))
         };
         let gap = |layout: &Self, stored: f64| {
-            Some(layout.held(&format!("Offset{suffix}"), value(stored)?))
+            let val = value(stored)?;
+            Some(match offset_name {
+                Some(name) => layout.held(name, val),
+                None => Dimension::Literal(val),
+            })
         };
         Some(match read {
             None => {
@@ -323,6 +331,9 @@ impl Layout<'_> {
                     span: None,
                 }
             }
+            Some(ReadSpacing::Fit) => Spacing::Fit {
+                count: stated(self),
+            },
             Some(ReadSpacing::Extent(stored)) => Spacing::Span {
                 count: stated(self),
                 span: Some(self.held(&format!("{extent}{suffix}"), value(stored.get())?)),
@@ -332,7 +343,7 @@ impl Layout<'_> {
                 pitch: Some(gap(self, gaps.offset.get())?),
             },
             Some(ReadSpacing::Gaps(gaps)) => {
-                let name = format!("Occurrences{suffix}");
+                let name = count_name.map_or_else(|| format!("Occurrences{suffix}"), str::to_owned);
                 let number = self.dimension(&name, i64::from(count), f64::from(count));
                 if matches!(number, Dimension::Parameter(_)) {
                     self.native_options
@@ -429,10 +440,8 @@ impl Layout<'_> {
 
     fn input(&self, selection: Option<&ReadSelection>) -> ConstructionInput {
         ConstructionInput {
-            role: None,
             reference: Some(InputReference::Picks(self.selection(selection))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }
     }
 }

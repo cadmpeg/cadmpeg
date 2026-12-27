@@ -33,11 +33,15 @@ fn withdraw(operation: &mut FeatureOperation) {
         let Limit::ToGeometry { target, .. } = &mut **limit else {
             continue;
         };
-        let mut withdrawn = picks(target).to_vec();
+        let mut withdrawn = selected(target).to_vec();
         for pick in &mut withdrawn {
             assert!(pick.witness.take().is_some());
         }
-        target.picks = Picks::Named(Members::new(withdrawn).unwrap());
+        let withdrawn = Members::new(withdrawn).unwrap();
+        match &mut target.picks {
+            Picks::Rule { terms, .. } => terms[0].seeds = withdrawn,
+            named => *named = Picks::Named(withdrawn),
+        }
     }
 }
 
@@ -46,22 +50,9 @@ fn resolved(id: FeatureId, mut stated: Stated, absent: bool) -> Stated {
         withdraw(&mut stated.operation);
     }
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.design.features.push(Feature {
-        unstated: None,
-        id,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: stated.operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
+    ir.design
+        .features
+        .push(Feature::new(id, FeatureDefinition::new(stated.operation)));
     take_absent_limits(
         &mut ir.design,
         &mut stated.absent_limits,

@@ -3,6 +3,7 @@
 
 use super::{holders, profile_position};
 use crate::carchive::SketchProfile;
+use crate::test_support::carchive::walk_of;
 
 const STREAMS: [(u64, usize); 3] = [(20, 0), (30, 1), (40, 2)];
 
@@ -28,4 +29,28 @@ fn a_holder_whose_body_is_no_lane_sketch_or_that_holds_two_bodies_binds_none() {
     assert_eq!(profile_position(&STREAMS, Some(&held), 35, None), None);
     let held = holders(&STREAMS, &[profile(30, 10, 50), profile(40, 10, 50)]);
     assert_eq!(profile_position(&STREAMS, Some(&held), 35, None), None);
+}
+
+/// The lane `resolved` refers to the objects 7 and 3 of the lane `config`, which are those of the
+/// features 33 and 6. The feature 33 holds the feature 188.
+#[test]
+fn a_feature_of_the_configuration_stream_has_the_place_of_the_reference_to_it() {
+    use super::ExactProfiles;
+    use crate::carchive::NumberedObject;
+
+    let mut exact = ExactProfiles::default();
+    let object = |index, number, at| NumberedObject { index, number, at };
+    walk_of(&mut exact, "resolved").top_references = vec![(50, 3), (52, 7), (54, 9)];
+    let objects = vec![
+        object(3, 6, 900),
+        object(7, 33, 800),
+        object(8, 188, 950),
+        object(11, 40, 990),
+    ];
+    walk_of(&mut exact, "config").numbered = objects;
+    walk_of(&mut exact, "config").feature_children = vec![(33, vec![6, 188]), (40, vec![41])];
+    let places = exact.referenced_places("resolved", "config");
+    let expected = [(6, (50, 0)), (33, (52, 0)), (188, (52, 950))];
+    assert_eq!(places, expected.into_iter().collect());
+    assert!(exact.referenced_places("resolved", "none").is_empty());
 }

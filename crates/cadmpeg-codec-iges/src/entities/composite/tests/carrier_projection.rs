@@ -215,32 +215,27 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
         let first_end = Point3::new(1.0, 0.0, 0.0);
         let mut ir = CadIr::empty();
         ir.geometry.curves.extend([
-            Curve {
-                parameter_range: None,
-                id: first_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
+            Curve::new(
+                first_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
                     vec![Point3::new(0.0, 0.0, 0.0), first_end],
                     None,
                 ))),
-                source_object: None,
-            },
-            Curve {
-                parameter_range: None,
-                id: second_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
+            ),
+            Curve::new(
+                second_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
                     vec![Point3::new(1.0005, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
                     None,
                 ))),
-                source_object: None,
-            },
-            Curve {
-                parameter_range: None,
-                id: composite_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+            ),
+            Curve::new(
+                composite_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Composite {
                     segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(vec![
                         CompositeCurveSegment {
                             curve: first_id.clone(),
@@ -256,22 +251,21 @@ fn tolerance_allows_a_bounded_carrier_join_within_resolution() {
                     .unwrap(),
                     self_intersect: None,
                 }),
-                source_object: None,
-            },
+            ),
         ]);
         for (index, curve) in [first_id, second_id].into_iter().enumerate() {
             ir.geometry.edges.push(Edge {
-                id: EdgeId::mint(format!("test:model:edge#edge-{index}"))
-                    .expect("identity grammar"),
-                carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, 1.0]))
-                    .unwrap(),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     VertexId::mint(format!("test:model:vertex#start-{index}"))
                         .expect("identity grammar"),
                     VertexId::mint(format!("test:model:vertex#end-{index}"))
                         .expect("identity grammar"),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    EdgeId::mint(format!("test:model:edge#edge-{index}"))
+                        .expect("identity grammar"),
+                    cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).unwrap(),
+                )
             });
         }
         assert!(
@@ -362,8 +356,8 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
         loss.code == IgesLossCode::CompositeCarrierDegraded.kind()
             && loss.message.contains("Global minimum resolution")
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(outside_resolution.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(outside_resolution.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let at_or_beyond_resolution = decode(composite_curve_with_join_gap(0.001_000_000_000_000_2));
@@ -475,7 +469,8 @@ fn decode_projects_mixed_degree_composite_pcurve() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

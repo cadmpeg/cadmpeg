@@ -67,8 +67,7 @@ pub(super) fn emit(
             }
             Relation::Together(members) => FeatureOperation::RigidGroup(Box::new(RigidGroup {
                 members: members.iter().map(|path| occurrence_path(path)).collect(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..RigidGroup::new()
             })),
         };
         ctx.charge_entities(1, "catia product constraint")?;
@@ -111,23 +110,16 @@ fn feature(
     component: Option<ProductDefinitionId>,
 ) -> Feature {
     Feature {
-        id: FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("catia", "product", "constraint"),
-            constraint.entity_id,
-        ),
         name: constraint.name.clone(),
         suppressed: (!constraint.is_active()).then_some(Dimension::Literal(true)),
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
         component,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..Feature::new(
+            FeatureId::compose(
+                &cadmpeg_ir::identity_namespace!("catia", "product", "constraint"),
+                constraint.entity_id,
+            ),
+            FeatureDefinition::new(operation),
+        )
     }
 }
 
@@ -198,11 +190,9 @@ fn joint(pair: &Pair) -> Result<Joint, CodecError> {
         native_options.insert(name, number(stored));
     }
     Ok(Joint {
-        connectors,
-        kind,
         alignment,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Joint::new(connectors, kind)
     })
 }
 
@@ -229,20 +219,6 @@ fn held(within: &[Step], path: &[Step], reference: Attribute) -> Joint {
         JointConnector::Entity(component(within))
     };
     Joint {
-        connectors: [base, JointConnector::Entity(component(path))],
-        kind: JointKind::Motion {
-            motion: JointMotion::Rigid,
-            axes: None,
-            offset: JointOffset {
-                x: None,
-                y: None,
-                z: None,
-                angle: None,
-            },
-            limits: Vec::new(),
-            drives: Vec::new(),
-        },
-        alignment: None,
         native_options: reference
             .integer()
             .map(|reference| {
@@ -253,7 +229,16 @@ fn held(within: &[Step], path: &[Step], reference: Attribute) -> Joint {
             })
             .into_iter()
             .collect(),
-        source_settings: NativeOptions::new(),
+        ..Joint::new(
+            [base, JointConnector::Entity(component(path))],
+            JointKind::Motion {
+                motion: JointMotion::Rigid,
+                axes: None,
+                offset: JointOffset::new(),
+                limits: Vec::new(),
+                drives: Vec::new(),
+            },
+        )
     }
 }
 
@@ -303,23 +288,19 @@ fn connector(element: &Element) -> JointConnector {
 
 fn picked(element: &Element) -> OrderedSelection {
     let pick = (!element.path.is_empty()).then(|| Picked {
-        target: PickTarget::Native { within: None },
         context: Some(PickContext::Occurrence(occurrence_path(&element.path))),
         native: element.name.as_ref().map(native_name),
-        domain: None,
         witness: witness(element),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     });
     selection(pick)
 }
 
 fn selection(pick: Option<Picked>) -> OrderedSelection {
-    Selection {
-        at: Anchor::Current,
-        picks: Members::new(pick.into_iter().collect()).map_or(Picks::Unread, Picks::Named),
-        native: None,
-    }
+    Selection::new(
+        Anchor::Current,
+        Members::new(pick.into_iter().collect()).map_or(Picks::Unread, Picks::Named),
+    )
 }
 
 fn native_name(name: &ElementName) -> NativeName {
@@ -376,8 +357,8 @@ fn boundary_label(name: &[u8]) -> Option<NonBlankString> {
 pub(super) fn occurrence_path(path: &[Step]) -> OccurrencePath {
     OccurrencePath(
         path.iter()
-            .map(|step| PathStep {
-                occurrence: match step {
+            .map(|step| {
+                PathStep::new(match step {
                     Step::Stored(instance) => StepRef::Occurrence(occurrence_id(*instance)),
                     Step::Linked(entity_id) => StepRef::Native(NativeName {
                         codec: cadmpeg_ir::codec_id!("catia"),
@@ -387,8 +368,7 @@ pub(super) fn occurrence_path(path: &[Step]) -> OccurrencePath {
                         codec: cadmpeg_ir::codec_id!("catia"),
                         value: NativeNameValue::Text(name.clone()),
                     }),
-                },
-                configuration: None,
+                })
             })
             .collect(),
     )

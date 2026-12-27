@@ -47,10 +47,11 @@ use cadmpeg_ir::CadIr;
 use crate::assembly::constraints::{
     ConstraintNode, ConstraintSide, GeometryCopy, EXPLICIT_REFERENCE_FLAG, JOINT_OPPOSED_BIT,
     KIND_ANGLE, KIND_CYLINDRICAL, KIND_FLUSH, KIND_INSERT, KIND_MATE, KIND_PROJECTED, KIND_RIGID,
-    KIND_ROTATIONAL, MM_PER_CM, OPPOSED_OR_UNDIRECTED_FLAG, ROLE_ANGLE, ROLE_LENGTH,
+    KIND_ROTATIONAL, OPPOSED_OR_UNDIRECTED_FLAG, ROLE_ANGLE, ROLE_LENGTH,
 };
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
+use crate::units::{point_mm, MM_PER_CM};
 
 const SENSE_TOLERANCE: f64 = 1e-6;
 const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
@@ -350,10 +351,7 @@ fn placed_side(
         |reason: String| Rejection::new(InventorLossCode::AssemblyConstraintPathNative, reason);
     if side.path.is_empty() {
         return Ok((
-            PickContext::Definition(DefinitionRef {
-                definition: root.clone(),
-                configuration: None,
-            }),
+            PickContext::Definition(DefinitionRef::new(root.clone())),
             Some(Transform::identity()),
         ));
     }
@@ -395,10 +393,7 @@ fn occurrence_context(id: &OccurrenceId) -> PickContext {
 
 fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejection> {
     let mut steps = Vec::with_capacity(1 + later.len());
-    steps.push(PathStep {
-        occurrence: StepRef::Occurrence(id.clone()),
-        configuration: None,
-    });
+    steps.push(PathStep::new(StepRef::Occurrence(id.clone())));
     for step in later {
         let text = NonBlankString::new(step.to_string()).ok_or_else(|| {
             Rejection::new(
@@ -406,13 +401,10 @@ fn nested_context(id: &OccurrenceId, later: &[u32]) -> Result<PickContext, Rejec
                 "a path step has no identifier",
             )
         })?;
-        steps.push(PathStep {
-            occurrence: StepRef::Native(NativeName {
-                codec: cadmpeg_ir::codec_id!("inventor"),
-                value: NativeNameValue::Text(text),
-            }),
-            configuration: None,
-        });
+        steps.push(PathStep::new(StepRef::Native(NativeName {
+            codec: cadmpeg_ir::codec_id!("inventor"),
+            value: NativeNameValue::Text(text),
+        })));
     }
     Ok(PickContext::Occurrence(OccurrencePath(steps)))
 }
@@ -543,8 +535,7 @@ fn in_mm(point: [f64; 3]) -> [f64; 3] {
 }
 
 fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneValue, String> {
-    let [x, y, z] = in_mm(origin);
-    let origin = FinitePoint3::new(Point3::new(x, y, z))
+    let origin = FinitePoint3::new(point_mm(&origin))
         .ok_or_else(|| "the plane origin is not finite".to_owned())?;
     let normal = UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2]))
         .ok_or_else(|| "the plane normal is zero or not finite".to_owned())?;
@@ -558,8 +549,7 @@ fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneV
 }
 
 fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String> {
-    let [x, y, z] = in_mm(point);
-    let origin = FinitePoint3::new(Point3::new(x, y, z))
+    let origin = FinitePoint3::new(point_mm(&point))
         .ok_or_else(|| "the axis point is not finite".to_owned())?;
     let direction = UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2]))
         .ok_or_else(|| "the axis direction is zero or not finite".to_owned())?;
@@ -848,16 +838,17 @@ fn feature(
     let key = IdentityKey::try_new(format!("{}-{}", node.segment_token, node.record_ordinal))
         .map_err(CodecError::malformed)?;
     Ok(Feature {
-        id: FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
-            key,
-        ),
-        name: None,
         suppressed: node.suppressed().then_some(Dimension::Literal(true)),
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Joint(Box::new(Joint {
-                connectors: [first, second],
-                kind,
+        native_ref: native_record_id(format!(
+            "inventor:assembly:constraint#{}-{}",
+            node.segment_token, node.record_ordinal
+        )),
+        ..Feature::new(
+            FeatureId::compose(
+                &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
+                key,
+            ),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                 alignment,
                 native_options: NativeOptions::from([
                     (
@@ -869,20 +860,9 @@ fn feature(
                         NativeOption::Integer(Dimension::Literal(i64::from(node.bits))),
                     ),
                 ]),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: native_record_id(format!(
-            "inventor:assembly:constraint#{}-{}",
-            node.segment_token, node.record_ordinal
-        )),
-        unstated: None,
+                ..Joint::new([first, second], kind)
+            }))),
+        )
     })
 }
 
@@ -1047,7 +1027,7 @@ fn verify_line_plane(
 ) -> Result<(), Failure> {
     let (origin, normal) = placed_plane(plane)?;
     let (point, direction) = placed_line(line)?;
-    if direction.as_raw().dot(*normal.as_raw()).abs() > SENSE_TOLERANCE {
+    if direction.as_raw().dot(*normal.as_raw()).abs() > PARALLEL_SINE {
         return Err(not_satisfied(
             "the placed line is not parallel to the plane".to_owned(),
         ));
@@ -1326,12 +1306,8 @@ fn frame_value(
     y_axis: [f64; 3],
     z_axis: [f64; 3],
 ) -> Result<FrameValue, String> {
-    let origin = FinitePoint3::new(Point3::new(
-        origin[0] * MM_PER_CM,
-        origin[1] * MM_PER_CM,
-        origin[2] * MM_PER_CM,
-    ))
-    .ok_or_else(|| "the frame origin is not finite".to_owned())?;
+    let origin = FinitePoint3::new(point_mm(&origin))
+        .ok_or_else(|| "the frame origin is not finite".to_owned())?;
     if !orthonormal(x_axis, y_axis, z_axis) {
         return Err("the frame axes are not a right-handed orthonormal frame".to_owned());
     }
@@ -1405,6 +1381,7 @@ fn motion_kind(
                 y: Some(zero()),
                 z: separation,
                 angle,
+                ..JointOffset::new()
             },
             limits: Vec::new(),
             drives: Vec::new(),
@@ -1785,6 +1762,31 @@ mod tests {
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(ir.design.features.len(), 1);
+    }
+
+    #[test]
+    fn a_line_and_a_plane_are_parallel_within_the_limit_of_two_planes() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        for (tilt, satisfied) in [(0.0_f64, true), (1e-4, true), (1e-2, false)] {
+            let along = [tilt.cos(), 0.0, tilt.sin()];
+            let mut planes = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
+            planes.sides[1] = plane_side_axes(2, along, [0.0, 1.0, 0.0]);
+            let mut line = node(KIND_MATE, 0, 0.0);
+            line.sides[1] = line_side(2);
+            line.sides[1].geometry = GeometryCopy::Line {
+                point: [0.0; 3],
+                direction: along,
+            };
+            for node in [planes, line] {
+                let mut ir = assembly_ir();
+                let mut losses = Vec::new();
+                project(&ctx, &mut ir, &[node], &mut losses).expect("projection");
+                assert_eq!(losses.is_empty(), satisfied, "{tilt}: {losses:?}");
+                assert_eq!(ir.design.features.len(), usize::from(satisfied));
+            }
+        }
     }
 
     #[test]

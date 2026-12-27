@@ -15,7 +15,7 @@ use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::test_support::{
     cluster_and_map, document, navigator_body, part_body, profile_group, type_table, Member2d,
     Object, ProfileFrame, SKETCH_CLASSES,
@@ -76,6 +76,17 @@ fn named_proxy(name: &str, gap: usize, feature: u32, records: &[u8]) -> Vec<u8> 
     proxy.push(0);
     proxy.extend(vec![0; gap]);
     proxy.extend(feature.to_le_bytes());
+    if !records.is_empty() {
+        let count = u32::try_from(
+            records
+                .windows(10)
+                .filter(|w| *w == [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02])
+                .count(),
+        )
+        .unwrap();
+        proxy.extend(count.to_le_bytes());
+        proxy.extend([0_u8; 5]);
+    }
     proxy.extend(records);
     proxy
 }
@@ -304,7 +315,7 @@ fn the_three_steps_decode_and_check() {
 
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings

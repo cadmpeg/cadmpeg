@@ -279,6 +279,13 @@ impl DesignConstructionOperandGroup {
         &self.members
     }
 
+    /// Whether the operand references name `record_index`.
+    pub fn has_member(&self, record_index: u32) -> bool {
+        self.members
+            .iter()
+            .any(|member| member.value == record_index)
+    }
+
     pub fn holds_only(&self, record: u32) -> bool {
         matches!(self.members.as_slice(), [member] if member.value == record)
     }

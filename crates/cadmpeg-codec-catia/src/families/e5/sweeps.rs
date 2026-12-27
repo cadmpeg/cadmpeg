@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -22,15 +23,15 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use super::conics::{plane_conic, E5Arc};
-use super::graph::{parse_pcurve_payload, E5Pcurve};
-use super::records::{
-    e5_planes, e5_records, expand_nurbs_axis, read_nurbs_axis, turn_axis, E5Procedure, E5Surface,
-};
+use super::expand_knots;
+use super::graph::{parse_pcurve_payload, E5Pcurve, E5PcurveKind};
+use super::records::{e5_planes, e5_records, read_nurbs_axis, turn_axis, E5Procedure, E5Surface};
 use crate::families::freeform::rolling_ball_patch::fit_profile;
-use crate::nurbs::LaneRefusals;
+use crate::nurbs::{exact_isocurve, LaneRefusals};
 use crate::wire::bytes::{f64_le, f64_point, f64_vector, read_f64_array};
 
 const FACE_CLASS: u8 = 0x00;
+const ELLIPSE_CURVE_CLASS: u8 = 0x66;
 const PARALLEL_CURVE_CLASS: u8 = 0x6e;
 const EXTRUSION_CLASS: u8 = 0xd2;
 const REVOLUTION_CLASS: u8 = 0xd3;
@@ -47,8 +48,19 @@ struct Profiles<'a> {
     records: HashMap<u32, (u8, &'a [u8])>,
     planes: HashMap<u32, E5Surface>,
     surfaces: HashMap<u32, E5Surface>,
+    allow_ellipse_profile: bool,
     waiting_on: Cell<Option<u32>>,
     limit: RefCell<Option<CodecError>>,
+}
+
+pub(in crate::families) fn e5_swept_surfaces(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    refusal: &mut LaneRefusals,
+) -> Result<Vec<E5Surface>, CodecError> {
+    let mut surfaces = Vec::new();
+    append_e5_swept_surfaces_inner(ctx, data, &mut surfaces, refusal, true)?;
+    Ok(surfaces)
 }
 
 pub(super) fn append_e5_swept_surfaces(
@@ -56,6 +68,16 @@ pub(super) fn append_e5_swept_surfaces(
     data: &[u8],
     surfaces: &mut Vec<E5Surface>,
     refusal: &mut LaneRefusals,
+) -> Result<(), CodecError> {
+    append_e5_swept_surfaces_inner(ctx, data, surfaces, refusal, false)
+}
+
+fn append_e5_swept_surfaces_inner(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    surfaces: &mut Vec<E5Surface>,
+    refusal: &mut LaneRefusals,
+    allow_ellipse_profile: bool,
 ) -> Result<(), CodecError> {
     let swept = |class: u8| matches!(class, EXTRUSION_CLASS | REVOLUTION_CLASS);
     let (mut has_swept, mut has_face) = (false, false);
@@ -81,6 +103,7 @@ pub(super) fn append_e5_swept_surfaces(
             .iter()
             .map(|surface| (surface.record_id, surface.clone()))
             .collect(),
+        allow_ellipse_profile,
         waiting_on: Cell::new(None),
         limit: RefCell::new(None),
     };
@@ -439,6 +462,12 @@ impl Profiles<'_> {
             scale: FiniteReal::ONE,
         };
         match class {
+            ELLIPSE_CURVE_CLASS if self.allow_ellipse_profile => {
+                ellipse_curve(payload).map(|geometry| Profile {
+                    geometry: CurveGeometry::Solved(geometry),
+                    scale: FiniteReal::ONE,
+                })
+            }
             0x78 => jet_curve(payload, refusal).map(native),
             0x82 => nurbs_curve(payload, refusal).map(native),
             0x96 => allow_surface_profile.then(|| {
@@ -455,11 +484,12 @@ impl Profiles<'_> {
     }
 
     fn plane_profile(&self, pcurve: &E5Pcurve, refusal: &mut LaneRefusals) -> Option<Profile> {
-        let surface = self.planes.get(&pcurve.surface_record_id())?;
+        let surface = self.planes.get(&pcurve.surface)?;
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
             return None;
         };
-        if let E5Pcurve::Circle { arcs, .. } | E5Pcurve::Ellipse { arcs, .. } = pcurve {
+        if let E5PcurveKind::Circle { arcs, .. } | E5PcurveKind::Ellipse { arcs, .. } = &pcurve.kind
+        {
             if *arcs != [1; 2] {
                 return None;
             }
@@ -489,7 +519,7 @@ impl Profiles<'_> {
         pcurve: &E5Pcurve,
         refusal: &mut LaneRefusals,
     ) -> Option<Profile> {
-        let mut carrier = pcurve.surface_record_id();
+        let mut carrier = pcurve.surface;
         if let Some(&(0xd4, payload)) = self.records.get(&carrier) {
             let (target, tail) = single_reference(payload)?;
             if !tail.is_empty()
@@ -517,6 +547,12 @@ impl Profiles<'_> {
         if !lo.is_finite() || !hi.is_finite() || lo >= hi {
             return None;
         }
+        if let Some(curve) = isoline(ctx, pcurve, surface) {
+            return Some(Profile {
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                scale: FiniteReal::ONE,
+            });
+        }
         let lift = |parameter| {
             super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter)
                 .map(|point| point.map(<[f64; 3]>::from))
@@ -531,7 +567,7 @@ impl Profiles<'_> {
         refusal.push_directrix_curve_fitted(
             "sweep profile",
             "surface record",
-            u64::from(pcurve.surface_record_id()),
+            u64::from(pcurve.surface),
             error,
             "surface",
         );
@@ -540,6 +576,30 @@ impl Profiles<'_> {
             scale: FiniteReal::ONE,
         })
     }
+}
+
+/// The exact curve of a straight pcurve along one parameter of a spline
+/// surface.
+fn isoline(ctx: &DecodeContext<'_>, pcurve: &E5Pcurve, surface: &E5Surface) -> Option<NurbsCurve> {
+    let straight = match &pcurve.kind {
+        E5PcurveKind::Line { .. } => true,
+        E5PcurveKind::Nurbs {
+            degree: 1,
+            control_points,
+            weights: None,
+            ..
+        } => control_points.len() == 2,
+        _ => false,
+    };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)) = &surface.geometry else {
+        return None;
+    };
+    let range = pcurve.native_range();
+    let end = |parameter| {
+        let uv = super::decode::e5_pcurve_native_uv(ctx, pcurve, parameter).ok()??;
+        Some(surface.neutral_uv(uv.get()).into())
+    };
+    straight.then(|| exact_isocurve(spline, [end(range[0])?, end(range[1])?], range))?
 }
 
 /// Read a class-`0x78` curve: knots, then the position, first-derivative, and
@@ -616,11 +676,11 @@ fn nurbs_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve>
         return None;
     }
     let axis = read_nurbs_axis(&mut view)?;
-    let (knots, count) = expand_nurbs_axis(
+    let (knots, count) = expand_knots(
         axis.degree,
         &axis.knots,
         &axis.multiplicities,
-        payload.len(),
+        |total, _| total <= payload.len(),
     )?;
     let rational = match view.u16_le()? {
         0 => false,
@@ -653,6 +713,39 @@ fn nurbs_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve>
         refusal,
         RECORD,
     )
+}
+
+/// Read a class-`0x66` ellipse curve in model space.
+fn ellipse_curve(payload: &[u8]) -> Option<SolvedCurveGeometry> {
+    const ELLIPSE_PAYLOAD_LEN: usize = 1 + 15 * 8;
+    const ORTHOGONAL_DOT_TOL: f64 = 1.0e-6;
+    if payload.len() != ELLIPSE_PAYLOAD_LEN || payload.first() != Some(&0x80) {
+        return None;
+    }
+    let values = read_f64_array::<15>(payload, 1)?.map(FiniteReal::get);
+    let center = Point3::new(values[0], values[1], values[2]);
+    let u_axis = UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+        values[3], values[4], values[5],
+    ))?;
+    let v_axis = UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+        values[6], values[7], values[8],
+    ))?;
+    if u_axis.as_raw().dot(*v_axis.as_raw()).abs() > ORTHOGONAL_DOT_TOL {
+        return None;
+    }
+    let (r_u, r_v) = (values[9], values[10]);
+    if r_u <= 0.0 || r_v <= 0.0 || values[11] >= values[12] || values[13] != 1.0 {
+        return None;
+    }
+    let (major, minor, major_radius, minor_radius) = if r_u >= r_v {
+        (*u_axis.as_raw(), *v_axis.as_raw(), r_u, r_v)
+    } else {
+        (*v_axis.as_raw(), *u_axis.as_raw(), r_v, r_u)
+    };
+    let normal = UnitVector3::new(major.cross(minor))?;
+    EllipseCurve::try_new(center, *normal.as_raw(), major, major_radius, minor_radius)
+        .ok()
+        .map(SolvedCurveGeometry::Ellipse)
 }
 
 #[cfg(test)]

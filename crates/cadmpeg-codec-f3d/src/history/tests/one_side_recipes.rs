@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Edges that the clauses of `Fillet`, `Chamfer` and circular-pattern axis
-//! edge recipes bind.
+//! Edges that the clauses of `Fillet`, `Chamfer`, `Sweep`, `Pipe`, `Loft` and
+//! circular-pattern axis edge recipes bind.
 
-use crate::history::binding_histories::BindingHistories;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -217,7 +216,7 @@ pub(super) fn bind_recipe_updating(
         std::slice::from_mut(&mut operand),
         &[scope],
         &[recipe],
-        BindingHistories::Shared(&[history]),
+        &[history],
         &owners,
     )
     .unwrap();
@@ -326,6 +325,24 @@ fn a_one_clause_recipe_binds_the_closed_edge_whose_vertex_fan_it_stores() {
 }
 
 #[test]
+fn the_topology_entries_of_a_clause_do_not_change_the_edge_that_it_binds() {
+    for entry in [[0, 6, 4, 4, 4, 3, 2, 3], [0, 6, 4, 2, 5, 6, 6, 1]] {
+        let mut program = vec![-1, -1, 2, 0, -1, 1, -1, 1, -1, 2, 0, -1, 1, -1, 0, 1];
+        program.extend(entry);
+        program.push(-1);
+        let (operand, notes) = bind_recipe(
+            DesignFeatureKind::Fillet,
+            &program,
+            &[&[("first", &[50])], &[("second", &[50])]],
+            topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]),
+            topology(&[(30, &[10], 6, 6), (32, &[20], 7, 7)]),
+        );
+        assert_eq!(operand.resolved_edge_slot, Some(TREATED), "{entry:?}");
+        assert_eq!(notes, Vec::<String>::new());
+    }
+}
+
+#[test]
 fn a_one_clause_recipe_whose_fan_the_edge_does_not_match_stays_assumed() {
     let open = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 8)]);
     let met_by_another_edge =
@@ -367,5 +384,49 @@ fn the_axis_recipe_of_a_circular_pattern_binds_the_closed_edge_that_the_pattern_
             assert!(operand.recipe_reference_contexts.is_empty());
             assert!(notes.is_empty());
         }
+    }
+}
+
+#[test]
+fn a_path_recipe_of_one_clause_binds_the_closed_edge_that_the_feature_keeps() {
+    let program = [-1, -1, 2, 0, -1, 1, -1, 1, -1, 2, 0, -1, 1, -1, 0, 0, -1];
+    let one = [(30, &[10][..], 6, 6), (TREATED, &FACES[..], 5, 5)];
+    let two = [(TREATED, &FACES[..], 5, 5), (34, &FACES[..], 6, 6)];
+    for (edges, expected) in [(one, Some(TREATED)), (two, None)] {
+        for kind in [
+            DesignFeatureKind::Sweep,
+            DesignFeatureKind::Pipe,
+            DesignFeatureKind::Loft,
+        ] {
+            let (operand, notes) = bind_recipe(
+                kind,
+                &program,
+                &ONE_NAME_EACH,
+                topology(&edges),
+                topology(&edges),
+            );
+            assert_eq!(operand.resolved_edge_slot, expected);
+            assert_eq!(notes, Vec::<String>::new());
+        }
+    }
+}
+
+#[test]
+fn a_path_recipe_without_clauses_binds_no_edge() {
+    let before = topology(&[(30, &[10], 6, 6), (TREATED, &FACES, 5, 5)]);
+    for kind in [
+        DesignFeatureKind::Sweep,
+        DesignFeatureKind::Pipe,
+        DesignFeatureKind::Loft,
+    ] {
+        let (operand, notes) = bind_recipe(
+            kind,
+            &[-1, -1, 2, 0, -1, 1, -1, 0, -1],
+            &ONE_NAME_EACH,
+            before.clone(),
+            before.clone(),
+        );
+        assert_eq!(operand.recipe_structure, None);
+        assert_eq!((operand.resolved_edge_slot, notes), (None, Vec::new()));
     }
 }

@@ -163,6 +163,21 @@ fn legs(cases: &[MeshBodyCase]) -> (Vec<f64>, Vec<String>) {
 }
 
 #[test]
+fn a_mesh_body_whose_placement_fails_is_not_also_missing_its_container() {
+    let far = MeshBodyCase {
+        offset: 1.0e308,
+        ..MeshBodyCase::imported(3.0)
+    };
+    let decoded = super::decode(f3d_with_mesh_bodies(&[MeshBodyCase::imported(2.0), far]));
+    assert_eq!(decoded.ir().model.tessellations.len(), 1);
+    let losses = &decoded.report().losses;
+    let placed = |loss: &&cadmpeg_ir::report::loss::LossNote| loss.message.contains("not placed");
+    assert_eq!(losses.iter().filter(placed).count(), 1);
+    let missing = crate::loss::F3dLossCode::MeshContainerMissing.kind();
+    assert!(losses.iter().all(|loss| loss.code != missing));
+}
+
+#[test]
 fn an_imported_mesh_body_transfers_its_mesh() {
     assert_eq!(legs(&[MeshBodyCase::imported(2.0)]), (vec![20.0], vec![]));
 }

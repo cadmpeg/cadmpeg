@@ -9,14 +9,20 @@ use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    lowering::lowering_report, output_empty, stale_current_geometry, without_faces_and_bodies,
-    without_partial_topology, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
-    ExportBody, NativeDispositions,
+    output_empty, stale_current_geometry, without_faces_and_bodies, without_partial_topology,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
+    NativeDispositions,
 };
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::ProperRigidTransform;
+use cadmpeg_lower::edge_recovery::recover_edge_curves;
+use cadmpeg_lower::lowering::lowering_report;
+use cadmpeg_lower::placed_bodies::placed_bodies;
+use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
@@ -79,6 +85,73 @@ pub(super) fn group(
                 .iter()
                 .map(|name| FcstdPropertyValue::attribute("Link", "value", name))
                 .collect(),
+        )],
+    )?;
+    Ok(())
+}
+
+/// The name of the object `index` of its kind, as `FreeCAD` counts them.
+pub(super) fn numbered(prefix: &str, index: usize) -> String {
+    if index == 0 {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}{index:03}")
+    }
+}
+
+/// The coordinate system of the container `owner`. `FreeCAD` cannot recompute
+/// a Body or a Part without one.
+pub(super) fn origin(
+    builder: &mut FcstdDocumentBuilder,
+    owner: &str,
+    index: usize,
+) -> Result<(), CodecError> {
+    let origin = numbered("Origin", index);
+    builder
+        .add_object(&origin, "App::Origin")?
+        .add_dependency(owner, &origin)?
+        .add_property(
+            owner,
+            "Origin",
+            "App::PropertyLink",
+            vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
+        )?;
+    let x = [1.0, 0.0, 0.0, 0.0];
+    let y = [0.0, 1.0, 0.0, 0.0];
+    let z = [0.0, 0.0, 1.0, 0.0];
+    let neg_z = [0.0, 0.0, -1.0, 0.0];
+    let mut links = Vec::new();
+    for (role, kind, rows) in [
+        ("X_Axis", "App::Line", [x, y, z]),
+        ("Y_Axis", "App::Line", [z, x, y]),
+        ("Z_Axis", "App::Line", [[0.0, -1.0, 0.0, 0.0], neg_z, x]),
+        ("XY_Plane", "App::Plane", [x, y, z]),
+        ("XZ_Plane", "App::Plane", [x, neg_z, y]),
+        ("YZ_Plane", "App::Plane", [z, x, y]),
+    ] {
+        let name = numbered(role, index);
+        builder
+            .add_object(&name, kind)?
+            .add_dependency(&origin, &name)?
+            .add_property(
+                &name,
+                "Role",
+                "App::PropertyString",
+                vec![FcstdPropertyValue::attribute("String", "value", role)],
+            )?;
+        let frame = Transform::affine(rows)
+            .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
+        placement(builder, &name, "Placement", frame)?;
+        links.push(FcstdPropertyValue::attribute("Link", "value", name));
+    }
+    builder.add_property(
+        &origin,
+        "OriginFeatures",
+        "App::PropertyLinkList",
+        vec![value(
+            "LinkList",
+            &[("count", links.len().to_string())],
+            links,
         )],
     )?;
     Ok(())
@@ -186,26 +259,65 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         None => (present, Vec::new()),
     };
     let mut first_refused = losses.first().map(|loss| loss.message.clone());
+    let recovered = recover_edge_curves(&complete, ctx)?;
+    losses.extend(recovered.sampled.losses(
+        |text| FreecadLossCode::EdgePcurveAgreementSampled.note(text),
+        |text| FreecadLossCode::EdgePcurveSampledToBspline.note(text),
+    ));
+    let moved = (recovered.document.geometry.bodies.iter())
+        .filter_map(|body| {
+            let transform = body.transform.filter(|at| !at.is_proper_rigid())?;
+            Some((body.id.clone(), transform))
+        })
+        .collect();
+    let placed = placed_bodies(ctx, &recovered.document, "fcstd:writer", moved)?;
+    for record in &placed.untoleranced {
+        dropped(
+            &mut losses,
+            record,
+            "the scale of its body moves its tolerance out of the finite range",
+        );
+    }
+    let unplaced: BTreeMap<_, _> = placed.kept.into_iter().collect();
+    let (shaped, _) = with_redrawn_pcurves(EvaluationAdmission::Write(ctx), placed.document)?;
     let mut builder = FcstdDocumentBuilder::new("Model");
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
-    let topology = super::topology::index(&complete);
+    let topology = super::topology::Source::new(ctx, &shaped);
+    let mut refused = BTreeSet::new();
     for id in &absent.bodies {
         dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
+        refused.insert(id.to_string());
     }
-    for (index, body) in complete.geometry.bodies.iter().enumerate() {
-        let written = match super::topology::body(&topology, &complete, body) {
+    for (index, body) in shaped.geometry.bodies.iter().enumerate() {
+        let written = match unplaced.get(&body.id) {
+            Some(reason) => Err(CodecError::NotImplemented(format!(
+                "FreeCAD holds no scaled, mirrored or sheared shape, and {reason}"
+            ))),
+            None => super::topology::body(&topology, body),
+        };
+        let written = match written {
             Ok(result) => result,
             Err(error) => {
                 dropped(&mut losses, body.id.as_str(), &error.to_string());
+                refused.insert(body.id.to_string());
                 first_refused.get_or_insert_with(|| format!("{}: {error}", body.id));
                 continue;
             }
         };
         for member in &written.omitted {
             dropped(&mut losses, &member.id, &member.reason.to_string());
+            refused.insert(member.id.clone());
             first_refused.get_or_insert_with(|| format!("{}: {}", member.id, member.reason));
+        }
+        for face in &written.untrimmed {
+            dropped(
+                &mut losses,
+                face,
+                "its boundary does not close in the parameters of its surface, so FreeCAD must \
+                 repair the face",
+            );
         }
         held.extend(written.held);
         let name = format!("Body{index}");
@@ -252,7 +364,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         .iter()
         .enumerate()
         .filter(|(_, definition)| !absent.definitions.contains(&definition.id))
-        .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
+        .map(|(index, definition)| (definition.id.clone(), (index, format!("Product{index}"))))
         .collect::<BTreeMap<_, _>>();
     let refusal = |occurrence: &Occurrence| {
         if absent.occurrences.contains(&occurrence.id) {
@@ -280,20 +392,13 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
     for definition in &ir.model.product_definitions {
-        let Some(name) = definitions.get(&definition.id) else {
+        let Some((index, name)) = definitions.get(&definition.id) else {
             dropped(&mut losses, definition.id.as_str(), OUT_OF_PRODUCT);
             continue;
         };
         builder.add_object(name, "App::Part")?;
-        label(
-            &mut builder,
-            name,
-            definition
-                .label
-                .as_deref()
-                .or(definition.source_name.as_deref())
-                .unwrap_or(name),
-        )?;
+        origin(&mut builder, name, *index)?;
+        label(&mut builder, name, definition.name().unwrap_or(name))?;
         let children = definition
             .bodies
             .iter()
@@ -318,7 +423,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             continue;
         }
         let name = &occurrences[&occurrence.id];
-        let Some(prototype) = definitions.get(&occurrence.prototype) else {
+        let Some((_, prototype)) = definitions.get(&occurrence.prototype) else {
             return Err(CodecError::Malformed(
                 "occurrence prototype is absent".to_owned(),
             ));
@@ -350,15 +455,32 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         ($($arena:ident),*) => {$({
             coverage.$arena = ArenaDisposition::Reported;
             for record in &ir.geometry.$arena {
-                if !held.contains(record.id.as_str()) { dropped(&mut losses,record.id.as_str(),"record is outside the written B-rep"); }
+                let id = record.id.as_str();
+                if !(held.contains(id) || refused.contains(id)) {
+                    dropped(&mut losses, id, "record is outside the written B-rep");
+                }
             }
         })*};
     }
     topology_coverage!(
         bodies, regions, shells, faces, loops, coedges, edges, vertices, points, curves, surfaces
     );
+    coverage.pcurves = ArenaDisposition::Reported;
+    let unwritten = (ir.geometry.pcurves.iter())
+        .filter(|pcurve| !held.contains(pcurve.id.as_str()))
+        .count();
+    if unwritten > 0 {
+        dropped(
+            &mut losses,
+            &format!("{unwritten} parameter curves"),
+            "FreeCAD computes those of a plane, and the others have no written form",
+        );
+    }
     for edge in &ir.geometry.edges {
-        if held.contains(edge.id.as_str()) && edge.carrier.param_range().is_none() {
+        if edge.curve().is_some()
+            && held.contains(edge.id.as_str())
+            && edge.carrier.param_range().is_none()
+        {
             losses.push(FreecadLossCode::WriterIntervalAssumed.note(format!(
                 "FCStd export uses a full turn for closed conic edge {} without a stated interval",
                 edge.id
@@ -388,7 +510,8 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             dropped(&mut losses, point.id.as_str(), "point source association");
         }
     }
-    for face in &ir.geometry.faces {
+    let written = |face: &&Face| held.contains(face.id.as_str());
+    for face in ir.geometry.faces.iter().filter(written) {
         let colored = display
             .stated(&face.id)
             .is_some_and(|look| look.color.is_some());

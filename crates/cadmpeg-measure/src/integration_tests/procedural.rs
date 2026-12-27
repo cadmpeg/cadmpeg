@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{
-    AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction,
+    AxisRevolutionSurfaceConstruction, ExtrusionSurfaceConstruction, LinearSweepSurfaceConstruction,
 };
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{BodyKind, Sense};
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::reason::UnavailableReason;
@@ -173,6 +174,69 @@ fn a_linear_sweep_of_a_circle_measures_the_cylinder_side() {
     assert_measured(only_face(&report).measures().area(), expected, expected);
 }
 
+#[test]
+fn an_extrusion_of_a_circle_measures_the_cylinder_side() {
+    let (mut ir, surface) = seam_cut_band(RADIUS, RADIUS);
+    let directrix = add_curve(
+        &mut ir,
+        "section",
+        SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            )
+            .unwrap(),
+        ),
+    );
+    make_procedural(
+        &mut ir,
+        &surface,
+        "extrusion",
+        ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+            directrix,
+            None,
+            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            None,
+            None,
+        )),
+    );
+    ir.finalize();
+    let report = measure(&ir, &faces());
+    let expected = 2.0 * PI * RADIUS * HEIGHT;
+    assert_measured(only_face(&report).measures().area(), expected, expected);
+}
+
+#[test]
+fn an_extrusion_of_an_unknown_directrix_stays_unavailable() {
+    let (mut ir, surface) = seam_cut_band(RADIUS, RADIUS);
+    let directrix = add_curve(
+        &mut ir,
+        "section",
+        SolvedCurveGeometry::Unknown { record: None },
+    );
+    make_procedural(
+        &mut ir,
+        &surface,
+        "extrusion",
+        ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
+            directrix,
+            None,
+            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            None,
+            None,
+        )),
+    );
+    ir.finalize();
+    let report = measure(&ir, &faces());
+    assert!(matches!(
+        only_face(&report).measures().area(),
+        Quantity::Unavailable(value)
+            if value.reason() == UnavailableReason::CarrierProceduralUnevaluated
+    ));
+}
+
 fn plane_fillet() -> CadIr {
     fillet_on_floor(|builder| builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]))
 }
@@ -292,7 +356,7 @@ fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
 fn only_canal<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
 ) -> crate::canonical::surface::canal::CanalChart<'ir> {
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::surface::Chart;
     use crate::canonical::Carrier;
 
@@ -408,8 +472,8 @@ fn last_curve_loop<'ir>(
     use crate::boundary::piece::{CoedgeUse, Piece};
     use crate::boundary::{LoopKind, ResolvedLoop};
     use crate::budget::PassAllowance;
+    use crate::cached_values::Placement;
     use crate::canonical::curve::CurveChart;
-    use crate::canonical::placement::Placement;
     use crate::context::Eval;
     use crate::report::UvSource;
 
@@ -770,9 +834,9 @@ pub(crate) fn ruled_cube() -> cadmpeg_ir::CadIr {
         let curves = [-10.0, 10.0].map(|side| {
             let id = CurveId::mint(format!("test:model:curve#rail-{index}-{side}")).unwrap();
             let poles = [-10.0, 10.0].map(|along| origin.translated(u, along).translated(v, side));
-            ir.geometry.curves.push(Curve {
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            ir.geometry.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                     NurbsCurve::new(
                         1,
                         vec![-10.0, -10.0, 10.0, 10.0],
@@ -781,9 +845,7 @@ pub(crate) fn ruled_cube() -> cadmpeg_ir::CadIr {
                     )
                     .unwrap(),
                 )),
-                parameter_range: None,
-                source_object: None,
-            });
+            ));
             id
         });
         let construction =
@@ -841,7 +903,7 @@ fn with_canal(
     check: impl FnOnce(&crate::canonical::surface::canal::CanalChart<'_>, &crate::context::Eval<'_, '_>),
 ) {
     use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::surface::Chart;
     use crate::canonical::Carrier;
     use crate::context::Eval;

@@ -14,6 +14,7 @@ pub struct NormalPair {
 
 impl NormalPair {
     /// The pair of two unit vectors.
+    #[inline]
     #[must_use]
     pub fn new(normals: [Vector3; 2]) -> Self {
         Self {
@@ -34,6 +35,7 @@ impl NormalPair {
     }
 
     /// Both unit vectors.
+    #[inline]
     #[must_use]
     pub fn normals(&self) -> [Vector3; 2] {
         self.normals
@@ -41,12 +43,14 @@ impl NormalPair {
 
     /// The cross product of the first vector with the second. Its length is the
     /// sine of the angle between them.
+    #[inline]
     #[must_use]
     pub fn cross(&self) -> Vector3 {
         self.cross
     }
 
     /// The unit direction across both vectors, or `None` where they are parallel.
+    #[inline]
     #[must_use]
     pub fn tangent(&self) -> Option<Vector3> {
         unit(self.cross)
@@ -56,6 +60,7 @@ impl NormalPair {
     /// the second distance and a third condition with the gradient `gradient` by
     /// `changes`, to first order. `None` where the determinant of the three
     /// gradients is below `least_determinant` or not finite.
+    #[inline]
     #[must_use]
     pub fn step(
         &self,

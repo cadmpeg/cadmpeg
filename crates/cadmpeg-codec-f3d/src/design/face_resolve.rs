@@ -25,6 +25,19 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 use std::collections::{HashMap, HashSet};
 
+#[inline]
+fn trailing_hash_slot(id: &str) -> Option<i64> {
+    let bytes = id.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b'#' {
+            return cadmpeg_f3d_native::ids::parse_ascii_i64(&bytes[i + 1..]);
+        }
+    }
+    None
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FaceSelection {
     Resolved {
@@ -710,10 +723,7 @@ fn split_face_updated_target_slots(
             return None;
         }
         for face in &operand.preceding_candidate_faces {
-            let slot = face
-                .as_str()
-                .rsplit_once('#')
-                .and_then(|(_, slot)| slot.parse().ok())?;
+            let slot = trailing_hash_slot(face.as_str())?;
             if updated.contains(&slot) && represented.insert(slot) {
                 faces.push(slot);
             }
@@ -797,19 +807,12 @@ fn split_face_complete_candidate_slots(operand: &DesignFaceOperand) -> Option<Ve
     };
     let mut slots = Vec::new();
     for face in faces {
-        let slot = face
-            .as_str()
-            .rsplit_once('#')
-            .and_then(|(_, slot)| slot.parse::<i64>().ok())?;
+        let slot = trailing_hash_slot(face.as_str())?;
         slots.push(slot);
     }
     let mut preceding = HashSet::new();
     for face in &operand.preceding_candidate_faces {
-        if let Some(slot) = face
-            .as_str()
-            .rsplit_once('#')
-            .and_then(|(_, slot)| slot.parse::<i64>().ok())
-        {
+        if let Some(slot) = trailing_hash_slot(face.as_str()) {
             preceding.insert(slot);
         }
     }
@@ -872,12 +875,9 @@ fn resolved_face_operand(
             let face = if active_candidates().next().is_none() {
                 face_slot_id(*slot)?
             } else {
-                let Some(face) = active_candidates().find(|face| {
-                    face.as_str()
-                        .rsplit_once('#')
-                        .and_then(|(_, ordinal)| ordinal.parse::<i64>().ok())
-                        == Some(*slot)
-                }) else {
+                let Some(face) = active_candidates()
+                    .find(|face| trailing_hash_slot(face.as_str()) == Some(*slot))
+                else {
                     return Ok(None);
                 };
                 face.clone()
@@ -1014,8 +1014,8 @@ pub(crate) fn extrude_start_prefix_face(operand: &DesignFaceOperand) -> Option<i
     let [_] = support.candidate_faces.as_slice() else {
         return None;
     };
-    let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
-    let edge = edge.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+    let slot = trailing_hash_slot(face.as_str())?;
+    let edge = trailing_hash_slot(edge.as_str())?;
     let mut contexts = operand
         .historical_support_contexts
         .iter()
@@ -1059,7 +1059,7 @@ pub(crate) fn resolve_face_operand_history_candidates(operand: &DesignFaceOperan
     {
         return None;
     }
-    direct.as_str().rsplit_once('#')?.1.parse().ok()
+    trailing_hash_slot(direct.as_str())
 }
 
 pub(crate) fn resolve_face_operand_history_candidate_from(
@@ -1071,7 +1071,7 @@ pub(crate) fn resolve_face_operand_history_candidate_from(
     };
     candidates
         .contains(direct)
-        .then(|| direct.as_str().rsplit_once('#')?.1.parse().ok())
+        .then(|| trailing_hash_slot(direct.as_str()))
         .flatten()
 }
 
@@ -1111,10 +1111,7 @@ pub(crate) fn resolve_stable_bounded_face_history_set(
     complete_counted_face_recipe(operand)?;
     let mut active_faces = Vec::new();
     for face in &operand.preceding_candidate_faces {
-        let slot = face
-            .as_str()
-            .rsplit_once('#')
-            .and_then(|(_, slot)| slot.parse::<i64>().ok())?;
+        let slot = trailing_hash_slot(face.as_str())?;
         if active_faces.contains(&slot) {
             return None;
         }
@@ -1160,10 +1157,7 @@ pub(crate) fn resolve_surface_delete_face_history_set(
 fn unique_stable_face_slots(faces: &[cadmpeg_ir::ids::FaceId]) -> Option<Vec<i64>> {
     let mut slots = Vec::new();
     for face in faces {
-        let slot = face
-            .as_str()
-            .rsplit_once('#')
-            .and_then(|(_, slot)| slot.parse::<i64>().ok())?;
+        let slot = trailing_hash_slot(face.as_str())?;
         slots.push(slot);
     }
     if slots.iter().any(|slot| *slot < 0) {
@@ -1243,10 +1237,7 @@ fn effective_historical_face_slots(
 ) -> Option<Vec<i64>> {
     let mut candidate_slots = Vec::new();
     for face in candidates {
-        let slot = face
-            .as_str()
-            .rsplit_once('#')
-            .and_then(|(_, slot)| slot.parse::<i64>().ok())?;
+        let slot = trailing_hash_slot(face.as_str())?;
         candidate_slots.push(slot);
     }
     candidate_slots.sort_unstable_by(Ord::cmp);
@@ -1461,7 +1452,7 @@ pub(crate) fn extrude_termination_changed_support(operand: &DesignFaceOperand) -
     }
     let mut selected = None;
     for face in active_faces {
-        let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+        let slot = trailing_hash_slot(face.as_str())?;
         let mut contexts = operand
             .historical_support_contexts
             .iter()
@@ -1489,22 +1480,18 @@ fn resolve_face_operand_support_candidate(operand: &DesignFaceOperand) -> Option
     } else {
         &reference.candidate_faces
     };
-    if !active_faces.iter().any(|face| {
-        face.as_str()
-            .rsplit_once('#')
-            .and_then(|(_, slot)| slot.parse::<i64>().ok())
-            .is_some()
-    }) {
+    if !active_faces
+        .iter()
+        .any(|face| trailing_hash_slot(face.as_str()).is_some())
+    {
         return None;
     }
     let mut candidate = None;
     for context in &operand.historical_support_contexts {
-        if !active_faces.iter().any(|face| {
-            face.as_str()
-                .rsplit_once('#')
-                .and_then(|(_, slot)| slot.parse::<i64>().ok())
-                == Some(context.active_face_slot)
-        }) {
+        if !active_faces
+            .iter()
+            .any(|face| trailing_hash_slot(face.as_str()) == Some(context.active_face_slot))
+        {
             continue;
         }
         let slots = if context.changed_preceding_face_slots.is_empty() {
@@ -1853,11 +1840,7 @@ pub(crate) fn retain_face_operand_resolution(
         operand.resolved_active_face = Some(face.clone());
         return true;
     }
-    let Some(slot) = face
-        .as_str()
-        .rsplit_once('#')
-        .and_then(|(_, slot)| slot.parse::<i64>().ok())
-    else {
+    let Some(slot) = trailing_hash_slot(face.as_str()) else {
         return false;
     };
     if !operand.resolved_face_slots.is_empty() && operand.resolved_face_slots != [slot] {
@@ -1915,13 +1898,9 @@ pub(super) fn design_angle(parameter: &DesignParameter) -> Option<cadmpeg_ir::sc
 }
 
 pub(crate) fn placement_origin(placement: &DesignSketchPlacement, foot_origin: bool) -> Point3 {
-    let scale = placement_origin_scale(placement);
     let matrix = placement.transform();
-    let stored = Point3::new(
-        matrix[0][3] * scale,
-        matrix[1][3] * scale,
-        matrix[2][3] * scale,
-    );
+    let [x, y, z] = [0, 1, 2].map(|row| matrix[row][3] * PLACEMENT_ORIGIN_SCALE);
+    let stored = Point3::new(x, y, z);
     if !foot_origin {
         return stored;
     }
@@ -1980,31 +1959,9 @@ pub(crate) fn placement_vector(placement: &DesignSketchPlacement, vector: &Vecto
     )
 }
 
-/// Length scale from a placement's stored origin to the neutral length unit.
-/// Frames with an explicit transform store its translation in centimetres, as
-/// the `EntityGenesis`-flavor 213/341-byte frames and the member-run head
-/// record of a feature-owned sketch do, while their sketch point and curve
-/// records carry values ten times the centimetre value, so the origin scales
-/// by ten to stay commensurate with the entities. The 329-byte explicit scope
-/// frame is one of them: a sketch on the 5 mm top face of a Fusion screw head
-/// stores a translation of 0.5. The compact frame has no translation, and the
-/// 305/325 legacy frames keep the neutral unit.
-fn placement_origin_scale(placement: &DesignSketchPlacement) -> f64 {
-    use cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm;
-    match placement.frame.form() {
-        DesignSketchFrameForm::ScopeGenesisCompact
-        | DesignSketchFrameForm::ScopeGenesisExplicit(_)
-        | DesignSketchFrameForm::ScopeExplicit(_)
-        | DesignSketchFrameForm::MemberCompact { .. }
-        | DesignSketchFrameForm::MemberTypedCompact { .. }
-        | DesignSketchFrameForm::MemberNullCompact { .. }
-        | DesignSketchFrameForm::MemberNullExplicit { .. }
-        | DesignSketchFrameForm::MemberExplicit { .. } => 10.0,
-        DesignSketchFrameForm::ScopeCompact
-        | DesignSketchFrameForm::ScopeLegacy305(_)
-        | DesignSketchFrameForm::ScopeLegacy325(_) => 1.0,
-    }
-}
+/// A placement frame stores its translation in centimetres. The points and
+/// curves of its Sketch are read in millimetres.
+const PLACEMENT_ORIGIN_SCALE: f64 = 10.0;
 
 pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity, linear_tolerance: f64) -> bool {
     let planar_point = |point: &Point3| point.is_finite() && point.z.abs() <= linear_tolerance;
@@ -2740,16 +2697,13 @@ pub(crate) mod tests {
             "paired_byte_offset": 0
         }))
         .expect("FromFace group");
-        let faces = vec![Face {
-            id: face(10),
-            shell: ShellId::mint("test:model:shell#shell").expect("identity grammar"),
-            surface: SurfaceId::mint("test:model:surface#surface").expect("identity grammar"),
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        }];
+        let faces = vec![Face::new(
+            face(10),
+            ShellId::mint("test:model:shell#shell").expect("identity grammar"),
+            SurfaceId::mint("test:model:surface#surface").expect("identity grammar"),
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+        )];
         (operand, group, faces)
     }
 }
