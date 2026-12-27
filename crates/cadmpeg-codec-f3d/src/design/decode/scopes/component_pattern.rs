@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The seeds and the copies that the prologue of a component pattern lists.
 
-use super::shared_frames::zeros_in;
+use super::derived_instance::relations;
+use super::shared_frames::zero_run_end;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
@@ -11,16 +13,14 @@ use cadmpeg_ir::ids::IdentityKey;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::layout::{
-    component_pattern_copy_entry as entry_layout, component_pattern_prefix as prefix_layout,
-    component_pattern_prefix_flagged as flagged_layout, derived_instance_matrix as matrix_layout,
-    derived_instance_prefix as step_layout, derived_instance_reference as reference_layout,
-    indexed_design_record_header as header_layout,
+    component_pattern_copy_entry as entry_layout, derived_instance_matrix as matrix_layout,
+    derived_instance_reference as reference_layout,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
-    DesignComponentOccurrence, DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
+    DesignComponentOccurrence, DERIVED_INSTANCE_RELATION_TYPE_GUID,
 };
 use cadmpeg_f3d_native::records::feature::patterns::{
     DesignComponentPatternCopy, DesignComponentPatternInstance, DesignComponentPatternRun,
@@ -115,16 +115,7 @@ fn listing(bytes: &[u8], scope: &DesignParameterScope, types: &StreamTypes<'_>) 
 }
 
 fn steps_start(prologue: &[u8]) -> Option<usize> {
-    let zero = |from, to| zeros_in(prologue, from..to);
-    if !zero(header_layout::LEN, flagged_layout::EXTENSION_FLAG) {
-        return None;
-    }
-    let count = match prologue.get(flagged_layout::EXTENSION_FLAG)? {
-        0 => prefix_layout::STEP_COUNT,
-        1 => flagged_layout::STEP_COUNT,
-        _ => return None,
-    };
-    zero(flagged_layout::EXTENSION_FLAG + 1, count).then_some(count)
+    zero_run_end(prologue, empty_prologue_end(prologue, 0)?, 1)
 }
 
 fn counted(bytes: &[u8], at: &mut usize, minimum: usize) -> Option<usize> {
@@ -230,19 +221,14 @@ fn joined(
 }
 
 fn step_carrier(bytes: &[u8], records: &IndexedRecordOffsets, step: u32) -> Option<u32> {
-    let mut carriers = records.offsets(step).iter().filter_map(|start| {
-        let frame = bytes.get(*start..)?;
-        if !zeros_in(frame, header_layout::LEN..step_layout::REFERENCE_MARKER) {
-            return None;
-        }
-        local_target(
-            frame,
-            &mut { step_layout::REFERENCE_MARKER },
-            OCCURRENCE_PLACEMENT_TYPE_GUID,
-        )
-    });
+    let mut carriers = relations(bytes, records, step, bytes.len(), |step| {
+        step.names_placement()
+    })
+    .map(|relation| relation.step.carrier.0);
     let first = carriers.next()?;
-    carriers.all(|carrier| carrier == first).then_some(first)
+    carriers
+        .all(|carrier| carrier == first)
+        .then(|| u32::try_from(first).ok())?
 }
 
 #[cfg(test)]

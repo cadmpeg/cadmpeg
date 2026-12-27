@@ -61,11 +61,11 @@ fn a_stub_link_to_a_dropped_record_leaves_the_stub() {
     let vertex = ir.geometry.vertices[0].id.clone();
     let kept = ir.geometry.vertices[1].id.clone();
     let stub = NativeUnknownRecord {
-        id: crate::ids::UnknownId::mint("test:source:part#earlier").unwrap(),
         links: vec![
             Identity::new(vertex.as_str()).unwrap(),
             Identity::new(kept.as_str()).unwrap(),
         ],
+        ..NativeUnknownRecord::new(crate::ids::UnknownId::mint("test:source:part#earlier").unwrap())
     };
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -292,12 +292,11 @@ fn cube_with_model_records() -> CadIr {
     let mut ir = projected_cube();
     let layer = projecting(&ir, "0", Some("test:native:body#1"));
     ir.model.presentation_layers.push(layer);
-    ir.model.attributes.push(SourceAttribute {
-        id: crate::ids::AttributeId::mint("test:model:attribute#1").unwrap(),
-        target: AttributeTarget::Face(ir.geometry.faces[0].id.clone()).into(),
-        name: "Property".into(),
-        values: Vec::new(),
-    });
+    ir.model.attributes.push(SourceAttribute::new(
+        crate::ids::AttributeId::mint("test:model:attribute#1").unwrap(),
+        AttributeTarget::Face(ir.geometry.faces[0].id.clone()).into(),
+        "Property".into(),
+    ));
     let face = ir.geometry.faces[0].id.as_str().to_owned();
     ir.model.presentation_layers.push(
         cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({

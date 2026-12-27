@@ -2,7 +2,6 @@
 //! A design document that breaks no part 10 rule, and the builders of its
 //! records.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
 use cadmpeg_core::decode::ContentScope;
@@ -46,17 +45,13 @@ pub fn unresolved(key: &str, family: OperationFamily) -> Feature {
 
 pub fn configuration(key: &str, parent: Option<&str>) -> DesignConfiguration {
     DesignConfiguration {
-        id: id("configuration", key),
-        scope: id("definition", "part"),
         name: NonBlankString::new(key.to_owned()),
-        position: None,
         parent: parent.map(|parent| id("configuration", parent)),
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            id("configuration", key),
+            id("definition", "part"),
+            Overrides::default(),
+        )
     }
 }
 
@@ -66,18 +61,15 @@ pub fn evaluation(
     of: Evaluated,
     content: Option<StateContent>,
 ) -> Evaluation {
+    let status = if content.is_some() {
+        EvaluationStatus::Current
+    } else {
+        EvaluationStatus::Stale
+    };
     Evaluation {
-        id: id("evaluation", key),
-        scope: id("definition", "part"),
         configuration: Some(id("configuration", configuration)),
-        of,
-        status: if content.is_some() {
-            EvaluationStatus::Current
-        } else {
-            EvaluationStatus::Stale
-        },
         content,
-        native_ref: None,
+        ..Evaluation::new(id("evaluation", key), id("definition", "part"), of, status)
     }
 }
 
@@ -115,11 +107,8 @@ pub fn document() -> CadIr {
         roots: vec![id("container", "timeline")],
         active_configuration: Some(id("configuration", "base")),
         current: vec![CurrentState {
-            at: after("fillet"),
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(after("fillet"), EvaluationStatus::Current)
         }],
         ..DesignScope::new(id("definition", "part"))
     });

@@ -350,14 +350,8 @@ fn a_null_pair_key_is_written_read_and_admitted() {
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 
     let context = AssemblyContext {
-        participants: BTreeMap::from([(
-            None,
-            Selection {
-                at: Anchor::Current,
-                picks: Picks::Unread,
-                native: None,
-            },
-        )]),
+        participants: BTreeMap::from([(None, Selection::new(Anchor::Current, Picks::Unread))]),
+        ..AssemblyContext::new()
     };
     let written = json::to_value(&context).unwrap();
     assert_eq!(written["participants"][0][0], Value::Null, "{written}");

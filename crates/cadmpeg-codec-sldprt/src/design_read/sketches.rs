@@ -237,7 +237,18 @@ pub(crate) struct SketchEntity {
     /// Whether the record states a helper that is no sketch entity of its
     /// own (`docs/formats/sldprt.md` §2.3), and on what evidence.
     pub(crate) helper: Option<Helper>,
+    /// The record of a curve list that the entity is read from, where no
+    /// marker stands on it.
+    pub(crate) list_record: Option<ListRecord>,
     pub(crate) geometry: SketchGeometry,
+}
+
+/// A curve record of a sketch's record lists, by the key of its lane and its
+/// offset.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct ListRecord {
+    pub(crate) lane: String,
+    pub(crate) offset: usize,
 }
 
 impl SketchEntity {
@@ -254,6 +265,7 @@ impl SketchEntity {
             endpoint_refs: Vec::new(),
             center_ref: None,
             helper: None,
+            list_record: None,
             geometry,
         }
     }
