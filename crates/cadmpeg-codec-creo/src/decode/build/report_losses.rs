@@ -787,7 +787,7 @@ pub(super) fn push_carrier_transfer_notes(
             CreoLossCode::CarrierPositionalCones,
             format_args!(
                 "Transferred {positional_cone_count} exact positional cone carrier(s) from \
-             complete support-apex or planar-envelope bodies."
+             complete local-system or planar-envelope bodies."
             ),
         );
     }

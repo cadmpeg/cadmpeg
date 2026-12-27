@@ -125,35 +125,22 @@ fn section_line_direct_fixed_coordinates_with_mode(
             )
         })
         .and_then(|segment| segment.vertical_horizontal)
-        .and_then(|selector| match selector {
-            0 => Some(SectionAxis::U),
-            1 => Some(SectionAxis::V),
-            _ => None,
-        });
+        .and_then(SectionAxis::from_selector);
     let mut coordinates = BTreeSet::new();
     if let Some(coordinate) = segment_coordinate {
         coordinates.insert(coordinate);
     }
     if let Some(coordinate) = unique_reference_line_segment(definition, entity_id)
         .and_then(|segment| segment.vertical_horizontal)
-        .and_then(|selector| match selector {
-            0 => Some(SectionAxis::U),
-            1 => Some(SectionAxis::V),
-            _ => None,
-        })
+        .and_then(SectionAxis::from_selector)
     {
         coordinates.insert(coordinate);
     }
     for skamp in active_complete_section_skamps(definition) {
-        let coordinate = match (skamp.kind, skamp.items.as_slice()) {
-            (1, [item]) if item.sense == 0 && item.entity_id == entity_id => Some(SectionAxis::V),
-            (2, [item]) if item.sense == 0 && item.entity_id == entity_id => Some(SectionAxis::U),
-            _ => None,
-        };
-        let Some(coordinate) = coordinate else {
-            continue;
-        };
-        coordinates.insert(coordinate);
+        if matches!(skamp.items.as_slice(), [item] if item.sense == 0 && item.entity_id == entity_id)
+        {
+            coordinates.extend(SectionAxis::from_incidence(skamp.kind));
+        }
     }
     if saved_section_line_witness_allowed(definition, entity_id) {
         if let Some(crate::feature::definitions::FeatureSavedEntity::Line(line)) =
