@@ -4514,16 +4514,15 @@ pub(crate) fn material_diffuse_colors(
             continue;
         }
         for record in &table.records {
-            let (range, _userdata) = match class_data_with_userdata(data, record, archive, MATERIAL)
-            {
-                Ok(parsed) => parsed,
-                Err(FramingError::Resource(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit));
-                }
-                Err(_) => continue,
+            // The material transfer reports a record that does not read.
+            let Some((range, _userdata)) = kept(
+                class_data_with_userdata(data, record, archive, MATERIAL),
+                |_| Ok(()),
+            )?
+            else {
+                continue;
             };
-            let mut losses = Vec::new();
-            match parse_material(
+            let material = parse_material(
                 ctx,
                 data,
                 MaterialParseInput {
@@ -4533,21 +4532,17 @@ pub(crate) fn material_diffuse_colors(
                     source_offset: record.range.start,
                     physically_based: None,
                 },
-                &mut losses,
-            ) {
-                Ok(material) => {
-                    if let Some(index) = material.archive_index {
-                        cadmpeg_core::decode::insert_unique(
-                            &mut colors,
-                            index,
-                            material.diffuse.into_inner(),
-                        );
-                    }
-                }
-                Err(FramingError::Resource(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit));
-                }
-                Err(_) => {}
+                &mut Vec::new(),
+            );
+            let Some(material) = kept(material, |_| Ok(()))? else {
+                continue;
+            };
+            if let Some(index) = material.archive_index {
+                cadmpeg_core::decode::insert_unique(
+                    &mut colors,
+                    index,
+                    material.diffuse.into_inner(),
+                );
             }
         }
     }
