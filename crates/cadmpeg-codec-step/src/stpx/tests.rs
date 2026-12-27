@@ -328,10 +328,8 @@ fn domain_model_assembly_decodes_header_units_placements_and_external_links() {
         bolt.storage,
         Storage::External(ExternalDocument {
             path: NonBlankString::new("parts/bolt.stp"),
-            document_id: None,
             version: NonBlankString::new("A"),
-            stamp: None,
-            object: None,
+            ..ExternalDocument::new()
         })
     );
 
@@ -346,9 +344,7 @@ fn domain_model_assembly_decodes_header_units_placements_and_external_links() {
         Storage::External(ExternalDocument {
             path: NonBlankString::new("parts/nut.stp"),
             document_id: NonBlankString::new("NUT-EXT"),
-            version: None,
-            stamp: None,
-            object: None,
+            ..ExternalDocument::new()
         })
     );
 
