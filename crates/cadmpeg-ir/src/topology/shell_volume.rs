@@ -98,6 +98,19 @@ pub enum ShellContainment {
 
 const INSIDE_TURN: f64 = 0.75;
 const OUTSIDE_TURN: f64 = 0.25;
+const ON_SURFACE_RATIO: f64 = 1e-12;
+
+fn turn_or_on_surface(triangle: [Point3; 3], point: Point3) -> Option<f64> {
+    let [a, b, c] = triangle.map(|corner| corner.vector_from(point));
+    let [la, lb, lc] = [a.norm(), b.norm(), c.norm()];
+    let num = a.dot(b.cross(c));
+    let den = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
+    let scale = la * lb * lc;
+    if scale == 0.0 || (den <= 0.0 && num.abs() <= ON_SURFACE_RATIO * scale) {
+        return None;
+    }
+    Some(num.portable_atan2(den) / (2.0 * std::f64::consts::PI))
+}
 
 /// The centroid of the largest triangle in `triangles`.
 #[must_use]
@@ -126,10 +139,13 @@ pub fn point_containment(
     triangles: impl IntoIterator<Item = [Point3; 3]>,
     point: Point3,
 ) -> ShellContainment {
-    let turns: f64 = triangles
-        .into_iter()
-        .map(|triangle| turn_about(triangle, point))
-        .sum();
+    let mut turns = 0.0;
+    for triangle in triangles {
+        let Some(turn) = turn_or_on_surface(triangle, point) else {
+            return ShellContainment::Undetermined;
+        };
+        turns += turn;
+    }
     let mag = turns.abs();
     if !mag.is_finite() {
         ShellContainment::Undetermined

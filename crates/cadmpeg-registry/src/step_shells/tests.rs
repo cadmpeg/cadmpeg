@@ -119,8 +119,8 @@ fn a_cavity_belongs_to_the_smallest_shell_around_it() {
     ];
     let (solids, assumed) = stated_roles(&region_of(&nested)).expect("separated shells");
     assert_eq!(solids, vec![vec![1, 2], vec![3, 0]]);
-    let assumed = assumed.expect("two boxes hold the first cavity");
-    assert!(assumed.contains("in the boxes of 2 shells"), "{assumed}");
+    let assumed = assumed.expect("two shells enclose the first cavity");
+    assert!(assumed.contains("is enclosed by 2 shells"), "{assumed}");
 }
 
 #[test]
@@ -414,7 +414,7 @@ fn a_tiny_shell_scales_chord_without_one_millimeter_floor() {
     }
     for surface in &mut ir.geometry.surfaces {
         if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry {
-            let origin = plane.frame().origin().get();
+            let origin = plane.origin().get();
             let scaled = Point3::new(origin.x * scale, origin.y * scale, origin.z * scale);
             surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(

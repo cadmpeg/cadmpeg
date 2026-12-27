@@ -279,7 +279,7 @@ fn a_closed_non_periodic_bspline_away_from_its_vertex_is_refused() {
         Point3::new(100.0, 0.0, 0.0),
     ];
     let knots = vec![0.0, 0.0, 0.0, 0.33, 0.67, 1.0, 1.0, 1.0];
-    let nurbs = NurbsCurve::try_new(2, knots, poles, None).unwrap();
+    let nurbs = NurbsCurve::from_lanes(2, knots, poles, None, false).unwrap();
 
     ir.geometry.points.push(Point::new(
         p0.clone(),

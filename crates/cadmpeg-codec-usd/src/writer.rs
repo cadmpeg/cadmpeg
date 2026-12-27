@@ -3690,7 +3690,7 @@ mod prototype_parity_tests {
             .sense_reversed
             .push("face#reversed".to_owned());
         let kinds: Vec<_> = writer.losses().into_iter().map(|loss| loss.code).collect();
-        assert!(kinds.contains(&UsdLossCode::ExportMeshFallbackNormals.kind()));
-        assert!(kinds.contains(&UsdLossCode::ExportMeshSenseReversed.kind()));
+        assert!(kinds.contains(&crate::loss::UsdLossCode::ExportMeshFallbackNormals.kind()));
+        assert!(kinds.contains(&crate::loss::UsdLossCode::ExportMeshSenseReversed.kind()));
     }
 }
