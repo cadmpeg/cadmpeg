@@ -87,7 +87,7 @@ use super::work_geometry::{
 };
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
-use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
+use crate::design::decode::body_consumers::{listed_operations, EXTRUDE_TYPE_GUID};
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::item_tail::{self, ClosingForm as ItemClosingForm};
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -100,6 +100,7 @@ use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -108,6 +109,7 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::scope_layout::{
     fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
@@ -509,14 +511,23 @@ fn read_streams(
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            losses.extend(records_without_scope(
+            let unread = records_without_scope(
                 bytes,
                 &records,
                 &headers,
                 &stream_types,
                 &out[stream_scope_start..],
-                &entry.name,
-            ));
+            );
+            if !unread.is_empty() {
+                let listed =
+                    crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
+                        .map(|meta| listed_operations(bytes, &meta))
+                        .transpose()?
+                        .flatten();
+                losses.extend(unread.iter().filter_map(|(family, records)| {
+                    unread_records_loss(family, records, listed.as_ref(), &entry.name)
+                }));
+            }
         }
     }
     Ok(DecodedParameterScopes {
@@ -527,21 +538,26 @@ fn read_streams(
     })
 }
 
-/// One loss for each feature type with records that have no admitted scope. The
-/// type table of the stream gives the type, because tables inside other records
-/// store class tags in the form of a record header. A rigid-group frame that is
-/// kept as undecoded is reported there.
+/// The records of each feature type that have no admitted scope. The type table
+/// of the stream gives the type, because tables inside other records store
+/// class tags in the form of a record header. A rigid-group frame that is kept
+/// as undecoded is reported there. A paste object whose owned scope is read is
+/// read with that scope.
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     headers: &[RecordFrame],
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
-    stream: &str,
-) -> Vec<LossNote> {
+) -> BTreeMap<String, BTreeSet<u32>> {
     let admitted = scopes
         .iter()
-        .map(|scope| scope.record_index)
+        .flat_map(|scope| {
+            let owner = scope
+                .base_feature_construction()
+                .and_then(DesignBaseFeatureConstruction::timeline_owner);
+            std::iter::once(scope.record_index).chain(owner)
+        })
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
     for header in headers {
@@ -564,20 +580,35 @@ fn records_without_scope(
         }
     }
     unread
-        .into_iter()
-        .filter_map(|(family, unread)| {
-            let code = if family == "Position" {
-                crate::loss::F3dLossCode::PositionEnvelopeUnparsed
-            } else {
-                crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
-            };
-            Some(code.note(format!(
-                "{} {family} record(s) of {stream}, the first of them record {}, have no admitted scope frame; their features are not read.",
-                unread.len(),
-                unread.first()?
-            )))
-        })
-        .collect()
+}
+
+/// The loss for the `records` of one feature type that have no admitted scope.
+/// `listed` holds the records that the timeline items of the stream perform; a
+/// record outside it belongs to another record, whose reader states it. A
+/// stream without a timeline that names items reports every record.
+fn unread_records_loss(
+    family: &str,
+    records: &BTreeSet<u32>,
+    listed: Option<&HashSet<u64>>,
+    stream: &str,
+) -> Option<LossNote> {
+    let mut named = NamedRecords::default();
+    for record in records {
+        if listed.is_none_or(|listed| listed.contains(&u64::from(*record))) {
+            named.push(&record.to_string());
+        }
+    }
+    let code = if family == "Position" {
+        crate::loss::F3dLossCode::PositionEnvelopeUnparsed
+    } else {
+        crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
+    };
+    (!named.is_empty()).then(|| {
+        code.note(format!(
+            "{} {family} record(s) of {stream} have no admitted scope frame; their features are not read. Records: {named}.",
+            named.count()
+        ))
+    })
 }
 
 fn decode_header_chunk(

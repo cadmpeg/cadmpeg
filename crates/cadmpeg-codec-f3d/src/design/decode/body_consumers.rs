@@ -406,6 +406,39 @@ pub(super) fn removals_of_listed_items(
         .collect())
 }
 
+/// The records that the timeline items of a stream perform: each item, and
+/// each scope of the type of the item that the linked-scope table links to it.
+/// `None` where no timeline record names an item.
+pub(in crate::design::decode) fn listed_operations(
+    bytes: &[u8],
+    meta: &MetaStream,
+) -> Result<Option<HashSet<u64>>, CodecError> {
+    let frames = primary_record_frames(meta, bytes.len())?
+        .into_iter()
+        .map(|frame| (frame.entity_id, frame))
+        .collect();
+    let mut listed = timeline_records(bytes, meta, &frames);
+    if listed.is_empty() {
+        return Ok(None);
+    }
+    let types: HashMap<u64, &str> = meta
+        .types
+        .iter()
+        .flat_map(|kind| {
+            let guid = kind.type_guid.as_str();
+            kind.entities.values().map(move |entity| (*entity, guid))
+        })
+        .collect();
+    let linking = linking_items(bytes, meta, &listed)?;
+    listed.extend(linking.into_iter().filter_map(|(scope, item)| {
+        types
+            .get(&scope)?
+            .eq_ignore_ascii_case(types.get(&item)?)
+            .then_some(scope)
+    }));
+    Ok(Some(listed))
+}
+
 fn linking_items(
     bytes: &[u8],
     meta: &MetaStream,

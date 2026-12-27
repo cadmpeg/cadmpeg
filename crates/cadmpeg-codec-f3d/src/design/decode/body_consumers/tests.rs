@@ -750,3 +750,41 @@ fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
         );
     }
 }
+
+#[test]
+fn a_timeline_lists_its_items_and_the_linked_scopes_of_their_type() {
+    let runs = Runs {
+        prologue: PROLOGUE,
+        created: &[],
+        consumed: &[30],
+        typed: false,
+    };
+    for (scope, items, linked, listed) in [
+        (
+            COMBINE_TYPE_GUID,
+            &[LISTS_40][..],
+            true,
+            Some(&[40, 41][..]),
+        ),
+        (COMBINE_TYPE_GUID, &[LISTS_40][..], false, Some(&[40][..])),
+        (
+            REMOVE_BODY_TYPE_GUID,
+            &[LISTS_40][..],
+            true,
+            Some(&[40][..]),
+        ),
+        (COMBINE_TYPE_GUID, &[][..], true, None),
+    ] {
+        let (mut bytes, mut meta) = extrude_source(1, &runs, true);
+        meta.types[1] = design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![40]);
+        append_later(&mut bytes, &mut meta, scope, items);
+        if linked {
+            link(&mut bytes, &mut meta, 40, &[40, 41]);
+        }
+        assert_eq!(
+            listed_operations(&bytes, &meta).unwrap(),
+            listed.map(|listed| listed.iter().copied().collect()),
+            "{scope} {linked}"
+        );
+    }
+}
