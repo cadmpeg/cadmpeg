@@ -337,10 +337,11 @@ fn revolved_sphere_without_profile_bounds_keeps_the_revolution_and_reports_loss(
         .any(|loss| loss.code == StepLossCode::RevolvedSphereUnresolved.kind()));
 }
 
-#[test]
-fn revolved_sphere_with_no_winding_axis_reports_loss() {
+/// A quarter of a turned solid, whose sphere face has one loop of four arcs on
+/// four circles.
+fn ball_wedge() -> CadIr {
     use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
-    let mut ir = revolved_wedge(
+    revolved_wedge(
         [5.0, 0.0],
         &[
             Piece::Arc {
@@ -353,8 +354,182 @@ fn revolved_sphere_with_no_winding_axis_reports_loss() {
             Piece::Line { to: [5.0, 0.0] },
         ],
         [0.0, FRAC_PI_2],
-    );
+    )
+}
+
+#[test]
+fn revolved_sphere_patch_under_arcs_of_several_circles_keeps_its_volume() {
+    let mut ir = ball_wedge();
     spin_spheres(&mut ir, Some([-FRAC_PI_2, FRAC_PI_2]));
+    let (text, report, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
+    assert!(text.contains("SPHERICAL_SURFACE("));
+    assert!(!text.contains("SURFACE_OF_REVOLUTION("));
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::RevolvedSphereUnresolved.kind()));
+    let (actual, error) = volume(&decoded);
+    let expected = 56.0 * PI / 3.0;
+    assert!(
+        (actual - expected).abs() <= error + 1.0e-7,
+        "{actual} versus {expected}, error {error}"
+    );
+}
+
+/// A ball of radius 3 with a square hole of side 4 along x. Each of the two
+/// openings is a loop of four arcs. `poles` adds a vertex loop at each end of
+/// the z axis.
+fn square_hole_records(poles: bool) -> String {
+    use std::fmt::Write as _;
+    // The corners and the wall normals, counterclockwise about x, as (y, z).
+    let corners = [(2, -2), (2, 2), (-2, 2), (-2, -2)];
+    let normals = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+    let mut text = String::from(
+        "\
+#10=CARTESIAN_POINT('',(0.,0.,0.));
+#11=DIRECTION('',(1.,0.,0.));
+#12=DIRECTION('',(0.,1.,0.));
+#13=AXIS2_PLACEMENT_3D('',#10,#11,#12);
+#14=SPHERICAL_SURFACE('',#13,3.);
+#15=DIRECTION('',(-1.,0.,0.));
+#16=VECTOR('',#11,1.);
+",
+    );
+    for (index, ((y, z), (ny, nz))) in corners.into_iter().zip(normals).enumerate() {
+        let at = 100 * (index + 1);
+        let next = 100 * ((index + 1) % 4 + 1);
+        let [vertex_low, vertex_high] = [at + 2, at + 3];
+        let [next_low, next_high] = [next + 2, next + 3];
+        write!(
+            text,
+            "\
+#{at}=CARTESIAN_POINT('',(-1.,{y}.,{z}.));
+#{}=CARTESIAN_POINT('',(1.,{y}.,{z}.));
+#{vertex_low}=VERTEX_POINT('',#{at});
+#{vertex_high}=VERTEX_POINT('',#{});
+#{}=LINE('',#{at},#16);
+#{}=EDGE_CURVE('',#{vertex_low},#{vertex_high},#{},.T.);
+#{}=CARTESIAN_POINT('',(0.,{}.,{}.));
+#{}=DIRECTION('',(0.,{ny}.,{nz}.));
+#{}=DIRECTION('',(0.,{}.,{}.));
+",
+            at + 1,
+            at + 1,
+            at + 4,
+            at + 5,
+            at + 4,
+            at + 6,
+            2 * ny,
+            2 * nz,
+            at + 7,
+            at + 8,
+            -ny,
+            -nz,
+        )
+        .unwrap();
+        write!(
+            text,
+            "\
+#{}=AXIS2_PLACEMENT_3D('',#{},#{},#11);
+#{}=AXIS2_PLACEMENT_3D('',#{},#{},#15);
+#{}=CIRCLE('',#{},2.23606797749979);
+#{}=CIRCLE('',#{},2.23606797749979);
+#{}=EDGE_CURVE('',#{vertex_high},#{next_high},#{},.T.);
+#{}=EDGE_CURVE('',#{vertex_low},#{next_low},#{},.T.);
+#{}=ORIENTED_EDGE('',*,*,#{},.F.);
+#{}=ORIENTED_EDGE('',*,*,#{},.T.);
+",
+            at + 10,
+            at + 6,
+            at + 8,
+            at + 11,
+            at + 6,
+            at + 7,
+            at + 12,
+            at + 10,
+            at + 13,
+            at + 11,
+            at + 14,
+            at + 12,
+            at + 15,
+            at + 13,
+            at + 16,
+            at + 14,
+            at + 17,
+            at + 15,
+        )
+        .unwrap();
+        write!(
+            text,
+            "\
+#{}=ORIENTED_EDGE('',*,*,#{},.F.);
+#{}=ORIENTED_EDGE('',*,*,#{},.T.);
+#{}=ORIENTED_EDGE('',*,*,#{},.T.);
+#{}=ORIENTED_EDGE('',*,*,#{},.F.);
+#{}=EDGE_LOOP('',(#{},#{},#{},#{}));
+#{}=FACE_BOUND('',#{},.T.);
+#{}=PLANE('',#{});
+#{}=ADVANCED_FACE('wall',(#{}),#{},.T.);
+",
+            at + 20,
+            at + 15,
+            at + 21,
+            at + 5,
+            at + 22,
+            at + 14,
+            at + 23,
+            next + 5,
+            at + 24,
+            at + 20,
+            at + 21,
+            at + 22,
+            at + 23,
+            at + 25,
+            at + 24,
+            at + 26,
+            at + 10,
+            at + 27,
+            at + 25,
+            at + 26,
+        )
+        .unwrap();
+    }
+    text.push_str(
+        "\
+#20=EDGE_LOOP('',(#416,#316,#216,#116));
+#21=FACE_BOUND('',#20,.T.);
+#22=EDGE_LOOP('',(#117,#217,#317,#417));
+#23=FACE_BOUND('',#22,.T.);
+#30=CARTESIAN_POINT('',(0.,0.,-3.));
+#31=VERTEX_POINT('',#30);
+#32=VERTEX_LOOP('',#31);
+#33=FACE_BOUND('',#32,.T.);
+#34=CARTESIAN_POINT('',(0.,0.,3.));
+#35=VERTEX_POINT('',#34);
+#36=VERTEX_LOOP('',#35);
+#37=FACE_BOUND('',#36,.T.);
+#60=CLOSED_SHELL('',(#53,#127,#227,#327,#427));
+#61=MANIFOLD_SOLID_BREP('',#60);
+",
+    );
+    let bounds = if poles { "#33,#21,#37,#23" } else { "#21,#23" };
+    writeln!(text, "#53=ADVANCED_FACE('sphere',({bounds}),#14,.T.);").unwrap();
+    text.push_str(&solid_representation(1, 61));
+    text
+}
+
+#[test]
+fn revolved_sphere_between_two_openings_keeps_its_volume() {
+    let stored = decode_inline(&square_hole_records(false)).into_parts().0;
+    let (expected, _) = volume(&stored);
+    assert_solid(&square_hole_records(false), expected);
+    assert_solid(&square_hole_records(true), expected);
+}
+
+#[test]
+fn revolved_sphere_from_a_profile_across_a_pole_reports_loss() {
+    let mut ir = ball_wedge();
+    spin_spheres(&mut ir, Some([0.0, PI]));
     let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(text.contains("SURFACE_OF_REVOLUTION("));
     assert!(

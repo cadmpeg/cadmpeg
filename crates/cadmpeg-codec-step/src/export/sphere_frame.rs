@@ -8,17 +8,22 @@
 //! of the sphere. A frame on a circle's axis puts that loop round the sphere,
 //! where its direction states the side. One such loop is enough.
 //!
-//! A face with a loop that is not one circle keeps the stored frame, as does
-//! a torus.
+//! A stored sphere under a loop that is not one circle keeps its frame, as does
+//! a torus. A circle revolved about its diameter has no sphere frame to keep:
+//! where no circle supplies the axis, it passes through an opening of the face.
 
 use cadmpeg_core::decode::extend_unique;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::edge_sample::edge_interval;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Face, LoopBoundary, Sense};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{Face, Loop, LoopBoundary, Sense};
+use cadmpeg_ir::units::OrthonormalFrame3;
 
 use super::face_emit::ModelTables;
 use super::{FastMap, FastSet};
@@ -218,7 +223,8 @@ pub(super) fn revolved_sphere<'a>(
             )
             .map_err(|_| "the sphere has no finite frame")?
         } else {
-            return Err("no loop supplies a sphere axis with one winding");
+            let frame = opening_frame(tables, center, bounds.iter())?;
+            SphereSurface::new(sphere.center(), frame, sphere.radius())
         };
         for bound in bounds.iter() {
             let lp = tables
@@ -284,6 +290,165 @@ fn winding_rim<'t>(
     ((angle.abs() - std::f64::consts::TAU).abs() <= PARAMETER_ROUNDING).then_some(rim)
 }
 
+/// A frame whose axis passes through an opening that a loop of `bounds` goes
+/// round once, and that no loop meets. The axis of the widest opening comes
+/// first, and an axis between two opposite edges of a loop serves an opening
+/// whose middle lies outside it.
+fn opening_frame<'l>(
+    tables: &ModelTables<'_>,
+    center: Point3,
+    bounds: impl Iterator<Item = &'l LoopId>,
+) -> Result<OrthonormalFrame3, &'static str> {
+    let mut rims = Vec::new();
+    for bound in bounds {
+        let lp = tables
+            .loops
+            .get(bound.as_str())
+            .ok_or("a face loop is absent")?;
+        // A loop at one vertex bounds no opening.
+        if !matches!(lp.boundary, LoopBoundary::Vertex { .. }) {
+            rims.push(Rim::of(tables, center, lp)?);
+        }
+    }
+    let mut openings: Vec<(f64, Vector3)> = rims
+        .iter()
+        .map(|rim| {
+            let area = rim
+                .chords()
+                .fold(Vector3::new(0.0, 0.0, 0.0), |sum, (from, to)| {
+                    sum + from.cross(to)
+                });
+            (area.norm(), area)
+        })
+        .collect();
+    openings.sort_by(|first, second| second.0.total_cmp(&first.0));
+    let across = rims.iter().flat_map(|rim| {
+        let opposite = rim.middles.iter().cycle().skip(rim.middles.len() / 2);
+        rim.middles
+            .iter()
+            .zip(opposite)
+            .map(|(one, other)| *one + *other)
+    });
+    openings
+        .iter()
+        .map(|(_, area)| *area)
+        .chain(across)
+        .filter_map(unit)
+        .find(|axis| {
+            rims.iter().any(|rim| rim.goes_round(*axis))
+                && !rims.iter().any(|rim| rim.meets_pole(*axis))
+        })
+        .and_then(|axis| {
+            let first = *rims.first()?.points.first()?;
+            OrthonormalFrame3::new(axis, unit(first - axis.scale(first.dot(axis)))?)
+        })
+        .ok_or("no loop supplies a sphere axis with one winding")
+}
+
+/// The unit directions from the centre of a sphere to points of one loop.
+struct Rim {
+    /// Points along the loop, in loop order.
+    points: Vec<Vector3>,
+    /// The middle of each edge, in loop order.
+    middles: Vec<Vector3>,
+}
+
+impl Rim {
+    fn of(tables: &ModelTables<'_>, center: Point3, lp: &Loop) -> Result<Self, &'static str> {
+        const NO_POINTS: &str = "a face edge has no points to place the sphere by";
+        let mut points = Vec::new();
+        let mut middles = Vec::new();
+        let mut seen = FastSet::default();
+        for id in lp.coedges() {
+            let coedge = tables.coedges.get(id.as_str()).ok_or(NO_POINTS)?;
+            if !seen.insert(coedge.edge.as_str()) {
+                return Err("a seam of the revolution bounds the face");
+            }
+            let edge = tables.edges.get(coedge.edge.as_str()).ok_or(NO_POINTS)?;
+            let curve = edge
+                .curve()
+                .and_then(|curve| tables.curves.get(curve.as_str()))
+                .ok_or(NO_POINTS)?;
+            let solved = curve.geometry.solved().ok_or(NO_POINTS)?;
+            let [start, end] = edge_interval(edge, curve).ok_or(NO_POINTS)?;
+            let direction = |parameter: f64| {
+                curve_point_solved(EvaluationAdmission::Standard, solved, parameter)
+                    .ok()
+                    .and_then(|point| unit(point.get().vector_from(center)))
+                    .ok_or(NO_POINTS)
+            };
+            let mut stops = vec![start];
+            if let SolvedCurveGeometry::Nurbs(nurbs) = solved {
+                let inside = nurbs.knots().iter().copied();
+                stops.extend(inside.filter(|knot| *knot > start && *knot < end));
+                stops.dedup();
+            }
+            stops.push(end);
+            let mut along = Vec::new();
+            for (from, to) in stops.iter().zip(stops.iter().skip(1)) {
+                for step in 0..SPAN_STEPS {
+                    let part = f64::from(step) / f64::from(SPAN_STEPS);
+                    along.push(direction(from + (to - from) * part)?);
+                }
+            }
+            along.push(direction(end)?);
+            if coedge.sense == Sense::Reversed {
+                along.reverse();
+            }
+            // The next edge starts at the end of this one.
+            along.pop();
+            middles.push(direction(start.midpoint(end))?);
+            points.extend(along);
+        }
+        Ok(Self { points, middles })
+    }
+
+    fn chords(&self) -> impl Iterator<Item = (Vector3, Vector3)> + '_ {
+        self.points
+            .iter()
+            .zip(self.points.iter().cycle().skip(1))
+            .map(|(from, to)| (*from, *to))
+    }
+
+    fn goes_round(&self, axis: Vector3) -> bool {
+        let turn: f64 = self
+            .chords()
+            .map(|(from, to)| {
+                let from = from - axis.scale(from.dot(axis));
+                let to = to - axis.scale(to.dot(axis));
+                axis.dot(from.cross(to)).portable_atan2(from.dot(to))
+            })
+            .sum();
+        turn.abs() > std::f64::consts::PI
+    }
+
+    /// Whether the loop can meet a pole of `axis`: a chord passes the pole at
+    /// less than a quarter of its own length, which is more than a quarter
+    /// turn of a circle departs from its chord.
+    fn meets_pole(&self, axis: Vector3) -> bool {
+        self.chords().any(|(from, to)| {
+            let chord = to - from;
+            let square = chord.dot(chord);
+            [axis, axis.scale(-1.0)].into_iter().any(|pole| {
+                let along = if square > 0.0 {
+                    ((pole - from).dot(chord) / square).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let gap = (from + chord.scale(along) - pole).norm();
+                gap <= PARALLEL_SINE.max(0.25 * square.sqrt())
+            })
+        })
+    }
+}
+
+fn unit(vector: Vector3) -> Option<Vector3> {
+    let length = vector.norm();
+    (length > PARALLEL_SINE).then(|| vector.scale(length.recip()))
+}
+
+/// The points taken on each knot span, or on an edge without knots.
+const SPAN_STEPS: u32 = 8;
 const PARALLEL_SINE: f64 = 1.0e-9;
 const PARAMETER_ROUNDING: f64 = 1.0e-9;
 
