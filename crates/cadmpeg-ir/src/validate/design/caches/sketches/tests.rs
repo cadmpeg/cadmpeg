@@ -213,6 +213,53 @@ fn a_point_lies_at_the_end_of_the_curve_it_bounds() {
 }
 
 #[test]
+fn a_point_lies_at_the_end_of_an_unclamped_spline_and_of_a_derived_curve() {
+    use crate::geometry::pcurve::PcurveNurbs;
+
+    let spline = PlanarCurve::Nurbs(
+        PcurveNurbs::from_lanes(
+            2,
+            (0..7).map(f64::from).collect::<Vec<_>>(),
+            [[0.0, 0.0], [2.0, 4.0], [6.0, 4.0], [8.0, 0.0]]
+                .map(|[u, v]| crate::math::Point2::new(u, v))
+                .to_vec(),
+            None,
+            false,
+        )
+        .unwrap(),
+    );
+    let mut instanced = entity("curve", line([1.0, 2.0], [10.0, 0.0]), Vec::new());
+    instanced.definition = EntityDefinition::Defined {
+        form: Box::new(EntityForm::Instanced {
+            instance: id("sketch-entity", "block"),
+            of: id("sketch-entity", "source"),
+        }),
+        solved: Some(line([1.0, 2.0], [10.0, 0.0])),
+    };
+    for curve in [entity("curve", spline, Vec::new()), instanced] {
+        let started = |v: f64| {
+            let role = EntityRole {
+                of: id("sketch-entity", "curve"),
+                role: DefiningRole::Start,
+            };
+            sketched(
+                vec![
+                    curve.clone(),
+                    entity("start", PlanarCurve::Point(point2(1.0, v)), vec![role]),
+                ],
+                None,
+            )
+        };
+        let rule = "design.point-entity";
+        assert!(warnings(&started(2.0), rule).is_empty());
+        assert_eq!(
+            warnings(&started(50.0), rule),
+            vec![Some("test:design:sketch-entity#start".to_owned())]
+        );
+    }
+}
+
+#[test]
 fn a_point_lies_at_the_center_of_the_conic_it_centers() {
     let center = point2(3.0, 4.0);
     let major = UnitVector2::new([1.0, 0.0]).unwrap();
@@ -590,6 +637,14 @@ fn a_block_instance_placement_agrees_with_its_insertion_and_resolved_operands() 
     );
     assert_eq!(warnings(&bad_insertion, insertion_rule).len(), 1);
     assert!(warnings(&bad_insertion, placement_rule).is_empty());
+    let mut solved = bad_insertion;
+    let EntityDefinition::Defined { solved: curve, .. } =
+        &mut solved.design.sketch_entities[0].definition
+    else {
+        panic!("the block instance is a defined entity");
+    };
+    *curve = Some(PlanarCurve::Point(point2(5.0, -3.0)));
+    assert_eq!(warnings(&solved, insertion_rule).len(), 1);
 
     let bad_linear = sketched(
         vec![

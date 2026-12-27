@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The part accuracy that `Sld_BasicData` states.
+//! The relative part accuracy in binary and ASCII basic data.
 
 use cadmpeg_ir::scalar::PositiveReal;
 
@@ -35,9 +35,41 @@ pub(crate) fn from_text(persistence: &Persistence) -> Option<PositiveReal> {
     PositiveReal::new(relative.get() * size.get())
 }
 
+pub(crate) fn from_binary<'a>(
+    sections: impl IntoIterator<Item = &'a [u8]>,
+) -> Option<PositiveReal> {
+    let mut sections = sections.into_iter();
+    let section = sections.next()?.strip_prefix(b"#BasBasData\n")?;
+    sections.next().is_none().then_some(())?;
+    section.strip_prefix(b"\xe0\x00Sld_BasBasData\0\xe3")?;
+    let field = |label: &[u8]| {
+        let mut hits = cadmpeg_core::bytes::find_iter(section, label);
+        let offset = hits.next()?.checked_add(label.len())?;
+        hits.next().is_none().then_some(())?;
+        Some(offset)
+    };
+    let real = |label: &[u8]| {
+        let offset = field(label)?;
+        let mut view = cadmpeg_core::decode::View::over_retained(section);
+        view.seek(offset)?;
+        let head = view.u8()?;
+        let value = crate::scalar::frame_scalar(head, &mut view)?;
+        (view.u8()? == crate::psb::token::NAMED_RECORD).then_some(value)
+    };
+    let relative = PositiveReal::new(real(b"\xe0\x02rel_part_eps\0")?)?;
+    (relative.get() < 1.0).then_some(())?;
+    let size = PositiveReal::new(real(b"\xe0\x02max_part_size\0")?)?;
+    let offset = field(b"\xe0\x01fixed_model_eps\0")?;
+    let mut view = cadmpeg_core::decode::View::over_retained(section);
+    view.seek(offset)?;
+    (crate::psb::compact(&mut view)? == 0 && view.u8()? == crate::psb::token::NAMED_RECORD)
+        .then_some(())?;
+    PositiveReal::new(relative.get() * size.get())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::from_text;
+    use super::{from_binary, from_text};
     use cadmpeg_ir::scalar::PositiveReal;
 
     const EPS_PRODUCT: f64 = 1.0e-15;
@@ -71,5 +103,40 @@ mod tests {
         ] {
             assert_eq!(accuracy(&fields), None, "{fields}");
         }
+    }
+    fn binary_fields(fixed: u8) -> Vec<u8> {
+        let mut bytes = b"#BasBasData\n\xe0\x00Sld_BasBasData\0\xe3\xe0\x02rel_part_eps\0".to_vec();
+        bytes.extend_from_slice(&[0x28, 0xc0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(b"\xe0\x02model_eps\0\x18\xe0\x01fixed_model_eps\0");
+        bytes.push(fixed);
+        bytes.extend_from_slice(b"\xe0\x02max_part_size\0");
+        bytes.extend_from_slice(&[0x2d, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(b"\xe0\x01part_type\0\x01");
+        bytes
+    }
+
+    #[test]
+    fn binary_basic_data_reads_the_stored_relative_accuracy() {
+        let bytes = binary_fields(0);
+        assert_eq!(
+            from_binary([bytes.as_slice()]).map(PositiveReal::get),
+            Some(0.25)
+        );
+    }
+
+    #[test]
+    fn binary_accuracy_requires_one_complete_relative_record() {
+        let bytes = binary_fields(0);
+        let fixed = binary_fields(1);
+        assert_eq!(from_binary([fixed.as_slice()]), None);
+        assert_eq!(from_binary([bytes.as_slice(), bytes.as_slice()]), None);
+        for end in 0..bytes.len().saturating_sub(b"\xe0\x01part_type\0\x01".len()) {
+            assert_eq!(
+                from_binary([bytes.get(..end).expect("bounded prefix")]),
+                None
+            );
+        }
+        let duplicate = [bytes.as_slice(), b"\xe0\x02rel_part_eps\0\x18"].concat();
+        assert_eq!(from_binary([duplicate.as_slice()]), None);
     }
 }

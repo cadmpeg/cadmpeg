@@ -109,6 +109,8 @@ enum Copies {
         second: bool,
     },
     Circular,
+    /// The instances of a fill pattern, each by the number of its ring and its number in the ring.
+    Filled,
     Steps,
     Offsets,
     Pieces,
@@ -128,6 +130,7 @@ impl Copies {
                     .any(|name| record.parameters.contains_key(*name)),
             },
             "moCirPattern_c" => Self::Circular,
+            "moAPattern_c" => Self::Filled,
             "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
             "moSplit_c" => Self::Pieces,
@@ -142,7 +145,11 @@ impl Copies {
         let coordinates = match (self, code, words) {
             (Self::MirrorPattern, code::MIRROR_PATTERN, [])
             | (Self::MirrorBody, code::INDIRECT, []) => vec![1],
-            (Self::Linear { second: true }, code::LINEAR_PATTERN, &[first, second]) => {
+            (
+                Self::Linear { second: true } | Self::Filled,
+                code::LINEAR_PATTERN,
+                &[first, second],
+            ) => {
                 vec![index(first)?, index(second)?]
             }
             (Self::Linear { second: false }, code::LINEAR_PATTERN, &[first, 0])
@@ -661,6 +668,7 @@ mod tests {
             (two, 57, &[2, 0], Some(vec![2, 0])),
             (one, 57, &[2, 0], Some(vec![2])),
             (one, 57, &[2, 1], None),
+            (Copies::Filled, 57, &[3, 16], Some(vec![3, 16])),
             (Copies::Circular, 52, &[3], Some(vec![3])),
             (Copies::Circular, 124, &[3, 0], Some(vec![3])),
             (Copies::Circular, 124, &[0, 2], Some(vec![-2])),

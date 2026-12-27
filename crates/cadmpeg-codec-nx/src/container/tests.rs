@@ -266,3 +266,58 @@ fn extref_string_table_search_matches_the_per_marker_walk() {
         .any(|payload| payload.len() > super::EXTREF_ENTRY_REACH
             && per_marker_extref_string_table(payload).is_some()));
 }
+
+#[test]
+fn a_directory_path_holds_the_stream_names_of_an_embedded_ole_document() {
+    let names = [
+        "/Root/UG_PART/UG_PART",
+        "/Root/Spreadsheets/SHEET/\u{1}Ole",
+        "/Root/Spreadsheets/SHEET/\u{1}CompObj",
+        "/Root/Spreadsheets/SHEET/Workbook",
+        "/Root/Spreadsheets/SHEET/\u{5}SummaryInformation",
+    ];
+    let bytes = prt_with_named_payloads(&names.map(|name| (name, name.as_bytes().to_vec())));
+    let container = container::scan_bytes(bytes.clone()).expect("every path is admitted");
+    assert_eq!(
+        container
+            .entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        names
+    );
+    for entry in &container.entries {
+        let (offset, size) = entry.file_span().expect("every entry names a file");
+        assert_eq!(
+            container.bounded_entry_bytes(offset, size),
+            Some(entry.name.as_bytes())
+        );
+    }
+
+    let summary = NxCodec
+        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
+        .expect("the part is inspected");
+    assert!(summary
+        .entries
+        .iter()
+        .any(|entry| entry.name == "/Root/Spreadsheets/SHEET/\u{5}SummaryInformation"));
+}
+
+#[test]
+fn a_directory_path_holds_no_byte_outside_ascii_text() {
+    for byte in [0x00, 0x7f, 0x80, 0xff] {
+        let mut bytes = prt_with_named_payloads(&[("/Root/part/stream", vec![1])]);
+        let at = bytes
+            .windows(6)
+            .position(|window| window == b"stream")
+            .expect("the path is written");
+        bytes[at] = byte;
+        assert!(
+            matches!(
+                container::scan_bytes(bytes),
+                Err(cadmpeg_core::CodecError::Malformed(_))
+            ),
+            "byte {byte:02x}"
+        );
+    }
+}
