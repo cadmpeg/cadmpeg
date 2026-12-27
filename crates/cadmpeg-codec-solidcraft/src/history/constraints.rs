@@ -32,9 +32,12 @@ use super::make;
 pub(super) struct Loci {
     pub(super) points: BTreeMap<u64, SketchEntityId>,
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
+    pub(super) positions: BTreeMap<SketchEntityId, [f64; 2]>,
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
     pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     pub(super) endless: BTreeSet<u64>,
+    /// The points that are `fixed` in their own record.
+    pub(super) fixed: BTreeMap<u64, String>,
     origin: SketchEntityId,
 }
 
@@ -43,9 +46,11 @@ impl Loci {
         Self {
             points: BTreeMap::new(),
             curves: BTreeMap::new(),
+            positions: BTreeMap::new(),
             classes: BTreeMap::new(),
             roles: BTreeMap::new(),
             endless: BTreeSet::new(),
+            fixed: BTreeMap::new(),
             origin: make::entity_id(&format!("{key}:0:origin")),
         }
     }
@@ -72,8 +77,9 @@ impl SketchPlaces<Planar> for &Loci {
         Some(Operand::Entity(point.clone()))
     }
 
-    fn position(&mut self, _: Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
-        None
+    fn position(&mut self, (entity, _): Place<'_, SketchEntityId>) -> Option<[f64; 2]> {
+        let origin = (*entity == self.origin).then_some([0.0; 2]);
+        origin.or_else(|| self.positions.get(entity).copied())
     }
 
     fn class(&self, entity: &SketchEntityId) -> Option<EntityClass> {
@@ -174,11 +180,28 @@ impl SketchScope<'_> {
                 );
             }
         }
-        for record in body
+        let records = body
             .get("constraints")
             .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice)
-        {
+            .map_or(&[][..], Vec::as_slice);
+        for (index, name) in &self.loci.fixed {
+            let stated = records.iter().any(|record| {
+                record["type"] == "fix"
+                    && record["id"].is_string()
+                    && record["p"].as_u64() == Some(*index)
+            });
+            if let (false, Some(point)) = (stated, self.loci.points.get(index)) {
+                self.push(
+                    &mut relations,
+                    &format!("fixed:{name}"),
+                    SketchRelation::Fixed {
+                        of: Operand::Entity(point.clone()),
+                    },
+                    NativeOptions::new(),
+                );
+            }
+        }
+        for record in records {
             self.constraint(record, &mut relations);
         }
         for (curve, index) in placing {
@@ -345,11 +368,12 @@ fn stated<'l>(kind: &str, record: &Value, loci: &'l Loci) -> Option<StatedRelati
     let curve = |field: &str| loci.curves.get(&index(field)?);
     let whole = |field: &str| Some((curve(field)?, None));
     let curves = || Some([whole("a")?, whole("b")?]);
+    let number = record.get("value").and_then(Value::as_f64);
     let distance = |between, along| Stated::Distance {
         between,
         along,
         doubled: kind == "linear_diameter",
-        signed: true,
+        signed: number.is_some_and(|value| value < 0.0),
     };
     let radial = |measure| {
         Some(Stated::Radial {

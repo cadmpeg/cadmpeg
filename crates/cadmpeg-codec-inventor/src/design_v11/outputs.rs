@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::refs::{EntityRef, Member, RecordRef};
 use cadmpeg_ir::ids::BodyId;
@@ -89,13 +89,7 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult], bodies: &HashMa
         named.insert(
             entity,
             NameEntry {
-                name: Some(TopoName::Generated {
-                    kind: NameKind::Body,
-                    feature: feature.clone(),
-                    role: Some(GenerationRole::Body),
-                    generator: None,
-                    index: None,
-                }),
+                name: Some(TopoName::made_body(feature.clone(), None)),
                 ..NameEntry::new()
             },
         );

@@ -10,6 +10,7 @@ mod index_admission_tests;
 mod segment_admission_tests;
 
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::cell::OnceCell;
@@ -137,10 +138,8 @@ fn inflate_display_jt<'a>(
     let (result, charges) = ctx.record_trace(|| {
         inflate_zlib_exact_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
     });
-    let buffer = match result.map_err(CodecError::from) {
-        Ok(output) => output,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(buffer) = readable(result.map_err(CodecError::from))? else {
+        return Ok(None);
     };
     Ok(Some(entry.or_insert(DisplayJtInflation {
         bytes: buffer,

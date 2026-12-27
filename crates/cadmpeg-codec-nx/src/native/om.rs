@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-model, data-block, expression, and external-reference extractors and record types.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2708,12 +2709,8 @@ fn parse_material_texture_catalog(
     let Some(xml) = xml_stream_text(payload) else {
         return Ok(None);
     };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
-        }
+    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
+        return Ok(None);
     };
     let root = document.root_element();
     if root.tag_name().name() != "folderContents" {
@@ -3135,10 +3132,8 @@ pub(super) fn configurations(
             "the table is not one UTF-8 document with at most one final null byte",
         ));
     };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Err("the table is not a well-formed XML document")),
+    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
+        return Ok(Err("the table is not a well-formed XML document"));
     };
     let root = document.root_element();
     if root.tag_name().name() != "Arrangements" {
@@ -3250,12 +3245,8 @@ fn parse_part_attributes(
     let Some(xml) = xml_stream_text(payload) else {
         return Ok(None);
     };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
-        }
+    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
+        return Ok(None);
     };
     let root = document.root_element();
     let Some(version) = root
