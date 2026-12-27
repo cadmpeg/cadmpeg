@@ -60,6 +60,9 @@ pub(super) fn revolve(
                     source.mark("value.axis.inputs.0.reversed", exactness);
                 }
             }
+            if lost_line && stored.turns_full() && line.reversed.is_some() {
+                source.mark("value.axis.inputs.0.reversed", Exactness::Inferred);
+            }
             if let Some(sense) = sense {
                 assume_sense(sense, stored, source);
                 if let Some(against) = stored.starts_against() {
@@ -96,6 +99,12 @@ fn assume_line(line: &mut ConstructionInput, axis: &AxisValue, source: &mut Sour
         }) => source.read.sole_line_on(sketch, axis),
         _ => None,
     };
+    let cause = match sole_pick(line).map(|pick| &pick.target) {
+        None | Some(PickTarget::Native { .. }) => "the axis selection identifies no line",
+        Some(_) => {
+            "the entity that the axis selection names does not state the line that the selection stores"
+        }
+    };
     let mut pick = "";
     if let (Some(entity), Some(InputReference::Picks(selection))) = (named, &mut line.reference) {
         if let Picks::Named(picks) = &selection.picks {
@@ -112,9 +121,7 @@ fn assume_line(line: &mut ConstructionInput, axis: &AxisValue, source: &mut Sour
     }
     source.assume(
         F3dLossCode::FeatureRevolveAxisStoredLineAssumed,
-        format_args!(
-            "the axis selection identifies no line, so the axis is the line that the selection stores{pick} (DR-1041)"
-        ),
+        format_args!("{cause}, so the axis is the line that the selection stores{pick} (DR-1041)"),
     );
 }
 

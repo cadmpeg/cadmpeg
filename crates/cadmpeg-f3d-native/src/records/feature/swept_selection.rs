@@ -40,8 +40,8 @@ pub struct DesignSweptSelection {
         deserialize_with = "deserialize_axis_sense"
     )]
     pub axis_sense: Option<DesignAxisSense>,
-    /// Whether the axis selection identifies no line, so that `axis` is the line
-    /// that it stores beside its identity.
+    /// Whether `axis` is the line that the axis selection stores beside its
+    /// identity and that the identified entity, if any, does not state.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub axis_stored: bool,
     /// Whether the history shows the profile under an assumption.

@@ -37,7 +37,8 @@ pub(crate) struct Revolution<'a> {
     pub(crate) group: String,
     pub(crate) profile: Option<PlanarProfileRef>,
     pub(crate) inferred: bool,
-    /// Whether `axis` is the line that a selection without a resolved entity stores.
+    /// Whether `axis` is the line that the selection stores and that its entity
+    /// does not state.
     pub(crate) axis_stored: bool,
     pub(crate) axis: Option<AxisValue>,
     pub(crate) axis_sense: Option<DesignAxisSense>,

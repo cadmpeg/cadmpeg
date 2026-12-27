@@ -357,8 +357,8 @@ pub(crate) enum F3dLossCode {
     FeatureTimelineNullSlotAssumed,
     FeatureTimelineOwnerUnpaired,
     FeaturePatternFeatureSeedSubstituted,
-    /// The axis selection of a Revolve identifies no line, so the axis is the line
-    /// that the selection stores.
+    /// The axis selection of a Revolve identifies no line, or an entity that does
+    /// not state the stored line, so the axis is the line that the selection stores.
     FeatureRevolveAxisStoredLineAssumed,
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureRevolveAxisSenseAssumed,

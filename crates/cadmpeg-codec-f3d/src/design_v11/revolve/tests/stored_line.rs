@@ -10,7 +10,7 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntity, SketchPlane};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::operand_places::of_root_sketch;
@@ -27,9 +27,17 @@ fn line_id(index: usize) -> SketchEntityId {
 /// A Revolve about the stored line `x = 10` that parallels z, in a Sketch of the
 /// xz plane with a line along each of `lines`.
 fn about_stored_line(lines: &[[(f64, f64); 2]]) -> Stated {
+    turned_about_stored_line(1.2, lines)
+}
+
+fn turned_about_stored_line(angle: f64, lines: &[[(f64, f64); 2]]) -> Stated {
     let mut document = of_root_sketch(10.0);
     let scope = &mut document.records.design_parameter_scopes[0];
     scope.operand_places.clear();
+    let DesignScopePayloadMut::Revolve(slot) = scope.payload_mut() else {
+        panic!("a Revolve scope")
+    };
+    slot.as_mut().unwrap().travel = DesignRevolveTravel::Angle(PositiveAngle::new(angle).unwrap());
     let selected = scope.swept_selection.as_mut().unwrap();
     selected.axis = Some(AxisValue {
         origin: FinitePoint3::new(Point3::new(10.0, 0.0, 3.0)).unwrap(),
@@ -91,9 +99,13 @@ fn a_stored_axis_line_is_charged_and_names_the_only_line_of_the_sketch_on_it() {
     let resolved = json::to_value(resolved.unwrap()).unwrap();
     assert!(named.inexact().contains(&(resolved, Exactness::Inferred)));
 
-    let against = about_stored_line(&[down]);
-    let input = &revolve(&against).axis.as_ref().unwrap().inputs[0];
-    assert_eq!(input.reversed, Some(true));
+    for angle in [1.2, std::f64::consts::TAU] {
+        let against = turned_about_stored_line(angle, &[down]);
+        let input = &revolve(&against).axis.as_ref().unwrap().inputs[0];
+        assert_eq!(input.reversed, Some(true));
+        let reversed = (cadmpeg_core::json!(true), Exactness::Inferred);
+        assert!(against.inexact().contains(&reversed));
+    }
 
     for lines in [vec![beside], vec![up, down]] {
         let native = about_stored_line(&lines);
@@ -129,10 +141,18 @@ fn an_axis_selection_names_the_work_axis_that_its_identity_references() {
             .groups(groups())
             .entities([entity(111, 458, None)]);
         document.records.design_types = vec![axis_row("f3d:Design/MetaStream.dat", 458)];
-        let stated = document.stated();
-        assert_eq!(*target(&stated), named);
-        let line = revolve(&stated).axis.as_ref().unwrap();
-        assert_eq!(line.inputs[0].reversed, reversed);
-        assert!(!stated.noted(CODE));
+        for elsewhere in [false, true] {
+            let scope = &mut document.records.design_parameter_scopes[0];
+            scope.swept_selection.as_mut().unwrap().axis_stored = elsewhere;
+            let stated = document.stated();
+            assert_eq!(*target(&stated), named);
+            let line = revolve(&stated).axis.as_ref().unwrap();
+            assert_eq!(line.inputs[0].reversed, reversed);
+            assert_eq!(stated.noted(CODE), elsewhere);
+            assert_eq!(
+                noted_with(&stated, CODE, "does not state the line"),
+                elsewhere
+            );
+        }
     }
 }
