@@ -1644,14 +1644,16 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
         (302, "MismatchLen", NmOwner::None),
         (303, "RadiusHeader", NmOwner::None),
         (304, "DiameterHeader", NmOwner::None),
+        (305, "LooseRadiusHeader", NmOwner::None),
     ]);
     let objects = vec![
         (0, 1, nm),
         (1, 300, jdim_payload(1, 0.050, None, 52)),
         (1, 301, diam),
         (1, 302, jdim_payload(1, 0.050, None, 52)),
-        (1, 303, radius_header),
+        (1, 303, radius_header.clone()),
         (1, 304, diameter_header),
+        (1, 305, radius_header),
     ];
     let (cluster_bytes, map_bytes, tt_bytes) = build_psm_streams(&classes, &objects);
     let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
@@ -1681,7 +1683,11 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     let len_param = param_named(&ir, "SketchLen");
     let diam_param = param_named(&ir, "SketchDiam");
     let header_param = param_named(&ir, "RadiusHeader");
-    for param in [diam_param, header_param] {
+    for param in [
+        diam_param,
+        header_param,
+        param_named(&ir, "LooseRadiusHeader"),
+    ] {
         assert_eq!(
             param.value,
             Some(ParameterValue::Number(
