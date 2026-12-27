@@ -154,7 +154,7 @@ fn read_inner(
         usize::try_from(length).map_or(FOOTER_WINDOW, |length| length.min(FOOTER_WINDOW));
     let tail_start = length - u64_from_index(tail_len);
     let (candidates, mut records) = candidates(&bytes.read(tail_start, tail_len)?, tail_start);
-    let mut directory_of = |candidate: &Candidate| {
+    let mut directory_of = |candidate: &Candidate| -> Result<Directory, CodecError> {
         let claim = candidate
             .claim(&mut bytes, &mut records)?
             .ok_or_else(|| CodecError::malformed("ZIP64 end record is absent"))?;
