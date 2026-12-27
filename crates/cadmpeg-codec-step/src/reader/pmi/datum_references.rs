@@ -44,9 +44,8 @@ pub(super) fn listed(
             .into_iter()
             .map(|datum| {
                 annotations.get(datum).map(|_| DatumReference {
-                    datum: pmi_id(datum),
-                    precedence,
                     modifiers: modifiers.clone(),
+                    ..DatumReference::new(pmi_id(datum), precedence)
                 })
             })
             .collect::<Option<Vec<_>>>()

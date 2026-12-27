@@ -785,9 +785,8 @@ mod tests {
                 metadata: PcurveMetadata::default(),
             });
             ir.geometry.coedges[coedge_idx].pcurves.push(PcurveUse {
-                pcurve: pcurve_id,
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                ..PcurveUse::new(pcurve_id)
             });
             ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5);
             if mode == 0 {
@@ -812,11 +811,9 @@ mod tests {
                                 pcurve_geom,
                                 Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
                             )),
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                 )
@@ -922,9 +919,8 @@ mod tests {
             ir.geometry.edges[edge_idx].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1e-5);
             if let Some(coedge) = ir.geometry.coedges.iter_mut().find(|c| c.edge == *edge_id) {
                 coedge.pcurves.push(PcurveUse {
-                    pcurve: pcurve_id.clone(),
-                    isoparametric: None,
                     parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                    ..PcurveUse::new(pcurve_id.clone())
                 });
             }
         }

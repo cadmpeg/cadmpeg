@@ -315,10 +315,9 @@ fn a_face_without_a_nurbs_form_is_left_out_of_an_open_brep() {
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
     let omitted = omitted(&losses);
     assert!(
-        omitted
-            .iter()
-            .any(|loss| loss.contains(&dropped)
-                && loss.contains("its pcurves span no parameter area")),
+        omitted.iter().any(
+            |loss| loss.contains(&dropped) && loss.contains("its edges span no parameter area")
+        ),
         "{losses:?}"
     );
     assert!(

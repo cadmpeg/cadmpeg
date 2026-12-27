@@ -10,14 +10,18 @@
 //! held no tail.
 
 use crate::loss::SldprtLossCode;
+use crate::stored::triple;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::stream_votes::StreamVotes;
 use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
+use crate::classification::{classify, FeatureClass};
 use crate::layout::scale_body_reference as body_ref;
 use crate::layout::scale_tail as layout;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
+use crate::sole::sole;
 
 const SCALE_CLASS: &str = "moScale_c";
 
@@ -91,7 +95,7 @@ pub(crate) fn final_scale(
     {
         return None;
     }
-    let mut fits = (0..payload.len() / 4).filter_map(|count| {
+    let fits = (0..payload.len() / 4).filter_map(|count| {
         let length = FACTORS_TO_COUNT + 4 + 4 * count;
         let start = payload.len().checked_sub(length)?;
         let at = |offset: usize| start + offset - layout::FACTORS;
@@ -102,22 +106,18 @@ pub(crate) fn final_scale(
         if !fixed {
             return None;
         }
-        let factors: [Option<f64>; 3] =
-            std::array::from_fn(|index| View::f64_le_at(payload, start + index * 8));
-        let [Some(x), Some(y), Some(z)] = factors else {
-            return None;
-        };
-        [x, y, z]
-            .iter()
-            .all(|factor| factor.is_finite() && *factor != 0.0)
-            .then_some(Scale {
-                factors: [x, y, z],
-                center,
-                bodies: None,
-            })
+        Some(Scale {
+            factors: stored_factors(payload, start)?,
+            center,
+            bodies: None,
+        })
     });
-    let first = fits.next()?;
-    fits.next().is_none().then_some(first)
+    sole(fits)
+}
+
+/// The three factors at `at`.
+fn stored_factors(payload: &[u8], at: usize) -> Option<[f64; 3]> {
+    triple(payload, at).filter(|factors| Scale::is_stated(*factors))
 }
 
 pub(crate) fn lane_scales(
@@ -409,16 +409,7 @@ fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
     if lead > 1 {
         return None;
     }
-    let mut factors = [0.0; 3];
-    for (index, factor) in factors.iter_mut().enumerate() {
-        *factor = View::f64_le_at(payload, at + layout::FACTORS + index * 8)?;
-    }
-    if !factors
-        .iter()
-        .all(|factor| factor.is_sign_positive() && factor.is_normal())
-    {
-        return None;
-    }
+    let factors = stored_factors(payload, at + layout::FACTORS)?;
     let center = ScaleCenter::from_word(View::u32_le_at(payload, at + layout::CENTER)?)?;
     if View::u16_le_at(payload, at + layout::ZERO)? != 0 {
         return None;
@@ -653,16 +644,38 @@ fn zeros(payload: &[u8], at: usize, len: usize) -> bool {
         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
-pub(crate) fn store_scales(
-    scales: Vec<(String, Scale)>,
+/// Stores each scale that the feature-input streams name on its history feature.
+pub(crate) fn store_scales<'a>(
+    streams: impl Iterator<Item = (&'a FeatureInputLane, Vec<(String, Scale)>)>,
+    active: Option<usize>,
     histories: &mut [crate::records::FeatureHistory],
+    losses: &mut Vec<LossNote>,
 ) {
-    for (name, scale) in scales {
+    let mut readings = BTreeMap::<_, Vec<_>>::new();
+    for (lane, scales) in streams {
+        for (name, scale) in scales {
+            readings.entry(name).or_default().push((lane, Some(scale)));
+        }
+    }
+    let mut votes = StreamVotes::new(active);
+    for (name, readings) in readings {
+        let Some(scale) = votes.settle(name.as_str(), &readings) else {
+            continue;
+        };
         let mut features = histories
             .iter_mut()
             .flat_map(|history| &mut history.features)
-            .filter(|feature| feature.name == name);
-        if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
+            .filter(|feature| feature.name == name)
+            .collect::<Vec<_>>();
+        if features.len() > 1 {
+            features.retain(|feature| classify(feature) == Some(FeatureClass::Scale));
+            if features.len() != 1 {
+                losses.push(SldprtLossCode::FeatureScaleNameDuplicate.note(format!(
+                    "Scale name {name:?} belongs to more than one history feature; factors and center are unread."
+                )));
+            }
+        }
+        if let [feature] = features.as_mut_slice() {
             let [x, y, z] = scale.factors;
             feature.properties.insert(
                 cadmpeg_core::nonblank_literal!("ScaleFactors"),
@@ -684,6 +697,7 @@ pub(crate) fn store_scales(
             }
         }
     }
+    losses.extend(votes.loss());
 }
 
 #[cfg(test)]

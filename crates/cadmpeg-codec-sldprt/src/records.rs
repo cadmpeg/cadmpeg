@@ -654,6 +654,12 @@ impl FeatureInputLane {
             .rsplit_once('#')
             .map_or(self.id.as_str(), |(_, key)| key)
     }
+
+    /// Whether this is the stream of the configuration in `slot`.
+    pub(crate) fn is_of(&self, slot: Option<usize>) -> bool {
+        let own = self.configuration.as_deref();
+        slot.is_some() && own.and_then(|own| own.parse().ok()) == slot
+    }
 }
 
 impl FeatureInputLaneWire {

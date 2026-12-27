@@ -646,10 +646,7 @@ mod tests {
     }
 
     fn reference(id: &ParameterId) -> ParameterRef {
-        ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        }
+        ParameterRef::new(RefTarget::Parameter(id.clone()))
     }
 
     fn number(value: f64) -> ParameterValue {
@@ -868,9 +865,8 @@ mod tests {
         measured.id = "test:lower:parameter#measured".try_into().unwrap();
         measured.name = NonBlankString::new("measured");
         let measure = Measure {
-            kind: MeasureKind::Length,
-            of: MeasureTarget::Model,
             cached: FiniteReal::new(3.0),
+            ..Measure::new(MeasureKind::Length, MeasureTarget::Model)
         };
         measured.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
             parse(
@@ -902,6 +898,7 @@ mod tests {
             ParameterOverride {
                 expression: Some(opaque()),
                 value: Some(number(7.0)),
+                ..ParameterOverride::new()
             },
         );
         let mut definition = ir.design.features[0].definition.clone();
@@ -911,21 +908,14 @@ mod tests {
             FeatureStateOverride {
                 suppressed: Some(true),
                 definition: Some(definition.clone()),
+                ..FeatureStateOverride::new()
             },
         );
-        ir.design.arrangements.push(Arrangement {
-            id: id.clone(),
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
-            kind: None,
-            configuration: None,
+        ir.design.arrangements.push(Arrangement::new(
+            id.clone(),
+            ir.design.scopes[0].definition.clone(),
             overrides,
-            appearances: Vec::new(),
-            moves: Vec::new(),
-            nested: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
+        ));
         ir.design.scopes[0].active_arrangements.insert(id);
         let lowered = lower(&ir).unwrap();
         assert_eq!(lowered.parameters[0].expression, "7 mm");
@@ -994,29 +984,19 @@ mod tests {
             ir.design.parameters[0].id.clone(),
             ParameterOverride {
                 expression: Some(solidcraft_text("30 mm")),
-                value: None,
+                ..ParameterOverride::new()
             },
         );
         overrides.features.insert(
             ir.design.features[0].id.clone(),
             FeatureStateOverride {
                 suppressed: Some(true),
-                definition: None,
+                ..FeatureStateOverride::new()
             },
         );
-        ir.design.configurations.push(DesignConfiguration {
-            id: id.clone(),
-            scope,
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
+        ir.design
+            .configurations
+            .push(DesignConfiguration::new(id.clone(), scope, overrides));
         ir.design.scopes[0].active_configuration = Some(id);
         let lowered = lower(&ir).unwrap();
         assert_eq!(lowered.parameters[0].expression, "30 mm");

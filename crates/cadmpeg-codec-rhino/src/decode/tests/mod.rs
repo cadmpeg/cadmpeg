@@ -1010,6 +1010,80 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
 }
 
 #[test]
+fn rejected_expansion_leaves_no_staged_entities_or_native_links() {
+    let archive = ArchiveVersion::V5;
+    let objects = [
+        object_record(archive, 1, [0; 16]),
+        object_record(archive, 1, [0; 16]),
+    ];
+    let bytes = minimal_document(
+        "50",
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &objects),
+        ],
+    );
+    let scan = crate::container::scan_owned(bytes).expect("required invariant");
+    for fail_admission in [false, true] {
+        with_expand(&scan, |expand| {
+            let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+                .expect("test transaction");
+            let before_ir = context.session.document().clone();
+            let outcome = context
+                .expand_atomically(|ctx| {
+                    let point = associated_point("rhino:test:point#staged", "point-staged");
+                    let point_id = point.id.clone();
+                    ctx.validate_candidate_fallible(|candidate, annotations| {
+                        candidate.geometry.points.push(point);
+                        set_exactness(annotations, &point_id, Exactness::Derived);
+                        Ok::<(), CandidateError>(())
+                    })
+                    .expect("staged point admitted");
+                    ctx.append_link(0, point_id.as_str())
+                        .expect("link recorded in expansion undo");
+                    if fail_admission {
+                        // Introduce a duplicate identity directly on the appended model so
+                        // `expand_staged`'s final `admit_appended` check rejects atomically.
+                        let dup = associated_point("rhino:test:point#dup", "point-dup");
+                        ctx.session
+                            .append_geometry_mut()
+                            .expect("append geometry")
+                            .points
+                            .extend([dup.clone(), dup]);
+                        ctx.append_link(1, "rhino:test:point#dup")
+                            .expect("duplicate link recorded in expansion undo");
+                        Ok::<(), super::ReferenceFailure>(())
+                    } else {
+                        Err(super::ReferenceFailure::Semantic(
+                            "simulated expansion refusal".to_owned(),
+                        ))
+                    }
+                })
+                .expect("codec succeeds");
+            assert!(
+                matches!(outcome, Err(Some(_))),
+                "expected atomic refusal, got {outcome:?}"
+            );
+            assert_eq!(context.session.document(), &before_ir);
+            assert!(context.session.document().geometry.points.is_empty());
+            for order in [0, 1] {
+                assert!(
+                    context.unknown(order).expect("unknown").links().is_empty(),
+                    "record {order} retained dangling links after rollback"
+                );
+            }
+            let committed = crate::decode::seal_for_test(
+                context.commit().expect("commit after rollback"),
+                false,
+            );
+            let report = cadmpeg_ir::validate_neutral(committed.ir()).expect("validate neutral");
+            assert_eq!(report.error_count(), 0, "{report:?}");
+        });
+    }
+}
+
+#[test]
 fn expansion_undo_restores_touched_links_and_statuses_exactly() {
     let archive = ArchiveVersion::V5;
     let objects = [

@@ -446,7 +446,7 @@ fn add_polygon_hole(ir: &mut CadIr, points: &[Point3]) {
     ir.finalize();
 }
 
-fn adjacent_quad_sheet() -> CadIr {
+pub(super) fn adjacent_quad_sheet() -> CadIr {
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };

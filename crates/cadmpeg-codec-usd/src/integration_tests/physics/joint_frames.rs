@@ -179,6 +179,7 @@ fn the_written_frames_of_a_displaced_joint_meet() {
                 y: length(-2.0),
                 z: length(10.0),
                 angle: Some(Dimension::Literal(Angle::new(angle).unwrap())),
+                ..JointOffset::new()
             };
             let apart = about(angle).compose(half_turn(sense)).unwrap();
             let ir = displaced(motion.clone(), offset, Some(alignment.clone()), apart);
@@ -209,12 +210,10 @@ fn a_turned_slider_moves_along_the_axis_of_its_first_frame() {
         [0.0, 0.0, 1.0, 0.0],
     ]);
     let offset = JointOffset {
-        x: None,
-        y: None,
-        z: None,
         angle: Some(Dimension::Literal(
             Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
         )),
+        ..JointOffset::new()
     };
     let motion = JointMotion::Slider { axis: FrameAxis::X };
     let mut ir = displaced(motion, offset, Some(Alignment::Aligned), quarter);
@@ -233,12 +232,7 @@ fn a_turned_slider_moves_along_the_axis_of_its_first_frame() {
 
 #[test]
 fn a_rigid_joint_without_a_stated_sense_keeps_the_placed_turn() {
-    let none = || JointOffset {
-        x: None,
-        y: None,
-        z: None,
-        angle: None,
-    };
+    let none = || JointOffset::new();
     for sense in HALF_TURNS {
         for alignment in [None, Some(Alignment::Nearest)] {
             let ir = displaced(JointMotion::Rigid, none(), alignment, half_turn(sense));
@@ -254,12 +248,10 @@ fn a_rigid_joint_without_a_stated_sense_keeps_the_placed_turn() {
 #[test]
 fn a_joint_displaced_by_a_parameter_is_written_only_where_the_motion_is_free() {
     let offset = JointOffset {
-        x: None,
-        y: None,
         z: Some(Dimension::Parameter(
             ParameterId::mint("test:design:parameter#gap").unwrap(),
         )),
-        angle: None,
+        ..JointOffset::new()
     };
     let axis = FrameAxis::Z;
     for (motion, message, written) in [

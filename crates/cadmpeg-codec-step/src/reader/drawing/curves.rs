@@ -39,15 +39,7 @@ pub(super) fn stroke(
     let mut sources = vec![curve];
     sources.extend(set);
     let geometry = curve_geometry(exchange, curve, unit, angle, &mut sources, losses)?;
-    Some((
-        DrawingCurve {
-            geometry,
-            visibility: None,
-            displayed: None,
-            source: None,
-        },
-        sources,
-    ))
+    Some((DrawingCurve::new(geometry), sources))
 }
 
 fn drawn(exchange: &Exchange, record: &RawRecord) -> Option<(u64, Option<u64>)> {
@@ -226,9 +218,8 @@ impl Conic {
 
     fn piece(&self, range: Option<[f64; 2]>) -> Option<DrawingCurveGeometry> {
         let stored = EllipseAxes {
-            angle: 0.0,
-            radii: self.radii,
             range,
+            ..EllipseAxes::new(0.0, self.radii)
         };
         let axes = stored.major_first();
         DrawingCurveGeometry::conic_piece(
