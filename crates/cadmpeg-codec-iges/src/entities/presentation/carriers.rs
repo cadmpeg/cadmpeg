@@ -177,16 +177,10 @@ fn layer(
     function: Option<String>,
     items: BTreeSet<InstanceTarget<PresentationItem>>,
 ) -> PresentationLayer {
-    let name = level.to_string();
-    let description = function;
     PresentationLayer {
-        id: layer_id(level),
-        name,
-        parent: None,
-        description,
-        visible: None,
+        description: function,
         items,
-        native_ref: None,
+        ..PresentationLayer::new(layer_id(level), level.to_string())
     }
 }
 

@@ -837,10 +837,11 @@ fn segment_curves(
                 CodecError::malformed(format_args!("line display segment: {error}"))
             })?;
         curves.push(Curve {
-            id: crate::ids::curve(&stem.slot(index + 1)),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(line)),
-            parameter_range: None,
             source_object: Some(source_object(entry)?),
+            ..Curve::new(
+                crate::ids::curve(&stem.slot(index + 1)),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(line)),
+            )
         });
     }
     Ok(Some(curves))
@@ -1577,6 +1578,7 @@ impl Note<'_> {
                 (height.is_some() || font.family.is_some()).then_some(TextStyle {
                     height,
                     font_family: font.family,
+                    ..TextStyle::new()
                 });
             let mut annotation = PmiAnnotation::new(
                 crate::ids::pmi(&Stem::directory(entry.sequence).slot(string)),

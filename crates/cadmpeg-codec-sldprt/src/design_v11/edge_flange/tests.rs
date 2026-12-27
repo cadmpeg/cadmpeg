@@ -164,20 +164,15 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
         FinitePoint2::new(cadmpeg_ir::math::Point2::new(corner[0], corner[1])).unwrap()
     };
     let lines = |sketch: &SketchId, key: &str, corners: [[f64; 2]; 4]| {
-        std::array::from_fn::<_, 4, _>(|index| SketchEntity {
-            id: SketchEntityId::mint(format!("synthetic:test:id#{key}{index}")).unwrap(),
-            sketch: sketch.clone(),
-            definition: EntityDefinition::Free(PlanarCurve::Line {
-                start: at(corners[index]),
-                end: at(corners[(index + 1) % 4]),
-            }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+        std::array::from_fn::<_, 4, _>(|index| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:id#{key}{index}")).unwrap(),
+                sketch.clone(),
+                EntityDefinition::Free(PlanarCurve::Line {
+                    start: at(corners[index]),
+                    end: at(corners[(index + 1) % 4]),
+                }),
+            )
         })
     };
     let sheet_lines = lines(&sketch, "l", corners);
@@ -212,35 +207,23 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
 
     let template = "synthetic:test:record#template".to_owned();
     let rule = SheetMetalRule {
-        id: cadmpeg_ir::design::ids::SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
-            &cadmpeg_ir::identity_namespace!("sldprt", "model", "sheet-metal-rule"),
-            cadmpeg_ir::ids::IdentityKey::encode_segment("rule"),
-        )),
-        scope: ir.design.scopes[0].definition.clone(),
-        name: None,
-        thickness: None,
-        bend: BendSpec {
-            radius: None,
-            radius_side: None,
-            relief: None,
-        },
-        allowance: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: cadmpeg_ir::native::native_record_id(template.clone()),
+        ..SheetMetalRule::new(
+            cadmpeg_ir::design::ids::SheetMetalRuleId::from(cadmpeg_ir::ids::Identity::compose(
+                &cadmpeg_ir::identity_namespace!("sldprt", "model", "sheet-metal-rule"),
+                cadmpeg_ir::ids::IdentityKey::encode_segment("rule"),
+            )),
+            ir.design.scopes[0].definition.clone(),
+            BendSpec::new(),
+        )
     };
     timeline.features[base].definition.operation =
-        FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::Wall {
-                profile: selection(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]).unwrap(),
-                thickness: Some(Dimension::Literal(PositiveLength::new(1.5).unwrap())),
-                side: Some(NormalSide::Along),
-                rule: Some(rule.id.clone()),
-            },
-            allowance: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }));
+        FeatureOperation::SheetMetal(Box::new(SheetMetal::new(SheetMetalKind::Wall {
+            profile: selection(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]).unwrap(),
+            thickness: Some(Dimension::Literal(PositiveLength::new(1.5).unwrap())),
+            side: Some(NormalSide::Along),
+            rule: Some(rule.id.clone()),
+        })));
 
     let owned = |name: &str| {
         entries

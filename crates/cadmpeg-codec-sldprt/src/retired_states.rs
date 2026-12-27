@@ -298,14 +298,14 @@ fn place_targets_in_states<V>(
                 configuration.clone(),
                 StateRef {
                     configuration: Some(configuration),
-                    of: evaluation.of.clone(),
+                    ..StateRef::new(evaluation.of.clone())
                 },
             ))
         })
         .collect::<BTreeMap<_, _>>();
     ir.place_targets_in_states(|id| {
         let state = states.get(configuration(retired.get(id)?)?)?;
-        Some(InState { state, id: None })
+        Some(InState::new(state))
     })
 }
 

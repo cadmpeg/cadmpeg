@@ -29,11 +29,10 @@ fn rectangle() -> CadIr {
     .unwrap();
     let mut ir = CadIr::empty();
     let id = "test:model:surface#rectangle".try_into().unwrap();
-    ir.geometry.surfaces.push(Surface {
+    ir.geometry.surfaces.push(Surface::new(
         id,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(basis)),
-        source_object: None,
-    });
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(basis)),
+    ));
     ir
 }
 
@@ -89,10 +88,11 @@ fn exact_surface_export_keeps_its_active_rectangle() {
 
 fn support_association() -> SourceObjectAssociation {
     SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("step"),
         geometry_role: Some(SourceGeometryRole::Support),
-        object_id: cadmpeg_core::nonblank_literal!("support"),
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::nonblank_literal!("support"),
+        )
     }
 }
 
@@ -444,14 +444,12 @@ fn free_curve_duplicating_a_written_parameter_curve_has_an_export_loss() {
     )
     .unwrap();
     let curve_id: cadmpeg_ir::ids::CurveId = "test:model:curve#duplicate".try_into().unwrap();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        id: curve_id.clone(),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        curve_id.clone(),
+        cadmpeg_ir::geometry::CurveGeometry::Solved(
             cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(carrier),
         ),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let topology_edge = ir.geometry.coedges[0].edge.clone();
     let mut duplicate = ir
         .geometry

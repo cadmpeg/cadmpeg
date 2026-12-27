@@ -139,6 +139,35 @@ fn decode_scanned(
     token: NativeToken,
     scan: ScannedPart<'_, '_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
+    if container::is_drawing(&scan) {
+        let decode_digest = Sha256Digest::digest(scan.source_image);
+        let classification = crate::dialect::classify_layers(&scan)?;
+        let mut source_losses = Vec::new();
+        let source = source_meta(&scan, &classification, None, None, &mut source_losses)?;
+        let output = crate::drawing::decode(
+            ctx,
+            &scan,
+            &classification,
+            source,
+            root_definition_id(),
+            source_losses,
+        )?;
+        let mut annotations = Annotations::default();
+        let mut unknowns = Vec::new();
+        preserve_source_image(ctx, &scan, &mut annotations, &mut unknowns)?;
+        let mut retention = retention::Retention::default();
+        retention.give_up(output.given_up);
+        let decoded = decode_result(
+            ctx,
+            decode_digest,
+            output.ir,
+            output.body,
+            annotations,
+            unknowns,
+            retention,
+        )?;
+        return Ok((decoded, output.read));
+    }
     let assembly = crate::assembly::read(ctx, &scan)?;
     let placed_virtual = assembly
         .as_ref()
@@ -148,6 +177,7 @@ fn decode_scanned(
     let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
     if let Some(assembly) = assembly {
         assembly.apply(ctx, token, &mut decoded)?;
+        repoint_assembly_cam_setups(&mut decoded);
     }
     let current = if !ctx.wants(Product::ModelingHistory) && part {
         decoded
@@ -510,6 +540,34 @@ fn append_mesh_body_losses(
         report
             .losses
             .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
+    }
+}
+
+pub(crate) fn repoint_assembly_cam_setups(decoded: &mut Decoded) {
+    let Some(root) = decoded
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .map(|definition| definition.id.clone())
+    else {
+        return;
+    };
+    let part_root = root_definition_id();
+    if root == part_root {
+        return;
+    }
+    let mut repointed = false;
+    for setup in &mut decoded.ir.process.setups {
+        if setup.scope == part_root {
+            setup.scope = root.clone();
+            repointed = true;
+        }
+    }
+    if repointed {
+        // discarded-value: calling scope_entry ensures the assembly root has a design scope for the repointed CAM setup
+        let _ = decoded.ir.scope_entry(&root);
     }
 }
 
@@ -5099,13 +5157,11 @@ mod digest_tests {
     fn named_body_document() -> CadIr {
         let mut ir = CadIr::empty();
         ir.geometry.bodies.push(Body {
-            id: mint::<BodyId>("synthetic:test:id#digest-body"),
-            kind: BodyKind::default(),
-            transform: None,
             name: Some("digest body".to_owned()),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(
+                mint::<BodyId>("synthetic:test:id#digest-body"),
+                BodyKind::default(),
+            )
         });
         ir
     }

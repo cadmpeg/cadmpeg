@@ -1017,15 +1017,9 @@ impl Callout<'_> {
             228 => PresentationForm::Symbol,
             _ => PresentationForm::Dimension(DimensionDisplay {
                 number_format: properties.decimals.map(|decimals| NumberFormat {
-                    prefix: None,
-                    suffix: None,
                     decimals: Some(decimals),
-                    trim_zeros: None,
-                    round_to: None,
-                    unit_shown: None,
+                    ..NumberFormat::new()
                 }),
-                negated: None,
-                line_directions: None,
                 anchors: witnesses
                     .iter()
                     .filter_map(|path| kept(first(path), "the foot of a witness line", &mut lost))
@@ -1033,6 +1027,7 @@ impl Callout<'_> {
                 line_at: leaders
                     .first()
                     .and_then(|path| kept(first(path), "its arrowhead", &mut lost)),
+                ..DimensionDisplay::new()
             }),
         };
         let placement = frame.placement(depth).filter(|_| depth.is_finite());
