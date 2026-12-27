@@ -526,7 +526,7 @@ pub(super) fn read_knots(
     let mut knots = Vec::new();
     for _ in 0..count {
         let (knot, multiplicity) = source.knot()?;
-        if u64::try_from(multiplicity).is_err_or(|m| m > max_multiplicity) {
+        if !u64::try_from(multiplicity).is_ok_and(|m| m <= max_multiplicity) {
             return Err(CodecError::Malformed(
                 "B-spline knot multiplicity limit exceeded".into(),
             ));
@@ -575,10 +575,10 @@ pub(super) fn normalize_periodic_knots(
     Ok((normalized, padding))
 }
 
-pub(super) fn periodic_to_full<T: Clone>(
+pub(super) fn periodic_to_full<T: Clone, W: Clone>(
     knots: Vec<FiniteReal>,
     control_points: &mut Vec<T>,
-    weights: Option<&mut Vec<FiniteReal>>,
+    weights: Option<&mut Vec<W>>,
     padding: usize,
 ) -> Result<Vec<FiniteReal>, CodecError> {
     if padding == 0 {
