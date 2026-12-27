@@ -1503,3 +1503,76 @@ fn a_derived_entity_is_written_as_its_solved_curve_without_its_derivation() {
     };
     assert_eq!(curves(&decoded), curves(&write(&free).1));
 }
+
+/// Fusion stores no inactive sketch relation, whatever states the flag.
+#[test]
+fn a_relation_whose_activity_parameter_is_off_is_omitted_by_name() {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::ValueKind;
+
+    let cases: [(fn(_) -> _, _, _); 4] = [
+        (Dimension::Parameter, false, false),
+        (Dimension::Parameter, true, true),
+        (Dimension::Negated, true, false),
+        (Dimension::Negated, false, true),
+    ];
+    for (active, value, written) in cases {
+        let (mut ir, constraint) = origin_sketch([0.0, 0.0, 0.0]);
+        let mut flag = super::parameter(
+            "flag",
+            "flag",
+            super::neutral(cadmpeg_ir::design::expr::Node::Boolean(value)),
+            None,
+        );
+        flag.kind = Some(ValueKind::Boolean);
+        flag.value = Some(ParameterValue::Boolean(value));
+        let id = flag.id.clone();
+        ir.design.parameters.push(flag);
+        ir.design.sketch_constraints[0].active = Some(active(id));
+        let (report, _) = write(&ir);
+        let omitted = loss(
+            &report,
+            &F3dLossCode::WriterSketchContentOmitted.kind().to_string(),
+        );
+        assert_eq!(
+            omitted
+                .iter()
+                .all(|message| !message.contains(constraint.as_str())),
+            written,
+            "{value}: {omitted:#?}"
+        );
+    }
+}
+
+/// A placement of the feature moves its sketch, which the Sketch item does
+/// not state.
+#[test]
+fn a_sketch_with_a_feature_placement_is_not_written_unplaced() {
+    let (mut ir, _) = origin_sketch([0.0, 0.0, 0.0]);
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == feature_id("origin"))
+        .expect("the sketch feature");
+    feature.placement = Some(Box::new(Construction {
+        inputs: Vec::new(),
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: Some(frame([50.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
+        resolved_in: std::collections::BTreeMap::new(),
+    }));
+    let (report, decoded) = write(&ir);
+    assert!(
+        decoded.design.sketches.is_empty(),
+        "{:#?}\n{:#?}",
+        decoded.design.sketches,
+        report.losses
+    );
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains(feature_id("origin").as_str())
+            || loss.message.contains(sketch_id("origin").as_str())));
+}

@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::View;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
+use crate::families::parameter_map::{interpolated_image, site_image, AffineMap};
 use crate::layout::consolidated_vertex_wide_roster as wide_roster;
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::{
@@ -125,21 +126,16 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         let record = self.records.get(index)?;
         let bytes = payload(self.bytes, record)?;
         match (record.family(), record.class()) {
-            (Family::B, 0x23..=0x25) => class25::parse(bytes),
-            (Family::A, 0x23..=0x25) => class25::parse_a(bytes),
+            (Family::A | Family::B, 0x23..=0x25) => class25::parse(bytes),
             _ => None,
         }
     }
 
     fn operands(&self, mapping: &class25::Class25ParameterMap, index: usize) -> Option<[usize; 2]> {
-        let bind = |operand: class25::Class25Operand| {
-            let reference = AllocationReference {
-                value: operand.value,
-                encoding: operand.encoding,
-            };
-            (self.resolve)(index, reference)
-        };
-        Some([bind(mapping.target_operand)?, bind(mapping.source_operand)?])
+        Some([
+            (self.resolve)(index, mapping.target_operand)?,
+            (self.resolve)(index, mapping.source_operand)?,
+        ])
     }
 
     fn spline_arcs(&self, record: &ConsolidatedRecord) -> Option<SplineArcs> {
@@ -156,11 +152,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
     pub(super) fn mapped_range(&self, map: usize, curve: usize) -> Option<([f64; 2], bool)> {
         let mapping = self.mapping(map)?;
         let affine = matches!(mapping.source, Class25SourceRelation::Affine { .. });
-        let source = match mapping.source {
-            Class25SourceRelation::Sampled { range, .. }
-            | Class25SourceRelation::Affine { range, .. } => range,
-            Class25SourceRelation::Absent => return None,
-        };
+        let source = mapping.source.range()?;
         let [first, second] = self.operands(&mapping, map)?;
         match (first == curve, second == curve) {
             (true, false) => Some((mapping.target_range.endpoints(), affine)),
@@ -191,11 +183,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         refusal: &mut LaneRefusals,
     ) -> Option<(f64, bool)> {
         let mapping = self.mapping(map)?;
-        let range = match &mapping.source {
-            Class25SourceRelation::Sampled { range, .. }
-            | Class25SourceRelation::Affine { range, .. } => *range,
-            Class25SourceRelation::Absent => return None,
-        };
+        let range = mapping.source.range()?;
         let [first, second] = self.operands(&mapping, map)?;
         if first != second && (first == curve || second == curve) {
             if let Some(t) = self
@@ -265,8 +253,15 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         if !(mapping.target_range.lower()..=mapping.target_range.upper()).contains(&t) {
             return None;
         }
-        let parameter = interpolate_sampled_station(&mapping.source, t)?;
-        refusal.push_sampled_endpoint_station_inferred(incidence, map, parameter);
+        let Class25SourceRelation::Sampled { samples, .. } = &mapping.source else {
+            return None;
+        };
+        let parameter = interpolated_image(samples.pairs(), t)?;
+        refusal.push_sampled_endpoint_station_inferred(
+            format_args!("allocation {incidence}"),
+            format_args!("allocation {map}"),
+            parameter,
+        );
         Some(parameter)
     }
 
@@ -334,7 +329,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
         if t < from.lower() - STATION_TOLERANCE || t > from.upper() + STATION_TOLERANCE {
             return None;
         }
-        let uv = scale.get().mul_add(t, offset.get());
+        let uv = AffineMap { scale, offset }.image(t);
         (uv.is_finite() && (uv - range[endpoint]).abs() <= STATION_TOLERANCE)
             .then_some(range[endpoint])
     }
@@ -375,7 +370,7 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
             line: false,
         };
         let t = self.parameter([vertex, source], domain, refusal)?;
-        let uv = scale.get().mul_add(t, offset.get());
+        let uv = AffineMap { scale, offset }.image(t);
         (uv.is_finite() && uv >= range[0] - STATION_TOLERANCE && uv <= range[1] + STATION_TOLERANCE)
             .then(|| uv.clamp(range[0], range[1]))
     }
@@ -383,16 +378,17 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
 
 fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Option<f64> {
     match relation {
-        Class25SourceRelation::Affine { scale, offset, .. } => Some(if axis == 0 {
-            (t - offset.get()) / scale.get()
-        } else {
-            scale.get().mul_add(t, offset.get())
-        }),
-        Class25SourceRelation::Sampled { samples, .. } => samples
-            .pairs()
-            .find(|sample| (sample[axis] - t).abs() <= STATION_TOLERANCE)
-            .map(|sample| sample[1 - axis])
-            .or_else(|| {
+        &Class25SourceRelation::Affine { scale, offset, .. } => {
+            let map = AffineMap { scale, offset };
+            Some(if axis == 0 {
+                map.preimage(t)
+            } else {
+                map.image(t)
+            })
+        }
+        Class25SourceRelation::Sampled { samples, .. } => {
+            let pairs = samples.pairs().map(|pair| [pair[axis], pair[1 - axis]]);
+            site_image(pairs, t).or_else(|| {
                 samples
                     .pairs()
                     .all(|[a, b]| {
@@ -400,22 +396,10 @@ fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Optio
                         (a - b).abs() <= STATION_TOLERANCE.max(roundoff)
                     })
                     .then_some(t)
-            }),
+            })
+        }
         Class25SourceRelation::Absent => None,
     }
-}
-
-fn interpolate_sampled_station(relation: &Class25SourceRelation, t: f64) -> Option<f64> {
-    let Class25SourceRelation::Sampled { samples, .. } = relation else {
-        return None;
-    };
-    let (a, b) = samples
-        .pairs()
-        .zip(samples.pairs().skip(1))
-        .find(|(a, b)| a[0] <= t && t <= b[0])?;
-    let fraction = cadmpeg_ir::math::parameter_fraction(t, a[0], b[0])?.get();
-    let parameter = (b[1] - a[1]).mul_add(fraction, a[1]);
-    parameter.is_finite().then_some(parameter)
 }
 
 pub(super) fn spline_first_arc(bytes: &[u8], knots: &[f64]) -> Option<usize> {

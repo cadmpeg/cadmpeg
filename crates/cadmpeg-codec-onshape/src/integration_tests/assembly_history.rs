@@ -105,7 +105,7 @@ fn decode_with_validation(bytes: &[u8]) -> DecodeResult {
         &cadmpeg_core::decode::DecodePolicy::default(),
     )
     .unwrap();
-    let report = cadmpeg_ir::validate::validate_neutral_for_decode(&ctx, result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral_for_decode(&ctx, result.ir()).unwrap();
     assert!(
         !report
             .findings
@@ -114,9 +114,11 @@ fn decode_with_validation(bytes: &[u8]) -> DecodeResult {
         "{:#?}",
         report.findings
     );
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }

@@ -470,7 +470,9 @@ fn finalize_result(
             members.map(id).unwrap_or_else(|| id.to_owned())
         })?;
     }
-    let mut member_scope_histories = std::collections::HashMap::new();
+    let mut member_scope_histories = root
+        .map(|(_, walk)| walk.scope_histories.clone())
+        .unwrap_or_default();
     let mut member_body_tails = Vec::new();
     for (prefix, (_, member)) in &mut histories {
         let Some(key) = prefix.strip_suffix('@') else {

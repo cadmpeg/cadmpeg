@@ -6560,6 +6560,9 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
         AsmLoss::CurveApproximated(_) => {
             (F3dLossCode::ProceduralCurveApproximated, format!("{loss}."))
         }
+        AsmLoss::IntersectionWayAssumed { .. } => {
+            (F3dLossCode::IntersectionWayAssumed, format!("{loss}."))
+        }
         AsmLoss::PcurveUndecoded { coedges } => (
             F3dLossCode::PcurveUndecoded,
             format!(

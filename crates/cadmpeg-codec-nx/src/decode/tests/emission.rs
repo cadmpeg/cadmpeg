@@ -539,7 +539,7 @@ fn decode_attaches_dimension_two_bcurve_through_surface_curve() {
         cadmpeg_ir::math::Point3::new(10.0, 20.0, 0.0)
     );
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.is_empty(),
         "findings: {:?}",
@@ -803,7 +803,7 @@ fn decode_transfers_point_plane_cylinder_line() {
     );
 
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
