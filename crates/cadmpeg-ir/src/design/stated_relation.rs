@@ -510,7 +510,9 @@ where
                 }
             }
             Self::Angle(pair) => SketchRelation::Angle {
-                between: AngleOperands::Between(operands(*pair, places)?),
+                between: AngleOperands::Between(classed(*pair, places, |class| {
+                    class == EntityClass::Line
+                })?),
                 sector: None,
                 value: angle(value)?,
             },

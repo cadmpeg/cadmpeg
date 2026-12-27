@@ -28,9 +28,8 @@
 //! allowance, for its row. The pass reads those results and measures only
 //! what that work did not finish.
 
-use crate::{fast_map, FastMap};
+use crate::FastMap;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Condvar, Mutex, PoisonError};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::declared_measures::DeclaredQuantity;
@@ -40,13 +39,12 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::loop_order::LoopOrderError;
-use cadmpeg_ir::topology::{Body, Edge, Face, LoopBoundary};
+use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
-use super::{
-    face_weight, faces_by_inverted_boundary, measured_faces_in_order, measured_in_order,
-    MeasureSession,
-};
-use crate::body::{closure, BodyInput};
+use super::cut::{Every, MeasureRun};
+use super::frontier::{run_frontier, FrontierMode, FrontierOutcome, FrontierRun};
+use super::{face_weight, faces_by_inverted_boundary, placement_in, MeasureSession};
+use crate::body::{shell_closed, BodyInput};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemKind, PassAllowance};
 use crate::cached_values::Placement;
@@ -58,7 +56,7 @@ use crate::owners::Owners;
 use crate::reason::{CaveatCode, UnavailableReason};
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
 use crate::traversal::traverse_counted;
-use crate::witness::{established, WitnessInput};
+use crate::witness::established;
 
 const fn reading_name(reading: NormalReading) -> &'static str {
     match reading {
@@ -187,16 +185,9 @@ impl<'ir> MeasureSession<'_, 'ir> {
     }
 
     fn uses_starved_edge(&self, face: &Face, starved: &BTreeSet<&str>) -> bool {
-        self.face_edges(face).any(|edge| starved.contains(edge))
-    }
-
-    fn face_edges<'a>(&'a self, face: &'a Face) -> impl Iterator<Item = &'ir str> + 'a {
-        face.loops
-            .stated()
-            .filter_map(|loop_id| self.owners.loop_(loop_id.as_str()))
-            .flat_map(cadmpeg_ir::topology::Loop::coedges)
-            .filter_map(|coedge| self.owners.coedge(coedge.as_str()))
-            .map(|coedge| coedge.edge.as_str())
+        self.owners
+            .face_edges(face)
+            .any(|edge| starved.contains(edge))
     }
 
     fn ring_findings(&self, pass: &PassAllowance) -> (Vec<Finding>, BTreeSet<&'ir str>) {
@@ -210,13 +201,6 @@ impl<'ir> MeasureSession<'_, 'ir> {
         workers: usize,
     ) -> ((Vec<Finding>, BTreeSet<&'ir str>), usize) {
         const RING_BATCH_CAP: usize = 32;
-        struct RingFrontier {
-            next: usize,
-            reserved: usize,
-            active: usize,
-            results: Vec<Option<(Vec<Finding>, bool, usize)>>,
-        }
-
         let faces = &self.input.ir.geometry.faces;
         if faces.len() < 64 || workers <= 1 {
             return (self.ring_findings_range(faces, pass), 0);
@@ -226,104 +210,44 @@ impl<'ir> MeasureSession<'_, 'ir> {
         let Some(spare) = pass.remaining().checked_sub(face_limit) else {
             return (self.ring_findings_range(faces, pass), 0);
         };
-        if face_limit == 0 || spare < face_limit {
-            return (self.ring_findings_range(faces, pass), 0);
-        }
-
-        let frontier = Mutex::new(RingFrontier {
-            next: 0,
-            reserved: 0,
-            active: 0,
-            results: std::iter::repeat_with(|| None).take(faces.len()).collect(),
-        });
-        let cvar = Condvar::new();
-        let worker_count = workers.min(faces.len());
-        cadmpeg_core::parallelism::Schedule::at_once(worker_count).map(worker_count, |_| loop {
-            let range = {
-                let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
-                loop {
-                    let avail_slots = spare
-                        .checked_sub(state.reserved)
-                        .map_or(0, |rem| rem / face_limit);
-                    if state.next < faces.len() && avail_slots > 0 {
-                        let remaining_faces = faces.len() - state.next;
-                        let target_batch = (avail_slots / worker_count).clamp(1, RING_BATCH_CAP);
-                        let batch = target_batch.min(avail_slots).min(remaining_faces);
-                        let Some(reserve) = batch.checked_mul(face_limit) else {
-                            cvar.notify_all();
-                            return;
-                        };
-                        let Some(next_reserved) = state.reserved.checked_add(reserve) else {
-                            cvar.notify_all();
-                            return;
-                        };
-                        let start = state.next;
-                        let end = start + batch;
-                        state.next = end;
-                        state.reserved = next_reserved;
-                        state.active += 1;
-                        break (start, end, reserve);
-                    }
-                    if state.active == 0 || state.next >= faces.len() {
-                        cvar.notify_all();
-                        return;
-                    }
-                    state = cvar.wait(state).unwrap_or_else(PoisonError::into_inner);
+        let (batch_results, committed) = run_frontier(
+            FrontierRun {
+                ctx: None,
+                pass,
+                total: faces.len(),
+                item_limit: face_limit,
+                spare,
+                workers,
+                min_enqueued: 1,
+                mode: FrontierMode::ContiguousBatches {
+                    max_batch: RING_BATCH_CAP,
+                },
+            },
+            |start, end| {
+                let mut out = Vec::with_capacity(end - start);
+                for face in &faces[start..end] {
+                    let local_pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
+                    let slice = local_pass.face_slice();
+                    let (face_findings, face_unchecked) =
+                        self.ring_findings_with_slice(face, &slice);
+                    drop(slice);
+                    let face_used = local_pass.used().min(face_limit);
+                    out.push(FrontierOutcome {
+                        value: (face_findings, face_unchecked),
+                        actual_work: face_used,
+                        trace: None,
+                    });
                 }
-            };
-            let (start, end, reserve) = range;
-            let mut batch_out = Vec::with_capacity(end - start);
-            let mut batch_used = 0_usize;
-            for face in &faces[start..end] {
-                let local_pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
-                let slice = local_pass.face_slice();
-                let (face_findings, face_unchecked) = self.ring_findings_with_slice(face, &slice);
-                drop(slice);
-                let face_used = local_pass.used().min(face_limit);
-                batch_used = batch_used.checked_add(face_used).unwrap_or(reserve);
-                batch_out.push((face_findings, face_unchecked, face_used));
-            }
-            let refund = reserve.checked_sub(batch_used);
-            let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
-            for (offset, entry) in batch_out.into_iter().enumerate() {
-                state.results[start + offset] = Some(entry);
-            }
-            if let Some(next_reserved) =
-                refund.and_then(|refund| state.reserved.checked_sub(refund))
-            {
-                state.reserved = next_reserved;
-            }
-            state.active -= 1;
-            cvar.notify_all();
-        });
-
-        let state = frontier
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
+                Some(out)
+            },
+        );
         let mut findings = Vec::new();
         let mut unchecked = BTreeSet::new();
-        let mut committed = 0_usize;
-        let mut total_used = 0_usize;
-        for (idx, entry) in state.results.into_iter().enumerate() {
-            let Some((face_findings, face_unchecked, face_used)) = entry else {
-                break;
-            };
-            let Some(next_used) = total_used.checked_add(face_used) else {
-                break;
-            };
-            if next_used > spare {
-                break;
-            }
-            total_used = next_used;
+        for (idx, (face_findings, face_unchecked)) in batch_results.into_iter().enumerate() {
             findings.extend(face_findings);
             if face_unchecked {
                 unchecked.insert(faces[idx].id.as_str());
             }
-            committed = idx + 1;
-        }
-        if total_used > 0 {
-            // discarded-value: frontier reservations kept total_used <= spare < pass.remaining().
-            let _ = pass.charge_committed(total_used);
         }
         if committed < faces.len() {
             let (tail_findings, tail_unchecked) =
@@ -536,7 +460,7 @@ impl<'ir> Stage<'_, 'ir> {
             .collect();
         let edges = faces
             .iter()
-            .flat_map(|(face, _)| self.measurer.face_edges(face))
+            .flat_map(|(face, _)| self.measurer.owners.face_edges(face))
             .filter(|edge| starved.contains(edge) || !measured.edges.contains_key(edge))
             .collect();
         self.edges(measured, edges, Work::Orientation)?;
@@ -564,22 +488,21 @@ impl<'ir> Stage<'_, 'ir> {
             .into_iter()
             .filter_map(|id| owners.edge(id).map(|edge| (id, edge)))
             .collect();
-        let results = measured_in_order(
-            self.ctx,
-            self.pass,
-            ItemKind::Edge,
-            cadmpeg_core::parallelism(),
-            &needed,
-            |ctx, slice, &(id, edge)| {
-                let eval = Eval {
-                    ctx,
-                    index,
-                    work: slice,
-                };
-                let placement = placement_in(placements, owners.edge_body(id));
-                measure_edge(&eval, owners, edge, &placement, work)
-            },
-        )?;
+        let results = MeasureRun {
+            ctx: self.ctx,
+            pass: self.pass,
+            kind: ItemKind::Edge,
+            workers: cadmpeg_core::parallelism(),
+        }
+        .measure_all(&needed, |ctx, slice, &(id, edge)| {
+            let eval = Eval {
+                ctx,
+                index,
+                work: slice,
+            };
+            let placement = placement_in(placements, owners.edge_body(id));
+            measure_edge(&eval, owners, edge, &placement, work)
+        })?;
         measured.edges.reserve(needed.len());
         for (&(id, _), (geometry, exhausted)) in needed.iter().zip(results) {
             if exhausted {
@@ -634,10 +557,13 @@ impl<'ir> Stage<'_, 'ir> {
         let index: &ModelIndex<'ir> = &owners.index;
         let fidelity = self.measurer.input.fidelity;
         let placements = self.placements;
-        measured_faces_in_order(
-            self.ctx,
-            self.pass,
-            cadmpeg_core::parallelism(),
+        MeasureRun {
+            ctx: self.ctx,
+            pass: self.pass,
+            kind: ItemKind::Face,
+            workers: cadmpeg_core::parallelism(),
+        }
+        .measure_until_weighted(
             faces,
             |&(face, _)| face_weight(owners, face),
             |ctx, slice, &(face, needs)| {
@@ -666,9 +592,10 @@ impl<'ir> Stage<'_, 'ir> {
                         prev.and_then(|r| r.span_bases.as_ref()),
                     )
                 } else {
-                    input.measure_for(&eval, face, needs)
+                    input.measure(&eval, face, needs)
                 }
             },
+            Every,
         )
     }
 
@@ -753,52 +680,32 @@ impl<'ir> Stage<'_, 'ir> {
     }
 
     fn witnesses(&self, measured: &mut Measured<'ir>) -> Result<(), ResourceLimit> {
-        let slice = self.pass.face_slice();
-        WitnessInput {
-            owners: &self.measurer.owners,
-            edges: &measured.edges,
-            pass: self.pass,
-            eval: Eval {
-                ctx: self.ctx,
-                index: &self.measurer.owners.index,
-                work: &slice,
-            },
-            placements: self.placements,
-        }
-        .run(&mut measured.faces)?;
-        measured.witnesses_ran_out = slice.exhausted();
-        self.ctx.resource_refusal().map_or(Ok(()), Err)
+        measured.witnesses_ran_out = self.measurer.run_witnesses(
+            self.ctx,
+            self.pass,
+            &measured.edges,
+            self.placements,
+            &mut measured.faces,
+        )?;
+        Ok(())
     }
-}
-
-fn placement_in(
-    placements: &FastMap<&str, Outcome<Placement>>,
-    body: Option<&str>,
-) -> Outcome<Placement> {
-    body.and_then(|body| placements.get(body))
-        .cloned()
-        .unwrap_or(Ok(Placement::identity()))
 }
 
 fn all_shells_closed<'ir>(
     owners: &Owners<'_, 'ir>,
-    edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
-    body: &Body,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    body: &cadmpeg_ir::topology::Body,
 ) -> bool {
     let Some(regions) = owners.complete_body_shells(&body.id) else {
         return false;
     };
-    let no_faces = fast_map();
+    let no_faces = crate::fast_map();
     let mut shells = regions
         .into_iter()
         .flatten()
         .filter_map(|shell| owners.shell(shell.as_str()))
         .peekable();
-    shells.peek().is_some()
-        && shells.all(|shell| {
-            !owners.stated_shell_faces(&shell.id).is_empty()
-                && closure(owners, &no_faces, edges, shell).closed()
-        })
+    shells.peek().is_some() && shells.all(|shell| shell_closed(owners, &no_faces, edges, shell))
 }
 
 fn can_settle_by_sign(
@@ -1158,8 +1065,14 @@ mod tests {
                 .collect::<Result<Vec<_>, ResourceLimit>>()
                 .expect("no refusal");
             let parallel = PassAllowance::with_limits(allowance, limit, limit);
-            let got = super::measured_in_order(&ctx, &parallel, ItemKind::Edge, 4, &units, measure)
-                .expect("no refusal");
+            let got = super::MeasureRun {
+                ctx: &ctx,
+                pass: &parallel,
+                kind: ItemKind::Edge,
+                workers: 4,
+            }
+            .measure_all(&units, measure)
+            .expect("no refusal");
             assert_eq!(expected, got, "{allowance}");
             assert_eq!(
                 (in_order.used(), in_order.exhausted()),
@@ -1323,7 +1236,7 @@ mod tests {
                     placement: placement.clone(),
                     flux_origin: Some(origin),
                 }
-                .measure(&eval, face)
+                .measure(&eval, face, crate::face::FaceNeeds::Report)
                 .expect("session stays unrefused");
                 result
                     .flux
@@ -1496,10 +1409,10 @@ mod tests {
             work: &slice_rep,
         };
         let res_cf = input
-            .measure_for(&eval_cf, face, FaceNeeds::ClosureFlux)
+            .measure(&eval_cf, face, FaceNeeds::ClosureFlux)
             .expect("closure flux");
         let res_rep = input
-            .measure_for(&eval_rep, face, FaceNeeds::Report)
+            .measure(&eval_rep, face, FaceNeeds::Report)
             .expect("report");
 
         assert!(matches!(
