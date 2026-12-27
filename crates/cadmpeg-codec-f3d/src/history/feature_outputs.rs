@@ -4,7 +4,7 @@
 use super::brep_source::historical_brep_source;
 use crate::design::stored_results::Producer;
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, HistoricalBodyIndex};
+use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, CompleteBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     bound_history_index, history_state_pair, scope_states, unique_history_state_pair,
@@ -51,16 +51,16 @@ pub(crate) fn combine_deletes_solid(
     if deleted.iter().any(|body| !before.bodies.contains(body)) {
         return None;
     }
-    let bodies = HistoricalBodyIndex::new(&before);
+    let bodies = CompleteBodyIndex::new(&before);
     if deleted
         .iter()
-        .any(|body| bodies.has_complete_solid_topology(*body) && bodies.is_solid(*body))
+        .any(|body| bodies.complete_solid_kind(*body) == Some(BodyKind::Solid))
     {
         return Some(true);
     }
     deleted
         .iter()
-        .all(|body| bodies.has_complete_solid_topology(*body))
+        .all(|body| bodies.complete_solid_kind(*body).is_some())
         .then_some(false)
 }
 

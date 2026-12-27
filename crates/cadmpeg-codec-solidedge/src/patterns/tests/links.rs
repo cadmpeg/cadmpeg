@@ -635,22 +635,10 @@ fn project_with_losses(
             Kind::Construction(_) => FeatureOperation::unresolved(OperationFamily::Datum),
             Kind::Folder(_) | Kind::Other(_) | Kind::Unreadable => continue,
         };
-        ir.design.features.push(Feature {
-            id: feature_id(entry.object),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
+        ir.design.features.push(Feature::new(
+            feature_id(entry.object),
+            FeatureDefinition::new(operation),
+        ));
     }
     let mut losses = Vec::new();
     let links = super::super::project(&cluster, &types, listed, &mut ir, &mut losses);
@@ -1109,6 +1097,8 @@ fn pattern_tables_repeated_copy_names_keep_stored_order_and_seed_ownership() {
         pattern_seed_ids(&ir, 11),
         Some(vec![feature_id(13), feature_id(10)])
     );
+    assert_eq!(links.get(13), None);
+    assert_eq!(links.get(10), None);
     for (copy, seed, position) in [(43, 13, 1), (42, 10, 1), (41, 13, 2), (40, 10, 2)] {
         assert_eq!(
             links.get(copy),

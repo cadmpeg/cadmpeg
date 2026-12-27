@@ -15,11 +15,11 @@ use serde_json::{Map, Value};
 
 use cadmpeg_ir::codec::write::edit_dropped;
 use cadmpeg_ir::compare::numbers_agree;
-use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::diff::ArenaKind;
 use cadmpeg_ir::document::{ArenaName, CadIr, Design};
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::schema::{ArenaRecord, EntityKind};

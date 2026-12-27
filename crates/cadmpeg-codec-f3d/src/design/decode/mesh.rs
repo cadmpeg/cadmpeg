@@ -7,6 +7,7 @@
 
 mod frames;
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -47,6 +48,7 @@ use crate::layout::paramesh_texture_table_prefix as texture_table;
 use crate::paramesh::{decode_mesh_container, MeshAttribute, MeshAttributeDomain, MeshContainer};
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::mesh::{
     DesignGuidText, DesignMeshBody, DesignMeshBodyWords, DesignMeshCollection,
     DesignMeshCollectionOwner, DesignMeshEntryName, DesignMeshFeature, DesignMeshFixedRecord,
@@ -64,6 +66,7 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(super) const PARAMESH_MODULE: &str = "ParaMesh";
@@ -109,7 +112,6 @@ const SCENE_AUXILIARY_TYPE_VERSION: u32 = 1;
 const MESH_TEXTURE_FILENAME_TYPE_GUID: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573";
 const MESH_TEXTURE_FILENAME_BASE_TYPE_GUID: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
 const MESH_TEXTURE_FILENAME_TYPE_VERSION: u32 = 0;
-const MESH_COLLECTION_OWNER_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const MESH_COLLECTION_OWNER_BASE_TYPE_GUID: &str = "42054630-20A0-40E1-B969-CFE9E742F5C9";
 const MESH_COLLECTION_OWNER_TYPE_VERSIONS: [u32; 8] = [15, 17, 23, 21, 22, 19, 20, 16];
 const MESH_BODY_OWNER_TYPE_GUID: &str = "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA";
@@ -185,6 +187,7 @@ pub(crate) enum MeshContainerOutcome {
     },
 }
 
+#[derive(Default)]
 struct MeshGraph {
     features: Vec<DesignMeshFeature>,
     unnamed_entries: Vec<String>,
@@ -456,20 +459,7 @@ fn validate_mesh_registration(
             frame.design_type.version
         )));
     }
-    if frame.design_type.module != expected_module
-        || !frame
-            .design_type
-            .base_type_guid
-            .value()
-            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(expected_base_type_guid))
-    {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "F3D Design {record_kind} entity {} has incompatible registration metadata",
-            frame.entity_id
-        )));
-    }
-    Ok(())
+    frame.require_registration(record_kind, expected_module, expected_base_type_guid)
 }
 
 fn exact_record_index(
@@ -529,26 +519,6 @@ fn record_identity(
     .map_err(|_| malformed_frame(record_kind, frame.entity_id))
 }
 
-fn validate_design_type(
-    design_type: &cadmpeg_f3d_native::records::entity_header::SegmentTypeData,
-    expected_type_guid: &str,
-    expected_base_type_guid: &str,
-    expected_version: u32,
-    expected_modules: &[&str],
-) -> bool {
-    design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(expected_type_guid)
-        && design_type.version == expected_version
-        && expected_modules.contains(&design_type.module.as_str())
-        && design_type
-            .base_type_guid
-            .value()
-            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(expected_base_type_guid))
-}
-
 #[derive(Clone, Copy)]
 struct MeshRecordType<'a> {
     type_guid: &'a str,
@@ -577,23 +547,15 @@ fn nested_record_identity(
         end,
         record_index,
     } = frame;
-    let MeshRecordType {
-        type_guid: expected_type_guid,
-        base_type_guid: expected_base_type_guid,
-        version: expected_version,
-        modules: expected_modules,
-    } = input;
     let class_tag = indexed_class_tag(record, at)?;
     (View::u32_le_at(record, at.checked_add(indexed_header::RECORD_INDEX)?) == Some(record_index))
         .then_some(())?;
     let (_, design_type) = meta.tagged_type(class_tag.as_str())?;
-    validate_design_type(
-        design_type,
-        expected_type_guid,
-        expected_base_type_guid,
-        expected_version,
-        expected_modules,
-    )
+    (input
+        .modules
+        .iter()
+        .any(|module| design_type.is_registered_as((input.type_guid, input.version, module)))
+        && design_type.has_base(input.base_type_guid))
     .then_some(())?;
     DesignMeshRecordIdentity::new(
         class_tag,
@@ -732,11 +694,7 @@ fn parse_mesh_body_record(
         } else {
             mesh_body::ZERO_RUN_10..mesh_body::ZERO_RUN_10 + 10
         };
-        record
-            .get(zero_run)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
+        zeros_in(record, zero_run).then_some(())?;
         let layout = MeshBodyLayout::of(flagged && !version_six);
         let transform = mesh_body_transform(record, layout)?;
         let words = mesh_body_words(record, flagged)?;
@@ -788,9 +746,7 @@ fn parse_mesh_body_owner(
 ) -> Result<DesignMeshRecordIdentity, CodecError> {
     let (version, base) = if frame
         .design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(MESH_BODY_OWNER_ALTERNATE_TYPE_GUID)
+        .is_type(MESH_BODY_OWNER_ALTERNATE_TYPE_GUID)
     {
         (
             MESH_BODY_OWNER_ALTERNATE_TYPE_VERSION,
@@ -899,12 +855,7 @@ fn parse_variable_mesh_body_at(
         } else {
             mesh_body::ZERO_RUN_10..mesh_body::ZERO_RUN_10 + 10
         };
-        let mut view = View::over_retained(record);
-        view.seek(zero_run.start)?;
-        view.take(zero_run.len())?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
+        zeros_in(record, zero_run).then_some(())?;
         let shifted = flagged && frame.design_type.version != 6;
         let mut at = first_presence;
         let mut presence = [0_u64; 2];
@@ -1022,11 +973,7 @@ fn parse_mesh_collection_record(
     let counted_bodies =
         counted_local_record_indices(record, prefix_len + mesh_collection_base::BODY_COUNT);
     let parsed = (|| {
-        record
-            .get(zero_run)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())?;
+        zeros_in(record, zero_run).then_some(())?;
         (record.get(constant_at..texture_at) == Some(&[1, 1])).then_some(())?;
         let first_count =
             usize::try_from(View::u32_le_at(record, mesh_collection::BODY_COUNT)?).ok()?;
@@ -1367,12 +1314,7 @@ fn parse_mesh_scene_state_record(
     bytes: &[u8],
     frame: TypedPrimaryFrame<'_>,
 ) -> Result<DesignMeshSceneState, CodecError> {
-    let base_type_guid = if frame
-        .design_type
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(MESH_BODY_SCENE_STATE_TYPE_GUID)
-    {
+    let base_type_guid = if frame.design_type.is_type(MESH_BODY_SCENE_STATE_TYPE_GUID) {
         MESH_BODY_SCENE_STATE_BASE_TYPE_GUID
     } else {
         MESH_SCENE_STATE_BASE_TYPE_GUID
@@ -1699,52 +1641,12 @@ fn external_texture(
     (name.to_owned(), asset)
 }
 
-fn unique_record_map<T>(
-    records: Vec<T>,
-    record_index: impl Fn(&T) -> u32,
-    record_kind: &str,
-) -> Result<HashMap<u32, T>, CodecError> {
-    let mut out = HashMap::new();
-
-    for record in records {
-        let index = record_index(&record);
-        if out.insert(index, record).is_some() {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design {record_kind} record index {index} is not unique"
-            )));
-        }
-    }
-    Ok(out)
-}
-
-fn typed_frame_map<'a>(
-    frames: Vec<TypedPrimaryFrame<'a>>,
-    record_kind: &str,
-) -> Result<HashMap<u32, TypedPrimaryFrame<'a>>, CodecError> {
-    let mut out = HashMap::new();
-
-    for frame in frames {
-        let index = u32::try_from(frame.entity_id).map_err(|_| {
-            crate::design::text::malformed_design(format_args!(
-                "F3D Design {record_kind} entity {} exceeds the indexed-record domain",
-                frame.entity_id
-            ))
-        })?;
-        if out.insert(index, frame).is_some() {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design {record_kind} record index {index} is not unique"
-            )));
-        }
-    }
-    Ok(out)
-}
-
 struct MeshOperationContext<'a> {
     bytes: &'a [u8],
     records: &'a IndexedRecordOffsets,
-    scopes: HashMap<u32, TypedPrimaryFrame<'a>>,
-    groups: HashMap<u32, TypedPrimaryFrame<'a>>,
-    members: HashMap<u32, TypedPrimaryFrame<'a>>,
+    scopes: BTreeMap<u32, TypedPrimaryFrame<'a>>,
+    groups: BTreeMap<u32, TypedPrimaryFrame<'a>>,
+    members: BTreeMap<u32, TypedPrimaryFrame<'a>>,
 }
 
 struct MeshOperationRelation {
@@ -2003,22 +1905,59 @@ fn malformed_mesh_graph(stream: &str, invariant: &str) -> CodecError {
     ))
 }
 
-#[derive(Default)]
-struct UnreadMeshRecords(Vec<(&'static str, CodecError)>);
+/// The typed mesh records of one Design stream. A record that does not parse
+/// goes to `unread` and costs only what names it.
+struct MeshStreamRecords<'a, 'm> {
+    primary_frames: &'m [DesignPrimaryFrame<'a>],
+    meta: &'a crate::metastream::MetaStream,
+    unread: Vec<(&'static str, CodecError)>,
+}
 
-impl UnreadMeshRecords {
-    fn parse<'a, T>(
+impl<'a> MeshStreamRecords<'a, '_> {
+    fn frames(
+        &self,
+        type_guid: &str,
+        kind: &str,
+    ) -> Result<BTreeMap<u32, TypedPrimaryFrame<'a>>, CodecError> {
+        typed_primary_frames_from(self.primary_frames, self.meta, type_guid, kind)?
+            .into_iter()
+            .map(|frame| {
+                u32::try_from(frame.entity_id)
+                    .map(|index| (index, frame))
+                    .map_err(|_| malformed_frame(kind, frame.entity_id))
+            })
+            .collect()
+    }
+
+    fn read<T>(
         &mut self,
-        frames: Vec<TypedPrimaryFrame<'a>>,
+        type_guid: &str,
         kind: &'static str,
         parse: impl Fn(TypedPrimaryFrame<'a>) -> Result<T, CodecError>,
-    ) -> Result<Vec<T>, CodecError> {
-        let mut records = Vec::new();
-        for frame in frames {
+    ) -> Result<HashMap<u32, T>, CodecError> {
+        self.read_where(type_guid, kind, |_| true, parse)
+    }
+
+    /// Read the records of a type that other designs hold too, so only those
+    /// that a mesh record names.
+    fn read_where<T>(
+        &mut self,
+        type_guid: &str,
+        kind: &'static str,
+        named: impl Fn(u32) -> bool,
+        parse: impl Fn(TypedPrimaryFrame<'a>) -> Result<T, CodecError>,
+    ) -> Result<HashMap<u32, T>, CodecError> {
+        let mut records = HashMap::new();
+        for (index, frame) in self.frames(type_guid, kind)? {
+            if !named(index) {
+                continue;
+            }
             match parse(frame) {
-                Ok(record) => records.push(record),
+                Ok(record) => {
+                    records.insert(index, record);
+                }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => self.0.push((kind, error)),
+                Err(error) => self.unread.push((kind, error)),
             }
         }
         Ok(records)
@@ -2033,47 +1972,14 @@ struct MeshBodyParts<'a> {
     scene_nodes: HashMap<u32, MeshSceneNodeRecord>,
     states: HashMap<u32, DesignMeshSceneState>,
     body_states: HashMap<u32, DesignMeshSceneState>,
-    scene_auxiliary_frames: HashMap<u32, TypedPrimaryFrame<'a>>,
-    body_owner_frames: HashMap<u32, TypedPrimaryFrame<'a>>,
+    scene_auxiliary_frames: BTreeMap<u32, TypedPrimaryFrame<'a>>,
+    body_owner_frames: BTreeMap<u32, TypedPrimaryFrame<'a>>,
     state_scopes: MeshStateScopes,
 }
 
 impl MeshBodyParts<'_> {
-    fn scene_link(
-        &mut self,
-        stream: &str,
-        node_record_index: u32,
-    ) -> Result<(DesignMeshSceneState, DesignMeshSceneLink), CodecError> {
-        let stream_error = |invariant| malformed_mesh_graph(stream, invariant);
-        let scene_node = self
-            .scene_nodes
-            .remove(&node_record_index)
-            .ok_or_else(|| stream_error("each mesh body has one unused Scene node"))?;
-        let scene_state = self
-            .states
-            .remove(&scene_node.state_record_index)
-            .ok_or_else(|| stream_error("each Scene node has one unused Scene state"))?;
-        let scene_auxiliary_frame = self
-            .scene_auxiliary_frames
-            .remove(&scene_node.auxiliary_record_index)
-            .ok_or_else(|| stream_error("each Scene node has one unused Scene auxiliary record"))?;
-        let auxiliary_record = parse_typed_identity(
-            self.bytes,
-            scene_auxiliary_frame,
-            SCENE_AUXILIARY_TYPE_VERSION,
-            SCENE_AUXILIARY_BASE_TYPE_GUID,
-            SCENE_MODULE,
-            "mesh-scene-auxiliary",
-        )?;
-        Ok((
-            scene_state,
-            DesignMeshSceneLink {
-                node: scene_node.node,
-                auxiliary_record,
-            },
-        ))
-    }
-
+    /// Join a body to its records. The records are taken only when the join is
+    /// complete, so a body with a wrong reference costs no other body.
     fn join(
         &mut self,
         stream: &str,
@@ -2081,9 +1987,8 @@ impl MeshBodyParts<'_> {
         scope_body_ordinal: Option<u32>,
     ) -> Result<DesignMeshBody, CodecError> {
         let stream_error = |invariant| malformed_mesh_graph(stream, invariant);
-        let wrapper = self
-            .wrappers
-            .remove(&body.wrapper_record_index)
+        self.wrappers
+            .get(&body.wrapper_record_index)
             .filter(|wrapper| wrapper.body_record_index == body.placement.record().record_index())
             .ok_or_else(|| stream_error("each mesh body has one unused reciprocal wrapper"))?;
         let guid = self
@@ -2097,19 +2002,50 @@ impl MeshBodyParts<'_> {
             .filter(|entry| entry.guid_record_index == guid.guid.record().record_index())
             .cloned()
             .ok_or_else(|| stream_error("each mesh GUID has a reciprocal entry-name record"))?;
-        let (scene_state, scene_link) =
-            if let Some(state) = self.body_states.remove(&body.scene_node_record_index) {
-                (state, None)
-            } else {
-                let (state, link) = self.scene_link(stream, body.scene_node_record_index)?;
-                (state, Some(link))
-            };
         let body_owner_frame = self
             .body_owner_frames
             .get(&body.owner_record_index)
             .copied()
             .ok_or_else(|| stream_error("each mesh body references a typed Body owner"))?;
         let owner_record = parse_mesh_body_owner(self.bytes, body_owner_frame)?;
+        let node_index = body.scene_node_record_index;
+        let (scene_state, scene_link) = if let Some(state) = self.body_states.remove(&node_index) {
+            (state, None)
+        } else {
+            let node = self
+                .scene_nodes
+                .get(&node_index)
+                .ok_or_else(|| stream_error("each mesh body has one unused Scene node"))?;
+            let (state, auxiliary) = (node.state_record_index, node.auxiliary_record_index);
+            let frame = self.scene_auxiliary_frames.get(&auxiliary).ok_or_else(|| {
+                stream_error("each Scene node has one unused Scene auxiliary record")
+            })?;
+            let auxiliary_record = parse_typed_identity(
+                self.bytes,
+                *frame,
+                SCENE_AUXILIARY_TYPE_VERSION,
+                SCENE_AUXILIARY_BASE_TYPE_GUID,
+                SCENE_MODULE,
+                "mesh-scene-auxiliary",
+            )?;
+            let scene_state = self
+                .states
+                .remove(&state)
+                .ok_or_else(|| stream_error("each Scene node has one unused Scene state"))?;
+            self.scene_auxiliary_frames.remove(&auxiliary);
+            let link = self
+                .scene_nodes
+                .remove(&node_index)
+                .map(|node| DesignMeshSceneLink {
+                    node: node.node,
+                    auxiliary_record,
+                });
+            (scene_state, link)
+        };
+        let wrapper = self
+            .wrappers
+            .remove(&body.wrapper_record_index)
+            .ok_or_else(|| stream_error("each mesh body has one unused reciprocal wrapper"))?;
         let index = body.placement.record().record_index();
         let made_by = self.state_scopes.made.get(&body.guid_record_index).copied();
         let disordered = made_by.filter(|made_by| {
@@ -2282,22 +2218,133 @@ impl MeshLeftovers {
     }
 }
 
-fn mesh_collection_indices(collections: &[MeshCollectionRecord]) -> HashSet<u32> {
-    let mut indices = HashSet::new();
-    for collection in collections {
-        indices.insert(collection.collection.record().record_index());
+/// The import scopes of one collection, and the place of each body in the
+/// scope that names it. A scope that does not list each body that names it, or
+/// that lists a body of another scope or collection, is given up; its bodies
+/// keep their mesh.
+fn collection_scopes(
+    collection: &MeshCollectionRecord,
+    bodies: &HashMap<u32, MeshBodyRecord>,
+    import_scopes: &BTreeSet<u32>,
+    scopes: &mut HashMap<u32, MeshScopeRecord>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> (Vec<MeshScopeRecord>, HashMap<u32, u32>) {
+    let collection_index = collection.collection.record().record_index();
+    let mut members = Vec::<(u32, BTreeSet<u32>)>::new();
+    for index in &collection.body_records {
+        let named = bodies
+            .get(index)
+            .filter(|body| body.collection_record_index == collection_index)
+            .and_then(|body| body.scope_record_index)
+            .filter(|scope| import_scopes.contains(scope));
+        let Some(scope) = named else { continue };
+        match members.iter_mut().find(|(known, _)| *known == scope) {
+            Some((_, bodies)) => {
+                bodies.insert(*index);
+            }
+            None => members.push((scope, BTreeSet::from([*index]))),
+        }
     }
-    indices
+    let mut selected = Vec::new();
+    let mut ordinals = HashMap::new();
+    for (scope_index, named) in members {
+        let places = scopes.get(&scope_index).and_then(|scope| {
+            let mut places = HashMap::new();
+            for (ordinal, index) in (0_u32..).zip(&scope.body_records) {
+                let listed_back = bodies.get(index).is_none_or(|body| {
+                    body.scope_record_index == Some(scope_index)
+                        && body.collection_record_index == collection_index
+                });
+                if !listed_back
+                    || (named.contains(index) && places.insert(*index, ordinal).is_some())
+                {
+                    return None;
+                }
+            }
+            (places.len() == named.len()).then_some(places)
+        });
+        match (places, scopes.remove(&scope_index)) {
+            (Some(places), Some(scope)) => {
+                ordinals.extend(places);
+                selected.push(scope);
+            }
+            _ => losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
+                "mesh feature scope {scope_index} does not list the bodies of mesh collection {collection_index} that name it; their meshes state no scope position"
+            ))),
+        }
+    }
+    (selected, ordinals)
 }
 
-fn mesh_filename_entries(
-    filenames: &[MeshTextureFilenameEntry],
-) -> HashMap<String, &MeshTextureFilenameEntry> {
-    let mut entries = HashMap::new();
-    for entry in filenames {
-        entries.insert(entry.resource_guid.as_str().to_ascii_uppercase(), entry);
+/// The texture resources of a table, and the names of the files that the
+/// archive does not store.
+fn mesh_textures<F>(
+    bytes: &[u8],
+    stream: &str,
+    source_entry_name: &str,
+    table: MeshTextureTableRecord,
+    filename_frames: &BTreeMap<u32, TypedPrimaryFrame<'_>>,
+    entry_for_filename: &mut F,
+) -> Result<(DesignMeshTextureTable, Vec<String>), CodecError>
+where
+    F: FnMut(&str) -> Result<Option<String>, CodecError>,
+{
+    let stream_error = |invariant| malformed_mesh_graph(stream, invariant);
+    let mut filename_entries = table
+        .filenames
+        .iter()
+        .map(|entry| (entry.resource_guid.as_str().to_ascii_uppercase(), entry))
+        .collect::<HashMap<_, _>>();
+    let mut textures = Vec::new();
+    let mut external_files = Vec::new();
+    for flag in &table.flags {
+        let filename_entry = filename_entries
+            .remove(&flag.resource_guid.as_str().to_ascii_uppercase())
+            .ok_or_else(|| {
+                stream_error("texture flag and filename maps have identical GUID keys")
+            })?;
+        let filename_frame = filename_frames
+            .get(&filename_entry.filename_record_index)
+            .copied()
+            .ok_or_else(|| {
+                stream_error("each texture filename reference targets a filename record")
+            })?;
+        let (filename_record, stored_name) =
+            parse_mesh_texture_filename_record(bytes, filename_frame)?;
+        let archive_entry_name = entry_for_filename(&stored_name)?;
+        let (filename, asset) = if let Some(entry) = &archive_entry_name {
+            (
+                stored_name,
+                cadmpeg_f3d_native::ids::neutral_asset_id(entry),
+            )
+        } else {
+            let external = external_texture(source_entry_name, &stored_name);
+            external_files.push(stored_name);
+            external
+        };
+        textures.push(DesignMeshTextureResource {
+            ordinal: flag.ordinal,
+            resource_guid: flag.resource_guid.clone(),
+            flags: flag.value,
+            filename_ordinal: filename_entry.ordinal,
+            file: cadmpeg_f3d_native::records::mesh::DesignMeshTextureFile::new(
+                filename_record,
+                filename,
+                archive_entry_name,
+            )
+            .map_err(|message| malformed_mesh_graph(stream, &message))?,
+            asset,
+        });
     }
-    entries
+    if !filename_entries.is_empty() {
+        return Err(stream_error(
+            "texture flag and filename maps have identical GUID keys",
+        ));
+    }
+    Ok((
+        DesignMeshTextureTable::new(table.identity, textures)?,
+        external_files,
+    ))
 }
 
 #[cfg(test)]
@@ -2338,200 +2385,119 @@ where
     F: FnMut(&str) -> Result<Option<String>, CodecError>,
 {
     let stream = cadmpeg_f3d_native::ids::native_scope(source_entry_name);
-    let collection_frames = typed_primary_frames_from(
+    let mut source = MeshStreamRecords {
         primary_frames,
         meta,
-        MESH_COLLECTION_TYPE_GUID,
-        "mesh-collection",
-    )?;
-    let mut unread = UnreadMeshRecords::default();
+        unread: Vec::new(),
+    };
     let mut collections = Vec::new();
-    let mut empty_texture_tables = Vec::new();
-    for form in unread.parse(collection_frames, "mesh collection", |frame| {
-        parse_mesh_collection_record(bytes, meta, frame)
-    })? {
+    let mut empty_texture_tables = HashSet::new();
+    let mut listed = source
+        .read(MESH_COLLECTION_TYPE_GUID, "mesh collection", |frame| {
+            parse_mesh_collection_record(bytes, meta, frame).map(|form| (frame.start, form))
+        })?
+        .into_values()
+        .collect::<Vec<_>>();
+    listed.sort_unstable_by_key(|(start, _)| *start);
+    for (_, form) in listed {
         match form {
             MeshCollectionForm::Listed(collection) => collections.push(collection),
             MeshCollectionForm::Empty {
                 texture_table_record_index,
-            } => empty_texture_tables.push(texture_table_record_index),
+            } => {
+                empty_texture_tables.insert(texture_table_record_index);
+            }
         }
     }
-    if collections.is_empty() {
-        return match unread.0.into_iter().next() {
-            Some((_, error)) => Err(error),
-            None => Ok(MeshGraph {
-                features: Vec::new(),
-                unnamed_entries: Vec::new(),
-                losses: Vec::new(),
-                collections_joined: true,
-            }),
-        };
+    let unread_collection = !source.unread.is_empty();
+    if collections.is_empty() && unread_collection {
+        return Err(source.unread.swap_remove(0).1);
     }
-    let unread_collection = !unread.0.is_empty();
-    let frames = |type_guid, record_kind| {
-        typed_primary_frames_from(primary_frames, meta, type_guid, record_kind)
-    };
-    let entry_names = unique_record_map(
-        unread.parse(
-            frames(MESH_ENTRY_NAME_TYPE_GUID, "mesh-entry-name")?,
-            "mesh entry name",
-            |frame| parse_mesh_entry_name_record(bytes, frame),
-        )?,
-        |record| record.entry.record().record_index(),
-        "mesh-entry-name",
-    )?;
-    let guids = unique_record_map(
-        unread.parse(
-            frames(MESH_GUID_TYPE_GUID, "mesh-GUID")?,
-            "mesh GUID",
-            |frame| parse_mesh_guid_record(bytes, frame),
-        )?,
-        |record| record.guid.record().record_index(),
-        "mesh-GUID",
-    )?;
-    let mut bodies = unique_record_map(
-        unread.parse(
-            frames(MESH_BODY_TYPE_GUID, "mesh-body")?,
-            "mesh body",
-            |frame| parse_mesh_body_record(ctx, bytes, frame),
-        )?,
-        |record| record.placement.record().record_index(),
-        "mesh-body",
-    )?;
-    let collection_record_indices = mesh_collection_indices(&collections);
-    let mut texture_tables = unique_record_map(
-        unread.parse(
-            frames(MESH_TEXTURE_TABLE_TYPE_GUID, "mesh-texture-table")?,
-            "mesh texture table",
-            |frame| parse_mesh_texture_table_record(bytes, frame),
-        )?,
-        |record| record.identity.record_index(),
-        "mesh-texture-table",
-    )?;
-    for index in empty_texture_tables {
-        texture_tables.remove(&index);
+    let entry_names = source.read(MESH_ENTRY_NAME_TYPE_GUID, "mesh entry name", |frame| {
+        parse_mesh_entry_name_record(bytes, frame)
+    })?;
+    let guids = source.read(MESH_GUID_TYPE_GUID, "mesh GUID", |frame| {
+        parse_mesh_guid_record(bytes, frame)
+    })?;
+    let mut bodies = source.read(MESH_BODY_TYPE_GUID, "mesh body", |frame| {
+        parse_mesh_body_record(ctx, bytes, frame)
+    })?;
+    if collections.is_empty()
+        && entry_names.is_empty()
+        && guids.is_empty()
+        && bodies.is_empty()
+        && source.unread.is_empty()
+    {
+        return Ok(MeshGraph {
+            collections_joined: true,
+            ..MeshGraph::default()
+        });
     }
-    let wrappers = unique_record_map(
-        unread.parse(
-            frames(MESH_WRAPPER_TYPE_GUID, "mesh-wrapper")?,
-            "mesh wrapper",
-            |frame| parse_mesh_wrapper_record(bytes, frame),
-        )?,
-        |record| record.identity.record_index(),
-        "mesh-wrapper",
+    let mut texture_tables = source.read(
+        MESH_TEXTURE_TABLE_TYPE_GUID,
+        "mesh texture table",
+        |frame| parse_mesh_texture_table_record(bytes, frame),
     )?;
-    let import_scope_frames = frames(MESH_FEATURE_SCOPE_TYPE_GUID, "mesh-feature-scope")?;
-    let import_scopes = import_scope_frames
-        .iter()
-        .map(|frame| frame.entity_id)
+    texture_tables.retain(|index, _| !empty_texture_tables.contains(index));
+    let wrappers = source.read(MESH_WRAPPER_TYPE_GUID, "mesh wrapper", |frame| {
+        parse_mesh_wrapper_record(bytes, frame)
+    })?;
+    let mut scopes = source.read(
+        MESH_FEATURE_SCOPE_TYPE_GUID,
+        "mesh feature scope",
+        |frame| parse_mesh_scope_record(bytes, meta, records, frame),
+    )?;
+    let import_scopes = source
+        .frames(MESH_FEATURE_SCOPE_TYPE_GUID, "mesh feature scope")?
+        .into_keys()
+        .collect::<BTreeSet<_>>();
+    let node_indices = bodies
+        .values()
+        .map(|body| body.scene_node_record_index)
         .collect::<HashSet<_>>();
-    let mut scopes = unique_record_map(
-        unread.parse(import_scope_frames, "mesh feature scope", |frame| {
-            parse_mesh_scope_record(bytes, meta, records, frame)
-        })?,
-        |record| record.scope.record().record_index(),
-        "mesh-feature-scope",
+    let body_states = source.read_where(
+        MESH_BODY_SCENE_STATE_TYPE_GUID,
+        "mesh body Scene state",
+        |index| node_indices.contains(&index),
+        |frame| parse_mesh_scene_state_record(bytes, frame),
     )?;
-    let states = unique_record_map(
-        unread.parse(
-            frames(MESH_SCENE_STATE_TYPE_GUID, "mesh-scene-state")?,
-            "mesh Scene state",
-            |frame| parse_mesh_scene_state_record(bytes, frame),
-        )?,
-        |record| record.record().record_index(),
-        "mesh-scene-state",
+    let scene_nodes = source.read_where(
+        SCENE_NODE_TYPE_GUID,
+        "mesh Scene node",
+        |index| node_indices.contains(&index),
+        |frame| parse_scene_node_record(bytes, frame),
     )?;
-    let body_states = unique_record_map(
-        unread.parse(
-            frames(MESH_BODY_SCENE_STATE_TYPE_GUID, "mesh-body-scene-state")?,
-            "mesh body Scene state",
-            |frame| parse_mesh_scene_state_record(bytes, frame),
-        )?,
-        |record| record.record().record_index(),
-        "mesh-body-scene-state",
+    let state_indices = scene_nodes
+        .values()
+        .map(|node| node.state_record_index)
+        .collect::<HashSet<_>>();
+    let states = source.read_where(
+        MESH_SCENE_STATE_TYPE_GUID,
+        "mesh Scene state",
+        |index| state_indices.contains(&index),
+        |frame| parse_mesh_scene_state_record(bytes, frame),
     )?;
-    let scene_nodes = unique_record_map(
-        unread.parse(
-            frames(SCENE_NODE_TYPE_GUID, "mesh-scene-node")?,
-            "mesh Scene node",
-            |frame| parse_scene_node_record(bytes, frame),
-        )?,
-        |record| record.node.record_index(),
-        "mesh-scene-node",
+    let owner_indices = collections
+        .iter()
+        .map(|collection| collection.owner_record_index)
+        .collect::<HashSet<_>>();
+    let mut collection_owners = source.read_where(
+        COMPONENT_GUID,
+        "mesh collection owner",
+        |index| owner_indices.contains(&index),
+        |frame| parse_mesh_collection_owner_record(ctx, bytes, frame),
     )?;
-    let scene_auxiliary_frames = typed_frame_map(
-        frames(SCENE_AUXILIARY_TYPE_GUID, "mesh-scene-auxiliary")?,
-        "mesh-scene-auxiliary",
-    )?;
-    let filename_frames = typed_frame_map(
-        typed_primary_frames_from(
-            primary_frames,
-            meta,
-            MESH_TEXTURE_FILENAME_TYPE_GUID,
-            "mesh-texture-filename",
-        )?,
-        "mesh-texture-filename",
-    )?;
-    let owner_records = unread
-        .parse(
-            frames(MESH_COLLECTION_OWNER_TYPE_GUID, "mesh-collection-owner")?,
-            "mesh collection owner",
-            |frame| parse_mesh_collection_owner_record(ctx, bytes, frame),
-        )?
-        .into_iter()
-        .flatten()
-        .filter(|owner| collection_record_indices.contains(&owner.collection_record_index))
-        .collect::<Vec<_>>();
-    let mut collection_owners = unique_record_map(
-        owner_records,
-        |record| record.owner.record().record_index(),
-        "mesh-collection-owner",
-    )?;
-    let mut body_owner_candidates = typed_primary_frames_from(
-        primary_frames,
-        meta,
-        MESH_BODY_OWNER_TYPE_GUID,
-        "mesh-body-owner",
-    )?;
-    body_owner_candidates.extend(typed_primary_frames_from(
-        primary_frames,
-        meta,
-        MESH_BODY_OWNER_ALTERNATE_TYPE_GUID,
-        "mesh-body-owner",
-    )?);
-    let body_owner_frames = typed_frame_map(body_owner_candidates, "mesh-body-owner")?;
-
+    let filename_frames =
+        source.frames(MESH_TEXTURE_FILENAME_TYPE_GUID, "mesh texture filename")?;
+    let mut body_owner_frames = source.frames(MESH_BODY_OWNER_TYPE_GUID, "mesh body owner")?;
+    body_owner_frames
+        .extend(source.frames(MESH_BODY_OWNER_ALTERNATE_TYPE_GUID, "mesh body owner")?);
     let operation_context = MeshOperationContext {
         bytes,
         records,
-        scopes: typed_frame_map(
-            typed_primary_frames_from(
-                primary_frames,
-                meta,
-                MESH_CUT_SCOPE_TYPE_GUID,
-                "mesh-cut-scope",
-            )?,
-            "mesh-cut-scope",
-        )?,
-        groups: typed_frame_map(
-            typed_primary_frames_from(
-                primary_frames,
-                meta,
-                MESH_OPERATION_GROUP_TYPE_GUID,
-                "mesh-operation-group",
-            )?,
-            "mesh-operation-group",
-        )?,
-        members: typed_frame_map(
-            typed_primary_frames_from(
-                primary_frames,
-                meta,
-                MESH_OPERATION_MEMBER_TYPE_GUID,
-                "mesh-operation-member",
-            )?,
-            "mesh-operation-member",
-        )?,
+        scopes: source.frames(MESH_CUT_SCOPE_TYPE_GUID, "mesh cut scope")?,
+        groups: source.frames(MESH_OPERATION_GROUP_TYPE_GUID, "mesh operation group")?,
+        members: source.frames(MESH_OPERATION_MEMBER_TYPE_GUID, "mesh operation member")?,
     };
     let state_scopes = mesh_state_scopes(bytes, primary_frames, &guids);
     let mut leftovers = MeshLeftovers::unowned(&bodies, &wrappers, &scopes);
@@ -2545,169 +2511,106 @@ where
         scene_nodes,
         states,
         body_states,
-        scene_auxiliary_frames,
+        scene_auxiliary_frames: source.frames(SCENE_AUXILIARY_TYPE_GUID, "mesh Scene auxiliary")?,
         body_owner_frames,
         state_scopes,
     };
+    let mut unlisted = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for (index, body) in &bodies {
+        unlisted
+            .entry(body.collection_record_index)
+            .or_default()
+            .insert(*index);
+    }
     let mut features = Vec::new();
     let mut failures = Vec::new();
     let mut losses = Vec::new();
     let mut unresolved_textures = BTreeSet::new();
     for collection in collections {
         let collection_index = collection.collection.record().record_index();
+        let stream_error = |invariant| malformed_mesh_graph(&stream, invariant);
         let joined = (|| {
-            let stream_error = |invariant| malformed_mesh_graph(&stream, invariant);
-            let mut scope_indices = Vec::new();
-            let mut collection_bodies = HashSet::new();
-            for body_index in &collection.body_records {
-                if !collection_bodies.insert(*body_index) {
-                    return Err(stream_error("collection body references are unique"));
-                }
-                let Some(body) = bodies.get(body_index) else {
-                    continue;
-                };
-                if body.collection_record_index != collection_index {
-                    return Err(stream_error(
-                        "each collection body references its collection",
-                    ));
-                }
-                if let Some(scope_index) = body.scope_record_index.filter(|index| {
-                    import_scopes.contains(&u64::from(*index)) && !scope_indices.contains(index)
-                }) {
-                    scope_indices.push(scope_index);
-                }
-            }
-            let mut scope_ordinals = HashMap::new();
-            let mut selected_scopes = Vec::new();
-            for scope_index in scope_indices {
-                let scope = scopes.remove(&scope_index).ok_or_else(|| {
-                    stream_error("each collection body references an unused mesh scope")
-                })?;
-                for (ordinal, body_index) in scope.body_records.iter().enumerate() {
-                    if bodies.get(body_index).is_some_and(|body| {
-                        body.scope_record_index != Some(scope_index)
-                            || body.collection_record_index != collection_index
-                    }) {
-                        return Err(stream_error(
-                            "each scope body points back to its scope and collection",
-                        ));
-                    }
-                    if collection_bodies.contains(body_index)
-                        && scope_ordinals
-                            .insert(
-                                *body_index,
-                                u32::try_from(ordinal)
-                                    .map_err(|_| stream_error("scope body ordinal fits u32"))?,
-                            )
-                            .is_some()
-                    {
-                        return Err(stream_error("scope body references are unique"));
-                    }
-                }
-                selected_scopes.push(scope);
-            }
-            if collection.body_records.iter().any(|index| {
-                !scope_ordinals.contains_key(index)
-                    && bodies
-                        .get(index)
-                        .and_then(|body| body.scope_record_index)
-                        .is_some_and(|scope| import_scopes.contains(&u64::from(scope)))
-            }) {
-                return Err(stream_error(
-                    "each mesh scope lists the bodies that name it",
-                ));
-            }
+            let (selected_scopes, scope_ordinals) = collection_scopes(
+                &collection,
+                &bodies,
+                &import_scopes,
+                &mut scopes,
+                &mut losses,
+            );
             let scope_offset = selected_scopes.first().map_or_else(
                 || collection.collection.record().byte_offset(),
                 |scope| scope.scope.record().byte_offset(),
             );
-            let texture_table = texture_tables
+            let textures = texture_tables
                 .remove(&collection.texture_table_record_index)
                 .ok_or_else(|| {
                     stream_error("a mesh texture table belongs to exactly one mesh collection")
-                })?;
-            let collection_owner = collection_owners
-                .remove(&collection.owner_record_index)
-                .filter(|owner| {
-                    owner.collection_record_index == collection.collection.record().record_index()
                 })
-                .ok_or_else(|| {
-                    stream_error(
-                        "each mesh collection has one unused owner with a reciprocal backlink",
+                .and_then(|table| {
+                    mesh_textures(
+                        bytes,
+                        &stream,
+                        source_entry_name,
+                        table,
+                        &filename_frames,
+                        entry_for_filename,
                     )
-                })?;
-
-            let mut filename_entries = mesh_filename_entries(&texture_table.filenames);
-            let mut textures = Vec::new();
-            let mut external_files = Vec::new();
-            for flag in &texture_table.flags {
-                let filename_entry = filename_entries
-                    .remove(&flag.resource_guid.as_str().to_ascii_uppercase())
-                    .ok_or_else(|| {
-                        stream_error("texture flag and filename maps have identical GUID keys")
-                    })?;
-                let filename_frame = filename_frames
-                    .get(&filename_entry.filename_record_index)
-                    .copied()
-                    .ok_or_else(|| {
-                        stream_error("each texture filename reference targets a filename record")
-                    })?;
-                let (filename_record, stored_name) =
-                    parse_mesh_texture_filename_record(bytes, filename_frame)?;
-                let archive_entry_name = entry_for_filename(&stored_name)?;
-                let (filename, asset) = if let Some(entry) = &archive_entry_name {
-                    (
-                        stored_name,
-                        cadmpeg_f3d_native::ids::neutral_asset_id(entry),
-                    )
-                } else {
-                    let external = external_texture(source_entry_name, &stored_name);
-                    external_files.push(stored_name);
-                    external
-                };
-                textures.push(DesignMeshTextureResource {
-                    ordinal: flag.ordinal,
-                    resource_guid: flag.resource_guid.clone(),
-                    flags: flag.value,
-                    filename_ordinal: filename_entry.ordinal,
-                    file: cadmpeg_f3d_native::records::mesh::DesignMeshTextureFile::new(
-                        filename_record,
-                        filename,
-                        archive_entry_name,
-                    )
-                    .map_err(|message| malformed_mesh_graph(&stream, &message))?,
-                    asset,
                 });
-            }
-            if !filename_entries.is_empty() {
-                return Err(stream_error(
-                    "texture flag and filename maps have identical GUID keys",
-                ));
+            let texture_table = match textures {
+                Ok((table, external_files)) => {
+                    unresolved_textures.extend(external_files);
+                    Some(table)
+                }
+                Err(error) if super::record::is_fatal(&error) => return Err(error),
+                Err(error) => {
+                    losses.push(
+                        crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
+                        "the meshes of mesh collection {collection_index} state no texture: {error}"
+                    )),
+                    );
+                    None
+                }
+            };
+            let owner_index = collection.owner_record_index;
+            let collection_owner = collection_owners
+                .remove(&owner_index)
+                .flatten()
+                .filter(|owner| owner.collection_record_index == collection_index)
+                .map(|owner| owner.owner);
+            if collection_owner.is_none() {
+                losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
+                    "mesh collection {collection_index} names owner {owner_index}, which does not name the collection back; the native record states no owner"
+                )));
             }
 
             settle_received_bodies(&collection, &mut bodies);
             let mut feature_bodies = Vec::new();
             let mut unjoined_bodies = Vec::new();
             let mut body_failures = Vec::new();
-            for (ordinal, body_index) in collection.body_records.iter().enumerate() {
-                let body = bodies
-                    .remove(body_index)
-                    .ok_or_else(|| {
-                        stream_error("each collection body reference targets one unused mesh body")
-                    })
-                    .and_then(|body| {
-                        parts.join(&stream, body, scope_ordinals.get(body_index).copied())
-                    });
+            for (ordinal, body_index) in (0_u32..).zip(&collection.body_records) {
+                let body = match bodies.entry(*body_index) {
+                    Entry::Occupied(body)
+                        if body.get().collection_record_index == collection_index =>
+                    {
+                        let scope_ordinal = scope_ordinals.get(body_index).copied();
+                        parts.join(&stream, body.remove(), scope_ordinal)
+                    }
+                    Entry::Occupied(_) => Err(stream_error(
+                        "each collection body references its collection",
+                    )),
+                    Entry::Vacant(_) => Err(stream_error(
+                        "each collection body reference targets one unused mesh body",
+                    )),
+                };
                 match body {
                     Ok(body) => {
                         current_guids.insert(body.guid.record().record_index());
                         feature_bodies.push(body);
                     }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if super::record::is_fatal(&error) => return Err(error),
                     Err(error) => {
                         unjoined_bodies.push(DesignMeshUnjoinedBody {
-                            collection_ordinal: u32::try_from(ordinal)
-                                .map_err(|_| stream_error("collection body ordinal fits u32"))?,
+                            collection_ordinal: ordinal,
                             record_index: *body_index,
                         });
                         body_failures.push((*body_index, error));
@@ -2715,10 +2618,10 @@ where
                 }
             }
             if feature_bodies.is_empty() {
-                if let Some((_, error)) = body_failures.into_iter().next() {
-                    return Err(error);
-                }
-                return Err(stream_error("a mesh collection lists a body"));
+                return Err(body_failures.into_iter().next().map_or_else(
+                    || stream_error("a mesh collection lists a body"),
+                    |(_, error)| error,
+                ));
             }
             for (body_index, error) in body_failures {
                 losses.push(crate::loss::F3dLossCode::MeshBodyUnjoined.note(format!(
@@ -2741,31 +2644,23 @@ where
                 })
                 .collect();
             let mut operation_bodies = Vec::new();
-            let mut candidates = bodies
-                .iter()
-                .filter_map(|(index, body)| {
-                    (body.collection_record_index == collection_index).then_some(*index)
-                })
-                .collect::<Vec<_>>();
-            candidates.sort_unstable();
-            for body_index in candidates {
-                let relation = mesh_operation_relation(
+            for body_index in unlisted.remove(&collection_index).into_iter().flatten() {
+                let Entry::Occupied(body) = bodies.entry(body_index) else {
+                    continue;
+                };
+                let relation = match mesh_operation_relation(
                     &operation_context,
-                    &bodies[&body_index],
+                    body.get(),
                     &parts.guids,
                     &parts.entry_names,
-                );
-                let relation = match relation {
+                ) {
                     Ok(Some(relation)) => relation,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if super::record::is_fatal(&error) => return Err(error),
                     Ok(None) | Err(_) => continue,
                 };
-                let body = bodies
-                    .remove(&body_index)
-                    .ok_or_else(|| stream_error("operation body is unique"))?;
-                let body = match parts.join(&stream, body, None) {
+                let body = match parts.join(&stream, body.remove(), None) {
                     Ok(body) => body,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if super::record::is_fatal(&error) => return Err(error),
                     Err(error) => {
                         losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
                             "mesh body {body_index}, which a mesh operation made and no mesh collection lists, does not join its records: {error}"
@@ -2792,31 +2687,23 @@ where
                 mesh_feature_id(&stream, scope_offset),
                 selected_scopes,
                 collection.collection,
-                DesignMeshTextureTable::new(texture_table.identity, textures).map_err(|error| {
-                    match error {
-                        CodecError::Malformed(message) => malformed_mesh_graph(&stream, &message),
-                        other => other,
-                    }
-                })?,
-                collection_owner.owner,
+                texture_table,
+                collection_owner,
                 feature_bodies,
                 unjoined_bodies,
             )
             .map_err(|message| malformed_mesh_graph(&stream, &message))?;
             feature.operation_bodies = operation_bodies;
-            Ok((feature, external_files))
+            Ok(feature)
         })();
         match joined {
-            Ok((feature, external_files)) => {
-                features.push(feature);
-                unresolved_textures.extend(external_files);
-            }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Ok(feature) => features.push(feature),
+            Err(error) if super::record::is_fatal(&error) => return Err(error),
             Err(error) => failures.push((collection_index, error)),
         }
     }
-    if features.is_empty() {
-        let unread = unread.0.into_iter().map(|(_, error)| error);
+    if features.is_empty() && !failures.is_empty() {
+        let unread = source.unread.into_iter().map(|(_, error)| error);
         return Err(unread
             .chain(failures.into_iter().map(|(_, error)| error))
             .next()
@@ -2827,7 +2714,7 @@ where
     if !unresolved_textures.is_empty() {
         let known = || unresolved_textures.iter().map(String::as_str);
         let names = known()
-            .map(|path| crate::xref::message_name(path, known()))
+            .map(|path| format!("{:?}", crate::xref::message_name(path, known())))
             .collect::<Vec<_>>();
         losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
             "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
@@ -2840,7 +2727,7 @@ where
             "mesh collection {collection_index} transfers no mesh: {error}"
         )));
     }
-    for (kind, error) in unread.0 {
+    for (kind, error) in source.unread {
         losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
             "a {kind} record does not parse and stays in the native stream: {error}"
         )));
@@ -2862,6 +2749,7 @@ fn decode_mesh_design_records(
     scan: &ContainerScan,
 ) -> Result<(Vec<MeshGraph>, bool), CodecError> {
     let mut out = Vec::new();
+    let mut failed = Vec::new();
     let mut complete = true;
     let mut saw_stream = false;
     for entry in scan
@@ -2878,19 +2766,33 @@ fn decode_mesh_design_records(
             Ok(crate::design::decode::image::image_entry(scan, filename)?
                 .map(|(entry, _)| entry.to_owned()))
         };
-        let records = scan.design_record_offsets(&entry.name)?;
-        let primary_frames = scan_design_primary_frames(scan, &entry.name, &meta)?;
-        let graph = parse_mesh_design_records_with_frames(
-            ctx,
-            scan.entry_bytes(&entry.name)?,
-            &meta,
-            &entry.name,
-            &records,
-            &primary_frames,
-            &mut entry_for_filename,
-        )?;
-        out.push(graph);
+        let graph = scan_design_primary_frames(scan, &entry.name, &meta).and_then(|frames| {
+            parse_mesh_design_records_with_frames(
+                ctx,
+                scan.entry_bytes(&entry.name)?,
+                &meta,
+                &entry.name,
+                scan.design_record_offsets(&entry.name)?.as_ref(),
+                &frames,
+                &mut entry_for_filename,
+            )
+        });
+        match graph {
+            Ok(graph) => out.push(graph),
+            Err(error) if super::record::is_fatal(&error) => return Err(error),
+            Err(error) => failed.push((entry.name.as_str(), error)),
+        }
     }
+    if out.iter().all(|graph| graph.features.is_empty()) && !failed.is_empty() {
+        return Err(failed.swap_remove(0).1);
+    }
+    out.extend(failed.into_iter().map(|(name, error)| MeshGraph {
+        losses: vec![crate::loss::F3dLossCode::MeshBodyUnjoined.note(format!(
+            "the mesh records of {} transfer no mesh: {error}",
+            cadmpeg_f3d_native::ids::native_scope(name)
+        ))],
+        ..MeshGraph::default()
+    }));
     Ok((out, complete && saw_stream))
 }
 
@@ -2915,14 +2817,15 @@ pub(crate) fn mesh_owner_frame_losses(
     features: &[DesignMeshFeature],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
     features.iter().filter_map(|feature| {
-        let frame = feature.collection_owner.native_frame()?;
+        let owner = feature.collection_owner.as_ref()?;
+        let frame = owner.native_frame()?;
         if frames::is_component_aggregate(frame.as_ref()) {
             return None;
         }
         Some(
             crate::loss::F3dLossCode::MeshOwnerBytesUninterpreted.note(format!(
                 "mesh collection owner {} retains its frame with uninterpreted bytes",
-                feature.collection_owner.record().record_index(),
+                owner.record().record_index(),
             )),
         )
     })
@@ -3056,35 +2959,61 @@ fn mesh_feature_id(stream: &str, offset: usize) -> String {
     format!("{stream}:design-mesh-feature#{offset}")
 }
 
-fn resolve_mesh_bodies(
-    records: &[Vec<DesignMeshFeature>],
-    entry_name: &str,
-    fusion_uuid: &str,
-) -> Option<Vec<(usize, usize, usize)>> {
-    let mut joined = Vec::new();
-    let mut body_ids = HashSet::new();
-    let mut guid_record = None;
-    for (design_ordinal, design) in records.iter().enumerate() {
-        for (feature_ordinal, feature) in design.iter().enumerate() {
-            for (body_ordinal, body) in feature.bodies().iter().enumerate() {
-                if body.tessellation_id.is_none()
-                    && body.entry.name() == entry_name
-                    && body.guid.value().eq_ignore_ascii_case(fusion_uuid)
-                {
-                    let stream = cadmpeg_f3d_native::ids::native_stream(&feature.id)
-                        .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
-                    let guid = (stream, body.guid.record().record_index());
-                    if *guid_record.get_or_insert(guid) != guid
-                        || !body_ids.insert((stream, body.placement.record().record_index()))
-                    {
-                        return None;
-                    }
-                    joined.push((design_ordinal, feature_ordinal, body_ordinal));
+type MeshBodyPlace = (usize, usize, usize);
+
+/// The mesh bodies of all collections by container entry name and Fusion UUID.
+struct MeshBodyIndex(HashMap<(String, String), Vec<MeshBodyPlace>>);
+
+impl MeshBodyIndex {
+    fn new(records: &[Vec<DesignMeshFeature>]) -> Self {
+        let mut places = HashMap::<_, Vec<_>>::new();
+        for (design_ordinal, design) in records.iter().enumerate() {
+            for (feature_ordinal, feature) in design.iter().enumerate() {
+                for (body_ordinal, body) in feature.bodies().iter().enumerate() {
+                    places
+                        .entry((
+                            body.entry.name().to_owned(),
+                            body.guid.value().to_ascii_uppercase(),
+                        ))
+                        .or_default()
+                        .push((design_ordinal, feature_ordinal, body_ordinal));
                 }
             }
         }
+        Self(places)
     }
-    Some(joined)
+
+    /// The bodies without a mesh that name one container, unless their GUID
+    /// records differ.
+    fn resolve(
+        &self,
+        records: &[Vec<DesignMeshFeature>],
+        entry_name: &str,
+        fusion_uuid: &str,
+    ) -> Option<Vec<MeshBodyPlace>> {
+        let key = (entry_name.to_owned(), fusion_uuid.to_ascii_uppercase());
+        let mut joined = Vec::new();
+        let mut body_ids = HashSet::new();
+        let mut guid_record = None;
+        for &(design, feature, body) in self.0.get(&key).into_iter().flatten() {
+            let place = (design, feature, body);
+            let feature = &records[design][feature];
+            let body = &feature.bodies()[body];
+            if body.tessellation_id.is_some() {
+                continue;
+            }
+            let stream = cadmpeg_f3d_native::ids::native_stream(&feature.id)
+                .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+            let guid = (stream, body.guid.record().record_index());
+            if *guid_record.get_or_insert(guid) != guid
+                || !body_ids.insert((stream, body.placement.record().record_index()))
+            {
+                return None;
+            }
+            joined.push(place);
+        }
+        Some(joined)
+    }
 }
 
 fn mesh_body_count(features: &[DesignMeshFeature]) -> usize {
@@ -3109,8 +3038,13 @@ pub(crate) fn decode_mesh_bodies(
         losses.extend(graph.losses);
         collections_joined &= graph.collections_joined;
     }
+    let index = MeshBodyIndex::new(&design_records);
     let mut outcomes = Vec::new();
+    let mut undecoded = HashSet::new();
+    let mut contained = HashSet::new();
     for entry in crate::container::paramesh_entries(scan) {
+        let name = &entry.name;
+        let base = name.rsplit('/').next().unwrap_or(name);
         let container = match scan
             .entry_bytes(&entry.name)
             .and_then(|bytes| decode_mesh_container(ctx, bytes))
@@ -3118,6 +3052,7 @@ pub(crate) fn decode_mesh_bodies(
             Ok(container) => container,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
+                undecoded.insert(base);
                 outcomes.push(MeshContainerOutcome::Failed {
                     entry_name: entry.name.clone(),
                     error,
@@ -3125,9 +3060,8 @@ pub(crate) fn decode_mesh_bodies(
                 continue;
             }
         };
-        let name = &entry.name;
-        let base = name.rsplit('/').next().unwrap_or(name);
-        let Some(joined) = resolve_mesh_bodies(&design_records, base, &container.fusion_uuid)
+        let Some(joined) = index
+            .resolve(&design_records, base, &container.fusion_uuid)
             .filter(|joined| !joined.is_empty())
         else {
             outcomes.push(MeshContainerOutcome::Unjoined {
@@ -3135,6 +3069,7 @@ pub(crate) fn decode_mesh_bodies(
             });
             continue;
         };
+        contained.extend(joined.iter().copied());
         let mut first = Some(container);
         for (design_ordinal, feature_ordinal, body_ordinal) in joined {
             let body_byte_offset = design_records[design_ordinal][feature_ordinal]
@@ -3195,24 +3130,30 @@ pub(crate) fn decode_mesh_bodies(
             outcomes.push(MeshContainerOutcome::Joined(Box::new(projected)));
         }
     }
-    for body in design_records
-        .iter()
-        .flatten()
-        .flat_map(cadmpeg_f3d_native::records::mesh::DesignMeshFeature::bodies)
-        .filter(|body| body.tessellation_id.is_none())
-    {
-        outcomes.push(MeshContainerOutcome::Missing {
-            entry_name: body.entry.name().to_owned(),
-        });
+    let mut missing = Vec::new();
+    // A container that was found and then failed has its own outcome.
+    for ((entry_name, _), places) in &index.0 {
+        for _ in places
+            .iter()
+            .filter(|place| !contained.contains(place) && !undecoded.contains(entry_name.as_str()))
+        {
+            missing.push(entry_name.clone());
+        }
     }
     let stored = crate::container::paramesh_entries(scan)
         .map(|entry| entry.name.rsplit('/').next().unwrap_or(&entry.name))
         .collect::<HashSet<_>>();
     for entry_name in unnamed_entries {
         if !stored.contains(entry_name.as_str()) {
-            outcomes.push(MeshContainerOutcome::Missing { entry_name });
+            missing.push(entry_name);
         }
     }
+    missing.sort_unstable();
+    outcomes.extend(
+        missing
+            .into_iter()
+            .map(|entry_name| MeshContainerOutcome::Missing { entry_name }),
+    );
     let features = flatten_mesh_features(design_records);
     let body_count = (inventory_complete && collections_joined).then(|| mesh_body_count(&features));
     let joined = collections_joined
@@ -3242,15 +3183,15 @@ mod tests {
     mod placement;
     mod validation;
     use super::{
-        parse_mesh_texture_table_record, parse_scene_node_record, resolve_mesh_bodies, MeshBody,
-        COMMON_DATA_MODULE, DATA_MODEL_MODULE, FUSION_MODULE, MATRIX_BYTES,
+        parse_mesh_texture_table_record, parse_scene_node_record, MeshBody, MeshBodyIndex,
+        COMMON_DATA_MODULE, COMPONENT_GUID, DATA_MODEL_MODULE, FUSION_MODULE, MATRIX_BYTES,
         MESH_BODY_BASE_TYPE_GUID, MESH_BODY_OWNER_BASE_TYPE_GUID, MESH_BODY_OWNER_TYPE_GUID,
         MESH_BODY_OWNER_TYPE_VERSION, MESH_BODY_TYPE_GUID, MESH_BODY_TYPE_VERSION,
         MESH_COLLECTION_BASE_BASE_TYPE_GUID, MESH_COLLECTION_BASE_TYPE_GUID,
         MESH_COLLECTION_BASE_TYPE_VERSION, MESH_COLLECTION_OWNER_BASE_TYPE_GUID,
-        MESH_COLLECTION_OWNER_TYPE_GUID, MESH_COLLECTION_OWNER_TYPE_VERSIONS,
-        MESH_COLLECTION_TYPE_GUID, MESH_COLLECTION_TYPE_VERSION, MESH_ENTRY_NAME_BASE_TYPE_GUID,
-        MESH_ENTRY_NAME_TYPE_GUID, MESH_ENTRY_NAME_TYPE_VERSION, MESH_FEATURE_SCOPE_BASE_TYPE_GUID,
+        MESH_COLLECTION_OWNER_TYPE_VERSIONS, MESH_COLLECTION_TYPE_GUID,
+        MESH_COLLECTION_TYPE_VERSION, MESH_ENTRY_NAME_BASE_TYPE_GUID, MESH_ENTRY_NAME_TYPE_GUID,
+        MESH_ENTRY_NAME_TYPE_VERSION, MESH_FEATURE_SCOPE_BASE_TYPE_GUID,
         MESH_FEATURE_SCOPE_TYPE_GUID, MESH_FEATURE_SCOPE_TYPE_VERSION, MESH_GUID_BASE_TYPE_GUID,
         MESH_GUID_TYPE_GUID, MESH_GUID_TYPE_VERSION, MESH_SCENE_STATE_BASE_TYPE_GUID,
         MESH_SCENE_STATE_TYPE_GUID, MESH_SCENE_STATE_TYPE_VERSION,
@@ -3284,7 +3225,7 @@ mod tests {
     fn registered_type<'a>(meta: &'a MetaStream, type_guid: &str) -> &'a SegmentTypeData {
         meta.types
             .iter()
-            .find(|ty| ty.type_guid.as_str().eq_ignore_ascii_case(type_guid))
+            .find(|ty| ty.is_type(type_guid))
             .expect(type_guid)
     }
 
@@ -3295,7 +3236,7 @@ mod tests {
     ) -> &'a mut SegmentTypeData {
         meta.types
             .iter_mut()
-            .find(|ty| ty.type_guid.as_str().eq_ignore_ascii_case(type_guid))
+            .find(|ty| ty.is_type(type_guid))
             .expect(type_guid)
     }
 
@@ -3859,7 +3800,7 @@ mod tests {
                 entity_ids(&AUXILIARIES),
             ),
             design_type(
-                MESH_COLLECTION_OWNER_TYPE_GUID,
+                COMPONENT_GUID,
                 Some(MESH_COLLECTION_OWNER_BASE_TYPE_GUID),
                 MESH_COLLECTION_OWNER_TYPE_VERSIONS[2],
                 FUSION_MODULE,
@@ -4304,7 +4245,7 @@ mod tests {
             &mut asset,
         )
         .expect("textured mesh graph");
-        let textures = design[0].texture_table.resources();
+        let textures = design[0].texture_table.as_ref().unwrap().resources();
         assert_eq!(textures.len(), 2);
         assert_eq!(textures[0].flags, 2);
         assert_eq!(textures[0].file.filename(), "mesh-a.png");
@@ -4420,46 +4361,6 @@ mod tests {
     }
 
     #[test]
-    fn mesh_graph_rejects_a_nonreciprocal_collection_owner() {
-        let mut graph = synthetic_mesh_graph(false);
-        let start = sole_typed_frame(&graph, MESH_COLLECTION_OWNER_TYPE_GUID).start;
-        put_reference(
-            &mut graph.bytes,
-            start + collection_owner::COLLECTION_BACKLINK,
-            101,
-        );
-        let mut no_asset = no_texture_asset;
-
-        assert!(matches!(
-            parse_mesh_design_records(
-                &graph.bytes,
-                &graph.meta,
-                "Synthetic/BulkStream.dat",
-                &mut no_asset,
-            ),
-            Err(CodecError::Malformed(_))
-        ));
-    }
-
-    #[test]
-    fn mesh_graph_rejects_disagreeing_ordered_body_lists() {
-        let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-        let start = sole_typed_frame(&graph, MESH_FEATURE_SCOPE_TYPE_GUID).start;
-        put_reference(&mut graph.bytes, start + 36, 104);
-        let mut no_asset = no_texture_asset;
-
-        assert!(matches!(
-            parse_mesh_design_records(
-                &graph.bytes,
-                &graph.meta,
-                "Synthetic/BulkStream.dat",
-                &mut no_asset,
-            ),
-            Err(CodecError::Malformed(_))
-        ));
-    }
-
-    #[test]
     fn mesh_join_rejects_multiple_typed_body_candidates() {
         let graph = synthetic_mesh_graph(false);
         let mut no_asset = no_texture_asset;
@@ -4470,12 +4371,14 @@ mod tests {
             &mut no_asset,
         )
         .expect("mesh graph");
-        assert!(resolve_mesh_bodies(
-            &[design.clone(), design],
-            "ParaMeshGeometry.11111111-2222-4333-8444-555555555555.paramesh",
-            "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
-        )
-        .is_none());
+        let designs = [design.clone(), design];
+        assert!(MeshBodyIndex::new(&designs)
+            .resolve(
+                &designs,
+                "ParaMeshGeometry.11111111-2222-4333-8444-555555555555.paramesh",
+                "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
+            )
+            .is_none());
     }
 
     #[test]

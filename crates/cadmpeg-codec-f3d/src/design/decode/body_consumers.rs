@@ -2,6 +2,7 @@
 //! Bodies that a `Combine`, Remove, `MeshTessellate`, `SurfaceStitch`,
 //! `Extrude`, solid primitive, Coil, or `Pipe` scope names as consumed.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::container::ContainerRole;
@@ -190,11 +191,7 @@ fn consumed_nodes(
     let extrudes: Vec<(u64, u32)> = meta
         .types
         .iter()
-        .filter(|kind| {
-            kind.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
-        })
+        .filter(|kind| kind.is_type(EXTRUDE_TYPE_GUID))
         .flat_map(|kind| kind.entities.values().map(|entity| (*entity, kind.version)))
         .collect();
     let run_consumers = entities_of(meta, |guid| {
@@ -602,13 +599,12 @@ fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
             let Some(count_at) = guid_end.checked_add(zeros) else {
                 return false;
             };
-            let gap = record.get(guid_end..count_at);
             let Some(count) = View::u32_le_at(record, count_at) else {
                 return false;
             };
             let mut cursor = count_at + size_of::<u32>();
             count != 0
-                && gap.is_some_and(|gap| gap.iter().all(|byte| *byte == 0))
+                && zeros_in(record, guid_end..count_at)
                 && (0..count).all(|_| {
                     take_reference(record, &mut cursor)
                         .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
@@ -661,11 +657,7 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
     let Some(record) = bytes.get(frame.start..frame.member_end) else {
         return false;
     };
-    let zeros = |at: usize, len: usize| {
-        record
-            .get(at..at + len)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
+    let zeros = |at: usize, len: usize| zeros_in(record, at..at + len);
     zeros(
         boolean_frame::ZERO_RUN_9,
         boolean_frame::FLAG - boolean_frame::ZERO_RUN_9,
@@ -710,20 +702,14 @@ pub(super) struct NodeReferences {
 
 pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
     let record = bytes.get(frame.start..frame.member_end)?;
-    let guid_end = fixed_guid_end(record, node_prefix::GUID_CODE_UNIT_COUNT)?;
-    let mut cursor = guid_end.checked_add(2)?;
-    let hidden = match record.get(guid_end..cursor)? {
-        [hidden @ (0 | 1), 0 | 1] => *hidden == 1,
-        _ => return None,
-    };
-    let entity = take_reference(record, &mut cursor)?.into_local()?.0;
-    let creating_scope = take_reference(record, &mut cursor)
-        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
-        .map(|(scope, _)| scope);
+    let payload = super::presentation::parse_browser_node_from_guid(
+        record,
+        node_prefix::GUID_CODE_UNIT_COUNT,
+    )?;
     Some(NodeReferences {
-        hidden,
-        entity,
-        creating_scope,
+        hidden: payload.hidden,
+        entity: payload.entity_suffix,
+        creating_scope: payload.creating_scope,
     })
 }
 

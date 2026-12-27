@@ -42,6 +42,7 @@ use cadmpeg_f3d_native::bytes::{
     is_guid_relaxed, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded,
     lp_utf16_bounded_view, matrix_rows_at, take_owned_reference, take_reference, Reference,
 };
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
 use cadmpeg_f3d_native::records::{
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
@@ -681,6 +682,11 @@ pub(crate) const IDENTITY_ROWS: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
+/// The matrix of a placement; one that stores no matrix is the identity.
+pub(crate) fn pose_rows(transform: Option<impl Into<[[f64; 4]; 4]>>) -> [[f64; 4]; 4] {
+    transform.map_or(IDENTITY_ROWS, Into::into)
+}
+
 pub(crate) fn component_insert_scope_reference<'a>(
     references: &'a [XrefReference],
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
@@ -737,14 +743,11 @@ fn legacy_carrier_kept_moved_pose(
     let Some(details) = legacy_attributed_placement_details(&source.frame_bytes) else {
         return false;
     };
-    let kept = details.transform.unwrap_or(IDENTITY_ROWS);
+    let kept = pose_rows(details.transform);
     details.carrier_record_index == u64::from(construction.carrier_record_index)
         && details.role.eq_str(construction.neutron_role.as_str())
         && kept != <[[f64; 4]; 4]>::from(*construction.transform())
-        && reference.transform.map_or(
-            IDENTITY_ROWS,
-            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-        ) == kept
+        && pose_rows(reference.transform) == kept
 }
 
 pub(crate) fn unique_occurrence<'a>(
@@ -1148,7 +1151,7 @@ fn occurrence_transforms_with_precedence(
             if !overridden.insert(*carrier) {
                 continue;
             }
-            if placement.transform.unwrap_or(IDENTITY_ROWS) == *transform {
+            if pose_rows(placement.transform) == *transform {
                 placement.transform = Some(*transform);
             }
         }
@@ -1180,7 +1183,7 @@ fn superseded_placement_count(
             placement.link_names.iter().any(|name| name == role)
                 && direct.iter().any(|(carrier, transform)| {
                     *carrier == placement.carrier_record_index
-                        && placement.transform.unwrap_or(IDENTITY_ROWS) == *transform
+                        && pose_rows(placement.transform) == *transform
                 })
         })
         .count()
@@ -1463,12 +1466,7 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
         return Ok(
             source.occurrence_guid.as_ref() == Some(&details.occurrence_guid)
                 && details.role.eq_str(reference.neutron_role.as_str())
-                && reference.transform.map_or_else(
-                    || cadmpeg_ir::transform::Transform::identity().rows(),
-                    cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                ) == details
-                    .transform
-                    .unwrap_or_else(|| cadmpeg_ir::transform::Transform::identity().rows())
+                && pose_rows(reference.transform) == pose_rows(details.transform)
                 && source.carrier_record_index == details.carrier_record_index
                 && source.owner.as_ref().is_some_and(|owner| {
                     owner.target == details.owner && owner.type_guid.is_none()
@@ -1480,13 +1478,7 @@ pub(crate) fn placement_source_matches(reference: &XrefReference) -> Result<bool
             && source.owner.is_none()
             && role.eq_str(reference.neutron_role.as_str())
             && View::u64_le_at(&source.frame_bytes, 7) == Some(source.carrier_record_index)
-            && reference.transform.map_or_else(
-                || cadmpeg_ir::transform::Transform::identity().rows(),
-                cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-            ) == transform.map_or_else(
-                || cadmpeg_ir::transform::Transform::identity().rows(),
-                |(_, matrix)| matrix,
-            ));
+            && pose_rows(reference.transform) == pose_rows(transform.map(|(_, matrix)| matrix)));
     }
     let Some(guid) = source.occurrence_guid.as_ref() else {
         return Ok(source.frame_bytes.is_empty());
@@ -1621,9 +1613,7 @@ fn legacy_external_placement_prefix(body: &[u8]) -> Option<LegacyOccurrenceTarge
     if target_end != legacy_prefix::PATH_DISCRIMINATOR
         || first.entity == 0
         || first.source_occurrence_identity == 0
-        || !first.type_guid.eq_ignore_ascii_case(
-            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
-        )
+        || !first.type_guid.eq_ignore_ascii_case(COMPONENT_GUID)
     {
         return None;
     }
@@ -1886,9 +1876,7 @@ fn legacy_attributed_placement_generation(
     if repeated_end != member_offset(legacy_members::IDENTITY_FLAG)
         || repeated.entity == 0
         || repeated.source_occurrence_identity == 0
-        || !repeated.type_guid.eq_ignore_ascii_case(
-            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
-        )
+        || !repeated.type_guid.eq_ignore_ascii_case(COMPONENT_GUID)
         || first.as_ref().is_some_and(|first| {
             repeated.entity != first.entity
                 || repeated.source_occurrence_identity != first.source_occurrence_identity
@@ -2069,7 +2057,7 @@ fn repeated_target_occurrence_placement_details(
         return Ok(None);
     }
     if path_target.is_none() {
-        if cross_document_target(&repeated, ROOT_COMPONENT_TYPE_GUID).is_none() {
+        if cross_document_target(&repeated, COMPONENT_GUID).is_none() {
             return Ok(None);
         }
         link_names.push(xref_some!(repeated.link_name()).to_owned());
@@ -2190,7 +2178,7 @@ pub(crate) fn repeated_target_component_insert(
         relation_at,
         carrier_record_index
     )?);
-    if transform.map_or(IDENTITY_ROWS, |(_, matrix)| matrix) != expected_transform {
+    if pose_rows(transform.map(|(_, matrix)| matrix)) != expected_transform {
         return Ok(None);
     }
     Ok(Some((
@@ -2480,16 +2468,17 @@ fn placement_matrix_and_tail_with(
     None
 }
 
-pub(crate) const NUMBERED_CHAIN: u8 = 3;
+const NUMBERED_CHAIN: u8 = 3;
 
-struct ClosingOccurrenceChain<'a> {
+pub(crate) struct ClosingOccurrenceChain<'a> {
     references: View<'a>,
     count: usize,
     closings_name_records: bool,
-    numbers: u32,
+    /// The occurrence numbers of the form that counts no reference.
+    pub(crate) numbers: Vec<u32>,
 }
 
-fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
+pub(crate) fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
     let (_, at) = occurrence_path_members(body)?;
     if body.get(at) != Some(&0) {
         return None;
@@ -2508,11 +2497,13 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
     for _ in 0..count {
         take_reference(body, &mut end)?;
     }
-    let numbers = if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
-        View::u32_le_at(body, end + 1)?
-    } else {
-        0
-    };
+    let mut numbers = Vec::new();
+    if count == 0 && body.get(end) == Some(&NUMBERED_CHAIN) {
+        view.seek(end + 1)?;
+        let count = view.u32_le()?;
+        let count = view.counted(u64::from(count), size_of::<u32>())?.get();
+        numbers = (0..count).map(|_| view.u32_le()).collect::<Option<_>>()?;
+    }
     Some(ClosingOccurrenceChain {
         references: view.child(start, end)?,
         count,
@@ -2525,9 +2516,7 @@ pub(crate) fn component_path_names_contained(body: &[u8], placement: u64, target
     let Some((members, _)) = occurrence_path_members(body) else {
         return false;
     };
-    let Some(elements) =
-        ordered_contained_elements(&members).or_else(|| nested_contained_elements(&members))
-    else {
+    let Some(elements) = contained_elements(&members) else {
         return false;
     };
     elements.placement_record_index == placement
@@ -2537,6 +2526,26 @@ pub(crate) fn component_path_names_contained(body: &[u8], placement: u64, target
 }
 
 impl ClosingOccurrenceChain<'_> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.count == 0 && self.numbers.is_empty()
+    }
+
+    /// The records that the counted references name when each is a component or
+    /// an occurrence of this document.
+    pub(crate) fn local_records(&self) -> Option<Vec<u64>> {
+        use cadmpeg_f3d_native::records::component_path::DesignComponentPathElementKind as Kind;
+        let mut at = 0;
+        (0..self.count)
+            .map(|_| {
+                let reference = take_reference(self.references.window(), &mut at)?;
+                let (target, guid) = reference.local()?;
+                let admitted = Kind::Component.admits_inline_type(guid)
+                    || Kind::Occurrence.admits_inline_type(guid);
+                (target != 0 && admitted).then_some(target)
+            })
+            .collect()
+    }
+
     fn names_contained(&self, placement: u64, target: u64, role: &str) -> bool {
         if self.count != 2 {
             return false;
@@ -2602,7 +2611,7 @@ fn two_element_path(body: &[u8], serializer_magic: Option<u32>) -> Option<TwoEle
         return None;
     }
     let closed = component_path_closing(body, at + 1, serializer_magic, decode_rigid_matrix)?;
-    let chain_owners = if cross_document_target(document, ROOT_COMPONENT_TYPE_GUID).is_some() {
+    let chain_owners = if cross_document_target(document, COMPONENT_GUID).is_some() {
         closing_chain_owners(body, closed.tail_offset, placement_record_index)
     } else {
         None
@@ -2676,9 +2685,7 @@ fn legacy_root_component_path_order(
     let target = take_legacy_occurrence_reference(body, &mut at)?;
     if target.entity == 0
         || target.source_occurrence_identity == 0
-        || !target
-            .type_guid
-            .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID)
+        || !target.type_guid.eq_ignore_ascii_case(COMPONENT_GUID)
     {
         return None;
     }
@@ -2712,8 +2719,6 @@ pub(crate) fn legacy_source_occurrence_identity(body: &[u8]) -> Option<u64> {
     legacy_placement_target(body).map(|(_, identity)| identity)
 }
 
-const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
-
 /// The world pose that a `CommonData` component-path carrier stores for an
 /// occurrence inside an external occurrence
 /// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
@@ -2735,8 +2740,7 @@ pub(crate) fn contained_component_path_pose(
     serializer_magic: Option<u32>,
 ) -> Option<ContainedPathPose> {
     if let Some((members, at)) = occurrence_path_members(body) {
-        let elements =
-            ordered_contained_elements(&members).or_else(|| nested_contained_elements(&members))?;
+        let elements = contained_elements(&members)?;
         if body.get(at) != Some(&0) {
             return None;
         }
@@ -2894,9 +2898,7 @@ fn parse_legacy_contained_members(
         return None;
     }
     let root = xdocs[0];
-    if !root
-        .type_guid
-        .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID)
+    if !root.type_guid.eq_ignore_ascii_case(COMPONENT_GUID)
         || !xdocs[1..].iter().all(|xdoc| {
             xdoc.type_guid
                 .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
@@ -2970,14 +2972,36 @@ pub(crate) struct ContainedPath {
     pub(crate) owner_record_indices: Vec<u64>,
 }
 
+/// The records of this document that a component path names, in order. The
+/// path of a whole linked design also names the root component of that design.
+pub(crate) fn local_component_path(body: &[u8]) -> Option<Vec<u64>> {
+    if let Some((members, _)) = occurrence_path_members(body) {
+        return members
+            .iter()
+            .filter(|(member, _)| cross_document_target(member, COMPONENT_GUID).is_none())
+            .map(|(member, _)| member.local().map(|(target, _)| target))
+            .collect();
+    }
+    let (members, _) = legacy_occurrence_path_members(body)?;
+    members
+        .iter()
+        .filter_map(|member| match member {
+            LegacyPathMember::Local(target) => Some(Some(*target)),
+            LegacyPathMember::Legacy(root)
+                if root.type_guid.eq_ignore_ascii_case(COMPONENT_GUID) =>
+            {
+                None
+            }
+            LegacyPathMember::Legacy(_) => Some(None),
+        })
+        .collect()
+}
+
 pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
     if let Some((members, _)) = occurrence_path_members(body) {
-        let (elements, nested) = match ordered_contained_elements(&members) {
-            Some(elements) => (elements, false),
-            None => (nested_contained_elements(&members)?, true),
-        };
+        let elements = contained_elements(&members)?;
         return Some(ContainedPath {
-            contained_record_index: (!nested).then_some(elements.contained_record_index),
+            contained_record_index: (!elements.nested).then_some(elements.contained_record_index),
             placement_record_index: elements.placement_record_index,
             owner_record_indices: elements.owner_record_indices,
         });
@@ -3012,11 +3036,11 @@ fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
 pub(crate) fn contained_pose_is_nested(
     pose: &cadmpeg_f3d_native::records::xref::XrefContainedPose,
 ) -> bool {
-    occurrence_path_members(&pose.frame_bytes)
-        .is_some_and(|(members, _)| nested_contained_elements(&members).is_some())
-        || legacy_occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
-            parse_legacy_contained_members(&members).is_some_and(|summary| summary.nested)
-        })
+    occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
+        contained_elements(&members).is_some_and(|elements| elements.nested)
+    }) || legacy_occurrence_path_members(&pose.frame_bytes).is_some_and(|(members, _)| {
+        parse_legacy_contained_members(&members).is_some_and(|summary| summary.nested)
+    })
 }
 
 pub(crate) fn component_path_has_inline_local_type(body: &[u8]) -> bool {
@@ -3028,6 +3052,8 @@ pub(crate) fn component_path_has_inline_local_type(body: &[u8]) -> bool {
 }
 
 struct ContainedElements<'a> {
+    /// The component and the contained occurrence have different roles.
+    nested: bool,
     role: &'a str,
     component_record_index: u64,
     contained_record_index: u64,
@@ -3035,21 +3061,10 @@ struct ContainedElements<'a> {
     owner_record_indices: Vec<u64>,
 }
 
-fn ordered_contained_elements(members: &PathMembers) -> Option<ContainedElements<'_>> {
-    contained_elements(members, false)
-}
-
-fn nested_contained_elements(members: &PathMembers) -> Option<ContainedElements<'_>> {
-    contained_elements(members, true)
-}
-
-fn contained_elements(members: &PathMembers, nested: bool) -> Option<ContainedElements<'_>> {
+fn contained_elements(members: &PathMembers) -> Option<ContainedElements<'_>> {
     let [(first, _), (second, _), (third, _), rest @ ..] = members.as_slice() else {
         return None;
     };
-    if nested && first.local().is_none() && second.local().is_none() {
-        return None;
-    }
     let (component, contained, placement, owners) = if first.local().is_some() {
         if second.local().is_some() {
             let [(component, _), (contained, _)] = members.get(members.len().checked_sub(2)?..)?
@@ -3071,13 +3086,15 @@ fn contained_elements(members: &PathMembers, nested: bool) -> Option<ContainedEl
         (first, second, third, rest)
     };
     let (component_record_index, component_role) =
-        cross_document_target(component, ROOT_COMPONENT_TYPE_GUID)?;
+        cross_document_target(component, COMPONENT_GUID)?;
     let (contained_record_index, role) =
         cross_document_target(contained, OCCURRENCE_PLACEMENT_TYPE_GUID)?;
-    if (component_role != role) != nested {
+    let nested = component_role != role;
+    if nested && first.local().is_none() && second.local().is_none() {
         return None;
     }
     Some(ContainedElements {
+        nested,
         role,
         component_record_index,
         contained_record_index,
@@ -3170,7 +3187,7 @@ pub(crate) fn owned_component_path_pose(
         } else {
             (component, placement, owners)
         };
-        let (_, role) = cross_document_target(component, ROOT_COMPONENT_TYPE_GUID)?;
+        let (_, role) = cross_document_target(component, COMPONENT_GUID)?;
         if owners.is_empty() || body.get(at) != Some(&0) {
             return None;
         }
@@ -3214,10 +3231,7 @@ fn legacy_owned_component_path_pose(
         [rest @ .., LegacyPathMember::Legacy(root)] => (*root, rest),
         _ => return None,
     };
-    if !root
-        .type_guid
-        .eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID)
-    {
+    if !root.type_guid.eq_ignore_ascii_case(COMPONENT_GUID) {
         return None;
     }
     let local_targets = local_members
@@ -3526,7 +3540,7 @@ fn closing_chain_can_end_at(body: &[u8], target: u64) -> bool {
     let Some(chain) = component_path_closing_chain(body) else {
         return false;
     };
-    if chain.numbers != 0 {
+    if !chain.numbers.is_empty() {
         return true;
     }
     let mut at = 0;
@@ -3652,10 +3666,7 @@ pub(crate) fn legacy_typed_component_insert_carrier(
         return None;
     }
     let (role, role_offset, transform) = legacy_occurrence_placement_details(body)?;
-    let matrix = transform.map_or(
-        cadmpeg_ir::transform::Transform::identity().rows(),
-        |(_, matrix)| matrix,
-    );
+    let matrix = pose_rows(transform.map(|(_, matrix)| matrix));
     (matrix == expected_transform).then(|| {
         (
             role.to_string(),
@@ -3716,11 +3727,7 @@ fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<(usize, Option<
     }
     at += 4;
     let first_target = take_legacy_occurrence_reference(body, &mut at)?;
-    if insert
-        && !first_target
-            .type_guid
-            .eq_ignore_ascii_case("E03784ED-5E19-4E14-B9F2-3B07017018CD")
-    {
+    if insert && !first_target.type_guid.eq_ignore_ascii_case(COMPONENT_GUID) {
         return None;
     }
     View::u32_le_at(body, at)?;

@@ -141,6 +141,6 @@ pub(super) const ATTRIBUTES: &[Attribute] = &[
         usd_type: "float",
         uniform: false,
         value: Value::Real,
-        unit: Unit::Fixed(Dim::new(0, 0, 0, 0, false)),
+        unit: Unit::MimicGearing,
     },
 ];

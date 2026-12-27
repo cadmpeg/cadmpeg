@@ -482,13 +482,26 @@ fn unreadable_partition_preserves_another_partition() {
     assert_eq!(retained.data(), Some(stream.as_slice()));
 }
 
+/// Two sphere partitions, of which the sector chain of the first is broken.
+fn decode_with_a_broken_partition() -> cadmpeg_ir::codec::DecodeResult {
+    let sphere = test_support::sphere_partition();
+    let mut bytes = test_support::with_partitions(&[sphere.clone(), sphere]);
+    put_u32(&mut bytes, 19 * 512 + 4 * 4, 3);
+    test_support::decode(bytes)
+}
+
+#[test]
+fn a_given_up_partition_is_not_charged_as_a_container_deviation_too() {
+    assert!(!charged(
+        &decode_with_a_broken_partition(),
+        crate::loss::SolidEdgeLossCode::ContainerNoncanonical
+    ));
+}
+
 #[test]
 fn a_partition_with_a_broken_sector_chain_leaves_a_stub_with_the_digest_of_its_sectors() {
     let broken = test_support::sphere_partition();
-    let mut bytes =
-        test_support::with_partitions(&[broken.clone(), test_support::sphere_partition()]);
-    put_u32(&mut bytes, 19 * 512 + 4 * 4, 3);
-    let result = test_support::decode(bytes);
+    let result = decode_with_a_broken_partition();
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     let given_up: Vec<_> = result
         .report()

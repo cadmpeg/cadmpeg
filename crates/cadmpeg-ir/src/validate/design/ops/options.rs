@@ -14,7 +14,7 @@ use crate::design::options::{
 use crate::report::check::Finding;
 use crate::scalar::{Angle, Length};
 
-use super::super::records::{DesignRecords, MemberKey};
+use crate::queries::design::{DesignRecords, MemberKey};
 
 pub(super) fn check_profile(
     site: Site<'_, '_>,

@@ -8,6 +8,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -179,8 +182,7 @@ fn part_functions<'c, 'a>(
 pub(crate) type Projected = Result<(FeatureOperation, bool), (SolidEdgeLossCode, String)>;
 
 /// Sets the operation that `build` reads for each listed part function that is
-/// `wanted`. A function that does not read keeps its operation and leaves its
-/// members unstated.
+/// `wanted`, as [`apply`] does.
 pub(crate) fn project_part_functions(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -203,21 +205,44 @@ pub(crate) fn project_part_functions(
             ir,
             losses,
         );
-        let feature = &mut ir.design.features[index];
-        let incomplete = match projected {
-            Ok((operation, incomplete)) => {
-                feature.definition.operation = operation;
-                incomplete
-            }
-            Err((code, message)) => {
-                losses.push(code.note(message));
-                true
-            }
-        };
-        if incomplete {
-            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-        }
+        apply(&mut ir.design.features[index], projected, losses);
     }
+}
+
+/// Sets the operation that `projected` reads. An operation that does not read
+/// leaves the feature as it is, with its members unstated and the loss.
+pub(crate) fn apply(feature: &mut Feature, projected: Projected, losses: &mut Vec<LossNote>) {
+    let incomplete = match projected {
+        Ok((operation, incomplete)) => {
+            feature.definition.operation = operation;
+            incomplete
+        }
+        Err((code, message)) => {
+            losses.push(code.note(message));
+            true
+        }
+    };
+    if incomplete {
+        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    }
+}
+
+pub(crate) fn native(name: &str, native_options: NativeOptions) -> Option<FeatureOperation> {
+    Some(FeatureOperation::Native {
+        kind: CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name)?,
+        marker: None,
+        native_options,
+        source_settings: BTreeMap::new(),
+    })
+}
+
+/// States a feature that does not read as the native operation `name`, with
+/// its members unstated.
+pub(crate) fn keep_native(feature: &mut Feature, name: &str, native_options: NativeOptions) {
+    if let Some(operation) = native(name, native_options) {
+        feature.definition.operation = operation;
+    }
+    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
 }
 
 pub(crate) fn feature_id(object: u32) -> FeatureId {
@@ -243,19 +268,32 @@ pub(crate) fn container_id() -> ContainerId {
 }
 
 /// The position of the only feature that can change a body, when the timeline
-/// is built to its end. A suppressed feature changes none.
+/// is built to its end. A suppressed feature changes none, and a feature of
+/// another ordered container belongs to the assembly.
 pub(crate) fn sole_changing_feature(ir: &CadIr) -> Option<usize> {
-    let mut rollbacks = ir
-        .design
-        .containers
-        .iter()
-        .filter_map(|container| match container {
-            Container::Ordered { rollback, .. } => Some(rollback),
-            _ => None,
-        })
-        .peekable();
-    rollbacks.peek()?;
-    if !rollbacks.all(|rollback| *rollback == Some(Rollback::End)) {
+    let timeline = container_id();
+    let mut complete = false;
+    let mut others = BTreeSet::new();
+    for container in &ir.design.containers {
+        let Container::Ordered {
+            id,
+            members,
+            rollback,
+            ..
+        } = container
+        else {
+            continue;
+        };
+        if *id == timeline {
+            complete = *rollback == Some(Rollback::End);
+        } else {
+            others.extend(members.iter().filter_map(|member| match member {
+                Member::Feature(feature) => Some(feature),
+                Member::Container(_) => None,
+            }));
+        }
+    }
+    if !complete {
         return None;
     }
     let mut changing = ir
@@ -263,7 +301,7 @@ pub(crate) fn sole_changing_feature(ir: &CadIr) -> Option<usize> {
         .features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !feature.is_stateless());
+        .filter(|(_, feature)| !others.contains(&feature.id) && !feature.is_stateless());
     match (changing.next(), changing.next()) {
         (Some((position, _)), None) => Some(position),
         _ => None,

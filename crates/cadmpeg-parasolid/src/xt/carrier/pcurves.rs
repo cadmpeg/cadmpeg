@@ -142,7 +142,7 @@ pub(crate) struct IntersectionEntityStarts {
     pub(crate) procedural_curves: usize,
 }
 
-type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 #[derive(Default)]
 pub(crate) struct IntersectionIncidenceIndex {
@@ -506,7 +506,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+    type FastMap<K, V> =
+        std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
     if serialized.is_empty() {
         return Ok(());
     }
@@ -2664,8 +2665,7 @@ fn exact_boundary_pcurve_with_index(
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = carrier.geometry.solved() else {
         return Ok(None);
     };
-    let Some(domain) = surface_parameter_domain_with_index(index, surface, geometry_budget.ctx)?
-    else {
+    let Some(domain) = surface_parameter_domain_with_index(index, surface) else {
         return Ok(None);
     };
     let axes = domain;
@@ -4432,28 +4432,14 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
                 .map(|parameter| parameter.map(FinitePoint2::get))
         }
         None => {
-            if let Some(parameters) =
-                super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )?
-            {
-                return Ok(Some(parameters));
-            }
-            if let Some(parameters) =
-                super::sweep::linear_sweep_surface_parameters_with_index_and_budget(
-                    index,
-                    surface,
-                    point,
-                    seed,
-                    tolerance,
-                    geometry_budget,
-                )?
-            {
+            if let Some(parameters) = super::swept::swept_surface_parameters_with_index_and_budget(
+                index,
+                surface,
+                point,
+                seed,
+                tolerance,
+                geometry_budget,
+            )? {
                 return Ok(Some(parameters));
             }
             let offset = match seed {
@@ -5093,7 +5079,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
 ) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
     use crate::xt::carrier::blend::rail_inputs;
     use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashMap;
 
     let mut outcome = DeferredFinAttachment::default();

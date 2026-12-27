@@ -3,25 +3,17 @@
 //! records hold.
 
 use super::construction::{
-    kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, CurveValue, FrameAxis,
-    FrameValue, InputReference, InputRole, PlaneValue, PostStep, ScalarDimension, SourceMode,
+    kinds, AnyConstruction, Construction, ConstructionInput, InputReference,
 };
-use super::dimension::{Dimension, ParameterRef, RefTarget};
+use super::dimension::{Dimension, ParameterRef};
 use super::expr::{Expression, ExpressionToken, Neutral, Node};
-use super::names::{
-    CodecId, CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName,
-    NativeNameValue, SplitSide, TopoName,
-};
+use super::names::CodecId;
 use super::options::NativeOption;
-use super::parameter::Deviations;
-use super::refs::{ConfigurationRef, EntityRef, Evaluated, Member, Position, StateRef};
+use super::refs::ConfigurationRef;
 use super::selection::{
-    Anchor, BoundaryUse, Continuity, DatumPart, DefinitionRef, Fragment, Keyed, MemberOrder,
-    Members, NativeOwner, OccurrencePath, Ordered, PathStep, PickContext, PickDomain,
-    PickResolution, PickTarget, Picked, Picks, PrincipalEntity, Propagation, RuleTerm, Selection,
-    SelectionRule, SketchRegion, StepRef, Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
+    Keyed, MemberOrder, Members, Ordered, PickDomain, PickResolution, Picked, Unordered,
+    UnresolvedPick,
 };
-use super::units::UnitSystem;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -105,46 +97,6 @@ impl<T: Keyed + RewriteIdentities, O: MemberOrder> RewriteIdentities for Members
 }
 
 rewrite_scalar!(CodecId);
-rewrite_scalar!(CodecName);
-rewrite_scalar!(super::options::BlankText);
-rewrite_scalar!(super::parameter::Tolerance);
-rewrite_scalar!(super::units::Quantity);
-rewrite_scalar!(NativeName);
-rewrite_scalar!(NativeNameValue);
-rewrite_enum!(NameKind, []; {Body, Surface, Face, Curve, Edge, Vertex});
-rewrite_enum!(SplitSide, []; {Positive, Negative, Inside, Outside, Left, Right});
-rewrite_scalar!(GenerationRole);
-rewrite_scalar!(InstanceIndex);
-rewrite_scalar!(Fragment);
-rewrite_scalar!(DatumPart);
-rewrite_enum!(PrincipalEntity, []; {XyPlane, XzPlane, YzPlane, XAxis, YAxis, ZAxis, Origin, Frame});
-rewrite_scalar!(Continuity);
-rewrite_scalar!(InputRole);
-rewrite_enum!(FrameAxis, []; {X, Y, Z});
-rewrite_scalar!(AxisValue);
-rewrite_scalar!(PlaneValue);
-rewrite_scalar!(FrameValue);
-rewrite_scalar!(CurveValue);
-rewrite_scalar!(UnitSystem);
-rewrite_scalar!(Deviations);
-
-rewrite_enum!(TopoName, []; {
-    Generated {kind, feature, role, generator, index},
-    Instance {feature, instance, of},
-    Blend {feature, between, index},
-    Bounded {faces, ends, index},
-    Meeting {faces, index},
-    Modified {feature, from},
-    Split {feature, from, piece, side},
-    Merged {feature, from},
-    Root {container},
-});
-rewrite_enum!(Generator, []; {SketchEntity(value), SpatialSketchEntity(value), Entity(value)});
-rewrite_enum!(EntityRef, []; {Body(value), Face(value), Edge(value), Vertex(value), Surface(value), Curve(value), Subd(value)});
-rewrite_enum!(Member, []; {Feature(value), Container(value)});
-rewrite_enum!(Position, []; {Start(value), After(value)});
-rewrite_enum!(Evaluated, []; {State(value), Tool(value)});
-rewrite_record!(StateRef, []; {configuration, of});
 
 impl RewriteIdentities for ConfigurationRef {
     fn visit_identity_references(
@@ -169,34 +121,9 @@ impl RewriteIdentities for ConfigurationRef {
     }
 }
 
-rewrite_record!(Selection<O>, [O: MemberOrder]; {at, picks}; literal {native});
-rewrite_enum!(Anchor, []; {Input, Pinned(value), Current, Native(value)});
-rewrite_enum!(Picks<O>, [O: MemberOrder]; {Unread, Named(value), Rule {terms, excluded, resolved}});
 rewrite_record_identity!(Picked, []; {target, context, native, domain, witness, resolved, resolution});
 rewrite_enum_identity!(PickResolution, []; {Alias, Unresolved(value)});
 rewrite_record_identity!(UnresolvedPick, []; {candidates}; literal {reason});
-rewrite_scalar!(UnresolvedPickReason);
-rewrite_enum!(PickTarget, []; {
-    Entity(value), Native {within}, Sketch(value), SketchEntity(value), SpatialSketchEntity(value),
-    SketchRegion {sketch, region}, SketchLoopRegion {sketch, outer, holes}, SketchFrame {sketch, entity}, Datum {feature, part},
-    Principal {entity, container}, Feature(value), FeatureResult(value), ContainerResult(value), TemplateInput {instance, input},
-    Component, Publication(value),
-});
-rewrite_enum!(NativeOwner, []; {Sketch(value), SpatialSketch(value), Feature(value), Container(value)});
-rewrite_enum!(PickContext, []; {Occurrence(value), Definition(value), InContext {assembly, own, target}});
-rewrite_record!(DefinitionRef, []; {definition, configuration});
-rewrite_record!(OccurrencePath, []; (value));
-rewrite_record!(PathStep, []; {occurrence, configuration});
-rewrite_enum!(StepRef, []; {Occurrence(value), Native(value)});
-rewrite_record!(Witness, []; {point, direction, endpoints, frame, curves, surface, body});
-rewrite_enum!(PickDomain, []; {EdgeInterval {start, end}, Limits {start, end}, Fragment(value), Containing(value)});
-rewrite_record!(RuleTerm<O>, [O: MemberOrder]; {rule, seeds, propagation});
-rewrite_enum!(SelectionRule, []; {Explicit, All {kind}, Of {kind}, LoopEdges, Boundary, Chain {end}, Region {boundary}, Intersection {with}, Affected, Native(literal)});
-rewrite_enum!(Propagation, []; {Off, Minimal, Connected {continuity, angle, gap}, Native(literal)});
-rewrite_record!(SketchRegion, []; {outer, holes});
-rewrite_record!(BoundaryUse, []; {entity, fragment}; literal {reversed});
-rewrite_scalar!(Ordered);
-rewrite_scalar!(Unordered);
 
 rewrite_record_identity!(Construction<kinds::Point>, []; {inputs, after, solution, mode, resolved, resolved_in});
 rewrite_record_identity!(Construction<kinds::Direction>, []; {inputs, after, solution, mode, resolved, resolved_in});
@@ -204,18 +131,7 @@ rewrite_record_identity!(Construction<kinds::Axis>, []; {inputs, after, solution
 rewrite_record_identity!(Construction<kinds::Plane>, []; {inputs, after, solution, mode, resolved, resolved_in});
 rewrite_record_identity!(Construction<kinds::Frame>, []; {inputs, after, solution, mode, resolved, resolved_in});
 rewrite_record_identity!(Construction<kinds::Curve>, []; {inputs, after, solution, mode, resolved, resolved_in});
-rewrite_record!(ConstructionInput, []; {role, reference, value, reversed});
-rewrite_enum!(InputReference, []; {Picks(value), Built(value)});
-rewrite_enum!(AnyConstruction, []; {Point(value), Direction(value), Axis(value), Plane(value), Frame(value), Curve(value)});
-rewrite_enum!(ScalarDimension, []; {Length(value), Angle(value), Ratio(value), Uv {u, v}, Position {x, y, z}, Components {x, y, z}, PlaneEquation {a, b, c, d}, ParameterRatio(value)});
-rewrite_enum!(PostStep, []; {Flip(value), Translate {axis, distance}, Rotate {axis, angle}, AxisRotate {axis, angle}, Fixed(value)});
-rewrite_record!(SourceMode, []; {codec, method, native_options, source_settings});
 rewrite_enum_identity!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Text(value), Blank(value), Selection(value), OrderedSelection(value), Point(value), Vector(value), Frame(value), List(value)});
-rewrite_enum!(RefTarget, []; {
-    Parameter(value),
-    External {definition, name},
-});
-rewrite_record!(ParameterRef, []; {target, through});
 
 /// The parameter references of an expression: the `Reference` leaves of its
 /// tree, walked on a work stack since a tree is deeper than the ceiling that
@@ -285,24 +201,6 @@ impl RewriteIdentities for Expression {
     }
 }
 
-one_zero_record!(AxisValue; {origin, direction});
-one_zero_record!(PlaneValue; {origin, normal, x_axis});
-one_zero_record!(FrameValue; {origin, x_axis, y_axis, z_axis});
-one_zero_record!(Deviations; {lower, upper});
-
-one_zero_enum!(CurveValue; {
-    Segment {start, end},
-    Arc {center, normal, radius, start, end},
-    Circle {center, normal, radius},
-});
-one_zero_enum!(super::parameter::Tolerance; {
-    Deviations(value), Fit {fit, mate, deviations}, General, Basic, SingleLimit(value),
-});
-one_zero_enum!(super::parameter::FitDeviations; {Cell(value), Own(value), Unchecked(value)});
-one_zero_enum!(super::parameter::LimitSide; {Minimum, Maximum});
-one_zero_enum!(super::units::UnitSymbol; {Nm, Um, Mm, Cm, M, Km, In, Ft, Yd, Mi, Rad, Deg, Grad, Arcmin, Arcsec, Rev, S, Min, H, G, Kg, Lb});
-one_zero_record!(UnitSystem; {length, angle, mass, time});
-
 impl<T: crate::one_zero::OneZero, P: crate::one_zero::OneZero> crate::one_zero::OneZero
     for Dimension<T, P>
 {
@@ -315,10 +213,6 @@ impl<T: crate::one_zero::OneZero, P: crate::one_zero::OneZero> crate::one_zero::
         }
     }
 }
-
-one_zero_record!(super::expr::Measure; {kind, of, cached});
-one_zero_enum!(super::expr::MeasureKind; {Length, Area, Volume, Mass, Distance, Angle, Radius, Coordinate(value)});
-one_zero_enum!(super::expr::MeasureTarget; {Model, Selection(value)});
 
 impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for Neutral<R> {
     fn one_zero(&mut self) {
@@ -373,26 +267,12 @@ impl<R: crate::one_zero::OneZero> crate::one_zero::OneZero for Expression<R> {
     }
 }
 
-one_zero_wrapper!(super::names::Base64Bytes);
-one_zero_wrapper!(InstanceIndex);
-one_zero_record!(NativeName; {codec, value});
-one_zero_enum!(NativeNameValue; {Text(value), Integers(value), Bytes(value)});
-one_zero_record!(Fragment; {index, count, ends});
-one_zero_enum!(DatumPart; {Principal(value), Point(value)});
-one_zero_enum!(Continuity; {G0, G1, G2, G3, Native(value)});
 impl crate::one_zero::OneZero for Ordered {
     fn one_zero(&mut self) {}
 }
 impl crate::one_zero::OneZero for Unordered {
     fn one_zero(&mut self) {}
 }
-
-one_zero_record!(super::names::NameEntry; {name, native});
-one_zero_enum!(GenerationRole; {Start, End, Side, Seam, Body, Hole(value), Other(value)});
-one_zero_enum!(ConfigurationRef; {Local(value), Named(value)});
-one_zero_record!(InputRole; {subject, relation});
-
-one_zero_record!(super::units::Quantity; {length, mass, angle, time});
 
 impl crate::one_zero::OneZero for PickResolution {
     fn one_zero(&mut self) {

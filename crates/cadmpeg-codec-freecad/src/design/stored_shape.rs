@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -35,11 +36,7 @@ impl<'a> StoredShapes<'a> {
                 shape.faces += 1;
             }
         }
-        let loops = geometry
-            .loops
-            .iter()
-            .filter_map(|ring| Some((ring.id.as_str(), faces.get(&ring.face)?.as_str())))
-            .collect::<HashMap<_, _>>();
+        let loops = loop_bodies(&faces, &geometry.loops);
         let edges = geometry
             .edges
             .iter()
@@ -62,8 +59,8 @@ impl<'a> StoredShapes<'a> {
             .collect::<HashMap<_, _>>();
 
         let of_coedges = geometry.coedges.iter().filter_map(|coedge| {
-            let body = *loops.get(coedge.owner_loop.as_str())?;
-            Some((body, coedge.edge.as_str()))
+            let body = loops.get(&coedge.owner_loop)?;
+            Some((body.as_str(), coedge.edge.as_str()))
         });
         let of_wires = geometry.shells.iter().flat_map(|shell| {
             let body = owners.of_shell(&shell.id).map(BodyId::as_str);

@@ -5,10 +5,12 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::names::InstanceIndex;
-use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::ops::body::{
+    InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternSeeds,
+};
 use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::feature_list::feature_id;
 use crate::loss::SolidEdgeLossCode;
@@ -62,9 +64,12 @@ fn seeds(pat: &Pattern) -> Vec<PickTarget> {
     let PatternSeeds::Features { features, .. } = &pat.seeds else {
         panic!("expected feature seeds");
     };
-    features
-        .picks
-        .ordered()
+    let Picks::Named(members) = &features.picks else {
+        panic!("expected named feature seeds");
+    };
+    members
+        .as_slice()
+        .iter()
         .map(|pick| pick.target.clone())
         .collect()
 }
@@ -82,7 +87,10 @@ fn skipped(indices: &[&[i32]]) -> PatternInstances {
     PatternInstances::Implicit(
         indices
             .iter()
-            .map(|index| InstanceIndex(index.to_vec()))
+            .map(|index| InstanceOverride {
+                index: InstanceIndex(index.to_vec()),
+                change: InstanceChange::Skipped,
+            })
             .collect(),
     )
 }
@@ -198,6 +206,13 @@ fn pattern_tables_three_by_two_has_five_positions_with_the_seed() {
     ));
     let pat = pattern(&result, 11);
     assert_eq!(pat.instances, skipped(&[&[1, 1]]));
+    assert_eq!(
+        seeds(pat),
+        vec![
+            PickTarget::FeatureResult(feature_id(10)),
+            PickTarget::FeatureResult(feature_id(13))
+        ]
+    );
     let PatternLayout::Linear(linear) = &pat.layout else {
         panic!("expected a linear layout");
     };
@@ -223,7 +238,9 @@ fn pattern_tables_three_by_two_has_five_positions_with_the_seed() {
                 i32::try_from(first).unwrap(),
                 i32::try_from(second).unwrap(),
             ]);
-            if skipped.contains(&index) {
+            if skipped.iter().any(|instance| {
+                instance.index == index && matches!(instance.change, InstanceChange::Skipped)
+            }) {
                 continue;
             }
             let first_step = f64::from(first) * runs[0].1;

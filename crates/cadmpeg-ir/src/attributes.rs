@@ -26,6 +26,7 @@ use cadmpeg_core::text::NonBlankString;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AttributeTarget {
     /// Attribute is owned by the document as a whole, not a specific entity.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -87,6 +88,7 @@ pub enum AttributeTarget {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AttributeValue {
     /// A signed integer value.
     Integer(i64),
@@ -151,6 +153,7 @@ pub enum AttributeValue {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AttributeJson {
     /// `null`.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -207,6 +210,7 @@ impl AttributeValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SourceAttribute {
     /// Stable id of this attribute record.
     pub id: AttributeId,
@@ -220,6 +224,8 @@ pub struct SourceAttribute {
     /// states no value at that position.
     pub values: Vec<Option<AttributeValue>>,
 }
+
+entity_schema!(SourceAttribute, SourceAttribute);
 
 #[cfg(test)]
 mod tests {

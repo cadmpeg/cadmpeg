@@ -168,9 +168,9 @@ fn mirrored_layout(
     };
     match layout {
         PatternLayout::Linear(linear) => Ok(PatternLayout::Linear(LinearLayout {
-            first: mirrored(&linear.first)?,
             second: linear.second.as_ref().map(mirrored).transpose()?,
             seed_only: linear.seed_only.clone(),
+            ..LinearLayout::new(mirrored(&linear.first)?)
         })),
         PatternLayout::Circular(circular) => {
             let (
@@ -195,12 +195,10 @@ fn mirrored_layout(
             }
             let step = Angle::new(-step.get())
                 .ok_or_else(|| "the mirrored angle is invalid".to_owned())?;
-            Ok(PatternLayout::Circular(CircularLayout {
-                axis: circular.axis.clone(),
-                angular: run(count.clone(), Dimension::Literal(step)),
-                radial: None,
-                orientation: None,
-            }))
+            Ok(PatternLayout::Circular(CircularLayout::new(
+                circular.axis.clone(),
+                run(count.clone(), Dimension::Literal(step)),
+            )))
         }
         _ => Err("the source pattern is not linear or circular".to_owned()),
     }
