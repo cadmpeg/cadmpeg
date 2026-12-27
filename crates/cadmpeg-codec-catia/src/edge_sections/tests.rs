@@ -201,6 +201,42 @@ fn points(ir: &CadIr) -> Vec<Point3> {
     })
 }
 
+fn assert_every_coedge_has_the_image_of_the_edge(ir: &CadIr, limit: f64) {
+    let (_, [low, high]) = curve(ir);
+    let curve_points = points(ir);
+    let sides = ir.geometry.coedges.len();
+    assert_eq!(ir.geometry.pcurves.len(), sides);
+    assert_eq!(
+        test_geometry::assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-6),
+        sides
+    );
+    for (side, pcurve) in ir.geometry.pcurves.iter().enumerate() {
+        assert_eq!(pcurve.parameter_range().expect("range").get(), [low, high]);
+        assert_eq!(ir.geometry.coedges[side].pcurves[0].pcurve, pcurve.id);
+        crate::test_support::with_service_context(|ctx| {
+            for (step, expected) in curve_points.iter().enumerate() {
+                let fraction = f64::from(u32::try_from(step).expect("few points")) / 41.0;
+                let uv = cadmpeg_ir::eval::decode::pcurve_uv(
+                    ctx,
+                    &pcurve.geometry,
+                    low + (high - low) * fraction,
+                )
+                .expect("parameters")
+                .get();
+                let image = cadmpeg_ir::eval::decode::surface_point(
+                    ctx,
+                    &ir.geometry.surfaces[side].geometry,
+                    uv.u,
+                    uv.v,
+                )
+                .expect("image")
+                .get();
+                assert!(image.distance(*expected) < limit);
+            }
+        });
+    }
+}
+
 fn count(losses: &[LossNote], code: &str) -> Option<u64> {
     losses
         .iter()
@@ -620,40 +656,7 @@ fn unequal_cylinders_state_the_measured_distance_of_a_fit() {
     }
     assert_eq!(curve_points[0], samples[0]);
     assert_eq!(curve_points[41], samples[4]);
-    assert_eq!(ir.geometry.pcurves.len(), 2);
-    assert_eq!(
-        crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(
-            &ir.geometry,
-            1.0e-6
-        ),
-        2
-    );
-    let (_, [low, high]) = curve(&ir);
-    for (side, pcurve) in ir.geometry.pcurves.iter().enumerate() {
-        assert_eq!(pcurve.parameter_range().expect("range").get(), [low, high]);
-        assert_eq!(ir.geometry.coedges[side].pcurves[0].pcurve, pcurve.id);
-        crate::test_support::with_service_context(|ctx| {
-            for (step, expected) in curve_points.iter().enumerate() {
-                let fraction = f64::from(u32::try_from(step).expect("few points")) / 41.0;
-                let uv = cadmpeg_ir::eval::decode::pcurve_uv(
-                    ctx,
-                    &pcurve.geometry,
-                    low + (high - low) * fraction,
-                )
-                .expect("parameters")
-                .get();
-                let image = cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    &ir.geometry.surfaces[side].geometry,
-                    uv.u,
-                    uv.v,
-                )
-                .expect("image")
-                .get();
-                assert!(image.distance(*expected) < 1.0e-2);
-            }
-        });
-    }
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-2);
 }
 
 #[test]
@@ -940,6 +943,35 @@ fn a_plane_along_an_isoline_takes_the_isoline() {
         assert!((point.y - 1.0).abs() < 1.0e-9);
         assert!((point.z - point.x * (2.0 - point.x)).abs() < 1.0e-9);
     }
+}
+
+#[test]
+fn an_edge_on_a_parameter_line_gives_each_coedge_its_parameter_curve() {
+    let along = [0.0, 1.3, 2.9, 4.6, 6.2, 8.1, 10.0];
+    let against = [10.0, 8.1, 6.2, 4.6, 2.9, 1.3, 0.0];
+    let up = turned(0.0, 0.0, 1.0).vector_from(turned(0.0, 0.0, 0.0));
+    let ahead = turned(1.0, 0.0, 0.0).vector_from(turned(0.0, 0.0, 0.0));
+    for samples in [along, against] {
+        for border in BORDERS {
+            let touching = [
+                SolvedSurfaceGeometry::Nurbs(grazing(border)),
+                plane(turned(0.0, 0.0, 0.0), up, ahead),
+            ];
+            let mut ir = edge_between(touching, &samples.map(grazed), true);
+            assert!(complete(&mut ir).is_empty());
+            assert!(matches!(curve(&ir).0, SolvedCurveGeometry::Nurbs(_)));
+            assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
+        }
+    }
+}
+
+#[test]
+fn an_edge_on_a_displayed_border_gives_each_coedge_its_parameter_curve() {
+    let samples =
+        [0.0, 2.5, 5.0, 7.5, 10.0].map(|x: f64| Point3::new(x, 0.04 * x * (10.0 - x), 0.0));
+    let mut ir = edge_between([cornered(0.0), plane(ORIGIN, Z, X)], &samples, true);
+    assert!(complete(&mut ir).is_empty());
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
 }
 
 fn hub(spokes: u32) -> (CadIr, [Point3; 3]) {
