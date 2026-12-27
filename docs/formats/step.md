@@ -1597,7 +1597,8 @@ multiplicity `degree + 1` between two poles at one place, or between two such
 rows or columns of poles, as the first pole and the multiplicity `degree`. Poles
 are at one place within 0.01 mm, and within `1e-9` in a parameter plane. Two
 such poles with weights in one ratio scale the weights of all poles after the
-join by that ratio. Weights that depart from one ratio
+join by that ratio. At an end knot the writer leaves out the poles that belong to
+no span. Weights that depart from one ratio
 by a share count as a distance of twice that share of the extent of the poles. A
 curve, a surface or a pcurve with an interior join of poles further apart, or
 with a weight that is not positive, has no STEP record: the writer leaves the

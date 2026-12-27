@@ -3847,7 +3847,9 @@ transparency, and visibility. RGB channels have eight-bit precision; transparenc
 percentage.
 
 Topology synthesis supports analytic surfaces, circular cones, and NURBS surfaces. A periodic
-NURBS surface is written open over one period that starts at the low corner of its face, and a
+NURBS surface is written open over one period that starts at the low corner of its face. The
+corner is the lowest parameter of the whole boundary, not of its vertices. A boundary longer than one
+period leaves out its face. A
 surface whose normal is reversed turns the orientation of the face. Edge carriers support lines,
 conics, and NURBS curves; every other solved curve is written as its NURBS form over the edge
 interval. An edge without a curve takes it from the parameter curves or the surfaces of its faces,
@@ -3861,9 +3863,11 @@ topology and geometry, product fields, face display fields, and reduced color pr
 OCCT admits no inner knot of a multiplicity above the degree and no end knot of a multiplicity above
 `degree + 1`, and one such spline makes the whole shape unreadable. A CADIR spline can join two arcs
 with a multiplicity of `degree + 1` or more. When the two poles at the join agree within the
-`1e-7` tolerance of a vertex, the writer states multiplicity `degree` and one pole. It leaves out the
-poles that belong to no span. A join between two different poles is a jump, and
-`fcstd/writer.record-omitted` names the face that it leaves out.
+`1e-7` tolerance of a vertex, the writer states multiplicity `degree` and one pole. Two such poles
+with weights in one ratio scale the weights of all poles after the join by that ratio. The writer
+leaves out the poles that belong to no span. A join between two different poles is a jump.
+`fcstd/writer.record-omitted` names the face that a jump, or a weight that is not positive, leaves
+out.
 
 A FreeCAD placement is a rotation and a translation, and FreeCAD reads a scaled, mirrored, or sheared
 shape location as an invalid shape. The writer applies such a body placement to the geometry of the
