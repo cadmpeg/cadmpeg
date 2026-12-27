@@ -158,8 +158,9 @@ impl F3zDecodedMember {
             bytes.add(key.len())?;
             bytes.add(16)?;
         }
-        for state in &self.walk.facts.body_states {
-            bytes.add(state.len())?;
+        let facts = &self.walk.facts;
+        for text in facts.body_states.iter().chain(facts.items.texts()) {
+            bytes.add(text.len())?;
         }
         for (scope, history) in &self.walk.scope_histories {
             bytes.add(scope.len())?;
