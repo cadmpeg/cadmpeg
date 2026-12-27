@@ -20,7 +20,6 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, OrderedSelection, Picked, Picks, RuleTerm, Selection,
     SelectionRule, SetSelection,
 };
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{
     Angle, Fraction, InteriorAngle, NonNegativeLength, PositiveLength, SlopeAngle,
 };
@@ -35,7 +34,7 @@ use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
 use crate::resolved_features::projections::RadiusStation;
 use crate::sole;
-use crate::stored::NATIVE_TO_IR;
+use crate::stored::{millimetres, NATIVE_TO_IR};
 
 pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
@@ -437,9 +436,8 @@ fn fillet_dimensions<'a>(reader: &mut Reader<'a>) -> (Option<&'a str>, Option<&'
         let remaining = dimensions
             .iter()
             .copied()
-            .filter(|name| conic_rho(reader, name).is_none())
-            .collect::<Vec<_>>();
-        if let [name] = remaining[..] {
+            .filter(|name| conic_rho(reader, name).is_none());
+        if let Some(name) = sole::sole(remaining) {
             radius = Some(name);
             reader.radius_from_remaining();
         }
@@ -894,7 +892,7 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
                 let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
                 let geometry = surface.geometry.solved()?;
                 let near = |point: [f64; 3]| {
-                    let point = Point3::from(point.map(|metres| metres * NATIVE_TO_IR));
+                    let point = millimetres(point)?.get();
                     Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)
                 };
                 near(end)?.then(|| near(start)).flatten()

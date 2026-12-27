@@ -275,15 +275,11 @@ fn bind_consolidated_revolution_faces_and_seams(
         };
         cadmpeg_core::decode::insert_unique(&mut procedural_bindings, owner.clone(), binding);
     }
-    let mut curve_edge_counts = HashMap::<CurveId, usize>::new();
-    for curve in ir.geometry.edges.iter().filter_map(|edge| edge.curve()) {
-        if let Some(count) = curve_edge_counts.get_mut(curve) {
-            *count += 1;
-        } else {
-            let id = curve.clone();
-            curve_edge_counts.insert(id, 1);
-        }
-    }
+    let once_used_curves =
+        cadmpeg_core::decode::unique_keys(ir.geometry.edges.iter().filter_map(|edge| edge.curve()))
+            .into_iter()
+            .cloned()
+            .collect::<HashSet<CurveId>>();
     let ends: Vec<_> = (0..ir.geometry.edges.len())
         .map(|edge| places.edge_ends(ir, edge))
         .collect();
@@ -302,7 +298,7 @@ fn bind_consolidated_revolution_faces_and_seams(
                 .is_none_or(|cache| matches!(cache, SolvedCurveGeometry::Unknown { .. })),
             CurveGeometry::Solved(_) => false,
         };
-        if !unresolved || curve_edge_counts.get(curve_id) != Some(&1) {
+        if !unresolved || !once_used_curves.contains(curve_id) {
             continue;
         }
         let Some(Some(binding)) = procedural_bindings.get(curve_id) else {

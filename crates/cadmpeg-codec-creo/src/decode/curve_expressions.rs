@@ -177,28 +177,18 @@ fn curve_expression_cyclic_edges(
 fn curve_expression_parameter_names(
     assignments: &[crate::curve::CurveExpressionAssignment],
 ) -> Result<Vec<Option<String>>, CodecError> {
-    let mut counts = BTreeMap::new();
-    for assignment in assignments {
-        if let Some((name, _)) = assignment.parameter_target() {
-            let mut key = name.to_owned();
-            key.make_ascii_lowercase();
-            match counts.entry(key) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(1usize);
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    *entry.get_mut() += 1;
-                }
-            }
-        }
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        assignments
+            .iter()
+            .filter_map(|assignment| Some(assignment.parameter_target()?.0.to_ascii_lowercase())),
+    );
     let mut occurrences = BTreeMap::new();
     let mut names = Vec::new();
     for assignment in assignments {
         let name = if let Some((name, _)) = assignment.parameter_target() {
             let mut key = name.to_owned();
             key.make_ascii_lowercase();
-            if counts[&key] == 1 {
+            if unique_names.contains(&key) {
                 Some(name.to_owned())
             } else {
                 let occurrence = match occurrences.entry(key) {

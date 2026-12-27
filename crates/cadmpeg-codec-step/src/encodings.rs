@@ -261,26 +261,26 @@ pub(crate) fn is_ap242_xml(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn is_ap242_bo_model_xml(bytes: &[u8]) -> bool {
-    is_uos_of(bytes, &BO_MODEL_NAMESPACES)
+    is_uos_of(bytes, &BO_MODEL_SCHEMAS)
 }
 
 pub(crate) fn is_ap242_domain_model_xml(bytes: &[u8]) -> bool {
-    is_uos_of(bytes, &DOMAIN_MODEL_NAMESPACES)
+    is_uos_of(bytes, &DOMAIN_MODEL_SCHEMAS)
 }
 
-pub(crate) fn matched_ap242_xml_namespace(bytes: &[u8]) -> Option<&'static [u8]> {
+pub(crate) fn matched_ap242_xml_schema(bytes: &[u8]) -> Option<(&'static [u8], &'static str)> {
     let (local_name, attributes) = xml_root(bytes)?;
     if local_name != b"Uos" {
         return None;
     }
-    BO_MODEL_NAMESPACES
+    BO_MODEL_SCHEMAS
         .iter()
-        .chain(DOMAIN_MODEL_NAMESPACES.iter())
+        .chain(DOMAIN_MODEL_SCHEMAS.iter())
         .copied()
-        .find(|namespace| has_namespace_value(attributes, namespace))
+        .find(|(namespace, _)| has_namespace_value(attributes, namespace))
 }
 
-fn is_uos_of(bytes: &[u8], namespaces: &[&[u8]]) -> bool {
+fn is_uos_of(bytes: &[u8], namespaces: &[(&[u8], &str)]) -> bool {
     let Some((local_name, attributes)) = xml_root(bytes) else {
         return false;
     };
@@ -290,19 +290,37 @@ fn is_uos_of(bytes: &[u8], namespaces: &[&[u8]]) -> bool {
     local_name == b"Uos"
         && namespaces
             .iter()
-            .any(|namespace| has_namespace_value(attributes, namespace))
+            .any(|(namespace, _)| has_namespace_value(attributes, namespace))
 }
 
-const BO_MODEL_NAMESPACES: [&[u8]; 2] = [
-    b"http://standards.iso.org/iso/ts/10303/-3001/-ed-1/tech/xml-schema/bo_model",
-    b"http://standards.iso.org/iso/ts/10303/-3001/-ed-2/tech/xml-schema/bo_model",
+const BO_MODEL_SCHEMAS: [(&[u8], &str); 2] = [
+    (
+        b"http://standards.iso.org/iso/ts/10303/-3001/-ed-1/tech/xml-schema/bo_model",
+        "10303-3001-ed-1",
+    ),
+    (
+        b"http://standards.iso.org/iso/ts/10303/-3001/-ed-2/tech/xml-schema/bo_model",
+        "10303-3001-ed-2",
+    ),
 ];
 
 /// The target namespaces of the published ISO/TS 10303-4442 schemas. Edition 2
 /// keeps the namespace of edition 1.
-const DOMAIN_MODEL_NAMESPACES: [&[u8]; 4] = [
-    b"http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model",
-    b"http://standards.iso.org/iso/ts/10303/-4442/ed-3/tech/xml-schema/domain_model",
-    b"https://standards.iso.org/iso/ts/10303/-4442/ed-4/tech/xml-schema/domain_model",
-    b"https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model",
+const DOMAIN_MODEL_SCHEMAS: [(&[u8], &str); 4] = [
+    (
+        b"http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model",
+        "10303-4442-ed-1",
+    ),
+    (
+        b"http://standards.iso.org/iso/ts/10303/-4442/ed-3/tech/xml-schema/domain_model",
+        "10303-4442-ed-3",
+    ),
+    (
+        b"https://standards.iso.org/iso/ts/10303/-4442/ed-4/tech/xml-schema/domain_model",
+        "10303-4442-ed-4",
+    ),
+    (
+        b"https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model",
+        "10303-4442-ed-5",
+    ),
 ];

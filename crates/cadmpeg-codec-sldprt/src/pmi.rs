@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{
+    insert_unique, u64_from_index, unique_index, DecodeContext, View, WorkBudget,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::native::NativeToken;
@@ -147,21 +149,21 @@ pub(crate) fn enrich_history_parameters_with_nodes(
     records: &[PmiDimension],
     nodes: &[Node],
 ) {
-    let mut owners = BTreeMap::<String, Vec<(usize, usize)>>::new();
+    let mut owners = BTreeMap::new();
     for (history_index, history) in histories.iter().enumerate() {
         for (feature_index, feature) in history.features.iter().enumerate() {
-            owners
-                .entry(feature.name.clone())
-                .or_default()
-                .push((history_index, feature_index));
+            insert_unique(
+                &mut owners,
+                feature.name.clone(),
+                (history_index, feature_index),
+            );
         }
     }
     for record in agreed_dimension_records(records) {
         let Some((name, owner_name)) = record.cad_text.split_once('@') else {
             continue;
         };
-        let Some([(history_index, feature_index)]) = owners.get(owner_name).map(Vec::as_slice)
-        else {
+        let Some(Some((history_index, feature_index))) = owners.get(owner_name) else {
             continue;
         };
         let millimetres = record.value.get() * NATIVE_TO_IR;
@@ -392,17 +394,16 @@ pub(crate) fn apply_to_parameters(
     use cadmpeg_ir::scalar::Length;
 
     let mut refined = Vec::new();
-    let mut feature_names = BTreeMap::<&str, Vec<&Node>>::new();
-    for node in nodes {
-        if let Some(name) = node.name.as_deref() {
-            feature_names.entry(name).or_default().push(node);
-        }
-    }
+    let feature_names = unique_index(
+        nodes
+            .iter()
+            .filter_map(|node| Some((node.name.as_deref()?, node))),
+    );
     for record in agreed_dimension_records(records) {
         let Some((name, owner_name)) = record.cad_text.split_once('@') else {
             continue;
         };
-        let Some([owner]) = feature_names.get(owner_name).map(Vec::as_slice) else {
+        let Some(Some(owner)) = feature_names.get(owner_name) else {
             continue;
         };
         let existing_parameter = parameters.iter().position(|parameter| {

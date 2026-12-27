@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Errors returned by codec parsing and resource enforcement.
 
-use crate::decode::{ResourceLimit, SourceLocation};
+pub(crate) mod resource;
+
+use self::resource::{ResourceLimit, SourceLocation};
 use crate::dialect::{DialectLayers, DuplicateDialectLayer};
 use crate::target::TargetRefusal;
 

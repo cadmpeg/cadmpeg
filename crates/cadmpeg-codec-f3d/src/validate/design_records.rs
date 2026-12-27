@@ -253,7 +253,7 @@ pub(super) fn validate_feature_timelines(
     let native = ctx.native;
     let mut type_ordinals = HashMap::<&str, usize>::new();
     let mut timeline_ordinals = HashMap::<&str, u32>::new();
-    let mut entity_type_counts = HashMap::<(&str, u64), usize>::new();
+    let mut typed_entities = HashMap::<(&str, u64), Option<()>>::new();
     let mut expected = BTreeMap::<(&str, u64), (Option<DesignClassTag>, u32, &str)>::new();
     let mut design_types = native.design_types.iter().collect::<Vec<_>>();
     design_types.sort_by(|left, right| {
@@ -280,7 +280,7 @@ pub(super) fn validate_feature_timelines(
             CodecError::Malformed("F3D feature timeline type ordinal overflows".into())
         })?;
         for entity_id in design_type.entities.values() {
-            *entity_type_counts.entry((segment, *entity_id)).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut typed_entities, (segment, *entity_id), ());
         }
         if !design_type.is_type(crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID) {
             continue;
@@ -324,13 +324,14 @@ pub(super) fn validate_feature_timelines(
         let record_valid = expected_type.is_some_and(|(class_tag, source_ordinal, _)| {
             class_tag.as_ref() == Some(&timeline.class_tag)
                 && timeline.source_ordinal == *source_ordinal
-        }) && entity_type_counts.get(&(segment, timeline.record_index.get()))
-            == Some(&1)
-            && entity_type_counts.get(&(segment, timeline.context_record_index.get())) == Some(&1)
+        }) && typed_entities.get(&(segment, timeline.record_index.get()))
+            == Some(&Some(()))
+            && typed_entities.get(&(segment, timeline.context_record_index.get()))
+                == Some(&Some(()))
             && unique_record;
         let mut items_valid = true;
         for item in timeline.frame().items().iter().map(|item| item.value) {
-            items_valid &= entity_type_counts.get(&(segment, item)) == Some(&1)
+            items_valid &= typed_entities.get(&(segment, item)) == Some(&Some(()))
                 && item_records.insert((segment, item));
         }
         if !record_valid || !items_valid {
