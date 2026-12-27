@@ -55,7 +55,8 @@ pub use loss::{
     output_empty, parameter_flattened, parameter_renamed, partial_topology_omitted, record_invalid,
     record_residual_unavailable, rule_invalid, solid_partial, value_quantized, value_unwritable,
 };
-mod partial;
+#[doc(hidden)]
+pub mod partial;
 #[doc(hidden)]
 pub use partial::{
     leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,

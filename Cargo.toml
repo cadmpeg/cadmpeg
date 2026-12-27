@@ -4,6 +4,7 @@ resolver = "2"
 members = [
   "crates/cadmpeg",
   "crates/cadmpeg-asm",
+  "crates/cadmpeg-check",
   "crates/cadmpeg-core",
   "crates/cadmpeg-layout-tables",
   "crates/cadmpeg-derive",
@@ -53,6 +54,7 @@ members = [
   "crates/cadmpeg-codec-pln",
   "crates/cadmpeg-codec-slvs",
   "crates/cadmpeg-codec-ifc",
+  "crates/cadmpeg-codec-cgr",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
   "crates/cadmpeg-codec-jt",
@@ -75,6 +77,7 @@ rust-version = "1.89"
 
 [workspace.dependencies]
 cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.18" }
+cadmpeg-check = { path = "crates/cadmpeg-check", version = "=0.7.18" }
 cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.18" }
 cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.18" }
 cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.18" }
@@ -127,6 +130,7 @@ cadmpeg-codec-dxf = { path = "crates/cadmpeg-codec-dxf", version = "=0.7.18" }
 cadmpeg-codec-pln = { path = "crates/cadmpeg-codec-pln", version = "=0.7.18" }
 cadmpeg-codec-slvs = { path = "crates/cadmpeg-codec-slvs", version = "=0.7.18" }
 cadmpeg-codec-ifc = { path = "crates/cadmpeg-codec-ifc", version = "=0.7.18" }
+cadmpeg-codec-cgr = { path = "crates/cadmpeg-codec-cgr", version = "=0.7.18" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes

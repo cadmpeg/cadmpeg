@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared IR fixture builders for `#[cfg(test)]` suites.
 
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use crate::design::construction::{Construction, ConstructionKind};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::{Neutral, Node, UnaryOp};
@@ -13,15 +15,10 @@ use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{ProductDefinitionId, UnknownId};
 use crate::pmi::{FitZone, LimitsAndFits};
 use crate::process::technology::Technology;
-use crate::report::check::{Check, Finding};
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_core::CodecError;
 
-pub(crate) fn make_first_face_surface_unknown(
-    ir: &mut crate::CadIr,
-    record: Option<UnknownId>,
-) -> String {
+pub fn make_first_face_surface_unknown(ir: &mut crate::CadIr, record: Option<UnknownId>) -> String {
     let face = &ir.geometry.faces[0];
     let surface_id = face.surface.as_str().to_owned();
     for s in &mut ir.geometry.surfaces {
@@ -33,7 +30,7 @@ pub(crate) fn make_first_face_surface_unknown(
     surface_id
 }
 
-pub(crate) fn renamed_topology(topology: Topology, from: &str, to: &str) -> Topology {
+pub fn renamed_topology(topology: Topology, from: &str, to: &str) -> Topology {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     let mut map = IdentityMap::new(|id: &str| Ok(id.replacen(from, to, 1)));
@@ -43,7 +40,7 @@ pub(crate) fn renamed_topology(topology: Topology, from: &str, to: &str) -> Topo
     renamed
 }
 
-pub(crate) fn negations(depth: usize) -> Neutral<ParameterRef> {
+pub fn negations(depth: usize) -> Neutral<ParameterRef> {
     Neutral(
         (1..depth).fold(Node::Boolean(true), |operand, _| Node::Unary {
             op: UnaryOp::Not,
@@ -52,7 +49,7 @@ pub(crate) fn negations(depth: usize) -> Neutral<ParameterRef> {
     )
 }
 
-pub(crate) fn designation(form_variance: &str, zone: FitZone) -> LimitsAndFits {
+pub fn designation(form_variance: &str, zone: FitZone) -> LimitsAndFits {
     LimitsAndFits {
         form_variance: cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
         zone,
@@ -61,23 +58,7 @@ pub(crate) fn designation(form_variance: &str, zone: FitZone) -> LimitsAndFits {
     }
 }
 
-pub(crate) fn findings_under(
-    ir: &crate::CadIr,
-    policy: &DecodePolicy,
-    check: Check,
-) -> Result<Vec<Finding>, CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
-    let report = crate::validate::validate_neutral_for_decode(&ctx, ir);
-    ctx.finish_session().unwrap();
-    Ok(report?
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == check)
-        .collect())
-}
-
-pub(crate) fn unsolved_construction<K: ConstructionKind>() -> Construction<K> {
+pub fn unsolved_construction<K: ConstructionKind>() -> Construction<K> {
     Construction {
         inputs: Vec::new(),
         after: Vec::new(),
@@ -88,7 +69,7 @@ pub(crate) fn unsolved_construction<K: ConstructionKind>() -> Construction<K> {
     }
 }
 
-pub(crate) fn empty_technology() -> Technology {
+pub fn empty_technology() -> Technology {
     Technology {
         feeds: std::collections::BTreeMap::new(),
         spindle: None,
@@ -132,17 +113,32 @@ pub(crate) fn empty_technology() -> Technology {
     }
 }
 
-pub(crate) mod admissibility;
-pub(crate) mod depth;
-pub(crate) mod edit;
-pub(crate) mod evaluation_cycles;
-pub(crate) mod evaluation_work;
-pub(crate) mod nurbs;
-pub(crate) mod round_trip;
+pub mod admissibility;
+pub mod changes;
+pub mod codec;
+pub mod depth;
+pub mod design;
+pub mod design_root;
+pub mod document_read;
+pub mod edit;
+pub mod evaluation_cycles;
+pub mod evaluation_work;
+pub mod give_up;
+pub mod give_up_paths;
+pub mod integration;
+pub mod nurbs;
+pub mod pmi;
+pub mod presentation;
+pub mod process;
+pub mod round_trip;
+pub mod stand_ins;
+#[cfg(test)]
 pub(crate) mod sweep;
-pub(crate) mod wire;
+pub mod topology;
+pub mod vertex_tolerance;
+pub mod wire;
 
-pub(crate) fn with_depth_limit<T>(
+pub fn with_depth_limit<T>(
     depth: u64,
     run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
@@ -153,7 +149,7 @@ pub(crate) fn with_depth_limit<T>(
     )
 }
 
-pub(crate) fn driven_parameter(id: ParameterId, scope: ProductDefinitionId) -> DesignParameter {
+pub fn driven_parameter(id: ParameterId, scope: ProductDefinitionId) -> DesignParameter {
     DesignParameter {
         id,
         scope,
@@ -174,7 +170,7 @@ pub(crate) fn driven_parameter(id: ParameterId, scope: ProductDefinitionId) -> D
     }
 }
 
-pub(crate) fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
+pub fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
     Feature {
         unstated: None,
         id,
@@ -193,7 +189,7 @@ pub(crate) fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Featur
     }
 }
 
-pub(crate) fn root_file_source() -> crate::document::SourceMeta {
+pub fn root_file_source() -> crate::document::SourceMeta {
     crate::document::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("test:root"),
@@ -202,9 +198,7 @@ pub(crate) fn root_file_source() -> crate::document::SourceMeta {
     )
 }
 
-pub(crate) fn on_a_default_thread<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> T {
+pub fn on_a_default_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
         .stack_size(2 << 20)
         .spawn(work)
@@ -213,7 +207,7 @@ pub(crate) fn on_a_default_thread<T: Send + 'static>(
         .unwrap()
 }
 
-pub(crate) fn xy_plane_at(origin: crate::math::Point3) -> SolvedSurfaceGeometry {
+pub fn xy_plane_at(origin: crate::math::Point3) -> SolvedSurfaceGeometry {
     SolvedSurfaceGeometry::Plane(
         crate::geometry::analytic::PlaneSurface::try_new(
             origin,
@@ -224,7 +218,7 @@ pub(crate) fn xy_plane_at(origin: crate::math::Point3) -> SolvedSurfaceGeometry 
     )
 }
 
-pub(crate) fn xy_circle(radius: f64) -> crate::geometry::SolvedCurveGeometry {
+pub fn xy_circle(radius: f64) -> crate::geometry::SolvedCurveGeometry {
     crate::geometry::SolvedCurveGeometry::Circle(
         crate::geometry::analytic::CircleCurve::try_new(
             crate::math::Point3::new(0.0, 0.0, 0.0),
@@ -236,7 +230,7 @@ pub(crate) fn xy_circle(radius: f64) -> crate::geometry::SolvedCurveGeometry {
     )
 }
 
-pub(crate) fn xy_ellipse(
+pub fn xy_ellipse(
     origin: crate::math::Point3,
     major: f64,
     minor: f64,
@@ -253,7 +247,7 @@ pub(crate) fn xy_ellipse(
     )
 }
 
-pub(crate) fn translate(x: f64, y: f64, z: f64) -> crate::transform::Transform {
+pub fn translate(x: f64, y: f64, z: f64) -> crate::transform::Transform {
     crate::transform::Transform::affine([
         [1.0, 0.0, 0.0, x],
         [0.0, 1.0, 0.0, y],
@@ -262,7 +256,7 @@ pub(crate) fn translate(x: f64, y: f64, z: f64) -> crate::transform::Transform {
     .expect("finite translation")
 }
 
-pub(crate) fn quarter_turn_z(x: f64, y: f64, z: f64) -> crate::transform::Transform {
+pub fn quarter_turn_z(x: f64, y: f64, z: f64) -> crate::transform::Transform {
     crate::transform::Transform::affine([
         [0.0, -1.0, 0.0, x],
         [1.0, 0.0, 0.0, y],

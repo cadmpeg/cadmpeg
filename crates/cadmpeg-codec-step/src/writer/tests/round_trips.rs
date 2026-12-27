@@ -1353,7 +1353,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     ir.geometry.shells[0].add_wire_edge(second.id.clone());
     ir.geometry.edges.push(second);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    assert!(cadmpeg_ir::validate_neutral(&ir)
+    assert!(cadmpeg_check::validate::validate_neutral(&ir)
         .expect("neutral validation")
         .is_ok());
     let output = written_step(&ir, StepSchema::Ap242Edition3).0;
@@ -1363,7 +1363,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     assert_eq!(exchange.entities("CONNECTED_EDGE_SET").count(), 2);
     let decoded = decode_source(output);
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validation")
         .is_ok());
 }
