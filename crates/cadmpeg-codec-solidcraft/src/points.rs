@@ -224,15 +224,13 @@ pub(crate) fn clouds<'a>(
             Vec::new()
         });
         ir.model.point_clouds.push(PointCloud {
-            id: PointCloudId::compose(&namespace, IdentityKey::encode_segment(&key)),
-            definition: root.clone(),
             name: NonBlankString::new(name),
-            color: None,
-            visible: None,
             positions,
-            normals: Vec::new(),
             colors,
-            channels: Vec::new(),
+            ..PointCloud::new(
+                PointCloudId::compose(&namespace, IdentityKey::encode_segment(&key)),
+                root.clone(),
+            )
         });
         outcome.read_blob(record, "points_blob");
     }

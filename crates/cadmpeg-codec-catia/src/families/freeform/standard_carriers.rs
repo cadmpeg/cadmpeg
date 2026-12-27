@@ -352,11 +352,10 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                     )?;
                     ctx.charge_entities(1, "admit CATIA journal offset support")?;
                     new_surfaces.push(Surface {
-                        id: id.clone(),
-                        geometry: SurfaceGeometry::Solved(base_geom.clone()),
                         source_object: base_tag.and_then(|t| {
                             crate::assemble::cgm_source_key("carrier", format_args!("{t:06x}")).ok()
                         }),
+                        ..Surface::new(id.clone(), SurfaceGeometry::Solved(base_geom.clone()))
                     });
                     supports.push((base_geom, id.clone()));
                     id
@@ -432,12 +431,13 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                 ];
                 ctx.charge_entities(1, "admit CATIA journal extrusion directrix")?;
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: directrix_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
                     source_object: directrix_tag.and_then(|t| {
                         crate::assemble::cgm_source_key("carrier", format_args!("{t:06x}")).ok()
                     }),
+                    ..Curve::new(
+                        directrix_id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
+                    )
                 });
                 let construction = crate::resource::compose_index_id(
                     &cadmpeg_ir::identity_namespace!(
