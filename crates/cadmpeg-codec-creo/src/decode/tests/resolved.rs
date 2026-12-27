@@ -252,5 +252,7 @@ fn decode_handles_solver_variable_rows_exceeding_declared_count() {
         ),
         1
     );
-    assert!(!result.report().losses.is_empty());
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::CreoLossCode::SectionSolverVariableCountExceeded.kind()
+    }));
 }

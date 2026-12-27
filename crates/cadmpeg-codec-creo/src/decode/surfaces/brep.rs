@@ -5431,9 +5431,6 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
             &crate::identity::VISIBGEOM_SURFACE,
             pair.surface_id,
         )?;
-        if source_carriers.holds_surface(&id) {
-            continue;
-        }
         let Some(cylinder_surface) = super::stated_carrier(
             losses,
             crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
@@ -5447,7 +5444,7 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
         ) else {
             continue;
         };
-        source_carriers.admit_row_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
@@ -5459,7 +5456,9 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
                 tag: "fc05_cap_pair_cylinder",
                 object: format_args!("VisibGeom:{}", pair.surface_id),
             },
-        )?;
+        )? {
+            continue;
+        }
         for crate::curve::Fc05CapEdge {
             curve_id,
             cap_plane_id,

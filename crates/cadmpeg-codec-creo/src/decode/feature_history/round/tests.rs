@@ -112,5 +112,69 @@ fn round_constant_radius_keeps_stated_dimension_when_cylinder_disagrees() {
         super::round_constant_radius(ctx, &scan, &ir, &carriers, 50)
     })
     .expect("round radius");
+    let second = crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(ctx, &scan, &ir, &carriers, 50)
+    })
+    .expect("second round radius call");
     assert_eq!(radius, Some(2.0));
+    assert_eq!(second, Some(2.0));
+    let losses = carriers.take_losses();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.kind()
+    );
+}
+
+#[test]
+fn round_constant_radius_keeps_direct_radius_when_placed_cylinder_disagrees() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.push(crate::test_support::surface_row(
+        1,
+        crate::surface::SurfaceKind::Cylinder,
+        51,
+        0,
+    ));
+    let mut payload = vec![7, 0x24, 4, 0x01, 0, 0, 0xeb, 0xba, 0x01, 0x00, 0x00];
+    payload.extend_from_slice(&[0x2f, 0, 0, 0x12, 0x2f, 0x18, 0]);
+    payload.extend_from_slice(&[0x2f, 0, 0, 0x2f, 0x10, 0, 0x2f, 0x10, 0]);
+    payload.extend_from_slice(&[0x2f, 0x18, 0, 0x2f, 0x10, 0, 0x2f, 0x1c, 0, 0xe3]);
+    let mut params =
+        crate::decode::with_service_context(|ctx| crate::surface::parameter_records(ctx, &payload))
+            .expect("parse type24 round parameter record")
+            .into_iter()
+            .next()
+            .expect("type24 round parameter record");
+    params.surface_id = 1;
+    params.offset = 0;
+    scan.surfaces.parameters.push(params);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry
+        .surfaces
+        .push(crate::test_support::model_surface(
+            1,
+            crate::test_support::cylinder_geometry(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                3.0,
+            ),
+        ));
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let radius = crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(ctx, &scan, &ir, &carriers, 51)
+    })
+    .expect("round radius");
+    let second = crate::decode::with_service_context(|ctx| {
+        super::round_constant_radius(ctx, &scan, &ir, &carriers, 51)
+    })
+    .expect("second round radius call");
+    assert_eq!(radius, Some(2.0));
+    assert_eq!(second, Some(2.0));
+    let losses = carriers.take_losses();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.kind()
+    );
 }

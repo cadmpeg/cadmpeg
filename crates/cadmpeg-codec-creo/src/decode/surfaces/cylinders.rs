@@ -1221,6 +1221,7 @@ pub(in super::super) fn transfer_positional_cylinders(
                 ctx,
                 surface,
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
+                "positional_cylinder_frame_reconciled",
             )?;
             annotate(
                 annotations,
@@ -1267,7 +1268,12 @@ pub(in super::super) fn transfer_positional_cylinders(
             .iter_mut()
             .find(|surface| surface.id == id)
         {
-            source_carriers.replace_surface_geometry(ctx, surface, geometry)?;
+            source_carriers.replace_surface_geometry(
+                ctx,
+                surface,
+                geometry,
+                "named_first_row_cylinder",
+            )?;
             continue;
         }
         source_carriers.admit_row_surface(

@@ -381,18 +381,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 &crate::identity::FEATURE_REVOLUTION_CONSTRUCTION,
                 format_args!("{feature_id}:{suffix}"),
             )?;
-            if source_carriers.holds_surface(&surface_id) {
-                continue;
-            }
-            annotate(
-                annotations,
-                &procedural_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "revolution_surface_construction",
-                Exactness::Derived,
-            )?;
-            source_carriers.admit_row_surface(
+            if !source_carriers.admit_row_surface(
                 ctx,
                 ir,
                 annotations,
@@ -404,6 +393,16 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     tag: "evaluated_revolution_surface",
                     object: format_args!("VisibGeom:{native_surface}"),
                 },
+            )? {
+                continue;
+            }
+            annotate(
+                annotations,
+                &procedural_id,
+                "FeatDefs",
+                cadmpeg_core::decode::u64_from_index(spline.offset),
+                "revolution_surface_construction",
+                Exactness::Derived,
             )?;
             source_carriers.admit_procedural_surface(
                 ir,

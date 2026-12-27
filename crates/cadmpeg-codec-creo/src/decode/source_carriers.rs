@@ -34,24 +34,44 @@ use crate::uniqueness::exactly_one;
 /// The stored record that a carrier comes from.
 const EPS_CARRIER_AGREEMENT: f64 = 1.0e-9;
 
-fn close_point(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> bool {
-    let scale = [a.x, a.y, a.z, b.x, b.y, b.z]
+fn point_scale(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> f64 {
+    [a.x, a.y, a.z, b.x, b.y, b.z]
         .into_iter()
         .map(f64::abs)
-        .fold(1.0, f64::max);
+        .fold(1.0, f64::max)
+}
+
+fn axis_dot(a: cadmpeg_ir::units::UnitVector3, b: cadmpeg_ir::units::UnitVector3) -> f64 {
+    let [ax, ay, az] = <[f64; 3]>::from(*a.as_raw());
+    let [bx, by, bz] = <[f64; 3]>::from(*b.as_raw());
+    ax * bx + ay * by + az * bz
+}
+
+fn close_point(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> bool {
+    let scale = point_scale(a, b);
     (a.x - b.x).abs() <= EPS_CARRIER_AGREEMENT * scale
         && (a.y - b.y).abs() <= EPS_CARRIER_AGREEMENT * scale
         && (a.z - b.z).abs() <= EPS_CARRIER_AGREEMENT * scale
 }
 
 fn close_dir(a: cadmpeg_ir::units::UnitVector3, b: cadmpeg_ir::units::UnitVector3) -> bool {
-    let [ax, ay, az] = <[f64; 3]>::from(*a.as_raw());
-    let [bx, by, bz] = <[f64; 3]>::from(*b.as_raw());
-    (ax * bx + ay * by + az * bz).abs() >= 1.0 - EPS_CARRIER_AGREEMENT
+    axis_dot(a, b).abs() >= 1.0 - EPS_CARRIER_AGREEMENT
 }
 
 fn close_len(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS_CARRIER_AGREEMENT * a.abs().max(b.abs()).max(1.0)
+}
+
+fn axial_offset_and_radial_distance(
+    origin: cadmpeg_ir::math::Point3,
+    axis: cadmpeg_ir::units::UnitVector3,
+    point: cadmpeg_ir::math::Point3,
+) -> (f64, f64) {
+    let [ax, ay, az] = <[f64; 3]>::from(*axis.as_raw());
+    let [dx, dy, dz] = [point.x - origin.x, point.y - origin.y, point.z - origin.z];
+    let along = dx * ax + dy * ay + dz * az;
+    let [px, py, pz] = [dx - along * ax, dy - along * ay, dz - along * az];
+    (along, (px * px + py * py + pz * pz).sqrt())
 }
 
 fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -> bool {
@@ -60,15 +80,55 @@ fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(a)),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(b)),
         ) => {
-            close_point(*a.origin(), *b.origin()) && close_dir(*a.frame().axis(), *b.frame().axis())
+            if !close_dir(*a.frame().axis(), *b.frame().axis()) {
+                return false;
+            }
+            let (distance, _) =
+                axial_offset_and_radial_distance(*a.origin(), *a.frame().axis(), *b.origin());
+            distance.abs() <= EPS_CARRIER_AGREEMENT * point_scale(*a.origin(), *b.origin())
         }
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(a)),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(b)),
         ) => {
-            close_point(*a.origin(), *b.origin())
-                && close_dir(*a.frame().axis(), *b.frame().axis())
-                && close_len(a.radius().get(), b.radius().get())
+            if !close_dir(*a.frame().axis(), *b.frame().axis())
+                || !close_len(a.radius().get(), b.radius().get())
+            {
+                return false;
+            }
+            let (_, radial) =
+                axial_offset_and_radial_distance(*a.origin(), *a.frame().axis(), *b.origin());
+            radial <= EPS_CARRIER_AGREEMENT * point_scale(*a.origin(), *b.origin())
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(b)),
+        ) => {
+            let dot = axis_dot(*a.frame().axis(), *b.frame().axis());
+            if dot.abs() < 1.0 - EPS_CARRIER_AGREEMENT {
+                return false;
+            }
+            let b_angle = if dot < 0.0 {
+                -b.half_angle().get()
+            } else {
+                b.half_angle().get()
+            };
+            if !close_len(a.half_angle().get(), b_angle)
+                || !close_len(a.ratio().get(), b.ratio().get())
+            {
+                return false;
+            }
+            let (along, radial) = axial_offset_and_radial_distance(
+                a.origin().get(),
+                *a.frame().axis(),
+                b.origin().get(),
+            );
+            let scale = point_scale(a.origin().get(), b.origin().get());
+            radial <= EPS_CARRIER_AGREEMENT * scale
+                && close_len(
+                    a.radius().get() + along * a.half_angle().get().tan(),
+                    b.radius().get(),
+                )
         }
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(a)),
@@ -126,6 +186,7 @@ pub(super) struct SourceUnitCarriers {
     procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex,
     length_scale_mm: Option<PositiveReal>,
     surfaces: BTreeMap<SurfaceId, SurfaceGeometry>,
+    surface_indices: BTreeMap<SurfaceId, usize>,
     row_surface_tags: BTreeMap<SurfaceId, &'static str>,
     topology_bound_planes: BTreeSet<SurfaceId>,
     prototype_planes: BTreeSet<SurfaceId>,
@@ -138,6 +199,7 @@ pub(super) struct SourceUnitCarriers {
     body_prefix: (usize, bool),
     nonvisible_plane_frames:
         RefCell<Option<BTreeMap<u32, super::surfaces::prototypes::PrototypeLocalFrame>>>,
+    warned_round_features: RefCell<BTreeSet<u32>>,
     pending_losses: RefCell<Vec<cadmpeg_ir::report::loss::LossNote>>,
 }
 
@@ -147,6 +209,7 @@ impl SourceUnitCarriers {
             procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex::default(),
             length_scale_mm: length_scale_mm.filter(|scale| scale.get() != 1.0),
             surfaces: BTreeMap::new(),
+            surface_indices: BTreeMap::new(),
             row_surface_tags: BTreeMap::new(),
             topology_bound_planes: BTreeSet::new(),
             prototype_planes: BTreeSet::new(),
@@ -158,12 +221,19 @@ impl SourceUnitCarriers {
             features: Vec::new(),
             body_prefix: (0, false),
             nonvisible_plane_frames: RefCell::new(None),
+            warned_round_features: RefCell::new(BTreeSet::new()),
             pending_losses: RefCell::new(Vec::new()),
         }
     }
 
     pub(super) fn push_loss(&self, note: cadmpeg_ir::report::loss::LossNote) {
         self.pending_losses.borrow_mut().push(note);
+    }
+
+    pub(super) fn push_round_radius_assumed(&self, feature_id: u32, message: String) {
+        if self.warned_round_features.borrow_mut().insert(feature_id) {
+            self.push_loss(crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.note(message));
+        }
     }
 
     pub(super) fn take_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -231,8 +301,16 @@ impl SourceUnitCarriers {
     }
 
     pub(super) fn admit_feature(&mut self, mut feature: FeatureRecord) -> Result<(), CodecError> {
-        feature.operation = Operation::read(feature.operation, self.length_scale_mm)
-            .map_err(Self::unrepresentable_length)?;
+        let (operation, dropped) = Operation::read(feature.operation, self.length_scale_mm);
+        for field in dropped {
+            self.push_loss(
+                crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(format!(
+                    "Feature {} {field} overflows millimetres under the model length scale and was dropped",
+                    feature.id
+                )),
+            );
+        }
+        feature.operation = operation;
         self.features.push(feature);
         Ok(())
     }
@@ -305,11 +383,12 @@ impl SourceUnitCarriers {
     pub(super) fn admit_parameter(&mut self, mut parameter: Parameter) {
         parameter = match Parameter::read(parameter.clone(), self.length_scale_mm) {
             Ok(parameter) => parameter,
-            Err(_) => {
+            Err(overflow) => {
                 self.push_loss(crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(
                     format!(
-                        "Parameter {} length overflows millimetres under the model length scale and was dropped",
-                        parameter.id
+                        "Parameter {} length overflows millimetres ({}) and was dropped",
+                        parameter.id,
+                        overflow.reason()
                     ),
                 ));
                 parameter.reading = None;
@@ -404,8 +483,10 @@ impl SourceUnitCarriers {
             crate::decode::build::units::scale_surface_geometry(ctx, geometry, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
-        self.surfaces.insert(source_id, source_geometry);
+        self.surfaces.insert(source_id.clone(), source_geometry);
+        let index = ir.geometry.surfaces.len();
         ir.geometry.surfaces.push(surface);
+        self.surface_indices.insert(source_id, index);
         Ok(())
     }
 
@@ -441,11 +522,22 @@ impl SourceUnitCarriers {
                 if existing_tag == "first_instance_surface_prototype"
                     && record.tag != "first_instance_surface_prototype"
                 {
-                    if let Some(surface) = ir.geometry.surfaces.iter_mut().find(|s| s.id == id) {
+                    let surface_index = self
+                        .surface_indices
+                        .get(&id)
+                        .copied()
+                        .filter(|&index| {
+                            ir.geometry
+                                .surfaces
+                                .get(index)
+                                .is_some_and(|surface| surface.id == id)
+                        })
+                        .or_else(|| ir.geometry.surfaces.iter().position(|s| s.id == id));
+                    if let Some(index) = surface_index {
                         let source_object = record.annotated(annotations, &id, false)?;
+                        let surface = &mut ir.geometry.surfaces[index];
                         surface.source_object = Some(source_object);
-                        self.replace_surface_geometry(ctx, surface, geometry)?;
-                        self.row_surface_tags.insert(id.clone(), record.tag);
+                        self.replace_surface_geometry(ctx, surface, geometry, record.tag)?;
                         self.push_loss(crate::loss::CreoLossCode::SurfaceCarrierConflict.note(
                             format!(
                                 "Surface {id} replaced {existing_tag} with disagreeing {} carrier",
@@ -541,6 +633,7 @@ impl SourceUnitCarriers {
         ctx: &DecodeContext<'_>,
         surface: &mut Surface,
         mut geometry: SurfaceGeometry,
+        tag: &'static str,
     ) -> Result<(), CodecError> {
         let source_id =
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
@@ -554,6 +647,7 @@ impl SourceUnitCarriers {
             crate::decode::build::units::scale_surface_geometry(ctx, solved, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
+        self.row_surface_tags.insert(source_id.clone(), tag);
         self.surfaces.insert(source_id, source_geometry);
         surface.geometry = geometry;
         Ok(())
@@ -621,12 +715,18 @@ impl SourceUnitCarriers {
     fn scale_tolerance(
         &self,
         tolerance: &mut Option<cadmpeg_ir::scalar::PositiveLength>,
-    ) -> Result<(), CodecError> {
-        if let (Some(scale), Some(current)) = (self.length_scale_mm, tolerance) {
-            crate::decode::build::units::scale_positive_length(current, scale)
-                .map_err(Self::unrepresentable_length)?;
+        owner: impl std::fmt::Display,
+    ) {
+        if let (Some(scale), Some(current)) = (self.length_scale_mm, tolerance.as_mut()) {
+            if crate::decode::build::units::scale_positive_length_checked(current, scale).is_err() {
+                *tolerance = None;
+                self.push_loss(
+                    crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(format!(
+                        "{owner} tolerance overflows millimetres under the model length scale and was dropped"
+                    )),
+                );
+            }
         }
-        Ok(())
     }
 
     pub(super) fn admit_vertex(
@@ -634,7 +734,8 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         mut vertex: Vertex,
     ) -> Result<(), CodecError> {
-        self.scale_tolerance(&mut vertex.tolerance)?;
+        let id = vertex.id.clone();
+        self.scale_tolerance(&mut vertex.tolerance, format_args!("Vertex {id}"));
         ir.geometry.vertices.push(vertex);
         Ok(())
     }
@@ -643,7 +744,8 @@ impl SourceUnitCarriers {
     /// length unit.
     pub(super) fn widen_vertex(&self, vertex: &mut Vertex, gap: f64) -> Result<(), CodecError> {
         let mut widened = cadmpeg_ir::scalar::PositiveLength::new(gap);
-        self.scale_tolerance(&mut widened)?;
+        let id = vertex.id.clone();
+        self.scale_tolerance(&mut widened, format_args!("Vertex {id} widened"));
         if let Some(widened) = widened {
             if vertex
                 .tolerance
@@ -656,7 +758,8 @@ impl SourceUnitCarriers {
     }
 
     pub(super) fn admit_face(&self, ir: &mut CadIr, mut face: Face) -> Result<(), CodecError> {
-        self.scale_tolerance(&mut face.tolerance)?;
+        let id = face.id.clone();
+        self.scale_tolerance(&mut face.tolerance, format_args!("Face {id}"));
         ir.geometry.faces.push(face);
         Ok(())
     }
@@ -667,7 +770,8 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         mut edge: Edge,
     ) -> Result<(), CodecError> {
-        self.scale_tolerance(&mut edge.tolerance)?;
+        let id = edge.id.clone();
+        self.scale_tolerance(&mut edge.tolerance, format_args!("Edge {id}"));
         let source_range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
         if let (Some(scale), EdgeCarrier::Bounded(curve_id, interval)) =
             (self.length_scale_mm, &mut edge.carrier)
@@ -1085,9 +1189,9 @@ mod tests {
     }
 
     #[test]
-    fn feature_length_overflow_refuses_before_admission() {
+    fn feature_length_overflow_drops_value_and_charges_loss() {
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = carriers
+        carriers
             .admit_feature(record(
                 "1",
                 Operation::Round(crate::decode::operation::Round {
@@ -1095,9 +1199,163 @@ mod tests {
                     radius: Some(length(f64::MAX)),
                 }),
             ))
-            .expect_err("millimeter radius cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(carriers.features().is_empty());
+            .expect("overflow drops field instead of failing file");
+        assert_eq!(carriers.features().len(), 1);
+        assert!(matches!(
+            carriers.features()[0].operation,
+            Operation::Round(crate::decode::operation::Round { radius: None, .. })
+        ));
+        let losses = carriers.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::GeometryLengthScaleOverflow.kind()
+        );
+    }
+
+    #[test]
+    fn tolerance_overflow_drops_tolerance_and_charges_loss() {
+        let carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        let mut tolerance = Some(length(f64::MAX));
+        carriers.scale_tolerance(&mut tolerance, "vertex");
+        assert_eq!(tolerance, None);
+        let losses = carriers.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::GeometryLengthScaleOverflow.kind()
+        );
+    }
+
+    #[test]
+    fn surface_geometries_agree_ignores_station_offsets_and_cone_rounding() {
+        let plane = |x: f64, z: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(x, 0.0, z),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("plane"),
+            ))
+        };
+        assert!(super::surface_geometries_agree(
+            &plane(0.0, 5.0),
+            &plane(42.0, 5.0)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &plane(0.0, 5.0),
+            &plane(0.0, 6.0)
+        ));
+        let cylinder = |z: f64, r: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(1.0, 2.0, z),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    r,
+                )
+                .expect("cylinder"),
+            ))
+        };
+        assert!(super::surface_geometries_agree(
+            &cylinder(0.0, 3.0),
+            &cylinder(10.0, 3.0)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &cylinder(0.0, 3.0),
+            &cylinder(0.0, 4.0)
+        ));
+        let cone = |z: f64, radius: f64, half_angle: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+                cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                    1.0,
+                    half_angle,
+                )
+                .expect("cone"),
+            ))
+        };
+        assert!(super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone(0.0, 2.0 + 1.0e-15, 0.5 + 1.0e-15)
+        ));
+        assert!(super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone(4.0, 2.0 + 4.0 * 0.5_f64.tan(), 0.5)
+        ));
+        assert!(!super::surface_geometries_agree(
+            &cone(0.0, 2.0, 0.5),
+            &cone(0.0, 3.0, 0.5)
+        ));
+    }
+
+    #[test]
+    fn nonvisible_plane_frame_drains_refusal_loss_into_carriers() {
+        let mut novis_geom = b"srf_array\0\xf8\x01".to_vec();
+        novis_geom.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+        let proto_offset = novis_geom.len();
+        novis_geom.extend_from_slice(&[0x0f, 0xe3]);
+        novis_geom.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+        let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+            "nonvis-loss",
+            &[("NovisGeom", novis_geom)],
+        ));
+        scan.framing.layout = crate::container::Layout::Nd;
+        let section = scan
+            .framing
+            .sections
+            .iter()
+            .find(|section| section.name() == "NovisGeom")
+            .expect("NovisGeom section");
+        let section_offset = section.offset();
+        let payload = scan
+            .framing
+            .data
+            .get(section.offset()..section.end())
+            .expect("NovisGeom payload");
+        let (local_row, _) = crate::surface::counted_row_bounds(payload)
+            .into_iter()
+            .next()
+            .expect("counted row");
+        let row_offset = section_offset + local_row.offset;
+        let mut row =
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 4, row_offset);
+        row.offset = row_offset;
+        scan.surfaces.nonvisible_rows.push(row);
+        scan.surfaces
+            .nonvisible_prototype_records
+            .push(crate::surface::SurfacePrototypeRecord {
+                family: crate::surface::SurfacePrototypeFamily::Plane,
+                offset: section_offset + proto_offset,
+                parameters: vec![crate::surface::SurfaceNamedParameter {
+                    name: "local_sys".to_owned(),
+                    value: crate::surface::SurfaceNamedValue::Opaque(Vec::new()),
+                    body: vec![
+                        0xf9, 4, 3, 0x0f, 0x18, 0xe6, 0x0f, 0x18, 0x10, 0x18, 0x2f, 0, 0, 0x2f, 8,
+                        0, 0x2f, 0x10, 0, 0x18,
+                    ],
+                    value_offset: section_offset + proto_offset,
+                    offset: section_offset + proto_offset,
+                }],
+            });
+        let carriers = SourceUnitCarriers::default();
+        let frame = crate::decode::with_service_context(|ctx| {
+            carriers.nonvisible_plane_frame(ctx, &scan, 7)
+        })
+        .expect("nonvisible plane frame lookup");
+        assert!(frame.is_none());
+        let losses = carriers.take_losses();
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::PrototypeLocalSystemUnresolved.kind()
+            }),
+            "expected PrototypeLocalSystemUnresolved, got {:?}",
+            losses.iter().map(|l| &l.code).collect::<Vec<_>>()
+        );
     }
 
     #[test]

@@ -20,14 +20,34 @@ fn scale_point3(point: &mut Point3, scale: PositiveReal) {
     point.z *= scale.get();
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::decode) struct LengthScaleOverflow(&'static str);
+
+impl LengthScaleOverflow {
+    pub(in crate::decode) fn into_error(self) -> CodecError {
+        CodecError::malformed(self.0)
+    }
+
+    pub(in crate::decode) const fn reason(self) -> &'static str {
+        self.0
+    }
+}
+
+pub(in crate::decode) fn scale_finite_point3_checked(
+    point: &mut cadmpeg_ir::units::FinitePoint3,
+    scale: PositiveReal,
+) -> Result<(), LengthScaleOverflow> {
+    *point = point.scaled(scale).ok_or(LengthScaleOverflow(
+        "Creo scaled feature point must be finite",
+    ))?;
+    Ok(())
+}
+
 pub(in crate::decode) fn scale_finite_point3(
     point: &mut cadmpeg_ir::units::FinitePoint3,
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
-    *point = point
-        .scaled(scale)
-        .ok_or_else(|| CodecError::malformed("Creo scaled feature point must be finite"))?;
-    Ok(())
+    scale_finite_point3_checked(point, scale).map_err(LengthScaleOverflow::into_error)
 }
 
 fn scale_vector3(vector: &mut Vector3, scale: PositiveReal) {
@@ -36,12 +56,29 @@ fn scale_vector3(vector: &mut Vector3, scale: PositiveReal) {
     vector.z *= scale.get();
 }
 
+pub(in crate::decode) fn scale_length_checked(
+    length: &mut Length,
+    scale: PositiveReal,
+) -> Result<(), LengthScaleOverflow> {
+    *length = Length::new(length.get() * scale.get())
+        .ok_or(LengthScaleOverflow("Creo scaled length must be finite"))?;
+    Ok(())
+}
+
 pub(in crate::decode) fn scale_length(
     length: &mut Length,
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
-    *length = Length::new(length.get() * scale.get())
-        .ok_or_else(|| CodecError::malformed("Creo scaled length must be finite"))?;
+    scale_length_checked(length, scale).map_err(LengthScaleOverflow::into_error)
+}
+
+pub(in crate::decode) fn scale_positive_length_checked(
+    length: &mut cadmpeg_ir::scalar::PositiveLength,
+    scale: PositiveReal,
+) -> Result<(), LengthScaleOverflow> {
+    *length = cadmpeg_ir::scalar::PositiveLength::new(length.get() * scale.get()).ok_or(
+        LengthScaleOverflow("Creo scaled length must be positive and finite"),
+    )?;
     Ok(())
 }
 
@@ -49,8 +86,16 @@ pub(in crate::decode) fn scale_positive_length(
     length: &mut cadmpeg_ir::scalar::PositiveLength,
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
-    *length = cadmpeg_ir::scalar::PositiveLength::new(length.get() * scale.get())
-        .ok_or_else(|| CodecError::malformed("Creo scaled length must be positive and finite"))?;
+    scale_positive_length_checked(length, scale).map_err(LengthScaleOverflow::into_error)
+}
+
+pub(in crate::decode) fn scale_nonzero_length_checked(
+    length: &mut cadmpeg_ir::scalar::NonZeroLength,
+    scale: PositiveReal,
+) -> Result<(), LengthScaleOverflow> {
+    *length = cadmpeg_ir::scalar::NonZeroLength::new(length.get() * scale.get()).ok_or(
+        LengthScaleOverflow("Creo scaled length must be finite and nonzero"),
+    )?;
     Ok(())
 }
 
@@ -58,9 +103,7 @@ pub(in crate::decode) fn scale_nonzero_length(
     length: &mut cadmpeg_ir::scalar::NonZeroLength,
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
-    *length = cadmpeg_ir::scalar::NonZeroLength::new(length.get() * scale.get())
-        .ok_or_else(|| CodecError::malformed("Creo scaled length must be finite and nonzero"))?;
-    Ok(())
+    scale_nonzero_length_checked(length, scale).map_err(LengthScaleOverflow::into_error)
 }
 
 pub(in crate::decode) fn scale_surface_geometry(
