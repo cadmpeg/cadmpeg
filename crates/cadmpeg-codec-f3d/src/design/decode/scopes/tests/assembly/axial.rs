@@ -93,13 +93,11 @@ fn relation(bytes: &mut Vec<u8>, insert: u32, flags: [u8; 2]) {
     reference(bytes, insert);
 }
 
-/// Two inserts of one design carry one role. The operand takes the one whose
-/// relation has clear state flags.
-#[test]
-fn an_axial_operand_takes_the_active_one_of_several_inserts_of_its_role() {
-    let role = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-    let (operand, [assembly, origin]) = joint_with_a_root_origin(role);
-    let inserts = [200, 300].map(|record| {
+const ROLE: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+
+/// Two inserts of the role `role`, whose relations are the records after them.
+fn two_inserts(role: &str) -> [DesignParameterScope; 2] {
+    [200, 300].map(|record| {
         let mut scope = axial_test_component_scope(record, role);
         scope
             .try_edit(|draft| {
@@ -112,39 +110,82 @@ fn an_axial_operand_takes_the_active_one_of_several_inserts_of_its_role() {
             })
             .unwrap();
         scope
+    })
+}
+
+/// The record of the insert that the first operand of the joint `scopes[0]`
+/// takes, with the number of charged assumptions. The relations of the inserts
+/// 200 and 300 follow `operand` and have the state flags `flags`.
+fn bound(
+    operand: &[u8],
+    flags: [[u8; 2]; 2],
+    scopes: &mut [DesignParameterScope],
+) -> (Option<u32>, usize) {
+    let mut bytes = operand.to_vec();
+    for (insert, flags) in [200, 300].into_iter().zip(flags) {
+        relation(&mut bytes, insert, flags);
+    }
+    indexed_header(&mut bytes, *b"261", 301);
+    let mut losses = Vec::new();
+    bind_axial_assembly_operand_targets(
+        &bytes,
+        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
+        scopes,
+        &mut losses,
+    );
+    let selected = axial_targets(&scopes[0]).map(|[target, _]| match target {
+        DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
+            component_insert_scope_record_index,
+            ..
+        } => component_insert_scope_record_index,
+        DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin { .. } => {
+            panic!("the first operand must select a component insertion")
+        }
     });
+    let assumed = crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed.kind();
+    assert!(losses.iter().all(|loss| loss.code == assumed));
+    (selected, losses.len())
+}
+
+/// Two inserts of one design carry one role. The operand takes the one whose
+/// relation has clear state flags.
+#[test]
+fn an_axial_operand_takes_the_active_one_of_several_inserts_of_its_role() {
+    let (operand, [assembly, origin]) = joint_with_a_root_origin(ROLE);
     for (flags, expected) in [
         ([[0, 0], [1, 0]], Some(200)),
         ([[0, 1], [0, 0]], Some(300)),
         ([[0, 0], [0, 0]], None),
         ([[1, 0], [1, 0]], None),
     ] {
-        let mut bytes = operand.clone();
-        for (insert, flags) in [200, 300].into_iter().zip(flags) {
-            relation(&mut bytes, insert, flags);
-        }
-        indexed_header(&mut bytes, *b"261", 301);
-        let [first, second] = inserts.clone();
-        let mut scopes = vec![assembly.clone(), first, second, origin.clone()];
-        let mut losses = Vec::new();
-        bind_axial_assembly_operand_targets(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            &mut scopes,
-            &mut losses,
+        let [first, second] = two_inserts(ROLE);
+        let mut scopes = [assembly.clone(), first, second, origin.clone()];
+        assert_eq!(
+            bound(&operand, flags, &mut scopes),
+            (expected, usize::from(expected.is_some())),
+            "{flags:?}"
         );
-        let selected = axial_targets(&scopes[0]).map(|[target, _]| match target {
-            DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
-                component_insert_scope_record_index,
-                ..
-            } => component_insert_scope_record_index,
-            DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin { .. } => {
-                panic!("the first operand must select a component insertion")
-            }
-        });
-        assert_eq!(selected, expected, "{flags:?}");
-        let assumed = crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed.kind();
-        assert_eq!(losses.len(), usize::from(expected.is_some()));
-        assert!(losses.iter().all(|loss| loss.code == assumed));
+    }
+}
+
+/// The role of the insert 300 is not read, so a suppressed insert 200 that
+/// carries the role of the operand is an assumed target.
+#[test]
+fn an_inactive_insert_beside_one_without_a_read_role_is_an_assumed_operand() {
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    let (operand, [assembly, origin]) = joint_with_a_root_origin(ROLE);
+    for (state, read, assumed) in [([1, 0], false, 1), ([0, 0], false, 0), ([1, 0], true, 0)] {
+        let [first, mut second] = two_inserts(ROLE);
+        if read {
+            second = two_inserts("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")[1].clone();
+        } else if let DesignScopePayloadMut::ComponentInsert(slot) = second.payload_mut() {
+            slot.construction = None;
+        }
+        let mut scopes = [assembly.clone(), first, second, origin.clone()];
+        assert_eq!(
+            bound(&operand, [state, [0, 0]], &mut scopes),
+            (Some(200), assumed),
+            "{state:?} {read}"
+        );
     }
 }

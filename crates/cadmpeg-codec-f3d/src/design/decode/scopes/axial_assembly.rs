@@ -223,7 +223,7 @@ pub(super) fn bind_axial_assembly_operand_targets(
         };
         if first_chosen || second_chosen {
             losses.push(F3dLossCode::AssemblyConnectorOperandsAssumed.note(format!(
-                "{}: several Component Inserts carry the role of a joint operand; the operand is assumed to be the occurrence of the one that is neither suppressed nor rolled back (open item DR-4567)",
+                "{}: the role of a joint operand does not decide its Component Insert; the operand is assumed to be the occurrence of the one insert that carries the role or, of several, of the one that is neither suppressed nor rolled back (open item DR-4567)",
                 scope.id
             )));
         }
@@ -264,8 +264,15 @@ struct ExactIndexedRecordPair {
     paired_byte_offset: usize,
 }
 
-/// The target of one operand of `assembly`, with whether it is the one active
-/// insert among several of its role.
+/// Whether `scope` is a Component Insert whose role is not read.
+fn carries_unread_role(scope: &DesignParameterScope) -> bool {
+    scope.kind() == scope::DesignFeatureKind::ComponentInsert
+        && scope.component_insert_construction().is_none()
+}
+
+/// The target of one operand of `assembly`, with whether it is assumed: it is
+/// the one active insert among several of its role, or an insert that is not
+/// active beside one whose role is not read.
 fn exact_assembly_axial_operand_target(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -288,10 +295,15 @@ fn exact_assembly_axial_operand_target(
                         })
             };
             let inserts = || scopes.iter().filter(carries_role);
-            let component_insert = sole(inserts()).or_else(|| {
+            let active =
+                |insert: &DesignParameterScope| component_insert_is_active(bytes, records, insert);
+            let component_insert = if let Some(insert) = sole(inserts()) {
+                chosen = scopes.iter().any(carries_unread_role) && !active(insert);
+                insert
+            } else {
                 chosen = true;
-                sole(inserts().filter(|insert| component_insert_is_active(bytes, records, insert)))
-            })?;
+                sole(inserts().filter(|insert| active(insert)))?
+            };
             Some(
                 DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
                     component_insert_scope_record_index: component_insert.record_index,
