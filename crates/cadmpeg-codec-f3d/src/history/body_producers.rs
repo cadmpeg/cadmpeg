@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::scope_graph::ScopeHistoryGraph;
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, scope_state_pair,
 };
@@ -744,9 +744,9 @@ pub(super) fn combine_recipe_family_tool_slots(
         ));
     }
 
-    let mut selected = BTreeSet::new();
+    let mut selected = FastSet::default();
     for family in families.into_values() {
-        let mut exact = BTreeSet::new();
+        let mut exact = FastSet::default();
         for body in family.iter().filter_map(|(_, body, _)| *body) {
             exact.insert(body);
         }
@@ -759,7 +759,7 @@ pub(super) fn combine_recipe_family_tool_slots(
             }
             continue;
         }
-        let mut selectors = BTreeSet::new();
+        let mut selectors = FastSet::default();
         for (selector, _, _) in &family {
             selectors.insert(*selector);
         }
@@ -774,7 +774,7 @@ pub(super) fn combine_recipe_family_tool_slots(
             .map(|(_, _, candidates)| candidates)
             .filter(|candidates| !candidates.is_empty());
         let candidate_slice = required!(candidate_sets.next());
-        let mut candidates = BTreeSet::new();
+        let mut candidates = FastSet::default();
         for candidate in *candidate_slice {
             candidates.insert(*candidate);
         }
@@ -795,7 +795,9 @@ pub(super) fn combine_recipe_family_tool_slots(
     if selected.len() != tool_record_indices.len() || selected.contains(&target_body) {
         return None;
     }
-    Some(selected.into_iter().collect::<Vec<_>>())
+    let mut out: Vec<i64> = selected.into_iter().collect();
+    out.sort_unstable();
+    Some(out)
 }
 
 pub(super) fn singleton_revised_input_body_across_state_chain(
@@ -804,7 +806,7 @@ pub(super) fn singleton_revised_input_body_across_state_chain(
     previous_state_id: i64,
 ) -> Option<i64> {
     let interval = history.interval(state, previous_state_id)?;
-    let mut revised = BTreeSet::new();
+    let mut revised = FastSet::default();
     for transition in interval.transitions() {
         for &body in transition
             .topology

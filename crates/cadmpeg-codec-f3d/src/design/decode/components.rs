@@ -12,7 +12,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use crate::container::ContainerScan;
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
 use crate::loss::named_records::NamedRecords;
-use crate::metastream::{next_indexed_record_offset, RecordIndex};
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets, RecordIndex};
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::{PropertyBlock, PropertyValue};
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
@@ -124,11 +124,12 @@ pub(crate) fn decode_component_occurrences(
             .iter()
             .map(|frame| (frame.start, frame.member_end))
             .collect::<std::collections::BTreeMap<_, _>>();
-        let mut admitted = admitted_stream_occurrences(
+        let offsets = scan.design_record_offsets(&entry.name)?;
+        let mut admitted = admitted_stream_occurrences_with_offsets(
             ctx,
             bytes,
             &entry.name,
-            &frame_ends,
+            (&frame_ends, Some(&offsets)),
             &source_entities,
             &primary,
             &typed_primary,
@@ -235,6 +236,7 @@ struct AdmittedOccurrences {
     superseded: NamedRecords,
 }
 
+#[cfg(test)]
 fn admitted_stream_occurrences(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -244,6 +246,30 @@ fn admitted_stream_occurrences(
     primary: &std::collections::BTreeSet<(u64, u64)>,
     typed_primary: &std::collections::BTreeSet<(u64, u64)>,
 ) -> Result<AdmittedOccurrences, CodecError> {
+    admitted_stream_occurrences_with_offsets(
+        ctx,
+        bytes,
+        stream,
+        (frame_ends, None),
+        source_entities,
+        primary,
+        typed_primary,
+    )
+}
+
+fn admitted_stream_occurrences_with_offsets(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    stream: &str,
+    framing: (
+        &std::collections::BTreeMap<usize, usize>,
+        Option<&IndexedRecordOffsets>,
+    ),
+    source_entities: &std::collections::BTreeSet<u64>,
+    primary: &std::collections::BTreeSet<(u64, u64)>,
+    typed_primary: &std::collections::BTreeSet<(u64, u64)>,
+) -> Result<AdmittedOccurrences, CodecError> {
+    let (frame_ends, offsets) = framing;
     let DiscoveredOccurrences {
         mut occurrences,
         ends,
@@ -252,6 +278,7 @@ fn admitted_stream_occurrences(
         bytes,
         &cadmpeg_f3d_native::ids::native_scope(stream),
         frame_ends,
+        offsets,
     );
     let frame = |occurrence: &DesignComponentOccurrence| {
         let start = usize::try_from(occurrence.byte_offset()).ok()?;
@@ -313,15 +340,20 @@ fn discover_occurrences(
     bytes: &[u8],
     scope: &str,
     frame_ends: &std::collections::BTreeMap<usize, usize>,
+    offsets: Option<&IndexedRecordOffsets>,
 ) -> DiscoveredOccurrences {
+    let next_offset = |pos: usize| match offsets {
+        Some(idx) => idx.next_offset(pos),
+        None => next_indexed_record_offset(bytes, pos),
+    };
     let mut occurrences = Vec::new();
     let mut ends = std::collections::BTreeMap::new();
     let mut at = 0;
-    while let Some(start) = next_indexed_record_offset(bytes, at) {
+    while let Some(start) = next_offset(at) {
         let end = frame_ends
             .get(&start)
             .copied()
-            .or_else(|| next_indexed_record_offset(bytes, start.checked_add(1)?));
+            .or_else(|| next_offset(start.checked_add(1)?));
         if let Some((occurrence, end)) = end.and_then(|end| {
             exact_component_occurrence_frame(bytes, start, end, scope)
                 .or_else(|| attributed_component_occurrence_frame(ctx, bytes, start, end, scope))

@@ -152,7 +152,7 @@ struct Indexes<'a> {
     recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
     ir: &'a CadIr,
     native: &'a native::F3dNative,
-    records_by_index: HashMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
+    records_by_index: FastMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
     recipes_by_id: FastMap<&'a str, &'a records::recipes::ConstructionRecipe>,
     parameters_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameter>,
     owners_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
@@ -235,7 +235,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
             .design_record_headers
             .iter()
             .map(|record| ((design_stream(&record.id), record.record_index), record))
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let recipes_by_id = if compacted_only {
             FastMap::default()
         } else {
