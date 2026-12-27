@@ -15,7 +15,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalEdge, AsmHistoricalEntityDelta, AsmHistoricalEnvelope, AsmHistoricalFaceSense,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -1400,13 +1400,16 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
         y: [0.0, 0.4],
         ..block(11, [1.0, 2.0], -1.0, 0.5)
     }]);
-    let faces = AsmHistoricalEntityDelta {
-        inserted: after.faces.to_vec(),
-        deleted: before.faces.to_vec(),
-        updated: Vec::new(),
+    let delta = AsmHistoricalTopologyDelta {
+        faces: AsmHistoricalEntityDelta {
+            inserted: after.faces.to_vec(),
+            deleted: before.faces.to_vec(),
+            updated: Vec::new(),
+        },
+        ..Default::default()
     };
     let frame = PlaneFrame::of_sketch(&sketch());
-    let change = Change::of(&frame, [&before, &after], &faces, false, TOLERANCE).unwrap();
+    let change = Change::of(&frame, [&before, &after], &delta, false, TOLERANCE).unwrap();
     let cut = DesignExtrudeOperation::Cut;
     let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
     let work = ProfileGeometryWork::new();
