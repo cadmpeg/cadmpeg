@@ -74,8 +74,6 @@ use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
-const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
-
 fn along_line(
     input: &mut ConstructionInput,
     selection: &ReadSelection,
