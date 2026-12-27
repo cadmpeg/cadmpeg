@@ -1106,7 +1106,7 @@ fn a_record_outside_the_result_charges_no_form_of_the_result() {
     for arc in [1_u32, 1] {
         circle.extend_from_slice(&arc.to_le_bytes());
     }
-    for value in [2.0, 0.0, 1.0, 0.0] {
+    for value in [2.0, 0.0, 1.0, 1.0] {
         circle.extend_from_slice(&le_f64(value));
     }
     append_e5_record(&mut stream, 0x97, 130, &circle);
