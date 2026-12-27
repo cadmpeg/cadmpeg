@@ -155,12 +155,7 @@ fn append_oriented_wire_curve(
     )?;
     annotations.derived(&curve_id, "geometry")?;
     admission.charge()?;
-    let mut curve = Curve {
-        parameter_range: None,
-        id: curve_id,
-        geometry,
-        source_object: None,
-    };
+    let mut curve = Curve::new(curve_id, geometry);
     let Some(procedural) = procedural else {
         ir.geometry.curves.push(curve);
         return Ok(());
@@ -331,9 +326,8 @@ fn transfer_closed_wire_loops(
                     .push(Point::new(point_id.clone(), start, None));
                 admission.charge()?;
                 ir.geometry.vertices.push(Vertex {
-                    id: vertex_id.clone(),
-                    point: point_id,
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
+                    ..Vertex::new(vertex_id.clone(), point_id)
                 });
                 vertex_ids.push(vertex_id);
                 counts.points += 1;
@@ -578,14 +572,16 @@ fn transfer_closed_wire_loops(
                 annotations.derived(&edge_id, "ends.end")?;
                 admission.charge()?;
                 ir.geometry.edges.push(Edge {
-                    id: edge_id.clone(),
-                    carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), param_range)
-                        .map_err(cadmpeg_core::CodecError::malformed)?,
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                         vertex_ids[index].clone(),
                         vertex_ids[(index + 1) % member_count].clone(),
                     )),
                     tolerance: Some(ZERO_ENTITY_WIRE_TOLERANCE),
+                    ..Edge::new(
+                        edge_id.clone(),
+                        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), param_range)
+                            .map_err(cadmpeg_core::CodecError::malformed)?,
+                    )
                 });
                 if param_range.is_some() {
                     annotations.derived(&edge_id, "carrier.param_range")?;
@@ -824,11 +820,7 @@ pub(in crate::families) fn try_decode_zero_entity(
         if let Err(error) = admission.charge() {
             return Some(Err(error));
         }
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: surface.geometry,
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(id.clone(), surface.geometry));
         surface_ids_by_position.insert(surface.pos, id);
     }
 
@@ -852,12 +844,7 @@ pub(in crate::families) fn try_decode_zero_entity(
                 if let Err(error) = admission.charge() {
                     return Some(Err(error));
                 }
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry,
-                    source_object: None,
-                });
+                ir.geometry.curves.push(Curve::new(curve_id.clone(), geometry));
                 support_curve_ids.insert(support.record_ordinal, curve_id);
                 transferred_support_curves += 1;
                 continue;
@@ -912,14 +899,8 @@ pub(in crate::families) fn try_decode_zero_entity(
                         ProceduralCurveDefinition::SurfaceCurve {
                             family: SurfaceCurveFamily::Parametric {
                                 context: IntcurveSupportContext::without_discontinuities([
-                                        IntcurveSupportSide {
-                                            surface: Some(surface.clone()),
-                                            pcurve: Some(pcurve.into()),
-                                        },
-                                        IntcurveSupportSide {
-                                            surface: None,
-                                            pcurve: None,
-                                        },
+                                        IntcurveSupportSide { surface: Some(surface.clone()), pcurve: Some(pcurve.into()), ..IntcurveSupportSide::new() },
+                                        IntcurveSupportSide::new(),
                                     ], parameter_range)
                                 .ok()?,
                                 tail: None,
@@ -938,15 +919,10 @@ pub(in crate::families) fn try_decode_zero_entity(
             admitted!(annotate(&mut annotations, &construction_id, "zero_entity_a9_03", u64_from_index(support.pos), role, Exactness::Derived));
             admitted!(annotations.derived(&construction_id, "definition").map_err(cadmpeg_core::CodecError::from));
             admitted!(admission.charge());
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: curve_id.clone(),
-                geometry: CurveGeometry::Procedural {
+            ir.geometry.curves.push(Curve::new(curve_id.clone(), CurveGeometry::Procedural {
                     construction: construction_id.clone(),
                     cache: None,
-                },
-                source_object: None,
-            });
+                }));
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
             }
@@ -1225,12 +1201,7 @@ mod tests {
     }
 
     fn solved_curve(id: &str, geometry: SolvedCurveGeometry) -> Curve {
-        Curve {
-            parameter_range: None,
-            id: test_curve_id(id),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        }
+        Curve::new(test_curve_id(id), CurveGeometry::Solved(geometry))
     }
 
     fn line(origin: Point3, direction: Vector3) -> SolvedCurveGeometry {
@@ -1499,15 +1470,13 @@ mod tests {
             .unwrap(),
         );
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Procedural {
                 construction: construction_id.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry
             .add_procedural_curve(
                 &curve_id,

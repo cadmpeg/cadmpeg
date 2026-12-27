@@ -8,7 +8,6 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
@@ -28,8 +27,13 @@ const LENGTH_PER_MILLIMETRE: FiniteReal = match FiniteReal::new(1.0 / LEN_TO_MM)
 use crate::sab::{self, Record};
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
-use cadmpeg_ir::geometry::procedural_curves::CompoundComponent;
-use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail, SurfaceCurveFamily};
+use cadmpeg_ir::geometry::procedural_curves::{
+    CompoundComponent, IntersectionAsm, ProceduralCurveDefinition,
+};
+use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
+use cadmpeg_ir::geometry::surface_curves::{
+    CacheFirstCurveForm, ProjectionRole, ProjectionTail, SurfaceCurveFamily, SurfaceCurveTail,
+};
 use cadmpeg_ir::ids::CurveId;
 
 /// Framing and fixed-width write context for one ASM record stream.
@@ -725,12 +729,7 @@ impl AsmEditSet {
                 definition.tail(),
             ),
             ProceduralCurveDefinition::Intersection { context, asm, .. } => {
-                let Some(asm) = asm else {
-                    return Err(CodecError::Malformed(
-                        "intersection has no ASM record".into(),
-                    ));
-                };
-                patch_intersection_definition(fields, context, asm.discontinuity_flag)
+                patch_intersection_definition(fields, context, asm.as_ref())
             }
             ProceduralCurveDefinition::ThreeSurfaceIntersection(definition) => {
                 patch_three_surface_intersection_definition(
@@ -1156,8 +1155,15 @@ fn patch_two_sided_offset_definition(
 ) -> Result<(), CodecError> {
     let (_, stored) = crate::nurbs::proc_curve::embedded_two_sided_offset(fields.tokens())
         .ok_or_else(|| fields.missing("two-sided offset construction"))?;
-    patch_intcurve_context(fields, stored.context, context, "two-sided offset")?;
-    fields.boolean(stored.discontinuity_flag, discontinuity_flag)?;
+    let flag = Some(discontinuity_flag);
+    patch_intcurve_context(
+        fields,
+        stored.context,
+        context,
+        flag,
+        None,
+        "two-sided offset",
+    )?;
     fields.numbers(
         stored
             .offsets
@@ -1166,17 +1172,35 @@ fn patch_two_sided_offset_definition(
     )
 }
 
+/// Write an interval whose ends the record states or omits.
+fn patch_optional_range(
+    fields: &mut FieldWriter<'_>,
+    stored: [Option<usize>; 2],
+    range: [Option<f64>; 2],
+    what: &str,
+) -> Result<(), CodecError> {
+    let changed = stored.map(|end| end.is_some()) != range.map(|end| end.is_some());
+    refuse_shape_change(fields.record, what, changed)?;
+    fields.numbers(
+        stored
+            .into_iter()
+            .flatten()
+            .zip(range.into_iter().flatten()),
+    )
+}
+
+/// Write the interval, the discontinuities, the boolean after them and the
+/// cache-first integer of a support context.
 fn patch_intcurve_context(
     fields: &mut FieldWriter<'_>,
     stored: ContextFields,
     context: &IntcurveSupportContext,
+    discontinuity_flag: Option<bool>,
+    form: Option<CacheFirstCurveForm>,
     label: &str,
 ) -> Result<(), CodecError> {
-    let Some(lanes) = context.discontinuities() else {
-        return Err(CodecError::malformed(format_args!(
-            "{label} context states no discontinuities"
-        )));
-    };
+    let empty = [const { Vec::new() }; 3];
+    let lanes = context.discontinuities().unwrap_or(&empty);
     if stored
         .discontinuities
         .iter()
@@ -1187,17 +1211,56 @@ fn patch_intcurve_context(
             "{label} context is incomplete"
         )));
     }
+    let record = fields.record;
+    let range = context.parameter_range().endpoints();
+    for ((position, end), solved) in stored.parameter_range.into_iter().zip(range).zip(
+        stored
+            .solved_domain
+            .map_or([None; 2], |domain| domain.map(Some)),
+    ) {
+        let changed = position.is_none() && solved != Some(end);
+        refuse_shape_change(record, "solved range that the solved curve gives", changed)?;
+    }
+    let extension = match (stored.cache_first, form) {
+        (Some((mut before, position)), Some(form)) => {
+            let stated = stored.parameter_range.map(|end| end.is_some());
+            before.solved_range = std::array::from_fn(|end| stated[end].then_some(range[end]));
+            before.extension = form.extension;
+            if let (
+                RevisionCacheForm::SolvedCache { fit_tolerance },
+                RevisionCacheForm::SolvedCache {
+                    fit_tolerance: target,
+                },
+            ) = (&mut before.cache, &form.cache)
+            {
+                *fit_tolerance = *target;
+            }
+            refuse_shape_change(record, "cache-first form", before != form)?;
+            Some((position, form.extension))
+        }
+        (None, None) => None,
+        _ => return refuse_shape_change(record, "cache layout", true),
+    };
+    match (stored.discontinuity_flag, discontinuity_flag) {
+        (Some(position), Some(flag)) => fields.boolean(position, flag)?,
+        (None, None) => {}
+        _ => return refuse_shape_change(record, "discontinuity flag", true),
+    }
+    if let Some((position, extension)) = extension {
+        fields.integer(position, extension)?;
+    }
     fields.numbers(
         stored
             .parameter_range
             .into_iter()
-            .chain(stored.discontinuities.into_iter().flatten())
-            .zip(
-                context
-                    .parameter_range()
-                    .endpoints()
+            .zip(range)
+            .filter_map(|(position, end)| Some((position?, end)))
+            .chain(
+                stored
+                    .discontinuities
                     .into_iter()
-                    .chain(lanes.iter().flatten().map(|value| value.get())),
+                    .flatten()
+                    .zip(lanes.iter().flatten().map(|value| value.get())),
             ),
     )
 }
@@ -1208,13 +1271,22 @@ fn patch_surface_offset_definition(
 ) -> Result<(), CodecError> {
     let stored = crate::nurbs::proc_curve::surface_offset_fields(fields.tokens())
         .ok_or_else(|| fields.missing("surface-offset construction"))?;
+    let form = definition.cache_first();
+    let flag = *definition.discontinuity_flag();
     patch_intcurve_context(
         fields,
         stored.context,
         definition.context(),
+        (flag || form.is_none()).then_some(flag),
+        form.map(CacheFirstCurveForm::to_raw),
         "surface-offset",
     )?;
-    fields.boolean(stored.discontinuity_flag, *definition.discontinuity_flag())?;
+    patch_optional_range(
+        fields,
+        stored.base_endpoints,
+        FiniteReal::raw_optional(definition.base_endpoints()),
+        "base-curve endpoints",
+    )?;
     for (positions, range) in [
         (stored.base_u_range, definition.base_u_range()),
         (stored.base_v_range, definition.base_v_range()),
@@ -1234,11 +1306,11 @@ fn patch_spring_definition(
     definition: &SpringCurvePayload,
 ) -> Result<(), CodecError> {
     use cadmpeg_ir::geometry::surface_curves::SpringLayout;
-    let SpringLayout::ContextFirst {
-        discontinuity_flag, ..
-    } = definition.layout()
-    else {
-        return Err(fields.missing("context-first spring construction"));
+    let (flag, form) = match definition.layout() {
+        SpringLayout::ContextFirst {
+            discontinuity_flag, ..
+        } => (Some(*discontinuity_flag), None),
+        SpringLayout::CacheFirst { form, .. } => (None, Some(form.to_raw())),
     };
     let stored = crate::nurbs::proc_curve::spring_fields(fields.tokens())
         .ok_or_else(|| fields.missing("spring construction"))?;
@@ -1246,9 +1318,10 @@ fn patch_spring_definition(
         fields,
         stored.context,
         definition.support_context(),
+        flag,
+        form,
         "spring",
     )?;
-    fields.boolean(stored.discontinuity_flag, *discontinuity_flag)?;
     fields.integer(stored.direction, *definition.direction())
 }
 
@@ -1291,8 +1364,15 @@ fn patch_projection_definition(
             ))
         }
     };
-    patch_intcurve_context(fields, stored.context, context, "projection")?;
-    fields.boolean(stored.discontinuity_flag, discontinuity_flag)?;
+    let discontinuity_flag = Some(discontinuity_flag);
+    patch_intcurve_context(
+        fields,
+        stored.context,
+        context,
+        discontinuity_flag,
+        None,
+        "projection",
+    )?;
     fields.boolean(flag_field, flag)?;
     let Some((bounds, role_field, role)) = range else {
         return Ok(());
@@ -1310,12 +1390,18 @@ fn patch_projection_definition(
 fn patch_intersection_definition(
     fields: &mut FieldWriter<'_>,
     context: &IntcurveSupportContext,
-    discontinuity_flag: bool,
+    asm: Option<&IntersectionAsm>,
 ) -> Result<(), CodecError> {
     let stored = crate::nurbs::proc_curve::intersection_fields(fields.tokens())
         .ok_or_else(|| fields.missing("intersection construction"))?;
-    patch_intcurve_context(fields, stored.context, context, "intersection")?;
-    fields.boolean(stored.discontinuity_flag, discontinuity_flag)
+    let (flag, form) = match asm {
+        Some(IntersectionAsm::DiscontinuityFlag(discontinuity_flag)) => {
+            (Some(*discontinuity_flag), None)
+        }
+        Some(IntersectionAsm::CacheFirst(form)) => (None, Some(form.to_raw())),
+        None => (None, None),
+    };
+    patch_intcurve_context(fields, stored, context, flag, form, "intersection")
 }
 
 fn patch_three_surface_intersection_definition(
@@ -1330,6 +1416,8 @@ fn patch_three_surface_intersection_definition(
         fields,
         stored.context,
         context,
+        None,
+        None,
         "three-surface intersection",
     )?;
     fields.integer(stored.selector, selector)
@@ -1342,7 +1430,15 @@ fn patch_surface_curve_definition(
     let (_, stored) = crate::nurbs::proc_curve::surface_curve_fields(fields.tokens())
         .filter(|(kind, _)| *kind == family.kind())
         .ok_or_else(|| fields.missing("surface-curve construction"))?;
-    patch_intcurve_context(fields, stored, family.context(), "surface-curve")
+    let form = family.cache_first().map(SurfaceCurveTail::to_raw);
+    patch_intcurve_context(
+        fields,
+        stored,
+        family.context(),
+        None,
+        form,
+        "surface-curve",
+    )
 }
 
 fn patch_silhouette_definition(
@@ -1845,6 +1941,62 @@ mod tests {
         );
         let found = edits.record(2).expect("record of the index");
         assert_eq!(found.tokens.as_slice(), [Token::Long(9)]);
+    }
+
+    #[test]
+    fn an_edit_of_an_unstamped_intersection_writes_only_the_bounds_that_it_states() {
+        use crate::sab::Record;
+        use crate::test_support::sab::{token_bytes, tokens};
+        use cadmpeg_core::CodecError;
+        use cadmpeg_ir::geometry::intersection_curves::{
+            IntcurveSupportContext, IntcurveSupportSide,
+        };
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+
+        let width = RefWidth::Four;
+        let text = |low: &str| {
+            format!(
+                "F {{ surfintcur nubs L1 E0 L2 0. L1 1. L1 0. 0. 0. 1. 0. 0. 0.001 \
+                 null_surface null_surface nullbs nullbs T {low} F }}"
+            )
+        };
+        let stored = token_bytes(&tokens(&text("0.")), width);
+        let record = Record {
+            index: 1,
+            name: "intcurve-curve".into(),
+            tokens: tokens(&text("0.")).into(),
+            offset: 0,
+            len: stored.len(),
+        };
+        let edits = AsmEditSet::from_framed(vec![record.clone()], width);
+        let patched = |range| {
+            let context = IntcurveSupportContext::try_new(
+                std::array::from_fn(|_| IntcurveSupportSide {
+                    surface: None,
+                    pcurve: None,
+                }),
+                range,
+                std::array::from_fn(|_| Vec::new()),
+            )
+            .expect("an ordered interval");
+            let definition = ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: None,
+            };
+            let mut bytes = stored.clone();
+            edits
+                .patch_procedural_curve_definition(&mut bytes, &record, &definition)
+                .map(|()| bytes)
+        };
+        assert_eq!(
+            patched([0.25, 1.0]).expect("an edit of the stated end"),
+            token_bytes(&tokens(&text("0.25")), width)
+        );
+        assert!(matches!(
+            patched([0.25, 0.75]),
+            Err(CodecError::NotImplemented(_))
+        ));
     }
 
     #[test]

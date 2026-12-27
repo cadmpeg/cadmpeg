@@ -483,7 +483,6 @@ impl Walk<'_, '_> {
             feature_id,
             record.get("component").and_then(Value::as_u64).unwrap_or(0),
             Feature {
-                id: make::feature_id(&key),
                 name: record
                     .get("name")
                     .and_then(Value::as_str)
@@ -493,17 +492,7 @@ impl Walk<'_, '_> {
                     .get("suppressed")
                     .and_then(Value::as_bool)
                     .map(Dimension::Literal),
-                definition: FeatureDefinition {
-                    operation,
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                ..Feature::new(make::feature_id(&key), FeatureDefinition::new(operation))
             },
         ));
         Ok(())
@@ -562,21 +551,12 @@ impl Walk<'_, '_> {
             u64_from_index(curves.len() + points.len()),
             "solidcraft sketch",
         )?;
-        self.ir.design.sketches.push(Sketch {
-            loops: Vec::new(),
-            id: sketch_id.clone(),
-            owner: make::feature_id(key),
-            name: None,
-            plane: SketchPlane::Placed(Box::new(placed)),
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+        self.ir.design.sketches.push(Sketch::new(
+            sketch_id.clone(),
+            make::feature_id(key),
+            SketchPlane::Placed(Box::new(placed)),
+            SketchSolve::new(EvaluationStatus::Current),
+        ));
         if upgraded {
             self.annotations
                 .field_exactness(sketch_id.as_ref(), "plane", Exactness::Derived)?;
@@ -775,16 +755,10 @@ fn entity_record(
     centerline: Option<bool>,
 ) -> SketchEntity<Planar> {
     SketchEntity {
-        id,
-        sketch: sketch.clone(),
-        definition: EntityDefinition::Free(geometry),
         roles,
         construction,
         centerline,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..SketchEntity::new(id, sketch.clone(), EntityDefinition::Free(geometry))
     }
 }
 
@@ -807,10 +781,7 @@ fn value_kind(kind: Kind) -> ValueKind {
 }
 
 fn source_expression(text: &str, references: &BTreeSet<String>) -> Expression {
-    let reference = |name: &str| ParameterRef {
-        target: RefTarget::Parameter(make::parameter_id(name)),
-        through: None,
-    };
+    let reference = |name: &str| ParameterRef::new(RefTarget::Parameter(make::parameter_id(name)));
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut placed = Vec::new();
     let mut at = 0;
@@ -919,8 +890,6 @@ impl Walk<'_, '_> {
                 source_settings.insert(key, flag);
             }
             self.ir.design.parameters.push(DesignParameter {
-                id,
-                scope: definition.clone(),
                 owner: owner
                     .map(|feature| ParameterOwner::Feature(make::feature_id(&feature.to_string()))),
                 position: Some(position(owner)?),
@@ -935,10 +904,6 @@ impl Walk<'_, '_> {
                 } else {
                     value.and_then(|(_, kind)| unit_of(kind, declared))
                 },
-                definition: ParameterDefinition::Expression(match node {
-                    Some(node) => Expression::Neutral(Neutral(node)),
-                    None => source_expression(text, &references),
-                }),
                 value: if let Some(integer) = integer {
                     Some(ParameterValue::Integer(integer))
                 } else {
@@ -946,17 +911,20 @@ impl Walk<'_, '_> {
                         .and_then(|(value, _)| FiniteReal::new(value))
                         .map(ParameterValue::Number)
                 },
-                display: None,
-                tolerance: None,
-                decimals: None,
                 comment: param
                     .get("comment")
                     .and_then(Value::as_str)
                     .filter(|comment| !comment.is_empty())
                     .map(str::to_owned),
-                native_options: NativeOptions::new(),
                 source_settings,
-                native_ref: None,
+                ..DesignParameter::new(
+                    id,
+                    definition.clone(),
+                    ParameterDefinition::Expression(match node {
+                        Some(node) => Expression::Neutral(Neutral(node)),
+                        None => source_expression(text, &references),
+                    }),
+                )
             });
         }
         for (feature, parameter) in dimensions {
@@ -980,8 +948,6 @@ impl Walk<'_, '_> {
                 })
             };
             self.ir.design.parameters.push(DesignParameter {
-                id: parameter.id,
-                scope: definition.clone(),
                 owner: Some(ParameterOwner::Feature(make::feature_id(
                     &feature.to_string(),
                 ))),
@@ -989,15 +955,8 @@ impl Walk<'_, '_> {
                 name: make::text(&parameter.name),
                 kind: Some(value_kind(kind)),
                 unit: Some(unit),
-                definition: stated,
                 value: FiniteReal::new(parameter.value).map(ParameterValue::Number),
-                display: None,
-                tolerance: None,
-                decimals: None,
-                comment: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
+                ..DesignParameter::new(parameter.id, definition.clone(), stated)
             });
         }
         Ok(())
@@ -1059,7 +1018,7 @@ impl Walk<'_, '_> {
                             generator: None,
                             index: Some(index),
                         }),
-                        native: None,
+                        ..NameEntry::new()
                     },
                 );
             }
@@ -1084,11 +1043,11 @@ impl Walk<'_, '_> {
             let timeline = make::container_id("timeline")
                 .ok_or_else(|| malformed("the timeline has no identity"))?;
             current.push(CurrentState {
-                at: Position::After(Member::Feature(last.id.clone())),
                 bodies: produced,
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(
+                    Position::After(Member::Feature(last.id.clone())),
+                    EvaluationStatus::Current,
+                )
             });
             self.ir.design.containers.push(Container::Ordered {
                 id: timeline.clone(),
@@ -1192,8 +1151,7 @@ fn timeline_folders(
                 .and_then(Value::as_str)
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned),
-            first,
-            last,
+            ..Folder::new(first, last)
         };
         if folders.iter().any(|existing| existing.crosses(&folder)) {
             unread = true;
@@ -1330,7 +1288,6 @@ fn extrude(
     };
     let (draft, native_options) = extrude_draft(extent, scope, &span)?;
     Some(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: operations::profile(record, sketch)?,
         loops: operations::loop_nesting(record),
         direction: Some(ExtrudeDirection::ProfileNormal {
             reversed: Some(Dimension::Literal(reversed)),
@@ -1338,12 +1295,11 @@ fn extrude(
         origin: Some(start(record, scope, reversed)?),
         span: Some(span),
         draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: make::output(record, bodies),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(
+            operations::profile(record, sketch)?,
+            make::output(record, bodies),
+        )
     })))
 }
 
@@ -1501,17 +1457,16 @@ fn revolve(
         Span::one_side(Limit::Amount(turn(angle)?))
     };
     Some(FeatureOperation::Revolve(Box::new(Revolve {
-        profile: operations::profile(record, sketch)?,
         loops: operations::loop_nesting(record),
         axis: Some(make::axis(
             origin,
             if reversed { axis.map(|c| -c) } else { axis },
         )?),
         span: Some(span),
-        fit: None,
-        output: make::output(record, bodies),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(
+            operations::profile(record, sketch)?,
+            make::output(record, bodies),
+        )
     })))
 }
 
@@ -1667,11 +1622,8 @@ fn primitive(
         _ => return None,
     };
     Some(FeatureOperation::Primitive(Box::new(Primitive {
-        shape,
         placement: (!frame.is_identity()).then(|| make::frame(frame)),
-        output: make::output(record, bodies),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Primitive::new(shape, make::output(record, bodies))
     })))
 }
 

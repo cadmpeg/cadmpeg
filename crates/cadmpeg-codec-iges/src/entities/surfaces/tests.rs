@@ -1413,7 +1413,7 @@ fn a_nonfinite_placed_carrier_gives_up_undecoded_and_a_pinned_decode_accepts_it(
 }
 
 #[test]
-fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
+fn a_reversed_ruled_rail_keeps_knots_whose_sum_is_not_finite() {
     let bytes = owned_test_file(&[
         OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
         OwnedTestEntity::new(
@@ -1426,16 +1426,11 @@ fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
         OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,1,1;"),
     ]);
     let result = decode(bytes);
-    assert!(
-        result.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss
-                    .message
-                    .contains("reversed second rail knots are non-finite")
-        }),
-        "{:#?}",
-        result.report().losses
-    );
+    let surface = first_nurbs_surface(&result);
+    let corner = |u, v| nurbs_surface_at(surface, u, v).expect("evaluate a corner");
+    assert_eq!(corner(0.0, 1.0), Point3::new(1.0, 1.0, 0.0));
+    assert_eq!(corner(1.0, 1.0), Point3::new(0.0, 1.0, 0.0));
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -1544,6 +1539,37 @@ fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
         super::ruled_carrier_or_loss(Ok(None)).unwrap().unwrap_err(),
         "ruled rails do not have a finite exact NURBS carrier"
     );
+}
+
+#[test]
+fn the_rails_of_a_reversed_ruled_surface_run_along_its_carrier() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,1,1,0,0,1,0;"),
+        OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,1,1;"),
+    ]));
+    let geometry = &result.ir().geometry;
+    let ProceduralSurfaceDefinition::Ruled { second, .. } =
+        geometry.procedural_surfaces[0].definition()
+    else {
+        panic!("a ruled construction")
+    };
+    let rail = geometry
+        .curves
+        .iter()
+        .find(|curve| &curve.id == second)
+        .expect("the second rail");
+    let Some(SolvedCurveGeometry::Nurbs(rail)) = rail.geometry.solved() else {
+        panic!("a NURBS second rail")
+    };
+    let surface = first_nurbs_surface(&result);
+    for parameter in [0.0, 0.25, 1.0] {
+        assert_eq!(
+            nurbs_curve_at(rail, parameter),
+            nurbs_surface_at(surface, parameter, 1.0)
+        );
+    }
+    assert_valid_model(result.ir());
 }
 
 #[test]

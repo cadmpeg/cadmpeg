@@ -5,7 +5,7 @@ pub(super) mod offset_side;
 
 use super::composite::{
     bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
-    curve_carrier_sequence, CompositeIndex,
+    curve_carrier_sequence, reverse_nurbs, CompositeIndex,
 };
 use super::curve_conversion::turn_arc;
 use super::directrix_file_interval;
@@ -17,10 +17,11 @@ use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS}
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::spline_extension::extended_surface;
-use crate::directory::DirectoryEntry;
+use crate::directory::{stated_sequence, DirectoryEntry};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
+use crate::ids::Word;
 use crate::loss::IgesLossCode;
-use crate::parameter::ParameterRecord;
+use crate::parameter::{ParameterRecord, SplineLayout};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -39,16 +40,18 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, PlacedSurface, ProceduralSurface, RecordBounds, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, SurfaceId};
+use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 const EPS_PLACEMENT_SIMILARITY: f64 = 1.0e-10;
 
@@ -122,25 +125,9 @@ pub(super) fn type128_parameter_bound_intervals(
     record: &ParameterRecord,
     precision: RealPrecision,
 ) -> Option<[DeclaredInterval; 4]> {
-    let [u_count, v_count] = [record.count(1), record.count(2)].map(|count| count?.checked_add(1));
-    let [u_degree, v_degree] =
-        [record.integer(3), record.integer(4)].map(|degree| usize::try_from(degree?).ok());
-    let [Some(u_count), Some(v_count), Some(u_degree), Some(v_degree)] =
-        [u_count, v_count, u_degree, v_degree]
-    else {
-        return None;
-    };
-    let u_knot_count = u_count.checked_add(u_degree)?.checked_add(1)?;
-    let v_knot_count = v_count.checked_add(v_degree)?.checked_add(1)?;
-    let pole_count = u_count.checked_mul(v_count)?;
-    let pole_value_count = pole_count.checked_mul(3)?;
-    let range_start = 10usize
-        .checked_add(u_knot_count)?
-        .checked_add(v_knot_count)?
-        .checked_add(pole_count)?
-        .checked_add(pole_value_count)?;
+    let range_start = SplineLayout::<2>::declared(record)?.range_start;
     let interval_at = |offset| {
-        let index = range_start.checked_add(offset)?;
+        let index = range_start + offset;
         let value = record.number(index)?;
         Some(DeclaredInterval::around(
             value,
@@ -153,6 +140,81 @@ pub(super) fn type128_parameter_bound_intervals(
         interval_at(2)?,
         interval_at(3)?,
     ])
+}
+
+/// Adds a curve that `entry` derives from one of its own curves.
+fn push_derived_curve(
+    ir: &mut CadIr,
+    sequences: &mut super::geometry::SourceSequences,
+    ctx: &DecodeContext<'_>,
+    entry: &DirectoryEntry,
+    word: Word,
+    geometry: SolvedCurveGeometry,
+) -> Result<CurveId, CodecError> {
+    let id = crate::ids::curve(&crate::ids::Stem::directory(entry.sequence).tail(word));
+    sequences.record_curve(&id, entry.sequence);
+    ctx.charge_entities(1, "iges_geometry_surfaces")?;
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: id.clone(),
+        geometry: CurveGeometry::Solved(geometry),
+        source_object: Some(source_object(entry)?),
+    });
+    Ok(id)
+}
+
+fn place_curve(
+    curve: SolvedCurveGeometry,
+    transform: Transform,
+) -> Result<SolvedCurveGeometry, CodecError> {
+    cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(curve), transform)
+        .map(SolvedCurveGeometry::Transformed)
+        .map_err(CodecError::malformed)
+}
+
+/// Adds the surface of `entry` whose geometry only its construction states.
+fn push_procedural_surface(
+    ir: &mut CadIr,
+    sequences: &mut super::geometry::SourceSequences,
+    ctx: &DecodeContext<'_>,
+    entry: &DirectoryEntry,
+) -> Result<(SurfaceId, ProceduralSurfaceId), CodecError> {
+    let stem = crate::ids::Stem::directory(entry.sequence);
+    let surface_id = crate::ids::surface(&stem);
+    let procedural_id = crate::ids::procedural_surface(&stem);
+    sequences.record_surface(&surface_id, entry.sequence);
+    ctx.charge_entities(1, "iges_geometry_surfaces")?;
+    ir.geometry.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Procedural {
+            construction: procedural_id.clone(),
+            cache: None,
+        },
+        source_object: Some(source_object(entry)?),
+    });
+    Ok((surface_id, procedural_id))
+}
+
+/// The placed end of the generatrix of a tabulated cylinder, and its vector
+/// from the placed start of the directrix.
+fn tabulated_direction(
+    start: FinitePoint3,
+    generatrix_end: Point3,
+    transform: Transform,
+) -> Result<(FinitePoint3, FiniteVector3), (Cause, &'static str)> {
+    let target = transform
+        .apply_point(generatrix_end)
+        .ok_or((Cause::Undecoded, "placement produces a non-finite point"))?;
+    let direction = FiniteVector3::new(target.get().vector_from(start.get()))
+        .filter(|direction| {
+            let length = direction.get().norm();
+            length.is_finite() && length > 0.0
+        })
+        .ok_or((
+            Cause::Unreadable,
+            "tabulated direction is zero or non-finite",
+        ))?;
+    Ok((target, direction))
 }
 
 fn tabulated_directrix_type_allowed(
@@ -266,48 +328,22 @@ fn interval_certified_linear_bezier(
         return false;
     }
 
-    let Some(k) = record.count(1) else {
-        return false;
-    };
-    let Some(source_degree) = record
-        .integer(2)
-        .and_then(|value| usize::try_from(value).ok())
+    let Some(layout) = SplineLayout::<1>::declared(record)
+        .filter(|layout| layout.degrees == [degree] && layout.pole_counts == [control_count])
     else {
-        return false;
-    };
-    if source_degree != degree || k.checked_add(1) != Some(control_count) {
-        return false;
-    }
-    let Some(knot_count) = control_count
-        .checked_add(degree)
-        .and_then(|count| count.checked_add(1))
-    else {
-        return false;
-    };
-    let Some(weight_start) = 7usize.checked_add(knot_count) else {
-        return false;
-    };
-    let Some(pole_start) = weight_start.checked_add(control_count) else {
         return false;
     };
     let precision = global.real_precision();
     let mut coordinate_values = [Vec::new(), Vec::new(), Vec::new()];
     let mut coordinate_uncertainties = [Vec::new(), Vec::new(), Vec::new()];
-    for control_index in 0..control_count {
-        for coordinate in 0..3 {
-            let Some(index) = pole_start
-                .checked_add(control_index * 3)
-                .and_then(|index| index.checked_add(coordinate))
-            else {
-                return false;
-            };
-            let Some(value) = record.number(index) else {
-                return false;
-            };
-            let uncertainty = record.number_uncertainty(index, value, precision);
-            coordinate_values[coordinate].push(value);
-            coordinate_uncertainties[coordinate].push(uncertainty);
-        }
+    for (offset, index) in layout.poles.enumerate() {
+        let Some(value) = record.number(index) else {
+            return false;
+        };
+        let coordinate = offset % 3;
+        coordinate_values[coordinate].push(value);
+        coordinate_uncertainties[coordinate]
+            .push(record.number_uncertainty(index, value, precision));
     }
     coordinate_values
         .into_iter()
@@ -1379,34 +1415,24 @@ fn stage_type128_entry(
             format_args!("one or more surface flags are not 0 or 1"),
         );
     }
-    let (Some(u_count), Some(v_count)) = (k1.checked_add(1), k2.checked_add(1)) else {
+    let Some(layout) = SplineLayout::<2>::declared(record) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
             Cause::Unreadable,
-            format_args!("surface pole count overflows"),
+            format_args!("surface field positions overflow"),
         );
         return Ok((losses, None));
     };
-    let (Ok(_), Ok(_)) = (u32::try_from(u_count), u32::try_from(v_count)) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Undecoded,
-            format_args!("surface pole dimensions exceed u32"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(pole_count) = u_count.checked_mul(v_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("surface pole grid size overflows"),
-        );
-        return Ok((losses, None));
-    };
-    if pole_count > MAX_SURFACE_POLES {
+    let SplineLayout {
+        pole_counts: [u_count, v_count],
+        knots: [u_knot_fields, v_knot_fields],
+        weights,
+        poles,
+        range_start,
+        ..
+    } = layout;
+    if weights.len() > MAX_SURFACE_POLES {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1415,83 +1441,13 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     }
-    let Some(u_knot_count) = u_count
-        .checked_add(u_degree_usize)
-        .and_then(|value| value.checked_add(1))
-    else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("u-knot count overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(v_knot_count) = v_count
-        .checked_add(v_degree_usize)
-        .and_then(|value| value.checked_add(1))
-    else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("v-knot count overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let u_knot_start = 10_usize;
-    let Some(v_knot_start) = u_knot_start.checked_add(u_knot_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("v-knot offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(weight_start) = v_knot_start.checked_add(v_knot_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("surface weight offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(pole_start) = weight_start.checked_add(pole_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("surface pole offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(pole_value_count) = pole_count.checked_mul(3) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("surface pole value count overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(range_start) = pole_start.checked_add(pole_value_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("surface parameter-range offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let collect_numbers = |start: usize, count: usize| -> Option<Vec<FiniteReal>> {
-        let end = start.checked_add(count)?;
-        (start..end)
+    let weight_start = weights.start;
+    let collect_numbers = |fields: Range<usize>| -> Option<Vec<FiniteReal>> {
+        fields
             .map(|index| record.number(index).and_then(FiniteReal::new))
             .collect()
     };
-    let Some(finite_u_knots) = collect_numbers(u_knot_start, u_knot_count) else {
+    let Some(finite_u_knots) = collect_numbers(u_knot_fields) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1500,7 +1456,7 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let Some(finite_v_knots) = collect_numbers(v_knot_start, v_knot_count) else {
+    let Some(finite_v_knots) = collect_numbers(v_knot_fields) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1523,7 +1479,7 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let Some(native_weights) = collect_numbers(weight_start, pole_count) else {
+    let Some(native_weights) = collect_numbers(weights) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1583,7 +1539,7 @@ fn stage_type128_entry(
             .iter()
             .all(|weight| weight.get() == first.get())
     });
-    let Some(native_poles) = collect_numbers(pole_start, pole_value_count) else {
+    let Some(native_poles) = collect_numbers(poles) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1592,7 +1548,7 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let Some(ranges) = collect_numbers(range_start, 4) else {
+    let Some(ranges) = collect_numbers(range_start..range_start + 4) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1931,9 +1887,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let boundary_pointer = u32::try_from(boundary)
-            .ok()
-            .filter(|sequence| sequence % 2 == 1);
+        let boundary_pointer = stated_sequence(boundary);
         let boundary_sequence = boundary_pointer.filter(|sequence| entries.contains_key(sequence));
         if (entry.form == 0 && boundary != 0) || (entry.form != 0 && boundary_sequence.is_none()) {
             super::push_geometry_loss_needing(&mut losses, entry, boundary_pointer.filter(|_| entry.form != 0), Cause::Unreadable, format_args!("plane form and boundary pointer are inconsistent or the boundary target is missing"));
@@ -2057,10 +2011,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(first_sequence) = record
-            .integer(1)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(first_sequence) = super::pointer(record, 1) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2069,10 +2020,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(second_sequence) = record
-            .integer(2)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(second_sequence) = super::pointer(record, 2) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2144,26 +2092,6 @@ pub(super) fn project(
             );
             continue;
         };
-        if direction_flag == 1 {
-            let knot_sum = second.knots()[0] + second.knots()[second.knots().len() - 1];
-            second.reverse_parameterization();
-            if second
-                .edit_knots(|knots| {
-                    for knot in knots {
-                        *knot += knot_sum;
-                    }
-                })
-                .is_err()
-            {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("reversed second rail knots are non-finite"),
-                );
-                continue;
-            }
-        }
         let rail_parameters_are_stated = entry.form == 1
             || equal_arc_length_parameterization(
                 ir,
@@ -2173,6 +2101,22 @@ pub(super) fn project(
                 &records,
                 global,
             )?;
+        let mut second_interval = second_interval;
+        if direction_flag == 1 {
+            (second, second_interval) = match reverse_nurbs(second, second_interval) {
+                Ok(reversed) => reversed,
+                Err(error) => {
+                    let error = error.non_resource()?;
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!("the second rail does not reverse: {error}"),
+                    );
+                    continue;
+                }
+            };
+        }
         if !rail_parameters_are_stated
             && !rails_are_translates(&first, &second, global.minimum_resolution_mm())
         {
@@ -2198,6 +2142,12 @@ pub(super) fn project(
                 );
                 continue;
             }
+        };
+        let second_id = if direction_flag == 1 {
+            let reversed = SolvedCurveGeometry::Nurbs(second);
+            push_derived_curve(ir, sequences, ctx, entry, Word::ReversedRail, reversed)?
+        } else {
+            second_id
         };
         let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         sequences.record_surface(&surface_id, entry.sequence);
@@ -2264,10 +2214,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(directrix_sequence) = record
-            .integer(1)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(directrix_sequence) = super::pointer(record, 1) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2396,70 +2343,22 @@ pub(super) fn project(
                 );
                 continue;
             };
-            let Some(target) =
-                transform.apply_point(Point3::new(x * factor, y * factor, z * factor))
-            else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("placement produces a non-finite point"),
-                );
-                continue;
-            };
-            let Some(direction) =
-                FiniteVector3::new(target.get().vector_from(start.get())).filter(|direction| {
-                    let length = direction.get().norm();
-                    length.is_finite() && length > 0.0
-                })
-            else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("tabulated direction is zero or non-finite"),
-                );
-                continue;
+            let generatrix_end = Point3::new(x * factor, y * factor, z * factor);
+            let (target, direction) = match tabulated_direction(start, generatrix_end, transform) {
+                Ok(generatrix) => generatrix,
+                Err((cause, message)) => {
+                    super::push_geometry_loss(&mut losses, entry, cause, format_args!("{message}"));
+                    continue;
+                }
             };
             let placed_solved = (entry.transform != 0).then(|| directrix_solved.clone());
             let procedural_directrix = if let Some(placed_solved) = placed_solved {
-                let placed_id = crate::ids::curve(
-                    &crate::ids::Stem::directory(entry.sequence)
-                        .tail(crate::ids::Word::PlacedDirectrix),
-                );
-                sequences.record_curve(&placed_id, entry.sequence);
-
-                ctx.charge_entities(1, "iges_geometry_surfaces")?;
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: placed_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-                        cadmpeg_ir::geometry::PlacedCurve::try_new(
-                            Box::new(placed_solved),
-                            transform,
-                        )
-                        .map_err(CodecError::malformed)?,
-                    )),
-                    source_object: Some(source_object(entry)?),
-                });
-                placed_id
+                let placed = place_curve(placed_solved, transform)?;
+                push_derived_curve(ir, sequences, ctx, entry, Word::PlacedDirectrix, placed)?
             } else {
                 directrix_id
             };
-            let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
-            let procedural_id =
-                crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence));
-            sequences.record_surface(&surface_id, entry.sequence);
-
-            ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                },
-                source_object: Some(source_object(entry)?),
-            });
+            let (surface_id, procedural_id) = push_procedural_surface(ir, sequences, ctx, entry)?;
             let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
                 CodecError::malformed(
                     cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
@@ -2545,29 +2444,13 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(target) = transform.apply_point(Point3::new(x * factor, y * factor, z * factor))
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("placement produces a non-finite point"),
-            );
-            continue;
-        };
-        let Some(direction) =
-            FiniteVector3::new(target.get().vector_from(start.get())).filter(|direction| {
-                let length = direction.get().norm();
-                length.is_finite() && length > 0.0
-            })
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("tabulated direction is zero or non-finite"),
-            );
-            continue;
+        let generatrix_end = Point3::new(x * factor, y * factor, z * factor);
+        let (target, direction) = match tabulated_direction(start, generatrix_end, transform) {
+            Ok(generatrix) => generatrix,
+            Err((cause, message)) => {
+                super::push_geometry_loss(&mut losses, entry, cause, format_args!("{message}"));
+                continue;
+            }
         };
         let Ok(_) = u32::try_from(placed_directrix.pole_count()) else {
             super::push_geometry_loss(
@@ -2577,16 +2460,6 @@ pub(super) fn project(
                 format_args!("directrix pole count exceeds u32"),
             );
             continue;
-        };
-        let procedural_directrix = if entry.transform == 0 {
-            directrix_id
-        } else {
-            let placed_id = crate::ids::curve(
-                &crate::ids::Stem::directory(entry.sequence)
-                    .tail(crate::ids::Word::PlacedDirectrix),
-            );
-            sequences.record_curve(&placed_id, entry.sequence);
-            placed_id
         };
         let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         let construction = NurbsSurface::extruded(&placed_directrix, direction.get(), [0.0, 1.0]);
@@ -2604,15 +2477,12 @@ pub(super) fn project(
                 continue;
             }
         };
-        if entry.transform != 0 {
-            ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: procedural_directrix.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_directrix)),
-                source_object: Some(source_object(entry)?),
-            });
-        }
+        let procedural_directrix = if entry.transform == 0 {
+            directrix_id
+        } else {
+            let placed = SolvedCurveGeometry::Nurbs(placed_directrix);
+            push_derived_curve(ir, sequences, ctx, entry, Word::PlacedDirectrix, placed)?
+        };
         sequences.record_surface(&surface_id, entry.sequence);
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -2681,10 +2551,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(axis_sequence) = record
-            .integer(1)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(axis_sequence) = super::pointer(record, 1) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2693,10 +2560,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(generatrix_sequence) = record
-            .integer(2)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(generatrix_sequence) = super::pointer(record, 2) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2840,40 +2704,11 @@ pub(super) fn project(
                             continue;
                         }
                     };
-                procedural_directrix = crate::ids::curve(
-                    &crate::ids::Stem::directory(entry.sequence)
-                        .tail(crate::ids::Word::PlacedGeneratrix),
-                );
-                sequences.record_curve(&procedural_directrix, entry.sequence);
-
-                ctx.charge_entities(1, "iges_geometry_surfaces")?;
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: procedural_directrix.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-                        cadmpeg_ir::geometry::PlacedCurve::try_new(
-                            Box::new(placed_solved),
-                            transform,
-                        )
-                        .map_err(CodecError::malformed)?,
-                    )),
-                    source_object: Some(source_object(entry)?),
-                });
+                let placed = place_curve(placed_solved, transform)?;
+                procedural_directrix =
+                    push_derived_curve(ir, sequences, ctx, entry, Word::PlacedGeneratrix, placed)?;
             }
-            let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
-            let procedural_id =
-                crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence));
-            sequences.record_surface(&surface_id, entry.sequence);
-
-            ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                },
-                source_object: Some(source_object(entry)?),
-            });
+            let (surface_id, procedural_id) = push_procedural_surface(ir, sequences, ctx, entry)?;
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
             let _attached = procedural_admission.add_surface(
@@ -3027,20 +2862,8 @@ pub(super) fn project(
                 carrier_interval
             };
             let procedural_directrix = if let Some(placed_generatrix) = placed_generatrix {
-                let placed_id = crate::ids::curve(
-                    &crate::ids::Stem::directory(entry.sequence)
-                        .tail(crate::ids::Word::PlacedGeneratrix),
-                );
-                sequences.record_curve(&placed_id, entry.sequence);
-
-                ctx.charge_entities(1, "iges_geometry_surfaces")?;
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: placed_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_generatrix)),
-                    source_object: Some(source_object(entry)?),
-                });
-                placed_id
+                let placed = SolvedCurveGeometry::Nurbs(placed_generatrix);
+                push_derived_curve(ir, sequences, ctx, entry, Word::PlacedGeneratrix, placed)?
             } else {
                 generatrix_id
             };
@@ -3144,10 +2967,7 @@ pub(super) fn project(
                 );
                 continue;
             };
-            let Some(support_sequence) = record
-                .integer(5)
-                .and_then(|value| u32::try_from(value).ok())
-            else {
+            let Some(support_sequence) = super::pointer(record, 5) else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
@@ -3223,8 +3043,7 @@ pub(super) fn project(
                     continue;
                 };
                 offset_support = crate::ids::surface(
-                    &crate::ids::Stem::directory(entry.sequence)
-                        .tail(crate::ids::Word::PlacedSource),
+                    &crate::ids::Stem::directory(entry.sequence).tail(Word::PlacedSource),
                 );
                 offset_distance = placed.distance;
                 offset_bounds = placed.bounds;

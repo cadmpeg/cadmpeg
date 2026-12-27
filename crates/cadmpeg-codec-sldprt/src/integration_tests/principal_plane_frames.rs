@@ -5,7 +5,7 @@ use crate::design_read::nodes::{self, Plane as NodePlane, PlaneReference, Role};
 use crate::records::FeatureInputLane;
 use crate::resolved_features::curves::lane_sketch_plane_frames;
 use crate::resolved_features::datums::same_plane;
-use crate::resolved_features::datums::{Plane, PlaneFace, PlaneFaceIdentity};
+use crate::resolved_features::datums::{Plane, PlaneFace};
 use crate::test_support::datums::{frame, placed, plane_record};
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
@@ -168,13 +168,9 @@ fn offset_plane_without_a_side_stating_frame_reports_its_side() {
 fn offset_plane_from_a_face_with_an_unread_plane_reports_its_side() {
     let (distance, codes) = offset_plane_stating(Plane {
         head: Some((Point3::new(0.0, 0.0, -6.0), Vector3::new(0.0, 0.0, 1.0))),
-        face: Some(PlaneFace {
-            lane: "lane".into(),
-            at: 120,
-            identity: PlaneFaceIdentity::Alias {
-                identity: 0x4c41_ac95,
-                owner: 31,
-            },
+        face: Some(PlaneFace::Alias {
+            identity: 0x4c41_ac95,
+            owner: 31,
         }),
         ..Plane::default()
     });

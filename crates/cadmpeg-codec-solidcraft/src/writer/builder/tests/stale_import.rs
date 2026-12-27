@@ -2,8 +2,6 @@
 //! A geometry-only STEP import charges `export:evaluation.stale` for an
 //! unmarked stale current state. A live feature history records no such loss.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -42,11 +40,8 @@ fn geometry_only(status: EvaluationStatus) -> (CadIr, String) {
     let timeline = ir.design.containers[0].id().clone();
     let state_id = timeline.as_str().to_owned();
     ir.design.scopes[0].current = vec![CurrentState {
-        at: Position::Start(timeline),
         bodies: vec![body],
-        poses: BTreeMap::new(),
-        status,
-        native_ref: None,
+        ..CurrentState::new(Position::Start(timeline), status)
     }];
     (ir, state_id)
 }

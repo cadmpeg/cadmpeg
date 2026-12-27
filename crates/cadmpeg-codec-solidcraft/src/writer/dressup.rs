@@ -638,25 +638,19 @@ mod tests {
             ..Default::default()
         };
         let mut value = ShellFeature {
-            bodies: None,
-            removed: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(Members::new(vec![]).unwrap()),
-                native: Some(vec!["group".to_owned()].try_into().unwrap()),
-            },
             thickness: Some(Thickness::OneSide {
                 value: Some(Dimension::Literal(PositiveLength::new(1.0).unwrap())),
                 side: Some(WallSide::Inside),
             }),
-            faces: vec![],
-            join: None,
-            face_meeting: None,
-            native_options: std::collections::BTreeMap::new(),
             source_settings: [(
                 cadmpeg_ir::codec_name!("test:display"),
                 NativeOption::Bool(Dimension::Literal(true)),
             )]
             .into(),
+            ..ShellFeature::new(Selection {
+                native: Some(vec!["group".to_owned()].try_into().unwrap()),
+                ..Selection::new(Anchor::Input, Picks::Named(Members::new(vec![]).unwrap()))
+            })
         };
         let write = |value: &ShellFeature| shell(&ir, &lineage, value, 2, "Shell", false);
         let record = write(&value).unwrap();
