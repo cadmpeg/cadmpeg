@@ -62,3 +62,42 @@ fn a_layer_that_several_layers_name_is_charged_to_the_input_budget_once() {
     }
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn a_package_relative_asset_path_is_reported_as_unavailable() {
+    let root = "#usda 1.0\n(\n    subLayers = [@pkg.usdz[sub.usda]@]\n)\ndef Xform \"A\" (\n    references = @pkg.usdz[part.usda]@\n)\n{\n}\n";
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root_view) =
+        DecodeContext::from_root_bytes(root.as_bytes(), &arena, &policy).unwrap();
+    let _ = root_view;
+    let parsed = parse_layer(&ctx, root.as_bytes()).unwrap();
+    let layers = load(&ctx, parsed, None).unwrap();
+    assert!(
+        layers.unavailable.contains_key("pkg.usdz[sub.usda]"),
+        "{:?}",
+        layers.unavailable
+    );
+    assert!(
+        layers.unavailable.contains_key("pkg.usdz[part.usda]"),
+        "{:?}",
+        layers.unavailable
+    );
+    ctx.finish_session().unwrap();
+}
+
+#[test]
+fn a_usdz_root_layer_named_by_a_companion_loads_once() {
+    let root_text = b"#usda 1.0\n(\n    subLayers = [@sub.usda@]\n)\ndef Xform \"Root\" {\n}\n";
+    let sub_text = b"#usda 1.0\n(\n    subLayers = [@root.usda@]\n)\ndef Xform \"Sub\" {\n}\n";
+    let (bytes, _) = crate::usdz::package(&[("root.usda", root_text), ("sub.usda", sub_text)]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root_view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut source = crate::usdz::source::source(&ctx, root_view, None).unwrap();
+    let root = crate::usdz::source::parse(&ctx, &mut source, None).unwrap();
+    let layers = load(&ctx, root, source.package.take()).unwrap();
+    assert_eq!(layers.all.len(), 2);
+    assert_eq!(layers.stack(0), vec![0, 1]);
+    ctx.finish_session().unwrap();
+}

@@ -214,19 +214,78 @@ fn bracket_points<const N: usize>(
     (best, [(best.0 - step).max(low), (best.0 + step).min(high)])
 }
 
-fn distance_from_bracket_curve<const N: usize>(
+fn nearest_from_bracket_curve<const N: usize>(
     curve: &Nurbs<N>,
     target: [f64; N],
     ((parameter, value), bracket): ((f64, f64), [f64; 2]),
+    iterations: u32,
     enough: f64,
-) -> Option<f64> {
+) -> Option<Minimum> {
     let mut cache = SpanPointCache::new(curve);
     let sample = Minimum { parameter, value };
-    let least = narrowed(bracket, sample, DISTANCE_ITERATIONS, enough, |t| {
+    narrowed(bracket, sample, iterations, enough, |t| {
         let point = cache.point_at(t).ok_or(())?;
         Ok::<_, ()>(squared_distance(point, target))
-    });
-    least.ok().map(|least| least.value.sqrt())
+    })
+    .ok()
+}
+
+fn distance_from_bracket_curve<const N: usize>(
+    curve: &Nurbs<N>,
+    target: [f64; N],
+    bracket: ((f64, f64), [f64; 2]),
+    enough: f64,
+) -> Option<f64> {
+    nearest_from_bracket_curve(curve, target, bracket, DISTANCE_ITERATIONS, enough)
+        .map(|least| least.value.sqrt())
+}
+
+#[inline]
+fn de_boor_fixed<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    first: usize,
+    t: f64,
+    work: &mut [[f64; N]; 4],
+    mut weights: Option<&mut [f64; 4]>,
+) {
+    for level in 1..=degree {
+        for j in (level..=degree).rev() {
+            let index = first + j;
+            let denominator = knots[index + degree + 1 - level] - knots[index];
+            let alpha = if denominator == 0.0 {
+                0.0
+            } else {
+                (t - knots[index]) / denominator
+            };
+            let one_minus = 1.0 - alpha;
+            let prev = work[j - 1];
+            for (dst, prev_val) in work[j].iter_mut().zip(prev) {
+                *dst = alpha * *dst + one_minus * prev_val;
+            }
+            if let Some(ww) = weights.as_deref_mut() {
+                ww[j] = alpha * ww[j] + one_minus * ww[j - 1];
+            }
+        }
+    }
+}
+
+#[inline]
+fn de_boor_poly_fixed<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    points: &[[f64; N]],
+    first: usize,
+    span: usize,
+    t: f64,
+) -> Option<[f64; N]> {
+    let mut work = [[0.0; N]; 4];
+    let pts = points.get(first..=span)?;
+    for (dst, src) in work[..=degree].iter_mut().zip(pts) {
+        *dst = *src;
+    }
+    de_boor_fixed(degree, knots, first, t, &mut work, None);
+    Some(work[degree])
 }
 
 struct ActiveSpan<const N: usize> {
@@ -323,23 +382,7 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
         if !active.poly {
             let mut work = active.homog;
             let mut ww = active.homog_w;
-            for level in 1..=degree {
-                for j in (level..=degree).rev() {
-                    let index = first + j;
-                    let denominator = knots[index + degree + 1 - level] - knots[index];
-                    let alpha = if denominator == 0.0 {
-                        0.0
-                    } else {
-                        (t - knots[index]) / denominator
-                    };
-                    let one_minus = 1.0 - alpha;
-                    let prev = work[j - 1];
-                    for (dst, prev_val) in work[j].iter_mut().zip(prev) {
-                        *dst = alpha * *dst + one_minus * prev_val;
-                    }
-                    ww[j] = alpha * ww[j] + one_minus * ww[j - 1];
-                }
-            }
+            de_boor_fixed(degree, knots, first, t, &mut work, Some(&mut ww));
             let weight = ww[degree];
             if weight == 0.0 {
                 return None;
@@ -350,28 +393,7 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
             }
             return Some(point);
         }
-        let mut work = [[0.0; N]; 4];
-        let pts = points.get(first..=active.span)?;
-        for (dst, src) in work[..=degree].iter_mut().zip(pts) {
-            *dst = *src;
-        }
-        for level in 1..=degree {
-            for j in (level..=degree).rev() {
-                let index = first + j;
-                let denominator = knots[index + degree + 1 - level] - knots[index];
-                let alpha = if denominator == 0.0 {
-                    0.0
-                } else {
-                    (t - knots[index]) / denominator
-                };
-                let one_minus = 1.0 - alpha;
-                let prev = work[j - 1];
-                for (dst, prev_val) in work[j].iter_mut().zip(prev) {
-                    *dst = alpha * *dst + one_minus * prev_val;
-                }
-            }
-        }
-        Some(work[degree])
+        de_boor_poly_fixed(degree, knots, points, first, active.span, t)
     }
 }
 
@@ -418,13 +440,14 @@ impl<const N: usize> Seeds<'_, N> {
     }
 
     pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
-        let ((parameter, value), bracket) = self.bracket(target);
-        let sample = Minimum { parameter, value };
-        let least = narrowed(bracket, sample, NEAREST_ITERATIONS, 0.0, |t| {
-            let point = self.curve.point_at(t).ok_or(())?;
-            Ok::<_, ()>(squared_distance(point, target))
-        });
-        least.ok().map(|least| least.parameter)
+        nearest_from_bracket_curve(
+            self.curve,
+            target,
+            self.bracket(target),
+            NEAREST_ITERATIONS,
+            0.0,
+        )
+        .map(|least| least.parameter)
     }
 
     #[cfg(test)]
@@ -465,28 +488,7 @@ pub(crate) fn point_at<const N: usize>(
             .get(first..=span)
             .is_some_and(|w| w.iter().all(|v| *v == 1.0))
     {
-        let mut work = [[0.0; N]; 4];
-        let pts = points.get(first..=span)?;
-        for (dst, src) in work[..=degree].iter_mut().zip(pts) {
-            *dst = *src;
-        }
-        for level in 1..=degree {
-            for j in (level..=degree).rev() {
-                let index = first + j;
-                let denominator = knots[index + degree + 1 - level] - knots[index];
-                let alpha = if denominator == 0.0 {
-                    0.0
-                } else {
-                    (t - knots[index]) / denominator
-                };
-                let one_minus = 1.0 - alpha;
-                let prev = work[j - 1];
-                for (dst, prev_val) in work[j].iter_mut().zip(prev) {
-                    *dst = alpha * *dst + one_minus * prev_val;
-                }
-            }
-        }
-        return Some(work[degree]);
+        return de_boor_poly_fixed(degree, knots, points, first, span, t);
     }
     let width = N + 1;
     let len = (degree + 1) * width;
