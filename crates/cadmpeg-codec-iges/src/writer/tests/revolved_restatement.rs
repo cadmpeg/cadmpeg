@@ -1721,3 +1721,41 @@ fn a_sphere_cap_with_a_stated_parameter_curve_reaches_its_pole() {
         }
     }
 }
+
+#[test]
+fn a_pole_edge_within_a_stated_tolerance_keeps_its_face() {
+    let mut ir = sphere_lune_with_pole_edges(SECTOR);
+    let north = ir
+        .geometry
+        .pcurves
+        .iter_mut()
+        .find(|pcurve| pcurve.id == id(PcurveId::mint, "pcurve", "north"))
+        .expect("the north line");
+    north.geometry = PcurveGeometry::Line(
+        LinePcurve::try_new(
+            Point2::new(SECTOR, PI / 2.0 - 0.005),
+            Point2::new(-1.0, 0.0),
+        )
+        .expect("a unit direction"),
+    );
+    let (losses, _) = written_under(ir.clone(), UNMOVED, &[]);
+    assert_eq!(charged(&losses, "iges/writer.face-omitted").len(), 1);
+    let tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.1);
+    let mut on_face = ir.clone();
+    on_face.geometry.faces[0].tolerance = tolerance;
+    let mut on_edge = ir.clone();
+    for edge in &mut on_edge.geometry.edges {
+        edge.tolerance = edge.curve().is_none().then_some(tolerance).flatten();
+    }
+    let mut on_vertex = ir.clone();
+    for vertex in &mut on_vertex.geometry.vertices {
+        vertex.tolerance = tolerance;
+    }
+    ir.tolerances.linear = tolerance.expect("a positive length");
+    for ir in [on_face, on_edge, on_vertex, ir] {
+        let (losses, read) = written_under(ir, UNMOVED, &[]);
+        let omitted = charged(&losses, "iges/writer.face-omitted");
+        assert!(omitted.is_empty(), "{losses:#?}");
+        assert_eq!(read.geometry.faces.len(), 1);
+    }
+}

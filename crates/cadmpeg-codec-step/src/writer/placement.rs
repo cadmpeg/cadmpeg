@@ -50,6 +50,7 @@ use cadmpeg_ir::units::{
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
 
+use crate::export::charges::told;
 use crate::export::validation_properties::not_written;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
@@ -1047,16 +1048,13 @@ impl Image {
                     Carrier::Surface(_) | Carrier::Curve(_) => return false,
                 })
             })?;
-            losses.push(StepLossCode::ProceduralReducedToCarrier.note(format!(
-                "{} procedural definition(s) of bodies under a scale or a reflection were reduced \
-                 to their placed solved carriers: {}",
-                self.released.len(),
-                self.released
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+            losses.extend(told(
+                StepLossCode::ProceduralReducedToCarrier,
+                "procedural definition(s)",
+                "of bodies under a scale or a reflection were reduced to their placed solved \
+                 carriers",
+                &self.released,
+            ));
         }
         Ok(losses)
     }

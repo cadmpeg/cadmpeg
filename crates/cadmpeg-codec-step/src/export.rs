@@ -88,7 +88,7 @@ impl<'a> StyleCacheKey<'a> {
     }
 }
 
-mod charges;
+pub(crate) mod charges;
 mod closed_surfaces;
 mod drawing;
 mod edge_split;
@@ -107,6 +107,8 @@ mod representations;
 mod sphere_frame;
 pub(crate) mod validation_properties;
 mod wire;
+
+use charges::{listed, pair, told};
 
 const EPS_IDENTITY: f64 = 1.0e-12;
 
@@ -400,18 +402,14 @@ fn without_dangling_occurrences(ir: &CadIr) -> (std::borrow::Cow<'_, CadIr>, Opt
         .filter(|occurrence| !definitions.contains(&occurrence.prototype))
         .map(|occurrence| occurrence.id.clone())
         .collect::<BTreeSet<_>>();
-    if dangling.is_empty() {
+    let Some(note) = told(
+        StepLossCode::OccurrenceNoLocalProduct,
+        "occurrence(s)",
+        "were not written to STEP; the document does not hold their prototype",
+        &dangling,
+    ) else {
         return (std::borrow::Cow::Borrowed(ir), None);
-    }
-    let note = StepLossCode::OccurrenceNoLocalProduct.note(format!(
-        "STEP writes no occurrence whose prototype the document does not hold ({}): {}",
-        dangling.len(),
-        dangling
-            .iter()
-            .map(OccurrenceId::as_str)
-            .collect::<Vec<_>>()
-            .join(", ")
-    ));
+    };
     let mut written = ir.clone();
     written
         .model
@@ -1863,35 +1861,18 @@ impl<'a> Builder<'a> {
                 .into_iter()
                 .partition(|id| written_around.contains(id.as_str()));
         let later = self.losses.split_off(self.carrier_loss_index);
-        if !construction_only.is_empty() {
-            let carriers = construction_only
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::GeometryConstructionCarrierNotWritten,
-                format!(
-                    "{} construction-only geometry carrier(s) were not written; the written \
-                     geometry does not depend on them: {carriers}",
-                    construction_only.len()
-                ),
-            );
-        }
-        if !unwritten.is_empty() {
-            let carriers = unwritten
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::GeometryCarrierNotWritten,
-                format!(
-                    "{} geometry carrier(s) were not written: {carriers}",
-                    unwritten.len()
-                ),
-            );
-        }
+        self.losses.extend(told(
+            StepLossCode::GeometryConstructionCarrierNotWritten,
+            "construction-only geometry carrier(s)",
+            "were not written; the written geometry does not depend on them",
+            construction_only,
+        ));
+        self.losses.extend(told(
+            StepLossCode::GeometryCarrierNotWritten,
+            "geometry carrier(s)",
+            "were not written",
+            unwritten,
+        ));
         self.losses.extend(later);
     }
 
@@ -2556,9 +2537,6 @@ impl<'a> Builder<'a> {
             Proper { from: Ref, to: Ref },
             Reflected { operator: Ref },
         }
-
-        self.emit_product_context();
-        self.emit_definition_context();
 
         for occurrence in &graph.suppressed {
             self.loss(
@@ -3944,12 +3922,7 @@ impl<'a> Builder<'a> {
             );
             return item;
         }
-        let origin = geometry::placement(
-            &mut self.emitter,
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            cadmpeg_ir::units::UnitVector3::X_AXIS,
-        );
+        let origin = self.emit_origin();
         let representation =
             self.emit_shape_representation("body-local", vec![item], Vec::new(), context);
         let map = self
@@ -5492,56 +5465,28 @@ impl Builder<'_> {
                 ),
             );
         }
-        if !self.unsplit_open_edges.is_empty() {
-            self.loss(
-                StepLossCode::OpenEdgeUnsplit,
-                format!(
-                    "{} open edge(s) whose ends coincide within the linear tolerance were each \
-                     written as one EDGE_CURVE: no point of the curve strictly between the ends \
-                     was found to split it at, so a reader may take the edge as closed: {}",
-                    self.unsplit_open_edges.len(),
-                    self.unsplit_open_edges
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            );
-        }
-        if !self.tables.zero_area_faces.is_empty() {
-            let faces = self
-                .tables
-                .zero_area_faces
-                .iter()
-                .copied()
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::FaceZeroAreaOmitted,
-                format!(
-                    "{} face(s) were omitted because each of their loops runs one seam edge \
-                     out and back on one parameter-space curve, so the face encloses no area; \
-                     their topology remains in the IR: {faces}",
-                    self.tables.zero_area_faces.len(),
-                ),
-            );
-        }
-        if !self.unknown_surface_faces.is_empty() {
-            self.loss(
-                StepLossCode::UnknownSurfaceFaceOmitted,
-                format!(
-                    "{} face(s) rest on an unknown or STEP-unsupported surface and were omitted \
-                     from the STEP shell (an ADVANCED_FACE requires a surface); their \
-                     topology remains in the IR: {}",
-                    self.unknown_surface_faces.len(),
-                    self.unknown_surface_faces
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            );
-        }
+        self.losses.extend(told(
+            StepLossCode::OpenEdgeUnsplit,
+            "open edge(s)",
+            "whose ends coincide within the linear tolerance were each written as one EDGE_CURVE: no \
+             point of the curve strictly between the ends was found to split it at, so a reader \
+             may take the edge as closed",
+            &self.unsplit_open_edges,
+        ));
+        self.losses.extend(told(
+            StepLossCode::FaceZeroAreaOmitted,
+            "face(s)",
+            "were omitted because each of their loops runs one seam edge out and back on one \
+             parameter-space curve, so the face encloses no area; their topology remains in the IR",
+            &self.tables.zero_area_faces,
+        ));
+        self.losses.extend(told(
+            StepLossCode::UnknownSurfaceFaceOmitted,
+            "face(s)",
+            "rest on an unknown or STEP-unsupported surface and were omitted from the STEP shell (an \
+             ADVANCED_FACE requires a surface); their topology remains in the IR",
+            &self.unknown_surface_faces,
+        ));
         self.unwritten_geometry_carriers.retain(|id| {
             !self.non_finite_carriers.contains(id)
                 && !self.surface_refs.contains_key(id.as_str())
@@ -5550,141 +5495,60 @@ impl Builder<'_> {
                 && !self.point_refs.contains_key(id.as_str())
         });
         self.carrier_loss_index = self.losses.len();
-        if !self.unwritten_pcurve_carriers.is_empty() {
-            let pcurves = self
-                .unwritten_pcurve_carriers
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::PcurveCarrierUnwritable,
-                format!(
-                    "{} coedge pcurve carrier(s) use geometry or surface references that were not writable: {pcurves}",
-                    self.unwritten_pcurve_carriers.len()
-                ),
-            );
-        }
-        if !self.missing_parent_products.is_empty() {
-            let occurrences = self
-                .missing_parent_products
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::AssemblyOccurrenceOmittedNoParentProduct,
-                format!(
-                    "{} assembly occurrence(s) were omitted because their parent has no local product definition: {occurrences}",
-                    self.missing_parent_products.len()
-                ),
-            );
-        }
-        if !self.empty_regions.is_empty() {
-            let regions = self
-                .empty_regions
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::RegionNoShellList,
-                format!(
-                    "{} region(s) have no shell list and were not written to STEP: {regions}",
-                    self.empty_regions.len()
-                ),
-            );
-        }
-        if !self.empty_wire_regions.is_empty() {
-            let regions = self
-                .empty_wire_regions
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::WireRegionNoConnectedEdgeSet,
-                format!(
-                    "{} wire region(s) had no writable connected edge set and were not written as wireframes: {regions}",
-                    self.empty_wire_regions.len()
-                ),
-            );
-        }
-        if !self.missing_wire_shells.is_empty() {
-            let shells = self
-                .missing_wire_shells
-                .iter()
-                .map(|(region, shell)| format!("'{region}' -> '{shell}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::WireRegionMissingShell,
-                format!(
-                    "{} wire region/shell relation(s) referenced missing shell records: {shells}",
-                    self.missing_wire_shells.len()
-                ),
-            );
-        }
-        if !self.hidden_bodies_without_items.is_empty() {
-            let bodies = self
-                .hidden_bodies_without_items
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::HiddenBodyOmitted,
-                format!(
-                    "{} hidden body/bodies had no emitted STEP item and were omitted from INVISIBILITY: {bodies}",
-                    self.hidden_bodies_without_items.len()
-                ),
-            );
-        }
-        if !self.hidden_presentation_layers_without_items.is_empty() {
-            let layers = self
-                .hidden_presentation_layers_without_items
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::HiddenPresentationLayerOmitted,
-                format!(
-                    "{} hidden presentation layer(s) had no emitted STEP assignment and were omitted from INVISIBILITY: {layers}",
-                    self.hidden_presentation_layers_without_items.len()
-                ),
-            );
-        }
-        if !self.dangling_appearance_bindings.is_empty() {
-            let bindings = self
-                .dangling_appearance_bindings
-                .iter()
-                .map(|(binding, appearance)| format!("'{binding}' -> '{appearance}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::AppearanceBindingMissingAsset,
-                format!(
-                    "{} appearance binding(s) reference missing appearance assets and were not written: {bindings}",
-                    self.dangling_appearance_bindings.len()
-                ),
-            );
-        }
-        if !self.colorless_appearance_bindings.is_empty() {
-            let bindings = self
-                .colorless_appearance_bindings
-                .iter()
-                .map(|(binding, appearance)| format!("'{binding}' -> '{appearance}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::AppearanceBindingNoBaseColor,
-                format!(
-                    "{} appearance binding(s) reference appearances without a base color and were not written: {bindings}",
-                    self.colorless_appearance_bindings.len()
-                ),
-            );
-        }
+        self.losses.extend(told(
+            StepLossCode::PcurveCarrierUnwritable,
+            "coedge pcurve carrier(s)",
+            "use geometry or surface references that were not writable",
+            &self.unwritten_pcurve_carriers,
+        ));
+        self.losses.extend(told(
+            StepLossCode::AssemblyOccurrenceOmittedNoParentProduct,
+            "assembly occurrence(s)",
+            "were omitted because their parent has no local product definition",
+            &self.missing_parent_products,
+        ));
+        self.losses.extend(told(
+            StepLossCode::RegionNoShellList,
+            "region(s)",
+            "have no shell list and were not written to STEP",
+            &self.empty_regions,
+        ));
+        self.losses.extend(told(
+            StepLossCode::WireRegionNoConnectedEdgeSet,
+            "wire region(s)",
+            "had no writable connected edge set and were not written as wireframes",
+            &self.empty_wire_regions,
+        ));
+        self.losses.extend(told(
+            StepLossCode::WireRegionMissingShell,
+            "wire region/shell relation(s)",
+            "referenced missing shell records",
+            self.missing_wire_shells.iter().map(pair),
+        ));
+        self.losses.extend(told(
+            StepLossCode::HiddenBodyOmitted,
+            "hidden body/bodies",
+            "had no emitted STEP item and were omitted from INVISIBILITY",
+            &self.hidden_bodies_without_items,
+        ));
+        self.losses.extend(told(
+            StepLossCode::HiddenPresentationLayerOmitted,
+            "hidden presentation layer(s)",
+            "had no emitted STEP assignment and were omitted from INVISIBILITY",
+            &self.hidden_presentation_layers_without_items,
+        ));
+        self.losses.extend(told(
+            StepLossCode::AppearanceBindingMissingAsset,
+            "appearance binding(s)",
+            "reference missing appearance assets and were not written",
+            self.dangling_appearance_bindings.iter().map(pair),
+        ));
+        self.losses.extend(told(
+            StepLossCode::AppearanceBindingNoBaseColor,
+            "appearance binding(s)",
+            "reference appearances without a base color and were not written",
+            self.colorless_appearance_bindings.iter().map(pair),
+        ));
         let missing_pcurve_count = self
             .ir
             .geometry
@@ -5831,7 +5695,7 @@ impl Builder<'_> {
                     "{} subdivision surface(s) were omitted because this STEP writer \
                      does not encode SubD control cages: {}{}",
                     subds.len(),
-                    subds.join(", "),
+                    listed(&subds),
                     cadmpeg_ir::codec::write::cage_bodies_clause(&self.cage_bodies)
                 ),
             );
@@ -5899,19 +5763,13 @@ impl Builder<'_> {
             .product_definitions
             .iter()
             .filter(|product| product.title.is_some())
-            .map(|product| product.id.as_str())
-            .collect::<Vec<_>>();
-        if !titled.is_empty() {
-            self.loss(
-                StepLossCode::ProductTitleOmitted,
-                format!(
-                    "{} product title(s), stated apart from the name, were not represented in \
-                     STEP: {}",
-                    titled.len(),
-                    charges::listed(titled.iter().copied())
-                ),
-            );
-        }
+            .map(|product| &product.id);
+        self.losses.extend(told(
+            StepLossCode::ProductTitleOmitted,
+            "product title(s)",
+            "stated apart from the name were not represented in STEP",
+            titled,
+        ));
         let source_object_count = self
             .ir
             .geometry
@@ -5990,13 +5848,6 @@ impl Builder<'_> {
                 ),
             );
         }
-        let listed = |bindings: &BTreeSet<AppearanceBindingId>| {
-            bindings
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
         let conflicts = std::mem::take(&mut self.appearance_binding_target_conflicts);
         for ((target_kind, target_id), bindings) in &conflicts {
             self.loss(
@@ -6178,12 +6029,7 @@ impl Builder<'_> {
         let procedural_surface_count = reduced_surfaces.len();
         let procedural_curve_count = reduced_curves.len();
         if procedural_surface_count > 0 || procedural_curve_count > 0 {
-            let reduced = reduced_surfaces
-                .iter()
-                .chain(&reduced_curves)
-                .copied()
-                .collect::<Vec<_>>()
-                .join(", ");
+            let reduced = listed(reduced_surfaces.iter().chain(&reduced_curves));
             self.loss(
                 StepLossCode::ProceduralReducedToCarrier,
                 format!(

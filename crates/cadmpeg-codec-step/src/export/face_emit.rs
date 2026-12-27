@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -48,7 +49,7 @@ use super::{
     Chart, FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, Side, WrittenAnalyticSurface,
     WrittenSurface,
 };
-use crate::geometry;
+use crate::geometry::{self, SectionArc};
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
@@ -219,6 +220,7 @@ impl<'a> ModelTables<'a> {
                     to_surface: Transform::identity(),
                     offset: 0.0,
                     ranges: None,
+                    arc: None,
                 };
                 for _ in 0..=self.procedural_surfaces.len() {
                     surface_faces.entry(surface).or_default().push(use_);
@@ -251,11 +253,13 @@ impl<'a> ModelTables<'a> {
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut section = Vec::new();
+        let mut arcs = Vec::new();
         let section_angle =
             |local: Vector3| (local.dot(transverse) / ratio).portable_atan2(local.dot(reference));
         // The points past `low` and `high` that an edge or an offset can reach.
         let (mut below, mut above) = (f64::INFINITY, f64::NEG_INFINITY);
         for use_ in self.faces_over(surface_id) {
+            arcs.extend(use_.arc);
             let local = |point: Point3| {
                 let point = use_.to_surface.apply_point(point)?;
                 Some(point.get().vector_from(origin))
@@ -337,12 +341,19 @@ impl<'a> ModelTables<'a> {
                 best.min(offset.min(turn - offset))
             })
         };
+        // The start that the most parts admit, and of these the clearest one.
         let mut start = std::f64::consts::PI / 32.0;
-        let mut widest = clearance(start);
-        for step in (3..CANDIDATES).step_by(2) {
-            let candidate = f64::from(step) * std::f64::consts::PI / 32.0;
-            let found = clearance(candidate);
-            if found > widest + START_CLEARANCE_GAIN {
+        let mut widest = (0, f64::NEG_INFINITY);
+        let candidates = (1..CANDIDATES)
+            .step_by(2)
+            .map(|step| f64::from(step) * std::f64::consts::PI / 32.0)
+            .chain(arcs.iter().map(SectionArc::opposite));
+        for candidate in candidates {
+            let admitted = arcs.iter().filter(|arc| arc.admits_start(candidate));
+            let found = (admitted.count(), clearance(candidate));
+            if found.0 > widest.0
+                || found.0 == widest.0 && found.1 > widest.1 + START_CLEARANCE_GAIN
+            {
                 widest = found;
                 start = candidate;
             }
@@ -1057,6 +1068,18 @@ pub(super) struct SurfaceUse<'a> {
     offset: f64,
     /// The parameters that the outermost part of a surface keeps.
     ranges: Option<[[f64; 2]; 2]>,
+    /// The section angles that the innermost part of a surface keeps.
+    arc: Option<SectionArc>,
+}
+
+/// The parameter ranges of a part of a surface, and the directions they run in.
+fn trim_of(subset: &SubsetSurfaceConstruction) -> ([[f64; 2]; 2], [bool; 2]) {
+    let ranges = subset
+        .parameter_ranges()
+        .map(DirectedParameterRange::endpoints);
+    let [u, v] = ranges.map(|[start, end]| end >= start);
+    let senses = [subset.u_sense().unwrap_or(u), subset.v_sense().unwrap_or(v)];
+    (ranges, senses)
 }
 
 impl<'a> SurfaceUse<'a> {
@@ -1064,10 +1087,9 @@ impl<'a> SurfaceUse<'a> {
         let support = support_of(definition)?;
         match definition {
             ProceduralSurfaceDefinition::Subset(subset) => {
-                self.ranges = self.ranges.or_else(|| {
-                    let ranges = subset.parameter_ranges();
-                    Some(ranges.map(DirectedParameterRange::endpoints))
-                });
+                let (ranges, senses) = trim_of(subset);
+                self.ranges.get_or_insert(ranges);
+                self.arc = Some(SectionArc::between(ranges[0], senses[0]));
             }
             ProceduralSurfaceDefinition::Replica { transform, .. } => {
                 let back = transform.try_inverse_affine().ok()?;
@@ -2447,22 +2469,14 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
                 .copied()?
                 .id
                 .as_str();
-            let parameter_ranges = payload
-                .parameter_ranges()
-                .map(DirectedParameterRange::endpoints);
-            let u_sense = payload
-                .u_sense()
-                .unwrap_or(parameter_ranges[0][1] >= parameter_ranges[0][0]);
-            let v_sense = payload
-                .v_sense()
-                .unwrap_or(parameter_ranges[1][1] >= parameter_ranges[1][0]);
+            let (ranges, senses) = trim_of(payload);
             let support_ref = emit_surface_with(s, support)?;
             let chart = s.surface_side(support).chart;
             Some(emit_rectangular_trim_with(
                 s,
                 support_ref,
-                parameter_ranges,
-                [u_sense, v_sense],
+                ranges,
+                senses,
                 chart,
             ))
         }
@@ -2538,7 +2552,7 @@ pub(super) fn emit_rectangular_trim_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     support: Ref,
     mut ranges: [[f64; 2]; 2],
-    senses: [bool; 2],
+    mut senses: [bool; 2],
     chart: Chart,
 ) -> Ref {
     let mut reversed = [false; 2];
@@ -2549,7 +2563,18 @@ pub(super) fn emit_rectangular_trim_with<'a, S: EmitStore<'a>>(
                 (ranges[axis], reversed[axis]) = chart.range(axis, ranges[axis]);
             }
         }
-        Chart::ConeNet(extent) => ranges = extent.net_ranges(ranges),
+        Chart::ConeNet(extent) => {
+            let Some(trim) = extent.net_trim(ranges, senses[0]) else {
+                s.loss(
+                    StepLossCode::ProceduralReducedToCarrier,
+                    "a part of an elliptical cone was written as the cone: the net of the cone \
+                     starts inside the part or does not reach it"
+                        .to_owned(),
+                );
+                return support;
+            };
+            (ranges, senses) = trim;
+        }
         // The trim has no values here, and the bounds of a face limit it.
         Chart::Fitted => return support,
     }

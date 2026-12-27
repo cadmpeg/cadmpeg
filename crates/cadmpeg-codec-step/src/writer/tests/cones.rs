@@ -512,12 +512,72 @@ fn construct_over_an_elliptical_cone(
 }
 
 fn part_of(support: cadmpeg_ir::ids::SurfaceId) -> ProceduralSurfaceDefinition {
+    part_over([0.2, 1.4], true, support)
+}
+
+fn part_over(
+    angles: [f64; 2],
+    forward: bool,
+    support: cadmpeg_ir::ids::SurfaceId,
+) -> ProceduralSurfaceDefinition {
     use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
-    let ranges = [[0.2, 1.4], [-1.0, 12.0]];
+    let ranges = [angles, [-1.0, 12.0]];
     ProceduralSurfaceDefinition::Subset(
-        SubsetSurfaceConstruction::try_new(support, ranges, Some(true), Some(true), None)
+        SubsetSurfaceConstruction::try_new(support, ranges, Some(forward), Some(true), None)
             .expect("a part of the cone"),
     )
+}
+
+/// The angles between the ends of the one trim in `text`, which must run in the
+/// direction that its sense states.
+fn directed_trim(text: &str) -> f64 {
+    let trim = text
+        .lines()
+        .find(|line| line.contains("RECTANGULAR_TRIMMED_SURFACE("))
+        .expect("a trim");
+    let fields = trim.split(',').collect::<Vec<_>>();
+    let [from, to] = [fields[2], fields[3]].map(|value| value.parse::<f64>().expect("a value"));
+    let forward = match fields[6] {
+        ".T." => true,
+        ".F." => false,
+        sense => panic!("{sense} in {trim}"),
+    };
+    assert_eq!(to > from, forward, "{trim}");
+    (to - from).abs()
+}
+
+#[test]
+fn a_trim_over_an_elliptical_cone_net_runs_in_the_direction_of_its_sense() {
+    let parts = [
+        ([0.2, 1.4], true),
+        ([0.1, 3.0], true),
+        ([0.4, 0.6], true),
+        ([1.0, 5.0], true),
+        ([2.0, 3.0], true),
+        ([5.0, 7.0], true),
+        ([0.1, 6.3], true),
+        ([5.0, 1.0], true),
+        ([1.4, 0.2], false),
+        ([1.0, 5.0], false),
+    ];
+    for (angles, forward) in parts {
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        construct_over_an_elliptical_cone(&mut ir, 0, |support| {
+            part_over(angles, forward, support)
+        });
+        let (text, _) = written_step(&ir, StepSchema::Ap214);
+        let stated = if forward {
+            angles[1] - angles[0]
+        } else {
+            angles[0] - angles[1]
+        };
+        let stated = stated.rem_euclid(std::f64::consts::TAU);
+        let written = directed_trim(&text);
+        assert!(
+            (written - stated).abs() < 0.2,
+            "{angles:?} {forward}: {written} for {stated}"
+        );
+    }
 }
 
 #[test]
@@ -567,7 +627,7 @@ fn a_pcurve_on_a_part_of_an_elliptical_cone_net_is_left_out() {
     construct_over_an_elliptical_cone(&mut ir, on.expect("face surface"), part_of);
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
-    assert!(text.contains("RECTANGULAR_TRIMMED_SURFACE("), "{text}");
+    assert!(directed_trim(&text) > 1.0, "{text}");
     assert!(!text.contains("PCURVE("), "{text}");
     assert!(
         has_loss(

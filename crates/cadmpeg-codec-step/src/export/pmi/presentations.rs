@@ -18,6 +18,7 @@ use cadmpeg_ir::CadIr;
 
 use super::dimensions::shows;
 use super::{DrawingPlacement, Plan, Writer};
+use crate::export::charges::told;
 use crate::export::drawing::flat_placement;
 use crate::export::representations::Uses;
 use crate::geometry;
@@ -653,14 +654,14 @@ impl<'a> Writer<'_, 'a> {
             self.b.emitter.emit("INVISIBILITY", &refs(&items));
         } else {
             let schema = self.b.schema.file_schema();
-            self.b.loss(
+            self.b.losses.extend(told(
                 StepLossCode::HiddenPmiVisibilityUnsupported,
-                format!(
-                    "{} hidden PMI annotation visibility assignment(s) are unsupported by {schema}; this write target does not emit INVISIBILITY: {}",
-                    hidden.len(),
-                    super::listed(hidden.iter().map(|(id, _)| *id))
+                "hidden PMI annotation visibility assignment(s)",
+                &format!(
+                    "are unsupported by {schema}; this write target does not emit INVISIBILITY"
                 ),
-            );
+                hidden.iter().map(|(id, _)| id),
+            ));
         }
     }
 }

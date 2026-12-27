@@ -18,7 +18,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveReal};
 use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
-use super::charges::{listed, Charged, Charges};
+use super::charges::{told, Charged, Charges};
 use super::instances::ProductGraph;
 use super::pmi::{literal, occurrence};
 use super::representations::Uses;
@@ -778,7 +778,7 @@ impl<'a> Writer<'_, 'a> {
             };
             for definition in &placement.definitions {
                 let ends = [(area, placement.item), (area, *definition)];
-                if links.place(ends, 1).is_none() {
+                if !links.first(ends) {
                     lost.insert(placement.annotation);
                     continue;
                 }
@@ -788,14 +788,12 @@ impl<'a> Writer<'_, 'a> {
                 );
             }
         }
-        if !lost.is_empty() {
-            let message = format!(
-                "{} PMI annotation(s) were written to STEP without a further link of a presentation on a drawing: {}",
-                lost.len(),
-                listed(lost.iter().copied())
-            );
-            self.b.loss(StepLossCode::PmiAnnotationReduced, message);
-        }
+        self.b.losses.extend(told(
+            StepLossCode::PmiAnnotationReduced,
+            "PMI annotation(s)",
+            "were written to STEP without a further link of a presentation on a drawing",
+            &lost,
+        ));
     }
 }
 

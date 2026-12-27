@@ -14,7 +14,7 @@ use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
-use super::charges::{listed, Charged, Charges};
+use super::charges::{told, Charged, Charges};
 use super::drawing::{Placement as DrawingPlacement, Plan};
 use super::Builder;
 use crate::geometry;
@@ -79,26 +79,23 @@ impl<'a> Builder<'a> {
         drawings: &Plan<'a>,
     ) -> Vec<DrawingPlacement<'a>> {
         let ir = self.ir;
-        let count = ir.model.pmi.len();
-        if count == 0 {
+        if ir.model.pmi.is_empty() {
             return Vec::new();
         }
-        let all = || ir.model.pmi.iter().map(|annotation| annotation.id.as_str());
         if !self.schema.supports_semantic_pmi() {
             let schema = self.schema.file_schema();
             let (notes, others) = ir.model.pmi.iter().partition::<Vec<_>, _>(|annotation| {
                 matches!(annotation.definition, PmiDefinition::Note { .. })
             });
-            if !others.is_empty() {
-                self.loss(
-                    StepLossCode::PmiAnnotationNotWritten,
-                    format!(
-                        "{} PMI annotation(s) were not written to STEP; {schema} does not carry semantic PMI, which requires an AP242 edition target: {}",
-                        others.len(),
-                        listed(others.iter().map(|annotation| annotation.id.as_str()))
-                    ),
-                );
-            }
+            self.losses.extend(told(
+                StepLossCode::PmiAnnotationNotWritten,
+                "PMI annotation(s)",
+                &format!(
+                    "were not written to STEP; {schema} does not carry semantic PMI, which \
+                     requires an AP242 edition target"
+                ),
+                others.iter().map(|annotation| &annotation.id),
+            ));
             for note in notes {
                 self.loss(
                     StepLossCode::PmiAnnotationNotWritten,
@@ -111,13 +108,12 @@ impl<'a> Builder<'a> {
             return Vec::new();
         }
         let Some(shape) = self.default_product_definition_shape else {
-            self.loss(
+            self.losses.extend(told(
                 StepLossCode::PmiAnnotationNotWritten,
-                format!(
-                    "{count} PMI annotation(s) were not written to STEP: no product definition was written: {}",
-                    listed(all())
-                ),
-            );
+                "PMI annotation(s)",
+                "were not written to STEP: no product definition was written",
+                ir.model.pmi.iter().map(|annotation| &annotation.id),
+            ));
             return Vec::new();
         };
         let written = ir

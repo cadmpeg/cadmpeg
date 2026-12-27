@@ -128,30 +128,85 @@ pub(crate) struct ConeNetExtent {
     pub(crate) start: f64,
 }
 
+/// The section angles that a trim keeps, run in its direction.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionArc {
+    low: f64,
+    width: f64,
+    forward: bool,
+}
+
+impl SectionArc {
+    const ROUNDING: f64 = 1.0e-12;
+
+    /// The arc from the first angle to the second in the direction `forward`.
+    pub(crate) fn between(angles: [f64; 2], forward: bool) -> Self {
+        let [low, high] = if forward {
+            angles
+        } else {
+            [angles[1], angles[0]]
+        };
+        let turn = (angles[1] - angles[0]).abs() >= TAU - Self::ROUNDING;
+        let width = if turn {
+            TAU
+        } else {
+            (high - low).rem_euclid(TAU)
+        };
+        Self {
+            low,
+            width,
+            forward,
+        }
+    }
+
+    /// The angle in the middle of what the arc leaves of the turn.
+    pub(crate) fn opposite(&self) -> f64 {
+        self.low + 0.5 * (self.width + TAU)
+    }
+
+    /// The angles from `start`, in the turn after it, to the ends of the arc.
+    /// `None` where `start` lies inside the arc.
+    fn from_start(&self, start: f64) -> Option<[f64; 2]> {
+        if self.width == TAU {
+            return Some([0.0, TAU]);
+        }
+        let low = (self.low - start).rem_euclid(TAU);
+        let high = low + self.width;
+        (high <= TAU + Self::ROUNDING).then_some([low, high.min(TAU)])
+    }
+
+    pub(crate) fn admits_start(&self, start: f64) -> bool {
+        self.from_start(start).is_some()
+    }
+}
+
 impl ConeNetExtent {
-    /// The parameters of the net at the ends of ranges of the section angle and
-    /// the height. The net ends at its heights.
-    pub(crate) fn net_ranges(&self, [angles, heights]: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
-        const TURN_ROUNDING: f64 = 1.0e-12;
+    /// The parameters of the net at the ends of a trim, and the directions that
+    /// they run in. `None` where the trim passes over the start of the net,
+    /// which ISO 10303-42 admits for no spline, or keeps no height of it.
+    pub(crate) fn net_trim(
+        &self,
+        [angles, heights]: [[f64; 2]; 2],
+        forward: bool,
+    ) -> Option<([[f64; 2]; 2], [bool; 2])> {
         let [low, high] = self.heights;
         let heights = heights.map(|height| height.clamp(low, high));
-        let start = self.start;
-        if (angles[1] - angles[0]).abs() >= TAU - TURN_ROUNDING {
-            let mut turn = [start, start + TAU];
-            if angles[1] < angles[0] {
-                turn.reverse();
-            }
-            return [turn, heights];
+        if heights[0] == heights[1] {
+            return None;
         }
-        let angles = angles.map(|angle| {
-            let quarters = (angle - start).rem_euclid(TAU) / FRAC_PI_2;
+        let ends = SectionArc::between(angles, forward).from_start(self.start)?;
+        let mut angles = ends.map(|angle| {
+            let quarters = angle / FRAC_PI_2;
             let arc = quarters.floor().min(3.0);
             // A rational quarter arc divides its angle as the half chords do.
             let half = (quarters - arc) * FRAC_PI_4;
             let (before, after) = (half.portable_sin(), (FRAC_PI_4 - half).portable_sin());
-            start + (arc + before / (before + after)) * FRAC_PI_2
+            self.start + (arc + before / (before + after)) * FRAC_PI_2
         });
-        [angles, heights]
+        if !forward {
+            angles.reverse();
+        }
+        Some(([angles, heights], [forward, heights[1] > heights[0]]))
     }
 }
 

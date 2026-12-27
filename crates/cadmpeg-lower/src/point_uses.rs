@@ -66,7 +66,7 @@ pub fn departure_from_point(
 
 /// Whether each of the parameter-space curves `uses` of an edge stays at
 /// `point`, its one vertex, within `tolerance` and the fit tolerance of the
-/// curve. `tolerance` is the [`crate::units::binding_allowance`] of the face,
+/// curve. `tolerance` is the [`cadmpeg_ir::units::binding_allowance`] of the face,
 /// the edge and the vertex. A use without curves shows nothing, so it does not.
 ///
 /// # Errors

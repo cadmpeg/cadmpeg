@@ -7,10 +7,8 @@
 //! curve of the Type 142 starts at the same point.
 
 use super::rational_support::{CurveEnd, SeamCuts};
-use super::{
-    effective_topology_tolerance, topology_edge_explicit_tolerance, CarrierEntity, CurveSpan,
-    TopologyIndex, WrittenBoundary, WrittenPcurveUse,
-};
+use super::records::use_allowance;
+use super::{CarrierEntity, CurveSpan, TopologyIndex, WrittenBoundary, WrittenPcurveUse};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -114,8 +112,7 @@ pub(super) fn start_at_seam_cut<'ir>(
     let [start, end] = carrier.span.range.get();
     let seed = 0.5f64.mul_add(end - start, start);
     let exact = CUT_RESOLUTION * point.x.abs().max(point.y.abs()).max(point.z.abs()).max(1.0);
-    let tolerance =
-        effective_topology_tolerance(topology_edge_explicit_tolerance(index, carrier.edge));
+    let tolerance = use_allowance(index, carrier.coedge, carrier.edge);
     let mut parameter = None;
     let model = model.get_or_init(|| ModelIndex::build(index.ir));
     for tolerance in [exact, tolerance] {

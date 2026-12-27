@@ -67,7 +67,7 @@ use std::f64::consts::TAU;
 use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use records::{ModelRecords, TopologyIndex};
+use records::{edge_allowance, use_allowance, vertex_allowance, ModelRecords, TopologyIndex};
 
 const EPS_WRITE_POSITION: f64 = 1.0e-8;
 const EPS_WRITE_DEGENERATE: f64 = 1.0e-10;
@@ -2104,7 +2104,7 @@ fn validate_brep_topology<'a>(
                                         traversal: coedge.sense,
                                         written: edge_use_sense(coedge.sense, face.sense),
                                     },
-                                    tolerance: topology_edge_explicit_tolerance(index, edge),
+                                    tolerance: edge_allowance(index, Some(face), edge),
                                     owner: coedge.id.as_str(),
                                     coedge: Some(coedge),
                                 };
@@ -2138,7 +2138,7 @@ fn validate_brep_topology<'a>(
                                     natural_start: position,
                                     natural_end: position,
                                     direction: UseDirection::traversed(Sense::Forward),
-                                    tolerance: cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+                                    tolerance: vertex_allowance(index, face, vertex),
                                     owner: loop_.id.as_str(),
                                     coedge: None,
                                 };
@@ -2440,7 +2440,7 @@ fn brep_entities(
                         traversal: coedge.sense,
                         written: edge_use_sense(coedge.sense, face.sense),
                     },
-                    tolerance: topology_edge_explicit_tolerance(index, carrier.edge),
+                    tolerance: edge_allowance(index, Some(face), carrier.edge),
                     owner: coedge.id.as_str(),
                     coedge: Some(coedge),
                 }
@@ -3235,7 +3235,7 @@ fn ignored_carrier_geometry(
                             same_range(topology_range.get(), edge_range.get())
                         })
             })
-            .map(|topology_edge| topology_edge_explicit_tolerance(index, topology_edge))
+            .map(|topology_edge| edge_allowance(index, None, topology_edge))
             .fold(0.0, f64::max);
         let is_model_carrier = topology_edges.iter().any(|topology_edge| {
             topology_edge.curve() == Some(curve_id)
@@ -3256,7 +3256,7 @@ fn ignored_carrier_geometry(
                         same_point_with_tolerance(
                             topology_start.get(),
                             edge_start.get(),
-                            topology_edge_explicit_tolerance(index, topology_edge),
+                            edge_allowance(index, None, topology_edge),
                         )
                     })
                 && topology_edge
@@ -3267,7 +3267,7 @@ fn ignored_carrier_geometry(
                         same_point_with_tolerance(
                             topology_end.get(),
                             edge_end.get(),
-                            topology_edge_explicit_tolerance(index, topology_edge),
+                            edge_allowance(index, None, topology_edge),
                         )
                     })
         });
@@ -4119,7 +4119,7 @@ fn validate_trimmed_sheet_topology<'a>(
                         natural_start: span.start,
                         natural_end: span.end,
                         direction: UseDirection::traversed(coedge.sense),
-                        tolerance: topology_edge_explicit_tolerance(index, edge),
+                        tolerance: edge_allowance(index, Some(face), edge),
                         owner: coedge.id.as_str(),
                         coedge: Some(coedge),
                     };
@@ -4369,7 +4369,7 @@ fn written_boundary<'ir>(
             traversal: carrier.coedge.sense,
             written,
         },
-        tolerance: topology_edge_explicit_tolerance(index, carrier.edge),
+        tolerance: use_allowance(index, carrier.coedge, carrier.edge),
         owner: carrier.coedge.id.as_str(),
         coedge: Some(carrier.coedge),
     };
@@ -5273,6 +5273,7 @@ struct PcurveOrientationContext<'a, 'c> {
     natural_start: Point3,
     natural_end: Point3,
     direction: UseDirection,
+    /// The allowance of the face and of the edge or the vertex.
     tolerance: f64,
     owner: &'a str,
     coedge: Option<&'a Coedge>,
@@ -5288,7 +5289,11 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         if uses.is_empty() {
             return Ok(traversal);
         }
-        let tolerance = effective_topology_tolerance(self.tolerance);
+        let fits = uses.iter().filter_map(|use_| {
+            let pcurve = self.index.pcurves.get(use_.pcurve.as_str())?;
+            pcurve.fit_tolerance().map(FitTolerance::get)
+        });
+        let tolerance = fits.fold(self.tolerance, f64::max);
         let mapped = self.map(uses)?;
         let (directed_start, directed_end) = if traversal == Sense::Forward {
             (self.natural_start, self.natural_end)
@@ -5596,27 +5601,16 @@ fn same_point_with_tolerance(left: Point3, right: Point3, explicit_tolerance: f6
             && left.distance(right) <= explicit_tolerance)
 }
 
-fn topology_edge_explicit_tolerance(records: &impl ModelRecords, edge: &Edge) -> f64 {
-    let mut tolerance = edge
-        .tolerance
-        .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
-    for vertex_id in edge.vertices() {
-        if let Some(vertex) = records.vertex(vertex_id.as_str()) {
-            tolerance = tolerance.max(
-                vertex
-                    .tolerance
-                    .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
-            );
-        }
-    }
-    tolerance
-}
-
 fn generated_minimum_resolution(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
 ) -> Result<f64, CodecError> {
     let ir = index.ir;
+    let fits = ir
+        .geometry
+        .pcurves
+        .iter()
+        .filter_map(|pcurve| pcurve.fit_tolerance().map(FitTolerance::get));
     let topology_tolerance = ir
         .geometry
         .edges
@@ -5628,8 +5622,9 @@ fn generated_minimum_resolution(
                 .iter()
                 .filter_map(|vertex| vertex.tolerance),
         )
+        .chain(ir.geometry.faces.iter().filter_map(|face| face.tolerance))
         .map(cadmpeg_ir::scalar::PositiveLength::get)
-        .map(effective_topology_tolerance)
+        .chain(fits)
         .fold(cadmpeg_ir::units::COINCIDENCE_TOLERANCE, f64::max);
     let endpoint_scale = generated_endpoint_coordinate_scale(ctx, index)?;
     Ok(topology_tolerance.max(endpoint_scale * WRITER_ENDPOINT_RELATIVE_TOLERANCE))
@@ -5656,14 +5651,6 @@ fn minimum_resolution_loss(ir: &CadIr, emitted: f64) -> Option<LossNote> {
     Some(IgesLossCode::WriterMinimumResolutionAdjusted.note(format!(
         "IGES Global minimum resolution changed from {declared:.17e} mm to {emitted:.17e} mm to cover the emitted geometry"
     )))
-}
-
-fn effective_topology_tolerance(explicit_tolerance: f64) -> f64 {
-    if explicit_tolerance.is_finite() {
-        explicit_tolerance.max(cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
-    } else {
-        cadmpeg_ir::units::COINCIDENCE_TOLERANCE
-    }
 }
 
 fn generated_endpoint_coordinate_scale(
@@ -7123,7 +7110,7 @@ fn curve_reference_span_inner(
                         let ends = required_edge_ends("IGES", edge)?;
                         let start = point_position(ir, &vertex_point_id(ir, &ends.start)?)?.get();
                         let end = point_position(ir, &vertex_point_id(ir, &ends.end)?)?.get();
-                        let edge_tolerance = topology_edge_explicit_tolerance(ir, edge);
+                        let edge_tolerance = edge_allowance(ir, None, edge);
                         if !close_point_with_tolerance(start, derived_start, edge_tolerance)
                             || !close_point_with_tolerance(end, derived_end, edge_tolerance)
                         {
@@ -7222,7 +7209,7 @@ fn curve_reference_span_inner(
                         .collect::<Result<Vec<_>, _>>()?;
                     let tolerance = matching_edges
                         .iter()
-                        .map(|edge| topology_edge_explicit_tolerance(ir, edge))
+                        .map(|edge| edge_allowance(ir, None, edge))
                         .fold(0.0, f64::max);
                     if rest_spans.iter().any(|span| {
                         !same_range(span.range.get(), first.range.get())
@@ -7687,7 +7674,7 @@ fn edge_span(
                 edge.id
             )),
         })?;
-        let tolerance = topology_edge_explicit_tolerance(records, edge);
+        let tolerance = edge_allowance(records, None, edge);
         if !close_point_with_tolerance(start, evaluated_start.get(), tolerance)
             || !close_point_with_tolerance(end, evaluated_end.get(), tolerance)
         {

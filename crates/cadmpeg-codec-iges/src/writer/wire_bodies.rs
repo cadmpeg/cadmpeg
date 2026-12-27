@@ -20,11 +20,11 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
-use super::records::TopologyIndex;
+use super::records::{edge_allowance, TopologyIndex};
 use super::{
     close_point_with_tolerance, complete_regions, complete_shells, curve_reference_span, degrade,
     edge_span, finite_or_refusal, flatten_curve, is_decoder_free_geometry_body, ownership,
-    point_position, same_range, solved_curve, topology_edge_explicit_tolerance, vertex_point_id,
+    point_position, same_range, solved_curve, vertex_point_id,
 };
 use crate::loss::IgesLossCode;
 
@@ -317,7 +317,7 @@ fn trimmed_carrier(
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
     ) {
         if let Some(ends) = &edge.ends {
-            let tolerance = topology_edge_explicit_tolerance(index, edge);
+            let tolerance = edge_allowance(index, None, edge);
             for (vertex, parameter) in [(&ends.start, range[0]), (&ends.end, range[1])] {
                 let stated = point_position(index, &vertex_point_id(index, vertex)?)?.get();
                 let reached = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(

@@ -20,20 +20,20 @@ impl<K> Default for Uses<K> {
 impl<K: Eq + Hash> Uses<K> {
     /// The number of the representation that takes a usage of `ends`.
     pub(super) fn further<const N: usize>(&mut self, ends: [K; N]) -> usize {
-        let index = self.next(&ends);
+        let used = ends.iter().filter_map(|end| self.0.get(end).copied());
+        let index = used.max().unwrap_or(0);
         self.0.extend(ends.map(|end| (end, index + 1)));
         index
     }
 
-    /// As [`Self::further`], or `None`, which uses nothing, where `most`
-    /// representations do not take it.
-    pub(super) fn place<const N: usize>(&mut self, ends: [K; N], most: usize) -> Option<usize> {
-        (self.next(&ends) < most).then(|| self.further(ends))
-    }
-
-    fn next(&self, ends: &[K]) -> usize {
-        let used = ends.iter().filter_map(|end| self.0.get(end).copied());
-        used.max().unwrap_or(0)
+    /// Whether the first representation takes a usage of `ends`. Where it does
+    /// not, the ends stay as they are.
+    pub(super) fn first<const N: usize>(&mut self, ends: [K; N]) -> bool {
+        let free = !ends.iter().any(|end| self.0.contains_key(end));
+        if free {
+            self.further(ends);
+        }
+        free
     }
 }
 
