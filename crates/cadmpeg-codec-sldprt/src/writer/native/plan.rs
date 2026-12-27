@@ -49,12 +49,11 @@ use super::Feature;
 use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::write_prepare::GENERATED_NAME;
+use crate::stored::IR_TO_NATIVE;
 
 mod sketch;
 #[cfg(test)]
 mod tests;
-
-const METRES_PER_MILLIMETRE: f64 = 0.001;
 
 const NO_VALUE: &str = "a parameter it needs has no value";
 
@@ -232,7 +231,7 @@ impl<'a> Plan<'a> {
                     name: name.clone(),
                     feature_id: id,
                     sketch_id: sketch.feature_id,
-                    depth: depth.abs() * METRES_PER_MILLIMETRE,
+                    depth: depth.abs() * IR_TO_NATIVE,
                     reversed: against(ir, extrude, sketch.definition)?
                         ^ sketch.flipped
                         ^ (depth < 0.0),

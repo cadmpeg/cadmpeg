@@ -18,7 +18,7 @@ use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use crate::writer::native::streams::MILLIMETRES_PER_METRE;
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -576,7 +576,7 @@ pub(super) fn relation_instances(
     lane: &FeatureInputLane,
     linear: PositiveLength,
 ) -> Result<LaneRelations, CodecError> {
-    let linear_m = linear.get() / MILLIMETRES_PER_METRE;
+    let linear_m = linear.get() / NATIVE_TO_IR;
     let sketch_features = histories
         .iter()
         .flat_map(|history| &history.features)

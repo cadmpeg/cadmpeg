@@ -8,6 +8,7 @@ use super::extrude::DEPTH_NAME;
 use super::sketch::Dimension;
 use super::{nodes, Facts, Feature, TIME_STAMP};
 use crate::records::SketchRelationKind;
+use crate::stored::NATIVE_TO_IR;
 
 const KEYWORDS_LEAD: u8 = 0x86;
 
@@ -128,7 +129,7 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
 }
 
 fn millimetres(metres: f64) -> String {
-    (metres * MILLIMETRES_PER_METRE).to_string()
+    (metres * NATIVE_TO_IR).to_string()
 }
 
 /// The text of a dimension, whose sign states what it measures.
@@ -142,8 +143,6 @@ fn display(dimension: &Dimension) -> String {
     };
     format!("{sign}{}", millimetres(dimension.value))
 }
-
-pub(crate) const MILLIMETRES_PER_METRE: f64 = 1000.0;
 
 /// `swXmlContents/Features`: the `swSolidWorks` document listing the file,
 /// its model and its configuration. The `swVersion` attribute is left out:

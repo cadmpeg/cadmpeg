@@ -66,6 +66,7 @@ use cadmpeg_parasolid::xt::encode::{
 use self::body_records::BodyRecords;
 use self::digests::LocalDigest;
 use crate::container::MARKER;
+use crate::stored::{IR_TO_NATIVE, NATIVE_TO_IR};
 
 const TYPED_BODY_RESOLUTION_SIZE: f64 = 1000.0;
 const TYPED_BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
@@ -389,7 +390,7 @@ pub(crate) fn write_semantic_with_records(
         ctx,
     )?;
     let linear_resolution = precision::written_linear_resolution(normalized.tolerances.linear);
-    let length_scale = 0.001;
+    let length_scale = IR_TO_NATIVE;
     let patched_partition = if retained_partition.is_none()
         && LocalDigest::LinearTolerance.matches(ctx, digests, &normalized)?
     {
@@ -1992,7 +1993,6 @@ fn patch_retained_record(
                 &values,
                 &current,
                 4,
-                length_scale,
             )
             .map_err(mismatch)
         }
@@ -2014,7 +2014,6 @@ fn patch_retained_record(
                 &values,
                 &current,
                 3,
-                length_scale,
             )
             .map_err(mismatch)
         }
@@ -2040,7 +2039,7 @@ fn patch_retained_record(
             let source_values = center.into_iter().chain(upper).chain(lower).chain([radius]);
             let mut bytes = Vec::with_capacity(80);
             for ((value, current), original) in source_values.zip(ir_values).zip(resident) {
-                let value = if original * (1.0 / length_scale) == current {
+                let value = if original * NATIVE_TO_IR == current {
                     original
                 } else {
                     value
@@ -2091,7 +2090,6 @@ fn patch_retained_metadata_reals(
     values: &[f64],
     current: &[f64],
     scaled: usize,
-    length_scale: f64,
 ) -> Result<(), CodecError> {
     if values.len() != current.len() || scaled > values.len() {
         return Err(CodecError::Malformed(
@@ -2108,7 +2106,7 @@ fn patch_retained_metadata_reals(
             .filter(|value| value.is_finite())
             .ok_or_else(|| CodecError::Malformed("invalid retained metadata real".into()))?;
         let projected = if index < scaled {
-            original * (1.0 / length_scale)
+            original * NATIVE_TO_IR
         } else {
             original
         };

@@ -29,6 +29,7 @@ use crate::records::{FeatureInputLane, FeatureInputScalarRole};
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
 use crate::resolved_features::scalars::{stating, FeatureObjects};
 use crate::resolved_features::suppression;
+use crate::stored::NATIVE_TO_IR;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureInputRename {
@@ -541,7 +542,7 @@ pub(super) fn write_scalar(
 
 pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     match value {
-        HistoryValue::Length(length) => Some(length.get() / 1000.0),
+        HistoryValue::Length(length) => Some(length.get() / NATIVE_TO_IR),
         HistoryValue::Angle(angle) => Some(angle.get()),
         HistoryValue::Real(number) => Some(number.get()),
         HistoryValue::Integer(integer) => exact_integer_f64(*integer),

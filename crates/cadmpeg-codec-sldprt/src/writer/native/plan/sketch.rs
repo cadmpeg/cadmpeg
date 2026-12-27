@@ -27,9 +27,10 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
 use super::super::tree::Plane;
-use super::{resolve, METRES_PER_MILLIMETRE};
+use super::resolve;
 use crate::design_v11::profile_check;
 use crate::records::SketchRelationKind;
+use crate::stored::IR_TO_NATIVE;
 
 /// Largest sine of the angle between a sketch normal and the normal of its
 /// default plane.
@@ -173,7 +174,7 @@ impl Frame {
             self.origin.z + point.u * self.x.z + point.v * self.y.z,
         );
         let [u, v, _] = self.plane.axes();
-        [u, v].map(|axis| unsigned_zero(dot(model, axis) * METRES_PER_MILLIMETRE))
+        [u, v].map(|axis| unsigned_zero(dot(model, axis) * IR_TO_NATIVE))
     }
 
     fn aligned(&self, axis: Vector3) -> Option<(bool, bool)> {
@@ -218,7 +219,7 @@ impl<'a> Geometry<'a> {
             roles: BTreeMap::new(),
             positions: Vec::new(),
             moved: BTreeSet::new(),
-            tolerance: tolerance.get() * METRES_PER_MILLIMETRE,
+            tolerance: tolerance.get() * IR_TO_NATIVE,
         };
         let mut curves = Vec::new();
         for &entity in entities {
@@ -322,7 +323,7 @@ impl<'a> Geometry<'a> {
             PlanarCurve::Circle { center, radius } => {
                 let centre = self.point(id, CENTRE, frame.place(center.get()), 1)?;
                 let at = self.points[centre].at;
-                let radius = radius.get() * METRES_PER_MILLIMETRE;
+                let radius = radius.get() * IR_TO_NATIVE;
                 let (sin, cos) = CIRCLE_POINT_DEGREES.to_radians().portable_sin_cos();
                 let on = self.own_point([at[0] + radius * cos, at[1] + radius * sin], 1);
                 self.arcs.push(Curve::Circle { on, centre });
@@ -382,7 +383,7 @@ impl<'a> Geometry<'a> {
                 let [to_across, to_up] = out(place(end, to.get()));
                 let radius = across.portable_hypot(up);
                 let apart = (radius - to_across.portable_hypot(to_up)).abs();
-                if apart * METRES_PER_MILLIMETRE > self.tolerance {
+                if apart * IR_TO_NATIVE > self.tolerance {
                     return None;
                 }
                 PlanarCurve::Arc {
@@ -627,7 +628,7 @@ fn dimension<'a>(
         Dimension {
             class,
             name: stated.to_owned(),
-            value: unsigned_zero(value * METRES_PER_MILLIMETRE),
+            value: unsigned_zero(value * IR_TO_NATIVE),
             code: kind.native_code(),
             operands,
         },
