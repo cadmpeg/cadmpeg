@@ -3020,7 +3020,7 @@ fn build_ir(
             &mut walked_patterns,
         )?;
     }
-    crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
+    let assumed = crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
     let mut design_classes = if modeling || ctx.wants_native("sldprt") {
         crate::history::DesignClasses {
@@ -3030,6 +3030,7 @@ fn build_ir(
                 &exact_profiles,
             ),
             configured: HashMap::new(),
+            assumed,
         }
     } else {
         crate::history::DesignClasses::default()
@@ -4838,7 +4839,14 @@ fn project_design_history(
         active: stream_votes::active_slot(scan, histories),
     };
     let mut semantic_projection = histories.to_vec();
-    crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
+    let assumed = crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
+    if !assumed.is_empty() {
+        losses.push(SldprtLossCode::FeatureClassAssumed.note(format!(
+            "{} record(s) take their native class from other records of their kind, or from the \
+             form of their dimensions: {assumed}.",
+            assumed.count(),
+        )));
+    }
     let (datums, notes) = crate::history::configuration::enrich_history_semantic(
         ctx,
         &mut semantic_projection,

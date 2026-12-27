@@ -169,6 +169,9 @@ pub(crate) enum SldprtLossCode {
     FeatureNetBlendInputsUnresolved,
     FeatureClasslessRoleUnresolved,
     FeatureSceneRoleAssumed,
+    /// A record takes its native class from other records of its kind or from
+    /// the form of its dimensions.
+    FeatureClassAssumed,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -702,6 +705,7 @@ impl SldprtLossCode {
             }
             Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
             Self::FeatureSceneRoleAssumed => "feature.scene-role-assumed",
+            Self::FeatureClassAssumed => "feature.class-assumed",
             Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
@@ -1205,6 +1209,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
             | Self::FeatureSceneRoleAssumed
+            | Self::FeatureClassAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1854,6 +1859,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
             | Self::FeatureSceneRoleAssumed
+            | Self::FeatureClassAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
