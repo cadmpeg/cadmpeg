@@ -1342,6 +1342,120 @@ fn constraint(
     Ok(Some(record))
 }
 
+/// Whether `relation` holds an entity to an axis of the sketch frame.
+fn names_an_axis(relation: &SketchRelation<Planar>) -> bool {
+    let axis = |operand: &Operand<Planar>| {
+        matches!(
+            operand,
+            Operand::Frame(PrincipalEntity::XAxis | PrincipalEntity::YAxis)
+        )
+    };
+    match relation {
+        SketchRelation::Coincident { a, b }
+        | SketchRelation::Parallel { a, b }
+        | SketchRelation::Perpendicular { a, b }
+        | SketchRelation::Collinear { a, b }
+        | SketchRelation::Tangent { a, b, .. }
+        | SketchRelation::Distance { a, b, .. }
+        | SketchRelation::Angle {
+            between: AngleOperands::Between([a, b]),
+            ..
+        } => axis(a) || axis(b),
+        SketchRelation::Symmetric { a, b, about } => axis(a) || axis(b) || axis(about),
+        SketchRelation::Midpoint { of, .. } => axis(of),
+        SketchRelation::Equal { members } => members.iter().any(axis),
+        _ => false,
+    }
+}
+
+/// Adds the records of a relation that is no offset and no pattern.
+fn relation_records(
+    source: &SketchSource<'_>,
+    lineage: &super::lower::Lineage,
+    map: &SketchEntityMap,
+    origin: usize,
+    sketch: &SketchId,
+    relation: &SketchRelation<Planar>,
+    constraints: &mut Vec<Value>,
+) -> Result<(), CodecError> {
+    if let SketchRelation::Equal { members } = relation {
+        if members.len() < 2 {
+            return Err(refuse("equal constraint needs two curves"));
+        }
+        for pair in members.windows(2) {
+            let a = map
+                .curve(&pair[0])
+                .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
+            let b = map
+                .curve(&pair[1])
+                .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
+            constraints.push(
+                json!({"id": format!("k{}", constraints.len() + 1), "type":"equal", "a":a, "b":b}),
+            );
+        }
+        return Ok(());
+    }
+    if let SketchRelation::Tangent { a, b, contact } = relation {
+        let left = map
+            .curve(a)
+            .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
+        let right = map
+            .curve(b)
+            .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
+        push_named(
+            constraints,
+            json!({"type": "tangent", "a": left, "b": right}),
+        );
+        match contact {
+            None => {}
+            Some(Contact::Via(point)) => {
+                let index = map
+                    .point(&Operand::Entity(point.clone()), origin)
+                    .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                for (curve, curve_index) in [(a, left), (b, right)] {
+                    let Operand::Entity(id) = curve else {
+                        return Err(refuse("tangent constraint has an unsupported curve"));
+                    };
+                    let already = map.0.get(id).is_some_and(|entry| {
+                        entry.start == Some(index) || entry.end == Some(index)
+                    });
+                    if !already {
+                        push_named(
+                            constraints,
+                            json!({"type": "point_on_curve", "p": index, "c": curve_index}),
+                        );
+                    }
+                }
+            }
+            Some(Contact::Ends([p, q])) => {
+                let first = map
+                    .point(&Operand::Entity(p.clone()), origin)
+                    .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                let second = map
+                    .point(&Operand::Entity(q.clone()), origin)
+                    .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                if first != second {
+                    push_named(
+                        constraints,
+                        json!({"type": "coincident", "p": first, "q": second}),
+                    );
+                }
+            }
+        }
+        return Ok(());
+    }
+    if let Some(records) = line_line_distance(source, lineage, map, origin, sketch, relation)? {
+        for record in records {
+            push_named(constraints, record);
+        }
+        return Ok(());
+    }
+    if let Some(value) = constraint(source, lineage, map, origin, relation)? {
+        push_named(constraints, value);
+    }
+    Ok(())
+}
+
 const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
 
 fn indexed_point(value: &Value) -> Option<usize> {
@@ -1970,81 +2084,25 @@ pub(super) fn record(
             patterns.push(pattern::lower(&ctx, pattern, &mut constraints)?);
             continue;
         }
-        if let SketchRelation::Equal { members } = relation {
-            if members.len() < 2 {
-                return Err(refuse("equal constraint needs two curves"));
+        let written = constraints.len();
+        match relation_records(
+            source,
+            lineage,
+            &entities,
+            origin_index,
+            id,
+            relation,
+            &mut constraints,
+        ) {
+            Err(CodecError::NotImplemented(reason)) if names_an_axis(relation) => {
+                constraints.truncate(written);
+                lineage.losses.borrow_mut().push(
+                    crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted.note(format!(
+                        "The writer omits a relation of sketch {id} to a sketch axis. {reason}."
+                    )),
+                );
             }
-            for pair in members.windows(2) {
-                let a = entities
-                    .curve(&pair[0])
-                    .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
-                let b = entities
-                    .curve(&pair[1])
-                    .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
-                constraints.push(json!({"id": format!("k{}", constraints.len() + 1), "type":"equal", "a":a, "b":b}));
-            }
-            continue;
-        }
-        if let SketchRelation::Tangent { a, b, contact } = relation {
-            let left = entities
-                .curve(a)
-                .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
-            let right = entities
-                .curve(b)
-                .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
-            push_named(
-                &mut constraints,
-                json!({"type": "tangent", "a": left, "b": right}),
-            );
-            match contact {
-                None => {}
-                Some(Contact::Via(point)) => {
-                    let index = entities
-                        .point(&Operand::Entity(point.clone()), origin_index)
-                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
-                    for (curve, curve_index) in [(a, left), (b, right)] {
-                        let Operand::Entity(id) = curve else {
-                            return Err(refuse("tangent constraint has an unsupported curve"));
-                        };
-                        let already = entities.0.get(id).is_some_and(|entry| {
-                            entry.start == Some(index) || entry.end == Some(index)
-                        });
-                        if !already {
-                            push_named(
-                                &mut constraints,
-                                json!({"type": "point_on_curve", "p": index, "c": curve_index}),
-                            );
-                        }
-                    }
-                }
-                Some(Contact::Ends([p, q])) => {
-                    let first = entities
-                        .point(&Operand::Entity(p.clone()), origin_index)
-                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
-                    let second = entities
-                        .point(&Operand::Entity(q.clone()), origin_index)
-                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
-                    if first != second {
-                        push_named(
-                            &mut constraints,
-                            json!({"type": "coincident", "p": first, "q": second}),
-                        );
-                    }
-                }
-            }
-            continue;
-        }
-        if let Some(records) =
-            line_line_distance(source, lineage, &entities, origin_index, id, relation)?
-        {
-            for record in records {
-                push_named(&mut constraints, record);
-            }
-            continue;
-        }
-        if let Some(mut value) = constraint(source, lineage, &entities, origin_index, relation)? {
-            value["id"] = json!(format!("k{}", constraints.len() + 1));
-            constraints.push(value);
+            done => done?,
         }
     }
     let assumed = assume_joints(&ends, &entities, &mut constraints);
@@ -3397,6 +3455,12 @@ mod tests {
             let lineage = super::super::lower::Lineage::default();
             let (written, _) = lowered(&ir, &lineage).unwrap();
             assert_eq!(written["sketch"]["constraints"], json!([]));
+            let losses = lineage.losses.borrow();
+            let omitted = crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted.kind();
+            assert_eq!(
+                cadmpeg_test_support::losses::charged_kind(&losses, &omitted).len(),
+                1
+            );
         }
     }
 

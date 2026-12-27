@@ -327,3 +327,15 @@ Need: Save one sheet with a right-angle flange, change only `flangeAlignment` be
 Conflict: The opposite face reading moves the flange by one sheet thickness.
 
 Note: The decoder reads `OUTER` as the outer face on the edge, `INNER` as the inner face on the edge, and `distance` at a right angle from the intersection of the outer faces. Each reading charges `sheet-metal.flange-placement-assumed`. Another angle states no height datum.
+
+## ONSHAPE-4441 — Sense of the second revolve angle
+
+Question: In which direction does `angleBack` of a `revolve` run from the profile, and how does `startOppositeDirection` change it?
+
+Known: A two-sided revolve stores `hasStartBound`, `startBound`, `angleBack`, and `startOppositeDirection`. The public `opRevolve` documentation gives `angleBack` as the angle where the revolve starts, between 0 and one turn. No stored field of the feature repeats this.
+
+Need: Save one two-sided revolve with an `angle` of 90 degrees and an `angleBack` of 30 degrees, change only `startOppositeDirection` between saves, and measure the turn of the body on each side of the profile.
+
+Conflict: If `angleBack` runs against the turn, the start lies on the other side of the profile.
+
+Note: The decoder reads the angle in the direction of the turn and charges `history.parameter-not-projected`.

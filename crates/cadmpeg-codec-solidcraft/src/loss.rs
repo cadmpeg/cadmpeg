@@ -62,6 +62,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterHistoryStepFallback,
     WriterTextParameterOmitted,
     WriterSpreadsheetLayoutOmitted,
+    WriterDatumOmitted,
+    WriterSketchRelationOmitted,
     WriterSketchTextOmitted,
     WriterSketchJointAssumed,
     WriterPresentationFeatureOmitted,
@@ -129,6 +131,8 @@ impl SolidcraftLossCode {
         Self::WriterHistoryStepFallback,
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
+        Self::WriterDatumOmitted,
+        Self::WriterSketchRelationOmitted,
         Self::WriterSketchTextOmitted,
         Self::WriterSketchJointAssumed,
         Self::WriterPresentationFeatureOmitted,
@@ -195,6 +199,8 @@ impl SolidcraftLossCode {
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
+            Self::WriterDatumOmitted => "writer.datum-omitted",
+            Self::WriterSketchRelationOmitted => "writer.sketch-relation-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
             Self::WriterSketchJointAssumed => "writer.sketch-joint-assumed",
             Self::WriterPresentationFeatureOmitted => "writer.presentation-feature-omitted",
@@ -262,6 +268,8 @@ impl SolidcraftLossCode {
             | Self::PendingChangeUnread
             | Self::LookOpacityUnread
             | Self::WriterHistoryStepFallback
+            | Self::WriterDatumOmitted
+            | Self::WriterSketchRelationOmitted
             | Self::WriterSketchTextOmitted
             | Self::WriterSketchJointAssumed
             | Self::WriterPositionHistoryBaked
@@ -305,6 +313,8 @@ impl SolidcraftLossCode {
             | Self::WriterPositionHistoryBaked
             | Self::WriterMirrorPlaneBaked
             | Self::WriterSketchPlaneBaked
+            | Self::WriterDatumOmitted
+            | Self::WriterSketchRelationOmitted
             | Self::SelectionUnread
             | Self::WriterPlaneComponentOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyJointUnresolved

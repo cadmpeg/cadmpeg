@@ -658,7 +658,7 @@ fn a_revolve_with_a_second_end_turns_forward_from_its_start_to_its_end() {
                 "{reversed} {back} {side}: {read}"
             );
         }
-        parameter_loss(&result, "angleBack", "Ring");
+        assert!(parameter_loss(&result, "angleBack", "Ring"));
     }
 }
 

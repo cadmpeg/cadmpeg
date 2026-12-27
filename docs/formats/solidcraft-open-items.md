@@ -129,3 +129,11 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** In the model cache (`solidcraft.md` §2.4), `blend`, `sweep`, `ball_patch`, and `placed_revolution` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced`, `solidcraft/geometry.sweep-reduced`, `solidcraft/geometry.ball-patch-reduced`, or `solidcraft/geometry.revolution-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
 
 **Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, placed revolution, and surface-intersection records against neutral procedural types.
+
+### SC-4065C. Cap names of an extrude through all in both directions
+
+**Question.** Which face names does SolidCraft give the two caps of an extrude with both `through_all` and `through_all2`?
+
+**Known.** With `distance2`, the start cap is `bottom` or `top`. With one side, it is `start`. The reader and the writer name the caps of an extrude through all in both directions as those of one side.
+
+**Need.** A document that picks a cap of an extrude through all in both directions.

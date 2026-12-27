@@ -265,9 +265,9 @@ A `hole` cuts a bore of `diameter` and `depth` at `position` along
 `counterbore` (`cb_diameter`, `cb_depth`), or `countersink` (`cs_diameter`,
 `cs_angle`). A `tip_angle` adds a drill point below the bore of each type.
 `face_names` names the face on which the hole starts, and `body` the body
-that it cuts. A hole does not keep such a name when it does not read: it then
-states no start face or no target body, and
-`solidcraft/history.selection-unread` counts it. A thread `designation` of `M`
+that it cuts. A `body` that does not read stays as native text. A hole does not
+keep a face name that does not read: it then states no start face.
+`solidcraft/history.selection-unread` counts both. A thread `designation` of `M`
 and a size is metric. A hole with another field stays
 a native operation.
 

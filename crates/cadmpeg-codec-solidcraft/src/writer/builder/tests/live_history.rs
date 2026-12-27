@@ -240,4 +240,38 @@ fn a_construction_axis_does_not_cost_the_design() {
     let built = generated(&live);
     assert_eq!(names_of(&built.document), ["Sketch", "Extrude"]);
     assert_eq!(built.frozen_imports, 0);
+    let omitted = SolidcraftLossCode::WriterDatumOmitted.kind();
+    assert_eq!(charged_kind(&built.losses, &omitted).len(), 1);
+}
+
+#[test]
+fn a_coil_without_a_stated_hand_or_section_placement_is_refused() {
+    use cadmpeg_ir::design::ops::swept::{HelicalSection, HelicalSweep};
+    let coil = json!({"id": 4, "name": "Coil", "type": "coil", "axis": [0.0, 0.0, 1.0],
+        "base": [0.0, 0.0, 0.0], "diameter": "20 mm", "pitch": "5 mm", "turns": "4",
+        "section": "square", "section_size": "2 mm", "position": 0, "clockwise": false,
+        "operation": "new_body"});
+    let edits: [fn(&mut HelicalSweep); 2] = [
+        |sweep| sweep.helix.hand = None,
+        |sweep| {
+            let HelicalSection::Generated { placement, .. } = &mut sweep.section else {
+                panic!("a generated section");
+            };
+            *placement = None;
+        },
+    ];
+    let read = source(&[coil]);
+    generated(&read);
+    for edit in edits {
+        let mut ir = read.clone();
+        let FeatureOperation::HelicalSweep(sweep) = &mut ir.design.features[3].definition.operation
+        else {
+            panic!("a coil");
+        };
+        edit(sweep);
+        assert!(matches!(
+            document(&ir, Encoding::Json, None),
+            Err(CodecError::NotImplemented(_))
+        ));
+    }
 }

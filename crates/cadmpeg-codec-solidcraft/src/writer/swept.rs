@@ -230,9 +230,10 @@ pub(super) fn coil(
         HelixLaw::Native(_) => return Err(refuse("coil has an unread law")),
     };
     let clockwise = match &helix.hand {
-        None | Some(Dimension::Literal(Hand::Right)) => false,
+        Some(Dimension::Literal(Hand::Right)) => false,
         Some(Dimension::Literal(Hand::Left)) => true,
         Some(_) => return Err(refuse("coil has a bound hand")),
+        None => return Err(refuse("coil has no stated hand")),
     };
     let axis = Vector3::from(frame.z_axis);
     let unturned = Vector3::from(ReferenceRule::SOLIDCRAFT_COIL.direction(frame.z_axis));
@@ -264,9 +265,10 @@ pub(super) fn coil(
     record["section"] = json!(section);
     record["section_size"] = json!(length(size.as_ref())?);
     record["position"] = json!(match placement {
-        None | Some(SectionPlacement::Center) => 0,
+        Some(SectionPlacement::Center) => 0,
         Some(SectionPlacement::Inside) => -1,
         Some(SectionPlacement::Outside) => 1,
+        None => return Err(refuse("coil has no stated section placement")),
     });
     record["clockwise"] = json!(clockwise);
     if let Some(start) = start {

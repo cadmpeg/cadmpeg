@@ -54,10 +54,11 @@ use zip::CompressionMethod;
 use super::assembly::AssemblyPlan;
 use super::lower::{LoweredDesign, LoweredFeature, Order};
 use crate::dialect::CURRENT_FORMAT;
+use crate::history::is_full_turn;
 use crate::loss::SolidcraftLossCode;
 use crate::package::CONTAINER_FORMAT;
 
-const FULL_RANGE_ROUNDING: f64 = 1.0e-9;
+const ROUNDING: f64 = 1.0e-9;
 const DEFAULT_NAME: &str = "Design";
 const IMPORT_NAME: &str = "Import1";
 
@@ -137,7 +138,7 @@ fn name_refusal(error: CodecError, name: &str) -> CodecError {
 }
 
 fn near(value: f64, target: f64) -> bool {
-    (value - target).abs() <= FULL_RANGE_ROUNDING
+    (value - target).abs() <= ROUNDING
 }
 
 fn point(values: [f64; 3]) -> Value {
@@ -223,8 +224,8 @@ fn feature(
             )?),
         ),
     ]);
-    let full = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>, target: f64| match value {
-        Some(Dimension::Literal(value)) => Ok(near(value.get(), target)),
+    let angle_of = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>| match value {
+        Some(Dimension::Literal(value)) => Ok(value.get()),
         _ => Err(refuse(
             "a primitive has an unresolved or parameterized angular range",
         )),
@@ -257,7 +258,7 @@ fn feature(
             height,
             angle,
         } => {
-            if !full(angle.as_ref(), TAU)? {
+            if !is_full_turn(angle_of(angle.as_ref())?) {
                 return Err(partial());
             }
             fields.insert("base".into(), point(origin));
@@ -277,7 +278,7 @@ fn feature(
             height,
             angle,
         } => {
-            if !full(angle.as_ref(), TAU)? {
+            if !is_full_turn(angle_of(angle.as_ref())?) {
                 return Err(partial());
             }
             fields.insert("base".into(), point(origin));
@@ -304,9 +305,9 @@ fn feature(
             longitude,
         } => {
             let [low, high] = latitudes.as_ref().ok_or_else(partial)?;
-            if !(full(low.as_ref(), -FRAC_PI_2)?
-                && full(high.as_ref(), FRAC_PI_2)?
-                && full(longitude.as_ref(), TAU)?)
+            if !(near(angle_of(low.as_ref())?, -FRAC_PI_2)
+                && near(angle_of(high.as_ref())?, FRAC_PI_2)
+                && is_full_turn(angle_of(longitude.as_ref())?))
             {
                 return Err(partial());
             }
@@ -320,9 +321,9 @@ fn feature(
             longitude,
         } => {
             let [low, high] = latitudes.as_ref().ok_or_else(partial)?;
-            if !(full(low.as_ref(), -PI)?
-                && full(high.as_ref(), PI)?
-                && full(longitude.as_ref(), TAU)?)
+            if !(near(angle_of(low.as_ref())?, -PI)
+                && near(angle_of(high.as_ref())?, PI)
+                && is_full_turn(angle_of(longitude.as_ref())?))
             {
                 return Err(partial());
             }
@@ -768,11 +769,22 @@ impl FeatureWrite<'_> {
 
     fn emits_record(&self, item: &LoweredFeature) -> bool {
         !self.omitted.contains(&item.feature.id)
+            && !is_unwritten_datum(item)
             && !matches!(
                 item.feature.definition.operation,
                 FeatureOperation::Joint(_)
             )
     }
+}
+
+/// Whether `item` is a construction axis, point or frame. No feature record
+/// states one, and it makes no body.
+fn is_unwritten_datum(item: &LoweredFeature) -> bool {
+    use cadmpeg_ir::design::ops::datum::DatumElement;
+    let FeatureOperation::Datum(datum) = &item.feature.definition.operation else {
+        return false;
+    };
+    !matches!(datum.element, DatumElement::Plane(_))
 }
 
 /// The body that `feature` makes in `state`, the state after it: the one that
@@ -837,6 +849,14 @@ fn serialize_features(
                 lowered.lineage.omits_bodies = true;
             }
             if !write.emits_record(item) {
+                if is_unwritten_datum(item) && !write.omitted.contains(&item.feature.id) {
+                    let id = &item.feature.id;
+                    lowered.lineage.leave_out(id);
+                    let loss = SolidcraftLossCode::WriterDatumOmitted.note(format!(
+                        "The writer omits feature {id}. No record states a construction axis, point or frame."
+                    ));
+                    lowered.lineage.losses.borrow_mut().push(loss);
+                }
                 return None;
             }
             let source = item.feature.id.clone();
@@ -1598,28 +1618,30 @@ fn component_cut(
         })? {
             break None;
         }
-        let held = groups
+        let held: BTreeMap<_, _> = groups
             .iter()
             .filter(|(component, _)| refusals.contains_key(component))
             .map(|(component, product)| (*component, *product))
             .collect();
-        let Ok(imports) = component_imports(ir, &held, lowered, write) else {
-            break None;
-        };
-        let mut trial = built_on(lowered, imports.bodies.len(), 0, imports.records.len());
+        let held_bodies = held.values().map(|product| product.bodies.len()).sum();
+        let mut trial = built_on(lowered, held_bodies, 0, held.len());
         trial.lineage.omits_bodies = true;
         for id in &write.omitted {
             trial.lineage.leave_out(id);
         }
         body_components.clear();
         match serialize_features(ir, &mut trial, write, assembly, body_components) {
-            Ok(done) => break Some((trial, imports, done)),
+            Ok(done) => break Some((trial, held, done)),
             Err(error @ CodecError::NotImplemented(_)) => {
                 refusal = (write.failed_at.get(), error);
             }
             Err(error) => return Err(error),
         }
     };
+    let cut = cut.and_then(|(trial, held, done)| {
+        let imports = component_imports(ir, &held, lowered, write).ok()?;
+        Some((trial, imports, done))
+    });
     let Some((mut trial, imports, done)) = cut else {
         write.omitted = omitted;
         return Ok(None);
@@ -2194,6 +2216,11 @@ fn build_document(
                         failure,
                     )?
                 }
+            }
+            Ok(done)
+                if !has_assembly && done.records.is_empty() && !ir.geometry.bodies.is_empty() =>
+            {
+                history_free(ir, &mut lowered, &write)?
             }
             Ok(done) => {
                 if has_assembly && !ir.geometry.bodies.is_empty() {

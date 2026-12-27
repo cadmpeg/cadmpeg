@@ -573,11 +573,13 @@ pub(super) fn joint_record(
         _ => return Err(refuse("is of a kind that has no record")),
     }
     let loss = (!unwritten.is_empty() || unwritten_limits > 0).then(|| {
-        let options: Vec<_> = unwritten.keys().map(CodecName::as_str).collect();
+        let mut omitted: Vec<_> = unwritten.keys().map(CodecName::to_string).collect();
+        if unwritten_limits > 0 {
+            omitted.push(format!("{unwritten_limits} limits"));
+        }
         SolidcraftLossCode::WriterJointOptionOmitted.note(format!(
-            "The writer omits the options [{}] and {unwritten_limits} limits of joint {name}. No \
-             joint record states them.",
-            options.join(", ")
+            "The writer omits {} of joint {name}. No joint record states them.",
+            omitted.join(", ")
         ))
     });
     Ok((record, loss))
