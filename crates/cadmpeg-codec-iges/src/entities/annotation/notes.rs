@@ -3,7 +3,7 @@
 
 use super::super::geometry::resolve_transform;
 use super::super::properties::{attached_property, property_value, PropertyRead, PropertyValue};
-use crate::directory::DirectoryEntry;
+use crate::directory::{negated_sequence, DirectoryEntry};
 use crate::global::ProjectedGlobal;
 use crate::ids::Stem;
 use crate::loss::IgesLossCode;
@@ -397,10 +397,8 @@ impl Note<'_> {
                 characters: code,
             };
         }
-        let Some(sequence) = code
-            .checked_neg()
-            .and_then(|sequence| u32::try_from(sequence).ok())
-            .filter(|sequence| self.fonts.contains(sequence))
+        let Some(sequence) =
+            negated_sequence(code).filter(|sequence| self.fonts.contains(sequence))
         else {
             self.loss(
                 losses,
@@ -432,10 +430,7 @@ impl Note<'_> {
                     break;
                 }
                 Some(pointer) if pointer < 0 => {
-                    let Some(next) = pointer
-                        .checked_neg()
-                        .and_then(|sequence| u32::try_from(sequence).ok())
-                    else {
+                    let Some(next) = negated_sequence(pointer) else {
                         break;
                     };
                     first_hop.get_or_insert(next);

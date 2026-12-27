@@ -6,10 +6,11 @@ use super::geometry::{
 };
 use super::pointer;
 
-use crate::directory::{DirectoryEntry, UseFlag};
+use crate::directory::{negated_sequence, DirectoryEntry, UseFlag};
 use crate::global::ProjectedGlobal;
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
+use crate::profile::boolean_operand_type;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
@@ -106,14 +107,6 @@ fn boolean_tree_is_valid(
         let valid = match term {
             BooleanTerm::Operation => true,
             BooleanTerm::Operand(target_sequence) => match entries.get(target_sequence) {
-                Some(target)
-                    if matches!(
-                        target.entity_type,
-                        150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 430
-                    ) =>
-                {
-                    true
-                }
                 Some(target) if target.entity_type == 180 => boolean_tree_is_valid(
                     *target_sequence,
                     entries,
@@ -122,7 +115,7 @@ fn boolean_tree_is_valid(
                     memo,
                     ctx,
                 )?,
-                Some(target) => entry.form == 1 && target.entity_type == 186,
+                Some(target) => boolean_operand_type(entry.form, target.entity_type),
                 None => false,
             },
         };
@@ -441,7 +434,7 @@ pub(super) fn project(
             let term = (|| {
                 let value = record.integer(2 + index)?;
                 if value < 0 {
-                    let sequence = u32::try_from(value.checked_neg()?).ok()?;
+                    let sequence = negated_sequence(value)?;
                     (sequence % 2 == 1).then_some(BooleanTerm::Operand(sequence))
                 } else if matches!(value, 1..=3) {
                     Some(BooleanTerm::Operation)

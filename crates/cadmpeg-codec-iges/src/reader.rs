@@ -805,6 +805,17 @@ fn decode_with_limits(
             &directory,
         );
     }
+    for source_sequence in product_occurrence_expansion.cyclic_sequences {
+        push_occurrence_loss(
+            &mut losses,
+            IgesLossCode::OccurrenceExpansionCyclic,
+            format_args!(
+                "IGES product occurrence expansion omitted the repetition of an instance that contains itself"
+            ),
+            source_sequence,
+            &directory,
+        );
+    }
     for source_sequence in product_occurrence_expansion.malformed_definition_sequences {
         push_occurrence_loss(&mut losses,
             IgesLossCode::OccurrenceRootInferenceBlocked,

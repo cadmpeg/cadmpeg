@@ -56,6 +56,41 @@ pub(crate) const fn macro_instance_type(entity_type: i64) -> bool {
     matches!(entity_type, 600..=699 | 10_000..=99_999)
 }
 
+/// Whether a Boolean tree of `tree_form` combines an operand of `operand_type`.
+/// Form 1 also admits a manifold solid boundary representation.
+pub(crate) const fn boolean_operand_type(tree_form: i64, operand_type: i64) -> bool {
+    matches!(
+        operand_type,
+        150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 180 | 430
+    ) || (tree_form == 1 && operand_type == 186)
+}
+
+/// Whether a solid assembly of `assembly_form` holds an item of `item_type`.
+/// An item is a Boolean operand or another assembly.
+pub(crate) const fn assembly_item_type(assembly_form: i64, item_type: i64) -> bool {
+    item_type == 184 || boolean_operand_type(assembly_form, item_type)
+}
+
+/// Whether a solid instance of `instance_form` places a solid of `target_type`.
+pub(crate) const fn solid_instance_target_type(instance_form: i64, target_type: i64) -> bool {
+    if instance_form == 1 {
+        target_type == 186
+    } else {
+        assembly_item_type(instance_form, target_type)
+    }
+}
+
+/// Whether the entity is a Type 402 group, ordered or not, with or without back
+/// pointers.
+pub(crate) const fn group_type(entity_type: i64, form: i64) -> bool {
+    entity_type == 402 && matches!(form, 1 | 7 | 14 | 15)
+}
+
+/// Whether the entity is an annotation dimension.
+pub(crate) const fn dimension_type(entity_type: i64) -> bool {
+    matches!(entity_type, 202 | 206 | 216 | 218 | 220 | 222)
+}
+
 fn envelope_a_v4_admits(entity_type: i64, form: i64) -> bool {
     match entity_type {
         123 | 141 | 143 | 182 | 186 | 190 | 192 | 194 | 196 | 198 | 204 | 213 | 316 | 322 | 422

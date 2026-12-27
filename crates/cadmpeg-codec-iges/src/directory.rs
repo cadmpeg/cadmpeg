@@ -644,6 +644,31 @@ pub(crate) fn parse(
     Ok((entries, quarantined))
 }
 
+// resource-cap: MAX_POINTER_SEQUENCE = 1
+pub(crate) const MAX_POINTER_SEQUENCE: i64 = 9_999_999;
+
+/// The Directory sequence that a field states as its negative.
+pub(crate) fn negated_sequence(value: i64) -> Option<u32> {
+    let sequence = value.checked_neg()?;
+    (1..=MAX_POINTER_SEQUENCE)
+        .contains(&sequence)
+        .then(|| u32::try_from(sequence).ok())?
+}
+
+/// The Directory Entry whose sequence a field states as its negative.
+pub(crate) fn negated_target<'a>(
+    value: i64,
+    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+) -> Option<&'a DirectoryEntry> {
+    entries.get(&negated_sequence(value)?).copied()
+}
+
+/// Whether a field states the negative of a text font definition's sequence.
+pub(crate) fn negated_text_font(value: i64, entries: &BTreeMap<u32, &DirectoryEntry>) -> bool {
+    negated_target(value, entries)
+        .is_some_and(|target| target.entity_type == 310 && target.form == 0)
+}
+
 pub(crate) fn by_sequence(entries: &[DirectoryEntry]) -> BTreeMap<u32, &DirectoryEntry> {
     entries
         .iter()

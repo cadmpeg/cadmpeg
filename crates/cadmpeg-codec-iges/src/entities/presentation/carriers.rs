@@ -323,15 +323,8 @@ fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
     match entry.level {
         Some(level) if level >= 0 => vec![level],
         Some(level) => {
-            let Some(property) = u32::try_from(level.unsigned_abs())
-                .ok()
-                .filter(|sequence| {
-                    sources.decoded.contains(sequence)
-                        && sources.entries.get(sequence).is_some_and(|property| {
-                            property.entity_type == 406 && property.form == 1
-                        })
-                })
-                .and_then(|sequence| sources.records.get(&sequence))
+            let Some(property) = super::definition_levels(level, sources.entries, sources.decoded)
+                .and_then(|property| sources.records.get(&property.sequence))
             else {
                 return Vec::new();
             };

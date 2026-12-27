@@ -8,8 +8,8 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use super::{
-    build, cyclic_transform_nodes, ParameterResolver, ReferenceEdge, ReferenceKind, Resolution,
-    MAX_POINTER_SEQUENCE,
+    build, cyclic_transform_nodes, ParameterResolver, Pointer, ReferenceEdge, ReferenceKind,
+    Resolution, MAX_POINTER_SEQUENCE,
 };
 use crate::loss::IgesLossCode;
 use crate::test_support::directory_target;
@@ -45,20 +45,20 @@ fn parameter_pointers_enforce_the_seven_digit_sequence_limit() {
         None
     );
     assert_eq!(
-        resolver.resolve_negative(
+        resolver.resolve(
             2,
             0,
-            -i64::from(maximum),
+            Pointer::Negated(-i64::from(maximum)),
             ReferenceExpectation::Named(ExpectationLabel::ExistingDirectoryEntry),
             |_| true
         ),
         Some(maximum)
     );
     assert_eq!(
-        resolver.resolve_negative(
+        resolver.resolve(
             2,
             1,
-            -i64::from(maximum) - 1,
+            Pointer::Negated(-i64::from(maximum) - 1),
             ReferenceExpectation::Named(ExpectationLabel::ExistingDirectoryEntry),
             |_| true
         ),
@@ -207,7 +207,9 @@ fn zero_pointer_absence_creates_no_reference_edge() {
         None
     );
     assert_eq!(
-        resolver.resolve_negative(1, 2, 0, expectation, |_| panic!("absent target")),
+        resolver.resolve(1, 2, Pointer::Negated(0), expectation, |_| panic!(
+            "absent target"
+        )),
         None
     );
     resolver.append_to(&mut graph);

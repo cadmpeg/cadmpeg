@@ -8,7 +8,7 @@ use crate::card::{
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
 };
 
-use crate::directory::{DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
+use crate::directory::{negated_sequence, DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
 use crate::global::{GlobalTable, NumericLimits, RealPrecision, ResolvedGlobal};
 use crate::loss::IgesLossCode;
 use crate::profile::general_note_form_admitted;
@@ -313,6 +313,41 @@ pub(crate) struct OverdeclaredCount {
     pub(crate) present: usize,
 }
 
+/// A count field and the fixed-width items that it declares.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CountedList {
+    count: usize,
+    items: usize,
+    stride: usize,
+    whole: bool,
+}
+
+impl CountedList {
+    /// Items of `stride` fields that follow the count at once.
+    pub(crate) const fn after(count: usize, stride: usize) -> Self {
+        Self {
+            count,
+            items: count.saturating_add(1),
+            stride,
+            whole: false,
+        }
+    }
+
+    /// The same list with its first item at `items`.
+    pub(crate) const fn at(self, items: usize) -> Self {
+        Self { items, ..self }
+    }
+
+    /// The same list where the record end completes no item, because fields
+    /// of another list follow or each field is its own list.
+    pub(crate) const fn whole(self) -> Self {
+        Self {
+            whole: true,
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefaultTailCount {
     Held(usize),
@@ -583,114 +618,38 @@ impl ParameterRecord {
         stride: usize,
         end: usize,
     ) -> Option<usize> {
-        let count = self
-            .integer(index)
-            .and_then(|value| usize::try_from(value).ok())?;
-        let required = count.checked_mul(stride)?;
+        let list = CountedList::after(index, stride).at(item_start).whole();
+        match self.counted(list, end) {
+            DefaultTailCount::Held(count) => Some(count),
+            DefaultTailCount::Overdeclared(_) | DefaultTailCount::Unreadable => None,
+        }
+    }
+
+    /// The items of `list` that the record holds before the entity-specific
+    /// end. A list that runs to the record end holds its final item in whole
+    /// or in part, because the record delimiter supplies every remaining field
+    /// under IGES 5.3 §2.2.3. A list that a trailing suffix follows holds only
+    /// its complete items.
+    pub(crate) fn counted(&self, list: CountedList, end: usize) -> DefaultTailCount {
         let end = end.min(self.parameter_end());
-        end.checked_sub(item_start)
-            .filter(|available| required <= *available)
-            .map(|_| count)
-    }
-
-    pub(crate) fn count_with_stride_before_default_tail(
-        &self,
-        index: usize,
-        stride: usize,
-        end: usize,
-    ) -> DefaultTailCount {
-        match index.checked_add(1) {
-            Some(item_start) => {
-                self.count_with_stride_before_default_tail_at(index, item_start, stride, end)
-            }
-            None => DefaultTailCount::Unreadable,
-        }
-    }
-
-    pub(crate) fn count_with_stride_at_complete(
-        &self,
-        index: usize,
-        item_start: usize,
-        stride: usize,
-        end: usize,
-    ) -> DefaultTailCount {
-        if stride == 0 {
-            return DefaultTailCount::Unreadable;
-        }
-        let Some(count) = self
-            .integer(index)
+        let Some(declared) = self
+            .integer(list.count)
+            .filter(|_| list.count < end)
             .and_then(|value| usize::try_from(value).ok())
         else {
             return DefaultTailCount::Unreadable;
         };
-        let Some(available) = end.min(self.parameter_end()).checked_sub(item_start) else {
-            return if count == 0 {
-                DefaultTailCount::Held(0)
-            } else {
-                DefaultTailCount::Overdeclared(OverdeclaredCount {
-                    declared: count,
-                    present: 0,
-                })
-            };
-        };
-        let present = available.div_euclid(stride);
-        if count <= present {
-            DefaultTailCount::Held(count)
+        let available = end.saturating_sub(list.items);
+        let present = if list.whole || end < self.token_count {
+            available / list.stride
         } else {
-            DefaultTailCount::Overdeclared(OverdeclaredCount {
-                declared: count,
-                present,
-            })
-        }
-    }
-
-    pub(crate) fn count_with_stride_before_default_tail_at(
-        &self,
-        index: usize,
-        item_start: usize,
-        stride: usize,
-        end: usize,
-    ) -> DefaultTailCount {
-        let Some(count) = self
-            .integer(index)
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            return DefaultTailCount::Unreadable;
+            available.div_ceil(list.stride)
         };
-        let Some(present) = self.items_before_default_tail_at(item_start, stride, end) else {
-            return DefaultTailCount::Unreadable;
-        };
-        if count <= present {
-            DefaultTailCount::Held(count)
+        if declared <= present {
+            DefaultTailCount::Held(declared)
         } else {
-            DefaultTailCount::Overdeclared(OverdeclaredCount {
-                declared: count,
-                present,
-            })
+            DefaultTailCount::Overdeclared(OverdeclaredCount { declared, present })
         }
-    }
-
-    /// Return the fixed-width items the record holds from `item_start` and
-    /// before the entity-specific end. A list that runs to the record end
-    /// holds its final item in whole or in part, because the record delimiter
-    /// supplies every remaining field under IGES 5.3 §2.2.3. A list that a
-    /// trailing suffix follows holds only its complete items.
-    fn items_before_default_tail_at(
-        &self,
-        item_start: usize,
-        stride: usize,
-        end: usize,
-    ) -> Option<usize> {
-        if stride == 0 {
-            return None;
-        }
-        let end = end.min(self.parameter_end());
-        let available = end.checked_sub(item_start)?;
-        Some(if end < self.token_count {
-            available / stride
-        } else {
-            available.div_ceil(stride)
-        })
     }
 }
 
@@ -1822,12 +1781,7 @@ fn attribute_table_instance_primary_end(
     directory: &impl DirectoryMap,
     records: &impl RecordMap,
 ) -> usize {
-    let Some(definition_sequence) = entry
-        .structure
-        .checked_neg()
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|sequence| sequence % 2 == 1)
-    else {
+    let Some(definition_sequence) = negated_sequence(entry.structure) else {
         return record.tokens.len();
     };
     let Some(definition_entry) = directory

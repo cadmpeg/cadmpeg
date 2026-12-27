@@ -9,13 +9,16 @@ use super::geometry::{
 };
 use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
-use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
+use crate::directory::{
+    negated_sequence, negated_text_font, DirectoryEntry, Hierarchy, Subordinate, UseFlag,
+};
 use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal};
 use crate::parameter::attribute_table;
 use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, ParameterRecord, TokenValue,
     TrailingPointerAnalysis,
 };
+use crate::profile::{assembly_item_type, solid_instance_target_type};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
@@ -398,16 +401,8 @@ fn negative_font_pointer_valid(
 ) -> bool {
     match record.integer_or(index, 1) {
         Some(value) if value > 0 => true,
-        Some(value) if value < 0 => value
-            .checked_neg()
-            .and_then(|value| u32::try_from(value).ok())
-            .is_some_and(|sequence| {
-                sequence % 2 == 1
-                    && entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 310 && target.form == 0)
-            }),
-        _ => false,
+        Some(value) => negated_text_font(value, entries),
+        None => false,
     }
 }
 
@@ -2659,11 +2654,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let definition = entry
-            .structure
-            .checked_neg()
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|sequence| sequence % 2 == 1);
+        let definition = negated_sequence(entry.structure).filter(|sequence| sequence % 2 == 1);
         let shape = definition.and_then(|sequence| attribute_shapes.get(&sequence));
         let states_rows = entry.form == 0 || record.integer(1).is_some_and(|count| count > 0);
         let values_valid = shape.filter(|_| states_rows).is_some_and(|shape| {
@@ -3476,14 +3467,7 @@ pub(super) fn project(
     for (sequence, target) in &solid_instances {
         let entry = entries[sequence];
         let target_valid = entries.get(target).is_some_and(|target_entry| {
-            if entry.form == 1 {
-                target_entry.entity_type == 186
-            } else {
-                matches!(
-                    target_entry.entity_type,
-                    150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 180 | 184 | 430
-                )
-            }
+            solid_instance_target_type(entry.form, target_entry.entity_type)
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
@@ -3567,12 +3551,9 @@ pub(super) fn project(
         });
         let mut items_valid = true;
         for (item, transformation) in &assembly.items {
-            let item_valid = entries.get(item).is_some_and(|target| {
-                matches!(
-                    target.entity_type,
-                    150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 180 | 184 | 430
-                ) || (assembly.form == 1 && target.entity_type == 186)
-            });
+            let item_valid = entries
+                .get(item)
+                .is_some_and(|target| assembly_item_type(assembly.form, target.entity_type));
             let transform_valid = if *transformation == 0 {
                 true
             } else if entries

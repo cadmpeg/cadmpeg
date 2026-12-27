@@ -6,7 +6,7 @@ use super::properties::{
     attached_properties, attached_property, property_value, PropertyRead, PropertyValue,
 };
 
-use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
+use crate::directory::{negated_target, DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
@@ -458,16 +458,8 @@ pub(super) fn project(
                     None | Some(crate::parameter::TokenValue::Omitted) => true,
                     _ => record.integer(start + 3).is_some_and(|value| {
                         standard_color_valid(value)
-                            || value
-                                .checked_neg()
-                                .and_then(|value| {
-                                    u32::try_from(value).ok().filter(|sequence| {
-                                        entries
-                                            .get(sequence)
-                                            .is_some_and(|target| target.entity_type == 314)
-                                    })
-                                })
-                                .is_some()
+                            || negated_target(value, entries)
+                                .is_some_and(|target| target.entity_type == 314)
                     }),
                 };
                 let font_valid = match record.value(start + 4) {
@@ -475,16 +467,8 @@ pub(super) fn project(
                     _ => record.integer(start + 4).is_some_and(|value| {
                         value == 0
                             || standard_line_font_valid(value)
-                            || value
-                                .checked_neg()
-                                .and_then(|value| {
-                                    u32::try_from(value).ok().filter(|sequence| {
-                                        entries
-                                            .get(sequence)
-                                            .is_some_and(|target| target.entity_type == 304)
-                                    })
-                                })
-                                .is_some()
+                            || negated_target(value, entries)
+                                .is_some_and(|target| target.entity_type == 304)
                     }),
                 };
                 let weight_valid = match record.value(start + 5) {
@@ -577,16 +561,8 @@ pub(super) fn project(
                             })
                             && color.is_some_and(|value| {
                                 standard_color_valid(value)
-                                    || value
-                                        .checked_neg()
-                                        .and_then(|value| {
-                                            u32::try_from(value).ok().filter(|sequence| {
-                                                entries
-                                                    .get(sequence)
-                                                    .is_some_and(|target| target.entity_type == 314)
-                                            })
-                                        })
-                                        .is_some()
+                                    || negated_target(value, entries)
+                                        .is_some_and(|target| target.entity_type == 314)
                             })
                             && weight.is_some_and(|value| value >= 0)
                     })
