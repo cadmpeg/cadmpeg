@@ -11,6 +11,7 @@ use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
 use crate::sole::sole;
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
+use cadmpeg_core::error::readable;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -21,7 +22,7 @@ use cadmpeg_container::compound::{
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
-    index_from_u32, u64_from_index, ArenaClass, DecodeContext, ExpandSpec, View,
+    index_from_u32, u64_from_index, utf16le_lossy, ArenaClass, DecodeContext, ExpandSpec, View,
 };
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -1243,14 +1244,13 @@ fn try_block(
     let Some(payload_view) = root.child(abs_start, abs_end) else {
         return Ok(None);
     };
-    let inflated = match inflate_deflate_owned(
+    let Some(inflated) = readable(inflate_deflate_owned(
         ctx,
         payload_view,
         ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
-    ) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    ))?
+    else {
+        return Ok(None);
     };
     block_from_inflated(ctx, bytes, off, &frame, inflated, given_up)
 }
@@ -1749,8 +1749,7 @@ fn is_features_manifest_name(name: Option<&str>) -> bool {
 
 fn explicit_active_configuration_index(scan: &ContainerScan<'_>) -> Option<usize> {
     let active = active_configuration_name_ref(scan)?;
-    let indices = scan.solidworks.configuration_source_indices.get(active)?;
-    (indices.len() == 1).then(|| indices[0])
+    sole(scan.solidworks.configuration_source_indices.get(active)?).copied()
 }
 
 pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
@@ -1759,18 +1758,12 @@ pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> 
         .unique_ref()
         .and_then(|(_, name)| name)
         .or_else(|| {
-            (matches!(
+            matches!(
                 scan.solidworks.manifest_active_configuration,
                 ManifestActiveConfiguration::Absent
-            ) && scan.solidworks.configuration_names.len() == 1)
-                .then(|| {
-                    scan.solidworks
-                        .configuration_names
-                        .iter()
-                        .next()
-                        .map(String::as_str)
-                })
-                .flatten()
+            )
+            .then(|| sole(&scan.solidworks.configuration_names))?
+            .map(String::as_str)
         })
 }
 
@@ -1831,12 +1824,7 @@ pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
         _ => bytes,
     };
     if bytes.starts_with(&[0xff, 0xfe]) {
-        let mut view = View::over_retained(&bytes[2..]);
-        let mut units = Vec::new();
-        while let Some(unit) = view.u16_le() {
-            units.push(unit);
-        }
-        Some(String::from_utf16_lossy(&units))
+        Some(utf16le_lossy(&bytes[2..]))
     } else {
         std::str::from_utf8(bytes).ok().map(str::to_string)
     }
@@ -1911,10 +1899,8 @@ fn scan_solidworks_envelopes<'a>(
         let Some(text) = xml_text(payload) else {
             continue;
         };
-        let document = match ctx.parse_xml(&text, operation) {
-            Ok(tree) => tree,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(document) = readable(ctx.parse_xml(&text, operation))? else {
+            continue;
         };
         let root = document.root_element();
         if is_features_manifest_name(section) && root.tag_name().name() == "swSolidWorks" {

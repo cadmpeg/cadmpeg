@@ -227,9 +227,7 @@ impl<'t> CompleteJointScopes<'t> {
             .types_by_stream
             .entry(stream.to_owned())
             .or_insert_with(|| {
-                stream
-                    .strip_prefix("f3d:")
-                    .and_then(cadmpeg_core::text::percent_decoded)
+                cadmpeg_f3d_native::ids::stream_entry_name(stream)
                     .map(|entry| crate::design::decode::meta::stream_types_by_entity(types, &entry))
                     .unwrap_or_default()
             });

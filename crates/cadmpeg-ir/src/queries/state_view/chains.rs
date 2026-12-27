@@ -130,7 +130,7 @@ impl<'a, C: Copy> StateChains<'a, C> {
     /// The evaluation at `index` and those that its base chain names, down to
     /// the start of the chain. A chain that returns to itself repeats until it
     /// has more steps than there are evaluations.
-    pub(crate) fn down(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+    pub fn down(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(index), |&at| {
             match &self.evaluations[at].content.as_ref()?.base {
                 StateBase::Evaluation(base) => self.index(base.as_str()),
@@ -161,7 +161,11 @@ impl<'a, C: Copy> StateChains<'a, C> {
             next = self.walk(at).base;
         }
         evaluations.reverse();
-        Ok(StateChain { root, evaluations })
+        Ok(StateChain {
+            root,
+            evaluations,
+            ..StateChain::new()
+        })
     }
 
     /// The number of evaluations with content in the chain of the evaluation at
@@ -245,7 +249,7 @@ impl<'a, C: Copy> StateChains<'a, C> {
 
     /// The current state that the evaluation at `last`, the end of a chain,
     /// starts from. `None` is the empty state.
-    pub(crate) fn start(&self, last: usize) -> Result<Option<C>, StateResolutionError> {
+    pub fn start(&self, last: usize) -> Result<Option<C>, StateResolutionError> {
         let last = self.evaluations[last];
         let Some(content) = &last.content else {
             return Err(StateResolutionError::MissingContent(last.id.clone()));

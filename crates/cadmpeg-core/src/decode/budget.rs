@@ -14,13 +14,13 @@ use std::sync::Arc;
 
 use crate::CodecError;
 
-use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::fork::{ForkAccount, POOLED};
 use super::policy::{
     DecodePolicy, DECOMPRESSED_TOTAL_BASE, DECOMPRESSED_TOTAL_PER_INPUT_BYTE, RETAINED_BASE,
     RETAINED_PER_INPUT_BYTE,
 };
 use super::tree::XmlNote;
+use crate::error::resource::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 
 #[derive(Debug)]
 pub(super) struct DecodeBudget {

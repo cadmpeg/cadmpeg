@@ -14,8 +14,9 @@ mod table;
 use std::collections::BTreeSet;
 
 use crate::schema::physics::JointType;
-use crate::schema::{attribute, Issues};
+use crate::schema::{attribute, one, Issues};
 use crate::stage::{Prim, Stage};
+use crate::text::value::Typed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holder {
@@ -113,6 +114,10 @@ impl Unit {
 
 const DISTANCE: Dim = Dim::new(1, 0, 0, 0, false);
 const DEGREES: Dim = Dim::new(0, 0, 1, 0, true);
+const MASS: Dim = Dim::new(0, 1, 0, 0, false);
+const INERTIA: Dim = Dim::new(2, 1, 0, 0, false);
+const FORCE: Dim = Dim::new(1, 1, 0, -2, false);
+const TORQUE: Dim = Dim::new(2, 1, 0, -2, false);
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Attribute {
@@ -125,6 +130,52 @@ pub(crate) struct Attribute {
 }
 
 impl Attribute {
+    /// An attribute with no unit.
+    const fn new(
+        schema: &'static str,
+        name: &'static str,
+        usd_type: &'static str,
+        uniform: bool,
+        value: Value,
+    ) -> Self {
+        Self {
+            schema,
+            name,
+            usd_type,
+            uniform,
+            value,
+            unit: Unit::None,
+        }
+    }
+
+    const fn measured(self, unit: Unit) -> Self {
+        Self { unit, ..self }
+    }
+
+    /// A real whose unit depends on the joint degree of freedom.
+    const fn joint(
+        schema: &'static str,
+        name: &'static str,
+        usd_type: &'static str,
+        uniform: bool,
+        [linear, angular]: [Dim; 2],
+    ) -> Self {
+        Self::new(schema, name, usd_type, uniform, Value::Real)
+            .measured(Unit::Joint { linear, angular })
+    }
+
+    /// Whether `name` is the name of the attribute for `instance`.
+    pub(crate) fn is_named(&self, instance: Option<&str>, name: &str) -> bool {
+        match (instance, self.name.split_once("{}")) {
+            (Some(instance), Some((before, after))) => {
+                name.strip_prefix(before)
+                    .and_then(|rest| rest.strip_prefix(instance))
+                    == Some(after)
+            }
+            _ => self.name == name,
+        }
+    }
+
     pub(crate) fn instance_name(&self, instance: Option<&str>) -> String {
         match instance {
             Some(instance) => self.name.replace("{}", instance),
@@ -199,8 +250,23 @@ pub(crate) fn attributes(schema: &str) -> impl Iterator<Item = &'static Attribut
         .filter(move |attribute| attribute.schema == schema)
 }
 
-pub(crate) fn find(schema: &str, instance: Option<&str>, name: &str) -> Option<&'static Attribute> {
-    attributes(schema).find(|attribute| attribute.instance_name(instance) == name)
+/// The attributes that the codec carries for the applied schemas of a prim.
+pub(crate) struct Carried<'n>(Vec<(&'static Attribute, Option<&'n str>)>);
+
+impl<'n> Carried<'n> {
+    pub(crate) fn by(schemas: &BTreeSet<&'n str>) -> Self {
+        let carried = schemas.iter().flat_map(|schema| {
+            let (base, instance) = split(schema);
+            attributes(base).map(move |attribute| (attribute, instance))
+        });
+        Self(carried.collect())
+    }
+
+    pub(crate) fn holds(&self, name: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(attribute, instance)| attribute.is_named(*instance, name))
+    }
 }
 
 pub(crate) fn split(schema: &str) -> (&str, Option<&str>) {
@@ -220,21 +286,16 @@ pub(crate) fn namespace(base: &str, instance: Option<&str>) -> Option<String> {
     })
 }
 
-pub(crate) fn uncarried(prim: &Prim<'_>, schema: &str) -> Vec<String> {
+/// The properties of `prim` in the namespace of `schema` that no applied
+/// schema carries.
+pub(crate) fn uncarried(prim: &Prim<'_>, schema: &str, carried: &Carried<'_>) -> Vec<String> {
     let (base, instance) = split(schema);
     let Some(prefix) = namespace(base, instance) else {
         return Vec::new();
     };
-    let applied = applied(prim);
     prim.property_names()
         .into_iter()
-        .filter(|name| name.starts_with(&prefix))
-        .filter(|name| {
-            !applied.iter().any(|applied| {
-                let (base, instance) = split(applied);
-                find(base, instance, name).is_some()
-            })
-        })
+        .filter(|name| name.starts_with(&prefix) && !carried.holds(name))
         .map(str::to_owned)
         .collect()
 }
@@ -297,26 +358,19 @@ pub(crate) fn read(
             Some(Dim::NONE)
         };
         let read = match spec.value {
-            Value::Bool => value
-                .bools()
-                .and_then(|values| values.first().copied())
-                .map(Read::Bool),
-            Value::Integer => value
-                .integers()
-                .and_then(|values| values.first().copied())
+            Value::Bool => one(&value, Typed::bools).map(Read::Bool),
+            Value::Integer => one(&value, Typed::integers)
                 .and_then(|value| i64::try_from(value).ok())
                 .map(Read::Integer),
             Value::Real => value
                 .numbers()
+                .filter(|values| !value.array && values.len() == 1)
                 .and_then(|values| values.first().copied())
                 .and_then(|number| unit.map(|dim| Read::Real(number, dim))),
             Value::Reals => value
                 .numbers()
                 .and_then(|values| unit.map(|dim| Read::Reals(values, dim))),
-            Value::Token => value
-                .texts()
-                .and_then(|values| values.first().cloned())
-                .map(Read::Token),
+            Value::Token => one(&value, Typed::texts).map(Read::Token),
             Value::Tokens => value.texts().map(|values| Read::Tokens(values.to_vec())),
             Value::Targets => None,
         };

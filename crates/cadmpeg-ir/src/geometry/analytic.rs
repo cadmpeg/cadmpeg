@@ -30,6 +30,18 @@ use crate::units::{OrthonormalFrame3, UnitVector3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// Admits the place of a carrier and its frame, axis first. `refusals` are the
+/// texts for the frame, which is admitted first, and for the place.
+fn admit_placement(
+    place: Point3,
+    [axis, reference]: [Vector3; 2],
+    [frame_refusal, place_refusal]: [&'static str; 2],
+) -> Result<(FinitePoint3, OrthonormalFrame3), &'static str> {
+    let frame = OrthonormalFrame3::new(axis, reference).ok_or(frame_refusal)?;
+    let place = FinitePoint3::new(place).ok_or(place_refusal)?;
+    Ok((place, frame))
+}
+
 /// Plane with a finite origin and an orthonormal frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -92,9 +104,14 @@ impl PlaneSurface {
 
     /// Admit finite parameters that satisfy the carrier's numeric contract.
     pub fn try_new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(normal, u_axis)
-            .ok_or("PlaneSurface.normal/u_axis must form an orthonormal frame")?;
-        let origin = FinitePoint3::new(origin).ok_or("PlaneSurface.origin must be finite")?;
+        let (origin, frame) = admit_placement(
+            origin,
+            [normal, u_axis],
+            [
+                "PlaneSurface.normal/u_axis must form an orthonormal frame",
+                "PlaneSurface.origin must be finite",
+            ],
+        )?;
         Ok(Self::new(origin, frame))
     }
 
@@ -133,23 +150,6 @@ impl PlaneSurface {
         let x = *self.frame.reference().as_raw();
         let y = self.frame.axis().as_raw().cross(x);
         Point2::new(direction.dot(x), direction.dot(y))
-    }
-}
-
-impl From<PlaneSurface> for PlaneSurfaceWire {
-    fn from(value: PlaneSurface) -> Self {
-        Self {
-            origin: value.origin().get(),
-            normal: *value.frame().axis().as_raw(),
-            u_axis: *value.frame().reference().as_raw(),
-        }
-    }
-}
-
-impl TryFrom<PlaneSurfaceWire> for PlaneSurface {
-    type Error = &'static str;
-    fn try_from(wire: PlaneSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.origin, wire.normal, wire.u_axis)
     }
 }
 
@@ -241,9 +241,14 @@ impl CylinderSurface {
         ref_direction: Vector3,
         radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("CylinderSurface.axis/ref_direction must form an orthonormal frame")?;
-        let origin = FinitePoint3::new(origin).ok_or("CylinderSurface.origin must be finite")?;
+        let (origin, frame) = admit_placement(
+            origin,
+            [axis, ref_direction],
+            [
+                "CylinderSurface.axis/ref_direction must form an orthonormal frame",
+                "CylinderSurface.origin must be finite",
+            ],
+        )?;
         let radius = PositiveLength::new(radius)
             .ok_or("CylinderSurface.radius must be positive and finite")?;
         Ok(Self::new(origin, frame, radius))
@@ -265,24 +270,6 @@ impl CylinderSurface {
     #[must_use]
     pub const fn radius(&self) -> PositiveLength {
         self.radius
-    }
-}
-
-impl From<CylinderSurface> for CylinderSurfaceWire {
-    fn from(value: CylinderSurface) -> Self {
-        Self {
-            origin: value.origin().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            radius: value.radius().get(),
-        }
-    }
-}
-
-impl TryFrom<CylinderSurfaceWire> for CylinderSurface {
-    type Error = &'static str;
-    fn try_from(wire: CylinderSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.origin, wire.axis, wire.ref_direction, wire.radius)
     }
 }
 
@@ -375,9 +362,14 @@ impl ConeSurface {
         ratio: f64,
         half_angle: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("ConeSurface.axis/ref_direction must form an orthonormal frame")?;
-        let origin = FinitePoint3::new(origin).ok_or("ConeSurface.origin must be finite")?;
+        let (origin, frame) = admit_placement(
+            origin,
+            [axis, ref_direction],
+            [
+                "ConeSurface.axis/ref_direction must form an orthonormal frame",
+                "ConeSurface.origin must be finite",
+            ],
+        )?;
         let radius = NonNegativeLength::new(radius)
             .ok_or("ConeSurface.radius must be nonnegative and finite")?;
         let ratio =
@@ -452,33 +444,6 @@ impl ConeSurface {
     }
 }
 
-impl From<ConeSurface> for ConeSurfaceWire {
-    fn from(value: ConeSurface) -> Self {
-        Self {
-            origin: value.origin().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            radius: value.radius().get(),
-            ratio: value.ratio().get(),
-            half_angle: value.half_angle().get(),
-        }
-    }
-}
-
-impl TryFrom<ConeSurfaceWire> for ConeSurface {
-    type Error = &'static str;
-    fn try_from(wire: ConeSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.origin,
-            wire.axis,
-            wire.ref_direction,
-            wire.radius,
-            wire.ratio,
-            wire.half_angle,
-        )
-    }
-}
-
 /// Sphere with a signed nonzero radius and an orthonormal frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -507,6 +472,11 @@ struct SphereSurfaceWire {
 }
 
 impl SphereSurface {
+    const PLACEMENT_REFUSALS: [&'static str; 2] = [
+        "SphereSurface.axis/ref_direction must form an orthonormal frame",
+        "SphereSurface.center must be finite",
+    ];
+
     /// Build a sphere from checked parts. The argument types state the whole
     /// invariant, so nothing is checked again.
     ///
@@ -548,7 +518,8 @@ impl SphereSurface {
         ref_direction: Vector3,
         radius: f64,
     ) -> Result<Self, &'static str> {
-        let (center, frame) = Self::admit_placement(center, axis, ref_direction)?;
+        let (center, frame) =
+            admit_placement(center, [axis, ref_direction], Self::PLACEMENT_REFUSALS)?;
         let radius =
             NonZeroLength::new(radius).ok_or("SphereSurface.radius must be finite and nonzero")?;
         Ok(Self::new(center, frame, radius))
@@ -562,19 +533,9 @@ impl SphereSurface {
         ref_direction: Vector3,
         radius: NonZeroLength,
     ) -> Result<Self, &'static str> {
-        let (center, frame) = Self::admit_placement(center, axis, ref_direction)?;
+        let (center, frame) =
+            admit_placement(center, [axis, ref_direction], Self::PLACEMENT_REFUSALS)?;
         Ok(Self::new(center, frame, radius))
-    }
-
-    fn admit_placement(
-        center: Point3,
-        axis: Vector3,
-        ref_direction: Vector3,
-    ) -> Result<(FinitePoint3, OrthonormalFrame3), &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("SphereSurface.axis/ref_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("SphereSurface.center must be finite")?;
-        Ok((center, frame))
     }
 
     /// Return the center.
@@ -594,24 +555,6 @@ impl SphereSurface {
     #[must_use]
     pub const fn radius(&self) -> NonZeroLength {
         self.radius
-    }
-}
-
-impl From<SphereSurface> for SphereSurfaceWire {
-    fn from(value: SphereSurface) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            radius: value.radius().get(),
-        }
-    }
-}
-
-impl TryFrom<SphereSurfaceWire> for SphereSurface {
-    type Error = &'static str;
-    fn try_from(wire: SphereSurfaceWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.center, wire.axis, wire.ref_direction, wire.radius)
     }
 }
 
@@ -771,9 +714,14 @@ impl TorusSurface {
         major_radius: f64,
         minor_radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("TorusSurface.axis/ref_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("TorusSurface.center must be finite")?;
+        let (center, frame) = admit_placement(
+            center,
+            [axis, ref_direction],
+            [
+                "TorusSurface.axis/ref_direction must form an orthonormal frame",
+                "TorusSurface.center must be finite",
+            ],
+        )?;
         let major_radius = PositiveLength::new(major_radius)
             .ok_or("TorusSurface.major_radius must be positive and finite")?;
         let minor_radius = NonZeroLength::new(minor_radius)
@@ -810,41 +758,6 @@ impl TorusSurface {
     #[must_use]
     pub const fn parameter_frame_reversed(&self) -> bool {
         self.parameter_frame_reversed
-    }
-}
-
-impl From<TorusSurface> for TorusSurfaceWire {
-    fn from(value: TorusSurface) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            major_radius: value.major_radius().get(),
-            minor_radius: value.minor_radius().get(),
-            parameter_frame: value
-                .parameter_frame_reversed()
-                .then_some(TorusParameterFrame::Reversed),
-        }
-    }
-}
-
-impl TryFrom<TorusSurfaceWire> for TorusSurface {
-    type Error = &'static str;
-    fn try_from(wire: TorusSurfaceWire) -> Result<Self, Self::Error> {
-        let frame = OrthonormalFrame3::new(wire.axis, wire.ref_direction)
-            .ok_or("TorusSurface.axis/ref_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(wire.center).ok_or("TorusSurface.center must be finite")?;
-        let major_radius = PositiveLength::new(wire.major_radius)
-            .ok_or("TorusSurface.major_radius must be positive and finite")?;
-        let minor_radius = NonZeroLength::new(wire.minor_radius)
-            .ok_or("TorusSurface.minor_radius must be finite and nonzero")?;
-        Ok(Self::with_parameter_frame_reversed(
-            center,
-            frame,
-            major_radius,
-            minor_radius,
-            wire.parameter_frame == Some(TorusParameterFrame::Reversed),
-        ))
     }
 }
 
@@ -1020,9 +933,14 @@ impl CircleCurve {
         ref_direction: Vector3,
         radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, ref_direction)
-            .ok_or("CircleCurve.axis/ref_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("CircleCurve.center must be finite")?;
+        let (center, frame) = admit_placement(
+            center,
+            [axis, ref_direction],
+            [
+                "CircleCurve.axis/ref_direction must form an orthonormal frame",
+                "CircleCurve.center must be finite",
+            ],
+        )?;
         let radius =
             PositiveLength::new(radius).ok_or("CircleCurve.radius must be positive and finite")?;
         Ok(Self::new(center, frame, radius))
@@ -1044,24 +962,6 @@ impl CircleCurve {
     #[must_use]
     pub const fn radius(&self) -> PositiveLength {
         self.radius
-    }
-}
-
-impl From<CircleCurve> for CircleCurveWire {
-    fn from(value: CircleCurve) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            ref_direction: *value.frame().reference().as_raw(),
-            radius: value.radius().get(),
-        }
-    }
-}
-
-impl TryFrom<CircleCurveWire> for CircleCurve {
-    type Error = &'static str;
-    fn try_from(wire: CircleCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(wire.center, wire.axis, wire.ref_direction, wire.radius)
     }
 }
 
@@ -1095,6 +995,11 @@ struct EllipseCurveWire {
 }
 
 impl EllipseCurve {
+    const PLACEMENT_REFUSALS: [&'static str; 2] = [
+        "EllipseCurve.axis/major_direction must form an orthonormal frame",
+        "EllipseCurve.center must be finite",
+    ];
+
     /// Reverse the curve parameter direction.
     pub fn reverse_parameterization(&mut self) {
         self.frame.reverse_axis();
@@ -1254,9 +1159,8 @@ impl EllipseCurve {
         major_radius: f64,
         minor_radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, major_direction)
-            .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("EllipseCurve.center must be finite")?;
+        let (center, frame) =
+            admit_placement(center, [axis, major_direction], Self::PLACEMENT_REFUSALS)?;
         let major_radius = PositiveLength::new(major_radius)
             .ok_or("EllipseCurve.major_radius must be positive and finite")?;
         let minor_radius = PositiveLength::new(minor_radius)
@@ -1298,9 +1202,8 @@ impl EllipseCurve {
         first_direction: Vector3,
         radii: [f64; 2],
     ) -> Result<(Self, f64), &'static str> {
-        let frame = OrthonormalFrame3::new(axis, first_direction)
-            .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("EllipseCurve.center must be finite")?;
+        let (center, frame) =
+            admit_placement(center, [axis, first_direction], Self::PLACEMENT_REFUSALS)?;
         let [Some(first), Some(second)] = radii.map(PositiveLength::new) else {
             return Err(if PositiveLength::new(radii[0].max(radii[1])).is_none() {
                 "EllipseCurve.major_radius must be positive and finite"
@@ -1367,31 +1270,6 @@ impl PrincipalAxes {
             minor: second.scale(cos) - first.scale(sin),
             phase,
         }
-    }
-}
-
-impl From<EllipseCurve> for EllipseCurveWire {
-    fn from(value: EllipseCurve) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            major_direction: *value.frame().reference().as_raw(),
-            major_radius: value.major_radius().get(),
-            minor_radius: value.minor_radius().get(),
-        }
-    }
-}
-
-impl TryFrom<EllipseCurveWire> for EllipseCurve {
-    type Error = &'static str;
-    fn try_from(wire: EllipseCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.center,
-            wire.axis,
-            wire.major_direction,
-            wire.major_radius,
-            wire.minor_radius,
-        )
     }
 }
 
@@ -1471,9 +1349,14 @@ impl ParabolaCurve {
         major_direction: Vector3,
         focal_distance: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, major_direction)
-            .ok_or("ParabolaCurve.axis/major_direction must form an orthonormal frame")?;
-        let vertex = FinitePoint3::new(vertex).ok_or("ParabolaCurve.vertex must be finite")?;
+        let (vertex, frame) = admit_placement(
+            vertex,
+            [axis, major_direction],
+            [
+                "ParabolaCurve.axis/major_direction must form an orthonormal frame",
+                "ParabolaCurve.vertex must be finite",
+            ],
+        )?;
         let focal_distance = PositiveLength::new(focal_distance)
             .ok_or("ParabolaCurve.focal_distance must be positive and finite")?;
         Ok(Self::new(vertex, frame, focal_distance))
@@ -1495,29 +1378,6 @@ impl ParabolaCurve {
     #[must_use]
     pub const fn focal_distance(&self) -> PositiveLength {
         self.focal_distance
-    }
-}
-
-impl From<ParabolaCurve> for ParabolaCurveWire {
-    fn from(value: ParabolaCurve) -> Self {
-        Self {
-            vertex: value.vertex().get(),
-            axis: *value.frame().axis().as_raw(),
-            major_direction: *value.frame().reference().as_raw(),
-            focal_distance: value.focal_distance().get(),
-        }
-    }
-}
-
-impl TryFrom<ParabolaCurveWire> for ParabolaCurve {
-    type Error = &'static str;
-    fn try_from(wire: ParabolaCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.vertex,
-            wire.axis,
-            wire.major_direction,
-            wire.focal_distance,
-        )
     }
 }
 
@@ -1614,9 +1474,14 @@ impl HyperbolaCurve {
         major_radius: f64,
         minor_radius: f64,
     ) -> Result<Self, &'static str> {
-        let frame = OrthonormalFrame3::new(axis, major_direction)
-            .ok_or("HyperbolaCurve.axis/major_direction must form an orthonormal frame")?;
-        let center = FinitePoint3::new(center).ok_or("HyperbolaCurve.center must be finite")?;
+        let (center, frame) = admit_placement(
+            center,
+            [axis, major_direction],
+            [
+                "HyperbolaCurve.axis/major_direction must form an orthonormal frame",
+                "HyperbolaCurve.center must be finite",
+            ],
+        )?;
         let major_radius = PositiveLength::new(major_radius)
             .ok_or("HyperbolaCurve.major_radius must be positive and finite")?;
         let minor_radius = PositiveLength::new(minor_radius)
@@ -1646,31 +1511,6 @@ impl HyperbolaCurve {
     #[must_use]
     pub const fn minor_radius(&self) -> PositiveLength {
         self.minor_radius
-    }
-}
-
-impl From<HyperbolaCurve> for HyperbolaCurveWire {
-    fn from(value: HyperbolaCurve) -> Self {
-        Self {
-            center: value.center().get(),
-            axis: *value.frame().axis().as_raw(),
-            major_direction: *value.frame().reference().as_raw(),
-            major_radius: value.major_radius().get(),
-            minor_radius: value.minor_radius().get(),
-        }
-    }
-}
-
-impl TryFrom<HyperbolaCurveWire> for HyperbolaCurve {
-    type Error = &'static str;
-    fn try_from(wire: HyperbolaCurveWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.center,
-            wire.axis,
-            wire.major_direction,
-            wire.major_radius,
-            wire.minor_radius,
-        )
     }
 }
 
@@ -1745,11 +1585,41 @@ impl TryFrom<DegenerateCurveWire> for DegenerateCurve {
     }
 }
 
-/// The order of a carrier written through its wire form (`into`) is the order
-/// of that form.
-macro_rules! ordered_as_written {
-    ($($carrier:ident => $wire:ident),* $(,)?) => {
+/// The conversions between a carrier with a frame and its wire form, and the
+/// order of the carrier, which is that of the wire form. The wire fields are the
+/// place, the frame axis, the reference direction, the dimensions in the order
+/// of `try_new`, and a field that `read` takes from the carrier and `apply` puts
+/// back.
+macro_rules! framed_wires {
+    ($(
+        $carrier:ident as $wire:ident {
+            $place:ident, $axis:ident, $reference:ident $(, $dimension:ident)*
+            $(; $extra:ident read $read:expr, apply $apply:expr)?
+        }
+    )*) => {
         $(
+            impl From<$carrier> for $wire {
+                fn from(value: $carrier) -> Self {
+                    Self {
+                        $place: value.$place().get(),
+                        $axis: *value.frame().axis().as_raw(),
+                        $reference: *value.frame().reference().as_raw(),
+                        $($dimension: value.$dimension().get(),)*
+                        $($extra: $read(&value),)?
+                    }
+                }
+            }
+
+            impl TryFrom<$wire> for $carrier {
+                type Error = &'static str;
+                fn try_from(wire: $wire) -> Result<Self, Self::Error> {
+                    let carrier =
+                        Self::try_new(wire.$place, wire.$axis, wire.$reference $(, wire.$dimension)*)?;
+                    $(let carrier = $apply(carrier, wire.$extra);)?
+                    Ok(carrier)
+                }
+            }
+
             impl crate::structural_order::StructuralOrd for $carrier {
                 fn structural_cmp(&self, other: &Self) -> std::cmp::Ordering {
                     crate::structural_order::StructuralOrd::structural_cmp(
@@ -1762,17 +1632,29 @@ macro_rules! ordered_as_written {
     };
 }
 
-ordered_as_written!(
-    PlaneSurface => PlaneSurfaceWire,
-    CylinderSurface => CylinderSurfaceWire,
-    ConeSurface => ConeSurfaceWire,
-    SphereSurface => SphereSurfaceWire,
-    TorusSurface => TorusSurfaceWire,
-    CircleCurve => CircleCurveWire,
-    EllipseCurve => EllipseCurveWire,
-    ParabolaCurve => ParabolaCurveWire,
-    HyperbolaCurve => HyperbolaCurveWire,
-);
+framed_wires! {
+    PlaneSurface as PlaneSurfaceWire { origin, normal, u_axis }
+    CylinderSurface as CylinderSurfaceWire { origin, axis, ref_direction, radius }
+    ConeSurface as ConeSurfaceWire { origin, axis, ref_direction, radius, ratio, half_angle }
+    SphereSurface as SphereSurfaceWire { center, axis, ref_direction, radius }
+    TorusSurface as TorusSurfaceWire {
+        center, axis, ref_direction, major_radius, minor_radius;
+        parameter_frame
+        read |torus: &TorusSurface| {
+            torus.parameter_frame_reversed.then_some(TorusParameterFrame::Reversed)
+        },
+        apply |torus: TorusSurface, frame: Option<TorusParameterFrame>| TorusSurface {
+            parameter_frame_reversed: frame.is_some(),
+            ..torus
+        }
+    }
+    CircleCurve as CircleCurveWire { center, axis, ref_direction, radius }
+    EllipseCurve as EllipseCurveWire { center, axis, major_direction, major_radius, minor_radius }
+    ParabolaCurve as ParabolaCurveWire { vertex, axis, major_direction, focal_distance }
+    HyperbolaCurve as HyperbolaCurveWire {
+        center, axis, major_direction, major_radius, minor_radius
+    }
+}
 
 /// Positive ellipse radii with a major radius at least the minor radius.
 #[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::OneZero)]

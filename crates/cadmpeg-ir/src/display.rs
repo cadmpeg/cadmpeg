@@ -181,9 +181,9 @@ impl<'a> DisplayIndex<'a> {
             let (&on, bound) = bound?;
             let appearance = self.appearance(bound.first()?);
             return Some(Look {
-                on,
                 color: appearance.and_then(|appearance| appearance.base_color),
                 appearance,
+                ..Look::new(on)
             });
         };
         let (&on, _) = self.records.get_key_value(id)?;
@@ -198,9 +198,9 @@ impl<'a> DisplayIndex<'a> {
                 })
         });
         Some(Look {
-            on,
             color: own,
             appearance,
+            ..Look::new(on)
         })
     }
 }
@@ -297,10 +297,8 @@ fn records<'a>(ir: &'a CadIr) -> ById<'a, Displayed<'a>> {
             &records,
             owners.of_face(face).map(AsRef::<Identity>::as_ref),
         );
-        records.entry(face.id.as_ref()).or_insert(Displayed {
-            color: face.color,
-            ..inherited
-        });
+        let color = face.color;
+        records.insert(face.id.as_ref(), Displayed { color, ..inherited });
     }
     for mesh in &ir.model.tessellations {
         if let Meshed::Definition {

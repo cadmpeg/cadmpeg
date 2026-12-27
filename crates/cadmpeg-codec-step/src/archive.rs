@@ -15,7 +15,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::dialect::refuse_alternate_encoding;
 use crate::encodings::{
     is_ap242_bo_model_xml, is_ap242_domain_model_xml, is_ap242_xml, is_part26_hdf5, is_part28_xml,
-    starts_with_step_magic,
+    part21_schema_kind, starts_with_step_magic, Part21SchemaKind,
 };
 use crate::loss::StepLossCode;
 
@@ -101,12 +101,25 @@ pub(crate) fn names_root(name: &str) -> bool {
 }
 
 /// Whether a ZIP member is a STEP Part 21 or AP242 XML exchange: by its first
-/// bytes, or by its extension where those cannot be read.
+/// bytes, or by its extension where those cannot be read. IFC schemas and
+/// truncated `.ifc` members yield to the IFC codec.
 pub(crate) fn is_exchange_member(name: &str, start: Option<&[u8]>) -> bool {
-    start.map_or_else(
-        || has_exchange_extension(name),
-        |bytes| starts_with_step_magic(bytes) || is_ap242_xml(bytes),
-    )
+    match start {
+        Some(bytes) => {
+            if is_ap242_xml(bytes) {
+                return true;
+            }
+            if !starts_with_step_magic(bytes) {
+                return false;
+            }
+            match part21_schema_kind(bytes) {
+                Part21SchemaKind::Ifc => false,
+                Part21SchemaKind::NonIfc => true,
+                Part21SchemaKind::Unknown => !extension_is(name, "ifc"),
+            }
+        }
+        None => has_exchange_extension(name),
+    }
 }
 
 /// An opened STEP source classified as Part 21 or AP242 XML.
@@ -526,6 +539,55 @@ fn resolve_uri<'a>(
         query,
         fragment,
     })
+}
+
+/// Resolves a relative member path from `zip.root_name`'s directory strictly
+/// inside `zip.archive`, rejecting URI schemes, absolute paths, NUL bytes,
+/// directory escapes, queries/fragments, directories, and self-references.
+pub(crate) fn resolve_package_member<'a>(
+    zip: &'a ZipPackage<'_>,
+    raw_path: &str,
+) -> Result<&'a str, &'static str> {
+    if raw_path.is_empty() {
+        return Err("the path is empty");
+    }
+    if raw_path.contains('\0') {
+        return Err("the path contains a NUL byte");
+    }
+    let normalized = if raw_path.contains('\\') {
+        std::borrow::Cow::Owned(raw_path.replace('\\', "/"))
+    } else {
+        std::borrow::Cow::Borrowed(raw_path)
+    };
+    let ReferenceTarget::Internal {
+        member,
+        query,
+        fragment,
+    } = resolve_uri(&zip.root_name, &normalized)?
+    else {
+        return Err("it addresses an external URI");
+    };
+    if query.is_some() || fragment.is_some() {
+        return Err("it contains a query or fragment");
+    }
+    let decoded = percent_decoded(&member);
+    if let Some(decoded_path) = decoded.as_deref() {
+        if MemberPath::of(decoded_path) == MemberPath::Unsafe {
+            return Err(ESCAPES_ROOT);
+        }
+    }
+    let entry = decoded
+        .as_deref()
+        .and_then(|name| zip.archive.entry(name))
+        .or_else(|| zip.archive.entry(&member))
+        .ok_or("the archive has no such member")?;
+    if entry.name.ends_with('/') {
+        return Err("it names a directory");
+    }
+    if entry.name == zip.root_name {
+        return Err("it references the root exchange itself");
+    }
+    Ok(entry.name.as_str())
 }
 
 #[derive(Debug, Default)]

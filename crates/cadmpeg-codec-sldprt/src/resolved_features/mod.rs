@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed views over `SolidWorks` `ResolvedFeatures` sketch records.
 
-const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
+pub(crate) const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
 
 const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
@@ -87,6 +87,8 @@ pub(crate) mod component_paths;
 pub(crate) mod conversions;
 
 pub(crate) mod corner_reliefs;
+
+mod curve_cells;
 
 pub(crate) mod curves;
 

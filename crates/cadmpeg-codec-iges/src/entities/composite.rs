@@ -22,7 +22,8 @@ use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     SolvedCurveGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -247,7 +248,10 @@ pub(super) fn curve_carrier_sequence(
         // curve geometry is the model-space C pointer; the UV B pointer is
         // not a three-dimensional composite segment. This is the same
         // choice made by OCCT's Curve3D transfer path.
-        super::pointer(records.get(&sequence)?, 4)?
+        super::pointer(
+            records.get(&sequence)?,
+            crate::parameter::pointers::CURVE_ON_SURFACE_CURVE,
+        )?
     } else {
         sequence
     };
@@ -284,15 +288,12 @@ impl CompositeIndex {
                 });
             }
         }
-        let mut points = HashMap::<&PointId, FinitePoint3>::with_capacity(ir.geometry.points.len());
-        for point in &ir.geometry.points {
-            points.entry(&point.id).or_insert(point.position());
-        }
+        let records = TopologyRecords::new(&ir.geometry);
         let mut vertex_points =
             HashMap::<VertexId, FinitePoint3>::with_capacity(ir.geometry.vertices.len());
         for vertex in &ir.geometry.vertices {
-            if let Some(point) = points.get(&vertex.point).copied() {
-                vertex_points.entry(vertex.id.clone()).or_insert(point);
+            if let Some(point) = records.points(vertex.point.as_str()) {
+                (vertex_points.entry(vertex.id.clone())).or_insert(point.position());
             }
         }
         Self {
@@ -1442,7 +1443,7 @@ fn project_with_type_130_policy(
         });
     }
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
 
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();

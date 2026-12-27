@@ -81,7 +81,10 @@ fn read(fixture: &ContourFixture) -> Option<AttachmentEdges> {
 
 #[test]
 fn native_contour_retains_unique_item_matched_brep_revisions() {
-    use crate::feature::edge_selection::{geometry::EdgeGeometry, historical::SelectedEdge};
+    use crate::feature::edge_selection::{
+        geometry::EdgeGeometry,
+        historical::{EdgeKey, SelectedEdge},
+    };
     use cadmpeg_ir::units::FinitePoint3;
 
     context_run(|ctx| {
@@ -99,15 +102,20 @@ fn native_contour_retains_unique_item_matched_brep_revisions() {
             for edge in &expected.edges {
                 let point = |x| FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point");
                 inventory.edge_inputs.historical.insert(
-                    ("fixture".to_owned(), edge.selector_source),
+                    (
+                        "fixture".to_owned(),
+                        EdgeKey {
+                            item: if invalid == Some("item") {
+                                0
+                            } else {
+                                edge.item.record_ordinal().expect("item")
+                            },
+                            source: edge.selector_source,
+                        },
+                    ),
                     SelectedEdge {
                         owner: edge.entity_index,
                         owners: if invalid == Some("owners") { 2 } else { 1 },
-                        item: if invalid == Some("item") {
-                            0
-                        } else {
-                            edge.item.record_ordinal().expect("item")
-                        },
                         geometry: EdgeGeometry {
                             start: point(0.0),
                             end: point(1.0),
@@ -130,12 +138,12 @@ fn native_contour_retains_unique_item_matched_brep_revisions() {
                     })
                 },
                 |item, source| {
+                    let key = EdgeKey::new(item, source)?;
                     attachment::selected_owner(
-                        item,
                         inventory
                             .edge_inputs
                             .historical
-                            .get(&("fixture".to_owned(), source))?,
+                            .get(&("fixture".to_owned(), key))?,
                     )
                 },
             ) {

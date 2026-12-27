@@ -5,8 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 use serde_json::Value;
 
+use crate::loss::Shapr3dLossCode;
 use crate::sqlite::{ScanOutcome, SqliteDb, SqliteValue};
 
 use super::json_nodes;
@@ -66,6 +68,29 @@ pub(crate) struct StepNode {
     pub(crate) op_name: String,
     pub(crate) params: Vec<i64>,
     pub(crate) suppressed: bool,
+}
+
+impl StepNode {
+    /// A loss of this step; `what` completes the sentence that names it.
+    pub(crate) fn note(&self, code: Shapr3dLossCode, what: impl std::fmt::Display) -> LossNote {
+        code.note(format!("{} step `{}` {what}", self.op_name, self.id))
+    }
+
+    /// The loss of `count` references that name nothing in the model.
+    pub(crate) fn unresolved(&self, count: usize, what: &str) -> Option<LossNote> {
+        (count > 0).then(|| {
+            self.note(
+                Shapr3dLossCode::HistoryReferenceUnresolved,
+                format!("keeps {count} unresolved {what}(s)"),
+            )
+        })
+    }
+}
+
+/// Reads the child identifiers of a node; `None` marks an entry that is no integer.
+pub(super) fn node_ids(ids: impl Iterator<Item = Option<i64>>) -> Result<Vec<i64>, String> {
+    ids.collect::<Option<_>>()
+        .ok_or_else(|| "node identifier array contains non-integer entry".to_owned())
 }
 
 /// One variable definition extracted from a root type-4 node.

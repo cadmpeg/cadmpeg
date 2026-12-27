@@ -18,6 +18,7 @@ use cadmpeg_container::compression::{
 };
 use cadmpeg_core::bytes::{contains, find};
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::{file, XtKind};
 
@@ -389,22 +390,12 @@ fn structural_stream_candidate(kind: StreamKind, inflated: &[u8]) -> Result<bool
         return Ok(false);
     }
     if is_mesh_file(inflated) {
-        return Ok(
-            cadmpeg_parasolid::records::PrimaryRecords::read_mesh_file(inflated)?
-                .is_some_and(|mesh| !mesh.records().is_empty()),
-        );
+        return cadmpeg_parasolid::records::PrimaryRecords::has_mesh_record(inflated);
     }
     if kind != StreamKind::Deltas {
-        return Ok(cadmpeg_parasolid::records::PrimaryRecords::read(inflated)?
-            .is_some_and(|primary| !primary.records().is_empty()));
+        return cadmpeg_parasolid::records::PrimaryRecords::has_record(inflated);
     }
-    let owner = cadmpeg_parasolid::records::DeltasRecords::read(inflated)?;
-    Ok(owner.events().iter().any(|event| {
-        matches!(
-            event.content(),
-            cadmpeg_parasolid::records::deltas::EventContent::PartitionPrefix(_)
-        )
-    }))
+    cadmpeg_parasolid::records::DeltasRecords::has_partition_prefix(inflated)
 }
 
 /// Locate the Parasolid transmit sections in a legacy `UG_PART/UG_PART`
@@ -569,11 +560,10 @@ fn inflate_stream<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
 ) -> Result<Option<(Vec<u8>, u64)>, CodecError> {
-    match inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown) {
-        Ok((inflated, consumed)) => Ok(Some((inflated, u64_from_index(consumed)))),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(
+        readable(inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown))?
+            .map(|(inflated, consumed)| (inflated, u64_from_index(consumed))),
+    )
 }
 
 fn is_zlib_header(cmf: u8, flg: u8) -> bool {

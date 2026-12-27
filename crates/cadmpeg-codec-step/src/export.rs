@@ -108,6 +108,7 @@ mod parallel;
 mod part_properties;
 mod pmi;
 mod representations;
+mod seam;
 mod sphere_frame;
 pub(crate) mod spline_pieces;
 pub(crate) mod validation_properties;
@@ -332,12 +333,26 @@ fn write_step_outcome_inner(
     } else {
         ir
     };
+    let (ir, edge_overrides, coedge_overrides) = if opts.add_periodic_seams {
+        seam::add_periodic_seams(
+            ir,
+            overlay.edge_overrides,
+            overlay.coedge_overrides,
+            overlay.extra_curves_doc,
+        )
+    } else {
+        (
+            ir,
+            std::borrow::Cow::Borrowed(overlay.edge_overrides),
+            std::borrow::Cow::Borrowed(overlay.coedge_overrides),
+        )
+    };
     let mut b = Builder::new_with_overlay(
         &ir,
         schema,
         overlay.recovered_edges,
-        overlay.edge_overrides,
-        overlay.coedge_overrides,
+        &edge_overrides,
+        &coedge_overrides,
         overlay.extra_curves_doc,
         context,
     )?;
@@ -804,16 +819,17 @@ fn distinct_names<'n>(entries: &[(&'n str, Option<&'n str>)]) -> Vec<&'n str> {
     fn key(id: &str) -> &str {
         id.split_once('#').map_or(id, |(_, key)| key)
     }
-    let mut uses = HashMap::<&str, usize>::new();
-    for &(id, name) in entries {
-        *uses.entry(name.unwrap_or_else(|| key(id))).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_keys(
+        entries
+            .iter()
+            .map(|&(id, name)| name.unwrap_or_else(|| key(id))),
+    );
     entries
         .iter()
         .map(|&(id, name)| {
             name.unwrap_or_else(|| {
                 let key = key(id);
-                if uses.get(key) == Some(&1) {
+                if unique.contains(key) {
                     key
                 } else {
                     ""
@@ -2857,6 +2873,14 @@ impl<'a> Builder<'a> {
                 .get(&occurrence.id)
                 .map_or(0, |(_, position)| *position)
         });
+        let mut child_counts = HashMap::<ProductDefinitionId, usize>::new();
+        for product in &products {
+            if product.kind == Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly)
+                || !product.occurrences.is_empty()
+            {
+                child_counts.insert(product.id.clone(), 0);
+            }
+        }
         for (occurrence, &occurrence_name) in emission_order {
             let Some((parent_product, _)) = owners.get(&occurrence.id) else {
                 self.loss(
@@ -2915,6 +2939,7 @@ impl<'a> Builder<'a> {
                     string(occurrence_name)
                 ),
             );
+            *child_counts.entry(parent_product.clone()).or_default() += 1;
             self.occurrence_step_refs
                 .insert(occurrence.id.as_str().to_owned(), usage);
             self.occurrence_definitions.insert(
@@ -2966,6 +2991,14 @@ impl<'a> Builder<'a> {
             if let Some(&child_origin) = product_origins.get(child_product) {
                 self.occurrence_cdsr_refs
                     .insert(occurrence.id.as_str().to_owned(), (cdsr, child_origin));
+            }
+        }
+        for product in &products {
+            if let Some((&count, &shape)) = child_counts
+                .get(&product.id)
+                .zip(self.definition_shapes.get(product.id.as_str()))
+            {
+                self.emit_child_count(shape, context, count);
             }
         }
     }

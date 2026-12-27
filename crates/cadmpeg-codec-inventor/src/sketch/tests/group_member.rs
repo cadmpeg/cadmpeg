@@ -7,7 +7,7 @@ use crate::sketch::group_member::{admit, is_group_member_type};
 use crate::sketch::project;
 use crate::sketch::text::TextMember;
 use crate::test_support::reference_list::push_list;
-use crate::test_support::test_fixtures::{content, content_at};
+use crate::test_support::test_fixtures::{content, content_at, push_i32, push_u32};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_test_support::bytes::push_fields;
 
@@ -15,14 +15,6 @@ const GROUP: [u8; 16] = [
     0x9d, 0x85, 0x8c, 0x5d, 0x53, 0x46, 0x66, 0xea, 0x4b, 0xf6, 0xda, 0xa1, 0x82, 0xa8, 0x38, 0xf2,
 ];
 const GROUP_ORDINAL: u32 = 30;
-
-fn push_u32(bytes: &mut Vec<u8>, value: u32) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn push_i32(bytes: &mut Vec<u8>, value: i32) {
-    bytes.extend_from_slice(&value.to_le_bytes());
-}
 
 fn qualified(index: u32) -> u32 {
     0x8000_0000 | index

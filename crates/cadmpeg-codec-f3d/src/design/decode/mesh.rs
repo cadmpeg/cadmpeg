@@ -7,10 +7,10 @@
 
 mod frames;
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use crate::container::ContainerScan;
 #[cfg(test)]
@@ -46,7 +46,7 @@ use crate::layout::paramesh_scene_state as scene_state;
 use crate::layout::paramesh_texture_filename_prefix as texture_filename;
 use crate::layout::paramesh_texture_table_prefix as texture_table;
 use crate::paramesh::{decode_mesh_container, MeshAttribute, MeshAttributeDomain, MeshContainer};
-use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
+use cadmpeg_core::decode::{bounded_len, insert_unique, u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::mesh::{
@@ -776,24 +776,21 @@ fn settle_received_bodies(
         return;
     };
     let collection_index = collection.collection.record().record_index();
-    let mut places = HashMap::<_, Vec<_>>::new();
+    let mut places = HashMap::new();
     for (index, body) in &*bodies {
         if let Some(place) = body
             .received
             .filter(|_| body.collection_record_index == collection_index)
         {
-            places
-                .entry(place.ordinal)
-                .or_default()
-                .push((*index, place.listed));
+            insert_unique(&mut places, place.ordinal, (*index, place.listed));
         }
     }
-    for (ordinal, places) in places {
-        let [(index, listed)] = places.as_slice() else {
+    for (ordinal, place) in places {
+        let Some((index, listed)) = place else {
             continue;
         };
-        if ordinal.get() <= received && *listed == collection.body_records.contains(index) {
-            if let Some(body) = bodies.get_mut(index) {
+        if ordinal.get() <= received && listed == collection.body_records.contains(&index) {
+            if let Some(body) = bodies.get_mut(&index) {
                 body.words = DesignMeshBodyWords::Received { ordinal };
             }
         }

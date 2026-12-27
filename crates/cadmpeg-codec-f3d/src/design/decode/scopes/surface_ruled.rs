@@ -4,13 +4,13 @@
 use super::point_direction::{
     point_direction_carrier_at, selector_identity, PointDirectionBoundary,
 };
-use super::shared_frames::{marked_record_reference, marked_reference_run, MARKED_REFERENCE_LEN};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::local_reference_target;
+use cadmpeg_f3d_native::bytes::marked_references;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceDirection, DesignRuledSurfaceMethod,
@@ -72,18 +72,16 @@ fn ruled_surface_at(
         local_reference_target(fixed, controls::ANGLE_OWNER_REFERENCE, false)?;
     let distance_owner_record_index =
         local_reference_target(fixed, controls::DISTANCE_OWNER_REFERENCE, false)?;
-    let edge_group_record_indices = references(&mut view)?;
+    let edge_group_record_indices = marked_references(&mut view)?;
     if view.u32_le()? != 0 {
         return None;
     }
-    let auxiliary_record_indices = references(&mut view)?;
+    let auxiliary_record_indices = marked_references(&mut view)?;
     if view.u32_le()? != 0 {
         return None;
     }
-    let input_record_indices = references(&mut view)?;
-    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())
-        .ok()
-        .flatten()?;
+    let input_record_indices = marked_references(&mut view)?;
+    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())?;
     view.seek(after_guid)?;
     if view.take(3)? != [0; 3] || !view.is_empty() {
         return None;
@@ -115,13 +113,6 @@ fn boolean(byte: u8) -> Option<bool> {
         1 => Some(true),
         _ => None,
     }
-}
-
-fn references(view: &mut View<'_>) -> Option<Vec<u32>> {
-    marked_reference_run(view)?
-        .chunks_exact(MARKED_REFERENCE_LEN)
-        .map(|reference| marked_record_reference(reference, 0))
-        .collect()
 }
 
 pub(super) fn direction(
@@ -169,12 +160,7 @@ pub(super) fn direction(
         .local()
         .filter(|_| decoded.inputs_complete)
         .and_then(|(target, _)| u32::try_from(target).ok())
-        .filter(|target| {
-            scope
-                .reference_members()
-                .values()
-                .any(|member| member == target)
-        });
+        .filter(|target| scope.names_record(*target));
     Ok(
         selector.map(|selector_record_index| DesignRuledSurfaceDirection {
             carrier_record_index: carrier,

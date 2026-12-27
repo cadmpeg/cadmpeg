@@ -1693,3 +1693,21 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
         assert_eq!(history.materialized_state_count(), 0);
     }
 }
+
+#[test]
+fn a_first_state_is_bodiless_only_where_its_bodies_are_read() {
+    let oldest = |history: &mut AsmHistory, alter: fn(&mut AsmDeltaState)| {
+        let mut states = history.states.iter_mut();
+        alter(states.find(|state| state.state_id == 0).expect("the state"));
+        history.invalidate_all_caches();
+    };
+    let mut history = chain();
+    assert_eq!(history.bodiless_start(), None);
+    oldest(&mut history, |state| {
+        let transition = state.transition.as_mut().expect("a transition");
+        transition.topology.bodies.inserted.clear();
+    });
+    assert_eq!(history.bodiless_start(), Some("state-0"));
+    oldest(&mut history, |state| state.transition = None);
+    assert_eq!(history.bodiless_start(), None);
+}

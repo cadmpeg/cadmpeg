@@ -19,6 +19,12 @@ pub(crate) struct CombineLists {
     pub(crate) property_block: bool,
     /// The empty list before the created-body list.
     pub(crate) leading_list: bool,
+    pub(crate) keep_tools: bool,
+    /// The record that the operation entry references.
+    pub(crate) entry: Option<u32>,
+    pub(crate) created: &'static [u32],
+    /// Bytes between the operand lists and the reference table.
+    pub(crate) gap: usize,
     pub(crate) tail: usize,
 }
 
@@ -51,7 +57,12 @@ fn push_operand(bytes: &mut Vec<u8>, selection: u32, identity: Option<u64>) {
 impl CombineLists {
     pub(crate) fn bytes(&self) -> Vec<u8> {
         let operations = self.tools.iter().map(|tool| tool - 1).collect::<Vec<_>>();
-        let nodes = self.tools.iter().map(|tool| tool + 100).collect::<Vec<_>>();
+        let nodes = self
+            .tools
+            .iter()
+            .filter(|_| !self.keep_tools)
+            .map(|tool| tool + 100)
+            .collect::<Vec<_>>();
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, self.class_tag, SCOPE);
         bytes.extend_from_slice(&[0; 9]);
@@ -61,19 +72,23 @@ impl CombineLists {
         }
         bytes.extend_from_slice(&self.operation.to_le_bytes());
         push_list(&mut bytes, &[]);
-        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&[u8::from(self.keep_tools), 0]);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.push(0);
+        match self.entry {
+            Some(record) => push_marked_reference(&mut bytes, record),
+            None => bytes.push(0),
+        }
         bytes.extend_from_slice(&IDENTITY.to_le_bytes());
         push_list(&mut bytes, &operations);
         if self.leading_list {
             push_list(&mut bytes, &[]);
         }
-        push_list(&mut bytes, &[]);
+        push_list(&mut bytes, self.created);
         push_list(&mut bytes, &nodes);
         push_list(&mut bytes, &[TARGET_OPERATION]);
         lp_utf16(&mut bytes, ZERO_GUID);
         bytes.extend_from_slice(&[0; 3]);
+        bytes.resize(bytes.len() + self.gap, 0);
         let table = self
             .tools
             .iter()
@@ -104,6 +119,10 @@ pub(crate) const EXTENDED_LENGTH: CombineLists = CombineLists {
     tools: &[421, 431],
     property_block: false,
     leading_list: false,
+    keep_tools: false,
+    entry: None,
+    created: &[],
+    gap: 0,
     tail: 77,
 };
 
@@ -115,5 +134,29 @@ pub(crate) const COMPACT_LENGTH: CombineLists = CombineLists {
     tools: &[421],
     property_block: true,
     leading_list: true,
+    keep_tools: false,
+    entry: None,
+    created: &[],
+    gap: 0,
     tail: 78,
+};
+
+/// Operand lists that also store every fixed field of a compact frame.
+pub(crate) const COMPACT_FIELDS: CombineLists = CombineLists {
+    property_block: false,
+    leading_list: false,
+    keep_tools: true,
+    entry: Some(440),
+    tail: 87,
+    ..COMPACT_LENGTH
+};
+
+/// Operand lists that also store every fixed field of an extended-reference
+/// frame.
+pub(crate) const EXTENDED_FIELDS: CombineLists = CombineLists {
+    keep_tools: true,
+    entry: Some(440),
+    created: &[450],
+    tail: 78,
+    ..EXTENDED_LENGTH
 };

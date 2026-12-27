@@ -41,20 +41,20 @@ use crate::document::CadIr;
 use crate::products::{Occurrence, ProductDefinition, Storage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum MemberKey<'a> {
+pub enum MemberKey<'a> {
     Feature(&'a str),
     Container(&'a str),
 }
 
 impl<'a> MemberKey<'a> {
-    pub(crate) fn of(member: &'a Member) -> Self {
+    pub fn of(member: &'a Member) -> Self {
         match member {
             Member::Feature(id) => Self::Feature(id.as_str()),
             Member::Container(id) => Self::Container(id.as_str()),
         }
     }
 
-    pub(crate) const fn id(self) -> &'a str {
+    pub const fn id(self) -> &'a str {
         match self {
             Self::Feature(id) | Self::Container(id) => id,
         }
@@ -71,13 +71,13 @@ impl fmt::Display for MemberKey<'_> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum PositionKey<'a> {
+pub enum PositionKey<'a> {
     Start(&'a str),
     After(MemberKey<'a>),
 }
 
 impl<'a> PositionKey<'a> {
-    pub(crate) fn of(position: &'a Position) -> Self {
+    pub fn of(position: &'a Position) -> Self {
         match position {
             Position::Start(id) => Self::Start(id.as_str()),
             Position::After(member) => Self::After(MemberKey::of(member)),
@@ -101,13 +101,13 @@ impl fmt::Display for PositionKey<'_> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum OfKey<'a> {
+pub enum OfKey<'a> {
     State(PositionKey<'a>),
     Tool(&'a str),
 }
 
 impl<'a> OfKey<'a> {
-    pub(crate) fn of(of: &'a Evaluated) -> Self {
+    pub fn of(of: &'a Evaluated) -> Self {
         match of {
             Evaluated::State(position) => Self::State(PositionKey::of(position)),
             Evaluated::Tool(feature) => Self::Tool(feature.as_str()),
@@ -122,26 +122,26 @@ struct ScopeEvaluations<'a> {
     after_container: FastMap<&'a str, Vec<&'a str>>,
 }
 
-pub(crate) struct DesignRecords<'a> {
-    pub(crate) ir: &'a CadIr,
-    pub(crate) scopes: BTreeMap<&'a str, &'a DesignScope>,
-    pub(crate) containers: BTreeMap<&'a str, &'a Container>,
-    pub(crate) features: BTreeMap<&'a str, &'a Feature>,
-    pub(crate) configurations: BTreeMap<&'a str, &'a DesignConfiguration>,
-    pub(crate) arrangements: BTreeMap<&'a str, &'a Arrangement>,
-    pub(crate) evaluations: BTreeMap<&'a str, &'a Evaluation>,
-    pub(crate) parameters: BTreeMap<&'a str, &'a DesignParameter>,
-    pub(crate) sketches: BTreeMap<&'a str, &'a Sketch>,
-    pub(crate) spatial_sketches: BTreeMap<&'a str, &'a SpatialSketch>,
-    pub(crate) sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
-    pub(crate) spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
-    pub(crate) definitions: BTreeMap<&'a str, &'a ProductDefinition>,
-    pub(crate) occurrences: BTreeMap<&'a str, &'a Occurrence>,
-    pub(crate) parents: BTreeMap<MemberKey<'a>, &'a str>,
+pub struct DesignRecords<'a> {
+    pub ir: &'a CadIr,
+    pub scopes: BTreeMap<&'a str, &'a DesignScope>,
+    pub containers: BTreeMap<&'a str, &'a Container>,
+    pub features: BTreeMap<&'a str, &'a Feature>,
+    pub configurations: BTreeMap<&'a str, &'a DesignConfiguration>,
+    pub arrangements: BTreeMap<&'a str, &'a Arrangement>,
+    pub evaluations: BTreeMap<&'a str, &'a Evaluation>,
+    pub parameters: BTreeMap<&'a str, &'a DesignParameter>,
+    pub sketches: BTreeMap<&'a str, &'a Sketch>,
+    pub spatial_sketches: BTreeMap<&'a str, &'a SpatialSketch>,
+    pub sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Planar>>,
+    pub spatial_sketch_entities: BTreeMap<&'a str, &'a SketchEntity<Spatial>>,
+    pub definitions: BTreeMap<&'a str, &'a ProductDefinition>,
+    pub occurrences: BTreeMap<&'a str, &'a Occurrence>,
+    pub parents: BTreeMap<MemberKey<'a>, &'a str>,
     feature_parents: FastMap<&'a str, &'a str>,
     container_parents: FastMap<&'a str, &'a str>,
-    pub(crate) roots: BTreeMap<&'a str, &'a str>,
-    pub(crate) scope_configurations: BTreeMap<&'a str, Vec<&'a DesignConfiguration>>,
+    pub roots: BTreeMap<&'a str, &'a str>,
+    pub scope_configurations: BTreeMap<&'a str, Vec<&'a DesignConfiguration>>,
     occurrence_owners: FastMap<&'a str, &'a str>,
     state_scopes: OnceLock<FastMap<&'a str, &'a str>>,
     container_scopes: OnceLock<FastMap<&'a str, (&'a str, usize)>>,
@@ -163,14 +163,14 @@ pub(crate) struct DesignRecords<'a> {
 /// `container` that `before` precedes (§5.3): `After` the nearest feature of
 /// `before`, else `Start(container)`. A container member has no result in
 /// its parent.
-pub(crate) fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<'a> {
+pub fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<'a> {
     Member::last_feature(before).map_or(PositionKey::Start(container), |member| {
         PositionKey::After(MemberKey::of(member))
     })
 }
 
 impl<'a> DesignRecords<'a> {
-    pub(crate) fn new(ir: &'a CadIr) -> Self {
+    pub fn new(ir: &'a CadIr) -> Self {
         let design = &ir.design;
         let mut parents = BTreeMap::new();
         let mut feature_parents = FastMap::default();
@@ -258,13 +258,13 @@ impl<'a> DesignRecords<'a> {
         }
     }
 
-    pub(crate) fn occurrence_owner(&self, occurrence: &str) -> Option<&'a str> {
+    pub fn occurrence_owner(&self, occurrence: &str) -> Option<&'a str> {
         self.occurrence_owners.get(occurrence).copied()
     }
 
     /// The features that name each occurrence, in feature order, each with
     /// how it names it and whether it is a `Place` (§6.7).
-    pub(crate) fn occurrence_namers(&self) -> BTreeMap<&'a str, Vec<(&'a str, Namer, bool)>> {
+    pub fn occurrence_namers(&self) -> BTreeMap<&'a str, Vec<(&'a str, Namer, bool)>> {
         let mut named: BTreeMap<&str, Vec<(&str, Namer, bool)>> = BTreeMap::new();
         for feature in &self.ir.design.features {
             let id = feature.id.as_str();
@@ -283,14 +283,14 @@ impl<'a> DesignRecords<'a> {
         named
     }
 
-    pub(crate) fn member_exists(&self, member: MemberKey<'_>) -> bool {
+    pub fn member_exists(&self, member: MemberKey<'_>) -> bool {
         match member {
             MemberKey::Feature(id) => self.features.contains_key(id),
             MemberKey::Container(id) => self.containers.contains_key(id),
         }
     }
 
-    pub(crate) fn members_unstated(&self) -> bool {
+    pub fn members_unstated(&self) -> bool {
         self.scopes.values().any(|scope| scope.unstated.is_some())
             || self
                 .containers
@@ -339,14 +339,14 @@ impl<'a> DesignRecords<'a> {
         })
     }
 
-    pub(crate) fn parent_of(&self, member: MemberKey<'_>) -> Option<&'a str> {
+    pub fn parent_of(&self, member: MemberKey<'_>) -> Option<&'a str> {
         match member {
             MemberKey::Feature(id) => self.feature_parents.get(id).copied(),
             MemberKey::Container(id) => self.container_parents.get(id).copied(),
         }
     }
 
-    pub(crate) fn scope_of(&self, member: MemberKey<'_>) -> Option<&'a str> {
+    pub fn scope_of(&self, member: MemberKey<'_>) -> Option<&'a str> {
         let container = match member {
             MemberKey::Container(id) => id,
             MemberKey::Feature(id) => self.feature_parents.get(id).copied()?,
@@ -356,7 +356,7 @@ impl<'a> DesignRecords<'a> {
             .map(|&(scope, _)| scope)
     }
 
-    pub(crate) fn container_of(&self, position: PositionKey<'_>) -> Option<&'a Container> {
+    pub fn container_of(&self, position: PositionKey<'_>) -> Option<&'a Container> {
         let id = match position {
             PositionKey::Start(id) => id,
             PositionKey::After(MemberKey::Feature(id)) => self.feature_parents.get(id).copied()?,
@@ -370,7 +370,7 @@ impl<'a> DesignRecords<'a> {
     /// Whether `position` is `After(Container(c))` for a container `c` that
     /// states no rollback and may be ordered, the one spelling of the state
     /// at it (§5.3).
-    pub(crate) fn at_unstated_rollback(&self, position: PositionKey<'_>) -> bool {
+    pub fn at_unstated_rollback(&self, position: PositionKey<'_>) -> bool {
         matches!(
             position,
             PositionKey::After(MemberKey::Container(id))
@@ -386,7 +386,7 @@ impl<'a> DesignRecords<'a> {
     /// the container; `After(Container(c))` where the rollback is unstated.
     /// `None` for an unordered container, or where `Before` names no member
     /// of it.
-    pub(crate) fn rollback_position(container: &'a Container) -> Option<PositionKey<'a>> {
+    pub fn rollback_position(container: &'a Container) -> Option<PositionKey<'a>> {
         let Container::Ordered { id, rollback, .. } = container else {
             return None;
         };
@@ -401,7 +401,7 @@ impl<'a> DesignRecords<'a> {
     /// `scope`. `None` where the chain is not known (§5.1, §5.11): one of the
     /// configurations is marked, or the base is read of a marked scope, whose
     /// active configuration may not be stated.
-    pub(crate) fn configuration_chain(
+    pub fn configuration_chain(
         &self,
         scope: Option<&str>,
         configuration: Option<&str>,
@@ -419,13 +419,13 @@ impl<'a> DesignRecords<'a> {
         chain.marked().is_none().then_some(chain.levels)
     }
 
-    pub(crate) fn prototype(&self, occurrence: &str) -> Option<&'a str> {
+    pub fn prototype(&self, occurrence: &str) -> Option<&'a str> {
         self.occurrences
             .get(occurrence)
             .map(|occurrence| occurrence.prototype.as_str())
     }
 
-    pub(crate) fn has_configurations(&self, scope: &str) -> bool {
+    pub fn has_configurations(&self, scope: &str) -> bool {
         self.scope_configurations.contains_key(scope)
     }
 
@@ -433,7 +433,7 @@ impl<'a> DesignRecords<'a> {
     /// `arrangement`, nearest first: the arrangement's, then those of the
     /// configuration and its parents (§5.1, §5.10, §5.11). `None` where they
     /// are not known.
-    pub(crate) fn feature_overrides<'f>(
+    pub fn feature_overrides<'f>(
         &'f self,
         feature: &FeatureId,
         configuration: Option<&str>,
@@ -458,7 +458,7 @@ impl<'a> DesignRecords<'a> {
         )
     }
 
-    pub(crate) fn definition_in<'f>(
+    pub fn definition_in<'f>(
         &'f self,
         feature: &'f Feature,
         configuration: Option<&str>,
@@ -501,7 +501,7 @@ impl<'a> DesignRecords<'a> {
         })
     }
 
-    pub(crate) fn state_scope(&self, owner: &str) -> Option<&'a str> {
+    pub fn state_scope(&self, owner: &str) -> Option<&'a str> {
         let scopes = self.state_scopes.get_or_init(|| {
             let mut scopes = FastMap::default();
             for &scope in self.scopes.keys() {
@@ -515,7 +515,7 @@ impl<'a> DesignRecords<'a> {
     }
 
     /// The scope's definition and the definitions it spans (§5.1).
-    pub(crate) fn spanned_definitions(&self, scope: &str) -> Arc<BTreeSet<&'a str>> {
+    pub fn spanned_definitions(&self, scope: &str) -> Arc<BTreeSet<&'a str>> {
         if let Some(cached) = self
             .spanned
             .lock()
@@ -577,19 +577,51 @@ impl<'a> DesignRecords<'a> {
 
     /// Whether the document lets the scope span `definition` (§5.1): it spans
     /// it, or spans a marked definition, which may place it.
-    pub(crate) fn may_span(&self, scope: &str, definition: &str) -> bool {
+    pub fn may_span(&self, scope: &str, definition: &str) -> bool {
         let spanned = self.spanned_definitions(scope);
         spanned.contains(definition) || self.spans_marked(&spanned)
     }
 
-    pub(crate) fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
+    /// The bodies of the definitions `scope` spans that neither a current
+    /// state nor the unproduced set of `scope` lists. §5.1 stops the span at
+    /// a definition stored as a file.
+    pub fn unplaced_bodies(&self, scope: &DesignScope) -> BTreeSet<&'a BodyId> {
+        let placed = scope
+            .current
+            .iter()
+            .flat_map(|state| &state.bodies)
+            .chain(&scope.unproduced)
+            .collect::<BTreeSet<_>>();
+        self.spanned_bodies(scope, |definition| {
+            definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
+        })
+        .filter(|body| !placed.contains(body))
+        .collect()
+    }
+
+    /// The bodies that the definitions `scope` spans list, of those that
+    /// `selects` accepts.
+    fn spanned_bodies(
+        &self,
+        scope: &DesignScope,
+        selects: impl Fn(&ProductDefinition) -> bool,
+    ) -> impl Iterator<Item = &'a BodyId> {
+        let spanned = self.spanned_definitions(scope.definition.as_str());
+        let definitions = (spanned.iter())
+            .filter_map(|definition| self.definitions.get(definition).copied())
+            .filter(|definition| selects(definition))
+            .collect::<Vec<_>>();
+        (definitions.into_iter()).flat_map(ProductDefinition::listed_bodies)
+    }
+
+    pub fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
         spanned
             .iter()
             .filter_map(|definition| self.definitions.get(definition))
             .any(|definition| definition.unstated.is_some())
     }
 
-    pub(crate) fn moved_occurrences(&self) -> &BTreeSet<&'a str> {
+    pub fn moved_occurrences(&self) -> &BTreeSet<&'a str> {
         self.moved.get_or_init(|| {
             self.ir
                 .design
@@ -602,7 +634,7 @@ impl<'a> DesignRecords<'a> {
         })
     }
 
-    pub(crate) fn prototype_is_replaced(&self, occurrence: &str) -> bool {
+    pub fn prototype_is_replaced(&self, occurrence: &str) -> bool {
         self.replaced
             .get_or_init(|| {
                 self.ir
@@ -617,7 +649,7 @@ impl<'a> DesignRecords<'a> {
             .contains(occurrence)
     }
 
-    pub(crate) fn is_placed(&self, definition: &str) -> bool {
+    pub fn is_placed(&self, definition: &str) -> bool {
         self.all_placed
             .get_or_init(|| {
                 self.ir
@@ -630,7 +662,7 @@ impl<'a> DesignRecords<'a> {
             .contains(definition)
     }
 
-    pub(crate) fn has_transformed_body(&self, body: &str) -> bool {
+    pub fn has_transformed_body(&self, body: &str) -> bool {
         self.transformed_bodies
             .get_or_init(|| {
                 self.ir
@@ -644,7 +676,7 @@ impl<'a> DesignRecords<'a> {
             .contains(body)
     }
 
-    pub(crate) fn state_evaluations(&self, scope: &str, position: PositionKey<'_>) -> &[&'a str] {
+    pub fn state_evaluations(&self, scope: &str, position: PositionKey<'_>) -> &[&'a str] {
         let Some(by_pos) = self
             .evaluations_by_scope_position
             .get_or_init(|| {
@@ -680,7 +712,7 @@ impl<'a> DesignRecords<'a> {
         list.map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn owned_sketches(&self, owner: &str) -> &[&'a Sketch] {
+    pub fn owned_sketches(&self, owner: &str) -> &[&'a Sketch] {
         grouped(
             &self.sketches_by_owner,
             &self.ir.design.sketches,
@@ -689,7 +721,7 @@ impl<'a> DesignRecords<'a> {
         )
     }
 
-    pub(crate) fn sketch_constraints(&self, sketch: &str) -> &[&'a SketchConstraint<Planar>] {
+    pub fn sketch_constraints(&self, sketch: &str) -> &[&'a SketchConstraint<Planar>] {
         grouped(
             &self.constraints_by_sketch,
             &self.ir.design.sketch_constraints,
@@ -698,7 +730,7 @@ impl<'a> DesignRecords<'a> {
         )
     }
 
-    pub(crate) fn sketch_entities_of(&self, sketch: &str) -> &[&'a SketchEntity<Planar>] {
+    pub fn sketch_entities_of(&self, sketch: &str) -> &[&'a SketchEntity<Planar>] {
         grouped(
             &self.entities_by_sketch,
             &self.ir.design.sketch_entities,
@@ -740,7 +772,6 @@ impl CadIr {
     /// that no current state of `scope` lists (§5.5).
     #[must_use]
     pub fn unproduced_bodies(&self, scope: &DesignScope) -> BTreeSet<BodyId> {
-        let spanned = self.spanned_definitions(&scope.definition);
         let current = scope
             .current
             .iter()
@@ -752,14 +783,21 @@ impl CadIr {
             .iter()
             .map(|body| &body.id)
             .collect::<BTreeSet<_>>();
-        self.model
-            .product_definitions
-            .iter()
-            .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(ProductDefinition::listed_bodies)
+        DesignRecords::new(self)
+            .spanned_bodies(scope, |_| true)
             .filter(|body| held.contains(body) && !current.contains(body))
             .cloned()
             .collect()
+    }
+
+    /// The bodies of the definitions that each design scope spans, and that
+    /// neither a current state nor the unproduced set of the scope lists, in
+    /// the order of the scopes (§5.5).
+    #[must_use]
+    pub fn unplaced_bodies_of_scopes(&self) -> Vec<BTreeSet<&BodyId>> {
+        let records = DesignRecords::new(self);
+        let scopes = self.design.scopes.iter();
+        scopes.map(|scope| records.unplaced_bodies(scope)).collect()
     }
 
     /// The span of every design scope, keyed by the scope's definition, from

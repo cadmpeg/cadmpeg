@@ -44,7 +44,8 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
             .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", &[&mass, &other])
             .unwrap();
-        let mut losses = vec![F3dLossCode::ParameterUnitUntyped.note("two untyped units")];
+        let member = || F3dLossCode::ParameterUnitUntyped.note("two untyped units");
+        let mut losses = vec![member(), member()];
         super::super::refresh_parameter_unit_loss(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),

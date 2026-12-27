@@ -133,7 +133,7 @@ fn decode_removes_edges_and_vertices_from_a_rejected_loop() {
     assert_eq!(result.ir().geometry.edges.len(), 3);
     assert_eq!(result.ir().geometry.vertices.len(), 3);
     assert_eq!(result.ir().geometry.points.len(), 3);
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -267,7 +267,7 @@ fn dummy_partner_recovers_sheet_boundary_edge() {
         .losses
         .iter()
         .all(|loss| loss.code.local_code() != "topology.fin-partner-unresolved"));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -483,7 +483,7 @@ fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
         assert!(!face.loops.is_partial());
         assert_eq!(result.ir().geometry.edges.len(), 3);
         assert_eq!(given_up, 0);
-        assert!(cadmpeg_ir::validate_neutral(result.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());
     }

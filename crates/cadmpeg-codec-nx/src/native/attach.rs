@@ -70,7 +70,7 @@ use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
     DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
-    ParameterUse, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
+    ParameterUse, PickedEdge, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
     SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection,
     WaveSource,
 };
@@ -1090,6 +1090,32 @@ fn recognition_floor_loss(document: &Tolerances, recognisers_run: bool) -> Optio
     })
 }
 
+/// The edges that an operation picks, where an earlier feature of the history
+/// made each face that they name.
+fn picked_edges(
+    edges: Vec<crate::native::features::FeatureEdgePick>,
+    features: &BTreeMap<&str, FeatureId>,
+    earlier: &[Operation],
+) -> Option<Vec<PickedEdge>> {
+    let face = |(operation, label): (String, u32)| {
+        let feature = features.get(operation.as_str())?;
+        earlier
+            .iter()
+            .any(|operation| operation.id == *feature)
+            .then(|| (feature.clone(), label))
+    };
+    edges
+        .into_iter()
+        .map(|edge| {
+            let [first, second] = edge.faces;
+            Some(PickedEdge {
+                faces: [face(first)?, face(second)?],
+                number: edge.number,
+            })
+        })
+        .collect()
+}
+
 fn attach_feature_operations(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1112,6 +1138,8 @@ fn attach_feature_operations(
     let length_scale = if has_inch && !has_mm { 25.4 } else { 1.0 };
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
+    let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
+    let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -1302,10 +1330,9 @@ fn attach_feature_operations(
     }
     let mut body_id_candidates = BTreeMap::new();
 
-    let mut record_counts = HashMap::new();
-    for record in operation_records {
-        *record_counts.entry(record.id.as_str()).or_insert(0usize) += 1;
-    }
+    let unique_records = cadmpeg_core::decode::unique_keys(
+        operation_records.iter().map(|record| record.id.as_str()),
+    );
     let mut writes = HashMap::new();
     for write in operation_body_writes {
         writes
@@ -1332,7 +1359,7 @@ fn attach_feature_operations(
             }
             super::parasolid::body_id::BodyIdEncoding::BrepInteger
         };
-        if record_counts.get(record.id.as_str()) != Some(&1) {
+        if !unique_records.contains(record.id.as_str()) {
             continue;
         }
         for write in writes.get(record.id.as_str()).into_iter().flatten() {
@@ -1435,6 +1462,7 @@ fn attach_feature_operations(
         const PREFIX: &str = "nx:feature-history:feature#";
 
         if !projects_neutral_feature(&label.value)
+            || features.feature_delete_stand_ins.contains(&label.id)
             || hole_packages.internal_operations.contains(&label.id)
         {
             continue;
@@ -1508,12 +1536,11 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
-    let mut terminal_counts = HashMap::new();
-    for frame in operation_terminal_frames {
-        *terminal_counts
-            .entry(frame.operation_record.as_str())
-            .or_insert(0usize) += 1;
-    }
+    let unique_terminals = cadmpeg_core::decode::unique_keys(
+        operation_terminal_frames
+            .iter()
+            .map(|frame| frame.operation_record.as_str()),
+    );
     for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
@@ -1524,6 +1551,9 @@ fn attach_feature_operations(
             continue;
         };
         let id = source_id.clone();
+        let picked_edges = edge_picks
+            .remove(label.id.as_str())
+            .and_then(|edges| picked_edges(edges, &feature_ids_by_operation, &history.operations));
         let boolean_offset_store_resolution = booleans.get(label.id.as_str()).map(|operation| {
             crate::native::segments::boolean_offset_store_resolution(operation, data_blocks)
         });
@@ -2024,7 +2054,7 @@ fn attach_feature_operations(
                     .get(label.id.as_str())
                     .map_or(0, Vec::len),
                 operation_payload_string_records.len(),
-                record.is_some_and(|record| terminal_counts.get(record.id.as_str()) == Some(&1))
+                record.is_some_and(|record| unique_terminals.contains(record.id.as_str()))
                     && !related_operations.contains(label.id.as_str()),
             );
             let resolved_blend = EdgeBlend {
@@ -2032,6 +2062,7 @@ fn attach_feature_operations(
                     .blends
                     .get(&label.source_offset)
                     .map(|b| b.radius_expression.clone()),
+                edges: picked_edges.clone(),
             };
             let fallback_definition = match history_definition {
                 Some(definition) => Some(definition),
@@ -2078,6 +2109,7 @@ fn attach_feature_operations(
                     .unwrap_or_default();
                 let resolved_chamfer = ChamferRecord {
                     size: model_projection.chamfers.get(&label.source_offset).cloned(),
+                    edges: picked_edges,
                 };
                 let resolved_shell = ShellRecord {
                     thickness_expression: model_projection
@@ -2141,11 +2173,6 @@ fn attach_feature_operations(
                             &label.id,
                             native_parameters,
                         )?,
-                        empty_delete_stub: label.objects.values().iter().all(Option::is_none)
-                            && operation_body_writes.is_empty()
-                            && features
-                                .feature_empty_delete_stubs
-                                .contains(label.id.as_str()),
                         skin_class: features
                             .feature_skin_parameter_classes
                             .get(label.id.as_str())
@@ -2198,6 +2225,7 @@ fn attach_feature_operations(
             label: label.value.clone(),
             native_ref: label.id.clone(),
             definition,
+            state: operation_states.get(label.id.as_str()).copied(),
             outputs,
             parents,
             uses: operation_parameter_uses

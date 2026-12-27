@@ -9,7 +9,7 @@ use crate::resolved_features::sketch_lists::SketchRecordLists;
 
 type OwnerRows<'a> = HashMap<Option<&'a str>, Vec<&'a SketchInputEntity>>;
 
-fn has_coordinates(marker: &SketchInputEntity) -> bool {
+pub(super) fn is_placed_locus(marker: &SketchInputEntity) -> bool {
     marker.coordinates_m.is_some()
         && matches!(
             marker.kind(),
@@ -53,7 +53,7 @@ impl<'lists, 'a> CoordinateRosters<'lists, 'a> {
         let points = self.lists.curve_points(payload, offset)?;
         Some(points.map(|point| {
             let marker = *self.by_offset.get(&u64::try_from(point?).ok()?)?;
-            has_coordinates(marker).then_some(marker)
+            is_placed_locus(marker).then_some(marker)
         }))
     }
 }
@@ -101,12 +101,11 @@ impl<'a, S: AsRef<[&'a SketchInputEntity]> + ?Sized> CoordinateRosterSource<'a> 
         complete: bool,
         read: impl FnOnce(&[&'a SketchInputEntity]) -> T,
     ) -> T {
-        let mut roster =
-            super::collect_endpoint_markers(self.as_ref().iter().copied(), owner, |marker| {
-                complete || has_coordinates(marker)
-            });
-        super::sort_endpoint_markers(&mut roster);
-        read(&roster)
+        let markers = self.as_ref().iter().copied();
+        let feature = owner.feature_ref.as_deref();
+        read(&super::sorted_markers(markers, feature, |marker| {
+            complete || is_placed_locus(marker)
+        }))
     }
 }
 impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
@@ -134,7 +133,7 @@ impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
         let owners = rows[index].get_or_insert_with(|| {
             let mut owners: OwnerRows<'a> = HashMap::new();
             for &marker in &self.markers {
-                if !complete && !has_coordinates(marker) {
+                if !complete && !is_placed_locus(marker) {
                     continue;
                 }
                 owners
@@ -143,7 +142,7 @@ impl<'a> CoordinateRosterSource<'a> for CoordinateRosters<'_, 'a> {
                     .push(marker);
             }
             for roster in owners.values_mut() {
-                super::sort_endpoint_markers(roster);
+                roster.sort_unstable_by_key(|marker| marker.offset());
             }
             owners
         });

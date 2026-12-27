@@ -21,6 +21,7 @@ mod cam;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 
 use cadmpeg_ir::annotations::{ProvenanceBatch, StreamHandle};
@@ -652,15 +653,12 @@ fn design_projection_gaps(
         }
     }
 
-    let authored_scopes =
-        match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
+    let authored_scopes = readable(
+        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
             &native.design_feature_timelines,
-        ) {
-            Ok(scopes) => Some(scopes),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => None,
-        };
+        ),
+    )?;
     let unplaced_linked_scopes = authored_scopes
         .as_ref()
         .map(|ordinals| {
@@ -944,7 +942,9 @@ fn push_named(
     }
 }
 
-fn refresh_parameter_unit_loss(
+/// Name in one note the parameters that the design layer leaves without a unit.
+/// The members of an archive charge one note each before that layer exists.
+pub(crate) fn refresh_parameter_unit_loss(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &CadIr,
@@ -989,10 +989,12 @@ fn refresh_parameter_unit_loss(
             untyped.push(&parameter.id);
         }
     }
-    if untyped.is_empty() {
-        losses.remove(at);
-    } else {
-        losses[at] = F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS);
+    losses.retain(|loss| loss.code != F3dLossCode::ParameterUnitUntyped.kind());
+    if !untyped.is_empty() {
+        losses.insert(
+            at,
+            F3dLossCode::ParameterUnitUntyped.note_records(&untyped, UNTYPED_UNITS),
+        );
     }
     Ok(())
 }
@@ -1777,6 +1779,7 @@ struct F3dDecodeSession<'a> {
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     superseded_poses: std::collections::BTreeSet<String>,
     insertion_frames: InsertionFrames,
+    removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
@@ -1915,6 +1918,8 @@ impl<'a> F3dDecodeSession<'a> {
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
+                removed_occurrences:
+                    crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -1991,6 +1996,8 @@ impl<'a> F3dDecodeSession<'a> {
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
+                removed_occurrences:
+                    crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -2068,14 +2075,14 @@ impl<'a> F3dDecodeSession<'a> {
             ),
         );
         let path = self.decode_products(path, &mut prereqs, material_assets)?;
-        let design = self.decode_design_state(&path, &prereqs)?;
+        let design = self.decode_design_state(&path, &mut prereqs)?;
         self.finalize(path, prereqs, design)
     }
 
     fn decode_design_state(
         &mut self,
         path: &FinalizePath,
-        prereqs: &prereqs::ProductPrereqs,
+        prereqs: &mut prereqs::ProductPrereqs,
     ) -> Result<DesignState, CodecError> {
         if self.ctx.depth() < DecodeDepth::Design {
             if self.cuts_design_intent(path, prereqs)? {
@@ -2093,8 +2100,9 @@ impl<'a> F3dDecodeSession<'a> {
             );
         }
         let charged = |error: &CodecError| (Cause::Unreadable.of(error), error.to_string());
-        let (failure_cause, failure) = match &prereqs.design_feature_timelines {
-            Ok(timelines) => match self.decode_design_intent(path, prereqs, timelines) {
+        let unread_timelines = prereqs.design_feature_timelines.as_ref().err().map(charged);
+        let (failure_cause, failure) = match unread_timelines {
+            None => match self.decode_design_intent(path, prereqs) {
                 Ok(design) => {
                     return Ok(DesignState::Projected(Box::new(self.merge_design(design))));
                 }
@@ -2106,9 +2114,9 @@ impl<'a> F3dDecodeSession<'a> {
                 }
                 Err(error) => charged(&error),
             },
-            Err(error) => match self.ctx.resource_refusal() {
+            Some(unread) => match self.ctx.resource_refusal() {
                 Some(limit) => return Err(CodecError::ResourceLimit(limit)),
-                None => charged(error),
+                None => unread,
             },
         };
         let code = match failure_cause {
@@ -2298,8 +2306,7 @@ impl<'a> F3dDecodeSession<'a> {
     fn decode_design_intent(
         &self,
         path: &FinalizePath,
-        prereqs: &prereqs::ProductPrereqs,
-        timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
+        prereqs: &mut prereqs::ProductPrereqs,
     ) -> Result<design_intent::DesignOutputs, CodecError> {
         let model = &self.ir.model;
         let geometry = &self.ir.geometry;
@@ -2308,15 +2315,14 @@ impl<'a> F3dDecodeSession<'a> {
                 self.ctx,
                 self.scan,
                 prereqs,
-                timelines,
+                prereqs.feature_timelines().unwrap_or_default(),
                 &model.assets,
             );
         }
-        let outputs = design_intent::decode(&design_intent::DesignInputs {
+        let outputs = design_intent::decode(design_intent::DesignInputs {
             ctx: self.ctx,
             scan: self.scan,
             prereqs,
-            timelines,
             products: design_intent::DesignProducts {
                 occurrences: &model.occurrences,
                 definitions: &model.product_definitions,
@@ -2681,6 +2687,7 @@ impl<'a> F3dDecodeSession<'a> {
                     prereqs.feature_timelines().unwrap_or_default(),
                 )?,
                 &local_components,
+                &mut self.removed_occurrences,
             ));
         self.report.losses.extend(local.losses);
         if matches!(finalize_path, FinalizePath::Geometry(_)) {
@@ -3066,7 +3073,11 @@ impl<'a> F3dDecodeSession<'a> {
                 sketches: self.sketches,
                 tail_nodes: self.tail_nodes,
                 joints: self.joints,
-                records: self.native.into(),
+                records: {
+                    let mut records = crate::design_v11::records::Records::from(self.native);
+                    records.removed_occurrences = self.removed_occurrences;
+                    records
+                },
                 native_compact: self.native_compact,
             },
             &mut admitted_entities,
@@ -3158,6 +3169,7 @@ pub(crate) fn finish_standalone(
         )
     })?;
     drop(histories);
+    drop(history_pool);
     decoded.clear_projection_inputs();
     if ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)
@@ -3284,6 +3296,17 @@ fn standalone(
         &std::collections::BTreeMap::new(),
     )?;
     decoded.body.losses.extend(owned.losses);
+    let removed = std::mem::take(&mut decoded.records.removed_occurrences);
+    decoded
+        .records
+        .removed_occurrences
+        .extend_mapped(&removed, |id| {
+            owned
+                .renamed
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.to_owned())
+        })?;
     let root_identity = crate::tree::state_root_definition(ctx, token, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
     crate::design::decode::units::state_document_units(
@@ -4674,13 +4697,15 @@ fn decode_result(
         scan.given_up.iter().cloned(),
         &mut ir,
         &mut source_fidelity,
+        &mut Vec::new(),
     )?;
-    report.losses.extend(commit_parts(
+    commit_parts(
         ctx,
         retained.given_up,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut report.losses,
+    )?;
     let archive_member = match &report_scope {
         crate::report::ReportScope::ArchiveMember { member, .. } => Some(member.as_str()),
         crate::report::ReportScope::Standalone => None,
@@ -4708,6 +4733,8 @@ fn decode_result(
     ir.finalize();
     let mut joints = retained.joints;
     joints.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut records = retained.records;
+    records.drop_named_beside_unread(container::possible_history_entries(scan));
     Ok(AuthoredDecoded {
         untyped: retained.untyped,
         scene_sources: crate::scene::Sources::new(),
@@ -4723,7 +4750,7 @@ fn decode_result(
         insertion_frames: retained.insertion_frames,
         sketches: retained.sketches,
         tail_nodes: retained.tail_nodes,
-        records: retained.records,
+        records,
         joints,
     })
 }
@@ -4733,13 +4760,14 @@ pub(crate) fn commit_parts(
     parts: impl IntoIterator<Item = GivenUpPart>,
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
     let owner = file_definition(&ir.model).map(cadmpeg_ir::ids::Identity::from);
     let parts = parts.into_iter().map(|part| match &owner {
         Some(owner) if part.kind() == container::ENTRY_PART => part.contained_in(owner.clone()),
         _ => part,
     });
-    GivenUpPart::commit_all(parts, ctx, ir, fidelity)
+    GivenUpPart::commit_all(parts, ctx, ir, fidelity, losses)
 }
 
 fn file_definition(
@@ -6532,6 +6560,9 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
         }
         AsmLoss::CurveApproximated(_) => {
             (F3dLossCode::ProceduralCurveApproximated, format!("{loss}."))
+        }
+        AsmLoss::IntersectionWayAssumed { .. } => {
+            (F3dLossCode::IntersectionWayAssumed, format!("{loss}."))
         }
         AsmLoss::PcurveUndecoded { coedges } => (
             F3dLossCode::PcurveUndecoded,

@@ -293,7 +293,10 @@ fn a_box_reads_its_placement_before_its_owners_whatever_the_target_group_positio
         "operation":"join","operation_offset":0
     }))
     .unwrap();
-    stored.transform = Some(matrix());
+    stored.transform = Some(Located {
+        value: matrix(),
+        offset: 72,
+    });
     let box_members = [10, 11, 62, 64, 61, 63, 65, 66];
     let mut leading = vec![70, 71];
     leading.extend(box_members);
@@ -327,7 +330,10 @@ fn supported_box(offset_x: f64, placement: Option<DesignPlacementConstruction>) 
         "operation":"new_body","operation_offset":0
     }))
     .unwrap();
-    stored.transform = Some(SketchPlacementMatrix::IDENTITY);
+    stored.transform = Some(Located {
+        value: SketchPlacementMatrix::IDENTITY,
+        offset: 72,
+    });
     let mut scope = scope(DesignFeatureKind::BoxPrimitive);
     if let DesignScopePayloadMut::BoxPrimitive(slot) = scope.payload_mut() {
         *slot = Some(stored);

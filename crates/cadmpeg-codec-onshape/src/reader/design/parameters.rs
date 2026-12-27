@@ -17,13 +17,13 @@ use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::Unit;
-use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -81,20 +81,22 @@ fn assigned(parameter: &Parameter) -> bool {
 }
 
 fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
-    let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
-    for source in sources.features.iter().filter(|source| {
-        source.kind() == Some("assignVariable")
-            && super::super::suppression(source.record) == Ok(false)
-    }) {
-        if let Some(name) = source.tag("name") {
-            *uses.entry(name).or_default() += 1;
-        }
-    }
+    let assigned_once = cadmpeg_core::decode::unique_keys(
+        sources
+            .features
+            .iter()
+            .filter(|source| {
+                source.kind() == Some("assignVariable")
+                    && super::super::suppression(source.record) == Ok(false)
+            })
+            .filter_map(|source| source.tag("name")),
+    );
     move |parameter| {
         if sources.variable_rows.is_empty() || !assigned(parameter) {
             return Some(parameter.row.index);
         }
-        (uses.get(parameter.name.as_str()) == Some(&1))
+        assigned_once
+            .contains(parameter.name.as_str())
             .then(|| sources.variable_rows.get(&parameter.name).copied())
             .flatten()
     }
@@ -317,9 +319,8 @@ fn variables<'a>(
         }
     }
     for (name, entries) in &mut bindings {
-        if let Some(&unbound_at) = sources.unbound_variables.get(*name) {
-            entries.push((unbound_at, None));
-        }
+        let unbound = sources.unbound_variables.get(*name).into_iter().flatten();
+        entries.extend(unbound.map(|at| (*at, None)));
         entries.sort_unstable_by_key(|(timeline, _)| *timeline);
     }
     (bindings, barriers)

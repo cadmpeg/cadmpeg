@@ -148,29 +148,24 @@ pub(crate) fn rewrite<'source, Expanded: AsRef<[u8]>>(
         let expanded = open(&name, &entry)?;
         let expanded = expanded.as_ref();
         let method = entry.compression();
-        let zstd = method == CompressionMethod::ZSTD;
         if entry.is_dir() {
             if !expanded.is_empty() {
                 return Err(CodecError::NotImplemented(format!(
                     "ZIP directory {name} carries a payload"
                 )));
             }
-            let written = if zstd {
-                zip.raw_copy_file(entry)
-            } else {
-                zip.add_directory(name, member_options(method))
-            };
-            written.map_err(|error| failed("write a directory of", error))?;
+            zip.raw_copy_file(entry)
+                .map_err(|error| failed("write a directory of", error))?;
             continue;
         }
         let mut bytes = expanded.to_vec();
         change(&name, &mut bytes, notes)?;
-        if zstd && bytes == expanded {
+        if bytes == expanded {
             zip.raw_copy_file(entry)
                 .map_err(|error| failed("copy an entry of", error))?;
             continue;
         }
-        let method = if zstd {
+        let method = if method == CompressionMethod::ZSTD {
             notes.push(format!(
                 "ZIP entry {name} was Zstandard and is written as Deflate: it was edited, and \
                  this build has no Zstandard encoder"

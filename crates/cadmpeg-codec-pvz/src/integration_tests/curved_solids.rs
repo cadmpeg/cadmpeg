@@ -50,7 +50,7 @@ fn decode_clean(bytes: &[u8], exact: &[PvzLossCode]) -> CadIr {
         "{codes:?}"
     );
     assert!(result.report().geometry_transferred());
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let serious: Vec<_> = report
         .findings
         .iter()

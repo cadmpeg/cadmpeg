@@ -68,16 +68,18 @@ fn generated_shell_with(
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&[], &arena, &policy).expect("test decode context");
-    crate::feature::project_shell(&ctx, &source, &index).map(|result| {
-        let result = result?;
-        let operation = index
-            .operations
-            .borrow()
-            .get(&source.id())
-            .cloned()
-            .expect("shell operation");
-        Ok((operation, result))
-    })
+    crate::feature::project_shell(&ctx, &source, &index)
+        .ok()
+        .map(|result| {
+            let result = result?;
+            let operation = index
+                .operations
+                .borrow()
+                .get(&source.id())
+                .cloned()
+                .expect("shell operation");
+            Ok((operation, result))
+        })
 }
 
 #[test]

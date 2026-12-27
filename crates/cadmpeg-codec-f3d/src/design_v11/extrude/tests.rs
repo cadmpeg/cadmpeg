@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure};
-use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection, SetSelection, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, Selection, SetSelection, Witness};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
@@ -1553,11 +1553,10 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     let FeatureOperation::Extrude(extrude) = &mut operation else {
         panic!("extrude")
     };
-    extrude.profile =
-        crate::design_v11::selections::selection(vec![crate::design_v11::selections::picked(
-            PickTarget::Sketch(sketch_id.clone()),
-        )])
-        .unwrap();
+    extrude.profile = crate::design_v11::selections::selection(vec![Picked::new(
+        PickTarget::Sketch(sketch_id.clone()),
+    )])
+    .unwrap();
     let id = FeatureId::mint("f3d:member.f3d@model:feature#extrude").unwrap();
     let container = ContainerId::mint("f3d:member.f3d@design:container#timeline").unwrap();
     let mut projected = timeline::Projected::default();
@@ -1622,7 +1621,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         members: BTreeSet::from([owner]),
     });
     detached.design.scopes[0].roots.push(group);
-    let report = cadmpeg_ir::validate::validate_neutral(&detached).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&detached).unwrap();
     assert!(
         report.findings.iter().any(|finding| finding
             .message
@@ -1630,7 +1629,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         "{:?}",
         report.findings
     );
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report.findings.iter().any(|finding| finding
             .message

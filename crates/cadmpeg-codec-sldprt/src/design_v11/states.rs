@@ -49,6 +49,7 @@ use super::names::Names;
 
 pub(super) mod between;
 pub(super) mod booleans;
+pub(super) mod name_order;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::history::project::neutral_configuration_id;
 use crate::loss::SldprtLossCode;
@@ -423,13 +424,4 @@ pub(crate) fn topology_ids<'a>(topology: &'a Topology, mut visit: impl FnMut(&'a
         };
     }
     cadmpeg_ir::topology_arenas!(visit_ids);
-}
-
-pub(crate) fn remove_records<V>(geometry: &mut Topology, ids: &BTreeMap<String, V>) {
-    macro_rules! retain {
-        ($($field:ident $arm:ident),*) => {
-            $(geometry.$field.retain(|record| !ids.contains_key(record.identity()));)*
-        };
-    }
-    cadmpeg_ir::topology_arenas!(retain);
 }

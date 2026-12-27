@@ -99,6 +99,119 @@ fn encoding_error(error: std::str::Utf8Error) -> CodecError {
     ))
 }
 
+const SPECIFIERS: &[&str] = &["def", "over", "class"];
+
+/// The byte offset of the closing quote of a string starting at `start`
+/// (pointing at the opening quote), or the reason it fails to close.
+fn scan_quoted_end(text: &str, start: usize, triple: bool) -> Result<usize, &'static str> {
+    let bytes = text.as_bytes();
+    let quote = *bytes.get(start).ok_or("a closing quote")?;
+    let width = if triple { 3 } else { 1 };
+    let mut pos = start + width;
+    while let Some(&byte) = bytes.get(pos) {
+        if byte == b'\\' {
+            pos += if matches!(bytes.get(pos + 1), Some(b'\\'))
+                || bytes.get(pos + 1) == Some(&quote)
+            {
+                2
+            } else {
+                1
+            };
+        } else if byte == quote {
+            if !triple || (bytes.get(pos + 1) == Some(&quote) && bytes.get(pos + 2) == Some(&quote))
+            {
+                return Ok(pos);
+            }
+            pos += 1;
+        } else if !triple && matches!(byte, b'\n' | b'\r') {
+            return Err("a closing quote on the same line");
+        } else {
+            pos += text[pos..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    Err("a closing quote")
+}
+
+/// The byte offset right after an asset path (`@...@` or `@@@...@@@`) starting
+/// at `start`.
+fn scan_asset_end(text: &str, start: usize) -> Result<(usize, usize), &'static str> {
+    let rest = text.get(start..).ok_or("an asset path")?;
+    if let Some(after) = rest.strip_prefix("@@@") {
+        let mut pos = 0;
+        while let Some(tail) = after.get(pos..) {
+            if tail.starts_with("\\@@@") {
+                pos += 4;
+            } else if tail.starts_with("@@@") {
+                let run = tail.bytes().take_while(|byte| *byte == b'@').count();
+                let kept = run.min(5) - 3;
+                return Ok((start + 3 + pos + kept, start + 3 + pos + kept + 3));
+            } else if tail.starts_with(['\n', '\r']) {
+                return Err("`@@@` on the same line");
+            } else {
+                pos += tail.chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        return Err("`@@@` to close the asset path");
+    }
+    let after = rest.strip_prefix('@').ok_or("an asset path")?;
+    let mut pos = 0;
+    while let Some(byte) = after.as_bytes().get(pos) {
+        match byte {
+            b'@' => return Ok((start + 1 + pos, start + 1 + pos + 1)),
+            b'\n' | b'\r' => return Err("`@` to close the asset path"),
+            _ => pos += after[pos..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    Err("`@` to close the asset path")
+}
+
+/// Reads the `(type_name, name)` of a trimmed prim header line using the
+/// grammar's specifier and string rules.
+pub(crate) fn scan_prim_head(line: &str) -> Option<(&str, &str)> {
+    let (keyword, rest) = line.split_once(' ')?;
+    if !SPECIFIERS.contains(&keyword) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let quote_offset = rest.find('"')?;
+    let kind = rest[..quote_offset].trim();
+    let end = scan_quoted_end(rest, quote_offset, false).ok()?;
+    Some((kind, &rest[quote_offset + 1..end]))
+}
+
+/// Returns every absolute `<path>` target outside quoted strings and asset
+/// paths on `line`.
+pub(crate) fn scan_path_targets(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(&byte) = bytes.get(pos) {
+        match byte {
+            b'"' | b'\'' => {
+                let triple = bytes.get(pos + 1) == Some(&byte) && bytes.get(pos + 2) == Some(&byte);
+                let width = if triple { 3 } else { 1 };
+                pos = scan_quoted_end(line, pos, triple).map_or(line.len(), |end| end + width);
+            }
+            b'@' => {
+                pos = scan_asset_end(line, pos).map_or(pos + 1, |(_, next)| next);
+            }
+            b'<' => {
+                if let Some(length) = line[pos + 1..].find('>') {
+                    let target = &line[pos + 1..pos + 1 + length];
+                    if target.starts_with('/') {
+                        out.push(target);
+                    }
+                    pos += length + 2;
+                } else {
+                    break;
+                }
+            }
+            _ => pos += 1,
+        }
+    }
+    out
+}
+
 /// Reads a layer up to its first syntax error. An error before the end of
 /// the first prim refuses the layer.
 pub(crate) fn read_layer(
@@ -243,6 +356,10 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         matches!(byte, b'\n' | b'\r')
     }
 
+    fn is_statement_end(byte: u8) -> bool {
+        byte == b';' || Self::is_line_end(byte)
+    }
+
     fn block_comment(&mut self) -> Parsed<bool> {
         if !self.starts_with("/*") {
             return Ok(false);
@@ -272,36 +389,34 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         }
     }
 
-    fn skip_inline(&mut self) -> Parsed<()> {
+    fn skip(&mut self, padding: Padding) -> Parsed<()> {
         loop {
             match self.peek() {
                 Some(b' ' | b'\t') => self.advance(1),
+                Some(byte) if padding == Padding::Lines && Self::is_line_end(byte) => {
+                    self.advance(1);
+                }
                 Some(b'/') if self.block_comment()? => {}
+                Some(b'#' | b'/') if padding != Padding::Inline && self.line_comment() => {}
                 _ => return Ok(()),
             }
         }
     }
 
-    fn skip_single_line(&mut self) -> Parsed<()> {
-        loop {
-            match self.peek() {
-                Some(b' ' | b'\t') => self.advance(1),
-                Some(b'/') if self.block_comment()? => {}
-                Some(b'#' | b'/') if self.line_comment() => {}
-                _ => return Ok(()),
-            }
+    /// Skips `padding` before a byte that `accept` takes. Consumes nothing
+    /// when another byte follows the padding.
+    fn skip_to(&mut self, padding: Padding, accept: impl FnOnce(u8) -> bool) -> Parsed<bool> {
+        let start = self.pos;
+        self.skip(padding)?;
+        let found = self.peek().is_some_and(accept);
+        if !found {
+            self.pos = start;
         }
+        Ok(found)
     }
 
-    fn skip_multiline(&mut self) -> Parsed<()> {
-        loop {
-            match self.peek() {
-                Some(b' ' | b'\t' | b'\n' | b'\r') => self.advance(1),
-                Some(b'/') if self.block_comment()? => {}
-                Some(b'#' | b'/') if self.line_comment() => {}
-                _ => return Ok(()),
-            }
-        }
+    fn eat_padded(&mut self, byte: u8) -> Parsed<bool> {
+        Ok(self.skip_to(Padding::Inline, |next| next == byte)? && self.eat(byte))
     }
 
     /// A token separator: optional block comments, at least one space or
@@ -311,45 +426,36 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         if !matches!(self.peek(), Some(b' ' | b'\t')) {
             return self.fail("a space between tokens");
         }
-        self.skip_inline()
+        self.skip(Padding::Inline)
     }
 
     fn assignment(&mut self) -> Parsed<()> {
-        self.skip_inline()?;
-        self.require(b'=', "`=`")?;
-        self.skip_inline()
+        self.delimiter(b'=', "`=`")
     }
 
-    /// A statement separator and its padding (§3.3). Returns false, consuming
+    fn delimiter(&mut self, byte: u8, expected: &str) -> Parsed<()> {
+        self.skip(Padding::Inline)?;
+        self.require(byte, expected)?;
+        self.skip(Padding::Inline)
+    }
+
+    /// A separator and its padding (§3.3, §3.4). Returns false, consuming
     /// nothing, when no separator follows.
-    fn statement_separator(&mut self) -> Parsed<bool> {
-        let start = self.pos;
-        self.skip_single_line()?;
-        match self.peek() {
-            Some(b'\n' | b'\r' | b';') => {
-                self.advance(1);
-                self.skip_multiline()?;
-                Ok(true)
+    fn separator(&mut self, separator: Separator) -> Parsed<bool> {
+        let found = match separator {
+            Separator::Comma => self.eat_padded(b',')?,
+            Separator::Statement => {
+                let found = self.skip_to(Padding::LineComments, Self::is_statement_end)?;
+                if found {
+                    self.advance(1);
+                }
+                found
             }
-            _ => {
-                self.pos = start;
-                Ok(false)
-            }
+        };
+        if found {
+            self.skip(Padding::Lines)?;
         }
-    }
-
-    /// A list separator `,` and its padding (§3.4). Returns false, consuming
-    /// nothing, when no `,` follows.
-    fn list_separator(&mut self) -> Parsed<bool> {
-        let start = self.pos;
-        self.skip_inline()?;
-        if self.eat(b',') {
-            self.skip_multiline()?;
-            Ok(true)
-        } else {
-            self.pos = start;
-            Ok(false)
-        }
+        Ok(found)
     }
 
     fn next_char(&self) -> Option<char> {
@@ -400,25 +506,19 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         }
     }
 
-    fn keywordless_identifier(&mut self, expected: &str) -> Parsed<&'t str> {
-        match self.peek_identifier() {
-            Some(word) if !is_keyword(word) => {
-                self.advance(word.len());
-                Ok(word)
-            }
-            _ => self.fail(expected),
-        }
-    }
-
     /// A type identifier: keywordless identifiers joined by `::` (§2.4).
     fn type_identifier(&mut self, expected: &str) -> Parsed<String> {
         let start = self.pos;
-        self.keywordless_identifier(expected)?;
-        while self.starts_with("::") {
+        loop {
+            if !self.at_type_identifier() {
+                return self.fail(expected);
+            }
+            self.identifier(expected)?;
+            if !self.starts_with("::") {
+                return Ok(self.slice(start).to_owned());
+            }
             self.advance(2);
-            self.keywordless_identifier(expected)?;
         }
-        Ok(self.slice(start).to_owned())
     }
 
     fn at_type_identifier(&self) -> bool {
@@ -541,38 +641,10 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         };
         let triple = self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote);
         let width = if triple { 3 } else { 1 };
-        self.advance(width);
-        let content_start = self.pos;
-        loop {
-            match self.peek() {
-                None => return Err(self.error_at(start, "a closing quote")),
-                Some(b'\\') => {
-                    if matches!(self.peek_at(1), Some(b'\\')) || self.peek_at(1) == Some(quote) {
-                        self.advance(2);
-                    } else {
-                        self.advance(1);
-                    }
-                }
-                Some(byte) if byte == quote => {
-                    if !triple {
-                        break;
-                    }
-                    if self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote) {
-                        break;
-                    }
-                    self.advance(1);
-                }
-                Some(byte) if Self::is_line_end(byte) && !triple => {
-                    return Err(self.error_at(start, "a closing quote on the same line"));
-                }
-                Some(_) => {
-                    let width = self.next_char().map_or(1, char::len_utf8);
-                    self.advance(width);
-                }
-            }
-        }
-        let raw = self.text.get(content_start..self.pos).unwrap_or("");
-        self.advance(width);
+        let end = scan_quoted_end(self.text, start, triple)
+            .map_err(|expected| self.error_at(start, expected))?;
+        let raw = self.text.get(start + width..end).unwrap_or("");
+        self.pos = end + width;
         unescape(raw).ok_or_else(|| self.error_at(start, "a string that is valid UTF-8"))
     }
 
@@ -583,51 +655,19 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     /// An asset path (§2.8).
     fn asset_path(&mut self) -> Parsed<String> {
         let start = self.pos;
-        if self.starts_with("@@@") {
-            self.advance(3);
-            let mut path = String::new();
-            loop {
-                if self.starts_with("\\@@@") {
-                    path.push_str("@@@");
-                    self.advance(4);
-                    continue;
-                }
-                if self.starts_with("@@@") {
-                    let run = self.rest().bytes().take_while(|byte| *byte == b'@').count();
-                    let kept = run.min(5) - 3;
-                    path.extend(std::iter::repeat_n('@', kept));
-                    self.advance(kept + 3);
-                    return Ok(path);
-                }
-                match self.next_char() {
-                    None => return Err(self.error_at(start, "`@@@` to close the asset path")),
-                    Some(character) if character == '\n' || character == '\r' => {
-                        return Err(self.error_at(start, "`@@@` on the same line"))
-                    }
-                    Some(character) => {
-                        path.push(character);
-                        self.advance(character.len_utf8());
-                    }
-                }
-            }
-        }
-        self.require(b'@', "an asset path")?;
-        let content = self.pos;
-        loop {
-            match self.peek() {
-                Some(b'@') => break,
-                None | Some(b'\n' | b'\r') => {
-                    return Err(self.error_at(start, "`@` to close the asset path"))
-                }
-                Some(_) => {
-                    let width = self.next_char().map_or(1, char::len_utf8);
-                    self.advance(width);
-                }
-            }
-        }
-        let path = self.slice(content).to_owned();
-        self.advance(1);
-        Ok(path)
+        let triple = self.starts_with("@@@");
+        let (content_end, next) =
+            scan_asset_end(self.text, start).map_err(|expected| self.error_at(start, expected))?;
+        let raw = self
+            .text
+            .get(start + if triple { 3 } else { 1 }..content_end)
+            .unwrap_or("");
+        self.pos = next;
+        Ok(if triple {
+            raw.replace("\\@@@", "@@@")
+        } else {
+            raw.to_owned()
+        })
     }
 
     fn at_path_ref(&self) -> bool {
@@ -712,15 +752,15 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     fn tuple(&mut self) -> Parsed<Value> {
         let _depth = self.ctx.enter_nested("usda_tuple_nesting")?;
         self.require(b'(', "`(`")?;
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         let mut items = vec![self.item_value(false)?];
-        while self.list_separator()? {
+        while self.separator(Separator::Comma)? {
             if self.peek() == Some(b')') {
                 break;
             }
             items.push(self.item_value(false)?);
         }
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         self.require(b')', "`,` or `)`")?;
         Ok(Value::Tuple(items))
     }
@@ -728,67 +768,47 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     fn list(&mut self) -> Parsed<Value> {
         let _depth = self.ctx.enter_nested("usda_list_nesting")?;
         self.require(b'[', "`[`")?;
-        let empty = self.pos;
-        self.skip_inline()?;
-        if self.eat(b']') {
+        if self.eat_padded(b']')? {
             return Ok(Value::List(Vec::new()));
         }
-        self.pos = empty;
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         let mut items = Packer::default();
         items.push(self.item_value(true)?);
-        while self.list_separator()? {
+        while self.separator(Separator::Comma)? {
             if self.peek() == Some(b']') {
                 break;
             }
             items.push(self.item_value(true)?);
         }
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         self.require(b']', "`,` or `]`")?;
         Ok(items.finish())
     }
 
-    /// Statements of `item` up to `close`, inside an opened bracket (§3.3).
-    fn statement_sequence<T>(
-        &mut self,
-        close: u8,
-        item: impl FnMut(&mut Self) -> Parsed<T>,
-    ) -> Parsed<Vec<T>> {
-        let missing = "a line end or `;` between statements";
-        self.separated_items(close, Self::statement_separator, missing, item)
-    }
-
-    /// A comma list of `item` up to `close`, inside an opened bracket (§3.4).
-    fn comma_list<T>(
-        &mut self,
-        close: u8,
-        item: impl FnMut(&mut Self) -> Parsed<T>,
-    ) -> Parsed<Vec<T>> {
-        let missing = "`,` between list items";
-        self.separated_items(close, Self::list_separator, missing, item)
-    }
-
+    /// Items up to `close`, inside an opened bracket (§3.3, §3.4).
     fn separated_items<T>(
         &mut self,
         close: u8,
-        separator: fn(&mut Self) -> Parsed<bool>,
-        missing: &'static str,
+        separator: Separator,
         mut item: impl FnMut(&mut Self) -> Parsed<T>,
     ) -> Parsed<Vec<T>> {
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         let mut items = Vec::new();
         if self.eat(close) {
             return Ok(items);
         }
         loop {
             items.push(item(self)?);
-            let separated = separator(self)?;
-            self.skip_multiline()?;
+            let separated = self.separator(separator)?;
+            self.skip(Padding::Lines)?;
             if self.eat(close) {
                 return Ok(items);
             }
             if !separated {
-                return self.fail(missing);
+                return self.fail(match separator {
+                    Separator::Statement => "a line end or `;` between statements",
+                    Separator::Comma => "`,` between list items",
+                });
             }
         }
     }
@@ -796,7 +816,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     fn dictionary(&mut self) -> Parsed<Dictionary> {
         let _depth = self.ctx.enter_nested("usda_dictionary_nesting")?;
         self.require(b'{', "`{`")?;
-        let entries = self.statement_sequence(b'}', Self::dictionary_entry)?;
+        let entries = self.separated_items(b'}', Separator::Statement, Self::dictionary_entry)?;
         Ok(Dictionary { entries })
     }
 
@@ -833,16 +853,12 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     }
 
     fn array_marker(&mut self) -> Parsed<bool> {
-        let start = self.pos;
-        self.skip_inline()?;
-        if self.eat(b'[') {
-            self.skip_inline()?;
+        let array = self.eat_padded(b'[')?;
+        if array {
+            self.skip(Padding::Inline)?;
             self.require(b']', "`]`")?;
-            Ok(true)
-        } else {
-            self.pos = start;
-            Ok(false)
         }
+        Ok(array)
     }
 
     fn balanced_text(&mut self, open: u8, close: u8) -> Parsed<String> {
@@ -875,7 +891,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     ) -> Parsed<Vec<MetaItem>> {
         let _depth = self.ctx.enter_nested("usda_metadata_nesting")?;
         self.require(b'(', "`(`")?;
-        self.statement_sequence(b')', |parser| item(parser))
+        self.separated_items(b')', Separator::Statement, |parser| item(parser))
     }
 
     fn doc_item(&mut self) -> Parsed<MetaItem> {
@@ -981,7 +997,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         if self.eat_keyword("subLayers") {
             self.assignment()?;
             self.require(b'[', "`[`")?;
-            let layers = self.comma_list(b']', Self::sublayer)?;
+            let layers = self.separated_items(b']', Separator::Comma, Self::sublayer)?;
             return Ok(MetaItem {
                 list_op: None,
                 key: "subLayers".to_owned(),
@@ -1008,16 +1024,12 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     }
 
     fn layer_offsets(&mut self) -> Parsed<(Option<Number>, Option<Number>)> {
-        let start = self.pos;
-        self.skip_inline()?;
-        if self.peek() != Some(b'(') {
-            self.pos = start;
+        if !self.eat_padded(b'(')? {
             return Ok((None, None));
         }
-        self.advance(1);
         let mut offset = None;
         let mut scale = None;
-        self.statement_sequence(b')', |parser| {
+        self.separated_items(b')', Separator::Statement, |parser| {
             if parser.eat_keyword("offset") {
                 parser.assignment()?;
                 offset = Some(parser.number()?);
@@ -1035,11 +1047,9 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     fn relocates(&mut self) -> Parsed<MetaItem> {
         self.assignment()?;
         self.require(b'{', "`{`")?;
-        let pairs = self.comma_list(b'}', |parser| {
+        let pairs = self.separated_items(b'}', Separator::Comma, |parser| {
             let source = parser.path_ref()?;
-            parser.skip_inline()?;
-            parser.require(b':', "`:`")?;
-            parser.skip_inline()?;
+            parser.delimiter(b':', "`:`")?;
             let target = parser.path_ref()?;
             Ok((source, target))
         })?;
@@ -1111,11 +1121,9 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             if self.eat_keyword(keyword) {
                 self.assignment()?;
                 self.require(b'{', "`{`")?;
-                let pairs = self.comma_list(b'}', |parser| {
+                let pairs = self.separated_items(b'}', Separator::Comma, |parser| {
                     let from = parser.string()?;
-                    parser.skip_inline()?;
-                    parser.require(b':', "`:`")?;
-                    parser.skip_inline()?;
+                    parser.delimiter(b':', "`:`")?;
                     Ok((from, parser.string()?))
                 })?;
                 return Ok(MetaItem {
@@ -1162,7 +1170,9 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             return Ok(Vec::new());
         }
         if self.eat(b'[') {
-            return self.comma_list(b']', |parser| parser.reference(references));
+            return self.separated_items(b']', Separator::Comma, |parser| {
+                parser.reference(references)
+            });
         }
         Ok(vec![self.reference(references)?])
     }
@@ -1172,12 +1182,9 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             (None, Some(self.path_ref()?))
         } else {
             let asset = self.asset_path()?;
-            let start = self.pos;
-            self.skip_inline()?;
-            let path = if self.at_path_ref() {
+            let path = if self.skip_to(Padding::Inline, |next| next == b'<')? {
                 Some(self.path_ref()?)
             } else {
-                self.pos = start;
                 None
             };
             (Some(asset), path)
@@ -1189,14 +1196,10 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             scale: None,
             custom_data: None,
         };
-        let start = self.pos;
-        self.skip_inline()?;
-        if self.peek() != Some(b'(') {
-            self.pos = start;
+        if !self.eat_padded(b'(')? {
             return Ok(reference);
         }
-        self.advance(1);
-        self.statement_sequence(b')', |parser| {
+        self.separated_items(b')', Separator::Statement, |parser| {
             if parser.eat_keyword("offset") {
                 parser.assignment()?;
                 reference.offset = Some(parser.number()?);
@@ -1226,7 +1229,11 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             return Ok(PathList::None);
         }
         if self.eat(b'[') {
-            return Ok(PathList::Paths(self.comma_list(b']', Self::path_ref)?));
+            return Ok(PathList::Paths(self.separated_items(
+                b']',
+                Separator::Comma,
+                Self::path_ref,
+            )?));
         }
         Ok(PathList::Paths(vec![self.path_ref()?]))
     }
@@ -1234,7 +1241,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     /// A string or a bracketed list of strings (§4.4).
     fn name_list(&mut self) -> Parsed<Vec<String>> {
         if self.eat(b'[') {
-            let names = self.comma_list(b']', Self::string)?;
+            let names = self.separated_items(b']', Separator::Comma, Self::string)?;
             if names.is_empty() {
                 return self.fail("a name");
             }
@@ -1254,7 +1261,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             }
         }
         let mut layer = Layer::default();
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         if self.peek() == Some(b'(') {
             layer.metadata = self.metadata_block(Self::layer_meta_item)?;
         }
@@ -1272,7 +1279,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     /// Reads one statement of the layer, or returns false at its end. A prim
     /// that is read moves `start` to its end.
     fn root_statement(&mut self, layer: &mut Layer, start: &mut usize) -> Parsed<bool> {
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         if self.at_end() {
             return Ok(false);
         }
@@ -1281,7 +1288,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             self.require_keyword("rootPrims")?;
             self.assignment()?;
             layer.root_order = Some(self.name_list()?);
-            self.skip_single_line()?;
+            self.skip(Padding::LineComments)?;
             if !self.at_end() && !matches!(self.peek(), Some(b'\n' | b'\r' | b';')) {
                 return self.fail("a line end after `reorder rootPrims`");
             }
@@ -1292,7 +1299,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             return Ok(true);
         }
         *start = self.pos;
-        self.skip_single_line()?;
+        self.skip(Padding::LineComments)?;
         if !self.at_end() && !self.peek().is_some_and(Self::is_line_end) {
             return self.fail("a line end after a root prim");
         }
@@ -1300,7 +1307,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     }
 
     fn at_prim_spec(&self) -> bool {
-        self.at_keyword("def") || self.at_keyword("over") || self.at_keyword("class")
+        SPECIFIERS.iter().any(|word| self.at_keyword(word))
     }
 
     fn prim_spec(&mut self) -> Parsed<PrimSpec> {
@@ -1322,14 +1329,8 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         } else {
             let start = self.pos;
             self.type_identifier("a prim type or name")?;
-            loop {
-                let before = self.pos;
-                self.skip_inline()?;
-                if !self.eat(b'.') {
-                    self.pos = before;
-                    break;
-                }
-                self.skip_inline()?;
+            while self.eat_padded(b'.')? {
+                self.skip(Padding::Inline)?;
                 self.type_identifier("a prim type part")?;
             }
             let name: String = self
@@ -1341,10 +1342,10 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             Some(name)
         };
         let name = self.string()?;
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         let metadata = if self.peek() == Some(b'(') {
             let items = self.metadata_block(Self::prim_meta_item)?;
-            self.skip_multiline()?;
+            self.skip(Padding::Lines)?;
             items
         } else {
             Vec::new()
@@ -1379,7 +1380,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     /// Reads one statement of a prim body, or its `}` and returns false. A
     /// child that is read moves `start` to its end.
     fn body_statement(&mut self, body: &mut PrimBody, start: &mut usize) -> Parsed<bool> {
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         if self.eat(b'}') {
             return Ok(false);
         }
@@ -1390,14 +1391,14 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             body.children.push(self.prim_spec()?);
             if self.cut.is_none() {
                 *start = self.pos;
-                self.end_line_statement()?;
+                self.end_block()?;
             }
             return Ok(true);
         }
         if self.at_keyword("variantSet") {
             body.variant_sets.push(self.variant_set()?);
             if self.cut.is_none() {
-                self.end_line_statement()?;
+                self.end_block()?;
             }
             return Ok(true);
         }
@@ -1405,30 +1406,26 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             self.ctx.charge_entities(1, "usda_property")?;
             body.properties.push(self.property_spec()?);
         }
-        self.end_statement()?;
+        self.end_statement(
+            Self::is_statement_end,
+            "a line end or `;` after the property",
+        )?;
         Ok(true)
     }
 
-    /// The end of a prim or variant-set statement: a line end (§5.2).
-    fn end_line_statement(&mut self) -> Parsed<()> {
-        self.skip_single_line()?;
-        if self.peek().is_some_and(Self::is_line_end) {
+    /// The end of a statement (§5.2): a byte that `accept` takes.
+    fn end_statement(&mut self, accept: fn(u8) -> bool, expected: &str) -> Parsed<()> {
+        self.skip(Padding::LineComments)?;
+        if self.peek().is_some_and(accept) {
             self.advance(1);
             Ok(())
         } else {
-            self.fail("a line end after `}`")
+            self.fail(expected)
         }
     }
 
-    /// The end of a property or order statement: a line end or `;` (§5.2).
-    fn end_statement(&mut self) -> Parsed<()> {
-        self.skip_single_line()?;
-        if matches!(self.peek(), Some(b'\n' | b'\r' | b';')) {
-            self.advance(1);
-            Ok(())
-        } else {
-            self.fail("a line end or `;` after the property")
-        }
+    fn end_block(&mut self) -> Parsed<()> {
+        self.end_statement(Self::is_line_end, "a line end after `}`")
     }
 
     fn order_statement(&mut self, body: &mut PrimBody) -> Parsed<bool> {
@@ -1458,21 +1455,21 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         self.require_keyword("variantSet")?;
         self.token_separator()?;
         let name = self.string()?;
-        self.skip_inline()?;
+        self.skip(Padding::Inline)?;
         self.require(b'=', "`=`")?;
-        self.skip_multiline()?;
+        self.skip(Padding::Lines)?;
         self.require(b'{', "`{` to open the variant set")?;
         let mut variants = Vec::new();
         loop {
-            self.skip_multiline()?;
+            self.skip(Padding::Lines)?;
             if self.eat(b'}') {
                 return Ok(VariantSet { name, variants });
             }
             let variant_name = self.string()?;
-            self.skip_multiline()?;
+            self.skip(Padding::Lines)?;
             let metadata = if self.peek() == Some(b'(') {
                 let items = self.metadata_block(Self::prim_meta_item)?;
-                self.skip_multiline()?;
+                self.skip(Padding::Lines)?;
                 items
             } else {
                 Vec::new()
@@ -1547,10 +1544,8 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             metadata: Vec::new(),
             offset,
         };
-        let before_dot = self.pos;
-        self.skip_inline()?;
-        if self.eat(b'.') {
-            self.skip_inline()?;
+        if self.eat_padded(b'.')? {
+            self.skip(Padding::Inline)?;
             if self.eat_keyword("timeSamples") {
                 self.assignment()?;
                 attribute.field = AttributeField::TimeSamples(self.time_samples()?);
@@ -1568,24 +1563,15 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             }
             return Ok(attribute);
         }
-        self.pos = before_dot;
         if list_op.is_some() {
             return self.fail("`.connect` after a list-op attribute");
         }
-        let before_assignment = self.pos;
-        self.skip_inline()?;
-        if self.eat(b'=') {
-            self.skip_inline()?;
+        if self.eat_padded(b'=')? {
+            self.skip(Padding::Inline)?;
             attribute.field = AttributeField::Default(self.attribute_value()?);
-        } else {
-            self.pos = before_assignment;
         }
-        let before_meta = self.pos;
-        self.skip_inline()?;
-        if self.peek() == Some(b'(') {
+        if self.skip_to(Padding::Inline, |next| next == b'(')? {
             attribute.metadata = self.metadata_block(|parser| parser.property_meta_item(true))?;
-        } else {
-            self.pos = before_meta;
         }
         Ok(attribute)
     }
@@ -1600,7 +1586,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         if self.at_keyword("edit") {
             let start = self.pos;
             self.advance(4);
-            self.skip_inline()?;
+            self.skip(Padding::Inline)?;
             if self.peek() == Some(b'[') {
                 let text = self.balanced_text(b'[', b']')?;
                 return Ok(AttributeValue::ArrayEdit(format!("edit {text}")));
@@ -1613,11 +1599,9 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     fn time_samples(&mut self) -> Parsed<Vec<TimeSample>> {
         let _depth = self.ctx.enter_nested("usda_time_samples")?;
         self.require(b'{', "`{`")?;
-        self.comma_list(b'}', |parser| {
+        self.separated_items(b'}', Separator::Comma, |parser| {
             let time = parser.number()?;
-            parser.skip_inline()?;
-            parser.require(b':', "`:`")?;
-            parser.skip_inline()?;
+            parser.delimiter(b':', "`:`")?;
             let value = parser.attribute_value()?;
             if value == AttributeValue::AnimationBlock {
                 return parser.fail("a time-sample value");
@@ -1644,41 +1628,48 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
             metadata: Vec::new(),
             offset,
         };
-        let before = self.pos;
-        self.skip_inline()?;
-        if list_op.is_none() && self.eat(b'.') {
-            self.skip_inline()?;
+        if list_op.is_none() && self.eat_padded(b'.')? {
+            self.skip(Padding::Inline)?;
             self.require_keyword("default")?;
             self.assignment()?;
             relationship.field = RelationshipField::DefaultTarget(self.path_ref()?);
             return Ok(relationship);
         }
-        if list_op.is_none() && self.eat(b'[') {
-            self.skip_inline()?;
+        if list_op.is_none() && self.eat_padded(b'[')? {
+            self.skip(Padding::Inline)?;
             let target = self.path_ref()?;
-            self.skip_inline()?;
+            self.skip(Padding::Inline)?;
             self.require(b']', "`]`")?;
             relationship.field = RelationshipField::BracketTarget(target);
             return Ok(relationship);
         }
-        if self.eat(b'=') {
-            self.skip_inline()?;
+        if self.eat_padded(b'=')? {
+            self.skip(Padding::Inline)?;
             relationship.field = RelationshipField::Targets(self.path_list()?);
-        } else {
-            self.pos = before;
         }
-        if list_op.is_none() {
-            let before_meta = self.pos;
-            self.skip_inline()?;
-            if self.peek() == Some(b'(') {
-                relationship.metadata =
-                    self.metadata_block(|parser| parser.property_meta_item(false))?;
-            } else {
-                self.pos = before_meta;
-            }
+        if list_op.is_none() && self.skip_to(Padding::Inline, |next| next == b'(')? {
+            relationship.metadata =
+                self.metadata_block(|parser| parser.property_meta_item(false))?;
         }
         Ok(relationship)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Padding {
+    /// Spaces, tabs, and block comments.
+    Inline,
+    /// `Inline` and line comments.
+    LineComments,
+    /// `LineComments` and line ends.
+    Lines,
+}
+
+#[derive(Clone, Copy)]
+enum Separator {
+    /// A line end or `;`.
+    Statement,
+    Comma,
 }
 
 /// The composition arcs of §4.4 that carry their own value grammar.
@@ -1770,6 +1761,13 @@ impl ItemShape {
             Self::Scalar => 1,
             Self::Tuple(count) => count,
             Self::Matrix(rows, columns) => rows * columns,
+        }
+    }
+
+    const fn rows(self) -> Option<usize> {
+        match self {
+            Self::Matrix(rows, _) => Some(rows),
+            _ => None,
         }
     }
 }
@@ -1866,6 +1864,6 @@ impl Packer {
         let Some(shape) = self.shape else {
             return Value::List(Vec::new());
         };
-        Value::Packed(self.numbers.finish(shape.width()))
+        Value::Packed(self.numbers.finish(shape.width(), shape.rows()))
     }
 }

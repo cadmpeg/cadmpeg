@@ -31,6 +31,7 @@ use cadmpeg_f3d_native::records::feature::{
 };
 use cadmpeg_f3d_native::records::identity::is_chainable;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 
 pub(crate) struct LocalComponentSources<'a> {
     pub(crate) scopes: &'a [DesignParameterScope],
@@ -58,11 +59,7 @@ pub(crate) fn root_occurrence_id(
 ) -> OccurrenceId {
     let repeated = components
         .values()
-        .filter_map(|components| {
-            components
-                .root_component
-                .and_then(|record| components.roots.get(&record))
-        })
+        .filter_map(|components| components.stated_root())
         .filter(|other| other.context_uuid == root.context_uuid)
         .take(2)
         .count()
@@ -103,9 +100,7 @@ pub(crate) fn project_local_components_with_types(
                 return false;
             }
             let stream_types = types_by_stream.entry(stream).or_insert_with(|| {
-                stream
-                    .strip_prefix("f3d:")
-                    .and_then(cadmpeg_core::text::percent_decoded)
+                cadmpeg_f3d_native::ids::stream_entry_name(stream)
                     .map(|entry| super::decode::meta::stream_types_by_entity(types, &entry))
                     .unwrap_or_default()
             });
@@ -151,7 +146,7 @@ pub(crate) fn project_local_components_with_types(
                     ComponentIdentity::CarrierGuid(&root.component_guid),
                     &root.occurrence_guid,
                     pose.unwrap_or_else(|| {
-                        pose_rows(root.transform().map(|frame| frame.value))
+                        root.pose().rows()
                     }),
                 );
                 if pose.is_some() {
@@ -434,7 +429,7 @@ fn carrier_ids(carriers: &[&DesignComponentOccurrence]) -> NamedRecords {
 struct Projector<'a> {
     sources: &'a LocalComponentSources<'a>,
     native_by_guid: BTreeMap<(String, String), Option<&'a DesignComponentOccurrence>>,
-    guid_stream_counts: BTreeMap<String, usize>,
+    shared_guids: BTreeSet<String>,
     definitions: BTreeMap<String, ProductDefinition>,
     occurrences: BTreeMap<String, (Occurrence, Option<&'a DesignComponentOccurrence>)>,
     parents: BTreeMap<String, OccurrenceId>,
@@ -564,14 +559,12 @@ impl<'a> Projector<'a> {
                 )
             }),
         );
-        let mut guid_stream_counts = BTreeMap::new();
-        for (_, key) in native_by_guid.keys() {
-            *guid_stream_counts.entry(key.clone()).or_default() += 1;
-        }
+        let shared_guids =
+            cadmpeg_core::decode::repeated_keys(native_by_guid.keys().map(|(_, key)| key.clone()));
         Self {
             sources,
             native_by_guid,
-            guid_stream_counts,
+            shared_guids,
             definitions: BTreeMap::new(),
             occurrences: BTreeMap::new(),
             parents: BTreeMap::new(),
@@ -595,9 +588,8 @@ impl<'a> Projector<'a> {
         key: &impl cadmpeg_f3d_native::records::mesh::OccurrenceIdentity,
     ) -> OccurrenceId {
         if self
-            .guid_stream_counts
-            .get(&key.identity_text().to_ascii_lowercase())
-            .is_some_and(|count| *count > 1)
+            .shared_guids
+            .contains(&key.identity_text().to_ascii_lowercase())
         {
             crate::record_ids::stream_component_occurrence_id(stream, key)
         } else {
@@ -636,7 +628,7 @@ impl<'a> Projector<'a> {
 
     fn root_contained_pose(&self, carrier: &DesignComponentOccurrence) -> Option<[[f64; 4]; 4]> {
         let (_, components) = self.stream_components(carrier)?;
-        let root = components.roots.get(&components.root_component?)?;
+        let root = components.stated_root()?;
         let rows = pose_rows(self.current_pose(carrier)?.transform);
         (root.root_entity == carrier.owner_entity).then_some(rows)
     }
@@ -749,7 +741,7 @@ impl<'a> Projector<'a> {
             let transform = match construction.placement_for(source.reference.target) {
                 Some(placement) if neutral_affine(placement.value()).is_some() => {
                     let value = placement.value();
-                    if !posed && value != carrier_transform {
+                    if !posed && !placements_agree(value, carrier_transform) {
                         self.derived.scope_placements.push(occurrence.as_str());
                     }
                     value
@@ -804,8 +796,7 @@ impl<'a> Projector<'a> {
                 .stream_components(carrier)
                 .is_some_and(|(_, components)| {
                     components
-                        .root_component
-                        .and_then(|root| components.roots.get(&root))
+                        .stated_root()
                         .is_some_and(|root| root.root_entity != carrier.owner_entity)
                 })
             {
@@ -833,11 +824,10 @@ impl<'a> Projector<'a> {
             {
                 Some(Unplaced::RepeatedGuid)
             } else {
-                match self.stream_components(carrier).and_then(|(_, components)| {
-                    components
-                        .root_component
-                        .and_then(|root| components.roots.get(&root))
-                }) {
+                match self
+                    .stream_components(carrier)
+                    .and_then(|(_, components)| components.stated_root())
+                {
                     None => Some(Unplaced::NoRootComponent),
                     Some(_) if self.carrier_definition(carrier).is_none() => {
                         Some(Unplaced::DefinitionUnbound)
@@ -856,7 +846,7 @@ impl<'a> Projector<'a> {
                     self.current_poses.insert(&carrier.id);
                     pose_rows(pose.transform)
                 }
-                None => pose_rows(carrier.transform().map(|frame| frame.value)),
+                None => carrier.pose().rows(),
             };
             self.place(
                 cadmpeg_f3d_native::ids::native_stream(&carrier.id).unwrap_or_default(),
@@ -917,8 +907,7 @@ impl<'a> Projector<'a> {
                 .stream_components(carrier)
                 .is_some_and(|(_, components)| {
                     components
-                        .root_component
-                        .and_then(|record| components.roots.get(&record))
+                        .stated_root()
                         .is_some_and(|root| root.root_entity != carrier.owner_entity)
                 });
             if nested {
@@ -941,19 +930,15 @@ impl<'a> Projector<'a> {
             }
         }
         for (stream, components) in self.sources.components {
-            let Some(root) = components
-                .root_component
-                .and_then(|key| components.roots.get(&key))
-            else {
+            let Some(root) = components.stated_root() else {
                 continue;
             };
-            let mut owners = BTreeMap::new();
-            for definition in components.roots.values() {
-                owners
-                    .entry(definition.root_entity)
-                    .and_modify(|unique| *unique = false)
-                    .or_insert(true);
-            }
+            let owners = cadmpeg_core::decode::unique_keys(
+                components
+                    .roots
+                    .values()
+                    .map(|definition| definition.root_entity),
+            );
             let mut children = BTreeMap::<u64, Vec<&DesignComponentOccurrence>>::new();
             for carrier in self.sources.occurrences.iter().filter(|carrier| {
                 cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream.as_str())
@@ -964,7 +949,7 @@ impl<'a> Projector<'a> {
                 );
                 let rejection = if self.native_by_guid.get(&key).copied().flatten().is_none() {
                     Some(Unplaced::RepeatedGuid)
-                } else if owners.get(&carrier.owner_entity) != Some(&true) {
+                } else if !owners.contains(&carrier.owner_entity) {
                     Some(Unplaced::OwnerUnbound)
                 } else {
                     None
@@ -1084,7 +1069,7 @@ impl<'a> Projector<'a> {
                             .get(carrier.id.as_str())
                             .copied()
                             .or_else(|| {
-                                let rows = pose_rows(carrier.transform().map(|frame| frame.value));
+                                let rows = carrier.pose().rows();
                                 Some((neutral_affine(rows)?, None))
                             });
                         let Some((transform, suppressed)) = placed else {
@@ -1239,11 +1224,7 @@ impl<'a> Projector<'a> {
             }
             let root_contained = carriers.get(&(stream, *target)).is_some_and(|carrier| {
                 self.stream_components(carrier)
-                    .and_then(|(_, stream_components)| {
-                        stream_components
-                            .root_component
-                            .and_then(|record| stream_components.roots.get(&record))
-                    })
+                    .and_then(|(_, stream_components)| stream_components.stated_root())
                     .is_some_and(|root| root.root_entity == carrier.owner_entity)
             });
             let unresolved_chains = self
@@ -4071,9 +4052,9 @@ mod tests {
                 source_occurrence_guid: SOURCE.to_owned().try_into().expect("GUID"),
                 copied_occurrence_guid: COPY.to_owned().try_into().expect("GUID"),
                 source_transform: identity_matrix().try_into().unwrap(),
-                source_transform_offset: 0,
+                source_transform_offset: Some(0),
                 copied_transform: identity_matrix().try_into().unwrap(),
-                copied_transform_offset: 0,
+                copied_transform_offset: Some(0),
             });
         }
 

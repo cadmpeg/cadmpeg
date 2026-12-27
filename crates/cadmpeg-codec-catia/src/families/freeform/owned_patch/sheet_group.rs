@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::families::b2::records::B2_SINGLE_CHILD_ALLOCATION_PAYLOAD;
+use crate::families::b2::records::is_group_separator;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
     parse_consolidated_allocation_record, ConsolidatedFamily as Family,
@@ -35,14 +35,6 @@ fn identity_token(record: &ConsolidatedRecord) -> Option<usize> {
     }
     let token = usize::try_from(record.header_token()).ok()?;
     (token != 0).then_some(token)
-}
-
-fn apply_signed_delta(address: usize, delta: i64) -> Option<usize> {
-    if delta >= 0 {
-        address.checked_add(usize::try_from(delta).ok()?)
-    } else {
-        address.checked_sub(usize::try_from(delta.unsigned_abs()).ok()?)
-    }
 }
 
 pub(super) fn root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
@@ -120,7 +112,7 @@ fn unwrap_lump_shell(
             && frame.class() == class
             && payload(bytes, frame) == Some(body)
     };
-    let (shell, control) = if stores(frame, 0x65, B2_SINGLE_CHILD_ALLOCATION_PAYLOAD) {
+    let (shell, control) = if is_group_separator(bytes, frame) && frame.flag() == Flag::Flag03 {
         let run = records.get(target..=target + 2)?;
         if !crate::wire::records::records_are_contiguous(run)
             || !stores(&run[1], 0x60, &[0x81, 0x03])
@@ -516,8 +508,7 @@ enum Journal {
 
 struct Allocations {
     starts: Vec<usize>,
-    end_index: BTreeMap<usize, usize>,
-    duplicate_ends: BTreeSet<usize>,
+    end_index: BTreeMap<usize, Option<usize>>,
     records: Vec<ConsolidatedRecord>,
     limit: usize,
     journal: Journal,
@@ -545,7 +536,6 @@ impl Allocations {
     fn read_journal(bytes: &[u8], start: usize, end: Option<usize>, journal: Journal) -> Self {
         let mut starts = Vec::new();
         let mut end_index = BTreeMap::new();
-        let mut duplicate_ends = BTreeSet::new();
         let mut records = Vec::new();
         let mut position = start;
         let mut limit = 0usize;
@@ -562,23 +552,20 @@ impl Allocations {
                 Journal::Signed => frame
                     .token()
                     .allocation_delta()
-                    .and_then(|delta| apply_signed_delta(limit, delta)),
+                    .and_then(|delta| limit.checked_add_signed(isize::try_from(delta).ok()?)),
                 Journal::Identity => identity_token(&frame).filter(|&token| token > limit),
             }) else {
                 break;
             };
             position = frame.source_range().end;
             starts.push(limit);
-            if end_index.insert(next, records.len()).is_some() {
-                duplicate_ends.insert(next);
-            }
+            cadmpeg_core::decode::insert_unique(&mut end_index, next, records.len());
             records.push(frame);
             limit = next;
         }
         Self {
             starts,
             end_index,
-            duplicate_ends,
             records,
             limit,
             journal,
@@ -694,10 +681,7 @@ impl Allocations {
     }
 
     fn ending_before(&self, end: usize) -> Option<usize> {
-        if self.duplicate_ends.contains(&end) {
-            return None;
-        }
-        self.end_index.get(&end).copied()
+        self.end_index.get(&end).copied().flatten()
     }
 
     fn after(&self, index: usize) -> usize {
@@ -729,9 +713,7 @@ impl Allocations {
                 (frame.family() == Family::B
                     && frame.flag() == Flag::Flag13
                     && frame.class() == 0x5b)
-                    || (frame.class() == 0x65
-                        && payload(bytes, frame)
-                            == Some(B2_SINGLE_CHILD_ALLOCATION_PAYLOAD.as_slice()))
+                    || is_group_separator(bytes, frame)
             })
             .map_or(self.limit, |(index, _)| self.starts[index]);
         self.faces_and_containers_in_range(bytes, &shells, base, group_limit, governing)
@@ -987,7 +969,7 @@ fn selected_groups_by_identity_tokens(
     if selection.allocation_ends.is_empty() {
         return None;
     }
-    let mut by_token = BTreeMap::<usize, Vec<usize>>::new();
+    let mut by_token = BTreeMap::new();
     for &start in allocation_starts {
         let Some(frame) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
             continue;
@@ -1001,17 +983,14 @@ fn selected_groups_by_identity_tokens(
         let Some(token) = identity_token(&frame) else {
             continue;
         };
-        by_token.entry(token).or_default().push(start);
+        cadmpeg_core::decode::insert_unique(&mut by_token, token, start);
     }
     let mut groups = BTreeSet::new();
     let mut indices = Vec::new();
     for &end in &selection.allocation_ends {
-        let starts = by_token.get(&end)?;
-        if starts.len() != 1 {
-            return None;
-        }
-        groups.insert(starts[0]);
-        indices.push(starts[0]);
+        let start = (*by_token.get(&end)?)?;
+        groups.insert(start);
+        indices.push(start);
     }
     let journal_start = allocation_starts.first().copied().unwrap_or(0);
     let alloc =

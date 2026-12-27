@@ -38,9 +38,13 @@ fn legacy_spline_topology_filter_is_layout_scoped() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.layout = crate::test_support::legacy_layout();
     scan.surfaces.rows = rows;
-    assert_eq!(topology_ignored_surface_ids(&scan), BTreeSet::from([7]),);
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert_eq!(
+        topology_ignored_surface_ids(&scan, &carriers),
+        BTreeSet::from([7]),
+    );
     scan.framing.layout = crate::container::Layout::Nd;
-    assert!(topology_ignored_surface_ids(&scan).is_empty());
+    assert!(topology_ignored_surface_ids(&scan, &carriers).is_empty());
 }
 
 fn curve_7_scan(
@@ -130,6 +134,41 @@ fn one_plane_pcurve_fixture() -> (crate::container::ContainerScan<'static>, CadI
 }
 
 #[test]
+fn the_chart_of_a_plane_gives_the_line_that_it_shares_with_a_cone() {
+    const STORED_ANGLE_ERROR: f64 = 1.6e-6;
+    let scan = curve_7_scan(
+        [[STORED_ANGLE_ERROR, 5.0], [STORED_ANGLE_ERROR, 10.0]],
+        [[5.0, 5.0], [10.0, 10.0]],
+    );
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        10,
+        SolvedSurfaceGeometry::Cone(
+            cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
+                Point3::new(400.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                0.0,
+                1.0,
+                std::f64::consts::FRAC_PI_4,
+            )
+            .expect("cone"),
+        ),
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        11,
+        plane_geometry([400.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
+    ));
+    let transferred = transfer_carriers(&scan, &mut ir, &mut cadmpeg_ir::AnnotationBuilder::new());
+    assert_eq!(transferred.len(), 1);
+    let Some(SolvedCurveGeometry::Line(line)) = ir.geometry.curves[0].geometry.solved() else {
+        panic!("a line: {:?}", ir.geometry.curves[0].geometry);
+    };
+    assert!(line.origin().get().y.abs() <= 1.0e-12, "{line:?}");
+    assert!(line.direction().as_raw().y.abs() <= 1.0e-12, "{line:?}");
+}
+
+#[test]
 fn an_interior_sample_refutes_the_chord_between_stored_endpoints() {
     let transferred_with = |samples: Vec<[[f64; 2]; 2]>| {
         let (mut scan, mut ir) = one_plane_pcurve_fixture();
@@ -171,8 +210,11 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
             row_offset: 0,
             offset: 0,
         });
-    assert_eq!(topology_ignored_surface_ids(&scan), BTreeSet::from([10]));
-    let losses = super::unresolved_pcurve_chart_losses(&scan);
+    assert_eq!(
+        topology_ignored_surface_ids(&scan, &carriers),
+        BTreeSet::from([10])
+    );
+    let losses = super::unresolved_pcurve_chart_losses(&scan, &carriers);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,

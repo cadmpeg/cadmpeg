@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
 use cadmpeg_ir::codec::DecodeResult;
@@ -66,8 +65,7 @@ struct Replacement {
 
 impl Parameters {
     pub(super) fn plan(
-        ctx: &DecodeContext<'_>,
-        archive: &[u8],
+        scan: &ContainerScan<'_>,
         baseline: &DecodeResult,
         edits: &[Edit<'_>],
         native: Option<&F3dNative>,
@@ -108,19 +106,7 @@ impl Parameters {
             return Ok(plan);
         };
 
-        let arena = DecodeArena::new();
-        let result = ctx.with_arena(&arena, |local| {
-            let root = local.register_slice(
-                View::over_retained(archive),
-                ByteRange {
-                    start: 0,
-                    end: u64_from_index(archive.len()),
-                },
-            )?;
-            let scan = crate::container::scan_configurations(local, root)?;
-            plan.locate(&scan, native, &baseline.ir().design)
-        });
-        match result {
+        match plan.locate(scan, native, &baseline.ir().design) {
             Ok(()) => {}
             Err(error) if is_fatal(&error) => return Err(error),
             Err(_) => {}
@@ -188,11 +174,9 @@ impl Parameters {
                 continue;
             }
             if edits.iter().any(Replacement::resizes) {
-                if let Some(name) = entry
-                    .name
-                    .strip_suffix("BulkStream.dat")
-                    .map(|prefix| format!("{prefix}MetaStream.dat"))
-                    .filter(|name| scan.entries.iter().any(|entry| entry.name == *name))
+                if let Some(name) = scan
+                    .paired_meta(&entry.name)
+                    .map(|entry| entry.name.clone())
                 {
                     match scan.entry_bytes(&name).and_then(|meta| {
                         crate::metastream::relocate_records(meta, &name, bytes.len(), |offset| {

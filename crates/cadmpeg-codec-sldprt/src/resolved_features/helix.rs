@@ -3,10 +3,11 @@
 use crate::parasolid::control_vertices::construction_curve;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::HashMap;
 
 /// The largest pivot at which the normal equations of a fit are singular.
@@ -473,6 +474,23 @@ fn refine_cone(
         max_error: residuals.iter().fold(0.0_f64, |m, r| m.max(r.abs())),
         mean_radius,
     })
+}
+
+/// The pole rows of `surface` that run along v, or along u.
+pub(crate) fn pole_lines(surface: &NurbsSurface, along_v: bool) -> Option<Vec<Vec<Point3>>> {
+    let (u, v) = (surface.u_count(), surface.v_count());
+    let (across, along) = if along_v { (u, v) } else { (v, u) };
+    let pole = |at, step| {
+        let pole = if along_v {
+            surface.pole(at, step)
+        } else {
+            surface.pole(step, at)
+        };
+        pole.map(FinitePoint3::get)
+    };
+    (0..across)
+        .map(|at| (0..along).map(|step| pole(at, step)).collect())
+        .collect()
 }
 
 /// Signed unwrapped angular turn and axial advance of `points` about

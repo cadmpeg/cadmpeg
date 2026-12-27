@@ -573,7 +573,7 @@ pub fn solid_partial(format: &str, region: &crate::ids::RegionId, form: &str) ->
 }
 
 /// The losses of a writer that omits every partial face and writes no region
-/// [`crate::document::Topology::complete_shells`] does not answer for as a
+/// [`crate::topology::ChildLists::complete_shells`] does not answer for as a
 /// solid: `export:face.partial` naming each such face and
 /// `export:solid.partial` naming each such region, with `form` saying what the
 /// writer writes for it (§3.4, Content the target cannot hold).

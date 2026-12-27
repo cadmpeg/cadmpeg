@@ -229,12 +229,7 @@ impl<'a, 'ir> Owners<'a, 'ir> {
     /// a partial face, where no volume or closure is stated (§5.6, Unstated
     /// children).
     pub(crate) fn complete_body_shells(&self, body: &BodyId) -> Option<Vec<&'ir [ShellId]>> {
-        let children = self.index.child_lists();
-        children
-            .complete_body_regions(body)?
-            .iter()
-            .map(|region| children.complete_shells(region))
-            .collect()
+        self.index.child_lists().complete_body_shells(body)
     }
 
     pub(crate) fn curve_cache_fit(&self, curve: &Curve) -> Option<f64> {
@@ -283,6 +278,21 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         self.edge_coedges.get(edge).map_or(&[], Vec::as_slice)
     }
 
+    pub(crate) fn is_seam_edge(&self, edge: &str) -> bool {
+        let coedges = self.edge_coedges(edge);
+        let Some((first, rest)) = coedges.split_first() else {
+            return false;
+        };
+        if rest.is_empty() {
+            return false;
+        }
+        let Some(face) = self.coedge_face(first) else {
+            return false;
+        };
+        rest.iter()
+            .all(|coedge| self.coedge_face(coedge) == Some(face))
+    }
+
     pub(crate) fn edge_faces(&self, edge: &str) -> Vec<String> {
         let faces: BTreeSet<&str> = self
             .edge_coedges(edge)
@@ -294,6 +304,15 @@ impl<'a, 'ir> Owners<'a, 'ir> {
 
     pub(crate) fn edge_body(&self, edge: &str) -> Option<&'ir str> {
         self.edge_owner.get(edge).copied()
+    }
+
+    pub(crate) fn face_edges<'b>(&'b self, face: &'b Face) -> impl Iterator<Item = &'ir str> + 'b {
+        face.loops
+            .stated()
+            .filter_map(|loop_id| self.loop_(loop_id.as_str()))
+            .flat_map(cadmpeg_ir::topology::Loop::coedges)
+            .filter_map(|coedge| self.coedge(coedge.as_str()))
+            .map(|coedge| coedge.edge.as_str())
     }
 
     pub(crate) fn body_faces(&self, body: &str) -> impl Iterator<Item = &'ir str> + '_ {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{read, uncarried, Dim, Read};
+use super::{applied, read, uncarried, Carried, Dim, Read};
 use crate::schema::tests::with_layer;
 use crate::test_support::prim_layer;
 
@@ -67,10 +67,24 @@ fn a_property_of_another_applied_schema_in_the_namespace_is_carried() {
     with_layer(
         "#usda 1.0\ndef Xform \"A\" (\n    prepend apiSchemas = [\"NewtonJointAPI\", \"NewtonMimicAPI\"]\n)\n{\n    float newton:armature = 1\n    float newton:mimicCoef1 = 2\n    float newton:unknown = 3\n}\n",
         |stage, _| {
+            let prim = &stage.prims[0];
+            let carried = Carried::by(&applied(prim));
             assert_eq!(
-                uncarried(&stage.prims[0], "NewtonJointAPI"),
+                uncarried(prim, "NewtonJointAPI", &carried),
                 ["newton:unknown"]
             );
+        },
+    );
+}
+
+#[test]
+fn an_array_is_no_single_value() {
+    with_layer(
+        &prim_layer("float[] physxLimit:transX:stiffness = [5, 6]"),
+        |stage, issues| {
+            let prim = &stage.prims[0];
+            assert_eq!(read(stage, prim, "PhysxLimitAPI:transX", None, issues), []);
+            assert_eq!(issues.malformed.len(), 1);
         },
     );
 }
