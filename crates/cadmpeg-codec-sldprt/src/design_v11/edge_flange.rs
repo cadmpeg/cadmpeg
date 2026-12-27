@@ -52,18 +52,6 @@ mod sheet;
 
 const ANGLE_CEILING: f64 = std::f64::consts::PI;
 
-const NEUTRAL_KINDS: [&str; 9] = [
-    "sldprt:Sheet-Metal",
-    "sldprt:Flat-Pattern",
-    "sldprt:Sketch Transformation",
-    "sldprt:Cut-List-Item",
-    "sldprt:Quantity",
-    "sldprt:Blech",
-    "sldprt:Abwicklung",
-    "sldprt:Skizzen-Transformation",
-    "sldprt:Zuschnittslistenelement",
-];
-
 #[derive(Default)]
 pub(super) struct EdgeFlanges {
     pub(super) notes: Vec<LossNote>,
@@ -105,6 +93,7 @@ fn producer(
 
 struct Built {
     flange: Flange,
+    unclassed: Vec<FeatureId>,
 }
 
 pub(super) fn name(
@@ -167,6 +156,15 @@ pub(super) fn project(
                              read; its distances from the two ends of the edge are those of its \
                              bend in the final body",
                             features[at].id
+                        )));
+                }
+                if !built.unclassed.is_empty() {
+                    out.notes
+                        .push(SldprtLossCode::DesignSheetFlangeSheetAssumed.note(format!(
+                            "{}: the records between the wall and the flange that state no class \
+                             are read as records that do not change the sheet: {}",
+                            features[at].id,
+                            NamedCount::of(&built.unclassed),
                         )));
                 }
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -271,28 +269,43 @@ fn wall_sketch(kind: &SheetMetalKind) -> Option<&cadmpeg_ir::design::ids::Sketch
     }
 }
 
-fn leaves_sheet(feature: &Feature, histories: &[crate::records::FeatureHistory]) -> bool {
-    let bookkeeping = || {
-        let native = feature.native_ref.as_ref()?.as_str();
-        histories.iter().find_map(|history| {
-            let record = history.features.iter().find(|record| record.id == native)?;
-            Some(super::sheet_native::is_bookkeeping(
-                record,
-                &history.features,
-            ))
-        })
-    };
+/// What a feature between the wall and the flange does to the sheet.
+enum Between {
+    Leaves,
+    /// Its record states no class, so it is read as one that leaves the sheet.
+    Unclassed,
+    Changes,
+}
+
+fn between(feature: &Feature, histories: &[crate::records::FeatureHistory]) -> Between {
     let operation = &feature.definition.operation;
-    operation.cannot_change_state()
-        || match operation {
-            FeatureOperation::Native { kind, .. } => {
-                NEUTRAL_KINDS.contains(&kind.as_str()) || bookkeeping() == Some(true)
+    let leaves = match operation {
+        FeatureOperation::Native { .. } => {
+            let native = feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str);
+            let record = histories.iter().find_map(|history| {
+                let mut records = history.features.iter();
+                let record = records.find(|record| Some(record.id.as_str()) == native)?;
+                Some((record, &history.features))
+            });
+            match record {
+                Some((record, all)) if super::sheet_native::is_bookkeeping(record, all) => true,
+                Some((record, _)) if record.input_class.is_none() => return Between::Unclassed,
+                _ => false,
             }
-            FeatureOperation::SheetMetal(sheet) => {
-                matches!(sheet.kind, SheetMetalKind::FlatPattern { .. })
-            }
-            _ => false,
         }
+        FeatureOperation::SheetMetal(sheet) => {
+            matches!(sheet.kind, SheetMetalKind::FlatPattern { .. })
+        }
+        _ => false,
+    };
+    if leaves || operation.cannot_change_state() {
+        Between::Leaves
+    } else {
+        Between::Changes
+    }
 }
 
 fn point3(point: Vec3) -> Option<FinitePoint3> {
@@ -304,6 +317,7 @@ struct PickedEdge {
     end: Vec3,
     thickness: f64,
     rule: SheetMetalRule,
+    unclassed: Vec<FeatureId>,
 }
 
 fn picked_edge(
@@ -390,20 +404,27 @@ fn picked_edge(
         if found.is_some() {
             return Err("the flange's pick points lie on the sheets of more than one wall");
         }
-        if !features.iter().all(|between| {
-            source_of(between).is_none_or(|between_source| {
-                between_source <= wall_source
-                    || between_source >= source
-                    || leaves_sheet(between, inputs.histories)
-            })
-        }) {
-            return Err("a feature that changes the sheet lies between the wall and the flange");
+        let mut unclassed = Vec::new();
+        for feature in features {
+            if !source_of(feature).is_some_and(|at| wall_source < at && at < source) {
+                continue;
+            }
+            match between(feature, inputs.histories) {
+                Between::Leaves => {}
+                Between::Unclassed => unclassed.push(feature.id.clone()),
+                Between::Changes => {
+                    return Err(
+                        "a feature that changes the sheet lies between the wall and the flange",
+                    )
+                }
+            }
         }
         found = Some(PickedEdge {
             start: edge.start,
             end: edge.end,
             thickness,
             rule: rule.clone(),
+            unclassed,
         });
     }
     found.ok_or("no edge of a base flange's sheet holds the flange's pick points")
@@ -499,6 +520,7 @@ fn build(
         .ok_or("the picked edge has no valid input topology")?;
     let edges = selection(vec![edge_pick])?;
     Ok(Built {
+        unclassed: picked.unclassed,
         flange: Flange {
             height: Some(FlangeHeight::Distance(Dimension::Parameter(height.clone()))),
             angle: Some(Dimension::Parameter(angle.clone())),

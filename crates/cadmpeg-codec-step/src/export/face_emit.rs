@@ -1400,8 +1400,8 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     let sphere = match sphere {
         Some(Ok(sphere)) => Some(sphere),
         Some(Err(reason)) => {
-            s.topology_relation_loss(
-                format!("face:{face_id}:revolved-sphere"),
+            // The face is written in full, so its shell stays closed.
+            s.loss(
                 StepLossCode::RevolvedSphereUnresolved,
                 format!("face {face_id} keeps its surface of revolution: {reason}"),
             );

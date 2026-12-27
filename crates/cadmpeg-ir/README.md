@@ -1,6 +1,6 @@
 # cadmpeg-ir
 
-`cadmpeg-ir` defines the format-neutral CAD document model (`CadIr`), codec traits, validation, structural diffing, canonical JSON serialization, and source-fidelity and loss reporting for cadmpeg.
+`cadmpeg-ir` defines the format-neutral CAD document model (`CadIr`), codec traits, structural diffing, canonical JSON serialization, and source-fidelity and loss reporting for cadmpeg.
 
 Wire schema details live in [CADIR version 11][ir-spec].
 
@@ -14,10 +14,11 @@ cargo add cadmpeg-ir
 
 `CadIr` stores units, tolerances, and flat entity arenas linked by typed IDs. B-rep topology follows `body -> region -> shell -> face -> loop -> coedge -> edge -> vertex`. Faces reference surface carriers, edges reference curve carriers, coedges reference parameter-space curves, and vertices reference points.
 
-Linear quantities use millimetres; angular quantities use radians. `CadIr::finalize` sorts every arena lexicographically by entity ID into canonical order. Constructors leave invariants unchecked; call `validate_neutral` after building or mutating a document.
+Linear quantities use millimetres; angular quantities use radians. `CadIr::finalize` sorts every arena lexicographically by entity ID into canonical order. Constructors leave invariants unchecked; validate a document with [`cadmpeg-check`](https://docs.rs/cadmpeg-check) after building or mutating it.
 
 ```rust
-use cadmpeg_ir::{validate_neutral, CadIr};
+use cadmpeg_check::validate::validate_neutral;
+use cadmpeg_ir::CadIr;
 
 let mut ir = CadIr::empty();
 // Populate ir.geometry and ir.model arenas using typed IDs.

@@ -22,7 +22,7 @@ fn definition_record(
     for value in [0.0_f64, 0.0, 0.0, 1.0, 1.0, 1.0] {
         bounds.extend(value.to_le_bytes());
     }
-    let mut class_data = if archive == ArchiveVersion::V5 {
+    if archive == ArchiveVersion::V5 {
         let mut prefix = vec![0x16];
         prefix.extend(id);
         prefix.extend(0_i32.to_le_bytes());
@@ -37,41 +37,24 @@ fn definition_record(
         prefix.extend(legacy_unit.to_le_bytes());
         prefix.extend(legacy_scale.to_le_bytes());
         prefix.push(0);
-        let tail = [0_u8; 8];
-        let direct = [prefix.as_slice(), &tail].concat();
-        let mut payload = prefix;
-        payload.extend(units);
-        payload.extend(tail);
-        payload.extend(crc32fast::hash(&direct).to_le_bytes());
-        payload
+        let units_range = prefix.len()..prefix.len() + units.len();
+        prefix.extend(units);
+        prefix.extend([0_u8; 8]);
+        bytes::definition_record(
+            archive,
+            &bytes::DefinitionPayload::packed(prefix, vec![units_range]),
+        )
     } else {
         let component =
             bytes::model_component_attributes(archive, id, i32::from(id[0]), "unit proof");
-        let versions = [1_i32.to_le_bytes(), 0_i32.to_le_bytes()].concat();
-        let kind = 1_u32.to_le_bytes();
         let mut tail = Vec::new();
         for _ in 0..3 {
             tail.extend(bytes::utf16_bytes(""));
         }
         tail.extend(bounds);
         tail.extend([0, 0]);
-        let direct = [versions.as_slice(), &kind, &tail].concat();
-        let mut payload = [versions, component, kind.to_vec(), units, tail].concat();
-        payload.extend(crc32fast::hash(&direct).to_le_bytes());
-        let mut class_data = bytes::long_chunk(archive, 0x4000_8000, &payload);
-        class_data.extend(0_u32.to_le_bytes());
-        class_data
-    };
-    class_data = bytes::long_chunk(archive, 0x0002_fffc, &class_data);
-    let class = [
-        bytes::crc_chunk(archive, 0x0002_fffb, &bytes::INSTANCE_DEFINITION_CLASS),
-        class_data,
-        bytes::short_chunk(archive, 0x8002_7fff, 0),
-    ]
-    .concat();
-    let mut record = bytes::long_chunk(archive, 0x0002_7ffa, &class);
-    record.extend(0_u32.to_le_bytes());
-    bytes::long_chunk(archive, 0x2000_8076, &record)
+        bytes::static_definition_record(archive, &component, &units, &tail)
+    }
 }
 
 #[test]

@@ -19,7 +19,7 @@
 //! when the stored rings omit a curve that bounds it. Picked, the region would
 //! have that curve on its outline, and the rings would name it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -36,15 +36,15 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use super::{
     atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
     edge_piece, full_circle, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
-    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
-    PARALLEL_CAP, SIDE_OFFSET,
+    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
+    Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ring_names::RingNames;
 use crate::design::profile_select::transition_check::OutlineEdits;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
-use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
@@ -1115,12 +1115,7 @@ impl Change {
 /// do not show its direction.
 struct OtherDirection;
 
-type UseKey<'a> = (&'a SketchEntityId, u64, u64);
-
-fn use_key(use_: &SketchProfileBoundaryUse) -> UseKey<'_> {
-    let [a, b] = use_.parameter_range.endpoints();
-    (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits())
-}
+type UseKey<'a> = (&'a SketchEntityId, [u64; 2]);
 
 /// The boundary of one region with its holes.
 struct Outline<'a> {
@@ -1144,7 +1139,7 @@ fn outlines<'a>(
         for ring in std::iter::once(index).chain(region.nested.iter().copied()) {
             for use_ in &sampled[ring].region.boundary {
                 pieces.push((
-                    use_key(use_),
+                    use_.sorted_interval_key(),
                     boundary_use_carrier(use_, entities, Some(work))?,
                 ));
             }
@@ -1163,7 +1158,7 @@ fn probes<'a>(
     tolerance: f64,
 ) -> (Vec<Point2>, Vec<Point2>) {
     let pieces = outline.segments();
-    let mut inside = vec![region.point];
+    let mut inside = Vec::from_iter(region.point);
     let mut outside = Vec::new();
     for (key, piece) in &outline.pieces {
         let Some((left, right)) = sides_of_middle(piece, SIDE_OFFSET * tolerance) else {
@@ -1425,66 +1420,19 @@ fn picked(
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
-    let mut outline = HashMap::new();
-    for (key, piece) in selected
+    let chosen = selected
         .iter()
-        .flat_map(|picked| &outlines[picked.region].pieces)
-    {
-        outline.entry(*key).or_insert((piece, 0_usize)).1 += 1;
-    }
+        .map(|picked| picked.region)
+        .collect::<Vec<_>>();
+    let net = NetOutline::of(sampled, &chosen, entities, work, tolerance);
     change
         .corners
         .iter()
         .all(|corner| {
-            outline
-                .values()
-                .any(|(piece, count)| count % 2 == 1 && piece.distance(*corner) <= tolerance)
+            let mut pieces = net.carriers.iter().flatten();
+            pieces.any(|piece| piece.distance(*corner) <= tolerance)
         })
         .then_some((selected, idle))
-}
-
-/// The pieces that an odd number of `rings` hold: the outline of the area that
-/// the rings bound together.
-fn outline_of<'a>(
-    rings: impl IntoIterator<Item = &'a Vec<SketchProfileBoundaryUse>>,
-) -> HashSet<UseKey<'a>> {
-    let mut outline = HashSet::new();
-    for key in rings.into_iter().flatten().map(use_key) {
-        if !outline.remove(&key) {
-            outline.insert(key);
-        }
-    }
-    outline
-}
-
-/// `regions`, each with one hole ring around each separate part of the Sketch
-/// inside it. Several regions can fill such a part. `None` when a part inside
-/// is not read, or when the regions inside do not fill the parts.
-fn around_islands(
-    sampled: &[Sampled<'_>],
-    selected: &[usize],
-    regions: Vec<SketchProfileRegion>,
-) -> Option<Vec<SketchProfileRegion>> {
-    regions
-        .into_iter()
-        .zip(selected)
-        .map(|(region, index)| {
-            let Sampled {
-                region: own,
-                nested,
-                ..
-            } = &sampled[*index];
-            if !own.encloses_island() {
-                return Some(region);
-            }
-            let islands = own.islands.as_ref()?;
-            let inside = nested.iter().map(|inner| &sampled[*inner].region.boundary);
-            if outline_of(inside) != outline_of(islands) {
-                return None;
-            }
-            SketchProfileRegion::trimmed(own.boundary.clone(), islands.clone()).ok()
-        })
-        .collect()
 }
 
 /// The regions over which the step of an Extrude changes material.
@@ -1526,9 +1474,7 @@ pub(in crate::design::profile_select) fn changed_regions(
     else {
         return Ok(None);
     };
-    let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
-        return Ok(None);
-    };
+    let sampled = refined_samples(sketch, resolution, &regions);
     let Some((shown, idle)) = picked(
         &change,
         travel,
@@ -1537,7 +1483,16 @@ pub(in crate::design::profile_select) fn changed_regions(
         work,
         tolerance,
         names,
-    ) else {
+    )
+    .filter(|(shown, _)| {
+        shown.iter().all(|picked| {
+            let read = &sampled[picked.region];
+            read.region
+                .holes
+                .as_ref()
+                .is_some_and(|holes| holes.is_empty() == read.nested.is_empty())
+        })
+    }) else {
         return Ok(None);
     };
     let claimed = !idle.is_empty()
@@ -1561,9 +1516,6 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some(ResolvedProfileSelection::Regions(regions)) =
         chosen_regions(&sampled, &selected, tolerance, work)
     else {
-        return Ok(None);
-    };
-    let Some(regions) = around_islands(&sampled, &selected, regions) else {
         return Ok(None);
     };
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)

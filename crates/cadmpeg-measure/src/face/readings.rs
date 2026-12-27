@@ -147,6 +147,14 @@ impl<T: Clone + Coordinates> Readings<T> {
                         ]),
                     )
                 }
+                (Quantity::Measured(declared), Quantity::Unavailable(_)) => Quantity::Unavailable(
+                    Unavailable::new(
+                        UnavailableReason::RegionOrientationConflict,
+                        Some(entity),
+                        "a witness contradicts the face's declared orientation",
+                    )
+                    .with_candidates(vec![declared.clone().into_candidate(Reading::Declared)]),
+                ),
                 _ => self.declared.clone(),
             },
         }
@@ -219,4 +227,40 @@ pub(super) fn face_area(eval: &Eval<'_, '_>, input: &AreaInput<'_, '_, '_>) -> M
         },
         verdict,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Readings, Verdict};
+    use crate::reason::UnavailableReason;
+    use crate::value::{measured, Errors, Method, Quantity, Scalar, Unavailable, Unit};
+
+    #[test]
+    fn a_contradicted_face_without_a_complement_reports_the_conflict() {
+        let declared = measured(
+            Scalar::new(10.0),
+            Unit::SquareMillimeter,
+            Method::ClosedForm,
+            Errors::new(0.0, 0.0),
+            "f1",
+        );
+        let complement = Quantity::Unavailable(Unavailable::new(
+            UnavailableReason::QuadratureNotConverged,
+            Some("f1"),
+            "missing complement",
+        ));
+        let readings = Readings {
+            declared,
+            complement: Some(complement),
+        };
+        let reported = readings.reported(Verdict::Contradicted, "f1");
+        assert!(
+            matches!(
+                reported,
+                Quantity::Unavailable(ref unavailable)
+                    if unavailable.reason() == UnavailableReason::RegionOrientationConflict
+            ),
+            "got {reported:?}"
+        );
+    }
 }

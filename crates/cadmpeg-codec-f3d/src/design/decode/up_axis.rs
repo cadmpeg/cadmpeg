@@ -9,9 +9,9 @@
 //! unit-system reference and the reference slots between the pairs have
 //! several widths, so the pairs move with them.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::up_axis::UpAxis;
 

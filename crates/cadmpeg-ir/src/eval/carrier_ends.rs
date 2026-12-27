@@ -35,7 +35,7 @@ use cadmpeg_core::CodecError;
 use crate::index::identities::BorrowedIdentities;
 use crate::index::StandardIndex;
 
-pub(crate) fn measured_point(
+pub fn measured_point(
     evaluation: Result<FinitePoint3, EvaluationFailure<Point3>>,
 ) -> Result<Option<Point3>, ResourceLimit> {
     match evaluation {
@@ -45,12 +45,12 @@ pub(crate) fn measured_point(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct PassEvaluator<'pass, 'model, P = &'pass ModelEvaluationPass> {
-    pub(crate) index: &'pass crate::index::ModelIndex<'model>,
-    pub(crate) pass: P,
+pub struct PassEvaluator<'pass, 'model, P = &'pass ModelEvaluationPass> {
+    pub index: &'pass crate::index::ModelIndex<'model>,
+    pub pass: P,
 }
 
-pub(crate) trait EvaluationWork: Copy {
+pub trait EvaluationWork: Copy {
     fn evaluate<T>(
         self,
         admission: EvaluationAdmission<'_, '_>,
@@ -79,7 +79,7 @@ impl EvaluationWork for &WorkBudget {
 }
 
 impl<P: EvaluationWork> PassEvaluator<'_, '_, P> {
-    pub(crate) fn curve_point(
+    pub fn curve_point(
         self,
         ctx: &DecodeContext<'_>,
         curve: &crate::ids::CurveId,
@@ -119,7 +119,7 @@ impl<P: EvaluationWork> PassEvaluator<'_, '_, P> {
     }
 }
 
-pub(crate) fn worse_mismatch(first: f64, second: f64) -> f64 {
+pub fn worse_mismatch(first: f64, second: f64) -> f64 {
     if first.is_nan() || second.is_nan() {
         f64::NAN
     } else {
@@ -127,14 +127,14 @@ pub(crate) fn worse_mismatch(first: f64, second: f64) -> f64 {
     }
 }
 
-pub(crate) fn procedural_support_allowance(
+pub fn procedural_support_allowance(
     document_tolerance: crate::scalar::PositiveLength,
     cache_fit_tolerance: Option<f64>,
 ) -> f64 {
     COINCIDENCE_TOLERANCE + binding_allowance(document_tolerance, &[cache_fit_tolerance])
 }
 
-pub(crate) fn magnitude(points: &[Point3]) -> f64 {
+pub fn magnitude(points: &[Point3]) -> f64 {
     points
         .iter()
         .flat_map(|point| [point.x, point.y, point.z])
@@ -161,13 +161,13 @@ fn surface_cache_fit(index: &crate::index::ModelIndex<'_>, surface: &str) -> Opt
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct SideAllowance {
+pub struct SideAllowance {
     binding: f64,
     fits: Option<[Option<f64>; 2]>,
 }
 
 impl SideAllowance {
-    pub(crate) fn validation(
+    pub fn validation(
         linear: crate::scalar::PositiveLength,
         constrained: Option<f64>,
         witness: Option<f64>,
@@ -201,7 +201,7 @@ impl SideAllowance {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum SupportEndpointContract {
+pub enum SupportEndpointContract {
     Coincident([Point3; 2]),
     Offset {
         endpoints: [Point3; 2],
@@ -261,7 +261,7 @@ pub fn cache_support_endpoint_failures(
     Ok(sides)
 }
 
-pub(crate) fn visit_support_failures(
+pub fn visit_support_failures(
     ctx: &DecodeContext<'_>,
     supports: (
         &crate::geometry::intersection_curves::IntcurveSupportContext,
@@ -352,9 +352,9 @@ pub(crate) fn visit_support_failures(
     Ok(())
 }
 
-pub(crate) type ConstructionWitness = ([Point3; 2], [f64; 2]);
+pub type ConstructionWitness = ([Point3; 2], [f64; 2]);
 
-pub(crate) fn construction_witness(
+pub fn construction_witness(
     context: &crate::geometry::intersection_curves::IntcurveSupportContext,
     parameters: [f64; 2],
     mut point: impl FnMut(f64) -> Result<Option<Point3>, ResourceLimit>,
@@ -371,7 +371,7 @@ pub(crate) fn construction_witness(
 
 const EPS_USE_IN_CONSTRUCTION: f64 = 1.0e-9;
 
-pub(crate) fn support_contract_parameters(
+pub fn support_contract_parameters(
     index: &crate::index::ModelIndex<'_>,
     owner: &str,
     context: &crate::geometry::intersection_curves::IntcurveSupportContext,
@@ -402,7 +402,7 @@ fn on_construction(
         .all(|parameter| (low - slack..=high + slack).contains(parameter))
 }
 
-pub(crate) fn curve_owners(ir: &CadIr) -> BorrowedIdentities<'_, &crate::ids::CurveId> {
+pub fn curve_owners(ir: &CadIr) -> BorrowedIdentities<'_, &crate::ids::CurveId> {
     BorrowedIdentities::build(|add| {
         for curve in &ir.geometry.curves {
             if let Some(construction) = curve.geometry.procedural_construction() {
@@ -413,31 +413,31 @@ pub(crate) fn curve_owners(ir: &CadIr) -> BorrowedIdentities<'_, &crate::ids::Cu
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ComparedEnd<'ir> {
-    pub(crate) vertex: &'ir str,
-    pub(crate) distance: f64,
-    pub(crate) allowance: f64,
+pub struct ComparedEnd<'ir> {
+    pub vertex: &'ir str,
+    pub distance: f64,
+    pub allowance: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ComparedCarrier<'ir> {
+pub enum ComparedCarrier<'ir> {
     Curve(&'ir crate::geometry::Curve),
     Surface(&'ir str, &'ir SurfaceGeometry),
 }
 
 #[derive(Debug)]
-pub(crate) struct VertexComparison<'ir> {
-    pub(crate) subject: &'ir str,
-    pub(crate) records: ComparedRecords<'ir>,
-    pub(crate) carrier: ComparedCarrier<'ir>,
-    pub(crate) ends: [ComparedEnd<'ir>; 2],
-    pub(crate) agrees: bool,
-    pub(crate) against_use: bool,
-    pub(crate) mismatch: f64,
+pub struct VertexComparison<'ir> {
+    pub subject: &'ir str,
+    pub records: ComparedRecords<'ir>,
+    pub carrier: ComparedCarrier<'ir>,
+    pub ends: [ComparedEnd<'ir>; 2],
+    pub agrees: bool,
+    pub against_use: bool,
+    pub mismatch: f64,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct ComparedRecords<'ir> {
+pub struct ComparedRecords<'ir> {
     pcurves: &'ir [crate::topology::PcurveUse],
     others: [Option<&'ir str>; 4],
 }
@@ -451,13 +451,13 @@ impl<'ir> ComparedRecords<'ir> {
     }
 }
 
-pub(crate) struct MeasuredEnds {
-    pub(crate) at: [Point3; 2],
-    pub(crate) vertices: [Point3; 2],
-    pub(crate) bound: f64,
+pub struct MeasuredEnds {
+    pub at: [Point3; 2],
+    pub vertices: [Point3; 2],
+    pub bound: f64,
 }
 
-pub(crate) fn compared_chunks<'a, I: Sync, T: Send, E>(
+pub fn compared_chunks<'a, I: Sync, T: Send, E>(
     ctx: &DecodeContext<'_>,
     workers: usize,
     items: &'a [I],
@@ -497,15 +497,15 @@ pub(crate) fn compared_chunks<'a, I: Sync, T: Send, E>(
     Ok(())
 }
 
-pub(crate) struct CurveEndComparisons<'index, 'ir> {
-    pub(crate) index: &'index crate::index::ModelIndex<'ir>,
+pub struct CurveEndComparisons<'index, 'ir> {
+    pub index: &'index crate::index::ModelIndex<'ir>,
     widened: &'index BTreeMap<String, f64>,
-    pub(crate) domains: BorrowedIdentities<'ir, [f64; 2]>,
+    pub domains: BorrowedIdentities<'ir, [f64; 2]>,
     fits: BorrowedIdentities<'ir, Option<FitTolerance>>,
 }
 
 impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
-    pub(crate) fn new(
+    pub fn new(
         index: &'index crate::index::ModelIndex<'ir>,
         widened: &'index BTreeMap<String, f64>,
     ) -> Self {
@@ -531,15 +531,15 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
         }
     }
 
-    pub(crate) fn curve(&self, id: &crate::ids::CurveId) -> Option<&'ir crate::geometry::Curve> {
+    pub fn curve(&self, id: &crate::ids::CurveId) -> Option<&'ir crate::geometry::Curve> {
         self.index.curves(id.as_str(), StandardIndex)
     }
 
-    pub(crate) fn fit(&self, curve: &crate::geometry::Curve) -> Option<FitTolerance> {
+    pub fn fit(&self, curve: &crate::geometry::Curve) -> Option<FitTolerance> {
         self.fits.get(curve.id.as_str()).copied().flatten()
     }
 
-    pub(crate) fn measure(
+    pub fn measure(
         &self,
         ctx: &DecodeContext<'_>,
         edge: &crate::topology::Edge,
@@ -629,7 +629,7 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
         }
     }
 
-    pub(crate) fn edge(
+    pub fn edge(
         &self,
         ctx: &DecodeContext<'_>,
         edge: &'ir crate::topology::Edge,
@@ -647,7 +647,7 @@ impl<'index, 'ir> CurveEndComparisons<'index, 'ir> {
             .map(|measured| Self::comparison(edge.id.as_str(), curve, None, vertices, &measured)))
     }
 
-    pub(crate) fn coedge(
+    pub fn coedge(
         &self,
         ctx: &DecodeContext<'_>,
         coedge: &'ir crate::topology::Coedge,
@@ -705,7 +705,7 @@ pub fn edge_curve_misses(
     Ok(misses)
 }
 
-pub(crate) fn pcurve_image_comparisons<'ir>(
+pub fn pcurve_image_comparisons<'ir>(
     ctx: &DecodeContext<'_>,
     index: &crate::index::ModelIndex<'ir>,
     evaluations: &ModelEvaluationPass,

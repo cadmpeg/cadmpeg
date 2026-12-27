@@ -2,7 +2,7 @@
 //! MFC `CString` text: a UTF-16LE marker, a prefixed length, and UTF-16LE
 //! code units.
 
-use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::decode::{index_from_u32, utf16le, View};
 
 pub(crate) const MFC_UTF16_MARKER: [u8; 3] = [0xFF, 0xFE, 0xFF];
 
@@ -44,20 +44,10 @@ pub(crate) fn read_mfc_utf16_string(view: &mut View<'_>, max_chars: usize) -> Mf
     let Some(byte_len) = char_count.checked_mul(2) else {
         return MfcStringOutcome::Malformed;
     };
-    if view.remaining() < byte_len {
+    let Some(text) = view.take(byte_len) else {
         return MfcStringOutcome::Truncated;
-    }
-    let mut units = Vec::with_capacity(char_count);
-    for _ in 0..char_count {
-        let Some(unit) = view.u16_le() else {
-            return MfcStringOutcome::Truncated;
-        };
-        units.push(unit);
-    }
-    match String::from_utf16(&units) {
-        Ok(text) => MfcStringOutcome::Ok(text),
-        Err(_) => MfcStringOutcome::Malformed,
-    }
+    };
+    utf16le(text).map_or(MfcStringOutcome::Malformed, MfcStringOutcome::Ok)
 }
 
 #[cfg(test)]

@@ -72,7 +72,7 @@ fn a_geometry_depth_decode_stores_the_named_native_records() {
     );
     assert!(!design.report().notes.contains(&note));
 
-    let report = cadmpeg_ir::validate::validate_neutral(geometry.ir()).expect("validate");
+    let report = cadmpeg_check::validate::validate_neutral(geometry.ir()).expect("validate");
     assert!(
         report
             .findings

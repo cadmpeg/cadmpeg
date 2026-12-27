@@ -268,14 +268,21 @@ type Append = fn(
     &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 ) -> Result<(), cadmpeg_core::CodecError>;
 
-pub(super) fn appended(
-    members: &[(&str, &[u8])],
-    append: Append,
-) -> (
+type Appended = (
     Vec<cadmpeg_ir::attributes::SourceAttribute>,
     cadmpeg_ir::annotations::Annotations,
     Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+);
+
+pub(super) fn appended(members: &[(&str, &[u8])], append: Append) -> Appended {
+    appended_to(members, |_| (), append)
+}
+
+pub(super) fn appended_to(
+    members: &[(&str, &[u8])],
+    adjust: impl FnOnce(&mut crate::container::ContainerScan<'_>),
+    append: Append,
+) -> Appended {
     let mut source = outer_header();
     for (name, payload) in members {
         source.extend(make_block(0x43, name, payload));
@@ -283,7 +290,8 @@ pub(super) fn appended(
     let arena = DecodeArena::new();
     let (ctx, root) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-    let scan = crate::container::scan(&ctx, root).unwrap();
+    let mut scan = crate::container::scan(&ctx, root).unwrap();
+    adjust(&mut scan);
     let mut annotations = cadmpeg_ir::annotations::Annotations::default();
     let (mut attributes, mut losses, mut given_up) = (Vec::new(), Vec::new(), Vec::new());
     append(

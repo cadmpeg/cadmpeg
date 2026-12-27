@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Regions that hold a separate part of the Sketch.
 
-use super::super::around_islands;
-use super::{body, lines, names, regions_between, sketch, Block, TOLERANCE};
+use super::{body, lines, names, picked_regions, sketch, Block};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
-use crate::design::geometry::{atomic_sketch_regions, AtomicSketchRegion, ProfileGeometryWork};
-use crate::design::profile_select::cap_regions::sample_regions;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::test_support::extrusion::travel;
@@ -16,7 +13,6 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 /// The names of the curves around a region and around each of its holes.
 type Shape = (BTreeSet<String>, Vec<BTreeSet<String>>);
@@ -70,7 +66,7 @@ fn picked(
 ) -> Option<BTreeSet<Shape>> {
     let through = travel(operation, TravelSides::One(TravelEnd::ThroughAll));
     let states = [before, after].map(|blocks| (body(blocks), Vec::new()));
-    let regions = regions_between(entities, states, &through)?;
+    let regions = picked_regions(entities, states, &through)?;
     let shapes = regions.iter().map(|region| {
         let SketchProfileRegion::Trimmed {
             outer_boundary,
@@ -174,36 +170,4 @@ fn a_closed_curve_inside_that_the_arrangement_leaves_out_states_no_region() {
         picked(&entities, &[], &around(), DesignExtrudeOperation::NewBody),
         None
     );
-}
-
-#[test]
-fn a_part_inside_that_is_not_read_in_full_states_no_region() {
-    let entities = divided_island();
-    let mut regions = crate::test_support::with_decode_context(|ctx| {
-        atomic_sketch_regions(
-            &sketch(),
-            &entities,
-            TOLERANCE,
-            &ProfileGeometryWork::new(),
-            ctx,
-        )
-    })
-    .unwrap()
-    .and_then(Arc::into_inner)
-    .unwrap();
-    let outer = regions
-        .iter()
-        .position(AtomicSketchRegion::encloses_island)
-        .unwrap();
-    let stated = |regions: &[AtomicSketchRegion], inside: usize| {
-        let mut sampled = sample_regions(regions, TOLERANCE, &ProfileGeometryWork::new()).unwrap();
-        assert_eq!(sampled[outer].nested.len(), 2);
-        sampled[outer].nested.truncate(inside);
-        let region = SketchProfileRegion::trimmed(regions[outer].boundary.clone(), Vec::new());
-        around_islands(&sampled, &[outer], vec![region.unwrap()])
-    };
-    assert!(stated(&regions, 2).is_some());
-    assert_eq!(stated(&regions, 1), None);
-    regions[outer].islands = None;
-    assert_eq!(stated(&regions, 2), None);
 }

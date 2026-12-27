@@ -31,6 +31,7 @@ use crate::layout::legacy_class_338_two_sided_distance_extrude_frame as class_33
 use crate::layout::legacy_class_397_symmetric_extrude_frame as class_397;
 use crate::layout::legacy_class_415_one_sided_distance_extrude_prefix as class_415_distance;
 use crate::layout::legacy_class_415_one_sided_to_face_extrude_prefix as class_415_to_face;
+use crate::layout::legacy_class_415_symmetric_extrude_prefix as class_415_symmetric;
 use crate::layout::offset_23_extrude_prologue as offset_23;
 use crate::layout::shifted_extrude_five_slot_extent_lane as five_slot_lane;
 use crate::layout::shifted_extrude_offset_283_two_sided_tail as shifted_283;
@@ -366,6 +367,22 @@ pub(in crate::design::decode::scopes) static CLASS_415_DISTANCE: FixedLayout = F
     prologue: Fields::reference_aware,
 };
 
+pub(super) static CLASS_415_SYMMETRIC: FixedLayout = FixedLayout {
+    classes: CLASS_415,
+    frames: Frames::Exact(&[(447, 5), (469, 7)]),
+    reference_count: class_415_symmetric::REFERENCE_COUNT,
+    operation: class_415_to_face::OPERATION,
+    direction: 3,
+    face_extends: &[2],
+    side_extents: [
+        class_415_symmetric::FIRST_SIDE_EXTENT,
+        class_415_symmetric::SECOND_SIDE_EXTENT,
+    ],
+    side_extent_codes: [1, 1],
+    extent: DesignExtrudeExtent::SymmetricDistance,
+    prologue: Fields::reference_aware,
+};
+
 pub(super) static CLASS_330_BLIND_CUT: FixedLayout = FixedLayout {
     classes: &[("330", "262")],
     frames: Frames::Exact(&[(class_330::LEN, 7)]),
@@ -416,7 +433,7 @@ static SOLID_CUTS: [&FixedLayout; 3] = [
     &CLASS_323_THROUGH_ALL,
 ];
 
-static FIXED: [&FixedLayout; 13] = [
+static FIXED: [&FixedLayout; 14] = [
     &COMPACT_DISTANCE_TO_FACE,
     &CLASS_296_TO_FACE,
     &CLASS_296_SYMMETRIC,
@@ -430,6 +447,7 @@ static FIXED: [&FixedLayout; 13] = [
     &CLASS_323_SYMMETRIC,
     &CLASS_415_TO_FACE,
     &CLASS_415_DISTANCE,
+    &CLASS_415_SYMMETRIC,
 ];
 
 pub(super) struct EarlyDistance {

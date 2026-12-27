@@ -16,8 +16,30 @@ pub(crate) const TEDGE_TOLERANCE_UNRESOLVED: &str = "tedge-tolerance-unresolved"
 
 pub(crate) const CACHED_SURFACE_UNTYPED: &str = "cached-procedural-surface-untyped";
 
+pub(crate) fn cached_surface_kind(key: &str) -> Option<&str> {
+    if key == CACHED_SURFACE_UNTYPED {
+        Some("unresolved")
+    } else {
+        key.strip_prefix(CACHED_SURFACE_UNTYPED)?.strip_prefix(':')
+    }
+}
+
+pub(super) fn count_cached_surface(
+    stats: &mut Stats,
+    record: &crate::sab::Record,
+    table: &crate::nurbs::toks::SubtypeTable,
+) {
+    let kind = crate::nurbs::toks::construction_subtype_resolving_refs(&record.tokens, table);
+    let kind = kind.as_deref().unwrap_or_else(|| record.head());
+    super::count_kind(
+        &mut stats.other_record_kinds,
+        &format!("{CACHED_SURFACE_UNTYPED}:{kind}"),
+    );
+}
+
 pub(crate) const SURFACE_FIELDS_UNPROJECTED: &str = "procedural-surface-fields-unprojected";
 
+pub(crate) const INTERSECTION_WAY_ASSUMED: &str = "intersection-curve-way-assumed";
 pub(crate) const SUPPORT_PCURVE_DROPPED: &str = "procedural-surface-support-pcurve-dropped";
 
 /// Counts used to construct the B-rep loss report.
