@@ -760,12 +760,12 @@ fn standard_freeform_face_uses_exact_e5_direct_nurbs_identity() {
 
 #[test]
 fn merge_e5_freeform_geometries_withholds_conflicts_and_prefers_exact() {
-    let exact = xy_plane(point(0.0, 0.0, 0.0));
-    let other = xy_plane(point(0.0, 0.0, 1.0));
+    let exact = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
+    let other = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0));
 
     let mut geometries = HashMap::from([(7, exact.clone())]);
-    let mut e5_tags = HashSet::new();
-    let mut assumed_tags = HashSet::new();
+    let mut e5_tags = std::collections::HashSet::new();
+    let mut assumed_tags = std::collections::HashSet::new();
     merge_e5_freeform_geometries(
         &mut geometries,
         &mut e5_tags,
@@ -785,9 +785,9 @@ fn merge_e5_freeform_geometries_withholds_conflicts_and_prefers_exact() {
 
 #[test]
 fn select_journal_or_trim_plane_flags_perpendicular_disagreement() {
-    let approx = xy_plane(point(0.0, 0.0, 0.0));
+    let approx = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
     let journal = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-        point(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
         cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
     )

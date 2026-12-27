@@ -219,11 +219,7 @@ fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
 }
 
 fn parse_spine(main: &[u8]) -> Option<Spine> {
-    let tables = super::point_run_analytic::parse_tables_with_mode(
-        main,
-        &fbb::largest_fbb_run(main)?,
-        true,
-    )?;
+    let tables = analytic::parse_tables_with_mode(main, &fbb::largest_fbb_run(main)?, true)?;
     Some(Spine {
         face_start: tables.face_start,
         face_count: tables.face_count,

@@ -662,11 +662,11 @@ fn repair_revolution_single_wire_winding<'a>(
             let row_bounds = bounds_of(row);
             let bounds_excess = match edge_curve_geom(row) {
                 Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))) => {
-                    let (raw, adm) = circle_bounds_gaps(circle, ordered, &row_bounds);
+                    let (raw, adm) = conic_bounds_gaps(circle, ordered, &row_bounds);
                     (adm > 0.0).then_some(raw)
                 }
                 Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse))) => {
-                    let (raw, adm) = ellipse_bounds_gaps(ellipse, ordered, &row_bounds);
+                    let (raw, adm) = conic_bounds_gaps(ellipse, ordered, &row_bounds);
                     (adm > 0.0).then_some(raw)
                 }
                 _ => None,

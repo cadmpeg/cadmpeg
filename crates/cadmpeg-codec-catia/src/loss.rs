@@ -1278,7 +1278,7 @@ mod tests {
 
     #[test]
     fn assumed_reading_diagnostics_use_decode_diagnostic_taxonomy() {
-        use cadmpeg_ir::report::LossTaxonomy;
+        use cadmpeg_ir::report::loss::LossTaxonomy;
 
         for code in [
             CatiaLossCode::HistoryObjectHeadFormAssumed,

@@ -1569,9 +1569,7 @@ fn zero_entity_model_curve_construction(
                 cone.half_angle().get(),
             )
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl))
-            if cyl.ratio().get() == 1.0 =>
-        {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl)) => {
             (cyl.origin().get(), cyl.frame(), cyl.radius().get(), 0.0)
         }
         _ => return None,
@@ -2540,23 +2538,24 @@ mod tests {
         let mut stream = vec![0xa9, 0x03, 0x61, 0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         stream.extend(plane);
         let (records, truncated_at) =
-            zero_entity_records_in_range_checked(&stream, 0..stream.len());
+            super::zero_entity_records_in_range_checked(&stream, 0..stream.len());
         assert!(records.is_empty());
         assert_eq!(truncated_at, Some(0));
     }
 
     #[test]
     fn sloped_degree_one_pcurve_on_cylinder_builds_helix_construction() {
-        let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .expect("cylinder"),
-        ));
-        let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::try_new(
+        let cylinder =
+            SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    5.0,
+                )
+                .expect("cylinder"),
+            ));
+        let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![

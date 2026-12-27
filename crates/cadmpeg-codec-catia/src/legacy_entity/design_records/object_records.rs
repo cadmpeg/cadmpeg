@@ -48,6 +48,14 @@ pub(crate) enum Value<'a> {
     ParallelLists,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ObjectRecord<'a> {
+    pub(crate) class: Option<Reference<'a>>,
+    pub(crate) prototype: Option<Reference<'a>>,
+    pub(crate) owner: Option<Reference<'a>>,
+    pub(crate) fields: Vec<(&'a [u8], Value<'a>)>,
+}
+
 impl<'a> ObjectRecord<'a> {
     pub(crate) fn references(&self, role: &str) -> Option<Vec<Reference<'a>>> {
         let (_, value) = self

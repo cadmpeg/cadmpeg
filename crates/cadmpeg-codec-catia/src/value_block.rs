@@ -255,7 +255,11 @@ pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
 ) -> Option<Option<&'a [u8]>> {
     let bytes = cursor.bytes();
     let peek = |at: usize| bytes.get(at).copied();
-    let framed = |at: usize| {
+    let at = *cursor.at();
+    let kind = peek(at)?;
+    *cursor.at() = at.checked_add(1)?;
+    let next = *cursor.at();
+    let framed = |cursor: &C, at: usize| {
         let len = usize::try_from(cursor.read_u32(at)?).ok()?;
         let end = at.checked_add(4)?.checked_add(len)?;
         (end <= bytes.len()).then_some(end)
@@ -265,10 +269,6 @@ pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
         let end = start.checked_add(len)?;
         Some((bytes.get(start..end)?, end))
     };
-    let at = *cursor.at();
-    let kind = peek(at)?;
-    *cursor.at() = at.checked_add(1)?;
-    let next = *cursor.at();
     let end = match kind {
         0x81 => next,
         0x8f => {
@@ -299,7 +299,7 @@ pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
             *cursor.at()
         }
         0x8e => match peek(next)? {
-            0xe5 => framed(next.checked_add(1)?)?,
+            0xe5 => framed(cursor, next.checked_add(1)?)?,
             code @ 0xe8..=0xef => {
                 let (slice, end) = take_slice(next, 2, usize::from(code - 0xe7))?;
                 *cursor.at() = end;
@@ -313,7 +313,7 @@ pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
             }
             _ => return None,
         },
-        0xe5 => framed(next)?,
+        0xe5 => framed(cursor, next)?,
         _ => return None,
     };
     (end <= bytes.len()).then(|| {

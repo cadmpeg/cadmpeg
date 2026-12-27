@@ -581,7 +581,7 @@ fn object(
                 continue;
             }
             payload.extend(names.token(&String::from_utf8_lossy(name)));
-            payload.extend(self::value(value, names, unread)?);
+            payload.extend(self::value(&value, names, unread)?);
         }
     }
     payload.push(NULL);
@@ -712,7 +712,7 @@ impl<'r> Locations<'r> {
                 Value::One(Item {
                     reference: Reference::Entity(entity),
                     ..
-                }) => Some(*entity),
+                }) => Some(entity),
                 _ => None,
             })
             .collect();
@@ -788,7 +788,7 @@ fn node<'r>(record: &'r DesignRecord<'_>) -> Option<Node<'r>> {
             .iter()
             .find(|(name, _)| *name == role.as_bytes());
         let items = match field {
-            Some((_, Value::One(item))) => vec![Some(*item)],
+            Some((_, Value::One(item))) => vec![Some(item)],
             Some((_, Value::List(items))) => items.clone(),
             None => Vec::new(),
         };

@@ -1589,7 +1589,7 @@ mod tests {
     #[test]
     fn rangeless_wire_edge_prevents_in_place_reversal_of_shared_curve() {
         let curve_id = test_curve_id("catia:zero-entity:support-curve#1");
-        let curve = NurbsCurve::try_new(
+        let curve = NurbsCurve::from_lanes(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
