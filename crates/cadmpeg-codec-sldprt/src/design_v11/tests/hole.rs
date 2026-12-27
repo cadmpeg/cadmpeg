@@ -77,18 +77,14 @@ fn hole(
         ],
     );
     if let Some(length) = unit {
-        ir.model.product_definitions[0].units = Some(cadmpeg_ir::design::units::UnitSystem {
-            length,
-            angle: None,
-            mass: None,
-            time: None,
-        });
+        ir.model.product_definitions[0].units =
+            Some(cadmpeg_ir::design::units::UnitSystem::new(length));
     }
     let native = crate::test_support::native::sldprt_native(&ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -271,7 +267,7 @@ fn hole_before_serialized_profile(
     let datums = crate::resolved_features::datums::Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -1360,7 +1356,7 @@ fn spatial_hole_positions_name_only_uniquely_owned_points() {
         }
         let datums = crate::resolved_features::datums::Datums::default();
         let mut read = crate::design_read::DesignRead {
-            nodes: crate::design_read::nodes::read(
+            nodes: crate::node_read::read(
                 &native.feature_histories,
                 &datums,
                 &native.feature_input_lanes,
@@ -1514,7 +1510,7 @@ fn marked_position_picks(
     native.feature_input_lanes = vec![lane];
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,

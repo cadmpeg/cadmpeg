@@ -8,10 +8,11 @@ use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
 
 use super::attributes::AppearanceTable;
-use super::tlv::{self, Record};
 use super::MemberResidue;
 use crate::layout::{patch_header_head as patch_header, token, vertex_block_head as vertex_block};
+use crate::loss::PvzLossCode;
 use crate::read::{at, f32x3, record};
+use crate::tlv::{self, Record};
 
 /// Patch-header appearance value for "no appearance" (§5.3).
 const NO_APPEARANCE: u32 = 0xffff_ffff;
@@ -145,7 +146,7 @@ fn patch_appearance(
         )));
     }
     if face_ref != NO_FACE_REF || flag != 0 || ref_count != 0 {
-        residue.patch_headers += 1;
+        residue.tally.add(PvzLossCode::TessellationPatchFields, 1);
     }
     if index == NO_APPEARANCE {
         return Ok(None);
@@ -219,7 +220,9 @@ fn read_vertices(
         }
     }
     if texture {
-        residue.texture_vertices += vertices;
+        residue
+            .tally
+            .add(PvzLossCode::TessellationTextureCoordinates, vertices);
     }
     Ok(Block {
         mesh: index,

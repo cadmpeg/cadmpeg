@@ -11,7 +11,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
-use crate::carchive::declaration::{declaration_at, declarations};
+use crate::declaration::{declaration_at, declarations};
 use crate::layout::mate_side_mark as side_mark;
 
 use super::{is_class_reference, markers, string_at, Head, NEW_CLASS};

@@ -270,10 +270,6 @@ impl RecordTable {
             .map(|(_, (id, record))| (*id, record))
     }
 
-    pub(super) fn keys(&self) -> impl Iterator<Item = u64> + '_ {
-        self.iter().map(|(id, _)| id)
-    }
-
     pub(super) fn values(&self) -> impl Iterator<Item = &RawRecord> {
         self.iter().map(|(_, record)| record)
     }

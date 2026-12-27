@@ -8,7 +8,7 @@ use super::{
     SketchCurveSelectionResolution,
 };
 use crate::design::geometry::counted_incidence::named_pieces;
-use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketch_curves::CurveName;
@@ -372,7 +372,7 @@ fn region_of_named_pieces(
         return Ok(None);
     };
     if traced.coincident {
-        work.note_coincident_direction_assumed();
+        work.note(ProfileNotes::COINCIDENT);
     }
     Ok(Some(region))
 }
@@ -404,29 +404,35 @@ fn region_of_one_face(
     if own.iter().any(|entity| entity.construction) {
         return Ok(None);
     }
-    let Some(selected) = crate::design::geometry::arrangement_regions_of_own_rings(
-        sketch, &own, rings, tolerance, work, ctx,
+    let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
+        sketch,
+        &own,
+        (rings, true),
+        (&HashSet::new(), &HashSet::new()),
+        tolerance,
+        work,
+        ctx,
     )?
     else {
         return Ok(None);
     };
     let lengthened = matches!(coincident, Coincident::AssumedWithLengthenedLines);
-    let allowed = RingAssumptions::PIECE_PARTITION
-        | RingAssumptions::COINCIDENT.when(!matches!(coincident, Coincident::Refused))
-        | RingAssumptions::COINCIDENT_CIRCLE_PIECE.when(lengthened);
+    let allowed = ProfileNotes::PIECE_PARTITION
+        | ProfileNotes::COINCIDENT.when(!matches!(coincident, Coincident::Refused))
+        | ProfileNotes::COINCIDENT_CIRCLE_PIECE.when(lengthened);
     if !allowed.holds(selected.assumptions) {
         return Ok(None);
     }
     let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
-    if region.is_some() && selected.assumptions.holds(RingAssumptions::COINCIDENT) {
-        work.note_coincident_direction_assumed();
+    if region.is_some() && selected.assumptions.holds(ProfileNotes::COINCIDENT) {
+        work.note(ProfileNotes::COINCIDENT);
     }
     if region.is_some()
         && selected
             .assumptions
-            .holds(RingAssumptions::COINCIDENT_CIRCLE_PIECE)
+            .holds(ProfileNotes::COINCIDENT_CIRCLE_PIECE)
     {
-        work.note_coincident_circle_piece_assumed();
+        work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
     }
     Ok(region)
 }

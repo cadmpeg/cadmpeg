@@ -697,6 +697,18 @@ fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
                 Some(&section)
             )
             .expect("admitted extent"),
+            None
+        );
+        scan.surfaces.rows.retain(|row| row.id != 37);
+        assert_eq!(
+            generated_rectilinear_plane_extent(
+                &scan,
+                &ir,
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+                7,
+                Some(&section)
+            )
+            .expect("admitted extent"),
             Some((
                 ExtrudeExtent::OneSided(NonZeroLength::new(42.0).expect("nonzero length fixture")),
                 [0.0, -1.0, 0.0],

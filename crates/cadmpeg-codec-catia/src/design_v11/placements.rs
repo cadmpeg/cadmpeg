@@ -539,6 +539,16 @@ impl<'r, 'a> Placements<'r, 'a> {
     }
 
     fn point_on_curve(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
+        if half_way_ratio(self.named, definition.record) {
+            let LineAt {
+                ends: Some([start, end]),
+                ..
+            } = self.line(definition, "Support")?
+            else {
+                return None;
+            };
+            return Some(Placed::Point(start + (end - start).scale(HALF_WAY)));
+        }
         if !stays_at_point(self.named, definition.record, "Values") {
             return None;
         }
@@ -630,8 +640,9 @@ pub(super) fn settled_definition<'a>(
                     || stays_at_point(named, definition, "Ratio"))
         }
         "GSMPointOnCurve" => {
-            definition.fields().entity("RefPoint").is_some()
-                && stays_at_point(named, definition, "Values")
+            (definition.fields().entity("RefPoint").is_some()
+                && stays_at_point(named, definition, "Values"))
+                || half_way_ratio(named, definition)
         }
         "GSMPlaneBetween" | "GSMPointBetween" => {
             !against(definition)
@@ -672,6 +683,27 @@ fn scalar(named: &NamedRecords<'_>, definition: &NamedRecord<'_>, name: &str) ->
 /// Whether the value `name` moves the element along its curve by nothing.
 fn stays_at_point(named: &NamedRecords<'_>, definition: &NamedRecord<'_>, name: &str) -> bool {
     scalar(named, definition, name) == Some(0.0)
+}
+
+/// Whether `definition` places a point at the ratio one half along its curve
+/// without a reference point or a direction mode, so `Orientation` has no effect.
+fn half_way_ratio(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    if definition.fields().entity("RefPoint").is_some()
+        || !matches!(
+            definition.properties().integer("OnCurveType"),
+            None | Some(0)
+        )
+    {
+        return false;
+    }
+    let &[entity_id] = definition.fields().entities("Values") else {
+        return false;
+    };
+    let Some(record) = named.record(&definition.entity.object_graph, entity_id) else {
+        return false;
+    };
+    scalar_kind(record) == Some(ScalarKind::Real)
+        && record.value().and_then(|value| value.real()) == Some(HALF_WAY)
 }
 
 /// Whether the direction of `definition` is three components.

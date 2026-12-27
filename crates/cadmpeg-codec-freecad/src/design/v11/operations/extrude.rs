@@ -112,27 +112,26 @@ pub(super) fn state(
     stating.note(&dropped, losses);
     let unstated = span.is_none() || dropped.iter().any(|operand| *operand != "profile");
     let operation = FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
         loops,
         direction: Some(direction),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span,
         draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: read.solid.map(|solid| {
-                if solid {
-                    BodyForm::Solid
-                } else {
-                    BodyForm::Sheet
-                }
-            }),
-            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
-        },
         native_options,
-        source_settings: BTreeMap::new(),
+        ..Extrude::new(
+            profile,
+            SolidOutput {
+                body: read.solid.map(|solid| {
+                    if solid {
+                        BodyForm::Solid
+                    } else {
+                        BodyForm::Sheet
+                    }
+                }),
+                boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (operation, unstated)
 }
@@ -167,10 +166,8 @@ fn stated_direction(
         ReadDirection::Explicit { vector, source } => {
             let inputs = match source {
                 ReadDirectionSource::Edge(selection) => vec![ConstructionInput {
-                    role: None,
                     reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 }],
                 ReadDirectionSource::Custom | ReadDirectionSource::ProfileNormal => Vec::new(),
             };

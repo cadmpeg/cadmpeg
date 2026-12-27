@@ -43,29 +43,28 @@ impl FreeEdge {
             let key = stem.tail(word);
             let point = crate::ids::point(&key);
             let vertex = Vertex {
-                id: crate::ids::vertex(&key),
-                point: point.clone(),
                 tolerance: span.tolerance,
+                ..Vertex::new(crate::ids::vertex(&key), point.clone())
             };
             (Point::new(point, position, None), vertex)
         };
         let start = end_records(Word::Start, span.start);
         let end = span.end.map(|position| end_records(Word::End, position));
         let curve = Curve {
-            parameter_range: None,
-            id: crate::ids::curve(&stem),
-            geometry,
             source_object: Some(source_object(entry)?),
+            ..Curve::new(crate::ids::curve(&stem), geometry)
         };
         let edge = Edge {
-            id: crate::ids::edge(&stem),
-            carrier: EdgeCarrier::new(Some(curve.id.clone()), span.parameter_range)
-                .map_err(CodecError::malformed)?,
             ends: Some(EdgeEnds::new(
                 start.1.id.clone(),
                 end.as_ref().unwrap_or(&start).1.id.clone(),
             )),
             tolerance: span.tolerance,
+            ..Edge::new(
+                crate::ids::edge(&stem),
+                EdgeCarrier::new(Some(curve.id.clone()), span.parameter_range)
+                    .map_err(CodecError::malformed)?,
+            )
         };
         let ends = 1 + usize::from(end.is_some());
         ctx.charge_entities(u64_from_index(2 * ends + 2), operation)?;

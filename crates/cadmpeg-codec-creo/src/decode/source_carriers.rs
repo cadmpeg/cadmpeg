@@ -588,13 +588,15 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
+    /// Admits a pcurve on the surface `surface_id`, or answers `false` and leaves
+    /// it out where a coordinate has no finite value in millimetres.
     pub(super) fn admit_pcurve(
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         pcurve: Pcurve,
         surface_id: &SurfaceId,
-    ) -> Result<(), CodecError> {
+    ) -> Result<bool, CodecError> {
         self.admit_pcurve_indexed(
             ctx,
             ir,
@@ -609,6 +611,7 @@ impl SourceUnitCarriers {
         )
     }
 
+    /// [`Self::admit_pcurve`] with the positions of the model surfaces.
     pub(super) fn admit_pcurve_indexed(
         &self,
         ctx: &DecodeContext<'_>,
@@ -616,7 +619,7 @@ impl SourceUnitCarriers {
         mut pcurve: Pcurve,
         surface_id: &SurfaceId,
         surfaces: &crate::uniqueness::ExactIdPositions,
-    ) -> Result<(), CodecError> {
+    ) -> Result<bool, CodecError> {
         let scales = {
             let surface = surfaces
                 .first(surface_id.as_str())
@@ -635,15 +638,13 @@ impl SourceUnitCarriers {
                 .transpose()?
         };
         if let Some(scales) = scales {
-            pcurve.geometry = pcurve.geometry.scaled_coordinates_owned(ctx, scales)?
-                .map_err(|_refusal| {
-                    CodecError::NotImplemented(format!(
-                        "Creo pcurve cannot be represented after unit normalization with scales {scales:?}"
-                    ))
-                })?;
+            let Ok(geometry) = pcurve.geometry.scaled_coordinates_owned(ctx, scales)? else {
+                return Ok(false);
+            };
+            pcurve.geometry = geometry;
         }
         ir.geometry.pcurves.push(pcurve);
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn admit_procedural_surface(
@@ -1460,10 +1461,7 @@ mod tests {
     }
 
     #[track_caller]
-    fn admit_inch_plane_pcurve(
-        origin: [f64; 2],
-        direction: [f64; 2],
-    ) -> (CadIr, Result<(), CodecError>) {
+    fn admit_inch_plane_pcurve(origin: [f64; 2], direction: [f64; 2]) -> (CadIr, bool) {
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let surface = crate::test_support::xy_plane_surface(1);
@@ -1479,14 +1477,15 @@ mod tests {
                 surface_one_line_pcurve(origin, direction),
                 &surface_id,
             )
-        });
+        })
+        .expect("a pcurve with an owning surface");
         (ir, result)
     }
 
     #[test]
     fn plane_pcurve_coordinates_are_in_millimeters_at_admission() {
         let (ir, result) = admit_inch_plane_pcurve([1.0, 2.0], [1.0, 0.0]);
-        result.expect("pcurve admission");
+        assert!(result);
         let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) =
             &ir.geometry.pcurves[0].geometry
         else {
@@ -1517,10 +1516,9 @@ mod tests {
     }
 
     #[test]
-    fn plane_pcurve_coordinate_overflow_refuses_at_admission() {
+    fn plane_pcurve_with_an_overflowing_coordinate_is_left_out() {
         let (ir, result) = admit_inch_plane_pcurve([f64::MAX, 0.0], [0.0, 1.0]);
-        let error = result.expect_err("scaled pcurve coordinate overflows");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(!result);
         assert!(ir.geometry.pcurves.is_empty());
     }
 }

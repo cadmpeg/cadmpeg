@@ -59,11 +59,10 @@ fn operand(index: usize) -> Evaluated {
 fn references() -> Vec<ParameterRef> {
     NAMES
         .iter()
-        .map(|name| ParameterRef {
-            target: RefTarget::Parameter(
+        .map(|name| {
+            ParameterRef::new(RefTarget::Parameter(
                 ParameterId::mint(format!("fcstd:design:parameter#Test:{name}")).unwrap(),
-            ),
-            through: None,
+            ))
         })
         .collect()
 }
