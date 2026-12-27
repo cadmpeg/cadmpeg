@@ -1365,7 +1365,7 @@ fn eval_support_point(
 ) -> Result<Option<Point3>, CodecError> {
     let point = match support.geometry.solved() {
         Some(solved) => finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, solved, uv[0], uv[1]),
+            cadmpeg_ir::eval::decode::surface_point(ctx, solved, uv[0], uv[1]),
         )?)?,
         None => {
             let Some(evaluator) =
