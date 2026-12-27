@@ -25,13 +25,13 @@ use cadmpeg_ir::CadIr;
 // resource-cap: MAX_GAP_MM = N
 pub(super) const MAX_GAP_MM: f64 = 1e-2;
 /// The tolerance as a multiple of the gap that it covers.
-const COVER: f64 = 1.1;
+const COVER: f64 = 1.5;
 /// The parts of an edge between the points that are measured.
 const PARTS: u32 = 32;
 
 /// The widest gap in millimeters between a pole and an edge that ends there.
 const POLE_GAP_MM: f64 = 1e-3;
-/// The times that the parts beside the widest gap of an edge are halved.
+/// The times that the parts beside each peak of the gap of an edge are halved.
 const HALVINGS: u32 = 5;
 
 /// The poles of `form`: the height parameter and the place of each.
@@ -59,29 +59,36 @@ impl Along<'_> {
         admission: EvaluationAdmission<'_, '_>,
         gap: impl Fn(&Point3) -> Option<f64>,
     ) -> Result<Option<f64>, ResourceLimit> {
-        let measured = (self.points.iter())
+        let measured: Vec<_> = (self.points.iter())
             .filter_map(|(at, point)| Some((*at, gap(point)?)))
-            .max_by(|a, b| a.1.total_cmp(&b.1));
-        let Some((mut at, mut widest)) = measured else {
+            .collect();
+        let (Some((start, _)), Some((end, _))) = (measured.first(), measured.last()) else {
             return Ok(None);
         };
-        let (Some((start, _)), Some((end, _))) = (self.points.first(), self.points.last()) else {
-            return Ok(None);
-        };
-        let mut step = self.part;
-        for _ in 0..HALVINGS {
-            step /= 2.0;
-            for beside in [at - step, at + step] {
-                if beside < *start || beside > *end {
-                    continue;
-                }
-                let point = finite_or_refusal(curve_point_solved(admission, self.curve, beside))?;
-                if let Some(wider) =
-                    (point.and_then(|point| gap(&point.get()))).filter(|wider| *wider > widest)
-                {
-                    (at, widest) = (beside, wider);
+        let mut widest: f64 = 0.0;
+        for (place, &(mut at, mut peak)) in measured.iter().enumerate() {
+            let before = place.checked_sub(1).and_then(|before| measured.get(before));
+            let beside = [before, measured.get(place + 1)];
+            if (beside.into_iter().flatten()).any(|(_, gap)| *gap > peak) {
+                continue;
+            }
+            let mut step = self.part;
+            for _ in 0..HALVINGS {
+                step /= 2.0;
+                for beside in [at - step, at + step] {
+                    if beside < *start || beside > *end {
+                        continue;
+                    }
+                    let point =
+                        finite_or_refusal(curve_point_solved(admission, self.curve, beside))?;
+                    if let Some(wider) =
+                        (point.and_then(|point| gap(&point.get()))).filter(|wider| *wider > peak)
+                    {
+                        (at, peak) = (beside, wider);
+                    }
                 }
             }
+            widest = widest.max(peak);
         }
         Ok(Some(widest))
     }
