@@ -520,29 +520,6 @@ fn chart_face(supports: [u16; 2], points: &[[f64; 3]]) -> XtNodes {
     builder
 }
 
-fn project_partition(bytes: &[u8]) -> (CadIr, Vec<LossNote>) {
-    let records = PrimaryRecords::read(bytes).unwrap().unwrap();
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
-    let mut losses = Vec::new();
-    let projected = crate::brep::project(
-        &ctx,
-        crate::brep::Partition {
-            nodes: &nodes,
-            terminated: records.is_terminated(),
-        },
-        0,
-        &crate::brep::Origin::new(cadmpeg_ir::stream_name!("solidedge:test"), 0),
-        &std::collections::BTreeMap::new(),
-        false,
-        &mut losses,
-    )
-    .unwrap();
-    (projected.ir, losses)
-}
-
 #[test]
 fn a_chart_with_more_rows_than_its_count_is_charged() {
     let points = [[0.0, 2.0, 2.0], [1.0, 2.0, 2.0], [2.0, 2.0, 2.0]];
@@ -553,7 +530,7 @@ fn a_chart_with_more_rows_than_its_count_is_charged() {
     };
     let assumed = crate::loss::SolidEdgeLossCode::IntersectionChartCountAssumed.note("");
     let charged = |bytes: &[u8]| {
-        let (ir, losses) = project_partition(bytes);
+        let (ir, losses) = crate::test_support::project_partition(bytes);
         assert_eq!(ir.geometry.procedural_curves.len(), 1);
         losses
             .iter()
@@ -593,7 +570,7 @@ fn a_chart_that_only_a_face_surface_names_keeps_its_construction() {
         let mut builder = chart_face(supports, &[[0.0, 2.0, 2.0], [1.0, 2.0, 2.0]]);
         surface(&mut builder);
         let bytes = crate::test_support::carrier_partition(builder.stream_body());
-        let (ir, losses) = project_partition(&bytes);
+        let (ir, losses) = crate::test_support::project_partition(&bytes);
         let geometry = ir.geometry;
         let reduced = crate::loss::SolidEdgeLossCode::IntersectionChartReduced.note("");
         assert_eq!(

@@ -781,12 +781,15 @@ pub(crate) fn project(
         return Ok(());
     }
     let has_structure = snapshot.stream(STRUCTURE_STREAM).is_some();
-    let structure = match snapshot.read(ctx, STRUCTURE_STREAM)? {
-        Some(view) => structure_flags(ctx, view.window())?,
-        None => None,
-    };
+    let structure = ctx
+        .run_part(|| match snapshot.read(ctx, STRUCTURE_STREAM)? {
+            Some(view) => structure_flags(ctx, view.window()),
+            None => Ok(None),
+        })?
+        .unwrap_or(None);
     let hidden = if structure.is_none() {
-        hidden_occurrences(ctx, snapshot, losses)?
+        ctx.run_part(|| hidden_occurrences(ctx, snapshot, losses))?
+            .unwrap_or(None)
     } else {
         None
     };

@@ -111,7 +111,8 @@ impl<'a> GeometryWorkBudget<'a> {
         Some(self.child_slice(limit))
     }
 
-    pub(crate) fn phase(&self, limit: usize) -> GeometryWorkBudget<'a> {
+    /// A budget of `limit` work units of its own. It shares the blend cache.
+    pub fn phase(&self, limit: usize) -> GeometryWorkBudget<'a> {
         self.over(WorkBudget::new(limit), Rc::clone(&self.blend_frame_cache))
     }
 

@@ -353,6 +353,27 @@ fn structure_list_with_a_truncated_node_states_nothing() {
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
 }
 
+#[test]
+fn a_structure_list_nested_past_the_depth_limit_keeps_the_occurrences() {
+    let limit = cadmpeg_core::decode::DecodePolicy::default()
+        .limits
+        .max_recursion_depth;
+    let mut item = structure_entry(SHOWN, 7, None);
+    for _ in 0..=limit {
+        item = structure_node(20, None, &[item]);
+    }
+    let result = pair(Some(structure_items(&[
+        item,
+        structure_entry(SHOWN, 22, None),
+    ])));
+    let occurrences = occurrences(&result);
+    assert_eq!(occurrences.len(), 2);
+    assert!(occurrences
+        .iter()
+        .all(|occurrence| occurrence.suppressed.is_none() && occurrence.visible.is_none()));
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
 fn member<'a>(name: &'a str, listed: &'a [u32], ids: &[u32]) -> MemberSpec<'a> {
     MemberSpec {
         name,
@@ -583,6 +604,21 @@ fn a_visibility_node_past_the_stream_states_no_visibility() {
         assert_eq!(visible_states(&result), [None; 3], "{words:x?}");
         assert_eq!(count(&result, "assembly.visibility-unread"), 1);
     }
+}
+
+#[test]
+fn a_visibility_node_nested_past_the_depth_limit_keeps_the_occurrences() {
+    let limit = cadmpeg_core::decode::DecodePolicy::default()
+        .limits
+        .max_recursion_depth;
+    let mut words = vec![1, 0x8000_0000, 0];
+    for _ in 0..=limit {
+        words.extend([1, 0x8000_0000, 20]);
+    }
+    words.push(0);
+    let result = three_with_visibility_words(&words);
+    assert_eq!(visible_states(&result), [None; 3]);
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
 }
 
 #[test]

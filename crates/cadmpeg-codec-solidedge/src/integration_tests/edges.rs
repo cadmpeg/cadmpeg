@@ -271,40 +271,13 @@ fn tolerant_edges_sample_construction_supports_in_model_parameters() {
     }
 }
 
-/// `partition` with each `(node, field)` set to a node index, followed by `nodes`.
-fn relinked(
-    mut partition: Vec<u8>,
-    fields: &[(u32, &str, u16)],
-    nodes: &cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
-) -> Vec<u8> {
-    let ranges: Vec<_> = {
-        let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-            .unwrap()
-            .unwrap();
-        fields
-            .iter()
-            .map(|(index, field, value)| {
-                let node = records.nodes().find(|node| node.index() == *index).unwrap();
-                (node.field_range(field).unwrap(), *value)
-            })
-            .collect()
-    };
-    for (range, value) in ranges {
-        partition[range].copy_from_slice(&value.to_be_bytes());
-    }
-    let terminator = 4;
-    partition.truncate(partition.len() - terminator);
-    partition.extend(nodes.plain_nodes());
-    partition
-}
-
 #[test]
 fn a_ring_edge_on_a_trimmed_circle_takes_its_vertex_at_the_low_limit() {
     use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
     let trimmed = |limits| {
         let mut nodes = XtNodes::new();
         nodes.trimmed_curve(20, 9, [[0.0; 3]; 2], limits);
-        decode_partition(relinked(
+        decode_partition(test_support::relinked(
             test_support::disc_partition(),
             &[(8, "curve", 20)],
             &nodes,
@@ -341,7 +314,7 @@ fn a_fin_curve_on_its_face_is_the_parameter_curve_of_the_coedge() {
             )
             .sp_curve(100, 10, 101)
             .trimmed_curve(103, 100, [[0.0; 3]; 2], [0.0, 0.5]);
-        let result = decode_partition(relinked(
+        let result = decode_partition(test_support::relinked(
             test_support::cube_partition(),
             &[(62, "curve", 103)],
             &nodes,

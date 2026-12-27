@@ -207,6 +207,7 @@ pub(crate) enum SolidEdgeLossCode {
     MaterialPropertyUnread,
     MaterialPropertyUntyped,
     EdgePcurveUnattached,
+    EdgePcurveUnchecked,
     IntersectionChartCountAssumed,
     IntersectionChartReduced,
     IntersectionSupportDropped,
@@ -974,6 +975,10 @@ impl SolidEdgeLossCode {
             ),
             Self::EdgePcurveUnattached => (
                 "edge.pcurve-unattached",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::EdgePcurveUnchecked => (
+                "edge.pcurve-unchecked",
                 LossTaxonomy::GeometryNotTransferred,
             ),
             Self::SurfaceUnresolved => ("surface.unresolved", LossTaxonomy::GeometryNotTransferred),

@@ -544,9 +544,15 @@ fn attach_cache(
     };
 
     if let Some((faces, error)) = &level.unread {
-        losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
-            "display cache level {label} has {faces} face record(s) that do not read: {error}"
-        )));
+        losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(if *faces == 0 {
+            format!(
+                "display cache level {label} keeps its faces, but its end does not read: {error}"
+            )
+        } else {
+            format!(
+                "display cache level {label} has {faces} face record(s) that do not read: {error}"
+            )
+        }));
     }
     if level.computed_normals > 0 {
         losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(

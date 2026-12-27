@@ -387,6 +387,7 @@ fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Op
     let missing: Vec<usize> = (0..vertices.len())
         .filter(|&index| vertices[index].normal.unit().is_none())
         .collect();
+    let mut first_of_strip = None;
     for &index in &missing {
         let normal = |first: usize| {
             let [a, b, c] = vertices.get(first..first.checked_add(3)?)? else {
@@ -399,11 +400,14 @@ fn compute_missing_normals(vertices: &mut [ShadedVertex<Point3, Vector3>]) -> Op
                 .scale(side)
                 .unit()
         };
-        vertices[index].normal = (0..=2)
+        let own = (0..=2)
             .rev()
             .filter_map(|back| index.checked_sub(back))
-            .chain(0..vertices.len())
-            .find_map(normal)?;
+            .find_map(normal);
+        if own.is_none() && first_of_strip.is_none() {
+            first_of_strip = Some((0..vertices.len()).find_map(normal)?);
+        }
+        vertices[index].normal = own.or(first_of_strip)?;
     }
     Some(missing.len())
 }
@@ -489,6 +493,9 @@ fn read_strips_into(
 fn read_f64(bytes: &[u8], at: usize) -> Result<f64, String> {
     View::f64_le_at(bytes, at).ok_or_else(|| format!("truncated f64 at {at}"))
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 pub(crate) struct SyntheticFace {

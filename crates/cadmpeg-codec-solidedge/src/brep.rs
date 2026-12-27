@@ -2355,11 +2355,12 @@ fn attach_fin_pcurves(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-    let budget = GeometryWorkBudget::from_context(ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+    let checks = GeometryWorkBudget::from_context(ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
     let fit = Some(ir.tolerances.linear.get());
     let mut pcurves = BTreeMap::new();
     let mut uses = BTreeMap::new();
     let mut unattached = 0_usize;
+    let mut unchecked = 0_usize;
     for (fin, (loop_index, edge)) in fins {
         let Some(stated) = nodes
             .get(fin)
@@ -2392,6 +2393,7 @@ fn attach_fin_pcurves(
                 let parameter_range = range.map(DirectedParameterRange::new).transpose().ok()?;
                 Some((surface, geometry, range, parameter_range))
             });
+        let check = checks.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
         let attached = match &pcurve {
             Some((surface, geometry, range, _)) => pcurve_matches_edge_range_with_index_and_budget(
                 &index,
@@ -2400,12 +2402,16 @@ fn attach_fin_pcurves(
                 geometry,
                 range.map(crate::sp_curve::ascending),
                 fit,
-                &budget,
+                &check,
             )?,
             None => false,
         };
         let Some((_, geometry, _, parameter_range)) = pcurve.filter(|_| attached) else {
-            unattached += 1;
+            if check.exhausted() {
+                unchecked += 1;
+            } else {
+                unattached += 1;
+            }
             continue;
         };
         let id = pcurve_id(stream, stated.index());
@@ -2434,6 +2440,11 @@ fn attach_fin_pcurves(
             "partition {stream} has {unattached} fins whose parameter curve is not stated: it lies on another surface than their face, its surface has no parameter map, or its ends miss the edge"
         )));
     }
+    if unchecked > 0 {
+        losses.push(SolidEdgeLossCode::EdgePcurveUnchecked.note(format!(
+            "partition {stream} has {unchecked} fins whose parameter curve is not stated: the surface of their face costs more to evaluate than one check admits"
+        )));
+    }
     Ok(())
 }
 
@@ -2456,6 +2467,50 @@ mod tests {
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
     use std::collections::BTreeMap;
     use std::ops::Range;
+
+    #[test]
+    fn a_costly_fin_check_takes_no_work_from_the_next_fin() {
+        const DEGREE: u16 = 1500;
+        let mut poles = Vec::new();
+        for column in 0..=DEGREE {
+            let x = f64::from(column) / f64::from(DEGREE);
+            poles.extend([[x, 0.0, 0.0], [x, 1.0, 0.0]]);
+        }
+        let ends: [f64; 2] = [0.0, 1.0];
+        let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
+        nodes
+            .nurbs_surface(
+                120,
+                130,
+                ([DEGREE, 1], [u32::from(DEGREE) + 1, 2]),
+                &poles,
+                [&ends, &ends],
+                [&[DEGREE + 1; 2], &[2, 2]],
+            )
+            .planar_nurbs_curve(101, 110, 1, &[[0.25, 0.0], [0.75, 0.0]], &ends, &[2, 2])
+            .sp_curve(100, 120, 101)
+            .planar_nurbs_curve(141, 150, 1, &[[0.0, 0.0], [0.002, 0.0]], &ends, &[2, 2])
+            .sp_curve(140, 11, 141);
+        let (ir, losses) = crate::test_support::project_partition(&crate::test_support::relinked(
+            crate::test_support::cube_partition(),
+            &[(4, "surface", 120), (62, "curve", 100), (66, "curve", 140)],
+            &nodes,
+        ));
+        let attached: Vec<_> = ir
+            .geometry
+            .coedges
+            .iter()
+            .filter(|coedge| !coedge.pcurves.is_empty())
+            .map(|coedge| coedge.id.clone())
+            .collect();
+        assert_eq!(attached, [super::coedge_id(0, 66)]);
+        let charged = |code: SolidEdgeLossCode| {
+            let code = code.note("").code;
+            losses.iter().filter(|loss| loss.code == code).count()
+        };
+        assert_eq!(charged(SolidEdgeLossCode::EdgePcurveUnchecked), 1);
+        assert_eq!(charged(SolidEdgeLossCode::EdgePcurveUnattached), 0);
+    }
 
     fn synthetic_polyline(points: &[[f64; 3]]) -> CurveGeometry {
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};

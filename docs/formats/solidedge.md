@@ -3533,7 +3533,9 @@ interval along the fin. The curve must reach the ends of the edge within the
 tolerance of the edge or of its vertices, or the document linear resolution. A
 fin whose curve lies on another surface or misses the ends of the edge states no
 parameter curve, nor does a fin on a surface without a parameter map, such as a
-blend. The loss `edge.pcurve-unattached` counts these fins.
+blend. The loss `edge.pcurve-unattached` counts these fins. Each check has a work
+limit of its own. The loss `edge.pcurve-unchecked` counts the fins whose check
+reaches the limit.
 
 The reader transfers analytic planes, cylinders, cones, spheres and tori,
 and B-surfaces through the shared Parasolid geometry reader. It also transfers

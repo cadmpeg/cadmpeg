@@ -610,7 +610,7 @@ fn a_flange_with_a_sharp_bend_states_the_radius_zero() {
 fn an_edge_object_with_a_lost_record_gives_no_offset_width() {
     let result = decode(&[FlangeSpec {
         extent: 138.0,
-        unread_edge_records: 1,
+        lost_edge_records: 1,
         ..FlangeSpec::default()
     }]);
     assert!(flange(&result, 0).width.is_none());

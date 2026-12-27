@@ -695,8 +695,8 @@ fn extrude(
     })
 }
 
-/// Whether an extrusion with the side value `side` runs against the profile
-/// normal, and whether it runs to both sides (§6.2).
+/// Whether an extent with the side value `side` runs against the profile normal,
+/// and whether it runs to both sides (§6.2).
 pub(crate) fn profile_side(side: f64) -> Result<(bool, bool), String> {
     let (against, both) = (is(side, SIDE_AGAINST), is(side, SIDE_BOTH));
     if !against && !both && !is(side, SIDE_ALONG) {
@@ -848,7 +848,8 @@ fn revolve(
     if angle <= 0.0 || angle > std::f64::consts::TAU + EPS_FULL_TURN {
         return Err(format!("the sweep angle {angle} is not in (0, 2*pi]"));
     }
-    let (span, sense_assumed) = if is(side, SIDE_BOTH) {
+    let (against, both) = profile_side(side)?;
+    let (span, sense_assumed) = if both {
         let total = Dimension::Literal(
             Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
         );
@@ -860,13 +861,7 @@ fn revolve(
             Err(_) if full_turn => (towards_normal(&axis, profile, true)?, true),
             Err(reason) => return Err(reason),
         };
-        let sign = if is(side, SIDE_ALONG) {
-            towards
-        } else if is(side, SIDE_AGAINST) {
-            -towards
-        } else {
-            return Err(format!("the side value {side} is not 1, 2 or 3"));
-        };
+        let sign = if against { -towards } else { towards };
         let turn = Dimension::Literal(
             Angle::new(sign * angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
         );
