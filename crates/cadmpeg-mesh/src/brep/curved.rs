@@ -67,7 +67,7 @@ const MIN_PATCH: usize = 3;
 const LARGE_PATCH: usize = 8;
 
 /// Most vertices that a fit reads.
-const FIT_SAMPLES: usize = 400;
+const FIT_SAMPLES: usize = 150;
 
 const GROWTH_ROUNDS: usize = 6;
 
@@ -461,7 +461,7 @@ impl<'a> Curved<'a> {
                             best = Some(patch);
                         }
                         if exact {
-                            break;
+                            return best;
                         }
                     }
                 }
