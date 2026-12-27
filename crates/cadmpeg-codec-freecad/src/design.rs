@@ -9,6 +9,7 @@ use crate::type_names::is_primitive;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::graph::{closing_edges, cycles, dependency_order};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -2350,10 +2351,10 @@ fn mirrors(loci: &[SketchLocus], entities: &EntityIndex<'_>) -> bool {
 }
 
 fn has_stored_text(ctx: &DecodeContext<'_>, metadata: &str) -> Result<bool, CodecError> {
-    let metadata = match ctx.parse_json_value(metadata, "fcstd constraint text metadata parse") {
-        Ok(metadata) => metadata,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(false),
+    let Some(metadata) =
+        readable(ctx.parse_json_value(metadata, "fcstd constraint text metadata parse"))?
+    else {
+        return Ok(false);
     };
     Ok(metadata
         .get("text")
@@ -2444,12 +2445,8 @@ fn builtin_reference_usage(
     let Some(property) = property(properties, "Constraints") else {
         return Ok((false, false, false));
     };
-    let xml = match ctx.parse_xml(property.xml.text(), "FreeCAD XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok((false, false, false));
-        }
+    let Some(xml) = readable(ctx.parse_xml(property.xml.text(), "FreeCAD XML tree"))? else {
+        return Ok((false, false, false));
     };
     let mut horizontal = false;
     let mut vertical = false;
@@ -4064,10 +4061,10 @@ fn direct_root<T>(
     expected_tag: &str,
     use_root: impl FnOnce(roxmltree::Node<'_, '_>) -> T,
 ) -> Result<Option<T>, CodecError> {
-    let document = match ctx.parse_xml(property.xml.text(), "FreeCAD direct property XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(document) =
+        readable(ctx.parse_xml(property.xml.text(), "FreeCAD direct property XML tree"))?
+    else {
+        return Ok(None);
     };
     let mut roots = document
         .root_element()
@@ -4114,12 +4111,8 @@ fn enumeration_label(
     if property.type_name != "App::PropertyEnumeration" {
         return Ok(None);
     }
-    let document = match ctx.parse_xml(property.xml.text(), "FreeCAD XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
-        }
+    let Some(document) = readable(ctx.parse_xml(property.xml.text(), "FreeCAD XML tree"))? else {
+        return Ok(None);
     };
     Ok(crate::enumeration::read(document.root_element())
         .ok()

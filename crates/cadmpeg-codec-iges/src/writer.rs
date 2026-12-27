@@ -1221,7 +1221,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
         .filter(|body| body.kind == BodyKind::Wire)
     {
         named(body.id.as_str(), || {
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             if regions.is_empty() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES wire body {} has no region",
@@ -1233,7 +1233,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
             let mut edge_ids = BTreeSet::new();
             let mut vertex_owners = BTreeMap::new();
             for region in regions {
-                let region_shells = complete_shells(ir, region)?;
+                let region_shells = complete_shells(index, region)?;
                 if region_shells.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES wire region {} has no shell",
@@ -1523,19 +1523,28 @@ fn ensure_version_support(
     Ok(())
 }
 
-fn complete_shells<'r>(ir: &CadIr, region: &'r Region) -> Result<&'r [ShellId], CodecError> {
-    ir.geometry.complete_shells(region).ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "IGES writer does not write region {}, which does not state every shell or face",
-            region.id
-        ))
-    })
+fn complete_shells<'ir>(
+    index: &TopologyIndex<'ir>,
+    region: &'ir Region,
+) -> Result<&'ir [ShellId], CodecError> {
+    index
+        .model
+        .child_lists()
+        .complete_shells(region)
+        .ok_or_else(|| {
+            CodecError::NotImplemented(format!(
+                "IGES writer does not write region {}, which does not state every shell or face",
+                region.id
+            ))
+        })
 }
 
-fn complete_regions<'r>(ir: &'r CadIr, body: &BodyId) -> Result<Vec<&'r Region>, CodecError> {
-    ir.geometry
+fn complete_regions<'a, 'ir>(
+    index: &'a TopologyIndex<'ir>,
+    body: &BodyId,
+) -> Result<&'a [&'ir Region], CodecError> {
+    (index.model.child_lists())
         .complete_body_regions(body)
-        .map(Iterator::collect)
         .ok_or_else(|| {
             CodecError::NotImplemented(format!(
                 "IGES writer does not write body {body}, which does not state every region"
@@ -1875,7 +1884,7 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             }
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             let [region] = regions[..] else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES B-rep writer requires one region per body ({})",
@@ -1883,7 +1892,7 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             };
-            let region_shells = complete_shells(ir, region)?;
+            let region_shells = complete_shells(index, region)?;
             if region_shells.is_empty() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is not a nonempty region of body {}",
@@ -2170,16 +2179,12 @@ fn validate_brep_topology<'a>(
         .iter()
         .filter(|region| supported_body_ids.contains(&region.body))
         .count();
-    let supported_shell_count = ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|shell| {
-            ir.geometry.regions.iter().any(|region| {
-                supported_body_ids.contains(&region.body)
-                    && region.stated_shells().any(|listed| listed == &shell.id)
-            })
-        })
+    let listed_shells = (ir.geometry.regions.iter())
+        .filter(|region| supported_body_ids.contains(&region.body))
+        .flat_map(Region::stated_shells)
+        .collect::<std::collections::BTreeSet<_>>();
+    let supported_shell_count = (ir.geometry.shells.iter())
+        .filter(|shell| listed_shells.contains(&shell.id))
         .count();
     if owned_regions.len() != supported_region_count
         || owned_shells.len() != supported_shell_count
@@ -2498,7 +2503,7 @@ fn brep_entities(
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!("IGES body {body_id} has no region"))
                 })?;
-            let shells = complete_shells(ir, region)?
+            let shells = complete_shells(index, region)?
                 .iter()
                 .map(|shell_id| {
                     index.shells.get(shell_id.as_str()).copied().ok_or_else(|| {
@@ -2893,7 +2898,7 @@ fn brep_entities(
             }
             if body.kind == BodyKind::Solid {
                 let (exterior_shell, void_shells) =
-                    solid_shell_roles(region, complete_shells(ir, region)?)?;
+                    solid_shell_roles(region, complete_shells(index, region)?)?;
                 let mut parameters = format!(
                     "{},1,{}",
                     reference_marker(shell_indices[exterior_shell.as_str()]),
@@ -3908,15 +3913,15 @@ fn validate_trimmed_sheet_topology<'a>(
             continue;
         }
         named(body.id.as_str(), || {
-            let regions = complete_regions(ir, &body.id)?;
-            let ([region], BodyKind::Sheet) = (&regions[..], body.kind) else {
+            let regions = complete_regions(index, &body.id)?;
+            let ([region], BodyKind::Sheet) = (regions, body.kind) else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES semantic writer only encodes single-face sheet body {}",
                     body.id
                 ))
                 .into());
             };
-            let [shell_id] = complete_shells(ir, region)? else {
+            let [shell_id] = complete_shells(index, region)? else {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is not owned by body {} with one shell",
                     region.id, body.id

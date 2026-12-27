@@ -1136,6 +1136,28 @@ pub(in crate::families) fn a5_rolling_curve_on_construction_radius(
         .find(|jet| jet.extended_v_end.is_none())
 }
 
+pub(in crate::families) fn a5_rolling_curve_from_record_in_sources(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    record: &ConsolidatedRecord,
+    owned: bool,
+    construction_radius: Option<f64>,
+) -> Option<A5FreeformCurve> {
+    if record.family() != ConsolidatedFamily::A || record.class() != 0x32 {
+        return None;
+    }
+    let payload = record.payload_bytes(data, sources)?;
+    let check_header = data.get(record.byte_offset()) == Some(&0xa5);
+    parse_a5_curve_payload(
+        &payload,
+        record.byte_offset(),
+        record.header_token(),
+        check_header,
+        owned,
+        construction_radius,
+    )
+}
+
 fn a5_rolling_curves<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
@@ -1152,13 +1174,28 @@ fn parse_a5_curve(
     owned: bool,
     construction_radius: Option<f64>,
 ) -> Option<A5FreeformCurve> {
-    let ConsolidatedFrame {
-        pos,
-        payload,
-        end,
-        header_token,
-    } = frame;
-    data.get(frame.payload..frame.end)?;
+    let check_header = data.get(frame.pos) == Some(&0xa5);
+    parse_a5_curve_payload(
+        data.get(frame.payload..frame.end)?,
+        frame.pos,
+        frame.header_token,
+        check_header,
+        owned,
+        construction_radius,
+    )
+}
+
+fn parse_a5_curve_payload(
+    data: &[u8],
+    source_pos: usize,
+    header_token: u32,
+    check_header: bool,
+    owned: bool,
+    construction_radius: Option<f64>,
+) -> Option<A5FreeformCurve> {
+    let pos = source_pos;
+    let payload = 0;
+    let end = data.len();
 
     let A5CurveLayout {
         count,
@@ -1168,7 +1205,7 @@ fn parse_a5_curve(
         chart_v_end: (chart_v_end, extended_v_end),
         tail_flag_inferred,
     } = (|| {
-        if data.get(pos) == Some(&0xa5) {
+        if check_header {
             let header_byte = u8::try_from(header_token).ok()?;
             a5_int(header_byte)?;
         }

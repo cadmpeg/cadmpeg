@@ -279,49 +279,6 @@ region and shell projection when the explicit relationship is unusable, or
 represents the incidence grouping as inferred topology that cannot be mistaken
 for the serialized Brep regions.
 
-### WR-01. Unspecified loop role selected from neutral list order
-
-**Question.** Which Rhino loop type can the writer emit for a neutral loop whose
-`boundary_role` is `Unspecified`?
-
-**Known.** Rhino Brep loop types distinguish outer, inner, slit,
-curve-on-surface, and point-on-surface loops. `rhino_3dm.md` §15 states that an
-unspecified neutral role makes the first loop of a face outer and all remaining
-loops inner. `crates/cadmpeg-codec-rhino/src/writer.rs:2776-2783` implements
-that rule in `brep_loop_type`, called with `first_on_face` at
-`crates/cadmpeg-codec-rhino/src/writer.rs:2679`. List position alone establishes the distinction.
-
-**Need.** Neutral loop order is traversal order, not an outer-boundary
-declaration. The writer therefore creates Rhino topology semantics from list
-position. The answer requires explicit representable boundary roles, or derives
-the roles through a stated geometric containment result with an explicit
-inference status. It must not silently classify the first loop as outer.
-
-### LY-01. Duplicate layer identity rewritten during decode
-
-**Question.** What neutral identity and archive index can a later layer retain
-when its UUID or integer layer index duplicates an earlier layer record?
-
-**Known.** `crates/cadmpeg-codec-rhino/src/settings.rs:2716-2720` keeps every
-typed layer but assigns archive-identity ownership of a duplicate UUID to the
-first serialized record. `crates/cadmpeg-codec-rhino/src/settings.rs:2789-2795`
-keeps each duplicate integer index as serialized and reports
-`duplicate layer index {index} occurs {count} times; raw indexes preserved
-and object bindings withheld`. `LayerRecord` at
-`crates/cadmpeg-codec-rhino/src/settings.rs:773-778` documents that the
-serialized archive layer index passes through duplicate handling unsynthesized
-and source identity uses the record range instead. An object whose layer index
-is ambiguous remains layer-unbound at
-`crates/cadmpeg-codec-rhino/src/objects.rs:1629-1637`. A
-duplicate-resolution loss reports the collision.
-
-**Need.** Preserved duplicates do not give the later record a distinct source
-identity: first-record UUID ownership leaves the later record without archive
-identity, and a duplicated integer index withholds each ambiguous object
-binding. The answer preserves each
-serialized identity and represents the collision explicitly, or withholds the
-ambiguous archive-reference binding without manufacturing a replacement index.
-
 ### QA-15. Error-severity decode losses do not fail `cadmpeg check`
 
 **Question.** Can `cadmpeg check` return success when decoding reports an
@@ -373,23 +330,6 @@ so it is not confined to V1 framing.
 pcurve/surface consistency before commit. A failing candidate must remain
 opaque or retain only independently valid carriers; a successful decode must
 pass the same geometric checks used by `cadmpeg check`.
-
-### TP-02. Legacy Breps emit equal senses in two-member radial rings
-
-**Question.** Which orientation relation must the two coedges of a shared V1
-edge have in neutral topology?
-
-**Known.** `LegacyBrepReader` in `legacy.rs` reads the V1 trims, and
-`decode::stage_brep` builds their coedges and radial rings.
-Final validation at `validate/topology/graphs.rs:174` reports
-`two-member radial ring has equal coedge senses` when both incident coedges
-carry the same sense. The condition occurs across many decoded V1 Breps and
-produces thousands of warnings, rather than an isolated degenerate edge.
-
-**Need.** Establish whether the V1 trim-reversal mapping or the neutral
-validator's sense invariant is wrong, then make the decoder and invariant
-agree. Add a two-face shared-edge witness that checks face reversal, trim
-reversal, coedge sense, and radial order together.
 
 ### OF-01. V1 settings records with no typed reading
 
@@ -549,42 +489,6 @@ these incremental-admission changes.
 full-model fallback on shared-reference candidates or batch candidates before
 commit, and add a scaling benchmark that varies accumulated entity count and
 object count with a regression ceiling.
-
-### DR-4065A. Post-2006 `ON_Mesh` and `ON_Layer` fields omitted without a writer-version stamp
-
-**Question.** How can a decoder distinguish the presence of post-2006
-`ON_Mesh` tail fields (mapping tag, n-gons, double vertices) and `ON_Layer`
-parent-link/expanded fields when an archive omits the writer-version stamp?
-
-**Known.** When `writer_version` is absent (`None`), `mesh.rs:452` drops
-trailing post-2006 bytes and `settings.rs:2427` skips reading the layer parent
-link and expanded state, each charging `source.writer-stamp-unverified`. The
-archive minor version alone does not gate those fields.
-
-**Need.** Compare stamped and unstamped archives across the same minor versions
-to verify whether minor-gated framing alone safely distinguishes the present
-fields from older layouts without relying on the writer-version stamp.
-
-### DR-4065B. Unresolved material and parent color sources
-
-**Question.** How should the decoder resolve `ColorSource::Material` and
-`ColorSource::Parent` for a definition member when building neutral object
-colors?
-
-**Known.** OpenNURBS defines both rules: `ON::color_from_material` uses the
-diffuse color of the object's render material selected via `MaterialSource`
-(`opennurbs_3dm_attributes.h:146-148`); `ON::color_from_parent` copies the
-parent attributes' color source and color, and when the parent uses
-`ON::color_from_layer` with a valid parent layer index uses the parent layer's
-per-viewport color (`opennurbs_3dm_attributes.cpp:2508-2523`). `objects.rs`
-does not have the render-material table or parent instance-reference
-attributes at attribute-resolution time, so it leaves the object color
-unresolved and emits `container.scan-diagnostic`.
-
-**Need.** Pass the resolved material-table diffuse colors and parent
-instance-reference attributes into object-color resolution (or keep them
-explicitly unresolved when a definition member is inspected outside an
-instance placement).
 
 ### AN-4065. Dimension style overrides retained without application
 
