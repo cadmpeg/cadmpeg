@@ -271,6 +271,7 @@ impl<T: Serialize> Serialize for NumericPayload<T> {
 }
 
 impl<T> NumericPayload<T> {
+    #[cfg(test)]
     pub(crate) fn array(dimensions: Vec<u32>, runs: Vec<NumericRun<T>>) -> Option<Self> {
         numeric_array::NumericArray::try_new(dimensions, runs)
             .ok()

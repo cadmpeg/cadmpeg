@@ -1508,7 +1508,7 @@ fn variable_table(
 ) -> Option<FeatureVariableTable> {
     let payload = payload.get(..end)?;
     let table = find_bytes(payload, b"var_arr\0", start, end)?;
-    let mut cursor = table + b"var_arr\0".len();
+    let cursor = table + b"var_arr\0".len();
     let (declared_count, Some((row_class, _)), mut cursor) =
         array_count_and_entity_ref(payload, cursor)?
     else {
@@ -1544,6 +1544,7 @@ fn variable_table(
     })
 }
 
+#[derive(Clone, Copy)]
 enum VariableTableMode<'a> {
     Named,
     Positional(&'a [u8]),
@@ -3234,6 +3235,7 @@ fn finite_point([u, v]: [Option<f64>; 2]) -> Option<FinitePoint2> {
     FinitePoint2::new(Point2::new(u?, v?))
 }
 
+#[cfg(test)]
 fn trim_vertex_corner(
     entity_ids: &[u32],
     segments: Option<&FeatureSegmentTable>,
@@ -3314,7 +3316,7 @@ fn trim_vertex_corner_with(
     }
     let mut carriers = Vec::new();
     for segment in incident {
-        let carrier = trim_carrier(segment, &points, variables)?;
+        let carrier = trim_carrier(segment, points, variables)?;
         carriers.push(carrier);
     }
     corner(&carriers)
@@ -5702,8 +5704,7 @@ fn saved_circular_entities(
                 cache,
                 saved_radius_scalar,
             )
-            .map(|(values, _)| values)
-            .unwrap_or([None])[0];
+            .map_or([None], |(values, _)| values)[0];
             if kind == "arc" {
                 let positional = saved_positional_generated_entities(
                     payload,
