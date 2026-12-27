@@ -34,11 +34,10 @@ fn insert_test_procedural_surface(
     owner: &SurfaceId,
     procedural: ProceduralSurface,
 ) {
-    ir.geometry.surfaces.push(Surface {
-        id: owner.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        owner.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
     ir.geometry
         .add_procedural_surface(owner, procedural)
         .unwrap();
@@ -85,9 +84,9 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
     let mut geometry = Topology::default();
     let cylinder_surface = mint::<SurfaceId>("test:model:entity#blind-cylinder-surface");
     let cap_surface = mint::<SurfaceId>("test:model:entity#blind-cap-surface");
-    geometry.surfaces.push(Surface {
-        id: cylinder_surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    geometry.surfaces.push(Surface::new(
+        cylinder_surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -96,11 +95,10 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    geometry.surfaces.push(Surface {
-        id: cap_surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ));
+    geometry.surfaces.push(Surface::new(
+        cap_surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 3.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -108,8 +106,7 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let (entry_loop, cylinder_cap_loop, cap_face_loop) = {
         let mut add_circle_loop =
             |loop_name: &str, edge_name: &str, center: Point3, radius: f64| {
@@ -120,10 +117,9 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                 let curve_id = CurveId::mint(format!("test:model:entity#{edge_name}-curve"))
                     .expect("identity grammar");
                 if !geometry.edges.iter().any(|edge| edge.id == edge_id) {
-                    geometry.curves.push(Curve {
-                        parameter_range: None,
-                        id: curve_id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    geometry.curves.push(Curve::new(
+                        curve_id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                                 center,
                                 Vector3::new(0.0, 0.0, 1.0),
@@ -132,29 +128,27 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
                             )
                             .unwrap(),
                         )),
-                        source_object: None,
-                    });
+                    ));
                     geometry.edges.push(Edge {
-                        id: edge_id.clone(),
-                        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
                         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                             mint::<VertexId>("test:model:entity#vertex"),
                             mint::<VertexId>("test:model:entity#vertex"),
                         )),
-                        tolerance: None,
+                        ..Edge::new(
+                            edge_id.clone(),
+                            cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
+                        )
                     });
                 }
                 let coedge_id = CoedgeId::mint(format!("test:model:entity#{loop_name}-coedge"))
                     .expect("identity grammar");
-                geometry.coedges.push(Coedge {
-                    id: coedge_id.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: edge_id,
-                    radial_next: coedge_id,
-                    sense: Sense::Forward,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                geometry.coedges.push(Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    edge_id,
+                    coedge_id,
+                    Sense::Forward,
+                ));
                 loop_id
             };
         (
@@ -180,36 +174,24 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
     };
     let cylinder_face = mint::<FaceId>("test:model:entity#blind-cylinder-face");
     let cap_face = mint::<FaceId>("test:model:entity#blind-cap-face");
-    geometry.faces.push(Face {
-        id: cylinder_face.clone(),
-        shell: mint::<ShellId>("test:model:entity#blind-shell"),
-        surface: cylinder_surface,
-        sense: Sense::Reversed,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![entry_loop, cylinder_cap_loop]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    geometry.faces.push(Face {
-        id: cap_face.clone(),
-        shell: mint::<ShellId>("test:model:entity#blind-shell"),
-        surface: cap_surface,
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![cap_face_loop]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    geometry.faces.push(Face::new(
+        cylinder_face.clone(),
+        mint::<ShellId>("test:model:entity#blind-shell"),
+        cylinder_surface,
+        Sense::Reversed,
+        cadmpeg_ir::topology::FaceLoops::unspecified(vec![entry_loop, cylinder_cap_loop]),
+    ));
+    geometry.faces.push(Face::new(
+        cap_face.clone(),
+        mint::<ShellId>("test:model:entity#blind-shell"),
+        cap_surface,
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(vec![cap_face_loop]),
+    ));
     let body = mint::<BodyId>("test:model:entity#blind-body");
-    geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Solid));
     geometry.regions.push(Region::new(
         mint::<RegionId>("test:model:entity#blind-region"),
         body.clone(),
@@ -301,18 +283,15 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         )
         .is_none());
         let mut duplicate_cap = ir.clone();
-        duplicate_cap.geometry.faces.push(Face {
-            id: mint::<FaceId>("test:model:entity#blind-duplicate-cap-face"),
-            shell: mint::<ShellId>("test:model:entity#blind-shell"),
-            surface: mint::<SurfaceId>("test:model:entity#blind-cap-surface"),
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![mint::<LoopId>(
+        duplicate_cap.geometry.faces.push(Face::new(
+            mint::<FaceId>("test:model:entity#blind-duplicate-cap-face"),
+            mint::<ShellId>("test:model:entity#blind-shell"),
+            mint::<SurfaceId>("test:model:entity#blind-cap-surface"),
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(vec![mint::<LoopId>(
                 "test:model:entity#blind-cap-face-loop",
             )]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         assert!(blind_hole_body_projection(
             &HoleGeometry::new(&duplicate_cap),
             std::slice::from_ref(&operation),
@@ -397,10 +376,9 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 let coedge_id = CoedgeId::mint(format!("test:model:entity#{name}-coedge"))
                     .expect("identity grammar");
                 if !geometry.edges.iter().any(|edge| edge.id == edge_id) {
-                    geometry.curves.push(Curve {
-                        parameter_range: None,
-                        id: curve_id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    geometry.curves.push(Curve::new(
+                        curve_id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                                 center,
                                 Vector3::new(0.0, 0.0, 1.0),
@@ -409,45 +387,40 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                             )
                             .unwrap(),
                         )),
-                        source_object: None,
-                    });
+                    ));
                     geometry.edges.push(Edge {
-                        id: edge_id.clone(),
-                        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
                         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                             mint::<VertexId>("test:model:entity#vertex"),
                             mint::<VertexId>("test:model:entity#vertex"),
                         )),
-                        tolerance: None,
+                        ..Edge::new(
+                            edge_id.clone(),
+                            cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
+                        )
                     });
                 }
-                geometry.coedges.push(Coedge {
-                    id: coedge_id.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: edge_id,
-                    radial_next: coedge_id,
-                    sense: Sense::Forward,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                geometry.coedges.push(Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    edge_id,
+                    coedge_id,
+                    Sense::Forward,
+                ));
                 loop_id
             };
         let mut add_face = |id: &str, surface: SurfaceId, sense: Sense, loops: Vec<LoopId>| {
-            geometry.faces.push(Face {
-                id: FaceId::mint(format!("test:model:entity#{id}")).expect("identity grammar"),
-                shell: mint::<ShellId>("test:model:entity#shell"),
+            geometry.faces.push(Face::new(
+                FaceId::mint(format!("test:model:entity#{id}")).expect("identity grammar"),
+                mint::<ShellId>("test:model:entity#shell"),
                 surface,
                 sense,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(loops),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+                cadmpeg_ir::topology::FaceLoops::unspecified(loops),
+            ));
         };
         let bore_surface = mint::<SurfaceId>("test:model:entity#bore-surface");
-        geometry.surfaces.push(Surface {
-            id: bore_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        geometry.surfaces.push(Surface::new(
+            bore_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -456,8 +429,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let bore_loops = vec![
             add_circle_loop("bore-entry", None, Point3::new(0.0, 0.0, 0.0), 2.0),
             add_circle_loop(
@@ -470,9 +442,9 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         add_face("bore-face", bore_surface, Sense::Reversed, bore_loops);
 
         let counterbore_surface = mint::<SurfaceId>("test:model:entity#counterbore-surface");
-        geometry.surfaces.push(Surface {
-            id: counterbore_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        geometry.surfaces.push(Surface::new(
+            counterbore_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                     Point3::new(0.0, 0.0, 10.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -481,8 +453,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let counterbore_loops = vec![
             add_circle_loop(
                 "counterbore-shoulder",
@@ -500,9 +471,9 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         );
 
         let shoulder_surface = mint::<SurfaceId>("test:model:entity#shoulder-surface");
-        geometry.surfaces.push(Surface {
-            id: shoulder_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        geometry.surfaces.push(Surface::new(
+            shoulder_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 10.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -510,8 +481,7 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let shoulder_loops = vec![
             add_circle_loop(
                 "shoulder-inner",
@@ -534,15 +504,9 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
         );
 
         let body = mint::<BodyId>("test:model:entity#body");
-        geometry.bodies.push(Body {
-            id: body.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        geometry
+            .bodies
+            .push(Body::new(body.clone(), BodyKind::Solid));
         geometry.regions.push(Region::new(
             mint::<RegionId>("test:model:entity#region"),
             body.clone(),
@@ -1049,24 +1013,12 @@ fn solid_body_index_uses_last_record_wins_for_duplicate_topology_ids() {
     let new_surface = mint::<SurfaceId>("test:model:entity#surface-new");
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    ir.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Sheet));
+    ir.geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Solid));
     ir.geometry
         .regions
         .push(Region::new(region.clone(), other_body, vec![shell.clone()]));
@@ -1081,26 +1033,20 @@ fn solid_body_index_uses_last_record_wins_for_duplicate_topology_ids() {
     ir.geometry
         .shells
         .push(Shell::new(shell.clone(), region.clone()));
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: shell.clone(),
-        surface: old_surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: shell.clone(),
-        surface: new_surface.clone(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
+        shell.clone(),
+        old_surface,
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
+        shell.clone(),
+        new_surface.clone(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
 
     let faces = SolidBodyIndex::new(&ir)
         .connected_solid_body_faces(&body)

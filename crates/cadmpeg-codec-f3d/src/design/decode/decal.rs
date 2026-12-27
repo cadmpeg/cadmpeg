@@ -146,10 +146,7 @@ fn placement_type_version(
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<u32> {
     let row = class_types.get(&class_tag.parse().ok()?)?;
-    row.type_guid
-        .as_str()
-        .eq_ignore_ascii_case(PLACEMENT_TYPE)
-        .then_some(row.version)
+    row.is_type(PLACEMENT_TYPE).then_some(row.version)
 }
 
 fn decal_reference(bytes: &[u8], at: usize, typed: bool, type_guid: &str) -> Option<u32> {

@@ -8,7 +8,7 @@ use cadmpeg_core::decode::DecodeContext;
 
 use crate::parse::ParseError;
 
-pub(crate) fn decode_payload(
+pub(super) fn decode_payload(
     input: &[u8],
     payload: &Range<usize>,
     ctx: &DecodeContext<'_>,

@@ -928,7 +928,14 @@ pub(crate) fn project(
             unlinked_faces += 1;
         }
         if name.is_some() || native.is_some() {
-            entries.insert(EntityRef::Face(face_id.clone()), NameEntry { name, native });
+            entries.insert(
+                EntityRef::Face(face_id.clone()),
+                NameEntry {
+                    name,
+                    native,
+                    ..NameEntry::new()
+                },
+            );
         }
     }
     for edge_id in &surviving_edges {
@@ -936,8 +943,8 @@ pub(crate) fn project(
             entries.insert(
                 EntityRef::Edge(edge_id.clone()),
                 NameEntry {
-                    name: None,
                     native: Some(native),
+                    ..NameEntry::new()
                 },
             );
         }
@@ -947,8 +954,8 @@ pub(crate) fn project(
             entries.insert(
                 EntityRef::Vertex(vertex_id.clone()),
                 NameEntry {
-                    name: None,
                     native: Some(native),
+                    ..NameEntry::new()
                 },
             );
         }

@@ -85,43 +85,31 @@ pub(super) fn project(
     for block in &reads.blocks {
         ctx.charge_entities(1, "project Inventor v11 sketch block")?;
         ir.design.sketches.push(Sketch {
-            loops: Vec::new(),
-            id: block.id.clone(),
-            owner: block.owner.clone(),
-            name: None,
-            plane: SketchPlane::Block,
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(block.native_ref.clone()),
+            ..Sketch::new(
+                block.id.clone(),
+                block.owner.clone(),
+                SketchPlane::Block,
+                SketchSolve::new(EvaluationStatus::Current),
+            )
         });
         members.project(ctx, ir, &block.id, &block.constraints, &mut losses)?;
     }
     for instance in &reads.block_instances {
         ctx.charge_entities(1, "project Inventor v11 sketch block instance")?;
         ir.design.sketch_entities.push(SketchEntity {
-            id: instance.id.clone(),
-            sketch: instance.sketch.clone(),
-            definition: EntityDefinition::Defined {
-                form: Box::new(EntityForm::BlockInstance(BlockInstance {
-                    block: instance.block.clone(),
-                    angle: None,
-                    scale: None,
-                    placement: Some(instance.placement),
-                })),
-                solved: None,
-            },
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(instance.native_ref.clone()),
+            ..SketchEntity::new(
+                instance.id.clone(),
+                instance.sketch.clone(),
+                EntityDefinition::Defined {
+                    form: Box::new(EntityForm::BlockInstance(BlockInstance {
+                        placement: Some(instance.placement),
+                        ..BlockInstance::new(instance.block.clone())
+                    })),
+                    solved: None,
+                },
+            )
         });
     }
     for (source, partial) in reads
@@ -160,39 +148,31 @@ pub(super) fn project(
             );
         }
         ir.design.sketches.push(Sketch {
-            loops: Vec::new(),
-            id: source.id.clone(),
-            owner: source.owner.clone(),
             name: source.name.clone(),
-            plane: SketchPlane::Placed(Box::new(Construction {
-                inputs: vec![ConstructionInput {
-                    role: None,
-                    reference: Some(InputReference::Picks(Selection {
-                        at: if node.placed {
-                            Anchor::Input
-                        } else {
-                            Anchor::Current
-                        },
-                        picks: Picks::Unread,
-                        native: None,
-                    })),
-                    value: None,
-                    reversed: None,
-                }],
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: frame,
-                resolved_in: BTreeMap::default(),
-            })),
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref: source.native_ref.clone().and_then(native_record_id),
+            ..Sketch::new(
+                source.id.clone(),
+                source.owner.clone(),
+                SketchPlane::Placed(Box::new(Construction {
+                    inputs: vec![ConstructionInput {
+                        reference: Some(InputReference::Picks(Selection::new(
+                            if node.placed {
+                                Anchor::Input
+                            } else {
+                                Anchor::Current
+                            },
+                            Picks::Unread,
+                        ))),
+                        ..ConstructionInput::new()
+                    }],
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: frame,
+                    resolved_in: BTreeMap::default(),
+                })),
+                SketchSolve::new(EvaluationStatus::Current),
+            )
         });
         target.definition.operation = FeatureOperation::Sketch(source.id.clone());
         if partial {
@@ -251,13 +231,11 @@ impl Members<'_> {
                     .and_then(|native| self.projected_edges.get(native))
                 {
                     Some(edge) => EntityDefinition::Defined {
-                        form: Box::new(EntityForm::Derived(Box::new(Derivation {
-                            mode: DerivationMode::Project,
-                            source: super::operations::projected_source(*edge)
+                        form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
+                            DerivationMode::Project,
+                            super::operations::projected_source(*edge)
                                 .map_err(CodecError::malformed)?,
-                            piece: None,
-                            link: None,
-                        }))),
+                        )))),
                         solved: Some(curve.clone()),
                     },
                     None => EntityDefinition::Free(curve.clone()),
@@ -296,16 +274,10 @@ impl Members<'_> {
                 None
             };
             ir.design.sketch_entities.push(SketchEntity {
-                id: entity.id.clone(),
-                sketch: sketch.clone(),
-                definition,
                 roles: point_roles,
                 construction,
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
                 native_ref: entity.native_ref.clone().and_then(native_record_id),
+                ..SketchEntity::new(entity.id.clone(), sketch.clone(), definition)
             });
         }
         for (&(native, _), candidates) in self.roles.get(sketch).into_iter().flatten() {
@@ -326,20 +298,14 @@ impl Members<'_> {
             ctx.charge_entities(1, "project Inventor v11 sketch end point")?;
             self.taken.insert(id.clone());
             let roles = agreeing_roles(candidates, position, self.tolerance);
+            let definition = shown(
+                PlanarCurve::Point(position),
+                self.placed_point(native, &roles),
+            );
             ir.design.sketch_entities.push(SketchEntity {
-                id,
-                sketch: sketch.clone(),
-                definition: shown(
-                    PlanarCurve::Point(position),
-                    self.placed_point(native, &roles),
-                ),
                 roles,
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
                 native_ref: native_record_id(native.to_owned()),
+                ..SketchEntity::new(id, sketch.clone(), definition)
             });
         }
         for constraint in constraints.iter().filter(|item| {

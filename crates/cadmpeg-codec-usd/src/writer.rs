@@ -67,11 +67,12 @@ use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{state_edge_ranges, EdgeRangeNotes};
 
+use crate::asset_path::asset;
 use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Value;
 use text::{
-    asset, float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
+    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
     Integers, Names,
 };
 

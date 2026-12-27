@@ -635,22 +635,10 @@ fn project_with_losses(
             Kind::Construction(_) => FeatureOperation::unresolved(OperationFamily::Datum),
             Kind::Folder(_) | Kind::Other(_) | Kind::Unreadable => continue,
         };
-        ir.design.features.push(Feature {
-            id: feature_id(entry.object),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        });
+        ir.design.features.push(Feature::new(
+            feature_id(entry.object),
+            FeatureDefinition::new(operation),
+        ));
     }
     let mut losses = Vec::new();
     let links = super::super::project(&cluster, &types, listed, &mut ir, &mut losses);
