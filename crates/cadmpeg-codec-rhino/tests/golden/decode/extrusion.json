@@ -69,8 +69,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                4.0,
-                9.0
+                0.0,
+                1.0
               ],
               "pcurve": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-1"
             }
@@ -101,8 +101,8 @@
           "pcurves": [
             {
               "parameter_range": [
-                9.0,
-                4.0
+                1.0,
+                0.0
               ],
               "pcurve": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-3"
             }
@@ -174,10 +174,10 @@
               "degree": 1,
               "kind": "nurbs",
               "knots": [
-                4.0,
-                4.0,
-                9.0,
-                9.0
+                0.0,
+                0.0,
+                1.0,
+                1.0
               ],
               "periodic": false,
               "poles": {
@@ -293,8 +293,8 @@
           "carrier": {
             "curve": "rhino:object:curve#record-000000-offset-177.lateral-0.seam",
             "param_range": [
-              4.0,
-              9.0
+              0.0,
+              1.0
             ]
           },
           "ends": {
@@ -418,7 +418,7 @@
             "kind": "line",
             "origin": {
               "u": 0.0,
-              "v": 4.0
+              "v": 0.0
             }
           },
           "id": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-0",
@@ -448,8 +448,8 @@
           "metadata": {
             "form": {
               "parameter_range": [
-                4.0,
-                9.0
+                0.0,
+                1.0
               ]
             },
             "kind": "general"
@@ -464,7 +464,7 @@
             "kind": "line",
             "origin": {
               "u": 0.0,
-              "v": 9.0
+              "v": 1.0
             }
           },
           "id": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-2",
@@ -494,8 +494,8 @@
           "metadata": {
             "form": {
               "parameter_range": [
-                4.0,
-                9.0
+                0.0,
+                1.0
               ]
             },
             "kind": "general"
@@ -677,10 +677,10 @@
               "u_periodic": false,
               "v_degree": 1,
               "v_knots": [
-                4.0,
-                4.0,
-                9.0,
-                9.0
+                0.0,
+                0.0,
+                1.0,
+                1.0
               ],
               "v_periodic": false
             }

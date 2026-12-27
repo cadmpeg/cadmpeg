@@ -3100,7 +3100,7 @@ mod tests {
         data
     }
 
-    fn unit_record(version: i32, unit: i32) -> Vec<u8> {
+    pub(super) fn unit_record(version: i32, unit: i32) -> Vec<u8> {
         let mut units = version.to_le_bytes().to_vec();
         units.extend(unit.to_le_bytes());
         for tolerance in [0.01_f64, 0.02, 0.03] {
