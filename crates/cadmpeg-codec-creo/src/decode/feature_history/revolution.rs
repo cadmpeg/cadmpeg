@@ -450,7 +450,7 @@ fn admit_vertex_orbit_curves(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
     orbits: Vec<(CurveId, CurveGeometry, usize, String)>,
-    tag: &str,
+    tag: &'static str,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
     for (id, geometry, offset, object) in orbits {

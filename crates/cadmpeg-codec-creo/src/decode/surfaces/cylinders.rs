@@ -264,7 +264,7 @@ fn admit_cap_outline_cylinder(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
     row: &crate::surface::SurfaceRow,
     geometry: cadmpeg_ir::geometry::analytic::CylinderSurface,
-    tag: &str,
+    tag: &'static str,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let cylinder_id = row.id;
     let id = crate::identity::compose_checked::<SurfaceId>(
