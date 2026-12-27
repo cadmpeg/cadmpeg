@@ -7,7 +7,7 @@
 //! the triangles do, so that a coarse approximation is not taken for a
 //! surface.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::math::array::{cross, dot, norm, scale, sub};
 
@@ -33,6 +33,12 @@ const NORMAL_COS: f64 = 0.93;
 /// Greatest difference between the turn from facet to facet and the turn of
 /// the surface, as a share of the first.
 const MAX_TURN_ERROR: f64 = 0.6;
+
+/// Greatest share of one facet in the area of a patch.
+const MAX_FACET_SHARE: f64 = 0.6;
+
+/// Fewest points of a cone whose axis is no axis of another patch.
+const FREE_CONE_POINTS: usize = 10;
 
 /// Cosine of the greatest angle between a facet and the surface at one of its
 /// vertices (30 degrees).
@@ -98,6 +104,8 @@ pub(super) struct Curved<'a> {
     plane_of: Vec<u32>,
     facets: Vec<Facet>,
     taken: Vec<bool>,
+    /// The count of triangles around each vertex.
+    around: Vec<u32>,
     noise: f64,
 }
 
@@ -175,8 +183,13 @@ impl<'a> Curved<'a> {
         for (a, b) in pairs {
             facets.slot_mut(a)?.smooth.push(b);
         }
+        let mut around = vec![0; mesh.pos.len()];
+        for &v in mesh.tris.iter().flatten() {
+            *around.slot_mut(to_usize(v)?)? += 1;
+        }
         Ok(Self {
             mesh,
+            around,
             plane_of: merged.region_of.clone(),
             taken: vec![false; facets.len()],
             facets,
@@ -261,6 +274,44 @@ impl<'a> Curved<'a> {
             && self.follows(shape, members)
     }
 
+    /// Whether `members` give more conditions than `shape` has values. A ring
+    /// of triangles lies on many spheres and tori, and a few points lie on a
+    /// cone with a free axis.
+    fn determined(&self, shape: &Shape, members: &BTreeSet<usize>, count: usize) -> bool {
+        let whole: f64 = members.iter().map(|&f| self.facets[f].area).sum();
+        if members
+            .iter()
+            .any(|&f| self.facets[f].area > MAX_FACET_SHARE * whole)
+        {
+            return false;
+        }
+        let (least, inner) = match shape {
+            Shape::Plane { .. } => (0, false),
+            Shape::Cylinder { .. } | Shape::Cone { .. } => (8, false),
+            Shape::Sphere { .. } => (7, true),
+            Shape::Torus { .. } => (12, true),
+        };
+        count >= least && (!inner || self.holds_inner_vertex(members))
+    }
+
+    /// Whether all triangles around a vertex are in `members`.
+    fn holds_inner_vertex(&self, members: &BTreeSet<usize>) -> bool {
+        let mut met: HashMap<u32, u32> = HashMap::new();
+        members
+            .iter()
+            .flat_map(|&facet| &self.facets[facet].triangles)
+            .filter_map(|&t| self.mesh.tris.get(usize::try_from(t).ok()?))
+            .flatten()
+            .any(|&v| {
+                let count = met.entry(v).or_insert(0);
+                *count += 1;
+                usize::try_from(v)
+                    .ok()
+                    .and_then(|v| self.around.get(v))
+                    .is_some_and(|whole| whole == count)
+            })
+    }
+
     fn grown(&self, start: usize, shape: Shape) -> Option<Patch> {
         let side = self.side(&shape, start)?;
         let mut shape = shape;
@@ -294,7 +345,8 @@ impl<'a> Curved<'a> {
         }
         let points = self.points(members.iter());
         shape = shape.rounded(&points, self.noise);
-        (self.tight(&shape, &members, &points)
+        (self.determined(&shape, &members, points.len())
+            && self.tight(&shape, &members, &points)
             && members.iter().all(|&facet| self.holds(&shape, facet, side)))
         .then(|| Patch {
             shape,
@@ -344,7 +396,10 @@ impl<'a> Curved<'a> {
                     if !self.tight(&shape, &seed, &points) {
                         continue;
                     }
-                    if let Some(patch) = self.grown(middle, shape) {
+                    if let Some(patch) = self.grown(middle, shape).filter(|patch| {
+                        !matches!(patch.shape, Shape::Cone { .. })
+                            || self.points(patch.members.iter()).len() >= FREE_CONE_POINTS
+                    }) {
                         let exact = patch.exact;
                         if best.as_ref().is_none_or(|b| b.rank() < patch.rank()) {
                             best = Some(patch);
