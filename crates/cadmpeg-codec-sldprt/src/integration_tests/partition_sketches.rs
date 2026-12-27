@@ -208,9 +208,11 @@ fn geometry_depth_keeps_no_annotation_of_an_unstated_sketch() {
     assert!(result.ir().design.sketches.is_empty());
     assert!(result.ir().design.sketch_entities.is_empty());
     assert!(!result.ir().geometry.faces.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -236,9 +238,11 @@ fn an_assembly_keeps_no_annotation_of_a_sketch_that_it_does_not_state() {
             .unwrap(),
     );
     assert!(result.ir().design.sketches.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

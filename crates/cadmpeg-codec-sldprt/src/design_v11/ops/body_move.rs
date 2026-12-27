@@ -2,7 +2,9 @@
 //! The motion of a move or copy of bodies, from the transform block of its
 //! object (`sldprt.md` §2).
 
-use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionInput, Relation};
+use cadmpeg_ir::design::construction::{
+    kinds, AxisValue, Construction, ConstructionInput, Relation,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::TopoName;
@@ -252,7 +254,13 @@ fn turn(
             }))
         });
         if let Some(pick) = pick {
-            inputs.extend(picks::along(reader.selection(pick)).inputs);
+            inputs.extend(
+                picks::whole_through::<kinds::Direction>(
+                    Relation::Parallel,
+                    reader.selection(pick),
+                )
+                .inputs,
+            );
         }
     }
     TransformStep::Rotate {

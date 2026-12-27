@@ -564,7 +564,7 @@ fn a_bare_cone_in_a_geometric_set_is_a_partial_face_with_no_loop() {
                 .any(|token| token == face_id)
     }));
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| !finding
             .rule

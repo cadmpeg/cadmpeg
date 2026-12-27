@@ -95,7 +95,7 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
         panic!("expected body key");
     };
     assert_eq!(members.as_slice()[0].resolved, None);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate scale feature");
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validate scale feature");
     assert!(!report
         .findings
         .iter()
@@ -119,7 +119,7 @@ fn decode(factors: [Option<f64>; 3]) -> cadmpeg_ir::codec::DecodeResult {
             &DecodeOptions::default(),
         )
         .expect("decode");
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate decoded design")
         .is_ok());
     result

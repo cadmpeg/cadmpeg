@@ -248,3 +248,9 @@ id = "ifc"
 names = ["IfcCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls IfcCodec directly"
+
+[[crate]]
+id = "cgr"
+names = ["CgrCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CgrCodec directly"

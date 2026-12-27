@@ -182,7 +182,7 @@ fn intersection_on_helix_support_states_the_surface_of_its_pcurve() {
                 )));
                 assert_pcurve_on_curve(result.ir(), side, profile);
                 assert!(!has_support_chart_loss(&result.report().losses));
-                let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+                let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
                 assert!(
                     !validation.findings.iter().any(|finding| finding
                         .entity
@@ -359,7 +359,7 @@ fn revolution_support_keeps_native_chart_without_false_endpoint_errors() {
                 assert!(result.report().losses.iter().any(|loss| {
                     loss.code.local_code() == "geometry.procedural-support-chart-unresolved"
                 }));
-                let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+                let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
                 assert!(
                     !validation
                         .findings
