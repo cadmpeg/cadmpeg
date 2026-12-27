@@ -121,7 +121,7 @@ pub(super) struct PlacementPlaneJob {
     pub(super) result_state_index: usize,
     points: Vec<[FiniteReal; 3]>,
     drilling: Option<[f64; 3]>,
-    direction: [FiniteReal; 3],
+    direction: [f64; 3],
 }
 
 pub(super) fn prepare_input_state_jobs(
@@ -413,7 +413,7 @@ fn prepare_placement_job(
             result_state_index,
             points,
             drilling,
-            direction: construction.direction,
+            direction: construction.normal()?,
         },
     ))
 }
@@ -626,6 +626,7 @@ fn placement_plane(
 ) -> Option<DesignPlacementFace> {
     let construction = scope.hole_construction()?;
     let points = construction.entry_points()?;
+    let direction = construction.normal()?;
     let drilling = scope
         .hole_extent()
         .and_then(|extent| extent.direction_control.as_ref())
@@ -685,13 +686,7 @@ fn placement_plane(
         slot,
         drilled: updated
             && result_history.topology(result).is_some_and(|topology| {
-                drilled_with_direction(
-                    construction.direction,
-                    &points,
-                    slot,
-                    &changed.inserted,
-                    &topology,
-                )
+                drilled_with_direction(direction, &points, slot, &changed.inserted, &topology)
             }),
         replaced: !updated,
     })
@@ -716,13 +711,13 @@ fn surface_slot(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
 }
 
 fn drilled_with_direction(
-    direction: [FiniteReal; 3],
+    direction: [f64; 3],
     points: &[[FiniteReal; 3]],
     face: i64,
     inserted: &[i64],
     topology: &AsmHistoricalTopology,
 ) -> bool {
-    let [x, y, z] = direction.map(FiniteReal::get);
+    let [x, y, z] = direction;
     let Some(axis) = UnitVector3::normalized(Vector3::new(x, y, z)) else {
         return false;
     };

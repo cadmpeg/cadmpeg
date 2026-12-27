@@ -4,8 +4,8 @@ use super::*;
 use crate::test_support::history::history_scope;
 use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalFaceSample,
-    AsmHistoricalPoint, AsmHistoricalTopology,
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
+    AsmHistoricalFaceSample, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
 use cadmpeg_f3d_native::records::topology::construction::{
@@ -13,7 +13,7 @@ use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandRole, DesignGroupSelection,
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -395,6 +395,53 @@ fn a_placement_face_holds_a_point_of_another_component() {
     let root = crate::test_support::direction_frame::root_direction();
     assert_eq!(placed(&root), Some(3));
     assert_eq!(placed(&DesignDirectionFrame::Owner), None);
+}
+
+/// f3d.md: the face is normal to the drilling axis, the inserted cylinder is
+/// about that axis through the entry point, and the two faces share an edge. The
+/// component of the Hole has a quarter turn about X.
+#[test]
+fn a_transition_proves_the_start_face_of_a_hole_at_a_point_of_another_component() {
+    let relation = |owner_ref, member| AsmHistoricalRelation {
+        owner_ref,
+        member_refs: vec![member],
+    };
+    let bore = CylinderSurface::try_new(
+        Point3::new(1.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        0.5,
+    )
+    .unwrap();
+    let mut result = topology();
+    result.faces = vec![3, 6].into();
+    result.face_samples.push(AsmHistoricalFaceSample {
+        face: 6,
+        surface: HistoricalFaceSurface::Cylinder(bore),
+        reversed: true,
+    });
+    result.face_loops = vec![relation(3, 13), relation(6, 16)].into();
+    result.loop_coedges = vec![relation(13, 23), relation(16, 26)].into();
+    result.coedge_topology = [(23, 13), (26, 16)]
+        .map(|(coedge, owner_loop)| AsmHistoricalCoedge {
+            coedge,
+            owner_loop,
+            edge: 7,
+            next: coedge,
+            previous: coedge,
+            radial_next: coedge,
+        })
+        .to_vec()
+        .into();
+    let mut scope = hole_scope([5.1, -0.8, 0.1], 1, &[]);
+    let construction = scope.hole_construction_mut().unwrap();
+    construction.direction = crate::test_support::reals([0.0, -1.0, 0.0]);
+    construction.frame = crate::test_support::direction_frame::root_direction();
+    construction.locations[0].frame = construction.frame.clone();
+    assert_eq!(
+        hole_start_face(&hole_bound_to(scope, result), &HashMap::new()),
+        Some((3, StartFaceEvidence::Stated))
+    );
 }
 const PLACED: DesignPlacementFace = DesignPlacementFace {
     slot: 3,
