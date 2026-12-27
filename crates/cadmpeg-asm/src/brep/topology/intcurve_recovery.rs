@@ -958,8 +958,9 @@ fn build_cubic_hermite_nurbs(
             )
         };
         let d = if let Some(unit_tan) = tangents[i] {
-            let speed = raw.dot(unit_tan).max(raw.norm() * 0.5);
-            unit_tan.scale(speed)
+            let along = raw.dot(unit_tan);
+            let speed = along.abs().max(raw.norm() * 0.5);
+            unit_tan.scale(speed.copysign(along))
         } else {
             raw
         };
