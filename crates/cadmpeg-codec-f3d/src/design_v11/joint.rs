@@ -203,7 +203,7 @@ impl<'a> Places<'a> {
                     }
                 }
             }
-            if paths.len().saturating_add(open.len()) > limit {
+            if paths.len().checked_add(open.len())? > limit {
                 return None;
             }
         }
