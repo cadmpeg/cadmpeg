@@ -67,6 +67,8 @@
 //! (`docs/formats/sldprt.md` §2), which state no parameter, and its native
 //! record keeps their values.
 
+use crate::history::literals::literal;
+use crate::history::literals::without_own_name;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
@@ -505,81 +507,7 @@ fn stored(parameter: &Parameter, display: Option<f64>) -> bool {
         })
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DisplayedLength {
-    pub(crate) number: f64,
-    pub(crate) mm_per_unit: f64,
-}
-
 const UNSTATED_UNIT_MM: [f64; 3] = [1.0, 25.4, 1000.0];
-
-/// The unit and number of the bare display `text` of a length whose
-/// `Linear` or `Ordinate` record states `metres` (`docs/formats/sldprt.md`).
-/// Where the document's `unit` is known, the record's value in that unit,
-/// rounded to the places the text shows (and no coarser than the part's
-/// `places`), is the number. Where it is unknown, exactly one of the
-/// millimetre, inch and metre readings is. A zero shows a zero record where
-/// the unit is known. `None` where the text is not a bare number without an
-/// exponent, only one of the two is zero, or the readings do not decide one
-/// unit.
-pub(crate) fn displayed_length(
-    text: &str,
-    metres: f64,
-    unit: Option<UnitSymbol>,
-    places: Option<u32>,
-) -> Option<DisplayedLength> {
-    let text = text.trim();
-    if text.contains(['e', 'E']) || DimensionText::of(text).number != text {
-        return None;
-    }
-    let shown = DisplayNumber::of(text)?.at_places(places);
-    if shown.number == 0.0 && metres == 0.0 {
-        return match unit?.canonical() {
-            (mm_per_unit, Quantity::LENGTH) => Some(DisplayedLength {
-                number: 0.0,
-                mm_per_unit,
-            }),
-            _ => None,
-        };
-    }
-    if shown.number == 0.0 || metres == 0.0 {
-        return None;
-    }
-    let millimetres = metres * MM_PER_M;
-    let document_mm = match unit {
-        Some(unit) => match unit.canonical() {
-            (factor, Quantity::LENGTH) => Some(factor),
-            _ => return None,
-        },
-        None => None,
-    };
-    let exact_units = match document_mm {
-        Some(factor) => vec![MM_PER_M, factor],
-        None => UNSTATED_UNIT_MM.to_vec(),
-    };
-    if let Some(mm_per_unit) = exact_units
-        .into_iter()
-        .find(|mm_per_unit| same_stored(shown.number * mm_per_unit, millimetres))
-    {
-        return Some(DisplayedLength {
-            number: shown.number,
-            mm_per_unit,
-        });
-    }
-    let reads = |mm_per_unit: f64| shown.shows(millimetres / mm_per_unit);
-    let mm_per_unit = match document_mm {
-        Some(factor) => reads(factor).then_some(factor)?,
-        None => {
-            let mut readings = UNSTATED_UNIT_MM.into_iter().filter(|factor| reads(*factor));
-            let only = readings.next()?;
-            readings.next().is_none().then_some(only)?
-        }
-    };
-    Some(DisplayedLength {
-        number: shown.number,
-        mm_per_unit,
-    })
-}
 
 fn same_stored(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS_STORED_DISPLAY * a.abs().max(b.abs())
@@ -795,7 +723,7 @@ impl<'a> Entries<'a> {
     pub(super) fn mark_configuration_only(
         &mut self,
         active: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
-        samples: &crate::configuration::ConfigurationSamples,
+        samples: &crate::design_read::configurations::ConfigurationSamples,
         decoded: &Decoded<'_>,
         lanes: &[FeatureInputLane],
     ) {
@@ -1420,37 +1348,6 @@ fn entries<'a>(
         }
     }
     Ok((entries, outside))
-}
-
-pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
-    let trimmed = text.trim_end();
-    for name in names.iter().flatten().filter(|name| !name.is_empty()) {
-        let quoted = equation::quoted(name);
-        let unit = LITERAL_UNITS
-            .iter()
-            .any(|(unit, _)| name.eq_ignore_ascii_case(unit));
-        for suffix in [quoted.as_str(), name] {
-            if unit && suffix == *name {
-                continue;
-            }
-            let Some(at) = trimmed.len().checked_sub(suffix.len()) else {
-                continue;
-            };
-            let (Some(head), Some(tail)) = (trimmed.get(..at), trimmed.get(at..)) else {
-                continue;
-            };
-            let head = head.trim_end();
-            if tail.eq_ignore_ascii_case(suffix)
-                && head.starts_with(|first: char| {
-                    first.is_ascii_digit() || matches!(first, '-' | '+' | '.')
-                })
-                && literal(head, true).is_some()
-            {
-                return head;
-            }
-        }
-    }
-    text
 }
 
 fn parameter(
@@ -2399,70 +2296,6 @@ fn is_text(text: &str) -> bool {
         && text.parse::<f64>().is_err()
 }
 
-pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol); 11] = [
-    ("deg", UnitSymbol::Deg),
-    ("rad", UnitSymbol::Rad),
-    ("mm", UnitSymbol::Mm),
-    ("cm", UnitSymbol::Cm),
-    ("km", UnitSymbol::Km),
-    ("um", UnitSymbol::Um),
-    ("nm", UnitSymbol::Nm),
-    ("in", UnitSymbol::In),
-    ("ft", UnitSymbol::Ft),
-    ("\u{00b0}", UnitSymbol::Deg),
-    ("m", UnitSymbol::M),
-];
-
-/// A literal of one number with a unit the vocabulary names, a Boolean, or a
-/// global variable's bare number, which is dimensionless: its tree, kind, and
-/// canonical value.
-///
-/// A dimension's bare number is no literal here: it is a display in the
-/// document's unit, which the root definition does not state (§5.13, §5.15).
-fn literal(text: &str, user: bool) -> Option<(Node<ParameterRef>, ValueKind, ParameterValue)> {
-    let text = text.trim();
-    if text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false") {
-        let flag = text.eq_ignore_ascii_case("true");
-        return Some((
-            Node::Boolean(flag),
-            ValueKind::Boolean,
-            ParameterValue::Boolean(flag),
-        ));
-    }
-    let (number, unit) = LITERAL_UNITS
-        .iter()
-        .find_map(|(suffix, symbol)| Some((text.strip_suffix(suffix)?, Some(*symbol))))
-        .unwrap_or((text, None));
-    let number = number.trim();
-    if number.is_empty()
-        || !number
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+' | b'e' | b'E'))
-    {
-        return None;
-    }
-    let signed = number
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())?;
-    let (kind, value) = match unit {
-        Some(symbol) => {
-            let (scale, quantity) = symbol.canonical();
-            (
-                ValueKind::Quantity(quantity),
-                ParameterValue::Number(FiniteReal::new(signed * scale)?),
-            )
-        }
-        None if user => (
-            ValueKind::Quantity(Quantity::REAL),
-            ParameterValue::Number(FiniteReal::new(signed)?),
-        ),
-        None => return None,
-    };
-    let unit = unit.map(Unit::from).unwrap_or_default();
-    Some((Node::literal(signed, unit)?, kind, value))
-}
-
 fn named_parameters(
     text: &str,
     owner: Option<&FeatureId>,
@@ -2513,5 +2346,79 @@ fn parameter_names(entries: &[Entry<'_>]) -> ParameterNames {
 
 mod holders;
 pub(super) mod repeats;
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DisplayedLength {
+    pub(crate) number: f64,
+    pub(crate) mm_per_unit: f64,
+}
+
+/// The unit and number of the bare display `text` of a length whose
+/// `Linear` or `Ordinate` record states `metres` (`docs/formats/sldprt.md`).
+/// Where the document's `unit` is known, the record's value in that unit,
+/// rounded to the places the text shows (and no coarser than the part's
+/// `places`), is the number. Where it is unknown, exactly one of the
+/// millimetre, inch and metre readings is. A zero shows a zero record where
+/// the unit is known. `None` where the text is not a bare number without an
+/// exponent, only one of the two is zero, or the readings do not decide one
+/// unit.
+pub(crate) fn displayed_length(
+    text: &str,
+    metres: f64,
+    unit: Option<UnitSymbol>,
+    places: Option<u32>,
+) -> Option<DisplayedLength> {
+    let text = text.trim();
+    if text.contains(['e', 'E']) || DimensionText::of(text).number != text {
+        return None;
+    }
+    let shown = DisplayNumber::of(text)?.at_places(places);
+    if shown.number == 0.0 && metres == 0.0 {
+        return match unit?.canonical() {
+            (mm_per_unit, Quantity::LENGTH) => Some(DisplayedLength {
+                number: 0.0,
+                mm_per_unit,
+            }),
+            _ => None,
+        };
+    }
+    if shown.number == 0.0 || metres == 0.0 {
+        return None;
+    }
+    let millimetres = metres * MM_PER_M;
+    let document_mm = match unit {
+        Some(unit) => match unit.canonical() {
+            (factor, Quantity::LENGTH) => Some(factor),
+            _ => return None,
+        },
+        None => None,
+    };
+    let exact_units = match document_mm {
+        Some(factor) => vec![MM_PER_M, factor],
+        None => UNSTATED_UNIT_MM.to_vec(),
+    };
+    if let Some(mm_per_unit) = exact_units
+        .into_iter()
+        .find(|mm_per_unit| same_stored(shown.number * mm_per_unit, millimetres))
+    {
+        return Some(DisplayedLength {
+            number: shown.number,
+            mm_per_unit,
+        });
+    }
+    let reads = |mm_per_unit: f64| shown.shows(millimetres / mm_per_unit);
+    let mm_per_unit = match document_mm {
+        Some(factor) => reads(factor).then_some(factor)?,
+        None => {
+            let mut readings = UNSTATED_UNIT_MM.into_iter().filter(|factor| reads(*factor));
+            let only = readings.next()?;
+            readings.next().is_none().then_some(only)?
+        }
+    };
+    Some(DisplayedLength {
+        number: shown.number,
+        mm_per_unit,
+    })
+}
+
 #[cfg(test)]
 mod tests;

@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::design::feature::Feature;
 
 use super::{Patcher, Unwritable};
-use crate::configuration::configuration_lane_assignments;
 use crate::design_read::configurations::Configuration;
 use crate::history::extrude_direction::{label, REVERSE};
 use crate::layout::extrusion_end_spec_header::REVERSAL;
 use crate::loss::SldprtLossCode;
+use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::terminations::reversed_end_specs;
 
 impl Patcher<'_> {

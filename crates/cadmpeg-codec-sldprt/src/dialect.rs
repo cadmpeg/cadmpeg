@@ -70,6 +70,10 @@
 //! resolver binds nothing. That is a loss inside a dialect, expressed through
 //! the ordinary loss vocabulary, not an admission state.
 
+use crate::container::declared_sw_version;
+use crate::container::parse_sw_version;
+use crate::container::stated_walk_version;
+use crate::container::storage_sw_versions;
 use crate::container::{ContainerScan, Section};
 use crate::loss::SldprtLossCode;
 use cadmpeg_core::dialect::{Admission, DialectId, DialectLayers, DialectMatch};
@@ -236,7 +240,7 @@ impl SldprtDialect {
 
     fn classify_host(scan: &ContainerScan<'_>) -> (Self, DialectMatch) {
         let declaration = crate::container::declared_sw_version(scan);
-        let storage = crate::container::storage_sw_version(scan);
+        let storage = crate::dialect::storage_sw_version(scan);
         let host =
             Self::from_declaration(declaration.or_else(|| {
                 storage.filter(|_| crate::container::solidworks_envelope(scan).is_none())
@@ -342,6 +346,32 @@ fn host_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<Loss
             Some(SldprtLossCode::SourceDialectUnverified.note(message))
         }
     }
+}
+
+/// The version of the part: the `swVersion` declaration, else the version
+/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2). A
+/// declaration that is no version does not fall back to the storage names.
+pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
+    declared_sw_version(scan)
+        .or_else(|| storage_sw_version(scan))
+        .and_then(parse_sw_version)
+}
+
+/// The version that the archive walk reads the feature stream beside `config`
+/// with.
+pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u32> {
+    stated_walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
+}
+
+pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
+    let versions = storage_sw_versions(scan);
+    let first = versions.first()?.1;
+    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
+    (row != crate::dialect::SldprtDialect::Unknown
+        && versions.iter().all(|(_, version)| {
+            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
+        }))
+    .then_some(first)
 }
 
 #[cfg(test)]

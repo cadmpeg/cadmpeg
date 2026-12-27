@@ -118,6 +118,7 @@ mod pmi;
 mod property_sections;
 mod records;
 mod resolved_features;
+mod retired_states;
 mod rollback;
 pub mod scrub;
 mod sheet_classes;
@@ -125,7 +126,6 @@ mod sole;
 mod swift;
 mod tessellation;
 mod writer;
-mod writer_patch;
 mod writer_transform;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};

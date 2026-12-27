@@ -19,6 +19,7 @@ pub(crate) mod keywords_text;
 mod materials;
 mod metadata_owners;
 pub(crate) mod native;
+mod partition_patch;
 pub(crate) mod patch;
 mod reduce;
 mod stale;
@@ -26,11 +27,11 @@ pub(crate) mod target;
 
 pub(crate) use accounting::{Held, Unwritten, UnwrittenAttributes};
 
-use crate::decode::retired_states;
 use crate::design_read::configurations::Configuration;
 use crate::design_read::parameters::Parameter;
 use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
+use crate::retired_states;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
@@ -137,7 +138,7 @@ pub(crate) struct RetainedSource {
     pub(crate) decoded: cadmpeg_ir::codec::Decoded,
     pub(crate) read: DesignRead,
     pub(crate) native: Option<SldprtNative>,
-    comparison: ReadOnce<cadmpeg_ir::codec::DecodeResult>,
+    pub(crate) comparison: ReadOnce<cadmpeg_ir::codec::DecodeResult>,
 }
 
 impl RetainedSource {
@@ -201,7 +202,7 @@ impl<'a> SourceInput<'a> {
 pub(crate) struct RetainedImage<'a> {
     pub(crate) scan: crate::container::ContainerScan<'a>,
     partitions: std::cell::RefCell<HashMap<PartitionStreams, PartitionRead>>,
-    baseline: ReadOnce<RetainedSource>,
+    pub(crate) baseline: ReadOnce<RetainedSource>,
     pub(crate) properties: crate::metadata::PropertyReads,
 }
 
@@ -249,35 +250,6 @@ impl RetainedImage<'_> {
             })
             .clone()
             .map_err(Into::into)
-    }
-
-    pub(crate) fn baseline(
-        &self,
-        ctx: &DecodeContext<'_>,
-        token: NativeToken,
-    ) -> Result<&RetainedSource, CodecError> {
-        self.baseline.get_or_read(|| {
-            let arena = DecodeArena::new();
-            let (mut decoded, read) = ctx.with_arena(&arena, |ctx| {
-                crate::decode::decode_retained(ctx, token, self)
-            })?;
-            sort_arenas(&mut decoded.ir);
-            let native = decoded
-                .ir
-                .native
-                .own(token)
-                .map(|namespace| {
-                    SldprtNative::load_in(ctx, namespace, decoded.ir.tolerances.linear)
-                })
-                .transpose()
-                .map_err(CodecError::from)?;
-            Ok(RetainedSource {
-                decoded,
-                read,
-                native,
-                comparison: ReadOnce::default(),
-            })
-        })
     }
 }
 
@@ -392,7 +364,7 @@ pub(crate) fn write_semantic_with_records(
         && crate::codec_digests::baseline(digests, LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE)
             == Some(linear_tolerance_local_sha256(&normalized)?.as_str())
     {
-        crate::writer_patch::patch_partition(
+        crate::writer::partition_patch::patch_partition(
             &normalized,
             annotations,
             source_image
@@ -1180,7 +1152,7 @@ fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
     output.into_bytes()
 }
 
-fn sort_arenas(ir: &mut CadIr) {
+pub(crate) fn sort_arenas(ir: &mut CadIr) {
     ir.geometry.bodies.sort_by(|a, b| a.id.cmp(&b.id));
     ir.geometry.regions.sort_by(|a, b| a.id.cmp(&b.id));
     ir.geometry.shells.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1276,7 +1248,7 @@ fn retained_partition(
     let Some(expected) = crate::codec_digests::baseline(digests, "brep_local_sha256") else {
         return Ok(None);
     };
-    if crate::decode::brep_local_sha256(ctx, ir)? != expected {
+    if crate::codec_digests::brep_local_sha256(ctx, ir)? != expected {
         return Ok(None);
     }
     let Some(scan) = source_scan else {

@@ -118,7 +118,7 @@ pub(crate) fn project_parameters(
                     .get(&name)
                     .cloned()
                     .unwrap_or_default();
-                let expression = &crate::design_v11::parameters::without_own_name(
+                let expression = &crate::history::literals::without_own_name(
                     &feature.parameters[name.as_str()],
                     &[
                         Some(name.as_str()),

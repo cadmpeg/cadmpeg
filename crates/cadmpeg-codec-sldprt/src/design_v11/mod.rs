@@ -34,6 +34,7 @@ mod order;
 pub(crate) mod parameters;
 pub(crate) mod profile_check;
 mod read;
+mod replayed_states;
 mod sheet_metal;
 mod sheet_native;
 mod sketch;
@@ -68,12 +69,12 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitio
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-use crate::configuration::configuration_lane_assignments;
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
@@ -97,7 +98,7 @@ pub(crate) struct Part<'a> {
     pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) parameter_histories: &'a [FeatureHistory],
-    pub(crate) configuration_samples: &'a crate::configuration::ConfigurationSamples,
+    pub(crate) configuration_samples: &'a crate::design_read::configurations::ConfigurationSamples,
     pub(crate) lanes: &'a [FeatureInputLane],
     pub(crate) form_padding: Option<usize>,
     pub(crate) witnessed: Witnessed<'a>,
@@ -434,7 +435,7 @@ pub(crate) fn project(
         sheet_allowances,
         losses,
     );
-    let part_version = scan.and_then(crate::container::part_version);
+    let part_version = scan.and_then(crate::dialect::part_version);
     let body_thicknesses =
         crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes);
     let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);

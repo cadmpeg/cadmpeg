@@ -18,7 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::state_zero::{read_fixture, read_fixture_for};
 use super::{assert_no_design_findings, ROOT};
-use crate::configuration::ConfigurationSamples;
+use crate::design_read::configurations::ConfigurationSamples;
 use crate::loss::SldprtLossCode;
 
 pub(in crate::design_v11) fn project_from(

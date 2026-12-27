@@ -1433,18 +1433,18 @@ fn read_state_written(
     mark: u32,
     prefix: &Prefix,
 ) -> Result<ReadResult, TransmitError> {
-    let decoded = match crate::decode::replayed_states::decode_written_state(
+    let decoded = match crate::design_v11::replayed_states::decode_written_state(
         ctx,
         site.section,
         site.qualifier.as_deref(),
         written,
         solves,
     ) {
-        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
-        Ok(crate::decode::replayed_states::WrittenState::State(Err(reason))) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Err(reason))) => {
             return Ok(Ok(Err(reason)))
         }
-        Ok(crate::decode::replayed_states::WrittenState::Reframe) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::Reframe) => {
             return Err(TransmitError::Reframe)
         }
         Err(error) => return Ok(Err(error)),

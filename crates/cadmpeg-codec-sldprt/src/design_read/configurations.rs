@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The configurations of a part.
 
+use cadmpeg_ir::design::ids::ParameterId;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::HashSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ConfigurationId;
@@ -66,3 +69,5 @@ pub(crate) fn configuration_source_needs_update(
         })
         .is_some_and(|value| value.eq_ignore_ascii_case("yes"))
 }
+
+pub(crate) type ConfigurationSamples = HashMap<ConfigurationId, HashSet<ParameterId>>;

@@ -64,7 +64,7 @@ pub(crate) fn patch_partition(
             })
         })
         .collect::<Vec<_>>();
-    crate::decode::order_partition_streams(&mut streams);
+    crate::container::order_partition_streams(&mut streams);
     let native = match ctx.run_part(|| image.partition(ctx, &streams))? {
         Ok(native) => native,
         Err(error) => return Err(CodecError::malformed(error)),

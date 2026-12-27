@@ -1224,7 +1224,7 @@ fn zero_sw_version_is_absent_in_part_and_walk_version() {
         br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
     ));
     let scan = crate::test_support::container::scan(&source);
-    assert_eq!(container::part_version(&scan), None);
+    assert_eq!(crate::dialect::part_version(&scan), None);
 
     let mut config = vec![0u8; 26];
     config[22..26].copy_from_slice(&14_000u32.to_le_bytes());
@@ -1253,7 +1253,7 @@ fn parse_and_part_version_cover_whitespace_zero_and_storage_fallback() {
         &[0; 4],
     ));
     assert_eq!(
-        container::part_version(&crate::test_support::container::scan(&storage_only)),
+        crate::dialect::part_version(&crate::test_support::container::scan(&storage_only)),
         Some(14_000)
     );
 
@@ -1264,7 +1264,7 @@ fn parse_and_part_version_cover_whitespace_zero_and_storage_fallback() {
         br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
     ));
     assert_eq!(
-        container::part_version(&crate::test_support::container::scan(&invalid_over_storage)),
+        crate::dialect::part_version(&crate::test_support::container::scan(&invalid_over_storage)),
         None
     );
 }

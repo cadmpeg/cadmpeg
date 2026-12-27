@@ -36,8 +36,9 @@ use cadmpeg_core::bytes::contains;
 
 use crate::container::{
     active_configuration_index, is_embedded_document, section_payload, unwrapped_name,
-    virtual_component_key, walk_version, xml_text, ContainerScan,
+    virtual_component_key, xml_text, ContainerScan,
 };
+use crate::dialect::walk_version;
 use crate::loss::{named, SldprtLossCode};
 
 use self::native::{

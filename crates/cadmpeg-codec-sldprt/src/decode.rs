@@ -17,8 +17,18 @@
 //! site, and the source image, and no model record.
 
 use crate::assembly::root_definition_id;
+use crate::brep::site::append_topology_record_losses;
+use crate::brep::site::bind_opaque_geometry;
+use crate::codec_digests::brep_digest;
 use crate::container::active_configuration_position;
+use crate::container::order_partition_streams;
+use crate::native::SldprtNative;
 use crate::parasolid::is_local_bodies_section;
+use crate::retired_states;
+use crate::writer::sort_arenas;
+use crate::writer::RetainedSource;
+use cadmpeg_core::decode::DecodeArena;
+use cadmpeg_ir::codec::write::kept_source::ReadOnce;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
@@ -46,9 +56,7 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
-pub(crate) mod replayed_states;
 mod retention;
-pub(crate) mod retired_states;
 
 use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::container::configuration_index;
@@ -1309,18 +1317,6 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
     streams
 }
 
-pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {
-    streams.sort_by(|left, right| {
-        let key = |stream: &ActiveParasolidSite<'_>| {
-            (
-                !contains_ascii_case_insensitive(stream.source_stream().as_str(), "partition"),
-                !contains_ascii_case_insensitive(&stream.header.description, "partition"),
-            )
-        };
-        key(left).cmp(&key(right))
-    });
-}
-
 /// Minimum byte length of one `Config-<N>-FeatureBodies/LocalBodies` entry
 /// with an empty name and empty chained section (spec §3.3):
 /// MFC `CString` header (4) + flag (4) + pad (1) + span (4) + zero (1) +
@@ -2042,46 +2038,6 @@ fn merge_virtual_component_bodies(
 
 fn copy_body_ids(bodies: &[cadmpeg_ir::topology::Body]) -> Vec<cadmpeg_ir::ids::BodyId> {
     bodies.iter().map(|body| body.id.clone()).collect()
-}
-
-fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
-    for surface in &mut brep.surfaces {
-        if let Some(record @ None) = crate::brep::site::surface_opaque_record(&mut surface.geometry)
-        {
-            *record = Some(source.clone());
-        }
-    }
-    for curve in &mut brep.curves {
-        if let Some(record @ None) = crate::brep::site::curve_opaque_record(&mut curve.geometry) {
-            *record = Some(source.clone());
-        }
-    }
-    for procedural in &mut brep.procedural_curves {
-        procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
-                record: record @ None,
-                ..
-            } = definition
-            {
-                *record = Some(source.clone());
-            }
-        });
-    }
-    for procedural in &mut brep.procedural_surfaces {
-        procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown {
-                record: record @ None,
-                ..
-            } = definition
-            {
-                *record = Some(source.clone());
-            }
-        });
-    }
-    brep.given_up = std::mem::take(&mut brep.given_up)
-        .into_iter()
-        .map(|part| part.contained_in(source.clone().into()))
-        .collect();
 }
 
 fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
@@ -4467,47 +4423,6 @@ fn add_solidworks_xml_metadata(
     Ok(())
 }
 
-fn append_topology_record_losses(
-    stats: &crate::brep::site::Stats,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    if stats.unresolved_topology_vertices > 0 {
-        losses.push(SldprtLossCode::TopologyVertexRecordUnresolved.note(format!(
-            "{} referenced VERTEX record(s) lack a uniquely framed record with a verified owner class and IR-supported tolerance.",
-            stats.unresolved_topology_vertices,
-        )));
-    }
-    for (count, code, family) in [
-        (
-            stats.unresolved_topology_points,
-            SldprtLossCode::GeometryPointRecordAmbiguous,
-            "POINT",
-        ),
-        (
-            stats.unresolved_topology_loops,
-            SldprtLossCode::TopologyLoopRecordAmbiguous,
-            "LOOP",
-        ),
-        (
-            stats.unresolved_topology_fins,
-            SldprtLossCode::TopologyFinRecordAmbiguous,
-            "FIN",
-        ),
-    ] {
-        if count > 0 {
-            losses.push(code.note(format!(
-                "{count} referenced {family} record(s) were withheld because complete records conflict and no current occurrence is selected."
-            )));
-        }
-    }
-    if stats.withheld_fin_partners > 0 {
-        losses.push(SldprtLossCode::TopologyFinPartnerUnresolved.note(format!(
-            "{} edge(s) with no edge record were withheld because an unwalked boundary-dummy canonical FIN lacks reciprocal partner corroboration of both ring-order endpoints or a mutual twin FIN contradicts the ring-order endpoint; no dummy enters a public face loop.",
-            stats.withheld_fin_partners,
-        )));
-    }
-}
-
 fn build_geometry_report(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -4773,7 +4688,7 @@ struct DesignHistoryInput<'a> {
 struct DesignHistory {
     read: DesignRead,
     parameter_histories: Vec<crate::records::FeatureHistory>,
-    configuration_samples: crate::configuration::ConfigurationSamples,
+    configuration_samples: crate::design_read::configurations::ConfigurationSamples,
     datums: crate::resolved_features::datums::Datums,
     configuration_datums: Vec<(
         cadmpeg_ir::design::ids::ConfigurationId,
@@ -4812,7 +4727,7 @@ fn project_design_history(
     }
     let part = crate::configuration::PartStatement {
         length_unit: crate::design_v11::length_unit(scan),
-        version: crate::container::part_version(scan),
+        version: crate::dialect::part_version(scan),
     };
     let mut semantic_projection = histories.to_vec();
     crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
@@ -4841,7 +4756,7 @@ fn project_design_history(
         .map(Configuration::selector)
         .collect::<Vec<_>>();
     if let Some(active) = active_configuration_position(ir.source.as_ref(), &selectors) {
-        if let Some((_, lane)) = crate::configuration::configuration_lane_assignments(
+        if let Some((_, lane)) = crate::resolved_features::assembly::configuration_lane_assignments(
             configurations.iter().map(Configuration::slot),
             lanes,
         )
@@ -5167,81 +5082,40 @@ pub(crate) fn stamp_local_digests(
     Ok(())
 }
 
-pub(crate) fn brep_local_sha256(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<String, CodecError> {
-    brep_digest(ctx, ir.tolerances, &mut ir.geometry.clone(), &ir.model)
-}
-
-fn brep_digest(
-    ctx: &DecodeContext<'_>,
-    tolerances: cadmpeg_ir::units::Tolerances,
-    geometry: &mut cadmpeg_ir::document::Topology,
-    model: &cadmpeg_ir::document::Model,
-) -> Result<String, CodecError> {
-    let mut partition = CadIr::empty();
-    partition.tolerances = tolerances;
-    partition.model.appearance_bindings = model
-        .appearance_bindings
-        .iter()
-        .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
-        .cloned()
-        .collect();
-    let used = partition
-        .model
-        .appearance_bindings
-        .iter()
-        .map(|binding| &binding.appearance)
-        .collect::<std::collections::HashSet<_>>();
-    let appearances = model
-        .appearances
-        .iter()
-        .filter(|appearance| used.contains(&appearance.id))
-        .cloned()
-        .collect();
-    partition.model.appearances = appearances;
-    exchange_digest_arenas(&mut partition.geometry, geometry);
-    let display = partition
-        .geometry
-        .bodies
-        .iter_mut()
-        .map(|body| (body.name.take(), body.color.take()))
-        .collect::<Vec<_>>();
-    let hash = cadmpeg_ir::hash::canonical_json_sha256(ctx, &partition);
-    for (body, (name, color)) in partition.geometry.bodies.iter_mut().zip(display) {
-        body.name = name;
-        body.color = color;
+impl crate::writer::RetainedImage<'_> {
+    pub(crate) fn baseline(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+    ) -> Result<&RetainedSource, CodecError> {
+        self.baseline.get_or_read(|| {
+            let arena = DecodeArena::new();
+            let (mut decoded, read) = ctx.with_arena(&arena, |ctx| {
+                crate::decode::decode_retained(ctx, token, self)
+            })?;
+            sort_arenas(&mut decoded.ir);
+            let native = decoded
+                .ir
+                .native
+                .own(token)
+                .map(|namespace| {
+                    SldprtNative::load_in(ctx, namespace, decoded.ir.tolerances.linear)
+                })
+                .transpose()
+                .map_err(CodecError::from)?;
+            Ok(RetainedSource {
+                decoded,
+                read,
+                native,
+                comparison: ReadOnce::default(),
+            })
+        })
     }
-    exchange_digest_arenas(&mut partition.geometry, geometry);
-    Ok(hash?)
-}
-
-fn exchange_digest_arenas(
-    left: &mut cadmpeg_ir::document::Topology,
-    right: &mut cadmpeg_ir::document::Topology,
-) {
-    use std::mem::swap;
-
-    swap(&mut left.bodies, &mut right.bodies);
-    swap(&mut left.regions, &mut right.regions);
-    swap(&mut left.shells, &mut right.shells);
-    swap(&mut left.faces, &mut right.faces);
-    swap(&mut left.loops, &mut right.loops);
-    swap(&mut left.coedges, &mut right.coedges);
-    swap(&mut left.edges, &mut right.edges);
-    swap(&mut left.vertices, &mut right.vertices);
-    swap(&mut left.points, &mut right.points);
-    swap(&mut left.surfaces, &mut right.surfaces);
-    swap(&mut left.curves, &mut right.curves);
-    swap(&mut left.pcurves, &mut right.pcurves);
-    swap(
-        &mut left.procedural_surfaces,
-        &mut right.procedural_surfaces,
-    );
-    swap(&mut left.procedural_curves, &mut right.procedural_curves);
 }
 
 #[cfg(test)]
 mod digest_tests {
-    use super::brep_local_sha256;
+    use crate::codec_digests::brep_local_sha256;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -5283,7 +5157,8 @@ mod digest_tests {
             DecodeContext::from_root_bytes(b"digest", &arena, &DecodePolicy::service()).unwrap();
         let mut ir = named_body_document();
         let original = ir.geometry.bodies[0].clone();
-        super::brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model).unwrap();
+        crate::codec_digests::brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model)
+            .unwrap();
         assert_eq!(ir.geometry.bodies[0], original);
     }
 
@@ -5304,7 +5179,8 @@ mod digest_tests {
         ));
         let original = ir.clone();
         let CodecError::ResourceLimit(limit) =
-            super::brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model).unwrap_err()
+            crate::codec_digests::brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model)
+                .unwrap_err()
         else {
             panic!("digest must refuse recursion");
         };

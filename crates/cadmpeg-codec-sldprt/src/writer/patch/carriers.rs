@@ -18,7 +18,6 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
-use crate::configuration::configuration_lane_assignments;
 use crate::design_read::configurations::Configuration;
 use crate::design_v11::parameters::typed_cache;
 use crate::equation;
@@ -27,6 +26,7 @@ use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{evaluate_parameters, rewrite_parameter_expression};
 use crate::native::SldprtNative;
 use crate::records::FeatureInputScalarRole;
+use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::suppression;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

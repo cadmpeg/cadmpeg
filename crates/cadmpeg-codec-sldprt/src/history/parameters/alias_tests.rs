@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter alias, equation, and configuration-index tests.
 
-use crate::configuration::configuration_lane_assignments;
 use crate::design_read::parameters::Parameter;
 use crate::design_read::parameters::ParameterValue;
 use crate::history::parameters::parameter_names;
@@ -14,6 +13,7 @@ use crate::history::tests::feature_input_lane;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
+use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::test_support::history::history;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::scalar::Length;

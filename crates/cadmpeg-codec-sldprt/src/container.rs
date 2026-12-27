@@ -1981,21 +1981,6 @@ pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
 }
 
-/// The version of the part: the `swVersion` declaration, else the version
-/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2). A
-/// declaration that is no version does not fall back to the storage names.
-pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
-    declared_sw_version(scan)
-        .or_else(|| storage_sw_version(scan))
-        .and_then(parse_sw_version)
-}
-
-/// The version that the archive walk reads the feature stream beside `config`
-/// with.
-pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u32> {
-    stated_walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
-}
-
 /// The version the walk reads a configuration with: the declared `swVersion`
 /// when it is a number, else the u32 at offset 22 of the `Config-N` stream
 /// when it lies in 9000..=40000, else `storage`, the version that the
@@ -2066,17 +2051,6 @@ pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a s
         .collect()
 }
 
-pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
-    let versions = storage_sw_versions(scan);
-    let first = versions.first()?.1;
-    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
-    (row != crate::dialect::SldprtDialect::Unknown
-        && versions.iter().all(|(_, version)| {
-            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
-        }))
-    .then_some(first)
-}
-
 pub(crate) fn active_configuration_position(
     source: Option<&cadmpeg_ir::document::SourceMeta>,
     configurations: &[(Option<&str>, Option<u32>)],
@@ -2119,6 +2093,18 @@ pub(crate) fn active_configuration_position(
         return None;
     }
     (configurations.len() == 1).then_some(0)
+}
+
+pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {
+    streams.sort_by(|left, right| {
+        let key = |stream: &ActiveParasolidSite<'_>| {
+            (
+                !contains_ascii_case_insensitive(stream.source_stream().as_str(), "partition"),
+                !contains_ascii_case_insensitive(&stream.header.description, "partition"),
+            )
+        };
+        key(left).cmp(&key(right))
+    });
 }
 
 #[cfg(test)]

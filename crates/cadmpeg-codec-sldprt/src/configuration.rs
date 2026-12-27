@@ -34,11 +34,14 @@ mod profile_body_tests;
 mod solid_tests;
 
 use crate::design_read::configurations::Configuration;
+use crate::design_read::configurations::ConfigurationSamples;
 use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReference, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::history::project::neutral_configuration_id;
 use crate::records::FeatureHistory;
+use crate::resolved_features::assembly::configuration_lane_assignments;
+use crate::resolved_features::assembly::configuration_state_lane;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
@@ -174,8 +177,6 @@ fn configuration_history_units(histories: &[FeatureHistory]) -> Option<usize> {
             .checked_add(history.features.len())
     })
 }
-
-pub(crate) type ConfigurationSamples = HashMap<ConfigurationId, HashSet<ParameterId>>;
 
 #[derive(Default)]
 pub(crate) struct ConfigurationProjection {
@@ -869,81 +870,6 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
     }
 }
 
-#[derive(Clone, Copy)]
-struct SlotMatch {
-    first: usize,
-    unique: bool,
-}
-
-struct ConfigurationSlots {
-    explicit: HashMap<u32, SlotMatch>,
-    ordinal: HashMap<u32, SlotMatch>,
-}
-
-impl ConfigurationSlots {
-    fn new<'a>(slots: impl IntoIterator<Item = (Option<&'a str>, u32)>) -> Self {
-        fn note(matches: &mut HashMap<u32, SlotMatch>, key: u32, index: usize) {
-            matches
-                .entry(key)
-                .and_modify(|found| found.unique = false)
-                .or_insert(SlotMatch {
-                    first: index,
-                    unique: true,
-                });
-        }
-        let mut explicit = HashMap::new();
-        let mut ordinal = HashMap::new();
-        for (index, (id, position)) in slots.into_iter().enumerate() {
-            match id.and_then(|value| value.parse::<u32>().ok()) {
-                Some(id) => note(&mut explicit, id, index),
-                None => note(&mut ordinal, position, index),
-            }
-        }
-        Self { explicit, ordinal }
-    }
-
-    fn index_for_slot(&self, slot_index: u32) -> Option<usize> {
-        let found = self
-            .explicit
-            .get(&slot_index)
-            .or_else(|| self.ordinal.get(&slot_index))?;
-        found.unique.then_some(found.first)
-    }
-}
-
-pub(crate) fn configuration_lane_assignments<'a>(
-    slots: impl IntoIterator<Item = (Option<&'a str>, u32)>,
-    lanes: &[crate::records::FeatureInputLane],
-) -> Vec<(usize, usize)> {
-    let mut lanes_by_configuration = BTreeMap::<u32, Vec<usize>>::new();
-    for (lane_index, lane) in lanes
-        .iter()
-        .enumerate()
-        .filter(|(_, lane)| configuration_state_lane(lane))
-    {
-        let Some(slot_index) = lane
-            .configuration
-            .as_deref()
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let indices = lanes_by_configuration.entry(slot_index).or_default();
-        indices.push(lane_index);
-    }
-    let slots = ConfigurationSlots::new(slots);
-    let mut result = Vec::new();
-    for (slot_index, lane_indices) in lanes_by_configuration {
-        let [lane_index] = lane_indices.as_slice() else {
-            continue;
-        };
-        if let Some(configuration_index) = slots.index_for_slot(slot_index) {
-            result.push((configuration_index, *lane_index));
-        }
-    }
-    result
-}
-
 pub(crate) fn unresolved_configuration_lanes(
     configurations: &[Configuration],
     lanes: &[crate::records::FeatureInputLane],
@@ -974,8 +900,4 @@ pub(crate) fn unresolved_configuration_lanes(
         }
     }
     count
-}
-
-fn configuration_state_lane(lane: &crate::records::FeatureInputLane) -> bool {
-    !crate::resolved_features::assembly::is_supplemental_config_lane(lane)
 }

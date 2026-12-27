@@ -15,7 +15,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::Configurations;
-use crate::configuration::ConfigurationSamples;
+use crate::design_read::configurations::ConfigurationSamples;
 use crate::design_read::parameters::ParameterValue as Stated;
 use crate::design_read::ConfigurationValues;
 use crate::design_v11::equations;
