@@ -456,7 +456,7 @@ pub(super) fn sphere(points: &[V3]) -> Option<Shape> {
 pub(super) fn cone(planes: [(V3, V3); 3], points: &[V3]) -> Option<Shape> {
     let [a, b, c] = planes.map(|(_, normal)| normal);
     let mut axis = unit(cross(sub(a, b), sub(b, c)))?;
-    let mut rows = planes
+    let mut rows: Vec<Vec<f64>> = planes
         .iter()
         .map(|(origin, n)| vec![n[0], n[1], n[2], dot(*n, *origin)])
         .collect();
