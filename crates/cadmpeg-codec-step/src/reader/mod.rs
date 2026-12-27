@@ -577,7 +577,11 @@ fn decode_exchange_mode(
             exchange,
             &geometry.value,
             &product.value.product_definition_ids_by_shape,
-            &pmi.value.flat_items(),
+            &drawing::Items {
+                annotations: &pmi.value.flat_items(),
+                folded: &pmi.value.folded,
+                bodies: &topology.value.body_by_root,
+            },
             &mut session.ir,
             session.ctx,
         )?;
