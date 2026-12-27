@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies with faces on cylinders across the Sketch normal.
 
-use super::{block, body, edge_sample, middle_cell, picked_from, row, Block};
+use super::{
+    around_a_strip, block, body, edge_sample, middle_cell, over_all, picked_from, row, step_beside,
+    Block, OFF, PART,
+};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEnvelope, AsmHistoricalTopology,
 };
@@ -123,4 +126,140 @@ fn a_plane_is_read_outside_the_box_of_an_edge_that_is_not() {
     assert_eq!(shown(Some(0.9)), Some(middle_cell()));
     assert_eq!(shown(Some(0.0)), None);
     assert_eq!(shown(None), None);
+}
+
+fn rounded(
+    states: [AsmHistoricalTopology; 2],
+    block: Block,
+    ends: &[bool],
+) -> [AsmHistoricalTopology; 2] {
+    states.map(|mut topology| {
+        for is_top in ends {
+            round(&mut topology, block, *is_top);
+        }
+        topology
+    })
+}
+
+fn outer_cells() -> [Block; 2] {
+    [
+        block(11, [0.0, 1.0], -1.0, 5.0),
+        block(13, [2.0, 3.0], -1.0, 5.0),
+    ]
+}
+
+/// Over a part of the middle cell the Cut takes the heights up to 0.5 alone,
+/// and a bar with a round top stands over them.
+#[test]
+fn a_round_bar_that_a_cut_leaves_in_its_reach_refuses_the_region() {
+    let [first, last] = outer_cells();
+    for (bottom, expected) in [(2.4, None), (12.4, Some(middle_cell()))] {
+        let bar = block(14, PART, bottom, bottom + 0.2);
+        let full = body(&[
+            first,
+            block(12, [1.0, PART[0]], 0.0, 5.0),
+            last,
+            bar,
+            block(16, PART, 0.0, 0.5),
+        ]);
+        let states = rounded([full, body(&[first, last, bar])], bar, &[true]);
+        assert_eq!(
+            picked_from(states, DesignExtrudeOperation::Cut),
+            expected,
+            "{bottom}"
+        );
+    }
+}
+
+/// No edge of the middle cell has its middle over the strip.
+#[test]
+fn a_strip_with_a_round_top_inside_a_region_refuses_it() {
+    let x = [1.2, 1.3];
+    let strip = block(14, x, -2.0, 12.0);
+    let states = |outer| {
+        let states = step_beside(&around_a_strip(x), &[strip], outer, over_all(OFF));
+        rounded(states, strip, &[true])
+    };
+    assert_eq!(picked_from(states(5.0), DesignExtrudeOperation::Cut), None);
+    let [full, open] = states(2.0);
+    assert_eq!(
+        picked_from([open, full], DesignExtrudeOperation::Join),
+        Some(middle_cell())
+    );
+}
+
+/// The top of the strip has two edges on the same chord.
+#[test]
+fn a_strip_whose_top_has_two_unread_edges_refuses_its_region() {
+    let x = [1.2, 1.3];
+    let strip = block(14, x, -2.0, 12.0);
+    let mut states = step_beside(&around_a_strip(x), &[strip], 5.0, over_all(OFF));
+    for topology in &mut states {
+        for ring in &mut topology.loop_coedges {
+            if ring.owner_ref == 14_401 {
+                ring.member_refs = vec![14_504, 14_505];
+            }
+        }
+        for (edge, ends, interior) in [
+            (14_504, [14_104, 14_106], Point3::new(1.29, 0.1, 12.0)),
+            (14_505, [14_106, 14_104], Point3::new(1.21, 0.9, 12.0)),
+        ] {
+            for row in &mut topology.edge_vertices {
+                if row.edge == edge {
+                    [row.start_vertex, row.end_vertex] = ends;
+                }
+            }
+            set_axis(
+                topology,
+                edge,
+                Point3::new(1.25, 0.5, 12.0),
+                Vector3::new(0.0, 1.0, 1.0),
+            );
+            topology
+                .edge_samples
+                .push(edge_sample(edge, interior, None));
+            topology.edge_envelopes.push(AsmHistoricalEnvelope {
+                entity: edge,
+                boundary: Vec::new(),
+                low: Point3::new(x[0], 0.0, 12.0),
+                high: Point3::new(x[1], 1.0, 12.0),
+            });
+        }
+    }
+    assert_eq!(picked_from(states, DesignExtrudeOperation::Cut), None);
+}
+
+/// The Cut takes a bar with two round ends over a part of the middle cell,
+/// under the box of a face that is not read.
+#[test]
+fn a_change_between_round_ends_without_a_direction_shows_nothing() {
+    let bar = block(16, PART, 1.0, 4.0);
+    let step = [block(12, [1.0, PART[0]], 0.0, 5.0), bar];
+    let [mut full, open] = step_beside(&step, &[], 5.0, over_all(OFF));
+    for is_top in [false, true] {
+        round(&mut full, bar, is_top);
+    }
+    assert_eq!(
+        picked_from([full, open], DesignExtrudeOperation::Cut),
+        Some(middle_cell())
+    );
+}
+
+/// The Cut also takes a narrow bar with two round ends over the first cell.
+#[test]
+fn a_round_bar_that_changes_off_the_picked_region_shows_no_region() {
+    let [first, last] = outer_cells();
+    let bar = block(16, [0.2, 0.3], 7.0, 8.0);
+    let mut full = body(&[first, block(12, [1.0, 2.0], -1.0, 5.0), last, bar]);
+    for is_top in [false, true] {
+        round(&mut full, bar, is_top);
+        full.face_envelopes.push(AsmHistoricalEnvelope {
+            entity: 16_000 + i64::from(is_top),
+            boundary: Vec::new(),
+            low: Point3::new(0.2, 0.0, 6.9),
+            high: Point3::new(0.3, 1.0, 8.1),
+        });
+    }
+    let open = body(&[first, last]);
+    assert_eq!(picked_from([full, open], DesignExtrudeOperation::Cut), None);
 }

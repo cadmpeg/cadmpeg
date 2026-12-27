@@ -9,10 +9,11 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{Aabb2, Meets, Span, PERPENDICULAR_WALL};
+use super::{middle_of, part_within, Aabb2, Meets, Span, PARALLEL_CAP, PERPENDICULAR_WALL};
 
 /// One boundary edge of a face on the cylinder, measured from its origin.
 #[derive(Clone, Copy)]
@@ -105,13 +106,15 @@ impl Cylinder {
         }
         let is_closed = (end - start).norm() <= tolerance;
         let beside = |point: Vector3| self.radial(point - start).norm() > tolerance;
-        if !beside(end) && !beside(middle) {
-            return (!is_closed).then(|| Rim::Along(self.angle(start)));
-        }
         let [at, normal] = edge.axis?;
         let normal = normal.unit()?;
         let at = at - self.origin;
         let along = normal.dot(self.axis);
+        if !beside(end) && !beside(middle) {
+            // A helix can hold its three points on one line too.
+            let is_line = (along.abs() - 1.0).abs() <= PARALLEL_CAP;
+            return (is_line && !is_closed).then(|| Rim::Along(self.angle(start)));
+        }
         if along.abs() <= PERPENDICULAR_WALL
             || [start, end, middle]
                 .iter()
@@ -185,29 +188,82 @@ impl HalfCylinder {
         })
     }
 
-    /// The height of this half of the cylinder over a point. Beside the line
-    /// where the two halves meet, the heights of both. `None` where the
-    /// cylinder is not over the point.
-    pub(super) fn heights(&self, point: Point2, tolerance: f64) -> Option<Span> {
+    /// The middle of the line through a point within the cylinder, and its
+    /// distance from the axis.
+    fn column(&self, point: Point2) -> (f64, f64) {
         let cylinder = &self.cylinder;
         let from = cylinder.radial(Vector3::new(point.u, point.v, 0.0) - cylinder.origin);
         let step = cylinder.radial(Vector3::new(0.0, 0.0, 1.0));
         let middle = -from.dot(step) / step.dot(step);
-        let nearest = (from + step.scale(middle)).norm();
-        let half = |nearest: f64| {
-            let chord = cylinder.radius.powi(2) - nearest.powi(2);
-            chord.max(0.0).sqrt() / step.norm()
-        };
-        if nearest > cylinder.radius + tolerance {
+        (middle, (from + step.scale(middle)).norm())
+    }
+
+    /// Half the length within the cylinder of a line along the normal at
+    /// `nearest` from the axis.
+    fn reach(&self, nearest: f64) -> f64 {
+        let cylinder = &self.cylinder;
+        let chord = cylinder.radius.powi(2) - nearest.powi(2);
+        chord.max(0.0).sqrt() / cylinder.radial(Vector3::new(0.0, 0.0, 1.0)).norm()
+    }
+
+    /// The height of this half of the cylinder over a point. Beside the line
+    /// where the two halves meet, the heights of both. `None` where the
+    /// cylinder is not over the point.
+    fn heights(&self, point: Point2, tolerance: f64) -> Option<Span> {
+        let radius = self.cylinder.radius;
+        let (middle, nearest) = self.column(point);
+        if nearest > radius + tolerance {
             None
-        } else if nearest > cylinder.radius - tolerance {
-            let reach = half((nearest - 2.0 * tolerance).max(0.0));
+        } else if nearest > radius - tolerance {
+            let reach = self.reach((nearest - 2.0 * tolerance).max(0.0));
             Some([middle - reach, middle + reach])
         } else if self.is_upper {
-            Some([middle + half(nearest); 2])
+            Some([middle + self.reach(nearest); 2])
         } else {
-            Some([middle - half(nearest); 2])
+            Some([middle - self.reach(nearest); 2])
         }
+    }
+
+    /// The heights between which the whole cylinder lies over a point.
+    pub(super) fn span(&self, point: Point2, tolerance: f64) -> Option<Span> {
+        let (middle, nearest) = self.column(point);
+        let reach = self.reach((nearest - 2.0 * tolerance).max(0.0));
+        (nearest <= self.cylinder.radius + tolerance).then_some([middle - reach, middle + reach])
+    }
+
+    /// Points of `area` at which the face can lie: its middle, and the middles
+    /// of three lines along the cylinder, one under its axis and one `inset`
+    /// inside each of its two sides.
+    pub(super) fn probes(&self, area: Aabb2, inset: f64) -> Vec<Point2> {
+        let Cylinder {
+            origin,
+            axis,
+            radius,
+            ..
+        } = &self.cylinder;
+        let center = middle_of(area);
+        let mut points = vec![center];
+        let length = axis.x.hypot(axis.y);
+        if length <= PERPENDICULAR_WALL {
+            return points;
+        }
+        let [u, v] = [axis.x / length, axis.y / length];
+        let ahead = (center.u - origin.x) * u + (center.v - origin.y) * v;
+        let reach = (area.max_u - area.min_u).hypot(area.max_v - area.min_v);
+        for side in [0.0, inset - radius, radius - inset] {
+            let at = |along: f64| {
+                Point2::new(
+                    origin.x + along * u - side * v,
+                    origin.y + along * v + side * u,
+                )
+            };
+            let line = PlanarSegment::Line {
+                start: at(ahead - reach),
+                end: at(ahead + reach),
+            };
+            points.extend(part_within(&line, area).map(|part| part.middle()));
+        }
+        points
     }
 
     pub(super) fn meets(&self, point: Point2, tolerance: f64) -> Meets {
