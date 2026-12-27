@@ -360,7 +360,7 @@ pub(crate) fn document_body_segment<'a, T, I: PartialEq>(
 /// body segment `name`.
 pub(crate) fn names_document_body<'a>(
     roots: &[PmDcModelRoot],
-    bodies: impl Iterator<Item = (&'a str, BrepSegmentRole)> + Clone,
+    bodies: &(impl Iterator<Item = (&'a str, BrepSegmentRole)> + Clone),
     token: &str,
     name: &str,
 ) -> bool {

@@ -528,9 +528,8 @@ pub(crate) fn emit(
     losses.extend(
         InventorLossCode::AssemblyCosmeticWeldNative.counted(joined.cosmetic, |count| {
             format!(
-                "Retained the cosmetic weld geometry of the weldment as native records: {} body \
-             descriptor(s) at header index 2 state kind 4 and name no solid.",
-                count
+                "Retained the cosmetic weld geometry of the weldment as native records: {count} body \
+             descriptor(s) at header index 2 state kind 4 and name no solid."
             )
         }),
     );

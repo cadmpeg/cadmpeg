@@ -197,7 +197,7 @@ fn historical_attachment(
     collections: &[&PmDcFeatureProperty],
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
-) -> Result<Option<Vec<InputEdge>>, CodecError> {
+) -> Option<Vec<InputEdge>> {
     let token = source.identity.segment_token.as_str();
     let mut owners = HashSet::new();
     let mut selectors = HashSet::new();
@@ -207,13 +207,13 @@ fn historical_attachment(
         let Some(selected) = historical::selection_sources(collection, |reference| {
             resolve_property(token, reference.index(), index)
         }) else {
-            return Ok(None);
+            return None;
         };
         for (item, source) in selected {
             let Some(selected) =
                 EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))
             else {
-                return Ok(None);
+                return None;
             };
             let key = (token.to_owned(), selected);
             let stored: Vec<_> = inventory
@@ -224,16 +224,16 @@ fn historical_attachment(
                 .collect();
             if let [selector] = stored.as_slice() {
                 if body.is_some_and(|body| !body.same_body(selector)) {
-                    return Ok(None);
+                    return None;
                 }
                 body = Some(selector);
             }
             let Some(edge) = inventory.edge_inputs.historical.get(&key) else {
                 if stored.len() != 1 {
-                    return Ok(None);
+                    return None;
                 }
                 let Some(sample) = inventory.edge_inputs.geometry.get(&(key.0, source)) else {
-                    return Ok(None);
+                    return None;
                 };
                 edges.push(InputEdge {
                     selector: selected,
@@ -247,7 +247,7 @@ fn historical_attachment(
                     .historical_generators
                     .contains_key(&key)
             {
-                return Ok(None);
+                return None;
             }
             edges.push(InputEdge {
                 selector: selected,
@@ -255,7 +255,7 @@ fn historical_attachment(
             });
         }
     }
-    Ok(Some(edges))
+    Some(edges)
 }
 
 fn attachment(
@@ -271,7 +271,7 @@ fn attachment(
             native: selection.id(),
         });
     }
-    let edges = historical_attachment(source, &collections, index, inventory)?
+    let edges = historical_attachment(source, &collections, index, inventory)
         .refuse(PlateRefusal::EdgeName)?;
     require(!edges.is_empty(), PlateRefusal::EdgeName)?;
     Ok(EdgeRead::Historical {

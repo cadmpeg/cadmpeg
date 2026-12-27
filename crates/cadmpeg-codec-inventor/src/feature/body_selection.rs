@@ -60,7 +60,7 @@ pub(super) fn names_target(
 ) -> bool {
     names_document_body(
         &design.model_roots,
-        body_roles(&design.brep_segments),
+        &body_roles(&design.brep_segments),
         token,
         &target.display_name,
     )
@@ -165,7 +165,7 @@ impl Scope<'_> {
         document_body_segment(segments, carrier_token).is_some_and(|target| {
             names_document_body(
                 self.roots,
-                bodies,
+                &bodies,
                 wrapper.identity.segment_token.as_str(),
                 &target.display_name,
             )

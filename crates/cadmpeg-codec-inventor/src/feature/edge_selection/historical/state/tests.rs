@@ -206,7 +206,7 @@ fn a_walk_over_its_work_limit_names_the_features_without_an_input_state() {
             &crate::native::test_ctx(),
             &closed,
             44,
-            &[selector.clone()],
+            std::slice::from_ref(&selector),
             &wanted,
             limit,
         )

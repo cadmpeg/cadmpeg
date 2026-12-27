@@ -74,7 +74,7 @@ pub(crate) fn with_ufrx(mut file: Vec<u8>, ufrx: &[u8]) -> Vec<u8> {
     };
     let (directory, fat) = (header(48), header(76));
     let first = file.len() / SECTOR_SIZE - 1;
-    let slot = (0..)
+    let slot = (0..file.len() / 128)
         .find(|slot| file[(directory + 1) * SECTOR_SIZE + slot * 128 + OBJECT_TYPE] == 0)
         .expect("a free directory entry");
     let sector = |sector: usize| u32::try_from(sector).expect("fixture value fits u32");
