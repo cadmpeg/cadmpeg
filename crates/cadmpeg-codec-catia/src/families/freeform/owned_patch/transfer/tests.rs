@@ -639,7 +639,7 @@ fn contained(
 /// The shells of one container in their stored order, as the region and the
 /// one sense of the faces of each.
 #[track_caller]
-fn shells_of_one_container<const N: usize>(shells: [Vec<Patch>; N]) -> [(usize, Sense); N] {
+fn shells_of_one_container<const N: usize>(shells: &[Vec<Patch>; N]) -> [(usize, Sense); N] {
     let first_faces = shells.each_ref().map(|patches| patches[0].face);
     let bodies = shells.each_ref().map(|patches| patches[0].body);
     let roots = bodies.map(|body| (body, [1].into())).into();
@@ -682,11 +682,11 @@ fn a_closed_shell_that_is_not_inside_another_of_its_container_is_a_solid_of_its_
     let first = || cube(0.0, 4.0, 100, 20);
     for [low, high] in [[10.0, 12.0], [4.0, 6.0], [2.0, 6.0]] {
         let second = cube(low, high, 200, 10);
-        assert_eq!(shells_of_one_container([first(), second]), APART, "{low}");
+        assert_eq!(shells_of_one_container(&[first(), second]), APART, "{low}");
     }
     let corners = [[1.0, 1.0, -2.0], [3.0, 3.0, 6.0]].map(|[x, y, z]| Point3::new(x, y, z));
     let post = box_patches(corners[0], corners[1], 200, 10);
-    assert_eq!(shells_of_one_container([first(), post]), APART);
+    assert_eq!(shells_of_one_container(&[first(), post]), APART);
 }
 
 #[test]
@@ -708,14 +708,14 @@ fn a_block_in_the_notch_of_a_solid_is_a_solid_of_its_own() {
         200,
         10,
     );
-    assert_eq!(shells_of_one_container([notched(), in_notch]), APART);
+    assert_eq!(shells_of_one_container(&[notched(), in_notch]), APART);
     let in_material = box_patches(
         Point3::new(5.0, 1.0, 2.0),
         Point3::new(7.0, 2.0, 4.0),
         200,
         10,
     );
-    assert_eq!(shells_of_one_container([notched(), in_material]), NESTED);
+    assert_eq!(shells_of_one_container(&[notched(), in_material]), NESTED);
 }
 
 #[test]
@@ -727,7 +727,7 @@ fn a_closed_shell_in_a_cavity_is_a_solid_of_its_own() {
     ];
     let [outer, cavity] = NESTED;
     assert_eq!(
-        shells_of_one_container(shells),
+        shells_of_one_container(&shells),
         [outer, cavity, (1, Sense::Forward)]
     );
 }

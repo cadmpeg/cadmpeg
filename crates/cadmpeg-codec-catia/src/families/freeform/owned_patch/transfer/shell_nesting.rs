@@ -109,7 +109,7 @@ fn side_sample(side: &Use, step: u32, steps: u32) -> Option<(f64, Point3)> {
 
 fn chart_point(side: &Use, at: f64) -> Result<Option<Point2>, CodecError> {
     let uv = pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, at);
-    Ok(finite_or_refusal(uv)?.map(|uv| uv.get()))
+    Ok(finite_or_refusal(uv)?.map(cadmpeg_ir::units::FinitePoint2::get))
 }
 
 fn surface_point(patch: &Patch, uv: Point2) -> Result<Option<Point3>, CodecError> {
