@@ -795,9 +795,9 @@ mod tests {
         let mut ir = CadIr::empty();
         let identities = ["test:model:surface#1", "test:model:surface#1000001"];
         for identity in identities {
-            ir.geometry.surfaces.push(Surface {
-                id: crate::ids::SurfaceId::mint(identity.to_string()).expect("valid identity"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ir.geometry.surfaces.push(Surface::new(
+                crate::ids::SurfaceId::mint(identity.to_string()).expect("valid identity"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     crate::geometry::analytic::PlaneSurface::try_new(
                         crate::math::Point3::new(0.0, 0.0, 0.0),
                         crate::math::Vector3::new(0.0, 0.0, 1.0),
@@ -805,8 +805,7 @@ mod tests {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
         }
         let model = ModelIndex::new_model_only(&ir);
         let mut borrowed = super::BorrowedIdentityIndex::new();
@@ -1008,14 +1007,13 @@ mod tests {
         let exact_construction =
             crate::ids::ProceduralSurfaceId::mint("test:model:procedural#exact")
                 .expect("valid identity");
-        ir.geometry.surfaces.push(Surface {
-            id: exact_surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            exact_surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: exact_construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(procedural_surface! {
             id: exact_construction.clone(),
             definition: ProceduralSurfaceDefinition::Unknown { record: None, cache: None },
@@ -1025,9 +1023,9 @@ mod tests {
 
         let cached_surface = crate::ids::SurfaceId::mint("test:model:surface#cached".to_string())
             .expect("valid identity");
-        ir.geometry.surfaces.push(Surface {
-            id: cached_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            cached_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     crate::math::Point3::new(0.0, 0.0, 0.0),
                     crate::math::Vector3::new(0.0, 0.0, 1.0),
@@ -1035,8 +1033,7 @@ mod tests {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry
             .add_procedural_surface(&cached_surface, procedural_surface! {
                     id: crate::ids::ProceduralSurfaceId::mint("test:model:procedural#cached").expect("valid identity"),
@@ -1157,54 +1154,40 @@ mod tests {
             ir.geometry
                 .points
                 .push(Point::new(pid.clone(), FinitePoint3::ZERO, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vid,
-                point: pid,
-                tolerance: None,
-            });
-            ir.geometry.curves.push(Curve {
-                id: cid.clone(),
-                geometry: CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(
-                    LineCurve::new(FinitePoint3::ZERO, unit_dir),
-                )),
-                parameter_range: None,
-                source_object: None,
-            });
-            ir.geometry.edges.push(Edge {
-                id: eid.clone(),
-                carrier: EdgeCarrier::unbounded(Some(cid)),
-                ends: None,
-                tolerance: None,
-            });
-            ir.geometry.coedges.push(Coedge {
-                id: ceid.clone(),
-                owner_loop: lid.clone(),
-                edge: eid,
-                radial_next: ceid.clone(),
-                sense: Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            ir.geometry.vertices.push(Vertex::new(vid, pid));
+            ir.geometry.curves.push(Curve::new(
+                cid.clone(),
+                CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(LineCurve::new(
+                    FinitePoint3::ZERO,
+                    unit_dir,
+                ))),
+            ));
+            ir.geometry
+                .edges
+                .push(Edge::new(eid.clone(), EdgeCarrier::unbounded(Some(cid))));
+            ir.geometry.coedges.push(Coedge::new(
+                ceid.clone(),
+                lid.clone(),
+                eid,
+                ceid.clone(),
+                Sense::Forward,
+            ));
             ir.geometry.loops.push(Loop {
                 id: lid.clone(),
                 face: fid.clone(),
                 boundary: LoopBoundary::Ring(LoopRing::new(vec![ceid], Vec::new()).unwrap()),
             });
-            ir.geometry.surfaces.push(Surface {
-                id: sid.clone(),
-                geometry: SurfaceGeometry::Solved(plane.clone()),
-                source_object: None,
-            });
-            ir.geometry.faces.push(Face {
-                id: fid,
-                shell: shell_id.clone(),
-                surface: sid,
-                sense: Sense::Forward,
-                loops: FaceLoops::unspecified(vec![lid]),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(
+                sid.clone(),
+                SurfaceGeometry::Solved(plane.clone()),
+            ));
+            ir.geometry.faces.push(Face::new(
+                fid,
+                shell_id.clone(),
+                sid,
+                Sense::Forward,
+                FaceLoops::unspecified(vec![lid]),
+            ));
             ir.geometry.pcurves.push(Pcurve {
                 id: pcid,
                 geometry: PcurveGeometry::Line(

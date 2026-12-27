@@ -180,6 +180,7 @@ fn scale_carrier_in_place<T: ScalableCarrier>(
     Ok(())
 }
 
+#[inline(never)]
 fn scale_curve_leaf(leaf: CurveLeafMut<'_>, scale: PositiveReal) -> Result<(), ScaleRefusal> {
     match leaf {
         CurveLeafMut::Line(line) => {
@@ -246,6 +247,7 @@ fn scale_curve_leaf(leaf: CurveLeafMut<'_>, scale: PositiveReal) -> Result<(), S
     Ok(())
 }
 
+#[inline(never)]
 fn scale_surface_leaf(leaf: SurfaceLeafMut<'_>, scale: PositiveReal) -> Result<(), ScaleRefusal> {
     match leaf {
         SurfaceLeafMut::Plane(plane) => {
@@ -451,6 +453,32 @@ impl InlineCurve {
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
         scale_carrier(self, ctx, scale)
+    }
+}
+
+impl SolvedSurfaceGeometry {
+    /// The carrier with every length times `scale`.
+    ///
+    /// An origin or center is refused before a radius, and a major radius
+    /// before a minor one. A placement scales its basis before its
+    /// translation and keeps its nesting depth, because the scaled basis has
+    /// the variant chain of the basis.
+    pub fn scaled(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
+        scale_carrier(self, ctx, scale)
+    }
+
+    /// Scale an owned carrier without copying its retained text, rows or placement boxes.
+    /// Resource refusal is separate from the geometric refusal. Refused candidates are consumed.
+    pub fn scaled_owned(
+        self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
+        scale_carrier_owned(self, ctx, scale)
     }
 }
 

@@ -99,12 +99,28 @@ fn om_scalar_decodes_constants_four_byte_and_eight_byte_forms() {
         assert!((value - sample).abs() < 1e-12);
     }
 
-    for &sample in &[8.0, -16.5, 128.0, -0.75] {
+    // The third byte of these values is zero, and so are the bytes that repeat it.
+    for &sample in &[8.0, -16.0, 128.0, -0.75] {
         let buf = encode_om_f32_top(sample);
         let mut at = 0;
         let value = read_om_scalar(&buf, &mut at).unwrap();
         assert_eq!(at, 4);
-        assert!((value - sample).abs() < 1e-6);
+        assert_eq!(value.to_bits(), f64::to_bits(sample));
+    }
+
+    // Bytes two to six of the binary64 repeat the third byte of the atom.
+    for (bytes, expected) in [
+        ([0x4f, 0xf9, 0x99, 0x9a], 0.4),
+        ([0x4f, 0xf6, 0x66, 0x66], 0.35),
+        ([0x50, 0x13, 0x33, 0x33], 1.2),
+        ([0x4f, 0xb9, 0x99, 0x9a], 0.025),
+        ([0x50, 0x25, 0x33, 0x33], 2.65),
+        ([0xcf, 0xf9, 0x99, 0x9a], -0.4),
+    ] {
+        let mut at = 0;
+        let value = read_om_scalar(&bytes, &mut at).unwrap();
+        assert_eq!(at, 4);
+        assert_eq!(value.to_bits(), f64::to_bits(expected));
     }
 
     // Refusal cases: unknown lead byte, truncated 4-byte/8-byte, NaN/Inf.
@@ -118,6 +134,26 @@ fn om_scalar_decodes_constants_four_byte_and_eight_byte_forms() {
     ] {
         let mut at = 0;
         assert_eq!(read_om_scalar(&bad, &mut at), None);
+    }
+}
+
+/// A literal expression states its value as text and as a scalar.
+#[test]
+fn corpus_scalars_state_the_text_of_their_expressions() {
+    let part = include_bytes!("../../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt");
+    for (offset, text) in [
+        (719_602, ".4"),
+        (719_644, ".35"),
+        (721_915, "1.2"),
+        (722_604, ".025"),
+        (724_592, ".6"),
+        (724_942, "2.65"),
+    ] {
+        assert!(find(&part[offset - 28..offset], text.as_bytes()).is_some());
+        let mut at = offset;
+        let value = read_om_scalar(part, &mut at).expect("a scalar");
+        assert_eq!(at, offset + 4);
+        assert_eq!(value.to_bits(), text.parse::<f64>().unwrap().to_bits());
     }
 }
 

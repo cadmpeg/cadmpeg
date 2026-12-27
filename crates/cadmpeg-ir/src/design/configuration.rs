@@ -127,7 +127,10 @@ impl DesignConfiguration {
             levels.push(next);
             last = next;
         };
-        ConfigurationChain { levels, end }
+        ConfigurationChain {
+            levels,
+            ..ConfigurationChain::new(end)
+        }
     }
 }
 
