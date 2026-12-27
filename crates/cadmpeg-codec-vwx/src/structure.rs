@@ -2651,7 +2651,7 @@ fn record_key(rec: Record<'_>) -> String {
     format!("o{}", rec.index())
 }
 
-fn read_nul_terminated_utf16(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<String, CodecError> {
+fn read_nul_terminated_utf16(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<String, CodecError> {
     let mut end = bytes.len() - (bytes.len() % 2);
     for i in (0..end).step_by(2) {
         if bytes[i] == 0 && bytes[i + 1] == 0 {
@@ -2663,7 +2663,7 @@ fn read_nul_terminated_utf16(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<St
 }
 
 fn extract_bom_utf16_at(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     len_offset: usize,
 ) -> Result<Option<(String, usize)>, CodecError> {
@@ -2718,7 +2718,7 @@ type Record48Parse = (Vec<(String, FieldValue)>, bool, usize);
 type LegacyRecord48Parse = (Vec<(String, FieldValue)>, bool, usize, bool);
 
 fn parse_r48_v200(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     p: &[u8],
     fixed_start: usize,
     fmt: &RecordFormatDef,
@@ -2892,7 +2892,7 @@ fn parse_r48_v195_legacy(
 }
 
 fn extract_wkt_from_ferg(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     work: &WorkBudget,
     payload: &[u8],
 ) -> Result<Option<String>, CodecError> {

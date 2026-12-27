@@ -628,7 +628,8 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
             return Err(err);
         }
         self.set_level(self.level + 1);
-        if let Err(err) = self.write_line(self.level, false).and_then(|()| {
+        let level = self.level;
+        if let Err(err) = self.write_line(level, false).and_then(|()| {
             self.sink
                 .write_json_str(variant)
                 .map_err(|e| self.record_json_error(e))

@@ -319,13 +319,13 @@ mod tests {
         };
         let budget = DecodeBudget::new(policy, 0);
         budget
-            .charge_for(super::budget::Charge::Entities, 2, "before")
+            .charge_for(crate::decode::budget::Charge::Entities, 2, "before")
             .map_err(limit)?;
         budget
-            .charge_for(super::budget::Charge::Entities, 0, "target")
+            .charge_for(crate::decode::budget::Charge::Entities, 0, "target")
             .map_err(limit)?;
         budget
-            .charge_for(super::budget::Charge::Entities, 2, "target")
+            .charge_for(crate::decode::budget::Charge::Entities, 2, "target")
             .map_err(limit)
     }
 

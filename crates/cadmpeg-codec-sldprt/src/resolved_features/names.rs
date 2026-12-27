@@ -26,7 +26,7 @@ pub(super) fn operand_kind_name(kind: FeatureInputOperandKind) -> NonBlankString
 }
 
 pub(crate) fn object_names(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     parent: &str,
 ) -> Result<Vec<FeatureInputName>, cadmpeg_core::CodecError> {

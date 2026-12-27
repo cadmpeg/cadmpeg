@@ -196,7 +196,7 @@ pub(crate) fn parse_jdim_tail(
 }
 
 fn parse_jdim_tail_strings(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
     mut at: usize,
     end: usize,

@@ -957,7 +957,7 @@ impl Cursor<'_> {
 
     fn padded_utf16(
         &mut self,
-        ctx: &DecodeContext<'_>,
+        _ctx: &DecodeContext<'_>,
         field: &'static str,
     ) -> Result<String, CodecError> {
         let mut bytes = self.counted_units(field)?;

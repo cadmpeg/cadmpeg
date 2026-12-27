@@ -473,7 +473,7 @@ fn parse_legacy_doc_header(
 }
 
 fn read_fixed_utf16(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
     offset: Option<usize>,
     room: usize,

@@ -476,7 +476,7 @@ fn read_dimension_value(
     })
 }
 
-fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
+fn parse_name_manager(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
     if bytes.len() < name_manager_header::LEN {
         return Err("the object is shorter than its 12-byte header".to_owned());
     }
@@ -627,7 +627,7 @@ fn collect_formulas(
     (out, external_links)
 }
 
-fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
+fn parse_assoc_relation(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
     let (sig, sig_end) = counted_rows(
         bytes,
         assoc_relation_header::SIG_LEN,

@@ -309,7 +309,7 @@ fn parse_modifier<T>(
 }
 
 fn parse_xml_userdata(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     payload_range: std::ops::Range<usize>,
 ) -> Result<(i32, String), FramingError> {

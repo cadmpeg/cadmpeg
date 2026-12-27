@@ -152,12 +152,12 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
 }
 
 fn nul_padded_utf16(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
     start: usize,
     length: usize,
     allow_empty: bool,
-    label: &'static str,
+    _label: &'static str,
 ) -> Option<String> {
     let raw = bytes.get(start..start.checked_add(length)?)?;
     let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;

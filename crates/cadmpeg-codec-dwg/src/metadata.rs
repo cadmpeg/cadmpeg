@@ -447,7 +447,7 @@ fn check_preview_end_sentinel(preview: View<'_>, overall_size: u32) -> bool {
 }
 
 fn read_length_prefixed_string(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     cursor: &mut View<'_>,
     utf16: bool,
 ) -> Result<MetaString, CodecError> {

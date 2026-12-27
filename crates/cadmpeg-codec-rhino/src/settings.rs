@@ -879,10 +879,10 @@ pub(crate) fn utf16_retained(
 }
 
 fn decode_utf16_retained(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
     error_offset: usize,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<String, FramingError> {
     cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false).map_err(|error| match error {
         CodecError::ResourceLimit(limit) => FramingError::Resource(limit),

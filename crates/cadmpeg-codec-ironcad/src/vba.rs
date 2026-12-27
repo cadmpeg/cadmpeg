@@ -520,7 +520,7 @@ fn host_items(stream: View<'_>) -> Result<(), String> {
     records.end()
 }
 
-fn utf16_record(ctx: &DecodeContext<'_>, bytes: &[u8], units: u32) -> Result<String, String> {
+fn utf16_record(_ctx: &DecodeContext<'_>, bytes: &[u8], units: u32) -> Result<String, String> {
     let units = usize::try_from(units)
         .ok()
         .filter(|units| units.checked_mul(2) == Some(bytes.len()))

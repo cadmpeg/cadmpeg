@@ -106,7 +106,7 @@ pub(crate) fn definitions(
 }
 
 fn definition_at(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     section: Section<'_>,
     packed_offset: usize,
     record_offset: usize,

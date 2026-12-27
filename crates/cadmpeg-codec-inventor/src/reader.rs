@@ -75,11 +75,11 @@ pub(crate) fn take<'a>(
 }
 
 pub(crate) fn utf16_text_units(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     source: &mut View<'_>,
     count: usize,
     field: &'static str,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<(String, Option<Vec<u16>>), CodecError> {
     let len = count
         .checked_mul(2)
@@ -101,11 +101,11 @@ pub(crate) fn utf16_text_units(
 }
 
 pub(crate) fn utf16_text(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     source: &mut View<'_>,
     count: usize,
     field: &'static str,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<String, CodecError> {
     let len = count
         .checked_mul(2)

@@ -1689,7 +1689,7 @@ const _: () = assert!(DIRECTORY_START_SECTOR.is_multiple_of(4));
 const _: () = assert!(DIRECTORY_SIZE.is_multiple_of(8));
 
 fn parse_directory(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
     version: CompoundVersion,
 ) -> Result<Vec<DirectorySlot>, CodecError> {

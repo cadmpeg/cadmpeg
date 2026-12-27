@@ -103,7 +103,7 @@ impl<S> OrderedSeq<S> {
         &mut self,
         key: K,
         value: V,
-        existing: impl Fn(&S, &K) -> Option<&V>,
+        matches_existing: impl Fn(&S, &K, &V) -> Option<bool>,
         last: impl Fn(&S) -> Option<&K>,
         insert: impl FnOnce(&mut S, K, V),
         duplicate_msg: impl FnOnce(&K) -> String,
@@ -112,13 +112,12 @@ impl<S> OrderedSeq<S> {
     ) -> Result<(), A::Error>
     where
         K: Ord,
-        V: PartialEq,
     {
-        if let Some(held) = existing(&self.state, &key) {
+        if let Some(equal) = matches_existing(&self.state, &key, &value) {
             if !read_session::active() {
                 return Err(A::Error::custom(duplicate_msg(&key)));
             }
-            if *held != value {
+            if !equal {
                 return Err(A::Error::custom(conflict_msg(&key)));
             }
             self.restated = true;
@@ -301,7 +300,7 @@ pub mod pairs {
                     seq.step::<A, K, V>(
                         key,
                         value,
-                        BTreeMap::get,
+                        |map, key, value| map.get(key).map(|held| held == value),
                         |map| map.last_key_value().map(|(last, _)| last),
                         |map, key, value| {
                             map.insert(key, value);
@@ -368,7 +367,7 @@ pub mod set {
                     seq.step::<A, T, ()>(
                         value,
                         (),
-                        |set, key| set.contains(key).then_some(&()),
+                        |set, key, ()| set.contains(key).then_some(true),
                         BTreeSet::last,
                         |set, key, ()| {
                             set.insert(key);

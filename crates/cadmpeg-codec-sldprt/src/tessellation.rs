@@ -967,7 +967,7 @@ fn classify_surface_token(text: &str) -> Result<PersistentSurfaceReference, Surf
 }
 
 fn persistent_surface_references(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     range: ByteRange,
 ) -> Result<Vec<PersistentSurfaceReference>, cadmpeg_core::CodecError> {

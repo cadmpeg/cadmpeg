@@ -724,7 +724,7 @@ pub struct ParsedJtPartitionNode {
 }
 
 fn parse_partition_tail(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     group_version: u16,
     child_object_ids: Vec<u32>,
     family: &[u8],
@@ -1083,7 +1083,7 @@ pub fn parse_jt8_material_body(body: &[u8]) -> Option<ParsedJt9Material> {
 
 /// Parses a JT 9 string property atom body (`01 00 00 00 00 40 01 00`, `count:u32`, UTF-16LE).
 pub fn parse_jt9_string_property_atom_body(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     body: &[u8],
 ) -> Result<Option<String>, CodecError> {
     const PREFIX: [u8; 8] = [1, 0, 0, 0, 0, 0x40, 1, 0];
@@ -1115,7 +1115,7 @@ pub fn parse_jt9_string_property_atom_body(
 
 /// Parses a JT 8 string property atom body (`state_flags:u32`, `count:u32`, UTF-16LE).
 pub fn parse_jt8_string_property_atom_body(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     body: &[u8],
 ) -> Result<Option<String>, CodecError> {
     let mut view = View::over_retained(body);
