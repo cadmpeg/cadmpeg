@@ -507,7 +507,7 @@ fn finalize_result(
             &mut ir,
             &mut body.losses,
             |ir, losses| {
-                crate::design_v11::project_with_states(
+                crate::design_v11::project(
                     ctx,
                     token,
                     ir,

@@ -80,12 +80,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                             && deleted.len() == transition.topology.faces.deleted.len()
                             && deleted.iter().all(|face| {
                                 preceding_faces.contains(face)
-                                    && topology
-                                        .face_surfaces
-                                        .iter()
-                                        .filter(|binding| binding.entity == *face)
-                                        .count()
-                                        == 1
+                                    && surface_of_face(&topology, *face).is_some()
                             }))
                         .then_some(deleted)
                     } else {
@@ -114,6 +109,15 @@ pub(super) fn bind_profile_face_group_cardinality(
                     "profile-group carrier rule",
                 );
                 continue;
+            }
+            if indices.len() > 1 {
+                withdrawals.losses.push(
+                    crate::loss::F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(
+                        "Extrude profile group {}: its {} unresolved members take the faces {faces:?} in ascending face-slot order without evidence pairing each member to its face.",
+                        group.id,
+                        indices.len()
+                    )),
+                );
             }
             for (index, face) in indices.into_iter().zip(faces) {
                 let face_id = historical_face_id(face)?;

@@ -848,3 +848,69 @@ fn projected_geometric_relationships_pass_cadir_neutral_validation() {
     let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validation runs");
     assert!(report.is_ok(), "unexpected findings: {report:#?}");
 }
+
+#[test]
+fn incomplete_owner_chain_is_not_indexed_as_root_path() {
+    let mut geom_model = GeometricModel::new();
+    // Make parent occurrence `a` belong to another stream so child `c` in STREAM
+    // has an incomplete owner chain.
+    let other_stream = "f3d:FusionAssetName[Other]/Design2/BulkStream.dat";
+    let foreign_parent = component_occurrence(
+        other_stream,
+        30,
+        130,
+        "a0a0a0a0-1111-4222-8333-000000000001",
+    );
+    geom_model.model.occurrences[0].native_ref =
+        cadmpeg_ir::native::native_record_id(foreign_parent.id.clone());
+    geom_model.carriers[0] = foreign_parent;
+
+    let mut features = [geometric_feature("child_mate", 100)];
+    let (param, (rec, place)) =
+        scalar_parameter(&features[0].id, 301, "a1", 0.0, "rad", Vec::new());
+    let relationship = DesignGeometricRelationship {
+        operands: [
+            DesignGeometricOperand {
+                locator: 201,
+                table: 211,
+                occurrence_path: vec![40],
+                pose: Some([[1.0, 0.0, 0.0, 0.0]; 4]),
+            },
+            DesignGeometricOperand {
+                locator: 202,
+                table: 212,
+                occurrence_path: vec![50],
+                pose: None,
+            },
+        ],
+        constraints: vec![DesignGeometricConstraint {
+            relation: 300,
+            form: DesignGeometricForm::Angular,
+            owner: 301,
+            sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
+        }],
+    };
+    let scopes = [relationship_scope(100, Some(relationship))];
+    let losses = run_projection(
+        &mut features,
+        &definition("root"),
+        &scopes,
+        &[param],
+        &HashMap::from([(rec, place)]),
+        &geom_model,
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|l| l.code == F3dLossCode::AssemblyOperandDescentUnresolved.kind()),
+        "expected unresolved loss for incomplete owner chain, got {losses:?}"
+    );
+    let joint = super::the_joint(&features[0]);
+    let JointConnector::Entity(ref moved_sel) = joint.connectors[1] else {
+        panic!("expected Entity");
+    };
+    let Picks::Named(ref picks) = moved_sel.picks else {
+        panic!("expected Named");
+    };
+    assert_eq!(picks.as_slice()[0].context, None);
+}
