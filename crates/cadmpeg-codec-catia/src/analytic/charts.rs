@@ -27,6 +27,7 @@ use crate::checked::{
     ExactDeviation, ExactHypotUnitVector3, ExactUnitVector3, HypotLength, RelaxedDeviation,
     RelaxedUnitVector3, SquaredLength, UnitFrame3,
 };
+use crate::wire::bytes::components_without_zeros;
 use crate::wire::cursor::Cursor;
 
 /// The largest slant or radius that is the rounding of zero, in millimetres.
@@ -442,16 +443,11 @@ impl CylinderChart {
         let origin = Cursor::new_at(payload, 0)?.point3()?;
         let mut view = View::over_retained(payload);
         view.seek(header::LEN)?;
-        let mut components = [0.0; 6];
-        for (bit, component) in components.iter_mut().enumerate() {
-            if mask & (1 << bit) == 0 {
-                *component = view.f64_le()?;
-            }
-        }
-        let [ux, uy, uz, vx, vy, vz] = components;
+        let reference = components_without_zeros(&mut view, mask)?;
+        let transverse = components_without_zeros(&mut view, mask >> 3)?;
         let frame = OrthonormalFrame3::completing(
-            UnitVector3::new(Vector3::new(ux, uy, uz))?,
-            UnitVector3::new(Vector3::new(vx, vy, vz))?,
+            UnitVector3::new(reference.into())?,
+            UnitVector3::new(transverse.into())?,
         )?;
         let radius = PositiveLength::new(view.f64_le()?)?;
         let mut interval = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);

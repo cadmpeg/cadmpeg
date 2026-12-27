@@ -25,7 +25,7 @@ use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::families::e5::graph::Sign;
 use crate::families::e5::{expand_knots, finite_f64_le, read_lane};
-use crate::wire::bytes::{f64_le, f64_point, read_f64_array};
+use crate::wire::bytes::{components_without_zeros, f64_le, f64_point, read_f64_array};
 use crate::wire::records::scan_vertex_records;
 
 /// A class-`0xc8` plane carrier.
@@ -40,6 +40,10 @@ pub(in crate::families::e5) struct E5Plane {
 /// Payload byte `0` of an analytic surface.
 const E5_CHART_LEAD: u8 = 0x80;
 const E5_PLANE_MASK: usize = 25;
+/// The length of a class-`0xc8` payload without a mask.
+const E5_FULL_PLANE_LEN: usize = 121;
+/// The U and V bounds at the end of a class-`0xc8` payload.
+const E5_PLANE_BOUNDS_LEN: usize = 32;
 const E5_PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
 
 /// Read `ux,uy,uz,vx,vy,vz` from a class-`0xc8` payload.
@@ -47,44 +51,24 @@ const E5_PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
 /// A set mask bit elides a zero component. The 121-byte payload has no mask
 /// and stores every component. The two markers after the axes are exactly `1.0`.
 pub(in crate::families) fn stored_plane_axes(payload: &[u8]) -> Option<(UnitVector3, UnitVector3)> {
-    if payload.first() != Some(&E5_CHART_LEAD) || payload.len() < 48 {
+    if payload.first() != Some(&E5_CHART_LEAD) {
         return None;
     }
-    let mut axes = [0.0; 6];
-    if payload.len() == 121 {
-        for (index, slot) in axes.iter_mut().enumerate() {
-            *slot = f64_le(payload, E5_PLANE_MASK + 8 * index)?.get();
-        }
+    let mut view = View::over_retained(payload);
+    view.seek(E5_PLANE_MASK)?;
+    let omitted = if payload.len() == E5_FULL_PLANE_LEN {
+        0
     } else {
-        let mask = *payload.get(E5_PLANE_MASK)?;
-        if mask & 0xc0 != 0 {
-            return None;
-        }
-        let stored = 6usize.checked_sub(usize::try_from(mask.count_ones()).ok()?)?;
-        if payload.len() != 74 + 8 * stored {
-            return None;
-        }
-        let mut offset = E5_PLANE_MASK + 1;
-        for (bit, component) in axes.iter_mut().enumerate() {
-            if mask & (1u8 << bit) == 0 {
-                *component = f64_le(payload, offset)?.get();
-                offset += 8;
-            }
-        }
-        if offset != payload.len() - 48 {
-            return None;
-        }
-    }
-    let marker_at = payload.len() - 48;
-    let markers = [
-        f64_le(payload, marker_at)?.get(),
-        f64_le(payload, marker_at + 8)?.get(),
-    ];
-    if markers != [1.0, 1.0] {
+        view.u8().filter(|mask| mask >> 6 == 0)?
+    };
+    let u_axis = components_without_zeros(&mut view, omitted)?;
+    let v_axis = components_without_zeros(&mut view, omitted >> 3)?;
+    let markers = [view.f64_le()?, view.f64_le()?];
+    if markers != [1.0, 1.0] || view.remaining() != E5_PLANE_BOUNDS_LEN {
         return None;
     }
-    let u_axis = UnitVector3::new(Vector3::new(axes[0], axes[1], axes[2]))?;
-    let v_axis = UnitVector3::new(Vector3::new(axes[3], axes[4], axes[5]))?;
+    let u_axis = UnitVector3::new(u_axis.into())?;
+    let v_axis = UnitVector3::new(v_axis.into())?;
     (u_axis.as_raw().dot(*v_axis.as_raw()).abs() <= E5_PLANE_AXIS_TOLERANCE)
         .then_some((u_axis, v_axis))
 }
