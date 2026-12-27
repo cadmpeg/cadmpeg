@@ -11,9 +11,10 @@ use crate::layout::{
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
-    DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner, COMPONENT_TYPE,
-    CONTEXT_TYPE, OWNER_TYPE,
+    DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner, CONTEXT_TYPE,
+    OWNER_TYPE,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -795,7 +796,7 @@ fn carrier_components(
                 return None;
             }
             let component = reference(&mut carrier).filter(|&component| {
-                is(component, COMPONENT_TYPE)
+                is(component, COMPONENT_GUID)
                     && records
                         .first_at_or_after(0, component)
                         .is_some_and(|component_at| component_at < component_limit)

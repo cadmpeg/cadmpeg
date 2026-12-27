@@ -107,10 +107,7 @@ impl TypeTable {
     }
 
     fn position(&self, guid: &str) -> Option<usize> {
-        self.registry
-            .types
-            .iter()
-            .position(|row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+        self.registry.types.iter().position(|row| row.is_type(guid))
     }
 
     pub(in crate::writer::generate::design) fn write_configuration_root(
