@@ -52,7 +52,7 @@ impl FlangeKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct FlangePayload {
     save_version_major: u8,
     pub(crate) header: PmDcContentHeader,

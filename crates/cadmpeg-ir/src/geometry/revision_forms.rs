@@ -130,7 +130,8 @@ impl<P> RevisionCacheForm<P> {
         match self {
             Self::SolvedCache { fit_tolerance } => {
                 match write {
-                    ToleranceWrite::State(value) => *fit_tolerance = value,
+                    ToleranceWrite::State(None) => return RevisionCacheWrite::MissingSolved,
+                    ToleranceWrite::State(Some(value)) => *fit_tolerance = value,
                     ToleranceWrite::Raise(value) => {
                         if value.get() > fit_tolerance.get() {
                             *fit_tolerance = value;

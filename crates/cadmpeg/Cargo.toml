@@ -51,6 +51,7 @@ default = [
   "shapr3d",
   "skp",
   "sldprt",
+  "slvs",
   "solidcraft",
   "solidedge",
   "step",
@@ -94,6 +95,7 @@ scdoc = ["cadmpeg-registry/scdoc"]
 shapr3d = ["cadmpeg-registry/shapr3d"]
 skp = ["cadmpeg-registry/skp"]
 sldprt = ["cadmpeg-registry/sldprt", "dep:cadmpeg-codec-sldprt"]
+slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]

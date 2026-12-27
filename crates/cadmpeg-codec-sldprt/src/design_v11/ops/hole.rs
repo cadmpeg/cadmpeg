@@ -998,6 +998,22 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The classes of features that change a body and state no Boolean. A mirror of bodies can also make
+/// a body of its own, which its object does not tell.
+const BODY_CHANGES: [&str; 6] = [
+    "Chamfer_c",
+    "Fillet_c",
+    "VarFillet_c",
+    "moHoleWzd_c",
+    "moMirrorSolid_c",
+    "moMoveFace_c",
+];
+
+fn changes_bodies(record: &records::Feature) -> bool {
+    let class = record.input_class.as_deref();
+    class.is_some_and(|class| BODY_CHANGES.contains(&class))
+}
+
 fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Option<Picks<O>> {
     use super::swept::{source_boolean, SourceBoolean};
     use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -1028,6 +1044,7 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
             }
             _ if last => true,
             Some(SourceBoolean::Apply(_)) => false,
+            None if changes_bodies(record) => false,
             None => return None,
         };
         if makes {
