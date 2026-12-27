@@ -6,7 +6,6 @@ use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, SetSelection, W
 
 use super::*;
 use crate::design_v11::body::tests::{scope, state};
-use crate::design_v11::selections::picked;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 
 type Bound = (Witness, Option<Vec<EntityRef>>);
