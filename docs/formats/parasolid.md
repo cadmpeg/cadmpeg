@@ -1408,7 +1408,8 @@ units. A support UV pair uses the parameter order and units of a parameter-space
 curve on the same support surface. On a support with a periodic model parameter,
 that parameter of each later lane pair takes the representative, by integral
 periods, nearest the preceding lane pair; OFFSET_SURF inherits the periods of
-its recursive support. A serialized support lane transfers only when every evaluable lane point
+its recursive support, and the first parameter of a BLEND_SURF has the period of
+its spine curve. A serialized support lane transfers only when every evaluable lane point
 reproduces its corresponding 3D chart point within the effective chart
 tolerance. A finite lane that demonstrably misses the chart supplies no support
 pcurve and remains eligible for independent inversion or coupled continuation.
