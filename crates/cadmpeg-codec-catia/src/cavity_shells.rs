@@ -102,8 +102,8 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
             let around = exteriors
                 .iter()
                 .map(|exterior| (&exterior.closed, exterior.region));
-            if let Some(exterior) = void.closed.shells_around(around).first() {
-                voids.push((void.shell, void.region, *exterior));
+            if let Some(exterior) = void.closed.shells_around(around).next() {
+                voids.push((void.shell, void.region, exterior));
             }
         }
     }

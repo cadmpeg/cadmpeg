@@ -10,8 +10,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::topology::Sense;
 
-use crate::surface_distance::vertex_rounding;
-use crate::surfacic_mesh::{MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
+use crate::surfacic_mesh::{corner_reach, MeshIndex};
 
 // resource-cap: MAX_TRACE_STEPS_PER_ITEM = 4
 pub(super) const MAX_TRACE_STEPS_PER_ITEM: usize = 512;
@@ -168,7 +167,7 @@ impl Outlines {
 
     /// The outline points within the vertex rounding of `point`, nearest first.
     fn sites(&self, outline: &Outline, point: Point3) -> Vec<u32> {
-        let allowance = (INCIDENCE_MM + vertex_rounding(point)).min(INDEX_CELL_MM);
+        let allowance = corner_reach(point);
         let mut sites = self
             .points
             .around(point, allowance)

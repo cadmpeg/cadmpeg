@@ -6,6 +6,8 @@ use std::borrow::Cow;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::shell_volume::{turn_about, ShellVolume};
 
+use crate::surfacic_mesh::corner_reach;
+
 pub(crate) type Triangle = [[f64; 3]; 3];
 
 const INSIDE_TURN: f64 = 0.5;
@@ -44,35 +46,44 @@ impl<'a> ClosedShell<'a> {
         self.volume
     }
 
-    /// Whether `inner` lies inside this shell, whichever way the two face. Of two
-    /// shells on the same surface, neither lies inside the other.
-    fn encloses(&self, inner: &ClosedShell<'_>) -> bool {
-        let boxed = (0..3).all(|axis| {
-            self.bounds[0][axis] <= inner.bounds[0][axis]
-                && self.bounds[1][axis] >= inner.bounds[1][axis]
-        });
-        let turns = |point| {
-            self.triangles()
-                .map(|triangle| turn_about(triangle.map(Point3::from), point))
-                .sum::<f64>()
-        };
+    /// Whether the box of this shell holds the box of the smaller `inner`. The
+    /// two boxes come from display coordinates, so a face that both shells
+    /// touch can lie outside by the rounding of these coordinates.
+    fn can_enclose(&self, inner: &ClosedShell<'_>) -> bool {
+        let [low, high] = inner.bounds.map(Point3::from);
+        let reach = corner_reach(low).max(corner_reach(high));
         self.volume.abs() > inner.volume.abs()
-            && boxed
-            && inner
-                .point()
-                .is_some_and(|point| turns(point).abs() > INSIDE_TURN)
+            && (0..3).all(|axis| {
+                self.bounds[0][axis] <= inner.bounds[0][axis] + reach
+                    && self.bounds[1][axis] >= inner.bounds[1][axis] - reach
+            })
     }
 
-    /// Those of `shells` that enclose this one, the smallest first.
+    fn holds(&self, point: Point3) -> bool {
+        let turns = self
+            .triangles()
+            .map(|triangle| turn_about(triangle.map(Point3::from), point))
+            .sum::<f64>();
+        turns.abs() > INSIDE_TURN
+    }
+
+    /// Those of `shells` that enclose this one, the smallest first, whichever
+    /// way the shells face. Of two shells on the same surface, neither encloses
+    /// the other. The test of a shell against its triangles runs when the
+    /// caller asks for the next one.
     pub(crate) fn shells_around<'s, T>(
         &self,
         shells: impl Iterator<Item = (&'s ClosedShell<'s>, T)>,
-    ) -> Vec<T> {
+    ) -> impl Iterator<Item = T> {
         let mut around = shells
-            .filter(|(shell, _)| shell.encloses(self))
+            .filter(|(shell, _)| shell.can_enclose(self))
             .collect::<Vec<_>>();
         around.sort_by(|(left, _), (right, _)| left.volume.abs().total_cmp(&right.volume.abs()));
-        around.into_iter().map(|(_, place)| place).collect()
+        let point = around.first().and_then(|_| self.point());
+        around
+            .into_iter()
+            .filter(move |(shell, _)| point.is_some_and(|point| shell.holds(point)))
+            .map(|(_, place)| place)
     }
 
     fn triangles(&self) -> impl Iterator<Item = &Triangle> {
