@@ -1154,13 +1154,17 @@ fn attempt_with<B: WalkBackend>(
         Ok(Ok(())) => Ok(local.take_trace()),
     };
     let left = local.retained_bytes_available();
-    let entities = local.policy().limits.max_entities;
-    let spare = local
-        .charge_entities(
-            entities - entities / OWNED_STATES_SHARE,
-            "reserve entities for the steps after the states",
-        )
-        .is_ok();
+    let spare = if cfg!(test) || backend.needs_spare() {
+        let entities = local.policy().limits.max_entities;
+        local
+            .charge_entities(
+                entities - entities / OWNED_STATES_SHARE,
+                "reserve entities for the steps after the states",
+            )
+            .is_ok()
+    } else {
+        true
+    };
     Ok((
         unread,
         AttemptCore {
@@ -3160,38 +3164,6 @@ fn earlier_states_with<'a>(
     stated.then_some(states)
 }
 
-fn earlier_states<'a>(
-    entries: &'a [Entry<'_>],
-    others: &[usize],
-    start: &Start,
-    space: &str,
-    emitted: &[Planned],
-    (current, evaluations): (&'a BTreeSet<BodyId>, &'a [Evaluation]),
-) -> Option<EarlierStates<'a>> {
-    earlier_states_with(
-        entries,
-        others,
-        start,
-        space,
-        emitted,
-        current,
-        |observe, held, counted| {
-            for evaluation in evaluations {
-                if let Some(content) = &evaluation.content {
-                    for removed in &content.delta.removed {
-                        if let RecordRef::Body(body) = removed {
-                            held.remove(body);
-                        }
-                    }
-                    let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
-                    held.extend(inserted.filter(counted));
-                }
-                observe(&evaluation.of, held);
-            }
-        },
-    )
-}
-
 fn earlier_states_deferred<'a>(
     entries: &'a [Entry<'_>],
     others: &[usize],
@@ -3783,6 +3755,10 @@ fn target_meta<'a>(
 trait WalkBackend {
     type Walks;
 
+    fn needs_spare(&self) -> bool {
+        false
+    }
+
     fn read_walks(
         &mut self,
         reader: &Reader<'_, '_>,
@@ -3901,8 +3877,13 @@ impl WalkBackend for EagerBackend<'_> {
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
     ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
-        let stop = reader.emit(chain, walks, configuration, marks, self.out, carried)?;
+        let mut backend = EagerEmit::new(walks, chain, self.out);
+        let (stop, _) = reader.emit_with(chain, configuration, marks, carried, &mut backend)?;
         Ok((stop, Vec::new()))
+    }
+
+    fn needs_spare(&self) -> bool {
+        true
     }
 
     fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>)) {
@@ -3919,13 +3900,28 @@ impl WalkBackend for EagerBackend<'_> {
         query: &EarlierStatesQuery<'_>,
         f: impl FnOnce(EarlierStates<'_>),
     ) {
-        if let Some(states) = earlier_states(
+        let evaluations = &self.out[..];
+        if let Some(states) = earlier_states_with(
             query.entries,
             query.others,
             query.start,
             query.space,
             query.emitted,
-            (query.current, &self.out[..]),
+            query.current,
+            |observe, held, counted| {
+                for evaluation in evaluations {
+                    if let Some(content) = &evaluation.content {
+                        for removed in &content.delta.removed {
+                            if let RecordRef::Body(body) = removed {
+                                held.remove(body);
+                            }
+                        }
+                        let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
+                        held.extend(inserted.filter(counted));
+                    }
+                    observe(&evaluation.of, held);
+                }
+            },
         ) {
             f(states);
         }
@@ -4054,6 +4050,10 @@ impl WalkBackend for DeferredBackend<'_, '_> {
         }
         #[cfg(test)]
         STATED_BODIES_BUILDS.with(|c| c.set(c.get() + 1));
+    }
+
+    fn needs_spare(&self) -> bool {
+        true
     }
 
     fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>)) {
@@ -6219,20 +6219,6 @@ impl Reader<'_, '_> {
         Ok((None, backend.cursors()))
     }
 
-    fn emit(
-        &mut self,
-        chain: &Chain<'_, '_>,
-        reads: &mut [Result<Walk, String>],
-        configuration: Option<&ConfigurationId>,
-        marks: &mut Marks,
-        out: &mut Vec<Evaluation>,
-        carried: &mut Vec<UnknownRecord>,
-    ) -> Result<Option<Stop>, CodecError> {
-        let mut backend = EagerEmit::new(reads, chain, out);
-        let (stop, _) = self.emit_with(chain, configuration, marks, carried, &mut backend)?;
-        Ok(stop)
-    }
-
     /// Pushes the loss of each admission note of `sources` whose record
     /// `records` states from the state, where the current geometry holds
     /// no equal record, keyed by the evaluation `evaluation` (§3.2). Where
@@ -6467,16 +6453,14 @@ impl Reader<'_, '_> {
         if held.is_empty() {
             return Ok(Ok(FastMap::default()));
         }
-        let mut refs = BTreeSet::new();
-        for &change_ref in change_refs {
-            if let Some(delta) = arena.delta_ref(change_ref) {
-                refs.extend(referenced_unknowns(
-                    self.ctx,
-                    &(&delta.records, &carrying.ir.geometry),
-                    &held,
-                )?);
-            }
-        }
+        let refs = collect_deferred_refs(
+            self.ctx,
+            arena,
+            change_refs,
+            sources.len(),
+            &carrying.ir.geometry,
+            &held,
+        )?;
         Ok(self.carry_referenced_unknowns(refs, &held, carrying))
     }
 
@@ -6974,6 +6958,33 @@ struct CarryPlan {
     record: Option<UnknownRecord>,
 }
 
+fn collect_deferred_refs(
+    ctx: &DecodeContext<'_>,
+    arena: &WalkArena,
+    change_refs: &[ChangeRef],
+    source_count: usize,
+    global_geometry: &Topology,
+    held: &FastMap<&str, &UnknownRecord>,
+) -> Result<BTreeSet<String>, CodecError> {
+    let mut refs = BTreeSet::new();
+    for &change_ref in change_refs {
+        if let Some(delta) = arena.delta_ref(change_ref) {
+            if source_count == 1 {
+                if let Some(cached) = &delta.referenced {
+                    refs.extend(cached.iter().cloned());
+                    continue;
+                }
+            }
+            refs.extend(referenced_unknowns(
+                ctx,
+                &(&delta.records, global_geometry),
+                held,
+            )?);
+        }
+    }
+    Ok(refs)
+}
+
 fn decide_carry<'a>(
     id: &str,
     unknown: &UnknownRecord,
@@ -7013,7 +7024,7 @@ struct CarryStop<'r, 'c, 'task> {
 }
 
 impl StepStop for CarryStop<'_, '_, '_> {
-    fn stops(&mut self, change: &CompactChangeDelta, source: &Source) -> bool {
+    fn stops(&mut self, change: &mut CompactChangeDelta, source: &Source) -> bool {
         let held = source
             .unknowns
             .iter()
@@ -7027,6 +7038,7 @@ impl StepStop for CarryStop<'_, '_, '_> {
         else {
             return false;
         };
+        change.referenced = Some(referenced.iter().cloned().collect());
         let native = self.shared_ids.native(self.ir);
         for id in referenced {
             let unknown = held[id.as_str()];

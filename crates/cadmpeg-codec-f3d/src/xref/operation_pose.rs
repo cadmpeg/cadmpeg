@@ -359,14 +359,11 @@ pub(crate) fn read(
             .filter(|(_, ty)| ty.module == "Fusion" && ty.is_type(TYPE_GUID))
         {
             for &entity in ty.entities.values() {
-                types
-                    .entry(entity)
-                    .and_modify(|entry| {
-                        if *entry != Some((ordinal, ty.version)) {
-                            *entry = None;
-                        }
-                    })
-                    .or_insert(Some((ordinal, ty.version)));
+                cadmpeg_core::collections::insert_consistent(
+                    &mut types,
+                    entity,
+                    (ordinal, ty.version),
+                );
             }
         }
         let bytes = scan.entry_bytes(&entry.name)?;

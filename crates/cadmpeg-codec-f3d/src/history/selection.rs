@@ -2245,14 +2245,7 @@ fn identity_faces(
 ) {
     use AsmHistoricalEntityKind::{Coedge, Face, Loop, Pcurve, Surface};
     fn link(index: &mut FastMap<i64, Option<i64>>, key: i64, face: Option<i64>) {
-        index
-            .entry(key)
-            .and_modify(|previous| {
-                if *previous != face {
-                    *previous = None;
-                }
-            })
-            .or_insert(face);
+        cadmpeg_core::collections::insert_consistent_option(index, key, face);
     }
     let scans = queries
         .iter()

@@ -1575,12 +1575,7 @@ impl<'a> Read<'a> {
             definition, places, ..
         } = self.scope;
         let target = places.path(occurrence, definition)?;
-        Some(PickContext::InContext {
-            assembly: DefinitionRef::new(definition.clone()),
-            own: component
-                .and_then(|component| places.placement(component, definition).ok().flatten()),
-            target: Some(target),
-        })
+        places.pick_context(definition, component, Some(target))
     }
 
     pub(super) fn limit_face(
@@ -2269,11 +2264,7 @@ impl<'a> Read<'a> {
         if let Ok(Some(below)) = places.placement(home, own) {
             return Some(PickContext::Occurrence(below));
         }
-        Some(PickContext::InContext {
-            assembly: whole(definition),
-            own: places.placement(own, definition).ok().flatten(),
-            target,
-        })
+        places.pick_context(definition, Some(own), target)
     }
 
     fn component_definition(&self, stream: &str, uuid: &str) -> Option<&'a ProductDefinitionId> {

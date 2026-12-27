@@ -330,26 +330,38 @@ pub(super) fn project_feature(
         }
     };
 
-    let (pick_owner, context_owner) = relationship_context(
-        feature.component.as_ref(),
-        owner,
-        &relationship.operands,
-        stream,
-        places,
-        inputs,
-    );
+    let resolved_occurrences = relationship.operands.each_ref().map(|operand| {
+        if operand.occurrence_path.is_empty() {
+            return None;
+        }
+        inputs
+            .occurrences
+            .get(&(stream.to_owned(), operand.occurrence_path.clone()))
+            .and_then(Option::as_ref)
+    });
+    let (pick_owner, context_owner) = match feature.component.as_ref().filter(|comp| *comp != owner)
+    {
+        Some(comp)
+            if resolved_occurrences
+                .iter()
+                .all(|occ| occ.is_none_or(|occ| places.path(occ, comp).is_some())) =>
+        {
+            (comp, None)
+        }
+        Some(comp) => (owner, Some(comp)),
+        None => (owner, None),
+    };
     let mut build_connector = |lane: usize| {
         connector(
             &constraint.sides[lane],
             &relationship.operands[lane],
+            resolved_occurrences[lane],
             &ConnectorSite {
-                stream,
                 pick_owner,
                 context_owner,
                 owner,
                 feature_id: &feature.id,
                 places,
-                inputs,
             },
             losses,
         )
@@ -396,25 +408,29 @@ pub(super) fn project_feature(
 }
 
 struct ConnectorSite<'a> {
-    stream: &'a str,
     pick_owner: &'a ProductDefinitionId,
     context_owner: Option<&'a ProductDefinitionId>,
     owner: &'a ProductDefinitionId,
     feature_id: &'a FeatureId,
     places: &'a Places<'a>,
-    inputs: &'a GeometricInputs<'a>,
 }
 
 fn connector(
     side: &DesignGeometricSide,
     operand: &DesignGeometricOperand,
+    occurrence: Option<&OccurrenceId>,
     site: &ConnectorSite<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<JointConnector> {
     let context = if operand.occurrence_path.is_empty() {
         None
     } else {
-        match resolve_context(operand, site) {
+        match occurrence
+            .and_then(|occ| site.places.path(occ, site.pick_owner))
+            .and_then(|path| {
+                site.places
+                    .pick_context(site.pick_owner, site.context_owner, Some(path))
+            }) {
             Some(ctx) => Some(ctx),
             None => {
                 losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
@@ -446,51 +462,6 @@ fn connector(
         Anchor::Current,
         Picks::Named(Members::new(vec![pick]).ok()?),
     )))
-}
-
-fn relationship_context<'a>(
-    component: Option<&'a ProductDefinitionId>,
-    owner: &'a ProductDefinitionId,
-    operands: &[DesignGeometricOperand; 2],
-    stream: &str,
-    places: &Places<'_>,
-    inputs: &GeometricInputs<'_>,
-) -> (&'a ProductDefinitionId, Option<&'a ProductDefinitionId>) {
-    let Some(comp) = component.filter(|comp| *comp != owner) else {
-        return (owner, None);
-    };
-    let all_local = operands.iter().all(|operand| {
-        if operand.occurrence_path.is_empty() {
-            return true;
-        }
-        let Some(occurrence) = inputs
-            .occurrences
-            .get(&(stream.to_owned(), operand.occurrence_path.clone()))
-            .and_then(Option::as_ref)
-        else {
-            return true;
-        };
-        places.path(occurrence, comp).is_some()
-    });
-    if all_local {
-        (comp, None)
-    } else {
-        (owner, Some(comp))
-    }
-}
-
-fn resolve_context(
-    operand: &DesignGeometricOperand,
-    site: &ConnectorSite<'_>,
-) -> Option<PickContext> {
-    let occurrence = site
-        .inputs
-        .occurrences
-        .get(&(site.stream.to_owned(), operand.occurrence_path.clone()))?
-        .as_ref()?;
-    let path = site.places.path(occurrence, site.pick_owner)?;
-    site.places
-        .pick_context(site.pick_owner, site.context_owner, Some(path))
 }
 
 fn populate_multi_constraint_options(

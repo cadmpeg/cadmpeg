@@ -21,7 +21,9 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
-use super::pattern_layouts::{project_pattern_operation, PatternProjection};
+use super::pattern_layouts::{
+    apply_suppressed, check_suppressed_in_run, finalize_geometry_pattern,
+};
 use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
@@ -248,36 +250,49 @@ pub(super) fn rectangular(
             Some(DesignRectangularPatternInstances::Components { .. })
         );
     let distribution = stored.distribution();
-    let conflicts = distribution.map(|distribution| {
-        move |seed_kind: u32| {
-            payload_conflicts(distribution, Some(seed_kind)).map(|conflicts| {
-                format!(
-                    "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
-                    distribution.record_index
-                )
-            })
+    let compute_option = distribution.map(|d| d.compute_option.value);
+    let suppressed = distribution.map(|d| d.suppressed.value.as_slice());
+    if is_component_pattern {
+        let mut native_options = NativeOptions::new();
+        if let Some(option) = compute_option {
+            insert_compute_option(&mut native_options, option);
+        } else {
+            source.unstated("the sides of the runs");
         }
-    });
-    let index = |position| match (run, active) {
-        (Some(run), _) => keyed_instance(stored, run.key(position)?),
-        (None, [true, false]) => instance(stored, [position, 0]),
-        (None, [false, true]) => instance(stored, [0, position]),
-        (None, _) => None,
-    };
-    Some(project_pattern_operation(
+        check_suppressed_in_run(run, suppressed, source);
+        let index = |position| match (run, active) {
+            (Some(run), _) => keyed_instance(stored, run.key(position)?),
+            (None, [true, false]) => instance(stored, [position, 0]),
+            (None, [false, true]) => instance(stored, [0, position]),
+            (None, _) => None,
+        };
+        let instances = super::place::instances(index, source);
+        return Some(super::place::pattern(
+            layout,
+            instances,
+            native_options,
+            source,
+        ));
+    }
+    let seeds = super::pattern_layouts::seeds(source);
+    if let Some(conflicts) = distribution
+        .and_then(|distribution| payload_conflicts(distribution, Some(seed_kind(&seeds))))
+    {
+        source.assume(
+            F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+            format_args!(
+                "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
+                distribution.map_or(0, |d| d.record_index)
+            ),
+        );
+    }
+    let instances = apply_suppressed(suppressed, |key| keyed_instance(stored, key), None, source);
+    Some(finalize_geometry_pattern(
+        seeds,
         layout,
-        PatternProjection {
-            is_component_pattern,
-            missing_component_sides: is_component_pattern && distribution.is_none(),
-            missing_geometry_sides: !is_component_pattern && distribution.is_none(),
-            compute_option: distribution.map(|d| d.compute_option.value),
-            suppressed: distribution.map(|d| d.suppressed.value.as_slice()),
-            component_run: run,
-            key_to_index: |key| keyed_instance(stored, key),
-            component_index: index,
-            seed_conflict: conflicts,
-            symmetric_assumption: None,
-        },
+        compute_option,
+        instances,
+        distribution.is_none(),
         source,
     ))
 }

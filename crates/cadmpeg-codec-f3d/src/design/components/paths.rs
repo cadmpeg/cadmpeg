@@ -379,14 +379,11 @@ impl LocalOccurrencePaths {
     }
 
     fn insert(&mut self, stream: &str, keys: Vec<String>, id: &OccurrenceId) {
-        self.paths
-            .entry((stream.to_owned(), keys))
-            .and_modify(|value| {
-                if value.as_ref() != Some(id) {
-                    *value = None;
-                }
-            })
-            .or_insert_with(|| Some(id.clone()));
+        cadmpeg_core::collections::insert_consistent(
+            &mut self.paths,
+            (stream.to_owned(), keys),
+            id.clone(),
+        );
     }
 
     pub(crate) fn requires_external_binding(&self, stream: &str) -> bool {

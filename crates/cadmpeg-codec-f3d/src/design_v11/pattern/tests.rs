@@ -840,6 +840,31 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
 }
 
 #[test]
+fn circular_component_pattern_reports_unkeyed_suppressed_and_dr925_assumption() {
+    use super::super::body::tests::circular_with;
+    let held = ["seed", "a", "b"];
+    let mut unkeyed = circular_with(3, std::f64::consts::TAU, Some((true, vec![99])), false);
+    list_components(&mut unkeyed, 1, &[2, 3], &held);
+    let stated = Document::new([unkeyed]).occurrences(&held).stated();
+    assert!(
+        stated.lost("a suppressed instance"),
+        "unkeyed suppressed key must report 'a suppressed instance'"
+    );
+
+    let mut keyed = circular_with(4, std::f64::consts::TAU, Some((true, vec![3])), false);
+    list_components(&mut keyed, 1, &[2, 4], &held);
+    let stated = Document::new([keyed]).occurrences(&held).stated();
+    assert!(
+        stated.losses.iter().any(|loss| {
+            loss.code == F3dLossCode::FeatureCircularPatternControlsAssumed.kind()
+                && loss.message.contains("suppressed instances are assumed to alternate")
+        }),
+        "symmetric circular component pattern with keyed suppressed instance must emit DR-925 assumption: {:?}",
+        stated.losses
+    );
+}
+
+#[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
     use super::super::body::tests::{circular_with, noted_with};
     use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis;

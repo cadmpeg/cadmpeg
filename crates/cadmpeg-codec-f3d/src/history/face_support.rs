@@ -88,14 +88,7 @@ fn join_state_carriers<'a>(
             .map(|binding| (binding.entity, binding.carrier)),
     );
     for (&entity, &carrier) in &*in_state {
-        summary
-            .entry(entity)
-            .and_modify(|held| {
-                if *held != carrier {
-                    *held = None;
-                }
-            })
-            .or_insert(carrier);
+        cadmpeg_core::collections::insert_consistent_option(summary, entity, carrier);
     }
 }
 

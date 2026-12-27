@@ -173,6 +173,9 @@ impl CompactTopologyEdits {
 pub(crate) struct CompactChangeDelta {
     pub(crate) records: CompactTopologyEdits,
     pub(crate) removed: Vec<RecordRef>,
+    /// Unknown record IDs referenced by this delta when scanned for its single
+    /// history's `source.unknowns` during [`StepStop::stops`].
+    pub(crate) referenced: Option<Box<[String]>>,
 }
 
 impl CompactChangeDelta {
@@ -185,6 +188,7 @@ impl CompactChangeDelta {
         Self {
             records: CompactTopologyEdits::from_topology(delta.records),
             removed: delta.removed,
+            referenced: None,
         }
     }
 
@@ -387,7 +391,7 @@ enum HeldSnapshot {
 }
 
 pub(crate) trait StepStop {
-    fn stops(&mut self, change: &CompactChangeDelta, source: &Source) -> bool;
+    fn stops(&mut self, change: &mut CompactChangeDelta, source: &Source) -> bool;
 }
 
 enum Stopping<'c> {
@@ -887,7 +891,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
             (stepped, after_bodies)
         };
 
-        let change = match stepped {
+        let mut change = match stepped {
             Ok(()) => {
                 let source = match (&target, &next) {
                     (Some(want), HeldSnapshot::State(snap)) => Some(self.source(want, snap)),
@@ -932,7 +936,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                     ..
                 },
             ),
-        ) = (&mut self.stop, &change)
+        ) = (&mut self.stop, &mut change)
         {
             if stop.stops(delta, source) {
                 self.stop = Stopping::Stopped;

@@ -1168,18 +1168,18 @@ fn groups_by_scope(
     map
 }
 
-const NATIVE_OPERAND_FIELDS_PREFIX: &str = ": the design operation states all or part of ";
-const NATIVE_OPERAND_FIELDS_SUFFIX: &str = " in the terms of the source alone.";
-
 pub(super) fn native_operand_loss(feature: &FeatureId, fields: &BTreeSet<String>) -> LossNote {
     let joined = fields
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>()
         .join(", ");
-    F3dLossCode::FeatureDesignOperandNative.note(format!(
-        "feature {feature}{NATIVE_OPERAND_FIELDS_PREFIX}{joined}{NATIVE_OPERAND_FIELDS_SUFFIX}"
-    ))
+    F3dLossCode::FeatureDesignOperandNative
+        .note(format!(
+            "feature {feature}: the design operation states all or part of {joined} in the terms of the source alone."
+        ))
+        .about(feature)
+        .with_fields(fields)
 }
 
 pub(super) fn refresh_native_loss(
@@ -1188,29 +1188,24 @@ pub(super) fn refresh_native_loss(
     remaining: &BTreeSet<String>,
 ) {
     let kind = F3dLossCode::FeatureDesignOperandNative.kind();
-    let prefix = format!("feature {feature}{NATIVE_OPERAND_FIELDS_PREFIX}");
-    let mut updated = Vec::with_capacity(losses.len());
-    for loss in std::mem::take(losses) {
-        if loss.code == kind {
-            if let Some(middle) = loss
-                .message
-                .strip_prefix(&prefix)
-                .and_then(|rest| rest.strip_suffix(NATIVE_OPERAND_FIELDS_SUFFIX))
-            {
-                let kept: BTreeSet<String> = middle
-                    .split(", ")
-                    .filter(|field| remaining.contains(*field))
-                    .map(str::to_owned)
-                    .collect();
-                if !kept.is_empty() {
-                    updated.push(native_operand_loss(feature, &kept));
-                }
-                continue;
+    let mut kept = BTreeSet::new();
+    losses.retain(|loss| {
+        if loss.code == kind && loss.is_about(feature) {
+            if let Some(fields) = loss.fields() {
+                kept.extend(
+                    fields
+                        .iter()
+                        .filter(|f| remaining.contains(f.as_ref()))
+                        .map(|f| f.as_ref().to_owned()),
+                );
+                return false;
             }
         }
-        updated.push(loss);
+        true
+    });
+    if !kept.is_empty() {
+        losses.push(native_operand_loss(feature, &kept));
     }
-    *losses = updated;
 }
 
 fn unbound_tail_nodes(
