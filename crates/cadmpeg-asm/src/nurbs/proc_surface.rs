@@ -4737,10 +4737,7 @@ pub fn procedural_surface_resolving_refs(
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     toks::first_through_refs(
         (toks, table),
-        || {
-            ctx.enter_nested("resolve ASM procedural surface reference")
-                .map_err(Into::into)
-        },
+        || ctx.enter_nested("resolve ASM procedural surface reference"),
         |toks| {
             Ok(owned_procedural_surface(ctx, toks, table)
                 .transpose()?

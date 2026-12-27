@@ -598,7 +598,12 @@ mod tests {
                 .unwrap()
                 .expect("a solved surface")
                 .unwrap();
-            assert_eq!(surface.cache_fit_tolerance().map(|fit| fit.get()), kept);
+            assert_eq!(
+                surface
+                    .cache_fit_tolerance()
+                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                kept
+            );
         }
     }
 

@@ -174,15 +174,15 @@ impl EmbeddedSurfaceCurve {
     }
 }
 
-struct RequiredSupportPair {
-    surfaces: [SurfaceGeometry; 2],
-    pcurves: [PcurveNurbs; 2],
+struct SupportPair<S, P> {
+    surfaces: [S; 2],
+    pcurves: [P; 2],
 }
 
-fn required_support_pair(cur: &mut Cur<'_>) -> Option<RequiredSupportPair> {
+fn required_support_pair(cur: &mut Cur<'_>) -> Option<SupportPair<SurfaceGeometry, PcurveNurbs>> {
     let first = embedded_support(cur)?;
     let second = embedded_support(cur)?;
-    Some(RequiredSupportPair {
+    Some(SupportPair {
         pcurves: [
             take_support_pcurve(cur, Some(first.chart))?.value()?,
             take_support_pcurve(cur, Some(second.chart))?.value()?,
@@ -557,10 +557,7 @@ pub fn procedural_curve_resolving_refs(
 ) -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> {
     toks::first_through_refs(
         (toks, table),
-        || {
-            ctx.enter_nested("resolve ASM procedural curve reference")
-                .map_err(Into::into)
-        },
+        || ctx.enter_nested("resolve ASM procedural curve reference"),
         |toks| {
             Ok(solved_procedural_curve(ctx, toks, table)
                 .transpose()?
@@ -832,10 +829,7 @@ pub fn cacheless_procedural_curve_resolving_refs(
 ) -> Option<Result<HelixDefinition, cadmpeg_core::CodecError>> {
     toks::first_through_refs(
         (toks, table),
-        || {
-            ctx.enter_nested("resolve ASM cacheless curve reference")
-                .map_err(Into::into)
-        },
+        || ctx.enter_nested("resolve ASM cacheless curve reference"),
         |toks| Ok(helix_definition(toks).map(|(helix, _)| helix).into()),
     )
 }
@@ -1158,7 +1152,7 @@ fn embedded_law_curve(
     }
     cur.take_curve_block()?;
     cur.take_f64()?;
-    let (surfaces, pcurves) = optional_supports(&mut cur)?;
+    let SupportPair { surfaces, pcurves } = optional_supports(&mut cur)?;
     let layout = if let Some((stamp, post_enum)) = stamp {
         EmbeddedLawCurveLayout::Version {
             stamp,
@@ -1667,7 +1661,7 @@ pub(crate) fn embedded_silhouette(
         .iter()
         .find_map(|(candidate, silhouette)| (*candidate == name).then(|| silhouette.clone()))?;
     let mut cur = Cur::at(toks, marker + 2);
-    let RequiredSupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
+    let SupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
@@ -1763,9 +1757,7 @@ pub(crate) fn par_int_cur_isoline(
     reference_context: Option<&SubtypeTable>,
 ) -> Option<Result<NurbsCurve, cadmpeg_core::CodecError>> {
     let (_, supports) = propagate_resource!(par_int_cur_supports(ctx, scope, reference_context)?);
-    let CacheFirstSupports {
-        surfaces, pcurves, ..
-    } = supports;
+    let SupportPair { surfaces, pcurves } = supports;
     let occupied: Vec<usize> = (0..2)
         .filter(|slot| !matches!(surfaces[*slot], SupportSlot::Absent) || pcurves[*slot].is_some())
         .collect();
@@ -1799,10 +1791,7 @@ pub(crate) fn cacheless_curve_supports_resolving_refs(
 ) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
     toks::first_through_refs(
         (toks, table),
-        || {
-            ctx.enter_nested("resolve ASM cacheless curve supports")
-                .map_err(Into::into)
-        },
+        || ctx.enter_nested("resolve ASM cacheless curve supports"),
         |toks| {
             Ok(cacheless_curve_supports(ctx, toks, table)
                 .transpose()?
@@ -1856,9 +1845,8 @@ fn cacheless_curve_supports(
             StatedCache::Solved { .. } => return None,
             StatedCache::Summary(interval) | StatedCache::Parameterized(interval) => interval,
         };
-        let CacheFirstSupports {
-            surfaces, pcurves, ..
-        } = propagate_resource!(stored_supports(&mut cur)?.resolve(ctx, table)?);
+        let SupportPair { surfaces, pcurves } =
+            propagate_resource!(stored_supports(&mut cur)?.resolve(ctx, table)?);
         let [start, end] = cur.take_optional_range()?;
         return Some(Ok(CachelessCurveSupports {
             surfaces: surfaces.map(SupportSlot::into_surface),
@@ -1868,7 +1856,7 @@ fn cacheless_curve_supports(
     }
     match name {
         "off_int_cur" | "offintcur" => {
-            let (surfaces, pcurves) = optional_supports(&mut cur)?;
+            let SupportPair { surfaces, pcurves } = optional_supports(&mut cur)?;
             Some(Ok(CachelessCurveSupports {
                 surfaces,
                 pcurves,
@@ -1896,7 +1884,7 @@ fn cacheless_curve_supports(
         }
         "law_int_cur" | "lawintcur" | "exact_int_cur" | "exactcur" | "defm_int_cur" => None,
         _ => {
-            let RequiredSupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
+            let SupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
             let parameter_range = Some(cur.take_range()?.0);
             Some(Ok(CachelessCurveSupports {
                 surfaces: surfaces.map(Some),
@@ -2170,11 +2158,7 @@ fn stated_cache(cur: &mut Cur<'_>) -> Option<StatedCache> {
     Some(StatedCache::Solved { domain })
 }
 
-struct CacheFirstSupports {
-    surfaces: [SupportSlot; 2],
-    bounds: [[Option<f64>; 4]; 2],
-    pcurves: [Option<PcurveNurbs>; 2],
-}
+type CacheFirstSupports = SupportPair<SupportSlot, Option<PcurveNurbs>>;
 
 /// Two nullable bounded supports and their nullable pcurves as a cache-first
 /// record stores them.
@@ -2210,8 +2194,7 @@ impl StoredSupports<'_> {
                 chart.normalize(pcurve)?;
             }
         }
-        Some(Ok(CacheFirstSupports {
-            bounds: [first.bounds, second.bounds],
+        Some(Ok(SupportPair {
             surfaces: [
                 first.into_curve_support(pcurves[0].is_some()),
                 second.into_curve_support(pcurves[1].is_some()),
@@ -2271,9 +2254,8 @@ impl StoredContext<'_> {
         table: &SubtypeTable,
     ) -> Option<Result<CacheFirstCurveContext, cadmpeg_core::CodecError>> {
         let (form, _) = fields.cache_first?;
-        let CacheFirstSupports {
-            surfaces, pcurves, ..
-        } = propagate_resource!(self.supports.resolve(ctx, table)?);
+        let SupportPair { surfaces, pcurves } =
+            propagate_resource!(self.supports.resolve(ctx, table)?);
         Some(Ok(CacheFirstCurveContext {
             form,
             surfaces,
@@ -2324,7 +2306,7 @@ pub(crate) fn embedded_three_surface_intersection(
 ) -> Option<(EmbeddedThreeSurfaceIntersection, ThreeSurfaceFields)> {
     let (marker, _) = toks::find_owned_subtype_marker(toks, &["sss_int_cur"])?;
     let mut cur = Cur::at(toks, marker + 2);
-    let RequiredSupportPair {
+    let SupportPair {
         surfaces: [first, second],
         pcurves: [first_pcurve, second_pcurve],
     } = required_support_pair(&mut cur)?;
@@ -2372,7 +2354,7 @@ pub(crate) fn embedded_projection(
     use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
     let marker = toks::find_owned_intcurve_subtype(toks, "proj_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
-    let RequiredSupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
+    let SupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
@@ -2441,9 +2423,8 @@ fn embedded_intersection(
         return Some(Ok((context, Some(asm))));
     }
     let (context, solved_range, _) = unstamped_intersection(&mut cur)?;
-    let CacheFirstSupports {
-        surfaces, pcurves, ..
-    } = propagate_resource!(context.supports.resolve(ctx, table)?);
+    let SupportPair { surfaces, pcurves } =
+        propagate_resource!(context.supports.resolve(ctx, table)?);
     let domain = nurbs_curve_parameter_domain(solved)?;
     let context = EmbeddedIntersection {
         surfaces,
@@ -2491,7 +2472,7 @@ fn unstamped_intersection<'a>(
 }
 
 fn context_first_context(cur: &mut Cur<'_>) -> Option<(EmbeddedIntersection, ContextFields)> {
-    let RequiredSupportPair { surfaces, pcurves } = required_support_pair(cur)?;
+    let SupportPair { surfaces, pcurves } = required_support_pair(cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
@@ -2534,7 +2515,7 @@ pub(crate) fn embedded_two_sided_offset(
 ) -> Option<(EmbeddedTwoSidedOffset, TwoSidedOffsetFields)> {
     let marker = toks::find_owned_intcurve_subtype(toks, "off_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
-    let (surfaces, pcurves) = optional_supports(&mut cur)?;
+    let SupportPair { surfaces, pcurves } = optional_supports(&mut cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
@@ -2596,7 +2577,7 @@ fn support_carrier(cur: &mut Cur<'_>) -> Option<EmbeddedSupport> {
 /// pcurves.
 fn optional_supports(
     cur: &mut Cur<'_>,
-) -> Option<([Option<SurfaceGeometry>; 2], [Option<PcurveNurbs>; 2])> {
+) -> Option<SupportPair<Option<SurfaceGeometry>, Option<PcurveNurbs>>> {
     let mut take_support = || {
         if cur.take_word("null_surface") {
             return Some((None, SupportChart::Canonical));
@@ -2609,7 +2590,10 @@ fn optional_supports(
         take_support_pcurve(cur, Some(first_chart))?.value(),
         take_support_pcurve(cur, Some(second_chart))?.value(),
     ];
-    Some(([first, second], pcurves))
+    Some(SupportPair {
+        surfaces: [first, second],
+        pcurves,
+    })
 }
 
 /// Consume a nullable pcurve on a support and restate it in the chart of the

@@ -319,10 +319,12 @@ fn an_unresolvable_subtype_reference_refuses_the_search_behind_it() {
 
 #[test]
 fn an_explicit_pcurve_reads_more_than_a_thousand_knots() {
-    let knots: String = (0..1_001).map(|knot| format!(" {knot}. L1")).collect();
-    let poles: String = (0..1_001).map(|pole| format!(" {pole}. 0.")).collect();
+    let knots = (0..1_001).map(|knot| format!("{knot}. L1"));
+    let poles = (0..1_001).map(|pole| format!("{pole}. 0."));
+    let fields: Vec<String> = knots.chain(poles).collect();
     let scope = tokens(&format!(
-        "{{ exp_par_cur nubs L1 E0 L1001{knots}{poles} 0.5 }}"
+        "{{ exp_par_cur nubs L1 E0 L1001 {} 0.5 }}",
+        fields.join(" ")
     ));
     let scope = subtype_span(&scope, 0).expect("a closed scope");
     let pcurve = explicit_pcurve_cache(scope).expect("a long pcurve");
