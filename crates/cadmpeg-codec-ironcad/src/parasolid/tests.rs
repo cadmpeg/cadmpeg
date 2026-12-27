@@ -83,9 +83,9 @@ fn a_boundary_off_both_spindle_sheets_is_assumed_or_unresolved() {
 }
 
 /// A triangle in the plane `z = 0` whose bottom edge lies on the chart of the
-/// intersection of that plane with the plane `y = 0`. The chart rises
-/// 0.1 mm off the triangle halfway, so that no pcurve on it follows the chart. The FIN of the edge names a straight pcurve
-/// on `knots`.
+/// intersection of that plane with the plane `y = 0`. The chart rises 0.1 mm
+/// off the triangle halfway, so that no pcurve on the triangle follows it. The
+/// FIN of the edge names a straight pcurve on `knots`.
 fn charted_triangle(knots: [f64; 2]) -> TransmitGeometry {
     let half = std::f64::consts::FRAC_1_SQRT_2;
     let [start, end] = [[0.0; 3], [0.01, 0.0, 0.0]];
