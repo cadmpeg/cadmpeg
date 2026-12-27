@@ -1489,3 +1489,299 @@ fn deleted_faces_of_one_cylinder_select_its_circle_at_any_height() {
         Some(ResolvedProfileSelection::Loops(vec![0]))
     );
 }
+
+#[test]
+fn historical_extrude_to_distance_refuses_chain_longer_than_eight_states() {
+    let sketch = make_sketch("f3d:model:sketch#dist_long_chain", vec![]);
+    let mut topologies = vec![AsmHistoricalTopology::default(); 10];
+    topologies[9].points = vec![10].into();
+    topologies[9].point_positions = vec![AsmHistoricalPoint {
+        point: 10,
+        position: Point3::new(0.0, 0.0, 5.0),
+    }]
+    .into();
+    let history = history_with_topologies(&topologies);
+    assert_eq!(
+        historical_extrude_to_distance(&sketch, 0.0, &[history], 9, 0),
+        None
+    );
+}
+
+#[test]
+fn historical_extrude_to_distance_ignores_oblique_plane_origin() {
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPlane;
+
+    let sketch = make_sketch("f3d:model:sketch#dist_oblique", vec![]);
+    let oblique = |origin: Point3| {
+        let topo0 = AsmHistoricalTopology::default();
+        let topo1 = AsmHistoricalTopology {
+            surfaces: vec![50].into(),
+            surface_planes: vec![AsmHistoricalPlane {
+                surface: 50,
+                origin,
+                normal: Vector3::new(0.0, 1.0, 1.0),
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let history = history_with_topologies(&[topo0, topo1]);
+        historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0)
+    };
+    let at_zero = oblique(Point3::new(0.0, 0.0, 10.0));
+    let shifted = oblique(Point3::new(0.0, 100.0, -90.0));
+    assert_eq!(at_zero, shifted);
+}
+
+#[test]
+fn vertical_edge_touching_a_separate_circle_does_not_select_it() {
+    let name = "f3d:model:sketch#vertical_touch";
+    let sk_id = SketchId::mint(name).unwrap();
+    let circle = circle_entity(&sk_id, "c0", Point2::new(0.0, 0.0), 2.0);
+    let sketch = make_sketch(name, vec![vec![circle.id().clone()]]);
+    let mut topology = AsmHistoricalTopology::default();
+    let push_edge = |topology: &mut AsmHistoricalTopology, face: i64, base: i64, pts: [(f64, f64, f64); 2]| {
+        topology.faces.push(face);
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face,
+            member_refs: vec![base],
+        });
+        topology.loops.push(base);
+        topology.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: base,
+            member_refs: vec![base + 1],
+        });
+        topology.coedges.push(base + 1);
+        topology.coedge_edges.push(AsmHistoricalCarrierBinding {
+            entity: base + 1,
+            carrier: Some(base + 2),
+        });
+        topology.edges.push(base + 2);
+        topology.edge_vertices.push(AsmHistoricalEdge {
+            edge: base + 2,
+            start_vertex: base + 3,
+            end_vertex: base + 4,
+        });
+        topology.vertices.extend([base + 3, base + 4]);
+        topology.points.extend([base + 5, base + 6]);
+        topology.vertex_points.extend([
+            AsmHistoricalCarrierBinding {
+                entity: base + 3,
+                carrier: Some(base + 5),
+            },
+            AsmHistoricalCarrierBinding {
+                entity: base + 4,
+                carrier: Some(base + 6),
+            },
+        ]);
+        topology.point_positions.extend([
+            AsmHistoricalPoint {
+                point: base + 5,
+                position: Point3::new(pts[0].0, pts[0].1, pts[0].2),
+            },
+            AsmHistoricalPoint {
+                point: base + 6,
+                position: Point3::new(pts[1].0, pts[1].1, pts[1].2),
+            },
+        ]);
+    };
+    push_edge(&mut topology, 1, 10, [(2.0, 0.0, 0.0), (2.0, 0.0, 5.0)]);
+    push_edge(&mut topology, 2, 20, [(2.0, 0.0, 0.0), (2.0, 0.0, 5.0)]);
+    let history = history_with_topologies(&[topology, AsmHistoricalTopology::default()]);
+    assert_eq!(walk_selection(&sketch, &[circle], &history, 1, 0), None);
+}
+
+#[test]
+fn transition_inserted_circle_exterior_holds_rectangular_hole() {
+    let name = "f3d:model:sketch#circle_around_rect";
+    let sk_id = SketchId::mint(name).unwrap();
+    let outer = circle_entity(&sk_id, "outer", Point2::new(0.0, 0.0), 10.0);
+    let r0 = line_entity(&sk_id, "r0", Point2::new(-2.0, -2.0), Point2::new(2.0, -2.0));
+    let r1 = line_entity(&sk_id, "r1", Point2::new(2.0, -2.0), Point2::new(2.0, 2.0));
+    let r2 = line_entity(&sk_id, "r2", Point2::new(2.0, 2.0), Point2::new(-2.0, 2.0));
+    let r3 = line_entity(&sk_id, "r3", Point2::new(-2.0, 2.0), Point2::new(-2.0, -2.0));
+    let entities = vec![outer.clone(), r0.clone(), r1.clone(), r2.clone(), r3.clone()];
+    let sketch = make_sketch(
+        name,
+        vec![
+            vec![outer.id().clone()],
+            vec![r0.id().clone(), r1.id().clone(), r2.id().clone(), r3.id().clone()],
+        ],
+    );
+    let rect_sides: [(i64, &[(f64, f64, f64)]); 4] = [
+        (10, &[(-2.0, -2.0, 0.0), (2.0, -2.0, 0.0), (2.0, -2.0, 5.0), (-2.0, -2.0, 5.0)]),
+        (20, &[(2.0, -2.0, 0.0), (2.0, 2.0, 0.0), (2.0, 2.0, 5.0), (2.0, -2.0, 5.0)]),
+        (30, &[(2.0, 2.0, 0.0), (-2.0, 2.0, 0.0), (-2.0, 2.0, 5.0), (2.0, 2.0, 5.0)]),
+        (40, &[(-2.0, 2.0, 0.0), (-2.0, -2.0, 0.0), (-2.0, -2.0, 5.0), (-2.0, 2.0, 5.0)]),
+    ];
+    let mut inserted = AsmHistoricalTopology::default();
+    let mut next_id = 1000i64;
+    for (face_id, pts) in rect_sides {
+        inserted.faces.push(face_id);
+        let loop_id = next_id;
+        next_id += 1;
+        inserted.loops.push(loop_id);
+        inserted.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face_id,
+            member_refs: vec![loop_id],
+        });
+        let mut coedges = Vec::new();
+        let verts: Vec<i64> = pts
+            .iter()
+            .map(|&(x, y, z)| {
+                let v = next_id;
+                let p = next_id + 1;
+                next_id += 2;
+                inserted.vertices.push(v);
+                inserted.points.push(p);
+                inserted.vertex_points.push(AsmHistoricalCarrierBinding {
+                    entity: v,
+                    carrier: Some(p),
+                });
+                inserted.point_positions.push(AsmHistoricalPoint {
+                    point: p,
+                    position: Point3::new(x, y, z),
+                });
+                v
+            })
+            .collect();
+        for i in 0..verts.len() {
+            let c = next_id;
+            let e = next_id + 1;
+            next_id += 2;
+            inserted.coedges.push(c);
+            inserted.edges.push(e);
+            coedges.push(c);
+            inserted.coedge_edges.push(AsmHistoricalCarrierBinding {
+                entity: c,
+                carrier: Some(e),
+            });
+            inserted.edge_vertices.push(AsmHistoricalEdge {
+                edge: e,
+                start_vertex: verts[i],
+                end_vertex: verts[(i + 1) % verts.len()],
+            });
+        }
+        inserted.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: loop_id,
+            member_refs: coedges,
+        });
+    }
+    append_cylinder_face(&mut inserted, 500, 10.0, 0.0);
+    let history = history_with_topologies(&[AsmHistoricalTopology::default(), inserted]);
+    let got = walk_selection(&sketch, &entities, &history, 1, 0);
+    assert_eq!(
+        got,
+        Some(ResolvedProfileSelection::Regions(vec![
+            SketchProfileRegion::loops(0, vec![1]).unwrap(),
+        ]))
+    );
+}
+
+#[test]
+fn resolve_historical_faces_matches_circle_radius() {
+    use cadmpeg_f3d_native::history_records::AsmHistoricalCurveAxis;
+
+    let name = "f3d:model:sketch#concentric_face";
+    let sk_id = SketchId::mint(name).unwrap();
+    let c5 = circle_entity(&sk_id, "r5", Point2::new(0.0, 0.0), 5.0);
+    let c8 = circle_entity(&sk_id, "r8", Point2::new(0.0, 0.0), 8.0);
+    let entities = vec![c5.clone(), c8.clone()];
+    let sketch = make_sketch(name, vec![vec![c5.id().clone()], vec![c8.id().clone()]]);
+    let mut topo0 = cylinder_face_topology(0, 5.0, 0.0);
+    topo0.edge_curves.push(AsmHistoricalCarrierBinding {
+        entity: 12,
+        carrier: Some(60),
+    });
+    topo0.curves.push(60);
+    topo0.curve_axes.push(AsmHistoricalCurveAxis {
+        curve: 60,
+        origin: Point3::new(0.0, 0.0, 0.0),
+        direction: Vector3::new(0.0, 0.0, 1.0),
+    });
+    let mut topo1 = topo0.clone();
+    topo1.points.push(999);
+    topo1.point_positions.push(AsmHistoricalPoint {
+        point: 999,
+        position: Point3::new(0.0, 0.0, 10.0),
+    });
+    let history = history_with_topologies(&[topo0, topo1]);
+    let got = crate::test_support::with_decode_context(|ctx| {
+        let profile_work = ProfileGeometryWork::new();
+        let scope_histories = HashMap::new();
+        let scoped = ExtrudeProfileResolution {
+            entities: &entities,
+            spatial_sketches: &[],
+            spatial_entities: &[],
+            histories: std::slice::from_ref(&history),
+            scope_histories: &scope_histories,
+            linear_tolerance: EPS,
+            angular_tolerance: 1.0e-9,
+            profile_work: &profile_work,
+            ctx,
+        }
+        .scoped(std::slice::from_ref(&history));
+        super::super::resolve_historical_faces_to_sketch(
+            &[10],
+            &[sketch],
+            scoped,
+            std::slice::from_ref(&history),
+            1,
+            0,
+            None,
+        )
+    });
+    let (_, loops, ..) = got.expect("matched sketch");
+    assert_eq!(loops, "0");
+}
+
+#[test]
+fn split_carrier_resolves_duplicate_pair_records_by_record_id() {
+    use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
+    use cadmpeg_f3d_native::records::topology::sketch_profile::{
+        DesignRegionIncidence, DesignSketchProfileRegionMember,
+    };
+    use std::num::NonZeroU32;
+
+    let stream = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+    let sk_id = SketchId::mint("f3d:model:sketch#dup_pair").unwrap();
+    let rec1 = SketchEntity::new(
+        cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sk_id, 101),
+        sk_id.clone(),
+        line((0.0, 0.0), (5.0, 0.0)),
+    );
+    let rec2 = SketchEntity::new(
+        cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sk_id, 102),
+        sk_id.clone(),
+        line((5.0, 0.0), (10.0, 0.0)),
+    );
+    let entities = [rec1.clone(), rec2.clone()];
+    let sketch = make_sketch("f3d:model:sketch#dup_pair", vec![]);
+    let make_curve = |record_index: u32| {
+        let mut c = crate::test_support::stream_sketch_curve(record_index, 42, 7);
+        c.id = format!("{stream}:curve#{record_index}");
+        c.owner_reference = Some(172);
+        c
+    };
+    let curves: Vec<SketchCurveIdentity> = vec![make_curve(101), make_curve(102)];
+    let one = DesignRegionIncidence::try_from(1).unwrap();
+    let member = DesignSketchProfileRegionMember {
+        kind: 2,
+        kind_offset: 0,
+        curve_primary_id: NonZeroU32::new(42).unwrap(),
+        curve_primary_id_offset: 0,
+        curve_secondary_id: Some(NonZeroU32::new(7).unwrap()),
+        incidence_flag: false,
+        incidence_values: [one, one],
+        incidence_words_offset: 0,
+    };
+    let got = super::super::sketch_profile_member_split_carrier(
+        stream,
+        172,
+        &member,
+        &sketch,
+        &curves,
+        &entities,
+        EPS,
+    );
+    assert_eq!(got, Some(vec![rec1.id().clone(), rec2.id().clone()]));
+}
