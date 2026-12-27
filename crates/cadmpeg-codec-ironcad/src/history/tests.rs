@@ -23,7 +23,7 @@ use super::{
     confirm_whole_part, project, BodyFaces, Boundary, FeatureKernel, FeatureRecord, Held,
     PartResult, PartShapes, Swept, Tool, Verified,
 };
-use crate::feature_objects::{FeatureObject, RecordKey, Shape};
+use crate::feature_objects::{FeatureObject, RecordKey, Shape, SpecialSweep};
 use crate::loss::IronCadLossCode;
 use crate::sweep::{Curve, End, Extent, Loop, Profile, Segment};
 use crate::test_support::{corpus, scene_with_shape_data};
@@ -276,6 +276,7 @@ fn disk(id: u32, removes: bool) -> FeatureObject {
                 draft: 0.0,
                 removes,
             }),
+            special: None,
         },
         placement: Some(Transform::identity()),
     }
@@ -291,7 +292,7 @@ fn part(shapes: Vec<FeatureObject>) -> PartShapes {
 
 fn verified() -> Verified {
     Verified {
-        record: 0,
+        records: vec![0],
         source: 0,
         placement: Transform::identity(),
         boundary: Boundary::default(),
@@ -390,6 +391,7 @@ fn block() -> Shape {
             draft: 0.0,
             removes: false,
         }),
+        special: None,
     }
 }
 
@@ -723,4 +725,291 @@ fn shell_emits_thickness_and_stays_retained_when_unverified() {
         boxed(3, Shape::Shell { thickness: None }, -25.0),
     ]);
     assert_eq!(held, None);
+}
+
+#[test]
+fn verified_up_to_face_sweep_states_tool_and_options() {
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let up_to_face = boxed(
+        9,
+        Shape::Sweep {
+            revolved: false,
+            swept: None,
+            special: Some(SpecialSweep::UpToFace { removes: false }),
+        },
+        -25.0,
+    );
+    let (ir, held) = history(vec![blend.clone(), up_to_face]);
+    assert!(held.is_some());
+    let FeatureOperation::Unresolved {
+        family: OperationFamily::Extrude,
+        native_options,
+        ..
+    } = operation(&ir, 1)
+    else {
+        panic!("expected unresolved extrude");
+    };
+    let options: Vec<_> = native_options
+        .iter()
+        .map(|(key, value)| (key.as_str(), value))
+        .collect();
+    assert_eq!(
+        options,
+        [
+            (
+                "ironcad:end_up_to_face",
+                &NativeOption::Bool(Dimension::Literal(true))
+            ),
+            (
+                "ironcad:removes",
+                &NativeOption::Bool(Dimension::Literal(false))
+            ),
+        ]
+    );
+    assert!(matches!(
+        ir.design.evaluations[0].of,
+        Evaluated::Tool(ref id) if id.as_str() == "ironcad:design:feature#0-9"
+    ));
+
+    // A cut up-to-face sweep at index 0 must not verify.
+    let cut_first = boxed(
+        9,
+        Shape::Sweep {
+            revolved: false,
+            swept: None,
+            special: Some(SpecialSweep::UpToFace { removes: true }),
+        },
+        -25.0,
+    );
+    let (_, held) = history(vec![cut_first, blend]);
+    assert_eq!(held, None);
+}
+
+#[test]
+fn hollow_sweep_requires_two_records_with_opposing_senses() {
+    let decoded = decode(corpus(BOX), DecodeDepth::Geometry);
+    let record = decoded
+        .source_fidelity()
+        .retained_record("ironcad:source:kernel-record#0")
+        .unwrap();
+    let bytes = record.data().unwrap();
+    let kernel = if bytes.starts_with(b"ACIS") {
+        FeatureKernel::AcisBinary
+    } else {
+        FeatureKernel::Parasolid
+    };
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let hollow = boxed(
+        10,
+        Shape::Sweep {
+            revolved: true,
+            swept: None,
+            special: Some(SpecialSweep::Hollow {
+                removes: false,
+                thickness: 4.0,
+            }),
+        },
+        -25.0,
+    );
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+
+    // Only one record: stays retained.
+    let mut ir = decoded.ir().clone();
+    let part = PartShapes {
+        definition: ir.model.product_definitions[0].id.clone(),
+        result: 0,
+        shapes: vec![blend.clone(), hollow.clone()],
+    };
+    let single = [FeatureRecord {
+        ordinal: 0,
+        carrier: "record 0".to_owned(),
+        bytes: View::over_retained(bytes),
+        key: Some(BLOCK_RECORD),
+        kernel,
+    }];
+    let settled = project(&ctx, &mut ir, &[part], &single, &mut Vec::new()).unwrap();
+    assert!(settled.is_empty());
+
+    // Two identical records sharing the same RecordKey: inner has same normal
+    // as outer, so opposing-sense check refuses both and leaves them retained.
+    let mut ir = decoded.ir().clone();
+    let part = PartShapes {
+        definition: ir.model.product_definitions[0].id.clone(),
+        result: 0,
+        shapes: vec![hollow, blend],
+    };
+    let pair = [
+        FeatureRecord {
+            ordinal: 0,
+            carrier: "record 0".to_owned(),
+            bytes: View::over_retained(bytes),
+            key: Some(BLOCK_RECORD),
+            kernel,
+        },
+        FeatureRecord {
+            ordinal: 1,
+            carrier: "record 1".to_owned(),
+            bytes: View::over_retained(bytes),
+            key: Some(BLOCK_RECORD),
+            kernel,
+        },
+    ];
+    let settled = project(&ctx, &mut ir, &[part], &pair, &mut Vec::new()).unwrap();
+    assert!(settled.is_empty());
+}
+
+#[test]
+fn verified_hollow_sweep_settles_both_records_and_emits_tool_at_zero() {
+    let decoded = decode(corpus(BOX), DecodeDepth::Geometry);
+    let record = decoded
+        .source_fidelity()
+        .retained_record("ironcad:source:kernel-record#0")
+        .unwrap();
+    let bytes = record.data().unwrap();
+    let kernel = if bytes.starts_with(b"ACIS") {
+        FeatureKernel::AcisBinary
+    } else {
+        FeatureKernel::Parasolid
+    };
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let hollow = boxed(
+        10,
+        Shape::Sweep {
+            revolved: true,
+            swept: None,
+            special: Some(SpecialSweep::Hollow {
+                removes: false,
+                thickness: 4.0,
+            }),
+        },
+        -25.0,
+    );
+    // Reverse half the faces of the part result so outer matches the forward
+    // faces in three directions and inner matches the reversed faces in three
+    // directions, verifying both streams end-to-end.
+    let mut ir = decoded.ir().clone();
+    for face in ir.geometry.faces.iter_mut().take(3) {
+        face.sense = match face.sense {
+            cadmpeg_ir::topology::Sense::Forward => cadmpeg_ir::topology::Sense::Reversed,
+            cadmpeg_ir::topology::Sense::Reversed => cadmpeg_ir::topology::Sense::Forward,
+        };
+    }
+    let part = PartShapes {
+        definition: ir.model.product_definitions[0].id.clone(),
+        result: 0,
+        shapes: vec![hollow.clone(), blend],
+    };
+    let pair = [
+        FeatureRecord {
+            ordinal: 0,
+            carrier: "record 0".to_owned(),
+            bytes: View::over_retained(bytes),
+            key: Some(BLOCK_RECORD),
+            kernel,
+        },
+        FeatureRecord {
+            ordinal: 1,
+            carrier: "record 1".to_owned(),
+            bytes: View::over_retained(bytes),
+            key: Some(BLOCK_RECORD),
+            kernel,
+        },
+    ];
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let mut losses = Vec::new();
+    let settled = project(&ctx, &mut ir, &[part], &pair, &mut losses).unwrap();
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    assert_eq!(settled.get(&0), Some(&Held::Solid));
+    assert_eq!(settled.get(&1), Some(&Held::Solid));
+    let FeatureOperation::Unresolved {
+        family: OperationFamily::Revolve,
+        native_options,
+        ..
+    } = operation(&ir, 0)
+    else {
+        panic!("expected unresolved revolve for hollow sweep at index 0");
+    };
+    assert!(native_options
+        .iter()
+        .any(|(key, _)| key.as_str() == "ironcad:thickness"));
+    assert_eq!(ir.design.evaluations.len(), 1);
+    assert!(matches!(
+        ir.design.evaluations[0].of,
+        Evaluated::Tool(ref id) if id.as_str() == "ironcad:design:feature#0-10"
+    ));
+    let content = ir.design.evaluations[0].content.as_ref().unwrap();
+    assert_eq!(content.delta.records.bodies.len(), 2);
+
+    // A single-shape adding hollow sweep stores its outer and inner tool solids
+    // and settles both records; a single-shape cutting hollow sweep is dropped.
+    let mut solo_ir = decoded.ir().clone();
+    for face in solo_ir.geometry.faces.iter_mut().take(3) {
+        face.sense = match face.sense {
+            cadmpeg_ir::topology::Sense::Forward => cadmpeg_ir::topology::Sense::Reversed,
+            cadmpeg_ir::topology::Sense::Reversed => cadmpeg_ir::topology::Sense::Forward,
+        };
+    }
+    let solo = PartShapes {
+        definition: solo_ir.model.product_definitions[0].id.clone(),
+        result: 0,
+        shapes: vec![hollow],
+    };
+    let settled = project(&ctx, &mut solo_ir, &[solo], &pair, &mut Vec::new()).unwrap();
+    assert_eq!(settled.get(&0), Some(&Held::Solid));
+    assert_eq!(settled.get(&1), Some(&Held::Solid));
+    assert_eq!(solo_ir.design.evaluations.len(), 1);
+    assert!(matches!(
+        solo_ir.design.evaluations[0].of,
+        Evaluated::Tool(ref id) if id.as_str() == "ironcad:design:feature#0-10"
+    ));
+
+    let mut cut_solo_ir = decoded.ir().clone();
+    for face in cut_solo_ir.geometry.faces.iter_mut().take(3) {
+        face.sense = match face.sense {
+            cadmpeg_ir::topology::Sense::Forward => cadmpeg_ir::topology::Sense::Reversed,
+            cadmpeg_ir::topology::Sense::Reversed => cadmpeg_ir::topology::Sense::Forward,
+        };
+    }
+    let cut_hollow = boxed(
+        10,
+        Shape::Sweep {
+            revolved: true,
+            swept: None,
+            special: Some(SpecialSweep::Hollow {
+                removes: true,
+                thickness: 4.0,
+            }),
+        },
+        -25.0,
+    );
+    let cut_solo = PartShapes {
+        definition: cut_solo_ir.model.product_definitions[0].id.clone(),
+        result: 0,
+        shapes: vec![cut_hollow],
+    };
+    let settled = project(&ctx, &mut cut_solo_ir, &[cut_solo], &pair, &mut Vec::new()).unwrap();
+    assert!(settled.is_empty());
 }

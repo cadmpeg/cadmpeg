@@ -31,9 +31,24 @@ pub struct AppearanceCatalog {
     pub untyped_distances: usize,
     /// Texture GUIDs whose properties contribute to `untyped_distances`, in record order.
     pub untyped_distance_textures: Vec<String>,
-    /// The texture GUID of each connection that names no texture record, in
-    /// record order.
-    pub unresolved_textures: Vec<String>,
+    /// The connections of appearances that give no texture, counted by the
+    /// schema of the record that they name, or by `None` where no record
+    /// has the GUID.
+    pub unresolved_textures: BTreeMap<Option<String>, usize>,
+}
+
+impl AppearanceCatalog {
+    /// One message for each cause that keeps connections from giving a texture.
+    pub fn unresolved_texture_messages(&self) -> impl Iterator<Item = String> + '_ {
+        self.unresolved_textures.iter().map(|(schema, count)| match schema {
+            Some(schema) => format!(
+                "{count} Protein texture connection(s) name an asset of schema {schema}, which is not read as a texture, and were omitted"
+            ),
+            None => format!(
+                "{count} Protein texture connection(s) name no readable asset and were omitted"
+            ),
+        })
+    }
 }
 
 /// Turns the records of a Protein library into appearances and connects each
@@ -45,7 +60,9 @@ pub fn appearance_catalog<'r, K>(
 ) -> Result<AppearanceCatalog, CodecError> {
     let mut catalog = AppearanceCatalog::default();
     let mut textures = HashMap::<&str, FirstStated<TextureAsset>>::new();
+    let mut schemas = HashMap::<&str, &str>::new();
     for (_, record) in records.clone() {
+        schemas.entry(&record.guid).or_insert(&record.schema);
         let texture = match texture_asset(record)? {
             TextureAssetResult::NotTexture => continue,
             TextureAssetResult::UnknownDistanceUnit { count } => {
@@ -71,11 +88,20 @@ pub fn appearance_catalog<'r, K>(
             if let Some(value) = property.value().and_then(PropertyValue::float_value) {
                 properties.insert(neutral_property_name(slot).to_owned(), value);
             }
+            // The connections of a physical material name its aspects.
+            if is_physical_schema(&record.schema) {
+                continue;
+            }
             for guid in property.connections() {
                 match textures.get(guid.as_str()) {
                     Some(texture) => connected.push(texture.value.to_ref(slot)?),
                     None if catalog.untyped_distance_textures.contains(guid) => {}
-                    None => catalog.unresolved_textures.push(guid.clone()),
+                    None => {
+                        let schema = schemas
+                            .get(guid.as_str())
+                            .map(|schema| (*schema).to_owned());
+                        *catalog.unresolved_textures.entry(schema).or_default() += 1;
+                    }
                 }
             }
         }

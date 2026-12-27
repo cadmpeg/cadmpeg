@@ -3,7 +3,7 @@
 use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy};
 
 cadmpeg_ir::loss_codes! {
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
     SheetMetalControlsAssumed,
@@ -44,11 +44,16 @@ pub(super) enum OnshapeLossCode {
     RegionQueryEmpty,
     VariableEvaluated,
     VariableAmbiguous,
+    VariableTableMissing,
+    VariableTableMismatch,
     PartNotMatched,
     ConstraintNotSupported,
     ThinNotSupported,
     SweepNotSupported,
     SweepScaleAssumed,
+    SweepPathDirectionAssumed,
+    DraftSideAssumed,
+    LimitOffsetSideAssumed,
     ShellNotSupported,
     LoftNotSupported,
     HistoricalPartName,
@@ -146,10 +151,15 @@ impl OnshapeLossCode {
             Self::HoleVersionUnsupported => "hole.version-unsupported",
             Self::VariableEvaluated => "history.variable-evaluated",
             Self::VariableAmbiguous => "history.variable-ambiguous",
+            Self::VariableTableMissing => "history.variable-table-missing",
+            Self::VariableTableMismatch => "history.variable-table-mismatch",
             Self::PartNotMatched => "history.part-not-matched",
             Self::ConstraintNotSupported => "sketch.constraint-not-supported",
             Self::SweepNotSupported => "sweep.not-supported",
             Self::SweepScaleAssumed => "sweep.scale-interpolation-assumed",
+            Self::SweepPathDirectionAssumed => "sweep.path-direction-assumed",
+            Self::DraftSideAssumed => "history.draft-side-assumed",
+            Self::LimitOffsetSideAssumed => "history.limit-offset-side-assumed",
             Self::ShellNotSupported => "shell.not-supported",
             Self::LoftNotSupported => "loft.not-supported",
             Self::ThinNotSupported => "extrude.thin-not-supported",
@@ -218,9 +228,10 @@ impl OnshapeLossCode {
                 self.code(),
                 match self {
                     Self::StepUnreadable => LossTaxonomy::GeometryNotTransferred,
-                    Self::AssemblyReferenceUnresolved | Self::AssemblyInstancesMissing => {
-                        LossTaxonomy::AssemblyComponentsExternal
-                    }
+                    Self::ExternalMemberMissing
+                    | Self::ExternalReferenceMismatch
+                    | Self::AssemblyReferenceUnresolved
+                    | Self::AssemblyInstancesMissing => LossTaxonomy::AssemblyComponentsExternal,
                     Self::AssemblyRecordRepeated => LossTaxonomy::ObjectRecordsUntransferred,
                     Self::AssemblyRecordUnsupported => {
                         LossTaxonomy::AssemblyPlacementsNotTransferred
