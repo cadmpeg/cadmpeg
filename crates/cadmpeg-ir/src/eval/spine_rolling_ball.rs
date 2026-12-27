@@ -913,8 +913,9 @@ impl<'surface, 'ctx, 'arena> SurfaceIntersection<'surface, 'ctx, 'arena> {
     }
 
     /// The point on both surfaces nearest `seed`: the ball's contact where a ball
-    /// rolls on the other surface, and otherwise the intersection. `None` when
-    /// the solve does not converge or the surfaces meet tangentially elsewhere.
+    /// rolls on the other surface, and otherwise the intersection. A curve can
+    /// run into a point where the surfaces are tangent; that point is on both.
+    /// `None` when the solve does not converge.
     ///
     /// # Errors
     ///
@@ -953,12 +954,18 @@ impl<'surface, 'ctx, 'arena> SurfaceIntersection<'surface, 'ctx, 'arena> {
             },
             seed,
         )?;
-        let crossing = match meeting {
-            Some(Meeting::Crossing(point, _)) => Some(point),
+        Ok(match meeting {
+            Some(Meeting::Crossing(point, _)) => {
+                self.crosses = true;
+                Some(point)
+            }
+            Some(Meeting::Contact { point, feet, .. })
+                if feet[0].distance(feet[1]) <= SECTION_RESIDUAL =>
+            {
+                Some(point)
+            }
             Some(Meeting::Contact { .. }) | None => None,
-        };
-        self.crosses |= crossing.is_some();
-        Ok(crossing)
+        })
     }
 
     /// The contact on `side` of the ball `operand` in the section that holds
@@ -3265,6 +3272,35 @@ mod tests {
             .unwrap();
 
         assert!(distance(point, contact) < 1.0e-12);
+    }
+
+    #[test]
+    fn a_curve_of_two_surfaces_keeps_the_point_where_they_are_tangent() {
+        let upright = |radius| {
+            let (up, along) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+            SurfaceGeometry::Solved(cylinder(up, along, radius))
+        };
+        let across = {
+            let (axis, along) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0));
+            SurfaceGeometry::Solved(cylinder(axis, along, 20.0))
+        };
+        let tangent = Point3::new(0.0, 20.0, 0.0);
+        let beside = Point3::new(5.0, 375.0_f64.sqrt(), 5.0);
+        let near = |radius, seed| {
+            let first = upright(radius);
+            super::SurfaceIntersection {
+                admission: EvaluationAdmission::Standard,
+                operands: supports(&[first, across.clone()])
+                    .map(|support| super::Operand::Surface(Box::new(support))),
+                rail: None,
+                crosses: false,
+            }
+            .point_near(seed)
+            .unwrap()
+        };
+        assert!(distance(near(20.0, beside).unwrap(), beside) < 1.0e-9);
+        assert!(distance(near(20.0, tangent).unwrap(), tangent) < 1.0e-12);
+        assert_eq!(near(20.0 + 5.0e-7, tangent), None);
     }
 
     #[test]
