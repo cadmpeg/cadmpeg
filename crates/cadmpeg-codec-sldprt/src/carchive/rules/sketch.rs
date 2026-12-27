@@ -3339,8 +3339,9 @@ fn synch_group_box_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     };
     // The low bytes of the first value can be zero, so that the values start inside the run.
     let run = r.zero_run(after, SYNCH_BOX_VALUES_LEAD);
-    (run.saturating_sub(F64_LOW_BYTES)..=run)
+    (0..=run)
         .rev()
+        .take(1 + F64_LOW_BYTES)
         .filter_map(|z| values_end(after + z))
         .find(|&end| objat(r, end))
         .or_else(|| values_end(after + run))
