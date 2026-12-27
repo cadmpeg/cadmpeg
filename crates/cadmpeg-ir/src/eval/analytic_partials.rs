@@ -257,3 +257,92 @@ fn second(order: PartialOrder, partial: impl FnOnce() -> Vector3) -> Vector3 {
         PartialOrder::Second => partial(),
     }
 }
+
+/// Exact third partials `[duuu, duuv, duvv, dvvv]` of an analytic surface.
+pub(super) fn analytic_surface_third_partials(
+    geometry: &SolvedSurfaceGeometry,
+    u: f64,
+    v: f64,
+) -> Option<[Vector3; 4]> {
+    let zero = Vector3::new(0.0, 0.0, 0.0);
+    match geometry {
+        SolvedSurfaceGeometry::Plane(_) => Some([zero; 4]),
+        SolvedSurfaceGeometry::Cylinder(_) => {
+            let du = analytic_surface_partials(geometry, u, v, PartialOrder::First)?.du;
+            Some([du.scale(-1.0), zero, zero, zero])
+        }
+        SolvedSurfaceGeometry::Cone(cone_surface) => {
+            let axis = cone_surface.frame().axis().as_raw();
+            let ref_direction = cone_surface.frame().reference().as_raw();
+            let ratio = cone_surface.ratio().get();
+            let radial_slope = cone_surface.half_angle().get().portable_tan();
+            let transverse = axis.cross(*ref_direction);
+            let cosine = u.portable_cos();
+            let sine = u.portable_sin();
+            let du = analytic_surface_partials(geometry, u, v, PartialOrder::First)?.du;
+            Some([
+                du.scale(-1.0),
+                vector_sum(&[
+                    (-radial_slope * cosine, *ref_direction),
+                    (-radial_slope * ratio * sine, transverse),
+                ]),
+                zero,
+                zero,
+            ])
+        }
+        SolvedSurfaceGeometry::Sphere(sphere_surface) => {
+            let axis = sphere_surface.frame().axis().as_raw();
+            let ref_direction = sphere_surface.frame().reference().as_raw();
+            let radius = sphere_surface.radius().get();
+            let transverse = axis.cross(*ref_direction);
+            let u_cosine = u.portable_cos();
+            let u_sine = u.portable_sin();
+            let v_sine = v.portable_sin();
+            let first = analytic_surface_partials(geometry, u, v, PartialOrder::First)?;
+            let duuu = first.du.scale(-1.0);
+            Some([
+                duuu,
+                vector_sum(&[
+                    (radius * v_sine * u_cosine, *ref_direction),
+                    (radius * v_sine * u_sine, transverse),
+                ]),
+                duuu,
+                first.dv.scale(-1.0),
+            ])
+        }
+        SolvedSurfaceGeometry::Torus(torus_surface) => {
+            let first = analytic_surface_partials(geometry, u, v, PartialOrder::First)?;
+            let reversed = torus_surface.parameter_frame_reversed();
+            let (u, v) = if reversed {
+                (u + std::f64::consts::PI, std::f64::consts::PI - v)
+            } else {
+                (u, v)
+            };
+            let direction = if reversed { -1.0 } else { 1.0 };
+            let axis = torus_surface.frame().axis().as_raw();
+            let ref_direction = torus_surface.frame().reference().as_raw();
+            let minor_radius = torus_surface.minor_radius().get();
+            let transverse = axis.cross(*ref_direction);
+            let u_cosine = u.portable_cos();
+            let u_sine = u.portable_sin();
+            let v_cosine = v.portable_cos();
+            let v_sine = v.portable_sin();
+            Some([
+                first.du.scale(-1.0),
+                vector_sum(&[
+                    (direction * minor_radius * v_sine * u_cosine, *ref_direction),
+                    (direction * minor_radius * v_sine * u_sine, transverse),
+                ]),
+                vector_sum(&[
+                    (minor_radius * v_cosine * u_sine, *ref_direction),
+                    (-minor_radius * v_cosine * u_cosine, transverse),
+                ]),
+                first.dv.scale(-1.0),
+            ])
+        }
+        SolvedSurfaceGeometry::Nurbs(_)
+        | SolvedSurfaceGeometry::Transformed(_)
+        | SolvedSurfaceGeometry::Polygonal(_)
+        | SolvedSurfaceGeometry::Unknown { .. } => None,
+    }
+}

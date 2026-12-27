@@ -5,9 +5,11 @@
 use super::admission::{EvaluationAdmission, EvaluationRefusal};
 use super::spine_rolling_ball::spine_rolling_ball_point;
 use super::{
-    admit_lanes, admit_point, cacheless_constant_rolling_ball_first_order,
+    admit_lanes, admit_point, cacheless_circular_variable_blend_first_order,
+    cacheless_circular_variable_blend_point, cacheless_constant_rolling_ball_first_order,
     cacheless_constant_rolling_ball_point, cacheless_law_sweep_first_order,
-    cacheless_law_sweep_point, cacheless_variable_blend_jet, helix_surface,
+    cacheless_law_sweep_point, cacheless_ruled_variable_blend_first_order,
+    cacheless_ruled_variable_blend_point, either_cross_section, helix_surface,
     model_axis_revolution_jet, model_axis_revolution_point, model_linear_sweep_jet,
     model_linear_sweep_point, model_native_extrusion_jet, model_native_extrusion_point,
     model_native_revolution_jet, model_native_revolution_point, model_ruled_surface_jet,
@@ -411,8 +413,25 @@ fn construction_mapping(
             construction_or_cache(construction, sweep_has_current_cache(native))
         }
         ProceduralSurfaceDefinition::VariableBlend(payload) => {
-            let construction =
-                cacheless_variable_blend_jet(admission, index, payload, u, v, point_alone);
+            let construction = if point_alone {
+                either_cross_section(
+                    cacheless_ruled_variable_blend_point(admission, index, payload, u, v),
+                    || cacheless_circular_variable_blend_point(admission, index, payload, u, v),
+                )
+                .map_err(|failure| failure.map(|()| UNREACHED_POINT))
+                .and_then(admit_point)
+                .map(SurfaceJet::at)
+            } else {
+                either_cross_section(
+                    cacheless_ruled_variable_blend_first_order(admission, index, payload, u, v),
+                    || {
+                        cacheless_circular_variable_blend_first_order(
+                            admission, index, payload, u, v,
+                        )
+                    },
+                )
+                .map(SurfaceFirstOrder::without_second)
+            };
             construction_or_cache(
                 construction,
                 variable_blend_has_current_cache(payload.construction()),

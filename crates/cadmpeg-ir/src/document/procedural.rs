@@ -352,57 +352,49 @@ impl ProceduralIndex {
         owner: &<P::Carrier as ProceduralCarrier>::Id,
         procedural: P,
     ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
-        self.add_carrier::<P::Carrier>(geometry, owner, procedural)
-    }
-
-    fn add_carrier<C: ProceduralCarrier>(
-        &mut self,
-        geometry: &mut Topology,
-        owner: &C::Id,
-        procedural: C::Construction,
-    ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
+        type C<P> = <P as ProceduralConstruction>::Carrier;
         self.bind(geometry)?;
-        let family = &mut self.families[C::FAMILY];
+        let family = &mut self.families[C::<P>::FAMILY];
         family.sync(
-            C::carriers(geometry),
+            C::<P>::carriers(geometry),
             |carrier| {
                 (
-                    C::id_str(carrier.id()),
+                    C::<P>::id_str(carrier.id()),
                     carrier
                         .procedural_construction()
-                        .map(C::construction_id_str),
+                        .map(C::<P>::construction_id_str),
                 )
             },
-            C::constructions(geometry),
-            |construction| C::construction_id_str(C::construction_id(construction)),
+            C::<P>::constructions(geometry),
+            |construction| C::<P>::construction_id_str(C::<P>::construction_id(construction)),
         )?;
         let slot = match family.owner(
-            C::NOUN,
-            C::id_str(owner),
-            C::construction_id_str(C::construction_id(&procedural)),
-            |slot| C::id_str(C::carriers(geometry)[slot].id()),
+            C::<P>::NOUN,
+            C::<P>::id_str(owner),
+            C::<P>::construction_id_str(C::<P>::construction_id(&procedural)),
+            |slot| C::<P>::id_str(C::<P>::carriers(geometry)[slot].id()),
         ) {
             Ok(slot) => slot,
             Err(error) => return Ok(Err(error)),
         };
-        if C::id_str(C::carriers(geometry)[slot].id()) != C::id_str(owner) {
+        if C::<P>::id_str(C::<P>::carriers(geometry)[slot].id()) != C::<P>::id_str(owner) {
             return Err(CodecError::malformed("procedural admission prefix changed"));
         }
-        let associated = C::carriers(geometry)[slot]
+        let associated = C::<P>::carriers(geometry)[slot]
             .procedural_construction()
             .is_some();
-        let result = geometry.attach_procedural::<C>(slot, procedural);
+        let result = geometry.attach_procedural::<C<P>>(slot, procedural);
         if result.is_ok() {
-            let construction = C::constructions(geometry).last().ok_or_else(|| {
+            let construction = C::<P>::constructions(geometry).last().ok_or_else(|| {
                 CodecError::malformed("procedural attachment appended no construction")
             })?;
-            let construction = C::construction_id_str(C::construction_id(construction));
-            let family = &mut self.families[C::FAMILY];
+            let construction = C::<P>::construction_id_str(C::<P>::construction_id(construction));
+            let family = &mut self.families[C::<P>::FAMILY];
             if !associated {
                 family.associate(construction, slot);
             }
             family.constructions.insert(construction.to_owned());
-            family.construction_count = C::constructions(geometry).len();
+            family.construction_count = C::<P>::constructions(geometry).len();
         }
         Ok(result)
     }

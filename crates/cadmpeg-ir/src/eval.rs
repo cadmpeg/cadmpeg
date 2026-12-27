@@ -1395,11 +1395,6 @@ pub fn nurbs_surface_parameter_fit_near_point<'ctx, 'arena: 'ctx>(
     }
 }
 
-/// Find a NURBS surface parameter pair whose image is within `tolerance` of
-/// `point`. The result is forward-evaluated before it is returned.
-///
-/// When multiple fitting pairs exist, `seed` selects the nearest parameter
-/// branch. Without a seed, the pair nearest the parameter-space origin wins.
 /// Find a NURBS surface parameter pair within `tolerance` using a
 /// caller-owned work slice (or the default budget when `budget` is `None`).
 /// A negative or non-finite tolerance finds nothing.
@@ -2559,14 +2554,16 @@ fn nurbs_pcurve_differential_with(
         let first_sum = sum(&first_basis);
         let first_lanes = first_sum.and_then(|sum| sum.project(base, &[(sum, point)]));
         let first = first_lanes.and_then(|lanes| finite_lanes(lanes).ok());
-        let second = first_sum.zip(first).and_then(|(first_sum, first)| {
-            let second_sum = sum(&second_basis)?;
-            finite_lanes(second_sum.project(
-                base,
-                &[(second_sum, point), (first_sum, first), (first_sum, first)],
-            )?)
-            .ok()
-        });
+        let second = first_sum.zip(first).zip(second_basis.as_ref()).and_then(
+            |((first_sum, first), second_basis)| {
+                let second_sum = sum(second_basis)?;
+                finite_lanes(second_sum.project(
+                    base,
+                    &[(second_sum, point), (first_sum, first), (first_sum, first)],
+                )?)
+                .ok()
+            },
+        );
         let unscale_twice = |value: FiniteReal| -> Result<Option<FiniteReal>, ResourceLimit> {
             finite_or_refusal(unscale_derivative(value, scale, 2))
         };
@@ -2659,7 +2656,10 @@ fn nurbs_pcurve_base(
 
 struct NurbsDerivativeBases {
     scale: PositiveReal,
-    bases: Option<(decode::SupportValues<f64>, decode::SupportValues<f64>)>,
+    bases: Option<(
+        decode::SupportValues<f64>,
+        Option<decode::SupportValues<f64>>,
+    )>,
 }
 
 fn nurbs_derivative_bases(
@@ -2672,19 +2672,24 @@ fn nurbs_derivative_bases(
 ) -> Result<NurbsDerivativeBases, EvaluationFailure<()>> {
     let no_value = EvaluationFailure::NoValue;
     let non_finite = EvaluationFailure::NonFinite(());
-    let first =
-        basis::bspline_basis_derivative(scratch, knots, degree, span, t).ok_or(non_finite)?;
+    let first = basis::bspline_basis_derivative(scratch, knots, degree, span, t)
+        .ok_or_else(|| scratch.failure(non_finite))?;
     let second = if need_second {
-        basis::bspline_basis_second_derivative(scratch, knots, degree, span, t).ok_or(non_finite)?
+        let second = basis::bspline_basis_second_derivative(scratch, knots, degree, span, t);
+        scratch.unless_refused().map_err(EvaluationFailure::from)?;
+        second
     } else {
-        decode::SupportValues::Inline {
-            values: [0.0; decode::INLINE_SUPPORT],
-            len: 0,
-        }
+        None
     };
-    let finite = basis::all_finite(scratch, &first).ok_or_else(|| scratch.failure(non_finite))?
-        && basis::all_finite(scratch, &second).ok_or_else(|| scratch.failure(non_finite))?;
-    if finite {
+    let first_finite =
+        basis::all_finite(scratch, &first).ok_or_else(|| scratch.failure(non_finite))?;
+    let second_finite = match &second {
+        Some(second) => {
+            basis::all_finite(scratch, second).ok_or_else(|| scratch.failure(non_finite))?
+        }
+        None => true,
+    };
+    if first_finite && second_finite {
         return Ok(NurbsDerivativeBases {
             scale: PositiveReal::ONE,
             bases: Some((first, second)),
@@ -2700,13 +2705,10 @@ fn nurbs_derivative_bases(
         return Ok(NurbsDerivativeBases { scale, bases: None });
     }
     let scaled = basis::bspline_basis_scaled_derivatives(scratch, knots, degree, span, t, scale)
-        .ok_or(non_finite)?;
+        .ok_or_else(|| scratch.failure(non_finite))?;
     Ok(NurbsDerivativeBases {
         scale,
-        bases: Some((
-            scaled.first,
-            if need_second { scaled.second } else { second },
-        )),
+        bases: Some((scaled.first, need_second.then_some(scaled.second))),
     })
 }
 
@@ -3898,6 +3900,7 @@ fn nurbs_curve_poles_derivative_unsettled(
     )
     .map_err(|_| non_finite)?;
     let (lanes, divisions) = if second {
+        let second_basis = second_basis.ok_or(non_finite)?;
         let second_sum = sum(&second_basis)?;
         let lanes = finite_lanes(
             second_sum
@@ -4751,14 +4754,13 @@ fn model_native_revolution_point(
     let (angle, _) = native_revolution_angle(construction, angular_parameter)?;
     let axis_origin = construction.axis_origin().get();
     let turn = Turn::new(construction.axis_direction(), angle);
-    let point = model_curve_point_by_id_inner(
+    eval_directrix_point(
         admission,
         index,
         construction.directrix(),
         carrier.parameter.get(),
+        |point| turn.point(axis_origin, point),
     )
-    .map_err(|failure| failure.map(|point| turn.point(axis_origin, point)))?;
-    admit_point(turn.point(axis_origin, point.get()))
 }
 
 fn model_native_revolution_jet(
@@ -4965,7 +4967,8 @@ fn parametric_parameter(
     let scale = target
         .scaled_span()
         .quotient(source.scaled_span())
-        .map_or_else(|overflow| overflow, FiniteReal::get);
+        .map_err(|_| EvaluationFailure::NonFinite(UNREACHED_POINT))?
+        .get();
     Ok((mapped, if reversed { -scale } else { scale }))
 }
 
@@ -5030,12 +5033,35 @@ fn surface_on_pcurve_differential(
     )?;
     let uv_first = evaluated
         .tangent
-        .map(|tangent| tangent.coordinates().map(|c| c.get() * scale))
-        .map_err(|failure| failure.map(|_| ()));
+        .map_err(|failure| failure.map(|_| ()))
+        .and_then(|tangent| {
+            let [u, v] = tangent.coordinates();
+            let [u, v] = [u.get() * scale, v.get() * scale];
+            if u.is_finite() && v.is_finite() {
+                Ok([u, v])
+            } else {
+                Err(EvaluationFailure::NonFinite(()))
+            }
+        });
+    let scale_sq = scale * scale;
     let uv_second = evaluated
         .acceleration
-        .map(|accel| accel.coordinates().map(|c| c.get() * scale * scale))
-        .ok_or(EvaluationFailure::NoValue);
+        .ok_or(EvaluationFailure::NoValue)
+        .and_then(|accel| {
+            if !scale_sq.is_finite() {
+                return Err(EvaluationFailure::NonFinite(()));
+            }
+            let [u, v] = accel.coordinates();
+            let [u, v] = [u.get() * scale_sq, v.get() * scale_sq];
+            if u.is_finite() && v.is_finite() {
+                Ok([u, v])
+            } else {
+                Err(EvaluationFailure::NonFinite(()))
+            }
+        });
+    if let Some(refusal) = refusal_of(&jet.first).or_else(|| refusal_of(&uv_first)) {
+        return Err(refusal.into());
+    }
     let tangent = match (jet.first, uv_first) {
         (Ok([su, sv]), Ok([du, dv])) => {
             admit_derivative(vector_sum(&[(du, su.get()), (dv, sv.get())]))
@@ -5043,6 +5069,9 @@ fn surface_on_pcurve_differential(
         (Err(failure), _) | (_, Err(failure)) => Err(failure),
     };
     if let Some(refusal) = refusal_of(&tangent) {
+        return Err(refusal.into());
+    }
+    if let Some(refusal) = refusal_of(&jet.second).or_else(|| refusal_of(&uv_second)) {
         return Err(refusal.into());
     }
     let acceleration = match (jet.first, jet.second, uv_first, uv_second) {
@@ -6114,12 +6143,6 @@ fn rolling_ball_jet_interpolate_scalar(
     }
 }
 
-/// Evaluate a directly stored surface and its exact first partial
-/// derivatives, or report why they have no finite value.
-///
-/// The point fails as [`decode::surface_point`] states. At a finite point,
-/// first partials outside the finite range leave the evaluation there,
-/// carrying the point.
 fn analytic_surface_point(geometry: &SolvedSurfaceGeometry, u: f64, v: f64) -> Option<Point3> {
     analytic_surface_partials(geometry, u, v, PartialOrder::Point).map(|partials| partials.point)
 }
@@ -6235,12 +6258,6 @@ fn placed_jet(
     })
 }
 
-/// Evaluate a directly stored surface and its exact first and second partial
-/// derivatives, or report why they have no finite value.
-///
-/// The point fails as [`decode::surface_point`] states. At a finite point,
-/// partials outside the finite range leave the evaluation there, carrying
-/// the point.
 /// Evaluate a surface carrier against the caller's index of its model, which
 /// supplies its construction and child carriers.
 ///
@@ -7454,28 +7471,53 @@ fn either_cross_section<T, R>(
     }
 }
 
-fn cacheless_variable_blend_jet(
+fn surface_third_partials(
     admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    payload: &crate::geometry::surface_payloads::VariableBlendSurfacePayload,
+    geometry: &SolvedSurfaceGeometry,
     u: f64,
     v: f64,
-    point_alone: bool,
-) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
-    if point_alone {
-        either_cross_section(
-            cacheless_ruled_variable_blend_point(admission, index, payload, u, v),
-            || cacheless_circular_variable_blend_point(admission, index, payload, u, v),
-        )
-        .map_err(|failure| failure.map(|()| UNREACHED_POINT))
-        .and_then(admit_point)
-        .map(SurfaceJet::at)
-    } else {
-        either_cross_section(
-            cacheless_ruled_variable_blend_first_order(admission, index, payload, u, v),
-            || cacheless_circular_variable_blend_first_order(admission, index, payload, u, v),
-        )
-        .map(SurfaceFirstOrder::without_second)
+) -> Result<[Vector3; 4], EvaluationFailure<()>> {
+    let scratch = decode::Scratch::new(admission);
+    surface_third_partials_solved(&scratch, geometry, u, v)
+}
+
+fn surface_third_partials_solved(
+    scratch: &decode::Scratch<'_, '_>,
+    geometry: &SolvedSurfaceGeometry,
+    u: f64,
+    v: f64,
+) -> Result<[Vector3; 4], EvaluationFailure<()>> {
+    scratch.unless_refused().map_err(EvaluationFailure::from)?;
+    match geometry {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => {
+            let local = surface_local::nurbs_surface_local(scratch, nurbs, u, v)
+                .map_err(|failure| failure.map(|_| ()))?;
+            let first = local.first(scratch)?;
+            let second = local.second(scratch, &first)?;
+            let third = local.third_partials(scratch, &first, second)?;
+            Ok(third.map(|[x, y, z]| Vector3::new(x.get(), y.get(), z.get())))
+        }
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            scratch.admission.independent_cost(Some(1))?;
+            scratch
+                .work(1)
+                .ok_or_else(|| scratch.failure(EvaluationFailure::NoValue))?;
+            let _depth = scratch
+                .enter()
+                .ok_or_else(|| scratch.failure(EvaluationFailure::NoValue))?;
+            let basis = surface_third_partials_solved(scratch, placed.basis(), u, v)?;
+            let transform = *placed.transform();
+            let mut out = [Vector3::new(0.0, 0.0, 0.0); 4];
+            for (slot, vector) in out.iter_mut().zip(basis) {
+                *slot = transform
+                    .apply_vector(vector)
+                    .ok_or(EvaluationFailure::NonFinite(()))?
+                    .get();
+            }
+            Ok(out)
+        }
+        _ => analytic_partials::analytic_surface_third_partials(geometry, u, v)
+            .ok_or(EvaluationFailure::NoValue),
     }
 }
 
