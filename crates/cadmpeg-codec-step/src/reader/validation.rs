@@ -115,7 +115,7 @@ pub(super) fn decode(
     }
     let (sdr_items, sdr_claims) =
         sdr_aspect_items(exchange, &property_definitions, &representations);
-    let mut resolved_targets = BTreeMap::new();
+    let mut resolved_targets: BTreeMap<u64, DeclaredTarget> = BTreeMap::new();
     let mut measures = BTreeMap::new();
     let mut typed = HashSet::new();
     let mut validation_points = BTreeSet::new();

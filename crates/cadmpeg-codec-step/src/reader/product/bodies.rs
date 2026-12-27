@@ -157,7 +157,8 @@ impl<'a> RepresentationOwnership<'a> {
         let mut frames: Vec<(usize, usize, usize, usize, usize, usize)> = Vec::new();
         let (mut reps, mut places) = (Vec::new(), BTreeMap::new());
         let (mut bodies, mut mapped, mut related) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut merged, mut links) = (Vec::new(), vec![root]);
+        let mut merged: Vec<usize> = Vec::new();
+        let mut links: Vec<u64> = vec![root];
         let mut last_id = 0;
         loop {
             if let Some(frame) = frames.last().copied() {
@@ -171,7 +172,7 @@ impl<'a> RepresentationOwnership<'a> {
                     own_merged.sort_unstable();
                     own_merged.dedup();
                     for child in own_merged {
-                        let summary = &self.unowned_sets[child];
+                        let summary: &UnownedSummary = &self.unowned_sets[child];
                         own_bodies.extend(summary.bodies.iter().cloned());
                         own_mapped.extend_from_slice(&summary.mapped_owned);
                         own_related.extend_from_slice(&summary.related_owned);
