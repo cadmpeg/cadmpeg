@@ -31,7 +31,7 @@ use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::SourceObjectAssociation;
 use serde::Serialize;
 

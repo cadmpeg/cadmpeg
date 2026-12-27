@@ -23,7 +23,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};
 
 use crate::dialect::StepDialect;

@@ -3,7 +3,7 @@
 //! cadmpeg-ir and cadmpeg-check share.
 
 use crate::annotations::Annotations;
-use crate::codec::loss::DecodeLossCode;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::codec::vertex_tolerance::widen;
 use crate::document::Topology;
 use crate::math::Point3;

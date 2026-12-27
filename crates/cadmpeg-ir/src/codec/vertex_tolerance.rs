@@ -49,7 +49,7 @@ use cadmpeg_core::CodecError;
 use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
 };
-use crate::codec::loss::DecodeLossCode;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::document::Topology;
 use crate::eval::admission::ModelEvaluationPass;
 use crate::eval::carrier_ends::{

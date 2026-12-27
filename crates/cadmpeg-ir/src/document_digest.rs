@@ -526,7 +526,7 @@ mod tests {
     use crate::hash::sha256_hex;
     use crate::ids::UnknownId;
     use crate::native::{Native, NativeRecord};
-    use crate::unknown::UnknownRecord;
+    use crate::native::unknown::UnknownRecord;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
 

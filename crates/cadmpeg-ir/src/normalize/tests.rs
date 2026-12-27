@@ -4,9 +4,8 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
-use crate::codec::{
-    Codec, CodecBackend, Confidence, DecodeBody, DecodeOptions, DecodeResult, Decoded, FormatId,
-};
+use crate::codec::{Codec, CodecBackend, Confidence, DecodeBody, DecodeOptions, DecodeResult, Decoded};
+use crate::ids::FormatId;
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DesignConfiguration, OccurrenceOverride,
     Overrides,

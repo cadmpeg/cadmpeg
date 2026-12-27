@@ -752,7 +752,7 @@ fn each_kind_of_retained_kernel_record_has_its_own_loss() {
     ];
     for (id, _) in &cases {
         brep.unknowns
-            .push(cadmpeg_ir::unknown::UnknownRecord::retained(
+            .push(cadmpeg_ir::native::unknown::UnknownRecord::retained(
                 cadmpeg_ir::ids::UnknownId::try_from(*id).unwrap(),
                 0,
                 Vec::new(),

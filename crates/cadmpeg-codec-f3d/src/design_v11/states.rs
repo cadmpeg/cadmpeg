@@ -125,7 +125,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
 use std::rc::Rc;
 use std::sync::{

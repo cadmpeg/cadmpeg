@@ -56,7 +56,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::Tolerances;
 #[cfg(test)]
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 use crate::geometry_admission::{self, Note, Projection};
 

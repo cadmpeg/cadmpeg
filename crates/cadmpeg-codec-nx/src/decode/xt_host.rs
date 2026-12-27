@@ -16,7 +16,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::queries::carrier_use::drop_unused_carriers;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHostHooks, XtSelection};

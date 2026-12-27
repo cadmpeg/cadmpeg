@@ -100,7 +100,7 @@ use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;

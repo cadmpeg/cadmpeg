@@ -3,7 +3,7 @@
 
 use crate::registry::RegistryLoadError;
 use cadmpeg_core::dialect::DialectId;
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 
 /// An output format this build can write.
 ///

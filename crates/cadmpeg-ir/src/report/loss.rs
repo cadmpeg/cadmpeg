@@ -627,6 +627,23 @@ impl fmt::Display for LossKind {
     }
 }
 
+/// The ids of a give-up that its loss carries, from which the decode
+/// wrapper names the records dropped with each give-up (§3.3). The report's
+/// wire form leaves them out: its text states them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum GiveUpIds {
+    Charge { named: Identity, tail: Tail },
+    Needs { record: Identity, needs: Identity },
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Tail {
+    pub(crate) dropped: Vec<String>,
+    pub(crate) marked: Option<Vec<String>>,
+    pub(crate) stated: Vec<String>,
+    pub(crate) lost: Vec<String>,
+}
+
 /// One attributable instance of incomplete or approximate transfer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -663,7 +680,7 @@ pub struct LossNote {
     /// wrapper reads (CADIR §3.3). The wire form leaves them out.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
-    pub(crate) give_up: Option<Box<crate::unknown::part::GiveUpIds>>,
+    pub(crate) give_up: Option<Box<crate::report::loss::GiveUpIds>>,
     /// What the note is about, in the words of the codec that charges it, so
     /// that [`withdraw`] finds it. The wire form leaves it out.
     #[serde(skip)]
@@ -734,6 +751,10 @@ cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_
 cadmpeg_core::named_optional_field!(deserialize_provenance, SourceProvenance, "provenance");
 cadmpeg_core::named_optional_field!(deserialize_count, u64, "count");
 cadmpeg_core::named_optional_field!(deserialize_entity, String, "entity");
+
+#[doc(hidden)]
+pub mod decode;
+pub(crate) mod read;
 
 #[cfg(test)]
 mod tests;

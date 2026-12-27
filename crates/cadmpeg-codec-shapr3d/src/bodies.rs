@@ -23,7 +23,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
 use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::deltas::DeltasEnd;

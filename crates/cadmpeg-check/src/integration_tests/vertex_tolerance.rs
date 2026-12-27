@@ -3,7 +3,7 @@
 use crate::validate::validate_neutral;
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::annotations::Annotations;
-use cadmpeg_ir::codec::loss::DecodeLossCode;
+use cadmpeg_ir::report::loss::decode::DecodeLossCode;
 use cadmpeg_ir::codec::vertex_tolerance::widen;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::math::{Point3, Vector3};

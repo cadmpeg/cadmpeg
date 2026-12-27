@@ -9,7 +9,7 @@ use std::sync::Arc;
 use cadmpeg_core::CodecError;
 
 use super::{duplicate_record, SourceFidelity};
-use crate::codec::member::Moved;
+use crate::source_fidelity::Moved;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{ProductDefinitionId, UnknownId};
 use crate::provenance::{SourceOwner, StreamName};

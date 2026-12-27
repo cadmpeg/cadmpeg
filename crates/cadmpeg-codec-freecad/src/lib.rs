@@ -53,7 +53,8 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::UnknownId;
@@ -65,7 +66,7 @@ use cadmpeg_ir::report::{
 };
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
 
 use native::EntryFacts as _;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Deterministic identities for `Shapr3D` sketches, entities, constraints, and datums.
 
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, SketchConstraintId, SketchEntityId, SketchId,
 };

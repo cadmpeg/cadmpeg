@@ -7,7 +7,7 @@ use super::{
     PatchConsumption, WritePath,
 };
 use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
-use crate::codec::FormatId;
+use crate::ids::FormatId;
 use crate::examples::unit_cube;
 use crate::report::check::{Check, Finding, ValidationReport};
 use crate::report::export::FidelityResolution;

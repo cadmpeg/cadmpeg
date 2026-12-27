@@ -12,7 +12,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity};
 use cadmpeg_parasolid::records::primary::bare;
 use cadmpeg_parasolid::records::text::{self, TextStream};

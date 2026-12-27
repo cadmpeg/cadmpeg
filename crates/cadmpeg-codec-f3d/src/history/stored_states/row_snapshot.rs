@@ -20,7 +20,7 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::topology_arenas;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 use super::{Revisions, Slots, StateRecords};
 use crate::geometry_admission::Note;

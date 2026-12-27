@@ -45,7 +45,7 @@ use crate::give_up::stand_in::{self, Stated};
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::products::{Occurrence, ProductDefinition};
 use crate::report::loss::LossNote;
-use crate::report::read::ReadLossCode;
+use crate::report::loss::read::ReadLossCode;
 use crate::report::strictness::Strictness;
 use crate::schema::ArenaRecord;
 use crate::source_fidelity::SourceFidelity;

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::rescoped;
 use crate::annotations::{AnnotationBuilder, StreamHandle};
-use crate::codec::loss::DecodeLossCode;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::codec::{DecodeBody, Decoded};
 use crate::design::names::{NameEntry, NativeName};
 use crate::design::refs::EntityRef;

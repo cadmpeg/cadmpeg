@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::ids::UnknownId;
 use crate::tessellation::{ChannelAddressing, TessellationChannel};
-use crate::unknown::UnknownRecord;
+use crate::native::unknown::UnknownRecord;
 
 fn assert_base64_round_trip_and_rejection<T>(value: &T, path: &[&str])
 where

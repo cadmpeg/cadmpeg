@@ -19,7 +19,7 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology_arenas;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 use super::consumed::RankedWant;
 use super::steps::{

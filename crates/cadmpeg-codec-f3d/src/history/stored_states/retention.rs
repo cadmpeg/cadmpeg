@@ -14,7 +14,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, EdgeId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 use super::reach_witness::{EdgeId as ReachEdgeId, NodeId, WitnessReachGraph};
 use super::row_snapshot::{PagedArcIrArenas, PagedRowArena, RowOrderKey, RowSnapshot};

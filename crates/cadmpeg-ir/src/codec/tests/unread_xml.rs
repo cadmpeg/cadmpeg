@@ -4,7 +4,7 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::super::loss::DecodeLossCode;
+use crate::report::loss::decode::DecodeLossCode;
 use super::super::DecodeResult;
 use super::decoded;
 use crate::examples::unit_cube;

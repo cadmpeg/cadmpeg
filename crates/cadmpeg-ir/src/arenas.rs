@@ -123,3 +123,101 @@ pub(crate) fn drop_repeated_copies<T: PartialEq>(
             .map(|(repeated_id, _)| repeated_id),
     );
 }
+
+#[derive(Debug)]
+pub(crate) struct Holder {
+    pub(crate) arena: Arena,
+    pub(crate) id: String,
+    pub(crate) names: Vec<(String, String)>,
+}
+
+impl Holder {
+    pub(crate) fn of<'k, T: Serialize>(
+        arena: &Arena,
+        id: &str,
+        entity: &T,
+        lookup: impl Fn(&str) -> Option<&'k str>,
+    ) -> Option<Self> {
+        let value = crate::hash::finite_json::to_json_value(entity).ok()?;
+        let mut names = Vec::new();
+        crate::reference_walk::visit_edges(
+            &value,
+            "",
+            true,
+            &|text| lookup(text).into_iter().collect(),
+            &mut |path, target: &str| {
+                names.push((path.to_owned(), target.to_owned()));
+                true
+            },
+        );
+        keys(&value, "", &lookup, &mut names);
+        (!names.is_empty()).then(|| Self {
+            arena: arena.clone(),
+            id: id.to_owned(),
+            names,
+        })
+    }
+}
+
+fn keys<'k>(
+    value: &serde_json::Value,
+    path: &str,
+    lookup: &impl Fn(&str) -> Option<&'k str>,
+    names: &mut Vec<(String, String)>,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                if !path.is_empty() {
+                    if let Some(target) = lookup(key) {
+                        names.push((path.to_owned(), target.to_owned()));
+                    }
+                }
+                let child_path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                keys(child, &child_path, lookup, names);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                keys(item, path, lookup, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn record_text<T: Serialize>(copies: &[T]) -> String {
+    fn text<U: Serialize + ?Sized>(value: &U) -> String {
+        crate::hash::finite_json::to_compact_canonical_json_string(value).unwrap_or_else(|_| {
+            crate::hash::finite_json::to_json_value(value)
+                .map(|value| value.to_string())
+                .unwrap_or_default()
+        })
+    }
+    match copies {
+        [one] => text(one),
+        copies => text(copies),
+    }
+}
+
+pub(crate) fn records<'a, T: ArenaRecord>(records: &'a [T], id: &str) -> &'a [T] {
+    let start = records.partition_point(|record| record.record_identity() < id);
+    let length = records[start..]
+        .iter()
+        .take_while(|record| record.record_identity() == id)
+        .count();
+    &records[start..start + length]
+}
+
+pub(crate) fn records_mut<'a, T: ArenaRecord>(records: &'a mut [T], id: &str) -> &'a mut [T] {
+    let start = records.partition_point(|record| record.record_identity() < id);
+    let length = records[start..]
+        .iter()
+        .take_while(|record| record.record_identity() == id)
+        .count();
+    &mut records[start..start + length]
+}

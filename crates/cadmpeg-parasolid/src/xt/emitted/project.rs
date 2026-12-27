@@ -31,7 +31,7 @@ use cadmpeg_ir::topology::{
     Body, Coedge as IrCoedge, Edge, Face, FaceLoops, Loop, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::topology::{Loop as IrLoop, LoopBoundary as IrLoopBoundary, PcurveUse};
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::Exactness;
 
 use crate::xt::carrier::geometry_work::projections::Projections;

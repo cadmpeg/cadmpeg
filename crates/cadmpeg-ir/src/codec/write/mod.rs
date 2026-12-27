@@ -11,7 +11,7 @@ use crate::topology::{Edge, EdgeEnds};
 use std::collections::BTreeMap;
 use std::io::Write;
 
-use crate::codec::FormatId;
+use crate::ids::FormatId;
 use crate::design::container::Container;
 use crate::document::CadIr;
 use crate::document_digest::Rendering;

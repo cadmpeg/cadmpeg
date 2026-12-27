@@ -19,7 +19,7 @@ use crate::container::{self, ContainerScan};
 use super::super::native::annotate;
 use super::super::native::emit_arena;
 use super::super::native::emit_canonical_arena;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,

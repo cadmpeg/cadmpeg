@@ -8,7 +8,7 @@ use crate::validate::identity_order::check_identity_and_order;
 use crate::validate::referential_integrity::check_typed_references;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::native::view::NativeView;
+use cadmpeg_ir::document::native_view::NativeView;
 use cadmpeg_ir::report::check::Finding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +82,7 @@ mod tests {
         let ir = cadmpeg_ir::document::CadIr::empty();
         let error = super::check(
             &ctx,
-            cadmpeg_ir::native::view::NativeView::new(&ir, None),
+            cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
             cadmpeg_ir::document::Topology::default(),
             Some(&std::collections::BTreeSet::new()),
             super::NestRules::All { caches: true },
@@ -105,7 +105,7 @@ mod tests {
         let unqualified = |file_keys: &std::collections::BTreeSet<&str>| {
             super::check(
                 &ctx,
-                cadmpeg_ir::native::view::NativeView::new(&ir, None),
+                cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
                 topology.clone(),
                 Some(file_keys),
                 super::NestRules::All { caches: true },

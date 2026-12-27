@@ -33,7 +33,7 @@ fn a_native_support_pcurve_without_a_surface_is_named_by_its_side() {
 #[test]
 fn settle_losses_excludes_only_carrier_records_and_includes_support_charts() {
     use cadmpeg_ir::ids::UnknownId;
-    use cadmpeg_ir::unknown::UnknownRecord;
+    use cadmpeg_ir::native::unknown::UnknownRecord;
 
     let ir = cadmpeg_test_support::intersection::unbound_support(false, true);
     let mut brep = crate::brep::AsmBrep::default();

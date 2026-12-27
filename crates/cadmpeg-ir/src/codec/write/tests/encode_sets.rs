@@ -7,7 +7,7 @@ use crate::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, EditSupport, EncodeError, EncodeInput,
     Encoder, EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput, UnnamedOutput,
 };
-use crate::codec::FormatId;
+use crate::ids::FormatId;
 use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
 use crate::report::strictness::code_name;

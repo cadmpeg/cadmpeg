@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::native::view::NativeView;
+use crate::document::native_view::NativeView;
 use crate::report::CensusKey;
 
 macro_rules! define_census {

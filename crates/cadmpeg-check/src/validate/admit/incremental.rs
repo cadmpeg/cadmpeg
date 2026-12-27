@@ -18,7 +18,7 @@ use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use std::collections::BTreeSet;
 
 type Ids = std::collections::HashMap<String, bool, cadmpeg_ir::identity_hash::FastBuildHasher>;

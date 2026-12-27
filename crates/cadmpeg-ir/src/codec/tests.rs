@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{
-    Codec, CodecBackend, Confidence, ContentDigest, DecodeFailure, DecodeOptions, DecodeResult,
-    Decoded, FormatId,
-};
+use super::{Codec, CodecBackend, Confidence, ContentDigest, DecodeFailure, DecodeOptions, DecodeResult, Decoded};
+use crate::ids::FormatId;
 use crate::examples::unit_cube;
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy};
 use crate::report::strictness::{code_name, Strictness};
@@ -747,7 +745,7 @@ fn the_sealed_wrapper_states_no_copy_of_a_repeated_id_whose_copies_differ_and_ch
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == super::loss::DecodeLossCode::IdRepeated.note("").code)
+        .filter(|loss| loss.code == crate::report::loss::decode::DecodeLossCode::IdRepeated.note("").code)
         .collect::<Vec<_>>();
     let [loss] = repeated.as_slice() else {
         panic!("one loss for the one repeated id: {repeated:?}");
@@ -787,7 +785,7 @@ fn the_sealed_wrapper_states_no_copy_of_a_repeated_id_whose_copies_differ_and_ch
 
 #[test]
 fn a_pinned_decode_refuses_a_given_up_repeated_id_and_an_unpinned_decode_admits_it() {
-    let id_repeated = super::loss::DecodeLossCode::IdRepeated.note("").code;
+    let id_repeated = crate::report::loss::decode::DecodeLossCode::IdRepeated.note("").code;
     let error = RepeatedIdentityCodec { differ: true }
         .decode(
             &mut Cursor::new(Vec::new()),
@@ -823,7 +821,7 @@ fn the_sealed_wrapper_states_one_record_for_equal_copies_of_an_id_and_charges_no
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code == super::loss::DecodeLossCode::IdRepeated.note("").code));
+        .any(|loss| loss.code == crate::report::loss::decode::DecodeLossCode::IdRepeated.note("").code));
 }
 
 #[test]
@@ -1186,7 +1184,7 @@ fn the_sealed_wrapper_names_each_record_dropped_with_a_given_up_record_in_its_on
         "record test:file:instance#7 given up: it needs test:file:instance#8, which no give-up \
          of the decode names; dropped=[test:file:instance#6]"
     );
-    let with = super::loss::DecodeLossCode::RecordDroppedWith.kind();
+    let with = crate::report::loss::decode::DecodeLossCode::RecordDroppedWith.kind();
     assert!(!result.report().losses.iter().any(|loss| loss.code == with));
 }
 

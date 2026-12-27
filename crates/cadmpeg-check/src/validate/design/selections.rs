@@ -25,7 +25,7 @@ use cadmpeg_ir::design::selection::{
     PickTarget, Picked, SelectionRule, SetSelection, StepRef,
 };
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::native::view::NativeView;
+use cadmpeg_ir::document::native_view::NativeView;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 

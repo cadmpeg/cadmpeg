@@ -2,7 +2,7 @@
 //! Deterministic identities for `Shapr3D` history containers, features,
 //! parameters, and linked sketches.
 
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace};
 use cadmpeg_ir::{identity_component, identity_key};

@@ -2,7 +2,7 @@
 
 use super::{settle, widen};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
-use crate::codec::loss::DecodeLossCode;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::codec::{DecodeBody, DecodeResult, Decoded};
 use crate::examples::unit_cube;
 use crate::geometry::pcurve::{

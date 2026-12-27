@@ -7,7 +7,7 @@ use crate::examples::unit_cube;
 use crate::geometry::SurfaceGeometry;
 use crate::ids::UnknownId;
 use crate::test_support::make_first_face_surface_unknown;
-use crate::unknown::NativeUnknownRecord;
+use crate::native::unknown::NativeUnknownRecord;
 
 #[test]
 fn numerical_audit_large_finite_axis_keeps_an_orthogonal_reference() {

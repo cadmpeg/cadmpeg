@@ -7,7 +7,7 @@ use cadmpeg_core::decode::DecodePolicy;
 
 use super::super::{widen_measuring, Measured};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
-use crate::codec::loss::DecodeLossCode;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::design::evaluation::{StateBase, StateDelta};
 use crate::design::refs::RecordRef;
 use crate::document::{CadIr, Topology};

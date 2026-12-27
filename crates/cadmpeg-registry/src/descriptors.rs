@@ -3,7 +3,8 @@
 
 use cadmpeg_core::scan::{DesignScan, ScanBudget, StopReason};
 use cadmpeg_ir::codec::write::{CadirEncoder, Encoder};
-use cadmpeg_ir::codec::{Codec, FormatId};
+use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::ids::FormatId;
 
 use crate::Format;
 

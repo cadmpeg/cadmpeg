@@ -401,7 +401,8 @@ mod tests {
     use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
     use cadmpeg_core::text::{CodecId, NonBlankString};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId};
+    use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded};
+use cadmpeg_ir::ids::FormatId;
     use cadmpeg_ir::design::feature::{
         Feature, FeatureDefinition, FeatureOperation, OperationFamily,
     };
