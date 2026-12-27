@@ -72,7 +72,6 @@ const ROLLING_TRANSVERSE_CHART_SLACK: f64 = 5.0e-5;
 const TRIM_STEPS: u32 = 64;
 // resource-cap: MAX_CARRIER_DEPTH = 2
 const MAX_CARRIER_DEPTH: usize = 32;
-const ORTHOGONALITY_TOLERANCE: f64 = 1.0e-9;
 
 struct CarrierState<'s> {
     carriers: &'s BTreeMap<usize, usize>,

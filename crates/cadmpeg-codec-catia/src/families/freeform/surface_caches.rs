@@ -403,7 +403,7 @@ fn caches(
                         let Ok(closed) = NurbsCurve::from_checked_lanes(
                             open.degree(),
                             open.knots().clone(),
-                            open.control_points().to_vec(),
+                            open.control_points().clone(),
                             open.weights(),
                             true,
                         ) else {

@@ -763,7 +763,7 @@ mod tests {
                 cadmpeg_ir::scalar::NonZeroLength::new(5.0).expect("radius"),
             ),
         ));
-        let loop_pts = [0.0_f64, 1.5, 3.0, 4.5]
+        let loop_pts: Vec<_> = [0.0_f64, 1.5, 3.0, 4.5]
             .into_iter()
             .map(|a| Point3::new(5.0 * a.cos(), 5.0 * a.sin(), 0.0))
             .collect();

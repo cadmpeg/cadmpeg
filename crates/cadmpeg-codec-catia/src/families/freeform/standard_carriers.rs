@@ -2737,8 +2737,8 @@ pub(super) fn u32_nurbs_surface(
         return Ok(None);
     }
     let tail_end = &tail[tail.len() - 4..];
-    let u_periodic = &tail_end[..2] == [0x00, 0x00];
-    let v_periodic = &tail_end[2..] == [0x00, 0x00];
+    let u_periodic = tail_end[..2] == [0x00, 0x00];
+    let v_periodic = tail_end[2..] == [0x00, 0x00];
     let mut tail_view = View::over_retained(tail);
     let (Some(u_lo), Some(u_hi), Some(v_lo), Some(v_hi)) = (
         tail_view.u16_le(),
