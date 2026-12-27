@@ -141,7 +141,7 @@ fn the_chart_of_a_plane_gives_the_line_that_it_shares_with_a_cone() {
         10,
         SolvedSurfaceGeometry::Cone(
             cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-                Point3::new(100.0, 0.0, 0.0),
+                Point3::new(400.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 0.0,
@@ -153,7 +153,7 @@ fn the_chart_of_a_plane_gives_the_line_that_it_shares_with_a_cone() {
     ));
     ir.geometry.surfaces.push(model_surface(
         11,
-        plane_geometry([100.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
+        plane_geometry([400.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
     ));
     let transferred = transfer_carriers(&scan, &mut ir, &mut cadmpeg_ir::AnnotationBuilder::new());
     assert_eq!(transferred.len(), 1);
