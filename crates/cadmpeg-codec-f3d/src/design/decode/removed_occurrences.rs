@@ -207,7 +207,7 @@ impl RemovalTargets {
         for ((stream, record), occurrences) in &other.0 {
             let occurrences = occurrences
                 .iter()
-                .map(|id| OccurrenceId::new(map(id.as_str())).map_err(CodecError::malformed))
+                .map(|id| OccurrenceId::mint(map(id.as_str())).map_err(CodecError::malformed))
                 .collect::<Result<_, _>>()?;
             self.0.insert((map(stream), *record), occurrences);
         }
@@ -499,9 +499,7 @@ impl<'a> StreamRemovals<'a> {
                     form,
                 } => {
                     if let Some(target) = relation
-                        .map(|relation| carrier(ctx, &records, relation, form, stored.owner))
-                        .transpose()?
-                        .flatten()
+                        .and_then(|relation| carrier(&records, relation, form, stored.owner))
                     {
                         out.inactive.push(ResolvedRemove {
                             record: record.clone(),

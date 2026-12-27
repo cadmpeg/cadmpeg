@@ -1778,6 +1778,7 @@ struct F3dDecodeSession<'a> {
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     superseded_poses: std::collections::BTreeSet<String>,
     insertion_frames: InsertionFrames,
+    removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
@@ -1916,6 +1917,8 @@ impl<'a> F3dDecodeSession<'a> {
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
+                removed_occurrences:
+                    crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -1992,6 +1995,8 @@ impl<'a> F3dDecodeSession<'a> {
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
                 insertion_frames: InsertionFrames::default(),
+                removed_occurrences:
+                    crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -2671,8 +2676,6 @@ impl<'a> F3dDecodeSession<'a> {
             FinalizePath::Geometry(_) => self.report.losses.extend(unstated.losses()),
             FinalizePath::Bodyless(inputs) => inputs.occurrence_losses = unstated.losses(),
         }
-        let mut removed_occurrences =
-            crate::design::decode::removed_occurrences::RemovalTargets::default();
         self.report
             .losses
             .extend(crate::design::decode::removed_occurrences::apply_removals(
@@ -2688,7 +2691,7 @@ impl<'a> F3dDecodeSession<'a> {
                     prereqs.feature_timelines().unwrap_or_default(),
                 )?,
                 &local_components,
-                &mut removed_occurrences,
+                &mut self.removed_occurrences,
             ));
         self.report.losses.extend(local.losses);
         if matches!(finalize_path, FinalizePath::Geometry(_)) {
@@ -3077,7 +3080,7 @@ impl<'a> F3dDecodeSession<'a> {
                 joints: self.joints,
                 records: {
                     let mut records = crate::design_v11::records::Records::from(self.native);
-                    records.removed_occurrences = removed_occurrences;
+                    records.removed_occurrences = self.removed_occurrences;
                     records
                 },
                 native_compact: self.native_compact,

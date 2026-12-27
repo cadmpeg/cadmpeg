@@ -77,11 +77,11 @@ mod tests {
 
     #[test]
     fn two_declared_targets_are_selected_and_an_absent_target_keeps_the_whole_item_native() {
-        let mut ir = CadIr::default();
+        let mut ir = CadIr::empty();
         let root = crate::tree::file_root_id();
-        let part = ProductDefinitionId::new("f3d:test:component#part").unwrap();
-        let first = OccurrenceId::new("f3d:test:occurrence#first").unwrap();
-        let second = OccurrenceId::new("f3d:test:occurrence#second").unwrap();
+        let part = ProductDefinitionId::mint("f3d:test:component#part").unwrap();
+        let first = OccurrenceId::mint("f3d:test:occurrence#first").unwrap();
+        let second = OccurrenceId::mint("f3d:test:occurrence#second").unwrap();
         ir.model.product_definitions.push(ProductDefinition {
             occurrences: vec![first.clone(), second.clone()],
             ..ProductDefinition::root(root, ExternalDocument::default())
