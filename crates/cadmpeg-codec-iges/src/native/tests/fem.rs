@@ -323,7 +323,7 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
                     212,
                     0,
                     "CASE",
-                    "00000000",
+                    "00000100",
                     "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
                 ),
             ],
