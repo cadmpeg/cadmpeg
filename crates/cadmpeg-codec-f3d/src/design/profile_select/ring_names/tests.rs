@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{hole_rings, named_shares, Entry, Loop, StoredRegion};
-use std::collections::{BTreeMap, BTreeSet};
+use super::{hole_rings, rings_of_parts, Entry, Loop, StoredRegion};
+use std::collections::BTreeSet;
 
 fn ring(outer: bool, curves: &[u64]) -> Loop {
     let entries = curves.iter().map(|primary_id| Entry {
@@ -39,38 +39,21 @@ fn a_hole_ring_around_a_picked_exterior_ring_bounds_a_picked_region() {
     assert!(holes(vec![vec![ring(true, &[47, 44, 41])]], &[52]).is_empty());
 }
 
-/// The rings of the parts name the sides of the area. The first region repeats
-/// their curves, so it counts only without parts.
+/// The first region repeats the curves of its parts, so it counts only without
+/// parts.
 #[test]
-fn a_ring_names_the_part_of_a_curve_that_its_entry_counts() {
-    let entry = |primary_id, reversed, piece| Entry {
-        primary_id,
-        secondary_id: 0,
-        reversed,
-        piece,
+fn the_rings_of_the_parts_stand_for_the_first_region() {
+    let own = ring(true, &[31, 34]);
+    let part = ring(true, &[31]);
+    let hole = ring(false, &[47]);
+    let rings = |further: Vec<Vec<Loop>>| {
+        let region = StoredRegion {
+            first: vec![own.clone()],
+            further,
+        };
+        rings_of_parts(&[region]).cloned().collect::<Vec<_>>()
     };
-    let own = Loop {
-        entries: vec![entry(31, false, [1, 1]), entry(34, true, [2, 4])],
-        outer: true,
-    };
-    let part = Loop {
-        entries: vec![
-            entry(31, false, [1, 2]),
-            entry(31, true, [2, 2]),
-            entry(31, false, [2, 2]),
-        ],
-        outer: true,
-    };
-    let region = |further| StoredRegion {
-        first: vec![own.clone()],
-        further,
-    };
-    assert_eq!(
-        named_shares(&[region(Vec::new())]),
-        BTreeMap::from([((31, 0), [1.0, 0.0]), ((34, 0), [0.0, 0.25])])
-    );
-    assert_eq!(
-        named_shares(&[region(vec![vec![part]])]),
-        BTreeMap::from([((31, 0), [1.0, 0.5])])
-    );
+    assert_eq!(rings(Vec::new()), [own.clone()]);
+    let further = vec![vec![part.clone(), hole.clone()], vec![part.clone()]];
+    assert_eq!(rings(further), [part.clone(), hole, part]);
 }

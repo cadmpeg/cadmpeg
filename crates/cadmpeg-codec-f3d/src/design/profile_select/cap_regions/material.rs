@@ -44,7 +44,7 @@ use super::{
     PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
-use crate::design::profile_select::ring_names::RingNames;
+use crate::design::profile_select::ring_names::{Named, NamedSides, RingNames};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::Sketch;
@@ -1331,6 +1331,17 @@ fn copies_another_body(before: &State<'_>, regions: &[Picked], tolerance: f64) -
     })
 }
 
+/// The regions that each side bounds.
+fn holders_of_sides<'a>(outlines: &[Outline<'a>]) -> HashMap<UseKey<'a>, Vec<usize>> {
+    let mut holders = HashMap::<_, Vec<_>>::new();
+    for (region, outline) in outlines.iter().enumerate() {
+        for side in &outline.sides {
+            holders.entry(side.key).or_default().push(region);
+        }
+    }
+    holders
+}
+
 /// Whether `names` show that no region of `idle` is picked. A region is ruled
 /// out by a piece of a curve that the rings omit, when no picked region and no
 /// other region of `idle` lies across the piece.
@@ -1341,12 +1352,7 @@ fn rules_out(
     selected: &[Picked],
     tolerance: f64,
 ) -> bool {
-    let mut holders = HashMap::<UseKey<'_>, Vec<usize>>::new();
-    for (region, outline) in outlines.iter().enumerate() {
-        for side in &outline.sides {
-            holders.entry(side.key).or_default().push(region);
-        }
-    }
+    let holders = holders_of_sides(outlines);
     let mut possible = selected
         .iter()
         .map(|picked| picked.region)
@@ -1535,19 +1541,54 @@ impl Idle {
     }
 }
 
-/// Whether the stored rings name more than half of the length of an outline as
-/// a side of the area inside it.
-fn is_named_around(names: &RingNames, outline: &Outline<'_>, tolerance: f64) -> bool {
-    let area = outline.area();
-    let [mut named, mut whole] = [0.0_f64; 2];
-    for side in &outline.sides {
-        let length = side.length();
-        whole += length;
-        if let Some(on_left) = side.has_on_left(&area, tolerance) {
-            named += length * names.share_beside(side.key.0, on_left);
+/// The regions of `idle` that the stored rings pick. `None` when they decide one
+/// of these regions neither way.
+///
+/// A region is picked when the rings name more than half of the length of its
+/// outline with the picked area on its side, and no part of it otherwise. It is
+/// not picked when they name none of it so, and do not name more than half of
+/// it. A side that they name with the area across counts there when the step
+/// changes the region across. A side that they do not name counts when no region
+/// that can be picked lies across: rings around both regions omit it too.
+fn picked_by_sides(
+    names: &NamedSides<'_>,
+    outlines: &[Outline<'_>],
+    idle: &[usize],
+    shown: &[usize],
+    tolerance: f64,
+) -> Option<Vec<usize>> {
+    let holders = holders_of_sides(outlines);
+    let mut picked = Vec::new();
+    for region in idle {
+        let outline = &outlines[*region];
+        let area = outline.area();
+        let [mut whole, mut inside, mut outside] = [0.0_f64; 3];
+        for side in &outline.sides {
+            let length = side.length();
+            whole += length;
+            let Some(on_left) = side.has_on_left(&area, tolerance) else {
+                continue;
+            };
+            let is_across = |regions: &[usize]| {
+                holders[&side.key]
+                    .iter()
+                    .any(|other| other != region && regions.contains(other))
+            };
+            match names.beside(side.key.0, side.middle_parameter(), on_left) {
+                Some(Named::Here) => inside += length,
+                Some(Named::Across) if is_across(shown) => outside += length,
+                Some(Named::Nowhere) if !is_across(shown) && !is_across(idle) => outside += length,
+                Some(Named::Across | Named::Nowhere) | None => {}
+            }
+        }
+        let is_half = |length: f64| length > 0.5 * whole;
+        match (inside > 0.0, outside > 0.0) {
+            (true, false) if is_half(inside) => picked.push(*region),
+            (false, true) if is_half(outside) => {}
+            _ => return None,
         }
     }
-    named > 0.5 * whole
+    Some(picked)
 }
 
 /// The pieces that an odd number of `rings` hold: the outline of the area that
@@ -1665,14 +1706,13 @@ pub(in crate::design::profile_select) fn changed_regions(
             return Ok(None);
         };
         if Idle::of(names, regions, &idle, &shown, resolution) == Idle::BySides {
-            let around = idle
-                .iter()
-                .copied()
-                .filter(|region| is_named_around(names, &outlines[*region], tolerance))
-                .collect::<Vec<_>>();
-            if around.is_empty() {
+            let around = names
+                .sides(resolution)
+                .and_then(|sides| picked_by_sides(&sides, &outlines, &idle, &selected, tolerance))
+                .filter(|around| !around.is_empty());
+            let Some(around) = around else {
                 return Ok(None);
-            }
+            };
             taken = around.len();
             selected.extend(around);
             selected.sort_unstable();
