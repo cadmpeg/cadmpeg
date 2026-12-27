@@ -459,7 +459,7 @@ impl<'ir> NurbsChart<'ir> {
                 && self.surface.u_count()
                     == usize::try_from(self.surface.u_degree()).unwrap_or(0) + 1));
         let mut patch: Option<super::column::LocalSurfacePatch> = None;
-        let foot = surface_foot(&search, point, [u, v], |[u, v]| {
+        let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
             let partials = if direct_poly_linear {
                 self.partials_with_hint(eval, u.get(), v.get(), span_hint)?
             } else {
