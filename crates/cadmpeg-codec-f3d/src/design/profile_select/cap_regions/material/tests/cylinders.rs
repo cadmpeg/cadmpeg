@@ -99,7 +99,7 @@ fn a_round_end_across_the_normal_shows_the_material_that_a_cut_removes() {
 #[test]
 fn a_plane_is_read_outside_the_box_of_an_edge_that_is_not() {
     let far = 12_506;
-    let shown = |has_box: bool| {
+    let shown = |box_from: Option<f64>| {
         cut_of(|topology, _| {
             set_axis(
                 topology,
@@ -110,16 +110,17 @@ fn a_plane_is_read_outside_the_box_of_an_edge_that_is_not() {
             topology
                 .edge_samples
                 .push(edge_sample(far, Point3::new(1.5, 0.9, 1.0), None));
-            if has_box {
+            if let Some(y) = box_from {
                 topology.edge_envelopes.push(AsmHistoricalEnvelope {
                     entity: far,
                     boundary: Vec::new(),
-                    low: Point3::new(1.0, 0.9, 1.0),
+                    low: Point3::new(1.0, y, 1.0),
                     high: Point3::new(2.0, 1.0, 1.0),
                 });
             }
         })
     };
-    assert_eq!(shown(true), Some(middle_cell()));
-    assert_eq!(shown(false), None);
+    assert_eq!(shown(Some(0.9)), Some(middle_cell()));
+    assert_eq!(shown(Some(0.0)), None);
+    assert_eq!(shown(None), None);
 }
