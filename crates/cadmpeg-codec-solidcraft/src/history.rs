@@ -650,7 +650,7 @@ impl Walk<'_, '_> {
             let entity_id = make::entity_id(&format!("{key}:{}", point.id));
             loci.points.insert(index, entity_id.clone());
             for EntityRole { of, role } in &held {
-                if let Some(point) = CurvePoint::of_role(*role) {
+                if let Some(point) = CurvePoint::of_role(role) {
                     loci.roles.insert((of.clone(), point), entity_id.clone());
                 }
             }

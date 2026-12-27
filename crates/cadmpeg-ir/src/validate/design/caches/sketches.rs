@@ -164,7 +164,7 @@ pub(super) fn check_sketches(
                             [rows[0][2], rows[1][2]]
                         })
                 } else {
-                    match (curves.get(of), CurvePoint::of_role(role.role)) {
+                    match (curves.get(of), CurvePoint::of_role(&role.role)) {
                         (Some(curve), Some(at)) => curve.evaluated_point(ctx, at)?.map(coordinates),
                         _ => None,
                     }

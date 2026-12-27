@@ -62,8 +62,8 @@ impl CurvePoint {
 
     /// The point at which a point entity with `role` stands on its curve.
     #[must_use]
-    pub fn of_role(role: DefiningRole) -> Option<Self> {
-        Self::ALL.into_iter().find(|point| point.role() == role)
+    pub fn of_role(role: &DefiningRole) -> Option<Self> {
+        Self::ALL.into_iter().find(|point| point.role() == *role)
     }
 }
 
