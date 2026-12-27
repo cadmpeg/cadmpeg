@@ -153,6 +153,24 @@ fn resolved_adjacent_plane_selects_the_bound_reference_circle() {
     }
 }
 
+#[test]
+fn a_cap_circle_on_two_rows_of_one_curve_id_gives_no_cylinder_witness() {
+    let mut scan = fc05_witness_scan();
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 1,
+        origin: [0.0, 2.0, 0.0],
+        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: 5,
+    });
+    assert!(!super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
+    let mut second = scan.curves.topology_rows[0].clone();
+    second.faces[1] = std::num::NonZeroU32::new(3);
+    second.offset = 19;
+    scan.curves.topology_rows.push(second);
+    assert!(super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
+}
+
 fn stored_frame_branch_scan(with_pcurve: bool) -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     for id in [1, 2] {

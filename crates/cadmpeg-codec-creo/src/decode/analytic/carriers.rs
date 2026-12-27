@@ -34,7 +34,7 @@ use super::equations::{
 use super::pcurves::{ModelSurfaceIndex, NamedSurfaces};
 use super::planes::{
     agreed_plane, agreed_topology_bound_plane, analytic_boundary_line, analytic_curve_plane,
-    placed_planes, topology_bound_plane,
+    placed_planes, topology_bound_plane, BoundaryLine,
 };
 use super::vertices::{solved_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
@@ -45,17 +45,18 @@ const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_TWIN_CONSTANT: f64 = 1.0e-9;
 
-fn existing_plane_agrees_with_topology(
-    geometry: &SurfaceGeometry,
-    topology: PlaneEquation,
-) -> Option<bool> {
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            Some(agreed_plane(&[PlaneEquation::of(plane_surface), topology]).is_some())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
-        _ => Some(false),
-    }
+pub(super) fn stored_plane_contradicts_boundary(
+    stored: PlaneEquation,
+    points: &[[f64; 3]],
+    curve_planes: &[PlaneEquation],
+    lines: &[BoundaryLine],
+) -> bool {
+    agreed_topology_bound_plane(
+        points.iter().copied(),
+        curve_planes.iter().copied(),
+        lines.iter().copied(),
+    )
+    .is_some_and(|boundary| agreed_plane(&[stored, boundary]).is_none())
 }
 
 pub(in crate::decode) fn transfer_topology_bound_planes(
@@ -119,26 +120,37 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                 }
             }
         }
-        let mut curve_planes = Vec::new();
-        for geometry in &boundary_curves {
-            if let Some(plane) = analytic_curve_plane(geometry) {
-                curve_planes.push(plane);
-            }
-        }
+        let curve_planes = boundary_curves
+            .iter()
+            .filter_map(|geometry| analytic_curve_plane(geometry))
+            .collect::<Vec<_>>();
         let lines = boundary_curves
             .iter()
-            .filter_map(|geometry| analytic_boundary_line(geometry));
-        let Some(plane) = agreed_topology_bound_plane(points, curve_planes, lines) else {
+            .filter_map(|geometry| analytic_boundary_line(geometry))
+            .collect::<Vec<_>>();
+        let Some(plane) = agreed_topology_bound_plane(
+            points.iter().copied(),
+            curve_planes.iter().copied(),
+            lines.iter().copied(),
+        ) else {
             continue;
         };
         let existing = visible_surfaces.get(&row.id).map_or(&[][..], Vec::as_slice);
         let existing_count = existing.len();
         if existing_count != 0 {
             let conflict = existing_count != 1
-                || existing_plane_agrees_with_topology(
-                    source_carriers.surface_geometry(&ir.geometry.surfaces[existing[0]]),
-                    plane,
-                ) == Some(false);
+                || match source_carriers.surface_geometry(&ir.geometry.surfaces[existing[0]]) {
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(stored)) => {
+                        stored_plane_contradicts_boundary(
+                            PlaneEquation::of(stored),
+                            &points,
+                            &curve_planes,
+                            &lines,
+                        )
+                    }
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => false,
+                    _ => true,
+                };
             if !conflict {
                 continue;
             }
