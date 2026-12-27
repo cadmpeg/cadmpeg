@@ -99,18 +99,14 @@ fn an_inactive_definition_and_an_instance_without_its_bodies_place_none() {
     let path = path_to(&emptied.model.occurrences[0]);
     emptied.model.product_definitions[1]
         .instance_bodies
-        .push(InstanceBodies {
-            occurrence: path,
-            bodies: Vec::new(),
-        });
+        .push(InstanceBodies::new(path));
     assert_eq!(class(&emptied), PlacementClass::Occurrences);
 }
 
 fn path_to(occurrence: &Occurrence) -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence.id.clone()),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+        occurrence.id.clone(),
+    ))])
 }
 
 #[test]
@@ -133,11 +129,8 @@ fn a_nested_override_that_moves_a_part_places_its_bodies() {
     let shift = FiniteVector3::new(Vector3::new(0.0, 0.0, 3.0)).expect("finite");
     let path = path_to(&cube.model.occurrences[0]);
     cube.model.occurrences[1].overrides.push(NestedOverride {
-        path,
         transform: Some(Transform::identity().with_translation(shift)),
-        suppressed: None,
-        visible: None,
-        representation: None,
+        ..NestedOverride::new(path)
     });
     assert_eq!(class(&cube), PlacementClass::Occurrences);
 }

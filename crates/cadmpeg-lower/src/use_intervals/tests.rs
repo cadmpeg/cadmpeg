@@ -120,12 +120,10 @@ fn circle_edge_cube() -> CadIr {
     )
     .expect("a circle");
     let id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#circle").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    ));
     let edge_id = ir.geometry.coedges[0].edge.clone();
     let edge = ir
         .geometry
@@ -292,11 +290,7 @@ fn one_pcurve_of_a_chain_takes_no_interval_from_the_edge_ends() {
             .expect("a circle pcurve"),
         ));
         part.id = PcurveId::mint(format!("test:model:pcurve#{name}")).expect("identity grammar");
-        chained.push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: part.id.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        });
+        chained.push(cadmpeg_ir::topology::PcurveUse::new(part.id.clone()));
         ir.geometry.pcurves.push(part);
     }
     let circle = ir.geometry.pcurves[ir.geometry.pcurves.len() - 1].clone();
@@ -450,11 +444,10 @@ fn folded_sheet_line_cube(ends: [f64; 2]) -> cadmpeg_ir::document::CadIr {
     )
     .expect("a folded sheet");
     let surface = SurfaceId::mint("test:model:surf#folded-sheet").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(sheet)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(sheet)),
+    ));
     let owner = ir.geometry.coedges[0].owner_loop.clone();
     let face = ir
         .geometry
@@ -492,11 +485,7 @@ fn folded_sheet_line_cube(ends: [f64; 2]) -> cadmpeg_ir::document::CadIr {
     let line = pcurve(PcurveGeometry::Line(
         LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)).expect("a line pcurve"),
     ));
-    ir.geometry.coedges[0].pcurves = vec![PcurveUse {
-        pcurve: line.id.clone(),
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![PcurveUse::new(line.id.clone())];
     ir.geometry.pcurves.push(line);
     ir
 }

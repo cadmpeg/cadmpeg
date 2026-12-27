@@ -9,7 +9,8 @@ pub(super) fn is_index(name: &str) -> bool {
 }
 
 /// The values of the key `Names` of the section `[root files]`: each quoted
-/// string, or the whole value where it holds no quote.
+/// string, or the whole value where it holds no quote. A semicolon outside a
+/// quoted string starts a comment.
 pub(super) fn root_files(text: &str) -> Vec<String> {
     let mut in_section = false;
     let mut names = Vec::new();
@@ -27,6 +28,12 @@ pub(super) fn root_files(text: &str) -> Vec<String> {
         else {
             continue;
         };
+        let mut quoted = false;
+        let comment = value.find(|character| {
+            quoted ^= character == '"';
+            character == ';' && !quoted
+        });
+        let value = &value[..comment.unwrap_or(value.len())];
         if value.contains('"') {
             names.extend(value.split('"').skip(1).step_by(2).map(str::to_owned));
         } else if !value.trim().is_empty() {
@@ -42,7 +49,7 @@ mod tests {
 
     #[test]
     fn root_files_come_from_the_names_key_of_the_root_files_section() {
-        let cases: [(&str, &[&str]); 8] = [
+        let cases: [(&str, &[&str]); 11] = [
             (
                 "; root file of the STEP archive\n[root files]\nNames = \"root_assy.stp\"\n;\n",
                 &["root_assy.stp"],
@@ -60,6 +67,12 @@ mod tests {
                 &["my part.stp"],
             ),
             ("[root files]\nNames = my part.stp\n", &["my part.stp"]),
+            (
+                "[root files]\nNames = \"a.stp\" ; the \"main\" file\n",
+                &["a.stp"],
+            ),
+            ("[root files]\nNames = \"a;b.stp\"\n", &["a;b.stp"]),
+            ("[root files]\nNames = my part.stp ; main\n", &["my part.stp"]),
             ("[root files]\n;Names = \"a.stp\"\n#Names = \"b.stp\"\n", &[]),
             ("Names = \"a.stp\"\n", &[]),
             ("[root files]\nNames =\n", &[]),

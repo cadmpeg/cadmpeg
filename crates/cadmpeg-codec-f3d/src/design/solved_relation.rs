@@ -11,7 +11,7 @@ use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
-use cadmpeg_ir::math::planar::{circle_touch, line_circle_touch};
+use cadmpeg_ir::math::planar::{circle_touch, line_circle_touch, same_circle};
 use cadmpeg_ir::math::{Point2, Point3};
 
 /// Distance between equal positions, relative to one plus the largest
@@ -120,8 +120,7 @@ pub(super) fn tangent(first: &SketchEntity, second: &SketchEntity, linear_tolera
                 return false;
             };
             let contact = contact.max(first_contact);
-            let apart = (first_center.u - center.u).hypot(first_center.v - center.v);
-            if apart <= contact && (first_radius - radius).abs() <= contact {
+            if same_circle((first_center, first_radius), (center, radius), contact) {
                 return [[first, second], [second, first]]
                     .into_iter()
                     .any(|[arc, other]| {

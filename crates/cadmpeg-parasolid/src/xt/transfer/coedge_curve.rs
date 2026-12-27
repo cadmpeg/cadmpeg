@@ -163,12 +163,9 @@ pub(crate) fn attach_coedge_curves(
         }
         for fact in stream.facts {
             if curve_ids.insert(fact.curve.as_str().to_owned()) {
-                ir.geometry.curves.push(Curve {
-                    id: fact.curve.clone(),
-                    geometry: fact.geometry,
-                    parameter_range: None,
-                    source_object: None,
-                });
+                ir.geometry
+                    .curves
+                    .push(Curve::new(fact.curve.clone(), fact.geometry));
             }
             let coedge_id: CoedgeId = scope.id_from_display_kind(
                 profiles.identity.kind(XtIdentityKind::Coedge),

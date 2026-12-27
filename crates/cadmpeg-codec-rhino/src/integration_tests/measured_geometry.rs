@@ -159,11 +159,7 @@ fn bulged_cube() -> CadIr {
                 Some(FitTolerance::try_new(TOP_PCURVE_FIT).expect("finite fit tolerance")),
             ),
         });
-        ir.geometry.coedges[index].pcurves = vec![PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }];
+        ir.geometry.coedges[index].pcurves = vec![PcurveUse::new(id)];
     }
     ir.finalize();
     ir

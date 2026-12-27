@@ -44,6 +44,7 @@ default = [
   "step",
   "usd",
   "vwx",
+  "wire",
   "xt",
   "zw3d",
   # /generated: default formats
@@ -79,6 +80,7 @@ solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
 vwx = ["_reader", "dep:cadmpeg-codec-vwx"]
+wire = ["_reader", "dep:cadmpeg-codec-wire"]
 xt = ["_binary", "dep:cadmpeg-codec-xt"]
 zw3d = ["_reader", "dep:cadmpeg-codec-zw3d"]
 # /generated: format features
@@ -125,6 +127,7 @@ cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }
+cadmpeg-codec-wire = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }
 cadmpeg-codec-zw3d = { workspace = true, optional = true }
 # /generated: format crates

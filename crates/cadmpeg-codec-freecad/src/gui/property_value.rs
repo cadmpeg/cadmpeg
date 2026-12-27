@@ -801,7 +801,7 @@ fn is_visual_layer_list(property_name: &str, type_name: &str) -> bool {
 }
 
 fn is_gui_link_type(type_name: &str) -> bool {
-    crate::design::is_link_property_type(type_name) || type_name == "App::PropertyPlacementLink"
+    crate::type_names::is_link_property_type(type_name) || type_name == "App::PropertyPlacementLink"
 }
 
 fn is_gui_custom_type(type_name: &str) -> bool {

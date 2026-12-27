@@ -278,7 +278,7 @@ impl Projection<'_, '_, '_> {
         let height = PositiveLength::new(text_height.get())?;
         Some(TextStyle {
             height: Some(height),
-            font_family: None,
+            ..TextStyle::new()
         })
     }
 
@@ -349,13 +349,7 @@ impl Projection<'_, '_, '_> {
     }
 
     fn display(&mut self) -> Result<DimensionDisplay, CodecError> {
-        let empty = DimensionDisplay {
-            number_format: None,
-            negated: None,
-            line_directions: None,
-            anchors: Vec::new(),
-            line_at: None,
-        };
+        let empty = DimensionDisplay::new();
         let (anchors, line_at) = match &self.dimension.definition {
             Definition::Linear {
                 definition_point,
