@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::writer::reached::{poles, MAX_GAP_MM};
 
@@ -89,7 +90,7 @@ fn parameters(form: &RevolvedForm, point: Point3, near: Option<Point2>) -> (Opti
 impl OnForm<'_, '_, '_> {
     fn point(&self, t: f64) -> Result<Option<Point3>, ResourceLimit> {
         let point = curve_point_solved(self.admission, self.curve, t);
-        Ok(finite_or_refusal(point)?.map(|point| point.get()))
+        Ok(finite_or_refusal(point)?.map(FinitePoint3::get))
     }
 
     fn node(&self, t: f64, uv: Point2) -> Result<TraceNode, ResourceLimit> {
