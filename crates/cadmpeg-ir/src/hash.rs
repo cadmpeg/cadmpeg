@@ -552,17 +552,11 @@ impl PrettyRecords<'_, '_> {
             serial(&mut seq, records)?;
             return seq.end();
         }
-        let mut chunks = Vec::new();
-        let (mut first, mut bytes) = (0, 0);
-        for (at, record) in records.iter().enumerate() {
-            let size = record.borrow().text_len();
-            if at > first && (at - first == CHUNK_RECORDS || bytes + size > CHUNK_BYTES) {
-                chunks.push(first..at);
-                (first, bytes) = (at, 0);
-            }
-            bytes += size;
-        }
-        chunks.push(first..records.len());
+        let chunks = cadmpeg_core::parallelism::weighted_runs(
+            records.iter().map(|record| record.borrow().text_len()),
+            CHUNK_RECORDS,
+            CHUNK_BYTES,
+        );
         let workers = workers.min(chunks.len());
         let pool = std::sync::Mutex::new(Vec::<String>::with_capacity(workers));
         let mut written = Ok(());

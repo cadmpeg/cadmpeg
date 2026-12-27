@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, PcurveId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::EdgeCarrier;
@@ -671,21 +672,12 @@ fn scale_topology(
     }
 
     // Map each pcurve to its owning face surface's parameter scales.
-    let shell_surface_by_face: BTreeMap<_, _> = geometry
-        .faces
-        .iter()
-        .map(|f| (f.id.clone(), f.surface.clone()))
-        .collect();
-    let face_by_loop: BTreeMap<_, _> = geometry
-        .loops
-        .iter()
-        .map(|l| (l.id.clone(), l.face.clone()))
-        .collect();
+    let records = TopologyRecords::new(geometry);
     let mut pcurve_scales: BTreeMap<PcurveId, [f64; 2]> = BTreeMap::new();
     for loop_ in &geometry.loops {
         if let cadmpeg_ir::topology::LoopBoundary::Vertex { pcurves, .. } = &loop_.boundary {
-            if let Some(surface_id) = shell_surface_by_face.get(&loop_.face) {
-                if let Some(&scales) = surface_scales.get(surface_id) {
+            if let Some(face) = records.faces(loop_.face.as_str()) {
+                if let Some(&scales) = surface_scales.get(&face.surface) {
                     for puse in pcurves {
                         if let Err(msg) =
                             record_pcurve_scale(&mut pcurve_scales, &puse.pcurve, scales)
@@ -698,13 +690,10 @@ fn scale_topology(
         }
     }
     for coedge in &geometry.coedges {
-        let Some(face_id) = face_by_loop.get(&coedge.owner_loop) else {
+        let Some(surface) = records.coedge_surface(coedge) else {
             continue;
         };
-        let Some(surface_id) = shell_surface_by_face.get(face_id) else {
-            continue;
-        };
-        let Some(&scales) = surface_scales.get(surface_id) else {
+        let Some(&scales) = surface_scales.get(&surface.id) else {
             continue;
         };
         for puse in &coedge.pcurves {

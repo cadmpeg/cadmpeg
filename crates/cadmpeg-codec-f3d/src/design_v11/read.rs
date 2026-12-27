@@ -64,7 +64,9 @@ use cadmpeg_f3d_native::records::feature::derived_base::{
 use cadmpeg_f3d_native::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope,
 };
-use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
+    DesignExtrudeLimitFace, DesignOccurrencePlace,
+};
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::hole::{DesignHoleFaceSelection, StartFaceEvidence};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
@@ -1444,7 +1446,7 @@ impl<'a> Read<'a> {
                 let held = Self::input(scope, selected.state_id, selected.entity, *slot)?;
                 Some(Picked {
                     witness: Some(held.witness.clone()),
-                    ..selections::picked(PickTarget::Native { within: None })
+                    ..Picked::new(PickTarget::Native { within: None })
                 })
             })
             .collect::<Option<_>>()
@@ -1545,11 +1547,19 @@ impl<'a> Read<'a> {
         limit: &DesignExtrudeLimitFace,
         component: Option<&ProductDefinitionId>,
     ) -> Option<LimitReach> {
+        self.place_reach((&limit.own, &limit.target), component)
+    }
+
+    pub(super) fn place_reach(
+        &self,
+        (own, target): (&DesignOccurrencePlace, &DesignOccurrencePlace),
+        component: Option<&ProductDefinitionId>,
+    ) -> Option<LimitReach> {
         let Scope {
             definition, places, ..
         } = self.scope;
-        let own = places.named(&limit.own.keys, definition)?;
-        let target = places.named(&limit.target.keys, definition)?;
+        let own = places.named(&own.keys, definition)?;
+        let target = places.named(&target.keys, definition)?;
         Some(self.reach_between(own, target, component))
     }
 
@@ -2983,7 +2993,7 @@ impl<'a> Read<'a> {
     ) -> Option<Selection<O>> {
         let single_pick = |target: PickTarget| match member_record {
             Some(record) => named(target, record),
-            None => selections::picked(target),
+            None => Picked::new(target),
         };
         let picks = match profile {
             DesignSelectedProfile::Sketch(sketch) => {
@@ -2994,14 +3004,14 @@ impl<'a> Read<'a> {
             DesignSelectedProfile::Entities(entities) => entities
                 .iter()
                 .map(|id| {
-                    let pick = || selections::picked(PickTarget::SketchEntity(id.clone()));
+                    let pick = || Picked::new(PickTarget::SketchEntity(id.clone()));
                     self.entity_ids.contains(id).then(pick)
                 })
                 .collect::<Option<_>>()?,
             DesignSelectedProfile::SpatialEntities(entities) => entities
                 .iter()
                 .map(|id| {
-                    let pick = || selections::picked(PickTarget::SpatialSketchEntity(id.clone()));
+                    let pick = || Picked::new(PickTarget::SpatialSketchEntity(id.clone()));
                     self.spatial_entity_ids.contains(id).then(pick)
                 })
                 .collect::<Option<_>>()?,
@@ -3009,9 +3019,8 @@ impl<'a> Read<'a> {
                 .iter()
                 .map(|piece| {
                     let pick = || {
-                        let mut pick = selections::picked(PickTarget::SpatialSketchEntity(
-                            piece.entity.clone(),
-                        ));
+                        let mut pick =
+                            Picked::new(PickTarget::SpatialSketchEntity(piece.entity.clone()));
                         pick.domain = piece
                             .interval
                             .map(|[start, end]| PickDomain::EdgeInterval { start, end });
@@ -3051,7 +3060,7 @@ impl<'a> Read<'a> {
                 (self.sketches.contains(sketch)
                     && uses.all(|usage| self.entity_ids.contains(&usage.entity)))
                 .then(|| {
-                    selections::picked(PickTarget::SketchRegion {
+                    Picked::new(PickTarget::SketchRegion {
                         sketch: sketch.clone(),
                         region: region.clone(),
                     })
@@ -3118,6 +3127,20 @@ impl<'a> Read<'a> {
             .spatial_profile_point(scope)
             .map_or_else(|| placement_origin(placement, false), FinitePoint3::get);
         Some((origin, normal))
+    }
+
+    pub(super) fn profile_plane_value(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<PlaneValue> {
+        let (origin, _) = self.profile_plane(scope)?;
+        let placement = self.profile_placement(scope)?;
+        let [x, y, z, _] = placement.transform().map(|row| row[0]);
+        Some(PlaneValue {
+            origin: FinitePoint3::new(origin)?,
+            normal: placement.normal()?,
+            x_axis: UnitVector3::normalized(Vector3::new(x, y, z))?,
+        })
     }
 
     /// A point of the plane of the spatial Sketch curves that `scope` selects.
@@ -3486,13 +3509,8 @@ fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
 
 fn component_pick(path: OccurrencePath) -> Picked {
     Picked {
-        target: PickTarget::Component,
         context: Some(PickContext::Occurrence(path)),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Component)
     }
 }
 
@@ -3534,7 +3552,7 @@ pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: NativeNameValue::Integers(vec![record.into()]),
         }),
-        ..selections::picked(target)
+        ..Picked::new(target)
     }
 }
 

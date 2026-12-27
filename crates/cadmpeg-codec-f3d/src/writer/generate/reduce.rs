@@ -18,6 +18,7 @@
 //! records it names and each record that needs them, then the next part of
 //! the design scope's form, then the design scope.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -1119,16 +1120,7 @@ impl<'a> Reduction<'a> {
             return Ok(());
         }
         let linear = self.ir.tolerances.linear;
-        let curves = geometry
-            .curves
-            .iter()
-            .map(|curve| (curve.id.as_str(), curve))
-            .collect::<HashMap<_, _>>();
-        let fits = geometry
-            .procedural_curves
-            .iter()
-            .filter_map(|row| Some((row.id.as_str(), row.cache_fit_tolerance()?.get())))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(geometry);
         let mut starts = Vec::new();
         let mut omitted = Vec::new();
         for (index, edge) in geometry.edges.iter().enumerate() {
@@ -1137,18 +1129,22 @@ impl<'a> Reduction<'a> {
             }
             let fit = edge
                 .curve()
-                .and_then(|curve| curves.get(curve.as_str()))
+                .and_then(|curve| records.curves(curve.as_str()))
                 .and_then(|curve| curve.geometry.procedural_construction())
-                .and_then(|construction| fits.get(construction.as_str()));
+                .and_then(|construction| {
+                    records
+                        .procedural_curves(construction.as_str())?
+                        .cache_fit_tolerance()
+                });
             let allowance = binding_allowance(
                 linear,
                 &[
                     edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-                    fit.copied(),
+                    fit.map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                 ],
             );
             let start =
-                closed_curve_start(edge, &curves, allowance, self.ctx)?.and_then(|position| {
+                closed_curve_start(edge, &records, allowance, self.ctx)?.and_then(|position| {
                     let point = PointId::mint(format!("{}/start-point", edge.id))
                         .map_err(|error| error.to_string())?;
                     let vertex = VertexId::mint(format!("{}/start-vertex", edge.id))
@@ -2047,15 +2043,15 @@ impl<'a> Reduction<'a> {
 
 fn closed_curve_start(
     edge: &cadmpeg_ir::topology::Edge,
-    curves: &HashMap<&str, &cadmpeg_ir::geometry::Curve>,
+    records: &TopologyRecords<'_>,
     allowance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<FinitePoint3, String>, CodecError> {
     let Some(curve) = edge.curve() else {
         return Ok(Err("it has no curve".into()));
     };
-    let Some(solved) = curves
-        .get(curve.as_str())
+    let Some(solved) = records
+        .curves(curve.as_str())
         .and_then(|curve| curve.geometry.solved())
     else {
         return Ok(Err(format!("its curve {curve} has no solved form")));
@@ -2187,16 +2183,7 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
             curves.contains(curve).then_some((edge.id.as_str(), curve))
         })
         .collect::<HashMap<_, _>>();
-    let coedge_edges = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge.edge.as_str()))
-        .collect::<HashMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|row| (row.id.as_str(), row))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let owners = geometry.body_owners();
     let mut written = HashSet::new();
     let mut unwritable = BTreeMap::<String, Vec<(String, String)>>::new();
@@ -2209,9 +2196,13 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
         } else {
             face.loops
                 .stated()
-                .filter_map(|id| loops.get(id.as_str()))
-                .flat_map(|row| row.coedges())
-                .filter_map(|coedge| coedge_edges.get(coedge.as_str()))
+                .filter_map(|id| records.loops(id.as_str()))
+                .flat_map(cadmpeg_ir::topology::Loop::coedges)
+                .filter_map(|coedge| {
+                    records
+                        .coedges(coedge.as_str())
+                        .map(|coedge| coedge.edge.as_str())
+                })
                 .find_map(|edge| {
                     edge_curves
                         .get(edge)

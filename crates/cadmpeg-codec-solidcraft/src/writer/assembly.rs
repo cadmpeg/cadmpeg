@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly presentation records.
 
-use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::{json, CodecError};
@@ -17,8 +16,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, StepRef, Witness};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::Surface;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SurfaceId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::products::{NestedOverride, Presence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -630,10 +629,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
             None => omitted.push(body.id.as_str()),
         }
     }
-    let surfaces = LazyCell::new(|| -> BTreeMap<_, _> {
-        let surfaces = ir.geometry.surfaces.iter();
-        surfaces.map(|surface| (&surface.id, surface)).collect()
-    });
+    let records = TopologyRecords::new(&ir.geometry);
     let mut faces = Vec::new();
     for face in &ir.geometry.faces {
         let bound = display.bindings(&face.id);
@@ -642,7 +638,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
         let Some(look) = display.stated(&face.id).and_then(|look| look_record(&look)) else {
             continue;
         };
-        match named_face(ir, lineage, &surfaces, face) {
+        match named_face(ir, lineage, &records, face) {
             Some(named) => faces.push(
                 json!({"body": named.body, "point": named.point, "name": named.name, "look": look}),
             ),
@@ -684,7 +680,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
 fn named_face(
     ir: &CadIr,
     lineage: &Lineage,
-    surfaces: &BTreeMap<&SurfaceId, &Surface>,
+    records: &TopologyRecords<'_>,
     face: &Face,
 ) -> Option<ResolvedFace> {
     let entry = ir
@@ -693,7 +689,7 @@ fn named_face(
         .entries()
         .get(&EntityRef::Face(face.id.clone()))?;
     let mut pick = Picked::new(PickTarget::Entity(entry.name.clone()?));
-    let surface = surfaces.get(&face.surface)?;
+    let surface = records.surfaces(face.surface.as_str())?;
     pick.witness = Some(Witness::of_face(face, &surface.geometry));
     super::references::resolve_face(ir, lineage, &pick, None).ok()
 }

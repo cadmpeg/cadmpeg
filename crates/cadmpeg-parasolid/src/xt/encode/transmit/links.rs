@@ -353,7 +353,7 @@ fn link_body_members(sources: &Sources<'_>, links: &mut Links) -> Result<(), Cod
     for coedge in &geometry.coedges {
         let (Some(body), Some(edge)) = (
             bodies.get(&coedge.owner_loop),
-            sources.owners.edges.get(&coedge.edge),
+            sources.owners.records.edges(coedge.edge.as_str()),
         ) else {
             continue;
         };
@@ -531,10 +531,10 @@ fn link_vertex_fins(sources: &Sources<'_>, links: &mut Links) -> Result<(), Code
     let geometry = &sources.ir.geometry;
     let mut at_vertex: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for coedge in &geometry.coedges {
-        let edge = *sources
+        let edge = sources
             .owners
-            .edges
-            .get(&coedge.edge)
+            .records
+            .edges(coedge.edge.as_str())
             .ok_or_else(|| CodecError::malformed("XT transmit coedge has no edge"))?;
         let ends = edge_ends(edge)?;
         let vertex = match coedge.sense {

@@ -1145,15 +1145,7 @@ impl<'a> Site<'_, 'a> {
                         .map_or(joint.as_str(), |joint| joint.scope.as_str());
                     format!("its coupled joint {named} has no design feature")
                 })?;
-                Ok::<_, String>(Picked {
-                    target: PickTarget::Feature(feature.clone()),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                })
+                Ok::<_, String>(Picked::new(PickTarget::Feature(feature.clone())))
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Selection::new(

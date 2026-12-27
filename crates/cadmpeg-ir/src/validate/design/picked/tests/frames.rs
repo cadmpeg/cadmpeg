@@ -263,16 +263,11 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
 
 fn on_origin(active: f64, large: f64, context: Option<PickContext>) -> Construction<kinds::Point> {
     let origin = Picked {
-        target: PickTarget::Principal {
+        context,
+        ..Picked::new(PickTarget::Principal {
             entity: PrincipalEntity::Origin,
             container: None,
-        },
-        context,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        })
     };
     Construction {
         inputs: vec![ConstructionInput {
