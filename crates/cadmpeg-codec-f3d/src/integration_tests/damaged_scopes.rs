@@ -2,6 +2,7 @@
 //! CC0 Fusion saves with one damaged field. The scope of the field stays, and
 //! the decode reports what it gives up.
 
+use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -35,8 +36,8 @@ fn scope<'a>(native: &'a F3dNative, kind: &str) -> Option<&'a DesignParameterSco
         .find(|scope| scope.kind_name() == kind)
 }
 
-fn reports(losses: &[LossNote], code: &str) -> bool {
-    losses.iter().any(|loss| loss.code.local_code() == code)
+fn reports(losses: &[LossNote], code: F3dLossCode) -> bool {
+    losses.iter().any(|loss| loss.code == code.kind())
 }
 
 #[test]
@@ -78,7 +79,7 @@ fn a_stitch_with_an_unreadable_tolerance_stays_on_the_timeline() {
 fn a_feature_record_without_a_scope_frame_is_reported() {
     let archive = include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d");
     let (native, losses) = read(archive);
-    let code = "feature.scope-envelope-unparsed";
+    let code = F3dLossCode::FeatureScopeEnvelopeUnparsed;
     assert!(!reports(&losses, code), "{losses:#?}");
     let at = scope(&native, "SurfaceStitch")
         .expect("a stitch")
@@ -92,7 +93,7 @@ fn a_feature_record_without_a_scope_frame_is_reported() {
 fn a_sketch_scope_without_a_readable_placement_is_reported() {
     let archive = include_bytes!("../../../../corpus/f3d/sketch_origins.f3d");
     let (native, losses) = read(archive);
-    let code = "sketch.placement-unprojected";
+    let code = F3dLossCode::SketchPlacementUnprojected;
     assert!(!reports(&losses, code), "{losses:#?}");
     let placement = native
         .design_sketch_placements
