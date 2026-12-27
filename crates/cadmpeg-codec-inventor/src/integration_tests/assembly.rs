@@ -8,12 +8,13 @@ use cadmpeg_ir::report::Severity;
 use crate::design::ASSEMBLY_ROOT_TYPE;
 use crate::feature::WORK_PLANE_TYPE;
 use crate::label::FEATURE_LABEL_TYPE;
+use crate::loss::InventorLossCode;
 use crate::sketch::spatial::{WORK_AXIS_TYPE, WORK_POINT_TYPE};
-use crate::test_support::base_envelope::label;
+use crate::test_support::base_envelope::{kind, label};
 use crate::test_support::reference_list::push_reference_list;
 use crate::test_support::test_fixtures::{
-    acis_sphere_kernel_stream, content, primary_envelope_fixture_with_amdc_design_version,
-    push_u16, push_u32,
+    acis_sphere_kernel_stream, assembly_with_design_views, content,
+    primary_envelope_fixture_with_amdc_design_version, push_u16, push_u32, push_utf16, with_ufrx,
 };
 use crate::InventorCodec;
 
@@ -89,4 +90,86 @@ fn an_assembly_datum_names_a_retained_work_geometry_record() {
         .filter(|finding| finding.severity >= Severity::Error)
         .collect();
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+const REPRESENTATION_TYPE: &str = "41a2c29dd211cc99a0002aa976d456c9";
+const VISIBILITY_OFF_TYPE: &str = "2123c271d21187a9a0002ea976d456c9";
+
+/// The visibility losses of an assembly whose `UFRxDoc` names the active view
+/// `Default`.
+fn visibility_losses(
+    records: &[([u8; 16], Vec<u8>)],
+    version: u8,
+) -> Vec<(InventorLossCode, usize)> {
+    let (ufrx, _) = crate::external_reference::tests::fixture_for_kind(14, true);
+    let bytes = with_ufrx(assembly_with_design_views(records, version), &ufrx);
+    let (_, report, _) = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("assembly decode")
+        .into_parts();
+    let codes = |code: InventorLossCode| {
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .count()
+    };
+    assert_eq!(codes(InventorLossCode::AssemblyComponentExternal), 1);
+    [
+        InventorLossCode::AssemblyVisibilityUnread,
+        InventorLossCode::AssemblyDesignViewUnmatched,
+    ]
+    .into_iter()
+    .map(|code| (code, codes(code)))
+    .filter(|(_, count)| *count != 0)
+    .collect()
+}
+
+fn representation(name: &str) -> ([u8; 16], Vec<u8>) {
+    let mut bytes = vec![0; 6];
+    push_utf16(&mut bytes, name);
+    push_reference_list(&mut bytes, &[0x8000_0002]);
+    (kind(REPRESENTATION_TYPE), bytes)
+}
+
+fn hidden_occurrence() -> ([u8; 16], Vec<u8>) {
+    let mut bytes = vec![0; 6];
+    push_reference_list(&mut bytes, &[7]);
+    bytes.push(0);
+    (kind(VISIBILITY_OFF_TYPE), bytes)
+}
+
+#[test]
+fn visibility_records_without_one_active_representation_charge_a_loss() {
+    let unmatched = [(InventorLossCode::AssemblyDesignViewUnmatched, 1)];
+    assert!(visibility_losses(&[representation("Default"), hidden_occurrence()], 18).is_empty());
+    assert!(visibility_losses(&[representation("Other")], 18).is_empty());
+    assert_eq!(
+        visibility_losses(&[representation("Other"), hidden_occurrence()], 18),
+        unmatched
+    );
+    assert_eq!(
+        visibility_losses(
+            &[
+                representation("Default"),
+                hidden_occurrence(),
+                representation("Default"),
+            ],
+            18
+        ),
+        unmatched
+    );
+}
+
+#[test]
+fn a_schema_26_visibility_record_charges_a_loss() {
+    let mut record = vec![0; 6];
+    for value in [6, 10, 0x8000_0001, 18] {
+        push_u32(&mut record, value);
+    }
+    record.push(0);
+    assert_eq!(
+        visibility_losses(&[(kind(VISIBILITY_OFF_TYPE), record)], 10),
+        [(InventorLossCode::AssemblyVisibilityUnread, 1)]
+    );
 }

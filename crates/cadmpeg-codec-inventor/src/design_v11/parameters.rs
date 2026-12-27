@@ -41,11 +41,7 @@ pub(super) fn project(
     else {
         return Ok(());
     };
-    let raw = unique_index(
-        parameters
-            .iter()
-            .map(|parameter| (parameter.id(), parameter)),
-    );
+    let raw = crate::record_identity::records_by_id(parameters);
     let kinds = admitted
         .iter()
         .map(|parameter| (parameter.id.clone(), kind_of(parameter.dimension)))

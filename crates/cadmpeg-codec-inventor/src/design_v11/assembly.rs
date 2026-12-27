@@ -309,7 +309,7 @@ mod tests {
         let curve = ReadEntity {
             id: entity.clone(),
             sketch: sketch.clone(),
-            construction: false,
+            construction: Some(false),
             native_ref: None,
             endpoint_refs: Vec::new(),
             curve: ReadCurve::geometric(PlanarCurve::Line {

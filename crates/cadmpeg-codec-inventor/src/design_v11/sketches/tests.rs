@@ -129,7 +129,7 @@ fn add_entity(ir: &mut Fixture, name: &str, geometry: Geometry, construction: bo
         id: entity_id(name),
         sketch: sketch_id(),
         curve: crate::sketch::read::ReadCurve::geometric(curve),
-        construction,
+        construction: Some(construction),
         native_ref: Some(format!("inventor:pmdc:entity#{name}")),
         endpoint_refs: Vec::new(),
     });
@@ -212,6 +212,44 @@ fn incomplete_sketch_keeps_its_frame_and_marks_missing_members() {
 }
 
 #[test]
+fn a_curve_of_every_kind_states_the_construction_flag_that_it_stores() {
+    let mut ir = fixture();
+    let radius = cadmpeg_ir::scalar::Length::new(2.0).expect("length");
+    let angle = |value| cadmpeg_ir::scalar::Angle::new(value).expect("angle");
+    for construction in [false, true] {
+        add_entity(
+            &mut ir,
+            &format!("circle-{construction}"),
+            Geometry::Circle {
+                center: Point2::new(0.0, 0.0),
+                radius,
+            },
+            construction,
+        );
+        add_entity(
+            &mut ir,
+            &format!("arc-{construction}"),
+            Geometry::Arc {
+                center: Point2::new(9.0, 0.0),
+                radius,
+                start_angle: angle(0.0),
+                end_angle: angle(1.0),
+            },
+            construction,
+        );
+    }
+    run(&mut ir);
+    let mut stated = (ir.design.sketch_entities.iter())
+        .map(|entity| (entity.id.as_str().contains("true"), entity.construction))
+        .collect::<Vec<_>>();
+    stated.sort_unstable();
+    assert_eq!(
+        stated,
+        [false, false, true, true].map(|stored| (stored, Some(stored)))
+    );
+}
+
+#[test]
 fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
     let mut ir = fixture();
     for (name, start, end) in [
@@ -275,7 +313,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
                 end: *end
             })
         );
-        assert_eq!(target.construction, Some(source.construction));
+        assert_eq!(target.construction, source.construction);
     }
     let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
         panic!("placed")
@@ -353,7 +391,7 @@ fn endpoint_roles_keep_reference_names_in_their_own_sketch() {
                 start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
                 end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
             }),
-            construction: false,
+            construction: Some(false),
             native_ref: None,
             endpoint_refs: vec!["shared-start".into(), "shared-end".into()],
         })
