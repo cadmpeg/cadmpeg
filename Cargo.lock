@@ -635,7 +635,6 @@ dependencies = [
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "crc32fast",
  "roxmltree",
  "serde_json",
 ]
