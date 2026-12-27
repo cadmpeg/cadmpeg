@@ -17,7 +17,7 @@ use cadmpeg_f3d_native::records::feature::base_feature::{
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
-use cadmpeg_ir::report::loss::LossKind;
+use cadmpeg_ir::report::loss::{LossKind, LossNote};
 use std::collections::HashMap;
 
 const OWNER: u32 = 50;
@@ -65,6 +65,17 @@ fn owned_with_tail(
     nodes: &PasteNodes,
     tail: &[u8],
 ) -> (Option<DesignBaseFeatureConstruction>, Vec<LossKind>) {
+    let (construction, notes) = owned_notes(owner_type, paired, nodes, tail);
+    let codes = notes.into_iter().map(|note| note.code).collect();
+    (construction, codes)
+}
+
+fn owned_notes(
+    owner_type: &str,
+    paired: bool,
+    nodes: &PasteNodes,
+    tail: &[u8],
+) -> (Option<DesignBaseFeatureConstruction>, Vec<LossNote>) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"300", OWNER);
     bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
@@ -108,10 +119,7 @@ fn owned_with_tail(
         )
         .unwrap()
     });
-    (
-        construction,
-        losses.into_iter().map(|loss| loss.code).collect(),
-    )
+    (construction, losses)
 }
 
 fn sources_of_groups(sources: &[(u64, u64)]) -> PasteNodes {
@@ -269,25 +277,55 @@ fn a_cut_paste_whose_removals_name_other_bodies_states_no_source() {
     }
 }
 
-/// The lists of one moved joint origin with the map flag `flag` and `map`, of
-/// one joint, and the closing word `last`.
-fn moved_lists(flag: u8, map: &[u8], last: u32) -> Vec<u8> {
-    let mut lists = 1_u32.to_le_bytes().to_vec();
-    typed_local_reference(&mut lists, 31, JOINT_ORIGIN_TYPE);
-    for path in [&[32, 33][..], &[32][..]] {
-        let count = u32::try_from(path.len()).unwrap();
-        lists.extend_from_slice(&count.to_le_bytes());
-        for &occurrence in path {
-            typed_local_reference(&mut lists, occurrence, GROUP_TYPE);
+/// The lists of `origins` moved joint origins with the map flag `flag` and
+/// `map`, and of `joints` joints, and the closing word `last`.
+fn moved_lists((origins, joints): (u32, u32), flag: u8, map: &[u8], last: u32) -> Vec<u8> {
+    let mut lists = origins.to_le_bytes().to_vec();
+    for _ in 0..origins {
+        typed_local_reference(&mut lists, 31, JOINT_ORIGIN_TYPE);
+        for path in [&[32, 33][..], &[32][..]] {
+            let count = u32::try_from(path.len()).unwrap();
+            lists.extend_from_slice(&count.to_le_bytes());
+            for &occurrence in path {
+                typed_local_reference(&mut lists, occurrence, GROUP_TYPE);
+            }
+            typed_local_reference(&mut lists, 34, GROUP_TYPE);
         }
-        typed_local_reference(&mut lists, 34, GROUP_TYPE);
+        lists.push(flag);
+        lists.extend_from_slice(map);
     }
-    lists.push(flag);
-    lists.extend_from_slice(map);
-    lists.extend_from_slice(&1_u32.to_le_bytes());
-    typed_local_reference(&mut lists, 35, GROUP_TYPE);
+    lists.extend_from_slice(&joints.to_le_bytes());
+    for _ in 0..joints {
+        typed_local_reference(&mut lists, 35, GROUP_TYPE);
+    }
     lists.extend_from_slice(&last.to_le_bytes());
     lists
+}
+
+#[test]
+fn a_cut_paste_reports_each_list_of_objects_that_move_with_its_bodies() {
+    let nodes = moving_groups([EQUAL; 2], [81, 82]);
+    let origins = "the joint origins that move with the bodies (2 in timeline object 50, DR-5490)";
+    let joints = "the joints that move with the bodies (3 in timeline object 50, DR-5490)";
+    for (counts, omitted) in [
+        ((0, 0), &[][..]),
+        ((2, 0), &[origins][..]),
+        ((0, 3), &[joints][..]),
+        ((2, 3), &[origins, joints][..]),
+    ] {
+        let tail = removal_tail(&moved_lists(counts, 1, &[], 0), REMOVAL_KEY);
+        let (construction, notes) = owned_notes(PASTE_BODIES_TYPE_GUID, true, &nodes, &tail);
+        assert_eq!(construction.expect("a paste").moved_bodies().len(), 2);
+        let stated = notes
+            .iter()
+            .filter(|note| note.code == F3dLossCode::FeatureDesignOperandOmitted.kind())
+            .map(|note| {
+                let text = note.message.strip_suffix('.').unwrap();
+                text.rsplit_once(" does not state ").unwrap().1
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(stated, omitted, "{counts:?}");
+    }
 }
 
 #[test]
@@ -295,11 +333,11 @@ fn a_cut_paste_closes_on_its_removal_key_after_the_moved_joint_origins() {
     let nodes = moving_groups([EQUAL; 2], [81, 82]);
     let read = |tail: &[u8]| moved(&nodes, tail).0.len();
     for (lists, key, bodies) in [
-        (moved_lists(1, &[], 0), REMOVAL_KEY, 2),
-        (moved_lists(0, &[0; 128], 0), REMOVAL_KEY, 2),
-        (moved_lists(2, &[], 0), REMOVAL_KEY, 0),
-        (moved_lists(0, &[], 0), REMOVAL_KEY, 0),
-        (moved_lists(1, &[], 1), REMOVAL_KEY, 0),
+        (moved_lists((1, 1), 1, &[], 0), REMOVAL_KEY, 2),
+        (moved_lists((1, 1), 0, &[0; 128], 0), REMOVAL_KEY, 2),
+        (moved_lists((1, 1), 2, &[], 0), REMOVAL_KEY, 0),
+        (moved_lists((1, 1), 0, &[], 0), REMOVAL_KEY, 0),
+        (moved_lists((1, 1), 1, &[], 1), REMOVAL_KEY, 0),
         (vec![0; 13], REMOVAL_KEY, 0),
     ] {
         assert_eq!(read(&removal_tail(&lists, key)), bodies, "{lists:?}");

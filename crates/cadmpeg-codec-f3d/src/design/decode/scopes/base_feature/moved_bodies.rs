@@ -70,6 +70,14 @@ fn moved_body(bytes: &[u8], view: &mut View<'_>) -> Option<DesignMovedBody> {
     Some(DesignMovedBody::placed(source, transform))
 }
 
+/// The bodies that a paste object without entries moves, and how many joint
+/// origins and joints it lists beside them.
+pub(super) struct GroupMoves {
+    pub(super) bodies: Vec<DesignMovedBody>,
+    pub(super) joint_origins: usize,
+    pub(super) joints: usize,
+}
+
 /// The moved bodies of a paste object that stores no entry for them. The body
 /// group at the place of each body names its source, and the removal scope at
 /// the same place removes that source.
@@ -78,7 +86,7 @@ pub(super) fn read_groups(
     owner: TimelineBodyOwner,
     (at, frame_end): (usize, usize),
     groups: &MoveGroups,
-) -> Option<Vec<DesignMovedBody>> {
+) -> Option<GroupMoves> {
     let bytes = bytes.get(..frame_end)?;
     let mut view = View::over_retained(bytes);
     view.seek(at)?;
@@ -88,14 +96,14 @@ pub(super) fn read_groups(
     }
     let mut named = View::over_retained(bytes);
     named.seek(owner.groups_at)?;
-    let mut moved = Vec::new();
+    let mut bodies = Vec::new();
     for _ in 0..owner.body_count {
         let group = groups.group(local_reference(bytes, &mut named)?)?;
         let removed = groups.removed(local_reference(bytes, &mut view)?)?;
         if removed != group.source.value {
             return None;
         }
-        moved.push(match group.placement {
+        bodies.push(match group.placement {
             Placement::Kept => DesignMovedBody::placed(group.source, None),
             Placement::Between { object, equal } if equal && object == u64::from(owner.record) => {
                 DesignMovedBody::placed(group.source, None)
@@ -105,15 +113,21 @@ pub(super) fn read_groups(
             }
         });
     }
-    for _ in 0..count(&mut view)? {
+    let joint_origins = count(&mut view)?;
+    for _ in 0..joint_origins {
         moved_joint_origin(bytes, &mut view)?;
     }
-    for _ in 0..count(&mut view)? {
+    let joints = count(&mut view)?;
+    for _ in 0..joints {
         local_reference(bytes, &mut view)?;
     }
     zeros(&mut view, 4)?;
     let (key, _) = lp_utf16_bounded(bytes, view.position(), GUID_CODE_UNITS..=GUID_CODE_UNITS)?;
-    (key != NULL_GUID).then_some(moved)
+    (key != NULL_GUID).then_some(GroupMoves {
+        bodies,
+        joint_origins,
+        joints,
+    })
 }
 
 /// A joint origin that moves with the bodies: its record, the occurrence path

@@ -1202,12 +1202,26 @@ pub(super) fn exact_timeline_owned_base_feature(
                 .is_none()
                 .then(|| moved_bodies::read_groups(bytes, owner, span, &nodes.moves))
                 .flatten();
-            if grouped.as_ref().is_some_and(|bodies| bodies.len() > 1) {
-                source_losses.push(F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
-                    "{} pairs its moved bodies and the sources that its body groups select by position.",
-                    scope.id
-                )));
-            }
+            let grouped = grouped.map(|moves| {
+                if moves.bodies.len() > 1 {
+                    source_losses.push(F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
+                        "{} pairs its moved bodies and the sources that its body groups select by position.",
+                        scope.id
+                    )));
+                }
+                for (listed, name) in [
+                    (moves.joint_origins, "the joint origins"),
+                    (moves.joints, "the joints"),
+                ] {
+                    if listed != 0 {
+                        source_losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                            "{}: the design operation does not state {name} that move with the bodies ({listed} in timeline object {}, DR-5490).",
+                            scope.id, owner.record
+                        )));
+                    }
+                }
+                moves.bodies
+            });
             entries.or(grouped).unwrap_or_else(|| {
                 source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
                     "{} belongs to a paste object that keeps no source bodies; the moved bodies and their placement in timeline object {} are unreadable.",
