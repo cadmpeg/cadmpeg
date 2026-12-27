@@ -4,7 +4,7 @@
 //! give the flag of a block whose inputs are references; the archive walk of
 //! the lane gives the flag of a block whose inputs are written in place.
 
-use crate::design_read::WalkedFields;
+use crate::carchive::WalkedFields;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;

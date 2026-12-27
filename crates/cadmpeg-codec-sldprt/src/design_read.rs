@@ -49,7 +49,7 @@ pub(crate) struct DesignRead {
     pub(crate) spatial_sketches: Vec<SpatialSketch>,
     pub(crate) spatial_sketch_entities: Vec<SpatialSketchEntity>,
     pub(crate) spatial_sketch_constraints: Vec<SpatialSketchConstraint>,
-    pub(crate) flag_fields: HashMap<String, crate::design_read::WalkedFields>,
+    pub(crate) flag_fields: HashMap<String, crate::carchive::WalkedFields>,
     pub(crate) walked_starts: crate::design_read::WalkedStartTags,
 }
 
@@ -86,8 +86,6 @@ impl DesignRead {
             .collect()
     }
 }
-
-pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct WalkedStartTags {
