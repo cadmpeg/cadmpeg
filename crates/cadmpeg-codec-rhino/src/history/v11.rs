@@ -653,7 +653,7 @@ impl Values<'_, '_, '_, '_> {
             DecodedGeometry::Curve { curve } => options
                 .curve(prefix, &curve, Space::Model)
                 .map(|()| Stated::Whole),
-            DecodedGeometry::Surface { surface } => options
+            DecodedGeometry::Surface { surface, .. } => options
                 .surface(prefix, &surface, scale)
                 .map(|()| surface_stated(value.class_id, &surface)),
         }

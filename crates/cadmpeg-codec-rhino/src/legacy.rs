@@ -1576,6 +1576,7 @@ fn surface_carrier(surface: NurbsSurface) -> RawBrepCarrier {
             geometry: TypedSurface::Nurbs(surface),
             derived: true,
         },
+        warnings: Diagnostics::new(),
     })
 }
 
