@@ -798,7 +798,7 @@ fn decodes_body_and_sketch_under_one_root_product_definition() {
         .find(|scope| scope.definition == root.id)
         .unwrap();
     assert!(!scope.roots.is_empty());
-    let findings = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let findings = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     let errors: Vec<_> = findings
         .findings
         .iter()

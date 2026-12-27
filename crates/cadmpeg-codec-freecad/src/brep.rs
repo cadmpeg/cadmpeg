@@ -1717,9 +1717,9 @@ fn append_text_curve(
                 .unwrap_or(*parameter_range);
             let procedural_id: CurveId = id.clone();
             let admitted_payload =
-                cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction::from_finite_parts(
+                cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction::try_new(
                     basis_id,
-                    parameter_range,
+                    parameter_range.map(FiniteReal::get),
                     true,
                     None,
                 )

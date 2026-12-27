@@ -35,6 +35,23 @@ const INDEPENDENT_PART: f64 = 0.05;
 /// The faces with one name before the copy, by their steps from the seed.
 type Copies<'a> = BTreeMap<Vec<i32>, Vec<&'a SolvedSurfaceGeometry>>;
 
+/// A copied face, either directly named or a blend involving one `(pattern, step)`.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum CopyKey<'a> {
+    Face(&'a TopoName),
+    Blend {
+        feature: &'a FeatureId,
+        index: Option<u32>,
+        stationary: Vec<&'a TopoName>,
+        moved: Vec<&'a TopoName>,
+    },
+}
+
+struct CopyGroup<'a> {
+    copies: Copies<'a>,
+    stationary: Vec<&'a TopoName>,
+}
+
 /// States the direction of each run that the copies in `geometry` fix, and
 /// returns the patterns all of whose runs have one.
 pub(super) fn state(
@@ -42,7 +59,7 @@ pub(super) fn state(
     names: &NameTable,
     geometry: &Topology,
 ) -> BTreeSet<FeatureId> {
-    let copies = copies(names, geometry);
+    let (plain, copies) = copies(names, geometry);
     let mut settled = BTreeSet::new();
     for (id, fact) in facts {
         let FeatureFacts {
@@ -61,8 +78,8 @@ pub(super) fn state(
             continue;
         };
         let measure = |axis: usize, directed: &mut DirectedRun| {
-            directed.measured =
-                pitch(&directed.run, parameters).and_then(|pitch| direction(copies, axis, pitch));
+            directed.measured = pitch(&directed.run, parameters)
+                .and_then(|pitch| direction(copies, &plain, axis, pitch));
             directed.measured.is_some()
         };
         let first = single_instance(&first.run, parameters) || measure(0, first);
@@ -114,11 +131,12 @@ fn pitch(run: &PatternRun<Length>, parameters: &[DesignParameter]) -> Option<f64
     }
 }
 
-/// The copies of each feature, by the name of the face that it copied.
-fn copies<'a>(
-    names: &'a NameTable,
-    geometry: &'a Topology,
-) -> BTreeMap<&'a FeatureId, BTreeMap<&'a TopoName, Copies<'a>>> {
+type Plain<'a> = BTreeMap<&'a TopoName, Vec<&'a SolvedSurfaceGeometry>>;
+type PatternCopies<'a> = BTreeMap<&'a FeatureId, BTreeMap<CopyKey<'a>, CopyGroup<'a>>>;
+
+/// The copies of each feature, by the name of the face that it copied, plus
+/// the unmodified plain faces for seeding and checking stationary blend sides.
+fn copies<'a>(names: &'a NameTable, geometry: &'a Topology) -> (Plain<'a>, PatternCopies<'a>) {
     let surfaces = geometry
         .surfaces
         .iter()
@@ -129,8 +147,8 @@ fn copies<'a>(
         .iter()
         .filter_map(|face| Some((&face.id, *surfaces.get(&face.surface)?)))
         .collect::<HashMap<_, _>>();
-    let mut plain = BTreeMap::<_, Vec<_>>::new();
-    let mut copies = BTreeMap::<_, BTreeMap<_, Copies<'_>>>::new();
+    let mut plain = Plain::new();
+    let mut copies = PatternCopies::new();
     for (entity, entry) in names.entries() {
         let (EntityRef::Face(face), Some(name)) = (entity, &entry.name) else {
             continue;
@@ -149,23 +167,96 @@ fn copies<'a>(
             copies
                 .entry(feature)
                 .or_default()
-                .entry(unmodified(of))
-                .or_default()
+                .entry(CopyKey::Face(unmodified(of)))
+                .or_insert_with(|| CopyGroup {
+                    copies: Copies::new(),
+                    stationary: Vec::new(),
+                })
+                .copies
                 .entry(instance.0.clone())
+                .or_default()
+                .push(surface);
+        } else if let Some((feature, steps, key)) = blend_copy(name) {
+            let stationary = match &key {
+                CopyKey::Blend { stationary, .. } => stationary.clone(),
+                CopyKey::Face(_) => Vec::new(),
+            };
+            copies
+                .entry(feature)
+                .or_default()
+                .entry(key)
+                .or_insert_with(|| CopyGroup {
+                    copies: Copies::new(),
+                    stationary,
+                })
+                .copies
+                .entry(steps.to_vec())
                 .or_default()
                 .push(surface);
         }
     }
-    for (name, copies) in copies.values_mut().flatten() {
-        let unmoved = copies
+    for (key, group) in copies.values_mut().flatten() {
+        let CopyKey::Face(name) = key else {
+            continue;
+        };
+        let unmoved = group
+            .copies
             .keys()
             .next()
             .map(|steps| steps.iter().map(|_| 0).collect());
         if let Some((unmoved, seed)) = unmoved.zip(plain.get(name)) {
-            copies.insert(unmoved, seed.clone());
+            group.copies.insert(unmoved, seed.clone());
         }
     }
-    copies
+    (plain, copies)
+}
+
+/// If `name` is a blend whose moved sides all belong to one `(pattern, steps)`
+/// instance, return that instance and the normalized blend key.
+fn blend_copy(name: &TopoName) -> Option<(&FeatureId, &[i32], CopyKey<'_>)> {
+    let TopoName::Blend {
+        feature,
+        between,
+        index,
+    } = name
+    else {
+        return None;
+    };
+    let mut owner: Option<(&FeatureId, &[i32])> = None;
+    let mut moved = Vec::new();
+    let mut stationary = Vec::new();
+    for side in between {
+        let side = unmodified(side);
+        match side {
+            TopoName::Instance {
+                feature: pattern,
+                instance,
+                of,
+            } => {
+                match owner {
+                    None => owner = Some((pattern, instance.0.as_slice())),
+                    Some((prev_pattern, prev_steps))
+                        if prev_pattern == pattern && prev_steps == instance.0.as_slice() => {}
+                    Some(_) => return None,
+                }
+                moved.push(unmodified(of));
+            }
+            _ => stationary.push(side),
+        }
+    }
+    let (pattern, steps) = owner?;
+    moved.sort_unstable();
+    stationary.sort_unstable();
+    Some((
+        pattern,
+        steps,
+        CopyKey::Blend {
+            feature,
+            index: *index,
+            stationary,
+            moved,
+        },
+    ))
 }
 
 fn unmodified(mut name: &TopoName) -> &TopoName {
@@ -183,36 +274,111 @@ struct Component {
     offset: f64,
 }
 
+/// Whether every known surface of a blend's stationary side allows rigid
+/// translation along `direction` (planes parallel to `direction`, cylinders
+/// with axis parallel to `direction`).
+fn stationary_allows(
+    plain: &Plain<'_>,
+    stationary: &[&TopoName],
+    direction: Option<Vector3>,
+) -> bool {
+    for side in stationary {
+        let Some(surfaces) = plain.get(side) else {
+            continue;
+        };
+        for surface in surfaces {
+            match surface {
+                SolvedSurfaceGeometry::Plane(plane) => {
+                    if direction.is_some_and(|dir| {
+                        Vector3::from(*plane.frame().axis()).dot(dir).abs() > PARALLEL_EPS
+                    }) {
+                        return false;
+                    }
+                }
+                SolvedSurfaceGeometry::Cylinder(cylinder) => {
+                    if direction.is_some_and(|dir| {
+                        Vector3::from(*cylinder.frame().axis()).cross(dir).norm() > PARALLEL_EPS
+                    }) {
+                        return false;
+                    }
+                }
+                SolvedSurfaceGeometry::Sphere(_)
+                | SolvedSurfaceGeometry::Torus(_)
+                | SolvedSurfaceGeometry::Cone(_)
+                | SolvedSurfaceGeometry::Nurbs(_)
+                | SolvedSurfaceGeometry::Polygonal(_)
+                | SolvedSurfaceGeometry::Transformed(_)
+                | SolvedSurfaceGeometry::Unknown { .. } => return false,
+            }
+        }
+    }
+    true
+}
+
 /// The direction of the run at `axis` that every pair of copies agrees with.
 fn direction(
-    copies: &BTreeMap<&TopoName, Copies<'_>>,
+    copies: &BTreeMap<CopyKey<'_>, CopyGroup<'_>>,
+    plain: &Plain<'_>,
     axis: usize,
     pitch: f64,
 ) -> Option<UnitVector3> {
+    measure_direction(copies, plain, axis, pitch, false)
+        .or_else(|| measure_direction(copies, plain, axis, pitch, true))
+}
+
+fn measure_direction(
+    copies: &BTreeMap<CopyKey<'_>, CopyGroup<'_>>,
+    plain: &Plain<'_>,
+    axis: usize,
+    pitch: f64,
+    include_blends: bool,
+) -> Option<UnitVector3> {
     let mut components = Vec::new();
-    for copies in copies.values() {
-        let mut bases = HashMap::new();
-        for (steps, surfaces) in copies {
-            let step = *steps.get(axis)?;
+    let mut blend_stationary = Vec::new();
+    for (key, group) in copies {
+        if !include_blends && matches!(key, CopyKey::Blend { .. }) {
+            continue;
+        }
+        if !stationary_allows(plain, &group.stationary, None) {
+            continue;
+        }
+        let mut group_components = Vec::new();
+        let mut bases = HashMap::<(Vec<i32>, _), Vec<(i32, &SolvedSurfaceGeometry)>>::new();
+        for (steps, surfaces) in &group.copies {
+            let Some(&step) = steps.get(axis) else {
+                continue;
+            };
             let mut others = steps.clone();
             others.remove(axis);
             for surface in surfaces {
                 let shape = std::mem::discriminant(*surface);
-                let (base_step, base) = *bases
-                    .entry((others.clone(), shape))
-                    .or_insert((step, *surface));
-                let reach = f64::from(step.checked_sub(base_step)?) * pitch;
-                if reach == 0.0 {
-                    continue;
-                }
-                components.extend(offsets(base, surface).into_iter().map(|(normal, offset)| {
-                    Component {
-                        normal,
-                        reach,
-                        offset,
+                let seen = bases.entry((others.clone(), shape)).or_default();
+                for &(base_step, base) in &*seen {
+                    let Some(delta) = step.checked_sub(base_step) else {
+                        continue;
+                    };
+                    let reach = f64::from(delta) * pitch;
+                    if reach == 0.0 {
+                        continue;
                     }
-                }));
+                    let measured = offsets(base, surface);
+                    if !measured.is_empty() {
+                        group_components.extend(measured.into_iter().map(|(normal, offset)| {
+                            Component {
+                                normal,
+                                reach,
+                                offset,
+                            }
+                        }));
+                        break;
+                    }
+                }
+                seen.push((step, *surface));
             }
+        }
+        if !group_components.is_empty() {
+            blend_stationary.extend(group.stationary.iter().copied());
+            components.extend(group_components);
         }
     }
     let mut measured = Vec::<(Vector3, f64)>::new();
@@ -239,12 +405,16 @@ fn direction(
         .fold(Vector3::new(0.0, 0.0, 0.0), |sum, (normal, along)| {
             sum + normal.scale(*along)
         });
+    let unit = UnitVector3::normalized(direction)?;
+    if !stationary_allows(plain, &blend_stationary, Some(Vector3::from(unit))) {
+        return None;
+    }
     let agrees = ((direction.norm() - 1.0) * pitch).abs() <= PITCH_TOLERANCE_MM
         && components.iter().all(|component| {
             (component.normal.dot(direction) * component.reach - component.offset).abs()
                 <= PITCH_TOLERANCE_MM
         });
-    agrees.then(|| UnitVector3::normalized(direction)).flatten()
+    agrees.then_some(unit)
 }
 
 /// The components of the translation from `from` to `to` that their shapes

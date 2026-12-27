@@ -325,7 +325,7 @@ fn parabola_projection_preserves_common_large_coefficient_scale() {
         };
         assert_eq!(parabola.focal_distance().get(), 0.25);
         assert_lossless(&result);
-        assert!(cadmpeg_ir::validate_neutral(result.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());
     }

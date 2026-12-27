@@ -536,6 +536,9 @@ mod tests {
         if cfg!(feature = "scdoc") {
             expected.push("scdoc");
         }
+        if cfg!(feature = "ifc") {
+            expected.push("ifc");
+        }
         expected.sort_unstable();
         assert_eq!(
             tie.candidates()

@@ -22,7 +22,7 @@ use crate::index::ModelIndex;
 
 const BLOCK: usize = 4096;
 
-pub(crate) struct RefGraph<'a> {
+pub struct RefGraph<'a> {
     records: Vec<&'a str>,
     others: Vec<Box<str>>,
     index: FlatStrMap<'a, u32>,
@@ -48,7 +48,7 @@ fn index_u32(value: usize) -> Result<u32, CodecError> {
 }
 
 impl<'a> RefGraph<'a> {
-    pub(crate) fn new(
+    pub fn new(
         ctx: &DecodeContext<'_>,
         topologies: impl IntoIterator<Item = &'a Topology>,
         ids: Option<&ModelIndex<'_>>,
@@ -185,7 +185,7 @@ impl<'a> RefGraph<'a> {
         })
     }
 
-    pub(crate) fn record_count(&self) -> usize {
+    pub fn record_count(&self) -> usize {
         self.records.len()
     }
 
@@ -205,21 +205,21 @@ impl<'a> RefGraph<'a> {
         }
     }
 
-    pub(crate) fn record_name(&self, id: u32) -> Option<&'a str> {
+    pub fn record_name(&self, id: u32) -> Option<&'a str> {
         self.records.get(index_from_u32(id)).copied()
     }
 
-    pub(crate) fn first_slot(&self, topology: &Topology) -> Option<u32> {
+    pub fn first_slot(&self, topology: &Topology) -> Option<u32> {
         self.starts
             .get(&std::ptr::from_ref(topology).addr())
             .copied()
     }
 
-    pub(crate) fn located(&self, slot: u32) -> Located<'a> {
+    pub fn located(&self, slot: u32) -> Located<'a> {
         self.located[index_from_u32(slot)]
     }
 
-    pub(crate) fn own(&self, slot: u32) -> u32 {
+    pub fn own(&self, slot: u32) -> u32 {
         self.own[index_from_u32(slot)]
     }
 
