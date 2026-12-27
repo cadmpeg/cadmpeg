@@ -74,6 +74,7 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 | [STEP](docs/format-support.md#step-part-21) `.step` `.stp` `.stpz` `.stpa` `.stpx` `.stpxz`         |   L8  |       ●       |       ●        |
 | [ACIS](docs/format-support.md#asmacis-bare-satsmtsmbsab-streams) `.sat` `.sab` `.smt` `.smb`        |   L3  |       ●       |                |
 | [Creo View](docs/format-support.md#creo-view-pvz) `.pvz`                                            |   L3  |       ●       |                |
+| [Open CASCADE BRep](docs/format-support.md#open-cascade-brep-brep-and-brp) `.brep` `.brp`           |   L3  |       ●       |                |
 | [USD](docs/format-support.md#openusd-layers) `.usd` `.usda` `.usdc` `.usdz`                         |   L2  |       ◐       |       ◐        |
 | [eDrawings](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) `.easm` `.edrw` `.eprt` |   L2  |       ◐       |                |
 | [JT](docs/format-support.md#siemens-jt-jt) `.jt`                                                    |   L1  |       ◐       |                |

@@ -1027,11 +1027,7 @@ fn compact_trailer_parameter(
     };
     let evaluated_value = View::f64_le_at(payload, name_end)?;
     let tail_start = name_end.checked_add(8)?;
-    if !is_parameter_tail(payload.get(tail_start..)?)
-        || source_kind.is_empty()
-        || (document
-            && !cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind))
-    {
+    if !is_parameter_tail(payload.get(tail_start..)?) || source_kind.is_empty() {
         return None;
     }
     Some(Ok(ParsedDesignParameter {
@@ -1039,7 +1035,7 @@ fn compact_trailer_parameter(
         record_index,
         source_ordinal,
         source_kind,
-        document: None,
+        document: document.then_some(true),
         owner_record_index,
         family_discriminator: None,
         discriminator_offset: 0,
@@ -1309,8 +1305,8 @@ fn parse_typed_compact_design_parameter(
         };
         let evaluated_value = View::f64_le_at(payload, name_end)?;
         if source_kind.is_empty()
-            || owner_record_index.is_none()
-                != cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind)
+            || (owner_record_index.is_some()
+                && cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind))
         {
             return None;
         }
@@ -1319,7 +1315,7 @@ fn parse_typed_compact_design_parameter(
             record_index,
             source_ordinal,
             source_kind,
-            document: None,
+            document: owner_record_index.is_none().then_some(true),
             owner_record_index,
             family_discriminator: None,
             discriminator_offset: 0,
