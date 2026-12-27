@@ -6672,7 +6672,7 @@ Parsed by:
 
 Spec §In-context references · layout: byte offsets · size: 58 B
 
-The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000.
+The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000, and in some files of swVersion 5000.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs`
@@ -6685,7 +6685,7 @@ Parsed by:
 
 Spec §In-context references · layout: byte offsets · size: 35 B
 
-A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000 writes its first 26 bytes.
+A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000, and some files of swVersion 5000, write its first 26 bytes.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs`

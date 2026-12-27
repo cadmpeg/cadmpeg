@@ -5759,7 +5759,7 @@ pub(crate) mod hole_wizard_face_form_lead {
 /// Spec §In-context references. Record length 58 B.
 ///
 /// ```text
-/// The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000.
+/// The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000, and in some files of swVersion 5000.
 /// ```
 pub(crate) mod fillet_entry_tail_before_10000 {
     /// Record length in bytes. Spec §In-context references.
@@ -5771,7 +5771,7 @@ pub(crate) mod fillet_entry_tail_before_10000 {
 /// Spec §In-context references. Record length 35 B.
 ///
 /// ```text
-/// A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000 writes its first 26 bytes.
+/// A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000, and some files of swVersion 5000, write its first 26 bytes.
 /// ```
 pub(crate) mod fillet_end_block_before_10000 {
     /// Record length in bytes. Spec §In-context references.
