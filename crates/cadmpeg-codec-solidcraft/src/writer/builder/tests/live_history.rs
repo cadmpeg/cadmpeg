@@ -223,12 +223,7 @@ fn a_construction_axis_does_not_cost_the_design() {
                 direction: UnitVector3::Z_AXIS,
             }),
         );
-        let datum = Datum {
-            element: DatumElement::Axis(axis),
-            link: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        };
+        let datum = Datum::new(DatumElement::Axis(axis));
         design::push_feature(ir, "Axis", FeatureOperation::Datum(Box::new(datum)));
     };
     let mut alone = design::cube();

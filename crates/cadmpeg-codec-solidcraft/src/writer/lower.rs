@@ -1115,11 +1115,7 @@ mod tests {
             marker: None,
             native_options: [(
                 cadmpeg_ir::codec_name!("test:inputs"),
-                NativeOption::OrderedSelection(Selection {
-                    at: Anchor::Current,
-                    picks: Picks::Unread,
-                    native: None,
-                }),
+                NativeOption::OrderedSelection(Selection::new(Anchor::Current, Picks::Unread)),
             )]
             .into(),
             source_settings: BTreeMap::new(),

@@ -120,15 +120,9 @@ pub(super) fn loft(
     };
     let LoftShape { ruled, closed, .. } = &loft.shape;
     let plain = LoftShape {
-        style: None,
-        max_degree: None,
-        rebuild: None,
         ruled: ruled.clone(),
         closed: closed.clone(),
-        relimit: None,
-        merge_tangent_faces: None,
-        smoothing: None,
-        section_law: None,
+        ..LoftShape::new()
     };
     if loft.shape != plain
         || loft.start.is_some()
