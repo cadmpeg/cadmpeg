@@ -15,7 +15,7 @@ use crate::sab::{
     lex, Extent, Lexed, Record, RecordScan, RecordScanner, RecordSink, ScanToken, SymStr, Token,
     TokenSlice,
 };
-use crate::stream_error::{StreamError, StreamFormat};
+use crate::stream_error::StreamError;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 
