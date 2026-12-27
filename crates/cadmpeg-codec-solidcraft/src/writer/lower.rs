@@ -20,7 +20,9 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::edit::{ConfiguredFeature, ConfiguredParameter, DependencyNode};
+use cadmpeg_ir::edit::{
+    ConfiguredFeature, ConfiguredParameter, DependencyEdgeKind, DependencyNode,
+};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::state_view::ResolvedState;
 use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
@@ -539,6 +541,7 @@ fn reading_order(ir: &CadIr, timeline: &ScopeTimeline<'_>) -> Result<Vec<usize>,
         let mut earlier: BTreeSet<_> = reads
             .direct_edges(&node)
             .iter()
+            .filter(|edge| edge.kind != DependencyEdgeKind::StateRead)
             .filter_map(|edge| match &edge.to {
                 DependencyNode::Feature(id) => places.get(id).copied(),
                 DependencyNode::Parameter(_) => None,
