@@ -2060,8 +2060,7 @@ fn bind_one_extrude_profile_selection_indexed(
         };
         // The faces that a Cut leaves beside the picked area can name the same
         // curves, so a cap of the state after it does not outrank the material.
-        // Material that decides with the names of the rings, or against them,
-        // bars no cap.
+        // Material that decides with the names of the rings bars no cap.
         let cut_away = if cut && stays_native(profile) {
             material()?
         } else {
@@ -2117,9 +2116,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             .ok()
                             .filter(|selected| {
                                 cut_away.as_ref().is_none_or(|(shown, _)| {
-                                    shown.ruled_out > 0
-                                        || shown.rejoined
-                                        || shown.profile == *selected
+                                    shown.ruled_out > 0 || shown.profile == *selected
                                 })
                             })
                     {

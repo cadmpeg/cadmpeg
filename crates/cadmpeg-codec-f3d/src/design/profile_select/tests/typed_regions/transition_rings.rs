@@ -1031,11 +1031,19 @@ fn an_unnamed_curve_joins_two_curves_of_a_ring_that_no_longer_meet() {
     }
 }
 
+/// The part that the Cut leaves beside the middle part has both curves too. Its
+/// cap states the profile of a counted ring; a group names no curve for a cap.
 #[test]
-fn an_unnamed_curve_between_curves_that_meet_keeps_the_native_pick() {
+fn an_unnamed_curve_between_curves_that_meet_does_not_show_the_changed_material() {
     let ring = [(BOTTOM, [2, 3]), (DIVIDER, [1, 1])];
     for form in [Form::Counted, Form::Group] {
-        assert!(is_native(&cut_away(form, &ring)));
+        let bound = cut_away(form, &ring);
+        assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed),
+            form == Form::Counted
+        );
+        assert_eq!(is_native(&bound), form == Form::Group);
     }
 }
 
