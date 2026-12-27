@@ -50,10 +50,7 @@ fn slot(
         if !versions
             .iter()
             .any(|version| typed(types, reference.value, guid, *version))
-            || !scope
-                .reference_members()
-                .values()
-                .any(|value| *value == reference.value)
+            || !scope.names_record(reference.value)
         {
             continue;
         }
@@ -119,12 +116,7 @@ fn travel(
         let Some(owner) = local(&mut owner_view, types, None) else {
             continue;
         };
-        if owner_view.position() > usize::try_from(end).ok()?
-            || !scope
-                .reference_members()
-                .values()
-                .any(|value| *value == owner.value)
-        {
+        if owner_view.position() > usize::try_from(end).ok()? || !scope.names_record(owner.value) {
             continue;
         }
         let Some(owner_role_assumed) =

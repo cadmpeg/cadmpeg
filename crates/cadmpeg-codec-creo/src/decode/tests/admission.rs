@@ -301,18 +301,7 @@ fn decode_binds_ordered_visible_surfaces_to_matching_replay_runs() {
 
 #[test]
 fn decode_annotations_cover_every_emitted_entity() {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, 1, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    for value in [2.0_f64, 0.0, 3.0, -2.0, 0.0, -3.0] {
-        if value == 0.0 {
-            datum.push(0x0f);
-        } else {
-            let mut bytes = value.to_be_bytes();
-            bytes[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
-            datum.extend(bytes);
-        }
-    }
+    let datum = crate::test_support::complete_datum_plane_payload();
     let data = build_prt(
         "c",
         &[
