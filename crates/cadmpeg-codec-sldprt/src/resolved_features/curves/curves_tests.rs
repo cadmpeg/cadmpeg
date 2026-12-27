@@ -1,6 +1,6 @@
 //! Tests for the `curves` module.
 
-use super::super::endpoints::minor_arc_geometry;
+use super::super::endpoints::{arc_angles, is_minor_sweep, minor_arc_geometry};
 use super::{
     closed_marker_profiles_allowing_shared_endpoints, complete_ordered_compact_line_profile,
     ordered_compact_line_profile, ordered_rectangle_corners,
@@ -345,13 +345,13 @@ fn a_profile_arc_whose_sweep_opposes_its_endpoint_references_reverses() {
 #[test]
 fn minor_arc_angles_crossing_pi_keeps_end_above_start() {
     let eps = 1.0e-12;
-    let (start_a, end_a, rev_a) = super::super::endpoints::minor_arc_angles(2.5, -2.5);
+    let (start_a, end_a, rev_a) = arc_angles(2.5, -2.5, is_minor_sweep);
     assert!(!rev_a);
     assert!(end_a > start_a);
     assert!((start_a - 2.5).abs() < eps);
     assert!(((end_a - start_a) - (std::f64::consts::TAU - 5.0)).abs() < eps);
 
-    let (start_b, end_b, rev_b) = super::super::endpoints::minor_arc_angles(-2.5, 2.5);
+    let (start_b, end_b, rev_b) = arc_angles(-2.5, 2.5, is_minor_sweep);
     assert!(rev_b);
     assert!(end_b > start_b);
     assert!((start_b - 2.5).abs() < eps);

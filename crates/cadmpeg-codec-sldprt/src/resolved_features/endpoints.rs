@@ -4464,9 +4464,21 @@ pub(super) fn unique_arc_center_marker(
     })
 }
 
-pub(super) fn minor_arc_angles(start_angle: f64, end_angle: f64) -> (f64, f64, bool) {
+pub(super) fn is_minor_sweep(sweep: f64) -> bool {
+    sweep <= std::f64::consts::PI + SKETCH_ANGLE_TOLERANCE
+}
+
+/// The angles between which a counterclockwise arc joins two points, and
+/// whether it runs from the second to the first. `forward` gets the
+/// counterclockwise sweep from the first point and states whether the arc
+/// takes it.
+pub(super) fn arc_angles(
+    start_angle: f64,
+    end_angle: f64,
+    forward: impl FnOnce(f64) -> bool,
+) -> (f64, f64, bool) {
     let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
-    if sweep <= std::f64::consts::PI + SKETCH_ANGLE_TOLERANCE {
+    if forward(sweep) {
         (start_angle, start_angle + sweep, false)
     } else {
         let reverse_sweep = std::f64::consts::TAU - sweep;
@@ -4474,12 +4486,14 @@ pub(super) fn minor_arc_angles(start_angle: f64, end_angle: f64) -> (f64, f64, b
     }
 }
 
-pub(super) fn minor_arc(
+/// The arc between `start` and `end` with the angles of [`arc_angles`].
+pub(super) fn arc_from(
     start: Point2,
     end: Point2,
     center: Point2,
     least_radius: f64,
     same_radius: impl Fn(f64, f64) -> bool,
+    forward: impl FnOnce(f64) -> bool,
 ) -> Option<(SketchGeometry, bool)> {
     let radius = (start.u - center.u).hypot(start.v - center.v);
     let end_radius = (end.u - center.u).hypot(end.v - center.v);
@@ -4488,7 +4502,7 @@ pub(super) fn minor_arc(
     }
     let start_angle = (start.v - center.v).atan2(start.u - center.u);
     let end_angle = (end.v - center.v).atan2(end.u - center.u);
-    let (start_angle, end_angle, reversed) = minor_arc_angles(start_angle, end_angle);
+    let (start_angle, end_angle, reversed) = arc_angles(start_angle, end_angle, forward);
     let sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
     if sweep <= SKETCH_ANGLE_TOLERANCE {
         return None;
@@ -4503,15 +4517,36 @@ pub(super) fn minor_arc(
     Some((geometry, reversed))
 }
 
+pub(super) fn minor_arc(
+    start: Point2,
+    end: Point2,
+    center: Point2,
+    least_radius: f64,
+    same_radius: impl Fn(f64, f64) -> bool,
+) -> Option<(SketchGeometry, bool)> {
+    arc_from(
+        start,
+        end,
+        center,
+        least_radius,
+        same_radius,
+        is_minor_sweep,
+    )
+}
+
+pub(super) fn same_relative_radius(tolerance: f64) -> impl Fn(f64, f64) -> bool {
+    move |radius, end_radius| {
+        (radius - end_radius).abs() <= tolerance * radius.max(end_radius).max(1.0)
+    }
+}
+
 pub(super) fn minor_arc_geometry(
     start: Point2,
     end: Point2,
     center: Point2,
     tolerance: f64,
 ) -> Option<SketchGeometry> {
-    let same_radius = |radius: f64, end_radius: f64| {
-        (radius - end_radius).abs() <= tolerance * radius.max(end_radius).max(1.0)
-    };
+    let same_radius = same_relative_radius(tolerance);
     minor_arc(start, end, center, tolerance, same_radius).map(|(geometry, _)| geometry)
 }
 
