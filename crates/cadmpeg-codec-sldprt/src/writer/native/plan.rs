@@ -470,10 +470,7 @@ fn steps<'a>(
             ordered(root),
             Step {
                 feature,
-                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature {
-                    suppressed: None,
-                    definition: None,
-                }),
+                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature::new()),
                 unordered: main != Some(root.id())
                     || about.iter().any(|(container, _)| {
                         matches!(container, Container::Unordered { members, .. } if members.len() > 1)

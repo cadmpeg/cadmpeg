@@ -67,9 +67,8 @@ impl<'a> Reader<'a> {
             Some(picked)
         });
         Some(Selection {
-            at: Anchor::Input,
-            picks: named(picks)?,
             native: vec![text.to_owned()].try_into().ok(),
+            ..Selection::new(Anchor::Input, named(picks)?)
         })
     }
 
@@ -453,11 +452,7 @@ impl<'a> Reader<'a> {
 
     pub(super) fn selection<O: MemberOrder>(&mut self, picks: Picks<O>) -> Selection<O> {
         self.native_picks(&picks);
-        Selection {
-            at: Anchor::Input,
-            picks,
-            native: None,
-        }
+        Selection::new(Anchor::Input, picks)
     }
 
     pub(super) fn foreign(&mut self, list: &[u32], foreign: &ForeignEntity) -> Option<Picked> {
@@ -482,13 +477,10 @@ impl<'a> Reader<'a> {
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
         let path = |place: &ComponentPath| {
             let steps = place.instances.iter().map(|instance| {
-                Some(PathStep {
-                    occurrence: StepRef::Native(NativeName {
-                        codec: cadmpeg_ir::codec_id!("sldprt"),
-                        value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
-                    }),
-                    configuration: None,
-                })
+                Some(PathStep::new(StepRef::Native(NativeName {
+                    codec: cadmpeg_ir::codec_id!("sldprt"),
+                    value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
+                })))
             });
             steps.collect::<Option<Vec<_>>>().map(OccurrencePath)
         };
@@ -506,8 +498,8 @@ impl<'a> Reader<'a> {
         picked.native = Some(name);
         picked.context = Some(PickContext::InContext {
             assembly: DefinitionRef {
-                definition: assembly.id.clone(),
                 configuration: configuration.clone(),
+                ..DefinitionRef::new(assembly.id.clone())
             },
             own,
             target: Some(path(target)?),
@@ -545,11 +537,10 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
-        Selection {
-            at: Anchor::Input,
-            picks: Members::new(vec![Picked::new(target)]).map_or(Picks::Unread, Picks::Named),
-            native: None,
-        }
+        Selection::new(
+            Anchor::Input,
+            Members::new(vec![Picked::new(target)]).map_or(Picks::Unread, Picks::Named),
+        )
     }
 
     pub(super) fn sketch_of(&self, record: &str) -> Option<SketchId> {
@@ -625,11 +616,7 @@ impl<'a> Reader<'a> {
 
     pub(super) fn unread_picks<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         self.unread(operand);
-        Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        }
+        Selection::new(Anchor::Input, Picks::Unread)
     }
 
     fn name(&self, list: &[u32]) -> Option<TopoName> {
@@ -714,8 +701,7 @@ fn through<K: ConstructionKind>(
     let input = ConstructionInput {
         role,
         reference: Some(InputReference::Picks(reference)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     Construction::new(vec![input], None)
 }

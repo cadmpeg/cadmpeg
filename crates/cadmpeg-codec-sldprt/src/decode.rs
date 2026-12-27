@@ -5104,13 +5104,11 @@ mod digest_tests {
     fn named_body_document() -> CadIr {
         let mut ir = CadIr::empty();
         ir.geometry.bodies.push(Body {
-            id: mint::<BodyId>("synthetic:test:id#digest-body"),
-            kind: BodyKind::default(),
-            transform: None,
             name: Some("digest body".to_owned()),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(
+                mint::<BodyId>("synthetic:test:id#digest-body"),
+                BodyKind::default(),
+            )
         });
         ir
     }

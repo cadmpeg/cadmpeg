@@ -345,10 +345,7 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     c.name = Some(cadmpeg_core::nonblank_literal!("C"));
     let step = Node::literal(1.0, UnitSymbol::Mm.into()).unwrap();
     c.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
-        Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(b.id.clone()),
-            through: None,
-        }),
+        Node::Reference(ParameterRef::new(RefTarget::Parameter(b.id.clone()))),
         AddOp::Add,
         step,
     ))));
@@ -374,8 +371,8 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     assert_eq!(
         overrides[&parameter_named(&ir, "C").id],
         ParameterOverride {
-            expression: None,
             value: Some(number(41.0)),
+            ..ParameterOverride::new()
         }
     );
     assert!(losses.is_empty(), "{losses:#?}");
@@ -415,8 +412,8 @@ fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression(
     let part = part_with_a_measured_dimension;
     let base = ("Default", &[("D2", length(20.0)), ("C", length(21.0))][..]);
     let value = |value: f64| ParameterOverride {
-        expression: None,
         value: Some(number(value)),
+        ..ParameterOverride::new()
     };
 
     let mut ir = part();
@@ -760,11 +757,7 @@ fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
         ended(Limit::Amount(Dimension::Parameter(id)))(extrude);
     };
     let base = edited(&ended(depth(10.0)));
-    let unread = Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    };
+    let unread = Selection::new(Anchor::Input, Picks::Unread);
     let face = Limit::ToGeometry {
         target: unread,
         offset: None,
@@ -892,8 +885,6 @@ fn a_partial_turn_the_other_way_is_named() {
             direction: UnitVector3::new(Vector3::new(0.0, 0.0, z)).unwrap(),
         };
         feature.definition.operation = FeatureOperation::Revolve(Box::new(Revolve {
-            profile: extrude.profile.clone(),
-            loops: None,
             axis: Some(Construction {
                 inputs: Vec::new(),
                 after: Vec::new(),
@@ -906,10 +897,7 @@ fn a_partial_turn_the_other_way_is_named() {
                 start: Box::new(Limit::AtOrigin),
                 end: Box::new(Limit::Amount(Dimension::Literal(angle))),
             }),
-            fit: None,
-            output: extrude.output.clone(),
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+            ..Revolve::new(extrude.profile.clone(), extrude.output.clone())
         }));
         feature
     };
@@ -1217,10 +1205,7 @@ fn an_unobserved_base_equation_does_not_get_a_computed_cache() {
         .unwrap();
     parameter.value = None;
     parameter.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
-        Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(source),
-            through: None,
-        }),
+        Node::Reference(ParameterRef::new(RefTarget::Parameter(source))),
     )));
     let (_, losses) = project_samples(
         &mut ir,

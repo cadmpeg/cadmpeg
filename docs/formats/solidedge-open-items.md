@@ -60,8 +60,10 @@ Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
 The side slot holds `1` or `2`, or names no object. The end reference plane
 can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2) where
-the final body does not confirm both planes. A later feature can remove or
-draft the face that lay on a limit plane.
+the final body does not confirm both planes (directly or via a later draft
+whose cached planar witness matches the limit plane and whose resulting face
+passes through the hinge line at the draft angle). A later feature can remove
+or modify the face that lay on a limit plane.
 The meaning of the side for two planes that cross inside the profile is open;
 the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
 extent between crossing planes with side `1` and with side `2`, and compare the
@@ -369,7 +371,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
 
-**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one principal or earlier listed `ReferencePlaneObject` parent, side `1` (`-normal`) or `2` (`+normal`), and a finite distance verified against the stored plane now emits a typed `Relation::Offset` construction input (with `PostStep::Flip` when the stored normal opposes the neutral reference normal) and omits `feature.plane-construction-assumed`. Selector `12` with a finite angle (angled planes modulo half-turn), selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`25`/`26` remain open; those planes stay at their stored position with `feature.plane-construction-assumed`.
+**Known.** Section 8.2 states the resolved point, normal, stored local X-axis (offset 61), 5-point display rectangle (offset 102), older construction offsets (438/466/494/522 with parameter/side/option slots at 550/578/606, slot header at 430), and current construction offsets (441/469/497/525 with parameter/side/option slots at 553/581/609, slot header at 433). Selector `11` with one principal or earlier listed `ReferencePlaneObject` parent, side `1` (`-normal`) or `2` (`+normal`), and a finite distance verified against the stored plane now emits a typed `Relation::Offset` construction input (with `PostStep::Flip` when the stored normal opposes the neutral reference normal) and omits `feature.plane-construction-assumed`. Selector `12` with a finite angle (angled planes modulo half-turn), selector `12` without a dimension parameter (partial midplane evidence), selectors `21`/`22` (normal to a straight-edge proxy), and selectors `13`/`25`/`26` remain open; those planes stay at their stored position with `feature.plane-construction-assumed`.
 
 **Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
 

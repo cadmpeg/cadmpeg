@@ -280,10 +280,9 @@ impl Typing<'_> {
             },
             Tree::Name(index) => {
                 let parameter = &self.parameters[*index];
-                let reference = Node::Reference(ParameterRef {
-                    target: RefTarget::Parameter(parameter.id.clone()),
-                    through: None,
-                });
+                let reference = Node::Reference(ParameterRef::new(RefTarget::Parameter(
+                    parameter.id.clone(),
+                )));
                 if self.is_global(*index) {
                     return self.placed(reference, place);
                 }

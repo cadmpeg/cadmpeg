@@ -34,12 +34,9 @@ pub(super) fn operation(
     principal_planes: &PrincipalPlanes<'_>,
 ) -> FeatureOperation {
     if super::sheet_native::is_flat_record(feature, history) {
-        return FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::FlatPattern { fixed: None },
-            allowance: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }));
+        return FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+            SheetMetalKind::FlatPattern { fixed: None },
+        )));
     }
     match feature.input_class.as_deref() {
         Some(BASE_BODY_CLASS) => return native(feature),
@@ -51,7 +48,7 @@ pub(super) fn operation(
         return unresolved(family);
     }
     if let Some(plane) = principal_planes.of(feature) {
-        return datum(DatumElement::Plane(principal(principal_entity(plane))));
+        return principal_plane(plane);
     }
     match classify(feature) {
         Some(class) => family(feature, class).map_or_else(|| native(feature), unresolved),
@@ -62,18 +59,9 @@ pub(super) fn operation(
 /// The datum of the Origin feature (§6.2): one point coincident with the
 /// definition's principal origin.
 pub(super) fn origin() -> FeatureOperation {
-    datum(DatumElement::Points(vec![principal(
+    FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Points(vec![principal(
         PrincipalEntity::Origin,
-    )]))
-}
-
-fn datum(element: DatumElement) -> FeatureOperation {
-    FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )]))))
 }
 
 /// The principal entity a built-in reference plane lists (§6.2): Front is
@@ -85,6 +73,14 @@ pub(super) fn principal_entity(plane: PrincipalPlane) -> PrincipalEntity {
         PrincipalPlane::Top => PrincipalEntity::XzPlane,
         PrincipalPlane::Right => PrincipalEntity::YzPlane,
     }
+}
+
+/// The datum of a built-in reference plane (§6.2): one plane coincident
+/// with the definition's principal plane.
+fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
+    FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(principal(
+        principal_entity(plane),
+    )))))
 }
 
 pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
@@ -105,13 +101,11 @@ pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Constru
             subject: Subject::Whole,
             relation: Relation::Coincident,
         }),
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
+        ))),
+        ..ConstructionInput::new()
     };
     Construction {
         inputs: vec![input],

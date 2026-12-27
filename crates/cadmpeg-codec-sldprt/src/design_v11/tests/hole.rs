@@ -77,12 +77,8 @@ fn hole(
         ],
     );
     if let Some(length) = unit {
-        ir.model.product_definitions[0].units = Some(cadmpeg_ir::design::units::UnitSystem {
-            length,
-            angle: None,
-            mass: None,
-            time: None,
-        });
+        ir.model.product_definitions[0].units =
+            Some(cadmpeg_ir::design::units::UnitSystem::new(length));
     }
     let native = crate::test_support::native::sldprt_native(&ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
