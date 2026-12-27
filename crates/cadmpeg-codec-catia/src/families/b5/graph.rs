@@ -1721,11 +1721,7 @@ pub(in crate::families) fn edge_support_pcurve_references_from_frames(
                 continue;
             };
 
-            cadmpeg_core::collections::insert_consistent(
-                &mut edge_wrappers,
-                frame.object_id,
-                wrapper,
-            );
+            insert_consistent(&mut edge_wrappers, frame.object_id, wrapper);
         } else if frame.family == 0xb5 && frame.class == 0x23 {
             let mut references = record_references(&record);
             let (Some(first), Some(second), None) =
@@ -1735,11 +1731,7 @@ pub(in crate::families) fn edge_support_pcurve_references_from_frames(
             };
             let references = [first, second];
 
-            cadmpeg_core::collections::insert_consistent(
-                &mut wrappers,
-                frame.object_id,
-                references,
-            );
+            insert_consistent(&mut wrappers, frame.object_id, references);
         }
     }
     let mut resolved = BTreeMap::new();

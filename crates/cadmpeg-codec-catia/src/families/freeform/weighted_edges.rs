@@ -40,7 +40,7 @@ use crate::families::consolidated::parameter_representation::{
     b18_support, class25_representations,
 };
 use crate::families::consolidated::plane_record::plane_record;
-use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
+use crate::families::consolidated::records::class25;
 use crate::families::spline_record::ChartSpline;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::compact_unsigned::CompactUnsigned;

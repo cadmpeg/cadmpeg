@@ -10,7 +10,6 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
 use crate::wire::bytes::{allocation_reference, compact_int, AllocationReference};
-use crate::wire::records::ConsolidatedFamily;
 
 use super::super::rolling_ball_patch::fit_edge_with_error;
 use super::near;
@@ -281,7 +280,6 @@ impl DirectExtrusion {
     }
 
     pub(super) fn wrapper_curve_ref(
-        family: ConsolidatedFamily,
         bytes: &[u8],
     ) -> Option<(AllocationReference, Option<[f64; 2]>)> {
         if let Some((pcurve, range)) = Self::wrapper_curve(bytes) {

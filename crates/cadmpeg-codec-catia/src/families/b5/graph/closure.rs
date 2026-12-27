@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::B5Record;
 use crate::families::object_frames::{
-    insert_frame, object_stream_frames, object_stream_run_ranges, ObjectFrame,
+    insert_frame, object_stream_frames, object_stream_run_ranges,
 };
 
 pub(in crate::families) struct SurfaceClosure {

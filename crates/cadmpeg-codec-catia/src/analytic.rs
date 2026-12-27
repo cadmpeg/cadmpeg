@@ -15,6 +15,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
     Angle, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 

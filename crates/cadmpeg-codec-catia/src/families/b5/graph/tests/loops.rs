@@ -126,6 +126,34 @@ fn surface_alias_chain_and_offset_support_chain_memoize_each_record() {
     assert_eq!(canonical.len(), usize::try_from(LEN + 3).expect("len"));
 }
 
+fn plane_chamfer(object_id: u32, carrier: u32) -> B5Record {
+    let mut payload = vec![0x85];
+    for reference in [carrier, 6, 7, 8, 9] {
+        payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(reference));
+    }
+    payload.extend_from_slice(&[0x09, 0x01, 0x01, 0x03, 0x05, 0x11]);
+    for value in [0.5, std::f64::consts::FRAC_PI_4] {
+        payload.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x3b,
+        object_id,
+        payload,
+    }
+}
+
+fn plane_record(object_id: u32) -> B5Record {
+    B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x27,
+        object_id,
+        payload: crate::test_support::test_b5::b5_plane_payload([0.0; 3]),
+    }
+}
+
 #[test]
 fn a_chain_of_surfaces_past_the_pass_bound_keeps_the_resolved_ones_and_says_so() {
     const BOUND: u32 = 256;

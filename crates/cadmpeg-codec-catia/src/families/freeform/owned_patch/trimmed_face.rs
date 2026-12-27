@@ -542,10 +542,8 @@ where
         let directrix_rec = self.records.get(directrix_idx)?;
         let (curve_idx, curve_rec, wrapper_range) = if matches!(directrix_rec.class(), 0x23..=0x25)
         {
-            let (pcurve_ref, range) = extrusion::DirectExtrusion::wrapper_curve_ref(
-                directrix_rec.family(),
-                payload(self.bytes, directrix_rec)?,
-            )?;
+            let (pcurve_ref, range) =
+                extrusion::DirectExtrusion::wrapper_curve_ref(payload(self.bytes, directrix_rec)?)?;
             let pcurve_idx = (self.resolve)(directrix_idx, pcurve_ref)?;
             let pcurve_rec = self.records.get(pcurve_idx)?;
             (pcurve_idx, pcurve_rec, range)
