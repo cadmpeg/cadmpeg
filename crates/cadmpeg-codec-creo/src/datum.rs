@@ -328,14 +328,8 @@ fn positional_plane(
     row_end: usize,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<DatumPlaneRecord> {
-    let Some(start) = crate::surface::row_prefix::positional_body_start(payload, row) else {
-        plane_frames::note(losses, row.id, row.offset, plane_frames::Refusal::Envelope);
-        return None;
-    };
-    let Some(body) = payload.get(start..row_end) else {
-        plane_frames::note(losses, row.id, row.offset, plane_frames::Refusal::Envelope);
-        return None;
-    };
+    let start = crate::surface::row_prefix::positional_body_start(payload, row)?;
+    let body = payload.get(start..row_end)?;
     let (values, frame) = match plane_frames::positional(body) {
         Ok(result) => result,
         Err(reason) => {

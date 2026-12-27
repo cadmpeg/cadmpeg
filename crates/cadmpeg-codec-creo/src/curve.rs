@@ -8481,7 +8481,7 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
 fn curve_row_int(
     row: &[u8],
     offset: usize,
-    fallback: fn(&[u8], usize) -> Option<(u32, usize)>,
+    fallback: impl FnOnce(&[u8], usize) -> Option<(u32, usize)>,
 ) -> Option<(u32, usize)> {
     if matches!(row.get(offset), Some(0xc0..=0xdf)) {
         let (value, end) = psb::packed_compact_int(row, offset)?;

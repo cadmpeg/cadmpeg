@@ -1855,7 +1855,7 @@ fn two_chart_pcurves_with_modes(
 fn datum_planes(
     sections: &[ScannedSection<'_>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<DatumPlaneRecord>, CodecError> {
+) -> Vec<DatumPlaneRecord> {
     let datum_sections = || {
         sections
             .iter()
@@ -1865,7 +1865,7 @@ fn datum_planes(
         let (_, readings) = surface::rows_with_packed_readings(section.region);
         charge_packed_row_readings(section.section.offset(), readings, losses);
     }
-    Ok(collect_section_records(
+    collect_section_records(
         datum_sections(),
         |bytes| {
             let mut planes = datum::planes(bytes, losses);
@@ -1876,7 +1876,7 @@ fn datum_planes(
         },
         |r| r.offset_in_payload,
         |r, b| r.offset_in_payload += b,
-    ))
+    )
 }
 
 fn datum_boundary_planes(
@@ -1891,7 +1891,7 @@ fn datum_boundary_planes(
             .map(|s| (s.section.offset(), s.region)),
         |bytes| crate::datum::boundary_planes::scan(ctx, bytes, losses),
         |r| r.row.offset,
-        |r, b| r.shift_offsets(b),
+        crate::datum::boundary_planes::BoundaryPlane::shift_offsets,
     )
 }
 
@@ -2076,7 +2076,7 @@ fn feature_entity_tables(
     sections: &[ScannedSection<'_>],
     feature_ids: &[u32],
     rows: &[SurfaceRow],
-) -> Result<Vec<FeatureEntityTable>, CodecError> {
+) -> Vec<FeatureEntityTable> {
     let mut feature_ids_set = BTreeSet::new();
     for &feature_id in feature_ids {
         feature_ids_set.insert(feature_id);
@@ -2085,7 +2085,7 @@ fn feature_entity_tables(
     for row in rows {
         surface_ids.insert(row.id);
     }
-    Ok(collect_section_records(
+    collect_section_records(
         sections
             .iter()
             .filter(|section| section.section.name() == "AllFeatur"),
@@ -2098,7 +2098,7 @@ fn feature_entity_tables(
                 entry.end_offset += base;
             }
         },
-    ))
+    )
 }
 
 fn feature_rows(sections: &[ScannedSection<'_>], feature_ids: &BTreeSet<u32>) -> Vec<FeatureRow> {
@@ -2379,17 +2379,15 @@ fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureRefere
     records
 }
 
-fn feature_operation_states(
-    sections: &[ScannedSection<'_>],
-) -> Result<Vec<FeatureOperationState>, CodecError> {
-    Ok(collect_section_records(
+fn feature_operation_states(sections: &[ScannedSection<'_>]) -> Vec<FeatureOperationState> {
+    collect_section_records(
         sections.iter().filter(|section| {
             section.section.name() == "MdlStatus" || section.section.name() == "DEPDB_DATA"
         }),
         feature::operations::operation_states,
         |r| r.offset,
         |r, b| r.offset += b,
-    ))
+    )
 }
 
 fn depdb_recipe_rows(sections: &[ScannedSection<'_>]) -> Result<Vec<FeatureRow>, CodecError> {
@@ -3269,8 +3267,8 @@ pub(crate) fn scan_bytes<'a>(
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
-    let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
-    let feature_operation_states = feature_operation_states(sections)?;
+    let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses);
+    let feature_operation_states = feature_operation_states(sections);
     let model_dimensions = collect_section_records(
         sections
             .iter()
@@ -3314,7 +3312,7 @@ pub(crate) fn scan_bytes<'a>(
     let feature_geometry_tables = feature_geometry_tables(&feature_rows, &depdb_recipe_rows)?;
     let feature_loop_history_entries =
         feature::rows::loop_history_entries(&feature_rows, &feature_geometry_tables)?;
-    let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows)?;
+    let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows);
     let feature_affected_ids =
         feature_affected_ids(&feature_rows, &depdb_recipe_rows, &feature_entity_tables);
     let feature_replay_affected_ids = feature::rows::replay_affected_ids(&feature_rows)?;
