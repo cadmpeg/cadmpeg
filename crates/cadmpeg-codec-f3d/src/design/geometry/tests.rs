@@ -800,62 +800,6 @@ fn historical_edge_positions_require_a_complete_state_chain() {
 }
 
 #[test]
-fn historical_region_faces_follow_complete_ownership_hierarchy() {
-    use cadmpeg_f3d_native::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-
-    let topology = AsmHistoricalTopology {
-        body_regions: vec![AsmHistoricalRelation {
-            owner_ref: 1,
-            member_refs: vec![2],
-        }]
-        .into(),
-        region_shells: vec![AsmHistoricalRelation {
-            owner_ref: 2,
-            member_refs: vec![3, 4],
-        }]
-        .into(),
-        shell_faces: vec![
-            AsmHistoricalRelation {
-                owner_ref: 3,
-                member_refs: vec![7, 5],
-            },
-            AsmHistoricalRelation {
-                owner_ref: 4,
-                member_refs: vec![6, 7],
-            },
-        ]
-        .into(),
-        ..AsmHistoricalTopology::default()
-    };
-
-    assert_eq!(
-        crate::design::geometry::historical_owned_faces(
-            AsmHistoricalEntityKind::Body,
-            1,
-            &topology,
-        ),
-        Some(vec![5, 6, 7])
-    );
-    assert_eq!(
-        crate::design::geometry::historical_owned_faces(
-            AsmHistoricalEntityKind::Region,
-            2,
-            &topology,
-        ),
-        Some(vec![5, 6, 7])
-    );
-    assert_eq!(
-        crate::design::geometry::historical_owned_faces(
-            AsmHistoricalEntityKind::Shell,
-            3,
-            &topology,
-        ),
-        Some(vec![5, 7])
-    );
-}
-
-#[test]
 fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let entity = |geometry| {

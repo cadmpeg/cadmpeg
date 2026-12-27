@@ -2172,7 +2172,7 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         versions: &SlotVersions,
     ) -> Result<Result<AsmBrep, String>, CodecError> {
-        let Some(table) = engine::materialize_table_for_fallback(versions, self.archive) else {
+        let Some(table) = self.archive.table(versions) else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
         let decoded = crate::brep::decode_state_as_model(
