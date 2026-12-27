@@ -185,13 +185,13 @@ fn the_source_of_a_moved_body_resolves_in_the_input_state() {
             owner_reference_offset: 0,
             copy_sources: Vec::new(),
             owner_timeline_name: None,
-            moved_bodies: vec![DesignMovedBody {
-                source: cadmpeg_f3d_native::records::identity::Located {
+            moved_bodies: vec![DesignMovedBody::placed(
+                cadmpeg_f3d_native::records::identity::Located {
                     value: 41,
                     offset: 0,
                 },
-                transform: None,
-            }],
+                None,
+            )],
         })),
         SCOPE,
     );

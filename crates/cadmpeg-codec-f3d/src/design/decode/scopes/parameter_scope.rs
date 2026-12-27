@@ -330,7 +330,11 @@ fn read_streams(
             && body_owners
                 .values()
                 .flatten()
-                .any(TimelineBodyOwner::keeps_sources);
+                .any(TimelineBodyOwner::pastes);
+        let moves_bodies = body_owners
+            .values()
+            .flatten()
+            .any(|owner| owner.pastes() && !owner.keeps_sources());
         let metadata = if full_history_payloads
             && (needs_browser_metadata
                 || class_types.values().any(|row| {
@@ -382,6 +386,12 @@ fn read_streams(
             groups: paste_metadata
                 .and_then(|metadata| {
                     super::base_feature::paste_groups::group_sources(stream_view, metadata).ok()
+                })
+                .unwrap_or_default(),
+            moves: paste_metadata
+                .filter(|_| moves_bodies)
+                .and_then(|metadata| {
+                    super::base_feature::paste_groups::move_groups(stream_view, metadata).ok()
                 })
                 .unwrap_or_default(),
         };
