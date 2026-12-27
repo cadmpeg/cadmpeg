@@ -457,10 +457,6 @@ struct BodyCursor<'a> {
 }
 
 impl BodyCursor<'_> {
-    fn target(&mut self) -> Option<Option<XmtTarget>> {
-        pointer::read_at(self.bytes, &mut self.at).map(XmtTarget::from_wire)
-    }
-
     fn targets<const N: usize>(&mut self) -> Option<[Option<XmtTarget>; N]> {
         read_sequence_at::<N>(self.bytes, &mut self.at).map(|refs| refs.map(XmtTarget::from_wire))
     }
@@ -512,7 +508,7 @@ impl Node {
     /// Decode EDGE fields while accumulating every preceding large-index shift.
     pub fn edge_fields(&self) -> Option<EdgeFields> {
         let mut cursor = self.body_cursor(NodeKind::Edge)?;
-        let attributes = cursor.target()?;
+        let [attributes] = cursor.targets::<1>()?;
         let tolerance = cursor.real()?;
         let refs = cursor.targets::<7>()?;
         Some(EdgeFields {

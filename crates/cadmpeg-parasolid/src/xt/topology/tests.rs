@@ -1593,7 +1593,9 @@ fn declared_composite_curve_accepts_chart_with_null_end_terms() {
     // Type-38 INTERSECTION with chart = 14 (>1), start term = 15 (>1), end term = 1 (null).
     let mut stream = TYPE_38_SCHEMA_HEADER.to_vec();
     let mut payload = Vec::new();
-    for value in [12u16, 100, 1, 1, 1, 1, 1] {
+    payload.extend_from_slice(&12u16.to_be_bytes());
+    payload.extend_from_slice(&100u32.to_be_bytes());
+    for value in [1u16, 1, 1, 1, 1] {
         payload.extend_from_slice(&value.to_be_bytes());
     }
     payload.push(b'+');

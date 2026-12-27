@@ -2121,9 +2121,8 @@ pub(crate) fn emit_topology(
             }
         }
         let attached_pcurve_use_range = pcurve.as_ref().and_then(|pcurve_id| {
-            let range = match pcurve_use_range {
-                Some(range) => range,
-                None => return extended_pcurve_domains.get(pcurve_id).copied(),
+            let Some(range) = pcurve_use_range else {
+                return extended_pcurve_domains.get(pcurve_id).copied();
             };
             let geometry = pcurve_indices
                 .get(pcurve_id)

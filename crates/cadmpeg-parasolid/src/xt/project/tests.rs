@@ -86,8 +86,8 @@ fn classify_body_kinds_treats_doubly_periodic_nurbs_whole_face_as_solid() {
         .map(|u| {
             (0..4)
                 .map(|v| {
-                    let a = u as f64 * std::f64::consts::FRAC_PI_2;
-                    let b = v as f64 * std::f64::consts::FRAC_PI_2;
+                    let a = f64::from(u) * std::f64::consts::FRAC_PI_2;
+                    let b = f64::from(v) * std::f64::consts::FRAC_PI_2;
                     Point3::new(
                         (2.0 + b.cos()) * a.cos(),
                         (2.0 + b.cos()) * a.sin(),
