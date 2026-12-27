@@ -1193,6 +1193,8 @@ pub(crate) struct PatternSeedList {
     pub(crate) axis: Option<([f64; 7], u8)>,
     pub(crate) axis_line: bool,
     pub(crate) other_sources: bool,
+    /// The u16 after the seed lists of a sketch-driven pattern.
+    pub(crate) copy_word: Option<u16>,
     pub(crate) mirror_plane: Option<PlaneObject>,
     pub(crate) body_sources: Option<(usize, usize)>,
     pub(crate) axis_reference: Option<usize>,
@@ -1860,6 +1862,7 @@ impl<'b> Reader<'b> {
             directions: [None, None],
             body_carrier: None,
             other_sources: false,
+            copy_word: None,
             mirror_plane: None,
             reverse: None,
             table_pattern: None,
@@ -1871,6 +1874,12 @@ impl<'b> Reader<'b> {
         self.pattern_seeds
             .last_mut()
             .filter(|list| list.at == owner)
+    }
+
+    pub(crate) fn note_pattern_copy_word(&mut self, word: Option<u16>) {
+        if let Some(list) = self.open_pattern_list() {
+            list.copy_word = word;
+        }
     }
 
     pub(crate) fn note_pattern_body_helper(&mut self, helper_byte: u8) {

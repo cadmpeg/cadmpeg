@@ -6902,6 +6902,24 @@ Parsed by:
 | 18 | 24 | `point` | `f64[3]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 | 42 | 12 | `zero_tail` | `bytes[12]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 
+## `sketch_pattern_signed_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 58 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/patterns/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `zero_prefix` | `bytes[12]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 12 | 4 | `minus_one` | `bytes[4]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. · value `[255, 255, 255, 255]` |
+| 16 | 4 | `kind` | `u32` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 20 | 2 | `separator` | `u16` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 22 | 8 | `x` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 30 | 8 | `y` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 38 | 8 | `z` | `f64` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+| 46 | 12 | `zero_tail` | `bytes[12]` | little | spec | After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind. |
+
 ## `three_sentinel_box_block`
 
 Spec §In-context references · layout: byte offsets · size: 64 B
