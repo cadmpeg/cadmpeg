@@ -77,10 +77,12 @@ impl<'a> CarrierRef<'a> {
             Self::Point(id) => AttributeTarget::Point(id.clone()),
         };
         SourceAttribute {
-            id: AttributeId::compose(namespace, self.key()),
-            target: target.into(),
-            name: "name".to_owned(),
             values: vec![Some(AttributeValue::String(name.to_owned()))],
+            ..SourceAttribute::new(
+                AttributeId::compose(namespace, self.key()),
+                target.into(),
+                "name".to_owned(),
+            )
         }
     }
 
@@ -295,9 +297,10 @@ mod tests {
             curve.id = CurveId::mint(format!("test:model:curve#{name}")).unwrap();
             curve.source_object = role.map(|role| SourceObjectAssociation {
                 geometry_role: Some(role),
-                format: crate::codec_id!("rhino"),
-                object_id: cadmpeg_core::text::NonBlankString::new(name).unwrap(),
-                instance_path: Vec::new(),
+                ..SourceObjectAssociation::new(
+                    crate::codec_id!("rhino"),
+                    cadmpeg_core::text::NonBlankString::new(name).unwrap(),
+                )
             });
             ir.geometry.curves.push(curve.clone());
             curve.id

@@ -3,8 +3,8 @@
 //! now, and the end face that the Loft adds in the plane of the section.
 
 use super::super::{
-    bind_loft_and_revolve_sketch_selections, BoundSketchSelections, ProfileGeometryWork,
-    SketchProfileResolution,
+    bind_loft_and_revolve_sketch_selections, BoundSketchSelections, EntitySelectionPathResolution,
+    ProfileGeometryWork, SketchProfileResolution,
 };
 use super::coincident_losses::{line, profile_group, sketch_of, STREAM};
 use super::loop_selection;
@@ -177,8 +177,11 @@ fn bind(case: &Case, counted: bool) -> (BoundSketchSelections, Vec<SketchEntityI
     let selections = [selection];
     let resolution = SketchProfileResolution {
         entities: &operands,
-        profile_curves: if counted { &[] } else { &selections },
         histories: &histories,
+        paths: EntitySelectionPathResolution {
+            profile_curves: if counted { &[] } else { &selections },
+            ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities)
     };
     let bound = with_scan(&archive, |scan| {

@@ -22563,6 +22563,72 @@ source = "spec"
 anchor = "A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes."
 
 [[record]]
+name = "sketch_pattern_signed_tail"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+size = 58
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/patterns/sketch.rs"
+
+[[record.field]]
+name = "zero_prefix"
+offset = 0
+type = "bytes[12]"
+source = "spec"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+
+[[record.field]]
+name = "minus_one"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "kind"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+
+[[record.field]]
+name = "separator"
+offset = 20
+type = "u16"
+source = "spec"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+
+[[record.field]]
+name = "x"
+offset = 22
+type = "f64"
+source = "spec"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+
+[[record.field]]
+name = "y"
+offset = 30
+type = "f64"
+source = "spec"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+
+[[record.field]]
+name = "z"
+offset = 38
+type = "f64"
+source = "spec"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+
+[[record.field]]
+name = "zero_tail"
+offset = 46
+type = "bytes[12]"
+source = "spec"
+anchor = "After a component with three handles, i32 `-1` stands between the twelve zero bytes and the kind."
+
+[[record]]
 name = "three_sentinel_box_block"
 kind = "byte"
 section = "In-context references"
@@ -22788,3 +22854,111 @@ offset = 32
 type = "f64[7]"
 source = "spec"
 anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, sixteen zero bytes and the line"
+
+[[record]]
+name = "flex_data"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/flex.rs"]
+kind = "byte"
+section = "2"
+anchor = "The block of the flex follows them"
+size = 136
+endianness = "little"
+note = "Offsets begin after the eight zero bytes of the last body of the moBendingData_c and a u16 0. Lengths use metres."
+
+[[record.field]]
+name = "origin"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "its origin, three f64"
+
+[[record.field]]
+name = "axes"
+offset = 24
+type = "f64[9]"
+source = "spec"
+anchor = "the directions of three axes at +24"
+
+[[record.field]]
+name = "angle"
+offset = 96
+type = "f64"
+source = "spec"
+anchor = "the angle in radians at +96"
+
+[[record.field]]
+name = "length"
+offset = 104
+type = "f64"
+source = "spec"
+anchor = "the length between the trim planes at +104"
+
+[[record.field]]
+name = "kind"
+offset = 112
+type = "u32"
+source = "spec"
+anchor = "a little-endian u32 kind at +112"
+
+[[record.field]]
+name = "below"
+offset = 116
+type = "f64"
+source = "spec"
+anchor = "the distance from the origin back to the first trim plane at +116"
+
+[[record.field]]
+name = "above"
+offset = 124
+type = "f64"
+source = "spec"
+anchor = "the distance from the origin on to the second one at +124"
+
+[[record.field]]
+name = "word"
+offset = 132
+type = "u32"
+source = "spec"
+anchor = "u32 `1` at +132"
+value = 1
+
+[[record]]
+name = "flex_tail"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/flex.rs"]
+kind = "byte"
+section = "2"
+anchor = "A flex ends with 26 bytes"
+size = 26
+endianness = "little"
+note = "Offsets begin 26 bytes before the next feature object. Lengths use metres."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `1`, the two trims as signed f64"
+value = 1
+
+[[record.field]]
+name = "trims"
+offset = 4
+type = "f64[2]"
+source = "spec"
+anchor = "u32 `1`, the two trims as signed f64"
+
+[[record.field]]
+name = "last"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "u32 `3` and u16 `0`"
+value = 3
+
+[[record.field]]
+name = "zero"
+offset = 24
+type = "bytes[2]"
+source = "spec"
+anchor = "u32 `3` and u16 `0`"
+value = [0x0, 0x0]

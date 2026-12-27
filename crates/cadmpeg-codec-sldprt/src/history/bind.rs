@@ -4,6 +4,8 @@
 use crate::design_read::nodes::{Node, Role};
 use crate::records::FeatureHistory;
 use crate::sole::sole;
+use cadmpeg_core::text::NamedCount;
+
 pub(crate) fn bind_unique_sketch_feature(
     nodes: &mut [Node],
     sketches: &[crate::design_read::sketches::Sketch],
@@ -113,13 +115,12 @@ pub(crate) fn reused_contours_note(
                 .iter()
                 .any(|sketch| &sketch.id == id && sketch.profiles.is_empty()))
         })
-        .map(|node| node.id.as_str())
-        .collect::<Vec<_>>();
+        .map(|node| node.id.as_str());
+    let reused = NamedCount::of(reused);
     (!reused.is_empty()).then(|| {
         crate::loss::SldprtLossCode::SketchReuseContoursAssumed.note(format!(
-            "{} sketch feature(s) reuse the contours of another sketch through a contour chooser that the decoder does not read; each takes every contour of that sketch: {}",
-            reused.len(),
-            reused.join(", ")
+            "{} sketch feature(s) reuse the contours of another sketch through a contour chooser that the decoder does not read; each takes every contour of that sketch: {reused}",
+            reused.count()
         ))
     })
 }

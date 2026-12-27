@@ -92,8 +92,7 @@ fn resolve_groups(
         stream_sketch_curve(32, 12, 0),
         stream_sketch_curve(33, 13, 0),
     ];
-    let mut resolution =
-        planar_resolution(&[], &placements, &curves, &sketches, &entities).path_resolution();
+    let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
     resolution.profile_curves = selections;
     resolve_entity_selection_profile(&group, &resolution)
 }

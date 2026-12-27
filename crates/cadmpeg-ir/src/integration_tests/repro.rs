@@ -48,12 +48,13 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
             .unwrap();
     }
     let finding = crate::report::check::Finding {
-        rule: crate::rule_name!("test.native-feature-inconsistent"),
-        check: Check::NativeLinks,
-        severity: crate::report::Severity::Error,
         entity: Some("synthetic:scope:scope#1".into()),
-        related: Vec::new(),
-        message: "native feature is inconsistent".into(),
+        ..crate::report::check::Finding::new(
+            Check::NativeLinks,
+            crate::rule_name!("test.native-feature-inconsistent"),
+            crate::report::Severity::Error,
+            "native feature is inconsistent".into(),
+        )
     };
     let bundle = cut(&document, &finding, &CutOptions::default()).unwrap();
     assert!(!json::to_string(&bundle).unwrap().contains("PLANTED"));
@@ -83,12 +84,13 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
 fn repro_face_closure_keeps_the_complete_shell() {
     let document = crate::examples::unit_cube().unwrap();
     let finding = crate::report::check::Finding {
-        rule: crate::rule_name!("test.face-winding-inconsistent"),
-        check: Check::Orientation,
-        severity: crate::report::Severity::Warning,
         entity: Some(document.geometry.faces[0].id.as_str().into()),
-        related: Vec::new(),
-        message: "face winding is inconsistent".into(),
+        ..crate::report::check::Finding::new(
+            Check::Orientation,
+            crate::rule_name!("test.face-winding-inconsistent"),
+            crate::report::Severity::Warning,
+            "face winding is inconsistent".into(),
+        )
     };
     let bundle = cut(&document, &finding, &CutOptions::default()).unwrap();
     assert_eq!(bundle.document.geometry.faces.len(), 6);
@@ -98,14 +100,12 @@ fn repro_face_closure_keeps_the_complete_shell() {
 
 #[test]
 fn repro_global_finding_returns_an_explicit_incomplete_bundle() {
-    let finding = crate::report::check::Finding {
-        rule: crate::rule_name!("test.measurement-checks-require-complete-document-context"),
-        check: Check::MeasurementIncomplete,
-        severity: crate::report::Severity::Info,
-        entity: None,
-        related: Vec::new(),
-        message: "measurement checks require complete-document context".into(),
-    };
+    let finding = crate::report::check::Finding::new(
+        Check::MeasurementIncomplete,
+        crate::rule_name!("test.measurement-checks-require-complete-document-context"),
+        crate::report::Severity::Info,
+        "measurement checks require complete-document context".into(),
+    );
     let document = crate::examples::unit_cube().unwrap();
     let bundle = cut(&document, &finding, &CutOptions::default()).unwrap();
     assert!(bundle.document.fragment);

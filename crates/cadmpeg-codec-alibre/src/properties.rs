@@ -24,6 +24,7 @@ use cadmpeg_core::decode::View;
 
 use crate::container::DocumentKind;
 use crate::part21::{Part21, Value};
+use crate::references::framed_text;
 
 const TYPE_INT: i32 = 10;
 const TYPE_STRING: i32 = 20;
@@ -49,6 +50,23 @@ struct Entry<'a> {
     values: Vec<PropValue<'a>>,
 }
 
+impl<'a> Entry<'a> {
+    /// The one value of an entry with the flags `expected`.
+    fn single(&self, expected: i32) -> Option<&PropValue<'a>> {
+        match self.values.as_slice() {
+            [value] if self.flags == expected => Some(value),
+            _ => None,
+        }
+    }
+
+    fn string(&self, expected: i32) -> Option<&'a str> {
+        match self.single(expected)? {
+            PropValue::String(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
 /// Document-level product identity fields read from `STEP_DATA`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct StepDocumentProperties {
@@ -66,8 +84,7 @@ pub(crate) struct PropMetadata {
 fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
     let mut entries = BTreeMap::new();
     while stream.remaining() > 0 {
-        let key_len = usize::from(stream.u16_be()?);
-        let key = std::str::from_utf8(stream.take(key_len)?).ok()?;
+        let key = framed_text(&mut stream)?;
         let flags = stream.i32_le()?;
         let vtype = stream.i32_le()?;
         let raw_count = stream.i32_le()?;
@@ -86,9 +103,7 @@ fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
                 let count = stream.counted(u64::try_from(count).ok()?, 2)?.get();
                 let mut out = Vec::with_capacity(count);
                 for _ in 0..count {
-                    let len = usize::from(stream.u16_be()?);
-                    let text = std::str::from_utf8(stream.take(len)?).ok()?;
-                    out.push(PropValue::String(text));
+                    out.push(PropValue::String(framed_text(&mut stream)?));
                 }
                 out
             }
@@ -113,37 +128,11 @@ fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
     Some(entries)
 }
 
-fn single_string<'a>(entry: &'a Entry<'a>, expected_flags: i32) -> Option<&'a str> {
-    if entry.flags != expected_flags {
-        return None;
-    }
-    match entry.values.as_slice() {
-        [PropValue::String(text)] => Some(*text),
-        _ => None,
-    }
-}
-
-fn single_int(entry: &Entry<'_>, expected_flags: i32) -> Option<i32> {
-    if entry.flags != expected_flags {
-        return None;
-    }
-    match entry.values.as_slice() {
-        [PropValue::Int(value)] => Some(*value),
-        _ => None,
-    }
-}
-
-fn single_real(entry: &Entry<'_>, expected_flags: i32) -> Option<f64> {
-    if entry.flags != expected_flags {
-        return None;
-    }
-    match entry.values.as_slice() {
-        [PropValue::Real(value)] => Some(*value),
-        _ => None,
-    }
-}
-
-fn unique_profile_pair<'a>(part: &'a Part21, class: &str, name: &str) -> Option<&'a Value> {
+pub(crate) fn unique_profile_pair<'a>(
+    part: &'a Part21,
+    class: &str,
+    name: &str,
+) -> Option<&'a Value> {
     let mut found = part
         .instances
         .values()
@@ -243,54 +232,46 @@ pub(crate) fn read_and_verify(
             | "Last_Modification_Author"
             | "Last_Accessed_Author"
             | "Version_Comment" => {
-                let value = single_string(entry, FLAGS_META)?;
+                let value = entry.string(FLAGS_META)?;
                 if !value.is_empty() {
                     attributes.insert(key.to_ascii_lowercase(), value.to_owned());
                 }
             }
             "TotalSize" => {
-                let value = single_string(entry, FLAGS_META)?;
+                let value = entry.string(FLAGS_META)?;
                 if !is_ascii_digits(value) {
                     return None;
                 }
                 total_size = Some(value);
             }
             "TransferSize" => {
-                let value = single_string(entry, FLAGS_META)?;
+                let value = entry.string(FLAGS_META)?;
                 if !is_ascii_digits(value) {
                     return None;
                 }
                 transfer_size = Some(value);
             }
-            "name" | "number" | "description" | "Hatch Category" => {
-                let value = single_string(entry, FLAGS_PROFILE)?;
-                let step = unique_profile_pair(part, "STRINGVALUEPAIR", key)?.as_str()?;
-                if value != step {
+            "name"
+            | "number"
+            | "description"
+            | "Hatch Category"
+            | "__MinorVersionNumber"
+            | "stepFileVersion" => {
+                let value = entry.string(FLAGS_PROFILE)?;
+                if value != unique_profile_pair(part, "STRINGVALUEPAIR", key)?.as_str()? {
                     return None;
                 }
-            }
-            "__MinorVersionNumber" => {
-                let value = single_string(entry, FLAGS_PROFILE)?;
-                let step = unique_profile_pair(part, "STRINGVALUEPAIR", key)?.as_str()?;
-                if value != step {
-                    return None;
-                }
-                if !value.is_empty() {
-                    attributes.insert("minor_version_number".to_owned(), value.to_owned());
-                }
-            }
-            "stepFileVersion" => {
-                let value = single_string(entry, FLAGS_PROFILE)?;
-                let step = unique_profile_pair(part, "STRINGVALUEPAIR", key)?.as_str()?;
-                if value != step {
-                    return None;
-                }
-                if kind == DocumentKind::Part && !value.is_empty() {
-                    attributes.insert("step_file_version".to_owned(), value.to_owned());
+                let attribute = match *key {
+                    "__MinorVersionNumber" => Some("minor_version_number"),
+                    "stepFileVersion" if kind == DocumentKind::Part => Some("step_file_version"),
+                    _ => None,
+                };
+                if let Some(attribute) = attribute.filter(|_| !value.is_empty()) {
+                    attributes.insert(attribute.to_owned(), value.to_owned());
                 }
             }
             "Hatch Pattern Name" => {
-                let value = single_string(entry, FLAGS_PROFILE)?;
+                let value = entry.string(FLAGS_PROFILE)?;
                 if value != unique_hatch_pattern_description(part)? {
                     return None;
                 }
@@ -300,14 +281,18 @@ pub(crate) fn read_and_verify(
             | "snapshot_outdated"
             | "Hatching Color"
             | "Hatching Line Weight" => {
-                let value = single_int(entry, FLAGS_PROFILE)?;
+                let &PropValue::Int(value) = entry.single(FLAGS_PROFILE)? else {
+                    return None;
+                };
                 let step = unique_profile_pair(part, "INTEGERVALUEPAIR", key)?.as_int()?;
                 if i64::from(value) != step {
                     return None;
                 }
             }
             "Hatching Angle" | "Hatching Scale" => {
-                let value = single_real(entry, FLAGS_PROFILE)?;
+                let &PropValue::Real(value) = entry.single(FLAGS_PROFILE)? else {
+                    return None;
+                };
                 let step = unique_profile_pair(part, "REALVALUEPAIR", key)?.as_real()?;
                 if (value - step).abs() > REAL_TOLERANCE * value.abs().max(step.abs()).max(1.0) {
                     return None;

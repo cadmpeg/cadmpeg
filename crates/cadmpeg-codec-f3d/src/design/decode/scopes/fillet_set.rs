@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
-use super::shared_frames::zeros_in;
 use super::shared_frames::{
     distinct_marked_references, marked_record_reference, treatment_scope_prologue, Members,
     MARKED_REFERENCE_LEN, UNSET_LEN,
@@ -14,6 +13,7 @@ use crate::layout::fillet_set_short_constant as short;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
@@ -57,9 +57,10 @@ pub(super) fn fillet_scope_prefix(
     scope: &DesignParameterScope,
 ) -> Option<FilletScopePrefix> {
     let (frame, mut cursor) = treatment_scope_prologue(bytes, scope, DesignFeatureFamily::Fillet)?;
-    let count = View::u32_le_at(frame, cursor)?;
-    cursor += 4;
-    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
+    let mut view = View::over_retained(frame);
+    view.seek(cursor)?;
+    let set_references = distinct_marked_references(&mut view)?;
+    cursor = view.position();
     let compatibility = View::u32_le_at(frame, cursor)?;
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
@@ -85,22 +86,14 @@ pub(super) fn fillet_scope_prefix(
     } else {
         return None;
     };
-    if View::u32_le_at(frame, cursor)? != count {
-        return None;
-    }
-    cursor += 4;
-    let group_references = distinct_marked_references(frame, &mut cursor, count)?;
-    if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
+    view.seek(cursor)?;
+    let group_references = distinct_marked_references(&mut view)?;
+    if group_references.len() != set_references.len() || view.u32_le()? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
     group_references
         .iter()
-        .all(|group| {
-            scope
-                .reference_members()
-                .values()
-                .any(|member| member == group)
-        })
+        .all(|group| scope.names_record(*group))
         .then_some(FilletScopePrefix {
             set_references,
             compatibility,

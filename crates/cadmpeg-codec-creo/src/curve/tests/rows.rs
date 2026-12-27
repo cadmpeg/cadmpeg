@@ -175,6 +175,79 @@ fn recognizes_only_affine_cylindrical_helix_programs() {
     assert!(expression_helix(&expression_records(sample_alias)[0]).is_none());
 }
 
+fn helix_radius(program: &[u8]) -> Option<f64> {
+    let mut payload =
+        b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\xe0\x0aexpression\0\xf8".to_vec();
+    payload.push(
+        u8::try_from(program.split_inclusive(|byte| *byte == 0).count()).expect("line count"),
+    );
+    payload.extend_from_slice(program);
+    let [record] = expression_records(&payload).try_into().ok()?;
+    expression_helix(&record).map(|helix| helix.radius.get())
+}
+
+#[test]
+fn a_dimensioned_right_side_takes_its_declared_unit_once() {
+    let radius = helix_radius(b"rad[in]=2[in]\0r=rad\0theta=t*360\0z=t*10\0").expect("helix");
+    assert!((radius - 50.8).abs() <= 1.0e-12 * 50.8, "{radius}");
+    let radius = helix_radius(b"rad[in]=2\0r=rad\0theta=t*360\0z=t*10\0").expect("helix");
+    assert!((radius - 50.8).abs() <= 1.0e-12 * 50.8, "{radius}");
+    assert_eq!(
+        helix_radius(b"r=5[mm]+2\0theta=t*360\0z=t*10\0"),
+        None,
+        "a sum of a length and a number has no value"
+    );
+}
+
+#[test]
+fn a_scoped_or_system_target_supplies_following_curve_equation_lines() {
+    assert_eq!(
+        helix_radius(b"d7:0=5\0r=d7:0\0theta=t*360\0z=t*10\0"),
+        Some(5.0)
+    );
+    assert_eq!(
+        helix_radius(b"d7=5\0r=d7\0theta=t*360\0z=t*10\0"),
+        Some(5.0)
+    );
+}
+
+#[test]
+fn a_curve_equation_line_outside_utf_8_leaves_the_other_lines() {
+    assert_eq!(
+        helix_radius(b"/* rayon \xe9\0r=5\0theta=t*360\0z=t*10\0"),
+        Some(5.0)
+    );
+}
+
+#[test]
+fn a_parameter_row_reads_a_packed_curve_id_as_its_topology_row_does() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    for id in [&[21][..], &[0xc0, 0x40, 0x00]] {
+        payload.extend_from_slice(id);
+        payload.extend_from_slice(&[0, 4, 1, 0xf6, 0xff, 1, 2]);
+        payload.extend_from_slice(id);
+        payload.extend_from_slice(id);
+        payload.extend_from_slice(&[0, 0, 0xe3, 0xe1, 0xe3]);
+    }
+    let face_ids = BTreeSet::from([1, 2]);
+    let rows = topology_rows_with_face_ids(&payload, Some(&face_ids));
+    let records = crate::decode::with_service_context(|ctx| {
+        parameter_records_with_face_ids(ctx, &payload, Some(&face_ids))
+    })
+    .expect("parameter records");
+    assert_eq!(
+        rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [21, 16_384]
+    );
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| (record.curve_id, record.type_byte, record.body.as_slice()))
+            .collect::<Vec<_>>(),
+        [(21, 0, &[0xff][..]), (16_384, 0, &[0xff][..])]
+    );
+}
+
 #[test]
 fn reciprocal_face_cycles_disambiguate_a_bounded_row_suffix() {
     fn row(payload: &mut Vec<u8>, id: u8, faces: &[u8], next: [u8; 2]) {

@@ -4,7 +4,6 @@
 use crate::native::body_membership_property;
 use crate::native::property;
 use crate::type_names::is_datum;
-use crate::type_names::is_link_property_type;
 use crate::type_names::is_primitive;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -43,12 +42,14 @@ use operand::Links;
 use operation::ReadOperation;
 
 use self::v11::sketches::{
-    OperandTarget, StoredAlignment, StoredConstraint, StoredExternal, StoredOperand, StoredSketch,
-    StoredSketches,
+    datum_part, sketch_axis, OperandTarget, StoredAlignment, StoredConstraint, StoredExternal,
+    StoredOperand, StoredSketch, StoredSketches,
 };
 use crate::brep::ShapePayloadMeta;
+use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
-use crate::native::{malformed, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
+use crate::native::{EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
+use crate::property_type::{link_form, property_type, LinkForm};
 
 macro_rules! required {
     ($value:expr) => {
@@ -131,7 +132,7 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
-    pub(crate) topology: &'a [crate::brep::topology_transfer::TopologyOccurrence],
+    pub(crate) topology: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
 }
 
 #[derive(Clone, Copy)]
@@ -184,15 +185,7 @@ pub(crate) fn transfer(
         .map(|extension| extension.owner.as_str())
         .collect::<HashSet<_>>();
     let mut losses = Vec::new();
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        if !properties_by_owner.contains_key(property.owner.as_str()) {
-            properties_by_owner.insert(property.owner.as_str(), Vec::new());
-        }
-        if let Some(owned) = properties_by_owner.get_mut(property.owner.as_str()) {
-            owned.push(property);
-        }
-    }
+    let properties_by_owner = crate::native::properties_by_owner(properties);
     let parent_map = crate::product::ParentMap::new(products, objects, &properties_by_owner);
     let by_id = objects
         .iter()
@@ -348,7 +341,7 @@ pub(crate) fn transfer(
             read_operation(ctx, object, &owned, &links, &sources)?
         };
         if let Some(ReadOperation::Primitive(_)) = &read {
-            if primitive_placement::resolve(object, &parent_map, &properties_by_owner)?.is_none() {
+            if primitive_placement::resolve(object, &parent_map, &properties_by_owner).is_none() {
                 losses.push(
                     crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
                         .note(format!("{} has no resolved primitive frame", object.id())),
@@ -618,7 +611,7 @@ fn read_operation(
         kind if is_primitive(kind) => {
             primitive::read(ctx, kind, owned, links)?.map(Read::Primitive)
         }
-        kind if is_boolean(kind) => combine::read(ctx, kind, owned, links)?.map(Read::Combine),
+        kind if is_boolean(kind) => combine::read(kind, owned, links)?.map(Read::Combine),
         kind if is_loft(kind) => loft::read(ctx, kind, id, owned, links)?.map(Read::Loft),
         kind if is_sweep(kind) => pipe::read(ctx, kind, id, owned, links)?.map(Read::Pipe),
         kind if is_helical_sweep(kind) => {
@@ -867,22 +860,6 @@ fn dependency_link(
         )
 }
 
-enum NamedProperty<'a> {
-    Absent,
-    Present(&'a PropertyRecord),
-    Duplicate,
-}
-
-fn unique_named_property<'a>(properties: &[&'a PropertyRecord], name: &str) -> NamedProperty<'a> {
-    match crate::native::unique_property(properties.iter().copied(), |property| {
-        property.name == name
-    }) {
-        Ok(Some(property)) => NamedProperty::Present(property),
-        Ok(None) => NamedProperty::Absent,
-        Err(_) => NamedProperty::Duplicate,
-    }
-}
-
 fn direct_spreadsheet_value<'a, 'input: 'a>(
     xml: &'a roxmltree::Document<'input>,
     tag: &str,
@@ -934,16 +911,14 @@ fn append_spreadsheet(
     object: &ObjectRecord,
     properties: &[&PropertyRecord],
 ) -> Result<(), CodecError> {
-    let property = crate::native::unique_property(properties.iter().copied(), |property| {
-        property.name == "cells" && property.type_name == "Spreadsheet::PropertySheet"
-    })
-    .map_err(|_| malformed("spreadsheet has multiple cells properties"))?
-    .ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "spreadsheet {} has no cells property",
-            object.id()
-        ))
-    })?;
+    let property = property(properties, "cells")
+        .filter(|property| property.type_name == "Spreadsheet::PropertySheet")
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "spreadsheet {} has no cells property",
+                object.id()
+            ))
+        })?;
     let xml = ctx
         .parse_xml(property.xml.text(), "FreeCAD XML tree")
         .map_err(|error| {
@@ -1104,14 +1079,8 @@ fn spreadsheet_dimensions(
     element: &str,
     value_name: &str,
 ) -> Result<Vec<SpreadsheetDimension>, CodecError> {
-    let Some(property) = crate::native::unique_property(properties.iter().copied(), |property| {
-        property.name == property_name && property.type_name == type_name
-    })
-    .map_err(|_| {
-        CodecError::malformed(format_args!(
-            "spreadsheet has multiple {property_name} properties"
-        ))
-    })?
+    let Some(property) =
+        property(properties, property_name).filter(|property| property.type_name == type_name)
     else {
         return Ok(Vec::new());
     };
@@ -1316,7 +1285,7 @@ fn append_operation_parameters(
         "Rotations",
     ];
     let owner = feature_id(object)?;
-    let helix = helix_values(ctx, object, properties)?;
+    let helix = helix_values(object, properties);
     let class_names = sheet_metal::parameter_names(properties);
     let mut known = reads[reads_start..]
         .iter()
@@ -1470,28 +1439,24 @@ fn append_operation_parameters(
 
 const HELIX_SETTINGS: [&str; 2] = ["SegmentLength", "Tolerance"];
 
-fn helix_values(
-    ctx: &DecodeContext<'_>,
-    object: &ObjectRecord,
-    properties: &[&PropertyRecord],
-) -> Result<Vec<&'static str>, CodecError> {
+fn helix_values(object: &ObjectRecord, properties: &[&PropertyRecord]) -> Vec<&'static str> {
     let driven: &[&'static str] = match object.type_name.as_str() {
         "Part::Helix" => &["Pitch", "Height"],
         "Part::Spiral" => &["Growth", "Rotations"],
-        kind if is_helical_sweep(kind) => match enumeration_selector(ctx, properties, "Mode", 0)? {
+        kind if is_helical_sweep(kind) => match enumeration_selector(properties, "Mode", 0) {
             Some(0) => &["Pitch", "Height"],
             Some(1) => &["Pitch", "Turns"],
             Some(2) => &["Height", "Turns"],
             Some(3) => &["Height", "Turns", "Growth"],
             _ => &[],
         },
-        _ => return Ok(Vec::new()),
+        _ => return Vec::new(),
     };
-    Ok(["Pitch", "Height", "Turns", "Growth", "Rotations"]
+    ["Pitch", "Height", "Turns", "Growth", "Rotations"]
         .into_iter()
         .chain(HELIX_SETTINGS)
         .filter(|name| driven.contains(name) || expression_binding(properties, name).is_some())
-        .collect())
+        .collect()
 }
 
 fn stored_expression(
@@ -2529,7 +2494,7 @@ fn sketch_nurbs(
     let degree = usize::try_from(lanes.degree)
         .map_err(|_| CodecError::malformed("sketch B-spline degree exceeds usize"))?;
     let padding = if lanes.periodic {
-        crate::brep::periodic_knot_padding(&lanes.knots, lanes.degree)?
+        cadmpeg_brep::periodic_knot_padding(&lanes.knots, lanes.degree)?
     } else {
         0
     };
@@ -2545,7 +2510,7 @@ fn sketch_nurbs(
         )));
     }
     let knots = if lanes.periodic {
-        let Some(knots) = crate::brep::extend_periodic_knots(&lanes.knots, padding) else {
+        let Some(knots) = cadmpeg_brep::extend_periodic_knots(&lanes.knots, padding) else {
             return Ok(None);
         };
         knots
@@ -2778,18 +2743,14 @@ fn bool_property(
 }
 
 fn enumeration_selector(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
     absent_default: u64,
-) -> Result<Option<u64>, CodecError> {
-    unsigned_selector(
-        ctx,
-        properties,
-        name,
-        &["App::PropertyEnumeration"],
-        absent_default,
-    )
+) -> Option<u64> {
+    let Some(property) = property(properties, name) else {
+        return Some(absent_default);
+    };
+    u64::try_from(Enumeration::of(property)?.index?).ok()
 }
 
 fn unsigned_selector(
@@ -3837,7 +3798,7 @@ fn profile_target<'a>(properties: &'a [&PropertyRecord]) -> Option<(&'a Property
             continue;
         };
         let Some(link) = scalar_link(property) else {
-            if name == "Base" && !is_link_property_type(property.type_name.as_str()) {
+            if name == "Base" && link_form(&property.type_name).is_none() {
                 continue;
             }
             return None;
@@ -3923,103 +3884,17 @@ fn is_vector_property_type(type_name: &str) -> bool {
     )
 }
 
-fn scalar_value_tag(type_name: &str) -> Option<&'static str> {
-    match type_name {
-        "App::PropertyBool" => Some("Bool"),
-        "App::PropertyEnumeration"
-        | "App::PropertyInteger"
-        | "App::PropertyIntegerConstraint"
-        | "App::PropertyPercent" => Some("Integer"),
-        "App::PropertyFloat"
-        | "App::PropertyFloatConstraint"
-        | "App::PropertyPrecision"
-        | "App::PropertyAcceleration"
-        | "App::PropertyAmountOfSubstance"
-        | "App::PropertyAngle"
-        | "App::PropertyArea"
-        | "App::PropertyCompressiveStrength"
-        | "App::PropertyCurrentDensity"
-        | "App::PropertyDensity"
-        | "App::PropertyDissipationRate"
-        | "App::PropertyDistance"
-        | "App::PropertyDynamicViscosity"
-        | "App::PropertyElectricalCapacitance"
-        | "App::PropertyElectricalConductance"
-        | "App::PropertyElectricalConductivity"
-        | "App::PropertyElectricalInductance"
-        | "App::PropertyElectricalResistance"
-        | "App::PropertyElectricCharge"
-        | "App::PropertySurfaceChargeDensity"
-        | "App::PropertyVolumeChargeDensity"
-        | "App::PropertyElectricCurrent"
-        | "App::PropertyElectricPotential"
-        | "App::PropertyElectromagneticPotential"
-        | "App::PropertyFrequency"
-        | "App::PropertyForce"
-        | "App::PropertyHeatFlux"
-        | "App::PropertyInverseArea"
-        | "App::PropertyInverseLength"
-        | "App::PropertyInverseVolume"
-        | "App::PropertyKinematicViscosity"
-        | "App::PropertyLength"
-        | "App::PropertyLuminousIntensity"
-        | "App::PropertyMagneticFieldStrength"
-        | "App::PropertyMagneticFlux"
-        | "App::PropertyMagneticFluxDensity"
-        | "App::PropertyMagnetization"
-        | "App::PropertyMass"
-        | "App::PropertyMoment"
-        | "App::PropertyPressure"
-        | "App::PropertyPower"
-        | "App::PropertyQuantity"
-        | "App::PropertyQuantityConstraint"
-        | "App::PropertyShearModulus"
-        | "App::PropertySpecificEnergy"
-        | "App::PropertySpecificHeat"
-        | "App::PropertySpeed"
-        | "App::PropertyStiffness"
-        | "App::PropertyStiffnessDensity"
-        | "App::PropertyStress"
-        | "App::PropertyTemperature"
-        | "App::PropertyThermalConductivity"
-        | "App::PropertyThermalExpansionCoefficient"
-        | "App::PropertyThermalTransferCoefficient"
-        | "App::PropertyTime"
-        | "App::PropertyUltimateTensileStrength"
-        | "App::PropertyVacuumPermittivity"
-        | "App::PropertyVelocity"
-        | "App::PropertyVolume"
-        | "App::PropertyVolumeFlowRate"
-        | "App::PropertyVolumetricThermalExpansionCoefficient"
-        | "App::PropertyWork"
-        | "App::PropertyYieldStrength"
-        | "App::PropertyYoungsModulus" => Some("Float"),
-        _ => None,
-    }
-}
-
-fn text_value_tag(type_name: &str) -> Option<&'static str> {
-    scalar_value_tag(type_name).or(match type_name {
-        "App::PropertyBoolList" => Some("BoolList"),
-        "App::PropertyFile"
-        | "App::PropertyFont"
-        | "App::PropertyPersistentObject"
-        | "App::PropertyString" => Some("String"),
-        "App::PropertyFileIncluded" => Some("FileIncluded"),
-        "App::PropertyPath" => Some("Path"),
-        "App::PropertyUUID" => Some("Uuid"),
-        _ => None,
-    })
+fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {
+    property_type(type_name)?
+        .root
+        .filter(|root| tags.contains(root))
 }
 
 fn scalar_value(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
 ) -> Result<Option<FiniteReal>, CodecError> {
-    let tag = required!(scalar_value_tag(&property.type_name));
-    if tag == "Bool" {
-        return Ok(None);
-    }
+    let tag = required!(value_tag(&property.type_name, &["Integer", "Float"]));
     let value = required!(required!(direct_root_value(
         ctx,
         property,
@@ -4036,7 +3911,19 @@ fn scalar_text<T>(
     property: &PropertyRecord,
     use_value: impl FnOnce(&str) -> T,
 ) -> Result<Option<T>, CodecError> {
-    let tag = required!(text_value_tag(&property.type_name));
+    let tag = required!(value_tag(
+        &property.type_name,
+        &[
+            "Bool",
+            "Integer",
+            "Float",
+            "BoolList",
+            "String",
+            "FileIncluded",
+            "Path",
+            "Uuid"
+        ],
+    ));
     direct_root_value(ctx, property, tag, "value", use_value)
 }
 
@@ -4061,6 +3948,9 @@ fn direct_root<T>(
     expected_tag: &str,
     use_root: impl FnOnce(roxmltree::Node<'_, '_>) -> T,
 ) -> Result<Option<T>, CodecError> {
+    if matches!(property.body, crate::native::PropertyBody::Unreadable(_)) {
+        return Ok(None);
+    }
     let Some(document) =
         readable(ctx.parse_xml(property.xml.text(), "FreeCAD direct property XML tree"))?
     else {
@@ -4100,24 +3990,8 @@ fn native_parameters(
     Ok(parameters)
 }
 
-fn enumeration_label(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<String>, CodecError> {
-    let Some(property) = property(properties, name) else {
-        return Ok(None);
-    };
-    if property.type_name != "App::PropertyEnumeration" {
-        return Ok(None);
-    }
-    let Some(document) = readable(ctx.parse_xml(property.xml.text(), "FreeCAD XML tree"))? else {
-        return Ok(None);
-    };
-    Ok(crate::enumeration::read(document.root_element())
-        .ok()
-        .and_then(|stored| stored.label)
-        .map(str::to_owned))
+fn enumeration_label<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a str> {
+    Enumeration::named(properties, name)?.label()
 }
 
 fn axis_reference(
@@ -4167,19 +4041,19 @@ fn frame_axis_reference(
         "App::Line" => x_axis,
         "PartDesign::Line" => z_axis,
         "PartDesign::Plane" | "App::Plane" => z_axis,
-        "PartDesign::CoordinateSystem" => match selector {
-            Some("X_Axis" | "XAxis" | "X") => x_axis,
-            Some("Y_Axis" | "YAxis" | "Y") => y_axis,
-            Some("Z_Axis" | "ZAxis" | "Z") | None => z_axis,
-            _ => return Ok(None),
-        },
-        kind if is_sketch(kind) => match selector {
-            Some("H_Axis") => x_axis,
-            Some("V_Axis") => y_axis,
-            Some("N_Axis") | None => z_axis,
-            _ => return Ok(None),
-        },
-        _ => return Ok(None),
+        kind => {
+            let named = match kind {
+                "PartDesign::CoordinateSystem" => datum_part,
+                kind if is_sketch(kind) => sketch_axis,
+                _ => return Ok(None),
+            };
+            match selector.map_or(Some(PrincipalEntity::ZAxis), named) {
+                Some(PrincipalEntity::XAxis) => x_axis,
+                Some(PrincipalEntity::YAxis) => y_axis,
+                Some(PrincipalEntity::ZAxis) => z_axis,
+                _ => return Ok(None),
+            }
+        }
     };
     Ok(Some((
         origin,
@@ -4201,16 +4075,22 @@ fn plane_reference(
     let normal = match object.type_name.as_str() {
         "PartDesign::Plane" | "App::Plane" => z_axis,
         "PartDesign::CoordinateSystem" => match selector {
-            Some("XY_Plane" | "XYPlane" | "XY") | None => z_axis,
-            Some("XZ_Plane" | "XZPlane" | "XZ") => y_axis,
-            Some("YZ_Plane" | "YZPlane" | "YZ") => x_axis,
-            _ => return None,
+            None => z_axis,
+            Some(name) => match datum_part(name)? {
+                PrincipalEntity::XyPlane => z_axis,
+                PrincipalEntity::XzPlane => y_axis,
+                PrincipalEntity::YzPlane => x_axis,
+                _ => return None,
+            },
         },
         kind if is_sketch(kind) => match selector {
-            None | Some("N_Axis") => z_axis,
-            Some("H_Axis") => y_axis,
-            Some("V_Axis") => x_axis,
-            _ => return None,
+            None => z_axis,
+            Some(name) => match sketch_axis(name)? {
+                PrincipalEntity::ZAxis => z_axis,
+                PrincipalEntity::XAxis => y_axis,
+                PrincipalEntity::YAxis => x_axis,
+                _ => return None,
+            },
         },
         _ => return None,
     };
@@ -4242,15 +4122,8 @@ fn singular_reference_link(
 
 fn scalar_link(property: &PropertyRecord) -> Option<&crate::native::LinkTarget> {
     if !matches!(
-        property.type_name.as_str(),
-        "App::PropertyLink"
-            | "App::PropertyLinkChild"
-            | "App::PropertyLinkGlobal"
-            | "App::PropertyLinkHidden"
-            | "App::PropertyLinkSub"
-            | "App::PropertyLinkSubChild"
-            | "App::PropertyLinkSubGlobal"
-            | "App::PropertyLinkSubHidden"
+        link_form(&property.type_name),
+        Some(LinkForm::Link | LinkForm::LinkSub)
     ) {
         return None;
     }
@@ -4504,13 +4377,7 @@ pub(crate) fn intermediate_shape_owners<'a>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
 ) -> HashSet<&'a str> {
-    let mut properties_by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
-    for property in properties {
-        properties_by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let properties_by_owner = crate::native::properties_by_owner(properties);
     let mut members = HashSet::new();
     for object in objects {
         if is_datum(&object.type_name) {
@@ -4621,6 +4488,44 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
             "Part::RuledSurface" | "Part::Section" | "Part::Mirroring" | "Part::ProjectOnSurface"
         )
         || kind == "PartDesign::FeatureBase"
+}
+
+#[cfg(test)]
+mod direct_value_tests {
+    use super::string_property_value;
+    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    #[test]
+    fn an_unreadable_property_has_no_value() {
+        let xml =
+            r#"<Property name="Label" type="App::PropertyString"><String value="x"/></Property>"#;
+        let mut property = PropertyRecord {
+            id: "fcstd:native:property#Label".to_owned(),
+            owner: "fcstd:native:object#Body".to_owned(),
+            name: "Label".to_owned(),
+            type_name: "App::PropertyString".to_owned(),
+            family: PropertyFamily::Unknown,
+            status: None,
+            body: PropertyBody::Persisted {
+                values: Vec::new(),
+                links: Vec::new(),
+                side_entries: Vec::new(),
+                dynamic: None,
+            },
+            order: 0,
+            xml: RetainedXml::from_text(xml.to_owned(), 0).expect("a span"),
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("a context");
+        let read =
+            |property: &PropertyRecord| string_property_value(&ctx, property).expect("a reading");
+        assert_eq!(read(&property).as_deref(), Some("x"));
+        property.body = PropertyBody::Unreadable("a second value".to_owned());
+        assert_eq!(read(&property), None);
+        assert_eq!(crate::facts::attribute(&property, "String"), None);
+    }
 }
 
 #[cfg(test)]

@@ -328,6 +328,10 @@ fn revolved_sphere_without_profile_bounds_keeps_the_revolution_and_reports_loss(
     circle.parameter_range = None;
     let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(text.contains("SURFACE_OF_REVOLUTION("));
+    assert!(
+        text.contains("MANIFOLD_SOLID_BREP("),
+        "the shell stays closed"
+    );
     assert!(losses
         .iter()
         .any(|loss| loss.code == StepLossCode::RevolvedSphereUnresolved.kind()));
@@ -353,6 +357,10 @@ fn revolved_sphere_with_no_winding_axis_reports_loss() {
     spin_spheres(&mut ir, Some([-FRAC_PI_2, FRAC_PI_2]));
     let (text, losses) = written_with_losses(&ir, StepSchema::Ap214);
     assert!(text.contains("SURFACE_OF_REVOLUTION("));
+    assert!(
+        text.contains("MANIFOLD_SOLID_BREP("),
+        "the shell stays closed"
+    );
     assert!(text.contains("TRIMMED_CURVE("));
     assert!(losses
         .iter()
