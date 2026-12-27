@@ -2143,8 +2143,10 @@ fn stage_type126_entry(
             .map(|((x, y), z)| Vector3::new(x, y, z))
             .filter(|normal| {
                 declared_unit_vector(record, normal_start, *normal, precision).is_some()
-                    || (normal.norm() - 1.0).abs() * control_point_extent(&raw_control_points)
-                        < global.minimum_resolution_mm()
+                    || distance_coincides(
+                        (normal.norm() - 1.0).abs() * control_point_extent(&raw_control_points),
+                        global.minimum_resolution_mm(),
+                    )
             });
         normal
             .zip(plane_tolerance)

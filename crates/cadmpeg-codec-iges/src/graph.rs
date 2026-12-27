@@ -122,20 +122,6 @@ pub(crate) struct ReferenceEdge {
     expected: ReferenceExpectation,
 }
 
-struct TargetId(u32);
-
-impl std::fmt::Display for TargetId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "iges:entity:directory#{}", self.0)
-    }
-}
-
-impl Serialize for TargetId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
 impl Serialize for ReferenceEdge {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -146,7 +132,7 @@ impl Serialize for ReferenceEdge {
             parameter_index: Option<usize>,
             raw_pointer: i64,
             resolution: Resolution,
-            target: Option<TargetId>,
+            target: Option<crate::ids::DirectoryId>,
         }
         Wire {
             expected: &self.expected,
@@ -154,7 +140,10 @@ impl Serialize for ReferenceEdge {
             parameter_index: self.origin.parameter_index(),
             raw_pointer: self.raw_pointer,
             resolution: self.resolution,
-            target: self.resolution.target_sequence().map(TargetId),
+            target: self
+                .resolution
+                .target_sequence()
+                .map(crate::ids::DirectoryId),
         }
         .serialize(serializer)
     }

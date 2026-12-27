@@ -1132,15 +1132,16 @@ fn predefined_associativity_valid(
                             .all(|offset| existing_pointer(record, 4 + offset, entries).is_some())
                 })
                 && dimension.is_some_and(|sequence| {
-                    entries.get(&sequence).is_some_and(|target| {
-                        matches!(target.entity_type, 202 | 206 | 216 | 218 | 220 | 222)
-                    }) && records.get(&sequence).is_some_and(|member| {
-                        has_association_back_pointer(
-                            member,
-                            entry.sequence,
-                            trailing_pointer_analysis,
-                        )
-                    })
+                    entries
+                        .get(&sequence)
+                        .is_some_and(|target| dimension_type(target.entity_type))
+                        && records.get(&sequence).is_some_and(|member| {
+                            has_association_back_pointer(
+                                member,
+                                entry.sequence,
+                                trailing_pointer_analysis,
+                            )
+                        })
                 })
         }
         16 => {

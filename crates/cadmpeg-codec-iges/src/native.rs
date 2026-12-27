@@ -19,13 +19,14 @@ use crate::entities::structure::{
 use crate::global::{MatrixContext, ResolvedGlobal};
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
 use crate::graph::{ParameterResolver, Pointer, ReferenceEdge, ReferenceKind};
+use crate::ids::{directory_entity, DirectoryId};
 use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, trailing_groups, CountedList,
     DefaultTailCount, MacroDataError, OverdeclaredCount, ParameterRecord, ResolvedGroups,
     TextNodeLayout, Token, TokenValue, TrailingPointerAnalysis, TrailingPointers,
 };
 use crate::profile::{
-    assembly_item_type, boolean_operand_type, dimension_type, group_type,
+    assembly_item_type, boolean_operand_type, dimension_type, group_type, primitive_solid_type,
     solid_instance_target_type,
 };
 use annotations::subordinate_annotation;
@@ -1214,7 +1215,7 @@ mod occurrence {
             let (id, role) = match member {
                 Some(member) => (
                     format!("iges:product:occurrence#{path_key}/D{member}"),
-                    OccurrenceRole::Member(format!("iges:entity:directory#{member}")),
+                    OccurrenceRole::Member(directory_entity(member)),
                 ),
                 None if path.len() == 1 => (
                     format!("iges:product:occurrence#{path_key}"),
@@ -1662,21 +1663,6 @@ struct OccurrenceDefinition {
     transform: Transform,
 }
 
-#[derive(Clone, Copy)]
-struct DirectoryId(u32);
-
-impl std::fmt::Display for DirectoryId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "iges:entity:directory#{}", self.0)
-    }
-}
-
-impl Serialize for DirectoryId {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
 struct NativeEntity<'a> {
     id: String,
     directory_sequence: u32,
@@ -1946,10 +1932,6 @@ impl OccurrenceExpansion<'_, '_> {
 
 fn native_directory_ids(sequences: impl IntoIterator<Item = u32>) -> Vec<DirectoryId> {
     sequences.into_iter().map(DirectoryId).collect()
-}
-
-fn directory_entity(sequence: u32) -> String {
-    format!("iges:entity:directory#{sequence}")
 }
 
 fn native_entity_ids(sequences: impl IntoIterator<Item = u32>) -> Vec<String> {
@@ -2721,7 +2703,7 @@ pub(crate) fn store(
     let mut primitive_solids = Vec::new();
     for entry in directory
         .iter()
-        .filter(|entry| matches!(entry.entity_type, 150 | 152 | 154 | 156 | 158 | 160 | 168))
+        .filter(|entry| primitive_solid_type(entry.entity_type))
     {
         let record = by_directory.get(&entry.sequence).copied();
         let number = |index| record.and_then(|record| record.number(index));
@@ -3661,9 +3643,7 @@ pub(crate) fn store(
                                                 &[0, 1],
                                             )
                                         })
-                                        .map(|sequence| {
-                                            format!("iges:entity:directory#{sequence}")
-                                        }),
+                                        .map(directory_entity),
                                     text_location: [
                                         record.and_then(|record| record.number(start + 1)),
                                         record.and_then(|record| record.number(start + 2)),
@@ -3680,9 +3660,7 @@ pub(crate) fn store(
                                                 &[],
                                             )
                                         })
-                                        .map(|sequence| {
-                                            format!("iges:entity:directory#{sequence}")
-                                        }),
+                                        .map(directory_entity),
                                     label_level: record
                                         .and_then(|record| record.integer(start + 5)),
                                     entity: entity_link(start + 6),
@@ -3787,9 +3765,7 @@ pub(crate) fn store(
                                                     &[11],
                                                 )
                                             })
-                                            .map(|sequence| {
-                                                format!("iges:entity:directory#{sequence}")
-                                            })
+                                            .map(directory_entity)
                                     })
                                     .collect::<Vec<_>>();
                                 let geometry_links =
@@ -3814,9 +3790,7 @@ pub(crate) fn store(
                                                         },
                                                     )
                                                     })
-                                                    .map(|sequence| {
-                                                        format!("iges:entity:directory#{sequence}")
-                                                    })
+                                                    .map(directory_entity)
                                             })
                                             .collect::<Vec<_>>()
                                     };

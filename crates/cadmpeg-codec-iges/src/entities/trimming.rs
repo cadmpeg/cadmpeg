@@ -3661,7 +3661,7 @@ fn stage_trimmed_entry_reading<'entry>(
             &mut candidate,
             &stem,
             (
-                &format!("iges:entity:directory#{}", entry.sequence),
+                &crate::ids::directory_entity(entry.sequence),
                 boundary_index,
             ),
             &source_endpoints,

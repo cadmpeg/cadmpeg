@@ -10,7 +10,7 @@ use crate::directory::{negated_sequence, DirectoryEntry, UseFlag};
 use crate::global::ProjectedGlobal;
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
-use crate::profile::boolean_operand_type;
+use crate::profile::{boolean_operand_type, primitive_solid_type};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
@@ -143,9 +143,10 @@ pub(super) fn project(
     let mut operands = BTreeSet::new();
     let mut losses = Vec::new();
 
-    for entry in directory.iter().filter(|entry| {
-        matches!(entry.entity_type, 150 | 152 | 154 | 156 | 158 | 160 | 168) && entry.form == 0
-    }) {
+    for entry in directory
+        .iter()
+        .filter(|entry| primitive_solid_type(entry.entity_type) && entry.form == 0)
+    {
         let Some(record) = records.get(&entry.sequence).copied() else {
             super::push_retained_geometry_loss(
                 &mut losses,

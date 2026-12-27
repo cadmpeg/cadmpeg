@@ -932,7 +932,7 @@ fn decode_with_limits(
         let source = format!("D{}", entry.sequence);
         let outcome = if native_arenas {
             TransferOutcome::Retained {
-                target: format!("iges:entity:directory#{}", entry.sequence),
+                target: crate::ids::directory_entity(entry.sequence),
                 note: Some(format!("native record retained; {projected}")),
             }
         } else {

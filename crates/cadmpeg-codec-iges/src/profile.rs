@@ -56,13 +56,18 @@ pub(crate) const fn macro_instance_type(entity_type: i64) -> bool {
     matches!(entity_type, 600..=699 | 10_000..=99_999)
 }
 
+/// Whether the entity is a block, wedge, cylinder, cone, sphere, torus or
+/// ellipsoid.
+pub(crate) const fn primitive_solid_type(entity_type: i64) -> bool {
+    matches!(entity_type, 150 | 152 | 154 | 156 | 158 | 160 | 168)
+}
+
 /// Whether a Boolean tree of `tree_form` combines an operand of `operand_type`.
 /// Form 1 also admits a manifold solid boundary representation.
 pub(crate) const fn boolean_operand_type(tree_form: i64, operand_type: i64) -> bool {
-    matches!(
-        operand_type,
-        150 | 152 | 154 | 156 | 158 | 160 | 162 | 164 | 168 | 180 | 430
-    ) || (tree_form == 1 && operand_type == 186)
+    primitive_solid_type(operand_type)
+        || matches!(operand_type, 162 | 164 | 180 | 430)
+        || (tree_form == 1 && operand_type == 186)
 }
 
 /// Whether a solid assembly of `assembly_form` holds an item of `item_type`.
