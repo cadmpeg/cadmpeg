@@ -70,17 +70,11 @@ fn place(item_kind: &str) -> FeatureOperation {
 fn place_of(occurrence: OccurrenceId, item_kind: &str) -> FeatureOperation {
     let item_kind = NonBlankString::new(item_kind).expect("a kind");
     FeatureOperation::Place(Box::new(Place {
-        occurrence,
-        placement: None,
-        scale: None,
-        base: None,
-        constraints: Vec::new(),
-        packaged: None,
-        native_options: BTreeMap::new(),
         source_settings: BTreeMap::from([(
             cadmpeg_ir::codec_name!("f3d:item_kind"),
             NativeOption::Text(Dimension::Literal(item_kind)),
         )]),
+        ..Place::new(occurrence)
     }))
 }
 
@@ -323,10 +317,7 @@ impl Posed {
     /// the occurrence, or none where the occurrence stands at its current
     /// placement or does not exist.
     fn assert_poses(&self, expected: &[(&str, Option<f64>)]) {
-        let path = OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence()),
-            configuration: None,
-        }]);
+        let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence()))]);
         for (name, expected) in expected {
             let found = self.poses(self.evaluation(name));
             assert_eq!(
@@ -397,20 +388,11 @@ fn an_entry_with_the_flag_pair_00_00_gives_its_pose_and_charges_the_pair() {
 #[test]
 fn a_joint_moves_the_occurrence_from_its_item_on() {
     assert_moves(operation("joint"));
-    let pick = || {
-        JointConnector::Entity(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        })
-    };
-    assert_moves(FeatureOperation::Joint(Box::new(Joint {
-        connectors: [pick(), pick()],
-        kind: JointKind::Concentric,
-        alignment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })));
+    let pick = || JointConnector::Entity(Selection::new(Anchor::Input, Picks::Unread));
+    assert_moves(FeatureOperation::Joint(Box::new(Joint::new(
+        [pick(), pick()],
+        JointKind::Concentric,
+    ))));
 }
 
 #[test]

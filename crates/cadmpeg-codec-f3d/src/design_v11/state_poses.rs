@@ -446,10 +446,7 @@ fn path(instance: &[OccurrenceId]) -> OccurrencePath {
     OccurrencePath(
         instance
             .iter()
-            .map(|occurrence| PathStep {
-                occurrence: StepRef::Occurrence(occurrence.clone()),
-                configuration: None,
-            })
+            .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence.clone())))
             .collect(),
     )
 }
