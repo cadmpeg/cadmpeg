@@ -82,15 +82,10 @@ pub fn members_of<O: MemberOrder>(keys: &[u32]) -> Members<Picked, O> {
 
 pub fn selections<O: MemberOrder>() -> Vec<Selection<O>> {
     vec![
+        Selection::new(Anchor::Input, Picks::Named(members_of(&[1]))),
         Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(members_of(&[1])),
-            native: None,
-        },
-        Selection {
-            at: Anchor::Current,
-            picks: Picks::Unread,
             native: Some(NativeSelections::try_from(vec!["Edge<1>".to_owned()]).unwrap()),
+            ..Selection::new(Anchor::Current, Picks::Unread)
         },
     ]
 }
@@ -107,10 +102,11 @@ pub fn source_mode() -> SourceMode {
         ),
     ]);
     SourceMode {
-        codec: crate::codec_id!("sldprt"),
-        method: NativeNameValue::Integers(vec![4]),
         native_options: options,
-        source_settings: NativeOptions::new(),
+        ..SourceMode::new(
+            crate::codec_id!("sldprt"),
+            NativeNameValue::Integers(vec![4]),
+        )
     }
 }
 
@@ -124,13 +120,9 @@ pub fn construction_inputs() -> Vec<ConstructionInput> {
             reference: Some(InputReference::Picks(selections().remove(0))),
             value: Some(ScalarDimension::Length(Dimension::Literal(length(5.0)))),
             reversed: Some(false),
+            ..ConstructionInput::new()
         },
-        ConstructionInput {
-            role: None,
-            reference: None,
-            value: None,
-            reversed: None,
-        },
+        ConstructionInput::new(),
     ]
 }
 
@@ -171,28 +163,21 @@ pub fn native_options() -> NativeOptions {
 
 pub fn feature_definitions() -> Vec<FeatureDefinition> {
     vec![
+        FeatureDefinition::new(FeatureOperation::Sketch(id("sketch", 1))),
         FeatureDefinition {
-            operation: FeatureOperation::Sketch(id("sketch", 1)),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-            assembly: None,
             refine: Some(false),
             fuzzy_tolerance: Some(FuzzyTolerance::Automatic),
+            ..FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude))
         },
         FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Hole),
             assembly: Some(AssemblyContext {
                 participants: BTreeMap::from([
                     (None, selections().remove(0)),
                     (Some(ContextEffect::Definitions), selections().remove(1)),
                 ]),
+                ..AssemblyContext::new()
             }),
-            refine: None,
-            fuzzy_tolerance: None,
+            ..FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Hole))
         },
     ]
 }
@@ -200,26 +185,14 @@ pub fn feature_definitions() -> Vec<FeatureDefinition> {
 pub fn features() -> Vec<Feature> {
     vec![
         Feature {
-            unstated: None,
-            id: feature(1),
             name: Some("Boss-Extrude1".to_owned()),
             suppressed: Some(Dimension::Parameter(id("parameter", 1))),
-            definition: feature_definitions().remove(1),
             placement: Some(frame()),
             component: Some(id("product-definition", 1)),
             driven_by: Some(Driver::Feature(feature(9))),
             native_ref: Some(crate::ids::Identity::new("sldprt:native:feature#1").unwrap()),
+            ..Feature::new(feature(1), feature_definitions().remove(1))
         },
-        Feature {
-            unstated: None,
-            id: feature(2),
-            name: None,
-            suppressed: None,
-            definition: feature_definitions().remove(0),
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: None,
-        },
+        Feature::new(feature(2), feature_definitions().remove(0)),
     ]
 }

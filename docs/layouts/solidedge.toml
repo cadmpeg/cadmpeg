@@ -1667,7 +1667,7 @@ kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
 section = "5.5"
 anchor = "A `CLSID_JDim` profile member stores its dimension kind byte at offset 8"
-size = 13
+size = 16
 
 [[record.gap]]
 offset = 0
@@ -1699,6 +1699,18 @@ offset = 12
 type = "u8"
 source = "spec"
 anchor = "| 12 | `u8` radial-difference flag"
+
+[[record.gap]]
+offset = 13
+size = 2
+note = "Header bytes between the radial-difference flag and the diameter form."
+
+[[record.field]]
+name = "diameter_form"
+offset = 15
+type = "u8"
+source = "spec"
+anchor = "| 15 | `u8` diameter form"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
@@ -7280,7 +7292,19 @@ note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
 offset = 0
-size = 96
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "fixed"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| unfold | 68 | `JMGetSMFaceLayerFaces` | the stationary face |"
+
+[[record.gap]]
+offset = 72
+size = 24
 note = "Other feature fields."
 
 [[record.field]]
@@ -7289,6 +7313,27 @@ offset = 96
 type = "u32"
 source = "spec"
 anchor = "| unfold | 96 | `JMGetSMBendLayerFaces` | the bends |"
+
+[[record]]
+name = "refold_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold.rs"
+section = "15.6"
+anchor = "`JMRefoldFunction`"
+size = 72
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "bends"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| refold | 68 | `JMGetSMBendLayerFaces` | the bends |"
 
 [[record]]
 name = "bend_proxy"
@@ -7499,7 +7544,19 @@ note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
 offset = 0
-size = 124
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "corner"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | the `CLSID_JMTopologyProxy` selection of the corner |"
+
+[[record.gap]]
+offset = 72
+size = 52
 note = "Other feature fields."
 
 [[record.field]]
@@ -10617,3 +10674,79 @@ offset = 408
 type = "u32"
 source = "spec"
 anchor = "point count `n`\n(`u32`) at offset 408"
+
+[[record]]
+name = "older_body_box_long"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/open_join.rs"
+section = "6.7"
+anchor = "The long form has 84 bytes"
+size = 84
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[12]"
+value = [0x00, 0x00, 0x00, 0x00, 0x88, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "12 bytes `00 00 00 00 88 00 00 0b 00 00 00 00`"
+
+[[record.field]]
+name = "low"
+offset = 12
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: least x, y and z"
+
+[[record.field]]
+name = "high"
+offset = 36
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: greatest x, y and z"
+
+[[record.field]]
+name = "suffix"
+offset = 60
+type = "bytes[24]"
+value = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "24 zero bytes follow the box"
+
+[[record]]
+name = "older_body_box_short"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/open_join.rs"
+section = "6.7"
+anchor = "The short form has 64 bytes"
+size = 64
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[12]"
+value = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "12 zero bytes come before the box"
+
+[[record.field]]
+name = "low"
+offset = 12
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: least x, y and z"
+
+[[record.field]]
+name = "high"
+offset = 36
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: greatest x, y and z"
+
+[[record.field]]
+name = "suffix"
+offset = 60
+type = "bytes[4]"
+value = [0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "four zero bytes follow it"

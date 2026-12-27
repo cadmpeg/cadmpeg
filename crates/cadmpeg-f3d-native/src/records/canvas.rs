@@ -2,7 +2,8 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use cadmpeg_core::decode::u64_from_index;
+use crate::bytes::skip_empty_prologue;
+use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::references::DesignClassTag;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -210,27 +211,24 @@ impl DesignCanvasPrologue {
         if bytes.len() != length || !matches!(bytes.last(), Some(0 | 1)) {
             return Err("geometry_prologue must match its layout and visibility Boolean".into());
         }
+        let first_flag_at = if layout.expanded() { 14 } else { 10 };
+        let mut view = View::over_retained(bytes);
+        let fields = skip_empty_prologue(&mut view)
+            .filter(|()| view.position() == first_flag_at)
+            .and_then(|()| bytes.get(first_flag_at..));
         let valid = match layout {
             DesignCanvasGeometryLayout::Legacy | DesignCanvasGeometryLayout::TypedLegacy => {
-                bytes[..12] == [0; 12]
+                fields.is_some_and(|fields| fields.starts_with(&[0, 0]))
             }
             DesignCanvasGeometryLayout::Transitional
             | DesignCanvasGeometryLayout::TypedTransitional => {
-                bytes[..10] == [0; 10] && bytes[10..13] == [1, 0, 0]
+                fields.is_some_and(|fields| fields.starts_with(&[1, 0, 0]))
             }
-            DesignCanvasGeometryLayout::Expanded
-            | DesignCanvasGeometryLayout::ExpandedPlaneless => {
-                bytes[..9] == [0; 9]
-                    && bytes[9..14] == [1, 0, 0, 0, 0]
-                    && matches!(bytes[14], 0 | 1)
-                    && bytes[15..18] == [0; 3]
-            }
-            _ => bytes[..10] == [0; 10] && matches!(bytes[10], 0 | 1) && bytes[11..14] == [0; 3],
+            _ => matches!(fields, Some([0 | 1, 0, 0, 0, ..])),
         };
         if !valid {
             return Err("geometry_prologue must contain its fixed bytes and Boolean flags".into());
         }
-        let first_flag_at = if layout.expanded() { 14 } else { 10 };
         Ok(Self {
             layout,
             first_flag: bytes[first_flag_at] != 0,

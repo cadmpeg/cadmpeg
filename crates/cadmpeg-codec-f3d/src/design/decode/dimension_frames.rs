@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse dimension recipe, locus, and annotation frames.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use crate::container::ContainerScan;
 use crate::design::construction_recipe_family_name_len;
@@ -24,7 +24,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     dimensions::{
@@ -1838,6 +1840,8 @@ pub(crate) fn decode_dimension_annotation_frames(
                 }
             }
         }
+        let mut registered = Vec::new();
+        let mut repeating = Vec::new();
         for (start, end) in registered_dimension_frames(scan, &entry.name)? {
             if decoded.get(&(stream, u64_from_index(start))) == Some(&false) {
                 continue;
@@ -1877,20 +1881,37 @@ pub(crate) fn decode_dimension_annotation_frames(
                             .copied(),
                     )
                 });
+            frame.id = design_record_id(
+                &entry.name,
+                ":design-dimension-annotation-frame#",
+                frame.byte_offset(),
+            );
             if repeats {
-                continue;
+                repeating.push(frame);
+            } else {
+                registered.push(frame);
             }
+        }
+        let with_own_circle = own_radius::RadialOwners {
+            stream,
+            owners,
+            parameters: &parameter_of_owner,
+            curves,
+        }
+        .with_own_circle(
+            out.iter()
+                .filter(|frame| native_stream(&frame.id) == Some(stream))
+                .chain(&registered)
+                .chain(&repeating),
+        );
+        repeating.retain(|frame| with_own_circle.contains(&frame.governing_owner_record_index));
+        for frame in registered.into_iter().chain(repeating) {
             // The type table names the record of the frame, so a `Position`
             // between the frame and its owner does not leave it assumed.
             if decoded
                 .insert((stream, frame.byte_offset()), false)
                 .is_none()
             {
-                frame.id = design_record_id(
-                    &entry.name,
-                    ":design-dimension-annotation-frame#",
-                    frame.byte_offset(),
-                );
                 out.push(frame);
             }
         }
@@ -1939,9 +1960,12 @@ fn registered_dimension_frames(
         .collect())
 }
 
+/// The offsets of the registered dimension frames of each stream that are not
+/// in `read` and whose parameter owner is not in `stated`.
 pub(crate) fn unread_dimension_frames(
     scan: &ContainerScan,
     read: &HashSet<(&str, u64)>,
+    stated: &HashSet<(&str, u32)>,
 ) -> Result<BTreeMap<String, Vec<u64>>, CodecError> {
     let mut unread = BTreeMap::<String, Vec<u64>>::new();
     for entry in scan
@@ -1955,9 +1979,12 @@ pub(crate) fn unread_dimension_frames(
             continue;
         }
         let bytes = scan.entry_bytes(&entry.name)?;
-        for (start, _) in frames {
+        for (start, end) in frames {
             let offset = u64_from_index(start);
-            if has_dimension_frame_head(bytes, start) && !read.contains(&(stream.as_str(), offset))
+            if has_dimension_frame_head(bytes, start)
+                && !read.contains(&(stream.as_str(), offset))
+                && frame_owner(bytes, start, end)
+                    .is_none_or(|owner| !stated.contains(&(stream.as_str(), owner)))
             {
                 unread.entry(stream.clone()).or_default().push(offset);
             }
@@ -1970,6 +1997,63 @@ fn has_dimension_frame_head(bytes: &[u8], start: usize) -> bool {
     bytes.get(start + 11..start + 19) == Some(&[0; 8])
         && bytes.get(start + 19) == Some(&1)
         && View::u32_le_at(bytes, start + 20).is_some_and(|count| (1..=64).contains(&count))
+}
+
+/// The parameter owner that the dimension frame at `start` names between its
+/// annotation payload and its return run, in either reference form.
+fn frame_owner(bytes: &[u8], start: usize, end: usize) -> Option<u32> {
+    let record_index = View::u32_le_at(bytes, start.checked_add(7)?)?;
+    let operands = start.checked_add(24)?;
+    let scan_end = end.checked_add(11)?.min(bytes.len());
+    let (paired, _) = paired_record(bytes.get(..scan_end)?, None, operands, record_index)
+        .filter(|(paired, _)| *paired < end)?;
+    let reaches_paired = |run_end: usize| {
+        bytes
+            .get(run_end..paired)
+            .is_some_and(|rest| rest.iter().all(|byte| *byte == 0))
+    };
+    sole((operands..paired).filter_map(|at| {
+        let marked = marked_record_reference(bytes, at)
+            .map(|owner| (owner, MARKED_REFERENCE_LEN))
+            .filter(|(_, len)| {
+                return_run_end(bytes, at + len, *len, |member| {
+                    marked_record_reference(bytes, member).is_some()
+                })
+                .is_some_and(reaches_paired)
+            });
+        let typed = || {
+            typed_local_reference(bytes, at)
+                .map(|(owner, _)| (owner, TYPED_LOCAL_REFERENCE_LEN))
+                .filter(|(_, len)| {
+                    return_run_end(bytes, at + len, *len, |member| {
+                        typed_local_reference(bytes, member).is_some()
+                    })
+                    .is_some_and(reaches_paired)
+                })
+        };
+        marked.or_else(typed).map(|(owner, _)| owner)
+    }))
+}
+
+const MARKED_REFERENCE_LEN: usize = 11;
+
+/// The end of the counted run at `at` of references of `reference_len` bytes.
+fn return_run_end(
+    bytes: &[u8],
+    at: usize,
+    reference_len: usize,
+    is_reference: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    if !(1..=64).contains(&count) {
+        return None;
+    }
+    let first = at.checked_add(4)?;
+    let end = first.checked_add(count.checked_mul(reference_len)?)?;
+    (first..end)
+        .step_by(reference_len)
+        .all(is_reference)
+        .then_some(end)
 }
 
 pub(super) fn annotation_property_block(
@@ -2906,6 +2990,7 @@ fn parse_dimension_locus_group(
     })
 }
 
+mod own_radius;
 pub(crate) mod typed;
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::mesh_tessellate_operand as operand;
 use crate::layout::mesh_tessellate_scope_prefix as prefix;
 use cadmpeg_core::decode::{bounded_count, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 const TAIL: [u8; 6] = [1, 1, 0, 0, 0, 0];
 

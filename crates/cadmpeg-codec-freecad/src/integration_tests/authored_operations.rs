@@ -10,7 +10,7 @@ const ANGLE_TOLERANCE: f64 = 1.0e-12;
 
 fn shape_occurrences(
     decoded: &cadmpeg_ir::DecodeResult,
-) -> Vec<crate::brep::topology_transfer::TopologyOccurrence> {
+) -> Vec<cadmpeg_brep::topology_transfer::TopologyOccurrence> {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     let namespace = decoded.ir().native.namespace_any("fcstd").unwrap();
