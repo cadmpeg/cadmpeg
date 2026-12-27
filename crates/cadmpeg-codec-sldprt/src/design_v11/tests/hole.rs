@@ -1856,7 +1856,13 @@ fn a_bare_length_without_a_document_unit_reads_alike_in_a_profile_and_a_thread()
     else {
         panic!("hole")
     };
-    let parameter = |name: &str| Dimension::Parameter(entries.owned(owner, name).unwrap().clone());
-    assert_eq!(bore(hole).diameter, Some(parameter("D1")));
-    assert_eq!(hole.extent, Some(Limit::Amount(parameter("D2"))));
+    let parameter = |name: &str| entries.owned(owner, name).unwrap().clone();
+    assert_eq!(
+        bore(hole).diameter,
+        Some(Dimension::Parameter(parameter("D1")))
+    );
+    assert_eq!(
+        hole.extent,
+        Some(Limit::Amount(Dimension::Parameter(parameter("D2"))))
+    );
 }

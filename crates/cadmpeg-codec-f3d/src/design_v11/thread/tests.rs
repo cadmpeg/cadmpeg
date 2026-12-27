@@ -599,10 +599,10 @@ fn add_helical_body(ir: &mut cadmpeg_ir::CadIr, key: &str, hand: Hand) -> cadmpe
     ));
     geometry
         .regions
-        .push(Region::new(region.clone(), body.clone(), vec![shell]));
+        .push(Region::new(region, body.clone(), vec![shell]));
     geometry
         .bodies
-        .push(Body::new(body.clone(), BodyKind::Solid, vec![region]));
+        .push(Body::new(body.clone(), BodyKind::Solid));
     body
 }
 

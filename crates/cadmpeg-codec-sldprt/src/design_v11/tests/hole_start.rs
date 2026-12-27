@@ -142,7 +142,7 @@ pub(super) fn project_hole_positioned<'a>(
     lane: crate::records::FeatureInputLane,
     persistent_faces: &'a [crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>],
     witnessed: crate::design_v11::Witnessed<'_>,
-    named: &str,
+    sketch: &str,
 ) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
     project_hole(
         ir,
@@ -152,7 +152,7 @@ pub(super) fn project_hole_positioned<'a>(
         witnessed,
         std::collections::HashMap::new(),
         Position::Bare,
-        named,
+        sketch,
     )
 }
 
@@ -604,7 +604,7 @@ fn hole_start_resolves_a_padded_principal_plane_record_through_the_plane_table()
             &ir,
             &native.feature_histories,
             lane.clone(),
-            &[],
+            named(&[]),
             witnessed(),
             plane_frames,
             Position::Unstated,
