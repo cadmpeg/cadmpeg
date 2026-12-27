@@ -940,16 +940,23 @@ pub(crate) fn decode_inline_non_plane_local_system_prefix(
     Ok(found)
 }
 
-/// Every reading of the three origin slots at `cursor`, and whether the search
-/// stopped at its bound.
+/// The readings of the three origin slots of one inline local system, each with
+/// the offset after it.
+#[derive(Default)]
+pub(crate) struct InlineOrigins {
+    pub(crate) readings: Vec<([f64; 3], usize)>,
+    /// The search stopped at its bound, so `readings` may miss some.
+    pub(crate) capped: bool,
+}
+
 pub(crate) fn decode_inline_non_plane_origin_prefix(
     ctx: &DecodeContext<'_>,
     body: &[u8],
     cursor: usize,
     carried: f64,
     cache: &ScalarCache,
-) -> Result<(Vec<([f64; 3], usize)>, bool), CodecError> {
-    let mut found = (Vec::new(), false);
+) -> Result<InlineOrigins, CodecError> {
+    let mut found = InlineOrigins::default();
     walk_inline_origin(
         ctx,
         body,
@@ -1140,17 +1147,17 @@ fn walk_inline_origin(
     cache: &ScalarCache,
     position: (usize, usize, f64),
     values: &mut [f64; 3],
-    found: &mut (Vec<([f64; 3], usize)>, bool),
+    found: &mut InlineOrigins,
 ) -> Result<(), CodecError> {
     let (slot, cursor, previous) = position;
 
     let _depth = ctx.enter_nested("creo inline origin depth")?;
-    if found.0.len() >= MAX_INLINE_ORIGIN_CANDIDATES {
-        found.1 = true;
+    if found.readings.len() >= MAX_INLINE_ORIGIN_CANDIDATES {
+        found.capped = true;
         return Ok(());
     }
     if slot == 3 {
-        found.0.push((*values, cursor));
+        found.readings.push((*values, cursor));
         return Ok(());
     }
     if let Some(token @ 0xe4..=0xe6) = body.get(cursor).copied() {

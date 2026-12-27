@@ -4587,15 +4587,15 @@ fn inline_readings(
     let mut frames = systems.explicit;
     if let Some(compact) = systems.compact.filter(|_| withheld_cone_end.is_none()) {
         let directions = compact.values.get();
-        let (origins, origins_capped) = scalar::decode_inline_non_plane_origin_prefix(
+        let origins = scalar::decode_inline_non_plane_origin_prefix(
             ctx,
             local,
             compact.cursor,
             directions[8],
             cache,
         )?;
-        capped |= origins_capped;
-        frames.extend(origins.into_iter().filter_map(|(origin, cursor)| {
+        capped |= origins.capped;
+        frames.extend(origins.readings.into_iter().filter_map(|(origin, cursor)| {
             let mut values = directions;
             values[9..12].copy_from_slice(&origin);
             Some(scalar::InlineLocalSystemFrame {
@@ -5432,18 +5432,10 @@ fn inline_surface_suffix_carrier(
     }
 }
 
-fn inline_vector_norm(vector: [f64; 3]) -> f64 {
-    vector
-        .into_iter()
-        .map(|component| component * component)
-        .sum::<f64>()
-        .sqrt()
-}
-
 fn orthonormal_inline_frame(slots: [f64; 12]) -> Option<([f64; 3], [f64; 3], f64)> {
     let [first, second, stored_axis, _] = local_system_lanes(slots);
-    let first_norm = inline_vector_norm(first);
-    let axis_norm = inline_vector_norm(stored_axis);
+    let first_norm = Vector3::from(first).norm();
+    let axis_norm = Vector3::from(stored_axis).norm();
     let frame = Transform::from_columns([first, second, stored_axis].map(Vector3::from))?;
     (frame.rigid_deviation() <= 2.0 * EPS_INLINE_FRAME).then_some(())?;
     Some((
@@ -5474,7 +5466,7 @@ fn inline_frame_directions(slots: [f64; 12]) -> Option<(usize, [f64; 3])> {
         return None;
     }
     reference_direction[axis_index] = 0.0;
-    let reference_norm = inline_vector_norm(reference_direction);
+    let reference_norm = Vector3::from(reference_direction).norm();
     (reference_norm.is_finite() && reference_norm > EPS_INLINE_WITNESS).then_some(())?;
     reference_direction = reference_direction.map(|value| value / reference_norm);
     Some((axis_index, reference_direction))

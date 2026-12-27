@@ -55,7 +55,7 @@ fn inline_origin_refuses_recursive_depth_before_absent_candidate() {
     let bytes = [0x18];
     let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         super::decode_inline_non_plane_origin_prefix(ctx, &bytes, 0, 0.0, &ScalarCache::default())
-            .map(|(origins, _)| origins.len())
+            .map(|origins| origins.readings.len())
     };
     assert_depth_refusal(&bytes, "creo inline origin depth", decode);
 }
