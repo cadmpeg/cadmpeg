@@ -132,7 +132,7 @@ impl Derivation<'_, '_, '_, '_, '_> {
     fn curve_tangent(&self, t: f64) -> Result<Option<Vector3>, Refusal> {
         if let Some(geometry) = self.solved {
             let sampler = self.sampler;
-            return finite_or_refusal(sampler.admission.within_work_slice(
+            return match finite_or_refusal(sampler.admission.within_work_slice(
                 sampler.work,
                 |admission| {
                     curve_derivative(
@@ -142,13 +142,12 @@ impl Derivation<'_, '_, '_, '_, '_> {
                         cadmpeg_ir::eval::CurveDerivative::First,
                     )
                 },
-            ))
-            .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get))
-            .map_err(|limit| {
-                Refusal::new(format!(
+            )) {
+                Ok(tangent) => Ok(tangent.map(cadmpeg_ir::units::FiniteVector3::get)),
+                Err(limit) => Err(Refusal::new(format!(
                     "an evaluation exceeded a resource limit: {limit:?}"
-                ))
-            });
+                ))),
+            };
         }
         let [low, high] = self.range;
         let step = (high - low) * DIFFERENCE_STEP;

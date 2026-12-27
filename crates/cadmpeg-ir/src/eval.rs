@@ -4914,7 +4914,7 @@ fn model_curve_point_by_id_inner(
                 &parameterization.pcurves[1],
                 parameter,
             );
-            tolerant_intersection_value(first, second, |point| point, tolerance)
+            tolerant_intersection_value(first, second, |point| *point, tolerance)
         }
         _ => {
             if let Some(cache) = curve.geometry.solved_cache() {
