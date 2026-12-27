@@ -16,6 +16,7 @@ use super::states::Scope;
 use super::stored::consumed::{PairBodies, ScopeBodies};
 use crate::history::feature_outputs::{UNBOUND_BINDING, UNBOUND_SLOTS};
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base;
 
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,9 @@ pub(super) enum Unbound {
     /// Each result body of a Base Feature, of which one or more are not
     /// current.
     Base(Vec<BodyId>),
+    /// The bodies of the changed slots of a derived base scope that no current
+    /// body has.
+    Derived(Vec<BodyId>),
 }
 
 /// The bodies of each feature of `scope` that `feature.output-body-unbound`
@@ -63,6 +67,8 @@ pub(super) fn unbound(
                     return None;
                 }
                 Unbound::Base(bodies)
+            } else if is_derived_base(parameters) && parameters.derived_base_source.is_none() {
+                Unbound::Derived(parameters.unbound_outputs.clone())
             } else {
                 Unbound::Slots(parameters.unbound_outputs.clone())
             };
@@ -106,10 +112,11 @@ impl StatedOutputs {
                 continue;
             };
             let states = states.get_or_insert_with(|| ScopeBodies::new(ctx, ir, scope));
-            let (Unbound::Slots(bodies) | Unbound::Base(bodies)) = unbound;
+            let (Unbound::Slots(bodies) | Unbound::Base(bodies) | Unbound::Derived(bodies)) =
+                unbound;
             let held = states.held_after(at, &bodies.iter().collect());
             let held = match unbound {
-                Unbound::Slots(_) if held > 0 => Stated::Slots(held),
+                Unbound::Slots(_) | Unbound::Derived(_) if held > 0 => Stated::Slots(held),
                 Unbound::Base(bodies) if held == bodies.len() => Stated::Base,
                 _ => continue,
             };

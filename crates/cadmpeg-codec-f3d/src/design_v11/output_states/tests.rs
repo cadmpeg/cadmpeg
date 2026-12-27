@@ -6,7 +6,9 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 use super::*;
 use crate::design::feature_project::paste_copy::tests::paste_scope;
 use crate::test_support::stored_states::{base, body, document, id};
+use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseSource;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::Located;
 
 fn slots(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
@@ -72,6 +74,9 @@ fn a_slot_whose_body_the_state_after_the_feature_holds_is_not_reported() {
         let left = noted(&held, unbound, &[], &[slots(feature, keys.len())]);
         assert_eq!(left, Vec::from_iter(expected), "{keys:?}");
     }
+    let unbound = Unbound::Derived(bodies(&["a", "c"]));
+    let left = noted(&held, unbound, &[], &[slots(feature, 2)]);
+    assert_eq!(left, [unstated(feature, 1)]);
     // A slot whose id is not known has no body in the states.
     let unbound = Unbound::Slots(bodies(&["a"]));
     let left = noted(&held, unbound, &[], &[slots(feature, 2)]);
@@ -184,6 +189,35 @@ fn the_records_give_the_unbound_slots_of_a_feature() {
     assert_eq!(found, bodies(&["a"]));
     extrude.history_inferred = true;
     assert!(read(extrude, &[], &[]).is_none());
+}
+
+#[test]
+fn the_records_give_the_consumed_bodies_of_a_derived_base() {
+    for kind in ["Derived Base Feature", "DerivedBaseFeature"] {
+        let mut derived = DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#11",
+            DesignFeatureKind::native(kind),
+            11,
+        )
+        .unwrap();
+        assert!(read(derived.clone(), &[], &[]).is_none());
+        derived.unbound_outputs = bodies(&["a"]);
+        let Some(Unbound::Derived(found)) = read(derived.clone(), &[], &[]) else {
+            panic!("expected the bodies")
+        };
+        assert_eq!(found, bodies(&["a"]));
+        let located = |value| Located { value, offset: 0 };
+        derived.derived_base_source = Some(DesignDerivedBaseSource {
+            parameter_body: located(1),
+            result_body: located(7),
+            owner_record: located(9),
+            source_body: located(2),
+            result_repeat_offset: 0,
+            snapshot: None,
+        });
+        let found = read(derived, &[], &[]);
+        assert!(matches!(found, Some(Unbound::Slots(_))));
+    }
 }
 
 #[test]
