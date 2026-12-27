@@ -411,6 +411,19 @@ fn transfers_a_second_composite_segment_from_its_display_value() {
     let result = crate::CreoCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("decode synthetic part");
+    let second_segment = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find(|item| {
+            matches!(
+                &item.definition,
+                PmiDefinition::GeometricTolerance { magnitude: Some(magnitude), .. }
+                    if (magnitude.get().value.get() - 0.3).abs() < MAGNITUDE_TOLERANCE
+            )
+        })
+        .expect("second segment");
     for (code, record) in [
         (
             crate::loss::CreoLossCode::PmiAttributeUnitAssumed,
@@ -418,7 +431,7 @@ fn transfers_a_second_composite_segment_from_its_display_value() {
         ),
         (
             crate::loss::CreoLossCode::PmiTextMagnitudeInferred,
-            "creo:annotation:pmi#3:1:segment2",
+            second_segment.id.as_str(),
         ),
     ] {
         assert!(result

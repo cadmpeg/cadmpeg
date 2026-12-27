@@ -301,7 +301,7 @@ pub(super) fn give_up_unread_tables(
 
 fn member_document(member: &Member) -> Option<String> {
     let kind = member.kind.extension()?;
-    (member.name == member.family_name).then(|| format!("{kind}:{}", member.name))
+    (member.name == member.family_name).then(|| format!("{}.{kind}", member.name))
 }
 
 const EPS_COMPONENT_FRAME: f64 = 1.0e-9;

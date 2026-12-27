@@ -120,7 +120,7 @@ fn component_rows_place_external_children_under_the_root() {
         loss_messages(&result, CreoLossCode::AssemblyComponentsExternal),
         [
             "Component occurrences reference external model files, which are not opened: \
-             PART_A.prt, SUBASM.asm"
+             BRACKET.prt, SUBASM.asm"
         ]
     );
     assert_eq!(
