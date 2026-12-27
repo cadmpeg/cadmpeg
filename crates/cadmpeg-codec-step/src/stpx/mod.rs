@@ -90,13 +90,17 @@ pub(crate) fn classify_stpx(bytes: &[u8]) -> DialectMatch {
         cadmpeg_core::nonblank_literal!("xml_schema_model"),
         model.to_owned(),
     );
-    if let Some(ns) = crate::encodings::matched_ap242_xml_namespace(bytes) {
+    if let Some((ns, version)) = crate::encodings::matched_ap242_xml_schema(bytes) {
         if let Ok(text) = std::str::from_utf8(ns) {
             declared.insert(
                 cadmpeg_core::nonblank_literal!("xml_root_namespace"),
                 text.to_owned(),
             );
         }
+        declared.insert(
+            cadmpeg_core::nonblank_literal!("xml_schema_version"),
+            version.to_owned(),
+        );
     }
     DialectMatch::admitted(dialect.id()).with_declared(declared)
 }
@@ -237,7 +241,7 @@ pub(crate) fn inspect(
 /// neutral `CadIr` product structure, placements, and external part references.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
-    _token: NativeToken,
+    token: NativeToken,
     root: View<'_>,
     opened: &OpenedExchange<'_>,
 ) -> Result<Decoded, CodecError> {
@@ -280,7 +284,7 @@ pub(crate) fn decode(
     });
 
     let mut ir = CadIr::empty();
-    let source_fidelity = SourceFidelity::new(source_digest);
+    let mut source_fidelity = SourceFidelity::new(source_digest);
 
     if ctx.container_only() {
         ir.source = Some(SourceMeta::classified(
@@ -701,6 +705,16 @@ pub(crate) fn decode(
         DialectLayers::of(matched),
         source_attributes,
     ));
+
+    resolve_external_part21_members(
+        ctx,
+        token,
+        &opened.package,
+        &mut ir,
+        &mut source_fidelity,
+        &mut body.losses,
+        &mut body.notes,
+    )?;
 
     let mut decoded = Decoded {
         ir,
@@ -1406,6 +1420,242 @@ fn make_document_attribute(
             "document_reference".to_owned(),
         )
     }
+}
+
+enum ResolvedMember {
+    Attached(ProductDefinitionId),
+    Unavailable(String),
+}
+
+fn prefix_identity_scope(id: &str, prefix: &str) -> Option<String> {
+    let (format, rest) = id.split_once(':')?;
+    let mut out = String::with_capacity(id.len() + prefix.len());
+    out.push_str(format);
+    out.push(':');
+    out.push_str(prefix);
+    out.push_str(rest);
+    Some(out)
+}
+
+fn resolve_external_part21_members(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    package: &Package<'_>,
+    ir: &mut CadIr,
+    source_fidelity: &mut SourceFidelity,
+    losses: &mut Vec<LossNote>,
+    notes: &mut Vec<String>,
+) -> Result<(), CodecError> {
+    let initial_def_count = ir.model.product_definitions.len();
+    let mut resolved_members: HashMap<String, ResolvedMember> = HashMap::new();
+
+    for def_idx in 0..initial_def_count {
+        let doc = match &ir.model.product_definitions[def_idx].storage {
+            Storage::External(doc) => doc.clone(),
+            Storage::Embedded | Storage::File { .. } => continue,
+        };
+        let Some(raw_path) = doc.path.as_ref().map(NonBlankString::as_str) else {
+            continue;
+        };
+        let view_def_id = ir.model.product_definitions[def_idx].id.clone();
+        let Package::Zip(zip) = package else {
+            losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                "AP242 XML external resource '{raw_path}' for '{view_def_id}' is unresolved: no package archive was supplied"
+            )));
+            continue;
+        };
+        let entry_name = match archive::resolve_package_member(zip, raw_path) {
+            Ok(name) => name,
+            Err(reason) => {
+                losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                    "AP242 XML external resource '{raw_path}' for '{view_def_id}' is unresolved: {reason}"
+                )));
+                continue;
+            }
+        };
+        match resolved_members.get(entry_name) {
+            Some(ResolvedMember::Attached(first_id)) => {
+                losses.push(StepLossCode::DecodeWarning.note(format!(
+                    "AP242 XML PartView '{view_def_id}' also references '{entry_name}', which was already resolved and attached to '{first_id}'; bodies are not duplicated"
+                )));
+                continue;
+            }
+            Some(ResolvedMember::Unavailable(reason)) => {
+                losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                    "AP242 XML external resource '{entry_name}' for '{view_def_id}' is unresolved: {reason}"
+                )));
+                continue;
+            }
+            None => {}
+        }
+
+        let member_view = match zip.archive.open(ctx, entry_name) {
+            Ok(view) => view,
+            Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
+            Err(err) => {
+                let reason = err.to_string();
+                losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                    "AP242 XML external resource '{entry_name}' for '{view_def_id}' could not be opened: {reason}"
+                )));
+                resolved_members.insert(entry_name.to_owned(), ResolvedMember::Unavailable(reason));
+                continue;
+            }
+        };
+        let member_bytes = member_view.window();
+        if let Err(err) = crate::dialect::refuse_alternate_encoding(member_bytes) {
+            let reason = err.to_string();
+            losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                "AP242 XML external resource '{entry_name}' for '{view_def_id}' is not a supported Part 21 exchange: {reason}"
+            )));
+            resolved_members.insert(entry_name.to_owned(), ResolvedMember::Unavailable(reason));
+            continue;
+        }
+        if !crate::encodings::starts_with_step_magic(member_bytes) {
+            let reason = "member is not a STEP Part 21 exchange".to_owned();
+            losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                "AP242 XML external resource '{entry_name}' for '{view_def_id}' is unresolved: {reason}"
+            )));
+            resolved_members.insert(entry_name.to_owned(), ResolvedMember::Unavailable(reason));
+            continue;
+        }
+        let (exchange, diagnostics) = match crate::parse::parse(member_bytes, ctx) {
+            Ok(parsed) => parsed,
+            Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
+            Err(err) => {
+                let reason = err.to_string();
+                losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                    "AP242 XML external resource '{entry_name}' for '{view_def_id}' failed to parse: {reason}"
+                )));
+                resolved_members.insert(entry_name.to_owned(), ResolvedMember::Unavailable(reason));
+                continue;
+            }
+        };
+        let mut part_decoded = match crate::reader::decode_exchange(
+            member_bytes,
+            exchange,
+            &diagnostics,
+            ctx,
+            token,
+            crate::reader::Packaging::Zip { root: entry_name },
+            Sha256Digest::digest(member_bytes),
+        ) {
+            Ok(decoded) => decoded,
+            Err(err @ CodecError::ResourceLimit(_)) => return Err(err),
+            Err(err) => {
+                let reason = err.to_string();
+                losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                    "AP242 XML external resource '{entry_name}' for '{view_def_id}' failed to decode: {reason}"
+                )));
+                resolved_members.insert(entry_name.to_owned(), ResolvedMember::Unavailable(reason));
+                continue;
+            }
+        };
+        part_decoded.ir.state_root_definition(
+            ctx,
+            document_definition_id(),
+            ExternalDocument::default(),
+        )?;
+        let Some(primary_idx) = part_decoded
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .position(ProductDefinition::is_root)
+            .or_else(|| (part_decoded.ir.model.product_definitions.len() == 1).then_some(0))
+        else {
+            let reason = "decoded Part 21 member has no root product definition".to_owned();
+            losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                "AP242 XML external resource '{entry_name}' for '{view_def_id}' is unresolved: {reason}"
+            )));
+            resolved_members.insert(entry_name.to_owned(), ResolvedMember::Unavailable(reason));
+            continue;
+        };
+        let primary_id = part_decoded.ir.model.product_definitions[primary_idx]
+            .id
+            .as_str()
+            .to_owned();
+        let file_key = view_def_id
+            .as_str()
+            .rsplit_once('#')
+            .map_or(view_def_id.as_str(), |(_, key)| key);
+        let member_prefix = format!("{file_key}@");
+        let stream_prefix = format!("{file_key}@");
+        let target_id = view_def_id.as_str().to_owned();
+        let move_id = |id: &str| {
+            if id == primary_id {
+                Some(target_id.clone())
+            } else {
+                prefix_identity_scope(id, &member_prefix)
+            }
+        };
+        let move_stream = |name: &str| Some(format!("{stream_prefix}{name}"));
+        let mut part_decoded = part_decoded.rescoped(ctx, &move_id, &move_stream)?;
+
+        let Some(moved_primary_idx) = part_decoded
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .position(|def| def.id == view_def_id)
+        else {
+            let reason = "rescoped Part 21 root product definition was lost".to_owned();
+            losses.push(StepLossCode::ContainerReferenceUnresolved.note(format!(
+                "AP242 XML external resource '{entry_name}' for '{view_def_id}' is unresolved: {reason}"
+            )));
+            resolved_members.insert(entry_name.to_owned(), ResolvedMember::Unavailable(reason));
+            continue;
+        };
+        let primary_def = part_decoded
+            .ir
+            .model
+            .product_definitions
+            .remove(moved_primary_idx);
+        let part_source = part_decoded.ir.source.take();
+        let part_file_key = part_source.as_ref().map(|_| &view_def_id);
+
+        let view_def = &mut ir.model.product_definitions[def_idx];
+        view_def.bodies.extend(primary_def.bodies);
+        view_def.occurrences.extend(primary_def.occurrences);
+        view_def.instance_bodies.extend(primary_def.instance_bodies);
+        if view_def.representations.is_none() {
+            view_def.representations = primary_def.representations;
+        }
+        if view_def.default_representation.is_none() {
+            view_def.default_representation = primary_def.default_representation;
+        }
+        if view_def.general_tolerance.is_none() {
+            view_def.general_tolerance = primary_def.general_tolerance;
+        }
+        match (&view_def.units, &primary_def.units) {
+            (None, Some(part_units)) => view_def.units = Some(part_units.clone()),
+            (Some(view_units), Some(part_units)) if view_units.length != part_units.length => {
+                losses.push(StepLossCode::ConflictingRepresentationUnits.note(format!(
+                    "AP242 XML PartView '{view_def_id}' declares length unit {:?} while linked Part 21 member '{entry_name}' declares {:?}",
+                    view_units.length, part_units.length
+                )));
+            }
+            _ => {}
+        }
+        for (key, value) in primary_def.bom_properties {
+            view_def.bom_properties.entry(key).or_insert(value);
+        }
+        view_def.storage = match part_source {
+            Some(source) => Storage::File {
+                document: doc,
+                source: Some(source),
+            },
+            None => Storage::Embedded,
+        };
+
+        let part_body = part_decoded.append_to(ir, source_fidelity, part_file_key)?;
+        losses.extend(part_body.losses);
+        notes.push(format!(
+            "resolved external Part 21 member '{entry_name}' for '{view_def_id}'"
+        ));
+        resolved_members.insert(entry_name.to_owned(), ResolvedMember::Attached(view_def_id));
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

@@ -725,24 +725,11 @@ pub(crate) fn prototype_topology_rows(
     positional_rows: &[CurveTopologyRow],
     face_ids: &BTreeSet<u32>,
 ) -> Vec<CurveTopologyRow> {
-    let mut prototype_counts = BTreeMap::<u32, usize>::new();
-    for prototype in prototypes {
-        match prototype_counts.entry(prototype.id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
-    let mut topology_counts = BTreeMap::<u32, usize>::new();
-    for topology in prototype_topology {
-        match topology_counts.entry(topology.curve_id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
+    let unique_prototypes =
+        cadmpeg_core::decode::unique_keys(prototypes.iter().map(|prototype| prototype.id));
+    let unique_topology = cadmpeg_core::decode::unique_keys(
+        prototype_topology.iter().map(|topology| topology.curve_id),
+    );
     let mut positional_ids = BTreeSet::new();
     for row in positional_rows {
         positional_ids.insert(row.id);
@@ -759,8 +746,8 @@ pub(crate) fn prototype_topology_rows(
     let mut rows = Vec::new();
     for topology in prototype_topology {
         if positional_ids.contains(&topology.curve_id)
-            || prototype_counts.get(&topology.curve_id) != Some(&1)
-            || topology_counts.get(&topology.curve_id) != Some(&1)
+            || !unique_prototypes.contains(&topology.curve_id)
+            || !unique_topology.contains(&topology.curve_id)
             || !referenced_ids.contains(&topology.curve_id)
             || !topology
                 .faces
@@ -6907,7 +6894,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
             }
         }
         let mut neighbors = HashMap::<u32, Option<CurveTopologyRow>>::new();
-        let mut incoming = BTreeMap::<(NonZeroU32, u32), usize>::new();
+        let mut incoming = BTreeMap::<(NonZeroU32, u32), Option<()>>::new();
         let mut starts = std::collections::BTreeSet::new();
         let mut first_new = 0;
         loop {
@@ -6924,9 +6911,11 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                 };
                 for side in 0..2 {
                     if let Some(face) = topology.faces[side] {
-                        *incoming
-                            .entry((face, topology.next_edges[side]))
-                            .or_default() += 1;
+                        cadmpeg_core::decode::insert_unique(
+                            &mut incoming,
+                            (face, topology.next_edges[side]),
+                            (),
+                        );
                     }
                 }
                 cadmpeg_core::decode::insert_unique(&mut neighbors, topology.id, topology);
@@ -7135,7 +7124,7 @@ fn framed_segment_with_topology(
     namespace_start: usize,
     (start, end): (usize, usize),
     neighbors: &HashMap<u32, Option<CurveTopologyRow>>,
-    incoming: &BTreeMap<(NonZeroU32, u32), usize>,
+    incoming: &BTreeMap<(NonZeroU32, u32), Option<()>>,
 ) -> Option<FramedRow> {
     let segment = payload.get(start..end)?;
     let prefix = topology_prefix_fields(segment, 0)?;
@@ -7168,7 +7157,7 @@ fn framed_segment_with_topology(
                     .get(&target)
                     .and_then(Option::as_ref)
                     .is_some_and(|row| row.faces.contains(&Some(face)));
-                unique_target && incoming.get(&(face, prefix.id)) == Some(&1)
+                unique_target && incoming.get(&(face, prefix.id)) == Some(&Some(()))
             });
             if valid {
                 matching.push(FramedRow {
@@ -7747,7 +7736,9 @@ fn two_chart_mode_sample_count(
     let mut token_count = 0usize;
     let mut angle = false;
     while cursor < body.len() {
-        angle |= scalar::sweep::angle(*body.get(cursor)?).is_some_and(|_| body[cursor] != 0x12);
+        let head = *body.get(cursor)?;
+        angle |=
+            scalar::sweep::angle(head).is_some_and(|_| head != 0x12) || matches!(head, 0xec | 0xee);
         let (value, repeat, end) =
             two_chart_scalar_run(body, cursor, slots, previous, cache, mode)?;
         slots = slots.checked_add(repeat)?;
@@ -8541,18 +8532,11 @@ pub(crate) fn fc05_cylinder_cap_pairs(
     for row in crate::identity::uniquely_identified_rows(topology, |row| row.id) {
         faces.insert(row.id, row.faces);
     }
-    let mut circle_counts = BTreeMap::<u32, usize>::new();
-    for circle in circles {
-        match circle_counts.entry(circle.curve_id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
+    let unique_circles =
+        cadmpeg_core::decode::unique_keys(circles.iter().map(|circle| circle.curve_id));
     let mut groups = BTreeMap::<u32, Vec<(&Fc05Circle, u32, f64)>>::new();
     for circle in circles {
-        if circle_counts.get(&circle.curve_id) != Some(&1) {
+        if !unique_circles.contains(&circle.curve_id) {
             continue;
         }
         let Some(adjacent) = faces.get(&circle.curve_id) else {
@@ -8751,27 +8735,15 @@ pub(crate) fn bind_prototype_pcurves(
     pcurves: &[PrototypePcurveEndpoints],
     topology: &[CurvePrototypeTopology],
 ) -> Vec<BoundPrototypePcurve> {
-    let mut pcurve_counts = BTreeMap::new();
-    for pcurve in pcurves {
-        let count = match pcurve_counts.entry(pcurve.curve_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0usize),
-        };
-        *count += 1;
-    }
-    let mut topology_counts = BTreeMap::new();
-    for row in topology {
-        let count = match topology_counts.entry(row.curve_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0usize),
-        };
-        *count += 1;
-    }
+    let unique_pcurves =
+        cadmpeg_core::decode::unique_keys(pcurves.iter().map(|pcurve| pcurve.curve_id));
+    let unique_topology =
+        cadmpeg_core::decode::unique_keys(topology.iter().map(|row| row.curve_id));
     let mut result = Vec::new();
     for pcurve in pcurves
         .iter()
-        .filter(|pcurve| pcurve_counts.get(&pcurve.curve_id) == Some(&1))
-        .filter(|pcurve| topology_counts.get(&pcurve.curve_id) == Some(&1))
+        .filter(|pcurve| unique_pcurves.contains(&pcurve.curve_id))
+        .filter(|pcurve| unique_topology.contains(&pcurve.curve_id))
     {
         let topology = topology
             .iter()

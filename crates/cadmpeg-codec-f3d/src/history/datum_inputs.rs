@@ -17,6 +17,7 @@ use crate::design::decode::operands::datum_inputs::{
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::dimensions::reference_lanes;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -29,7 +30,7 @@ use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
 
@@ -234,8 +235,8 @@ pub(crate) fn bind(
 struct Surroundings<'a> {
     topology: &'a AsmHistoricalTopology,
     boundaries: BoundaryEdges,
-    edge_faces: HashMap<i64, BTreeSet<i64>>,
-    vertex_faces: HashMap<i64, BTreeSet<i64>>,
+    edge_faces: FastMap<i64, Vec<i64>>,
+    vertex_faces: FastMap<i64, Vec<i64>>,
     ends: EdgeEndpoints,
     vertices: VertexPositions,
 }
@@ -244,15 +245,23 @@ impl<'a> Surroundings<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let boundaries = BoundaryEdges::new(topology);
         let ends = endpoint_index(topology);
-        let mut edge_faces = HashMap::<i64, BTreeSet<i64>>::new();
-        let mut vertex_faces = HashMap::<i64, BTreeSet<i64>>::new();
+        let mut edge_faces = FastMap::<i64, Vec<i64>>::default();
+        let mut vertex_faces = FastMap::<i64, Vec<i64>>::default();
         for (face, edges) in boundaries.iter() {
             for edge in edges {
-                edge_faces.entry(*edge).or_default().insert(face);
+                edge_faces.entry(*edge).or_default().push(face);
                 for vertex in ends.get(edge).copied().flatten().into_iter().flatten() {
-                    vertex_faces.entry(vertex).or_default().insert(face);
+                    vertex_faces.entry(vertex).or_default().push(face);
                 }
             }
+        }
+        for faces in edge_faces.values_mut() {
+            faces.sort_unstable();
+            faces.dedup();
+        }
+        for faces in vertex_faces.values_mut() {
+            faces.sort_unstable();
+            faces.dedup();
         }
         Self {
             topology,
@@ -285,7 +294,7 @@ impl<'a> Surroundings<'a> {
                     .flat_map(|reference| &reference.candidate_faces)
                     .filter_map(|face| stable_ref(face.as_str()))
                     .filter(|face| self.boundaries.contains(*face))
-                    .collect::<BTreeSet<_>>()
+                    .collect::<FastSet<_>>()
             })
             .collect::<Vec<_>>();
         let (kind, named, neighbors) = match recipe.kind {
@@ -341,8 +350,8 @@ impl<'a> Surroundings<'a> {
             .map(|slot| (kind, slot, true)))
     }
 
-    fn edges(&self, lanes: &[BTreeSet<i64>]) -> BTreeSet<i64> {
-        let named = lanes.iter().flatten().copied().collect::<BTreeSet<_>>();
+    fn edges(&self, lanes: &[FastSet<i64>]) -> FastSet<i64> {
+        let named = lanes.iter().flatten().copied().collect::<FastSet<_>>();
         named
             .iter()
             .filter_map(|face| self.boundaries.get(*face))
@@ -351,27 +360,31 @@ impl<'a> Surroundings<'a> {
             .filter(|edge| {
                 self.edge_faces
                     .get(edge)
-                    .is_some_and(|faces| faces.is_subset(&named))
+                    .is_some_and(|faces| faces.iter().all(|face| named.contains(face)))
             })
             .collect()
     }
 
-    fn vertices(&self, lanes: &[BTreeSet<i64>]) -> BTreeSet<i64> {
+    fn vertices(&self, lanes: &[FastSet<i64>]) -> FastSet<i64> {
         let lanes = lanes
             .iter()
             .filter(|lane| !lane.is_empty())
             .collect::<Vec<_>>();
         if lanes.is_empty() {
-            return BTreeSet::new();
+            return FastSet::default();
         }
         self.vertex_faces
             .iter()
-            .filter(|(_, faces)| lanes.iter().all(|lane| !lane.is_disjoint(faces)))
+            .filter(|(_, faces)| {
+                lanes
+                    .iter()
+                    .all(|lane| faces.iter().any(|face| lane.contains(face)))
+            })
             .map(|(vertex, _)| *vertex)
             .collect()
     }
 
-    fn around(&self, kind: DesignDatumEntityKind, slot: i64) -> BTreeSet<i64> {
+    fn around(&self, kind: DesignDatumEntityKind, slot: i64) -> FastSet<i64> {
         let at_edge = |edge: &i64| self.edge_faces.get(edge).into_iter().flatten().copied();
         let at_vertex = |vertex: i64| {
             self.vertex_faces

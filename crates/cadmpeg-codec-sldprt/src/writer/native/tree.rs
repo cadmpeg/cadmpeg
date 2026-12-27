@@ -8,9 +8,13 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 
 use super::archive::{Archive, ClassMap};
 use super::block::{
-    block, block_close, block_open, body_head, named, Schema, Tail, ADDED_FOLDER_TAIL, TAIL,
+    block, block_close, block_open, body_head, body_head_end, mark_record, named, node, Schema,
+    Tail, ADDED_FOLDER_TAIL, TAIL,
 };
-use super::{ids, Body, Facts, Feature, Numbering, PLANE_HALF_EXTENT, TIME_STAMP};
+use super::nodes::{self, Node};
+use super::sketch::{relation, settings, sketch_end, Operand, PlaneUse};
+use super::{Body, Facts, Feature, PLANE_HALF_EXTENT, TIME_STAMP};
+use crate::records::SketchRelationKind;
 
 /// The sketch-record attribute block of the origin point: `ff ff`, a u16,
 /// a byte, eight `ff` bytes and f32 `-1`.
@@ -18,10 +22,6 @@ const ORIGIN_ATTRIBUTE: [u8; 17] = [
     0xff, 0xff, 0x1f, 0x00, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x80,
     0xbf,
 ];
-
-const FIXED_RELATION: u32 = 17;
-
-const NO_CONTOUR_GROUPS: u32 = 100_000;
 
 /// The block tail of a stored body: created in the part's version, kind `3`
 /// and +60 `0`.
@@ -34,7 +34,7 @@ const BASE_BODY_TAIL: Tail = Tail {
     ..TAIL
 };
 
-const DEFAULT_TREE_OBJECTS: usize = 19;
+const BASE_BODY_MARK_X: u32 = 10;
 
 const PLANE_WORD: u32 = 5;
 
@@ -46,69 +46,23 @@ pub(super) fn resolved_features(
     let count = config.count();
     let mut archive = Archive::continuing(config);
     let comments = Tail { word64: 0, ..TAIL };
-    plain_folder(
-        &mut archive,
-        "moCommentsFolder_c",
-        "Comments",
-        ids::COMMENTS,
-        comments,
-    );
+    folder(&mut archive, &nodes::COMMENTS, comments);
     favorites(&mut archive);
     history(&mut archive, facts.features);
     selection_sets(&mut archive);
-    plain_folder(
-        &mut archive,
-        "moSensorFolder_c",
-        "Sensors",
-        ids::SENSORS,
-        TAIL,
-    );
-    plain_folder(
-        &mut archive,
-        "moDocsFolder_c",
-        "Design Binder",
-        ids::DESIGN_BINDER,
-        TAIL,
-    );
-    annotations(&mut archive, &facts.numbering);
-    plain_folder(
-        &mut archive,
-        "moInkMarkupFolder_c",
-        "Markups",
-        facts.numbering.markups,
-        ADDED_FOLDER_TAIL,
-    );
-    plain_folder(
-        &mut archive,
-        "moSurfaceBodyFolder_c",
-        "Surface Bodies",
-        ids::SURFACE_BODIES,
-        TAIL,
-    );
+    folder(&mut archive, &nodes::SENSORS, TAIL);
+    folder(&mut archive, &nodes::DESIGN_BINDER, TAIL);
+    let numbered = facts.numbering.nodes();
+    let [notes, notes_end, markups] = &numbered;
+    annotations(&mut archive, notes, notes_end);
+    folder(&mut archive, markups, ADDED_FOLDER_TAIL);
+    folder(&mut archive, &nodes::SURFACE_BODIES, TAIL);
     archive.zeros(12);
-    plain_folder(
-        &mut archive,
-        "moSolidBodyFolder_c",
-        "Solid Bodies",
-        ids::SOLID_BODIES,
-        TAIL,
-    );
+    folder(&mut archive, &nodes::SOLID_BODIES, TAIL);
     archive.zeros(12);
     archive.reference(part.environment);
-    plain_folder(
-        &mut archive,
-        "moEqnFolder_c",
-        "Equations",
-        ids::EQUATIONS,
-        TAIL,
-    );
-    plain_folder(
-        &mut archive,
-        "moMaterialFolder_c",
-        super::MATERIAL_NAME,
-        ids::MATERIAL,
-        TAIL,
-    );
+    folder(&mut archive, &nodes::EQUATIONS, TAIL);
+    folder(&mut archive, &nodes::MATERIAL, TAIL);
     archive.cstring("");
     archive.u32(0);
     for plane in Plane::ALL {
@@ -122,10 +76,10 @@ pub(super) fn resolved_features(
     // The tree numbers the sketches' from one past the last body identifier
     // it writes, and from `102` in a part with no body, so each also differs
     // from every body identifier it writes.
-    let body_ids = archive.count32(facts.bodies.len().max(1), "body count");
+    let body_ids = archive.count(facts.bodies.len().max(1), "body count");
     let mut plane_reference = match super::config::FIRST_BODY_ID.checked_add(body_ids) {
         Some(id) => id,
-        None => archive.count32(usize::MAX, "object identifier"),
+        None => archive.count(usize::MAX, "object identifier"),
     };
     let mut profiles = Vec::new();
     for feature in facts.features {
@@ -154,10 +108,11 @@ pub(super) fn resolved_features(
         base_body(&mut archive, body, component);
     }
     // The u16 after the map count is the top-level object count minus two.
-    let tops = archive.count16(
-        DEFAULT_TREE_OBJECTS - 2 + facts.features.len() + facts.bodies.len(),
-        "top-level object count",
-    );
+    let objects = nodes::at_top_level(nodes::DEFAULT.iter().chain(&numbered))
+        + Plane::ALL.len()
+        + facts.features.len()
+        + facts.bodies.len();
+    let tops: u16 = archive.count(objects - 2, "top-level object count");
     let (objects, _) = archive.finish()?;
     let mut stream = count.to_le_bytes().to_vec();
     stream.extend_from_slice(&tops.to_le_bytes());
@@ -171,24 +126,16 @@ pub(super) struct PartRefs {
     pub(super) bodies: Vec<u32>,
 }
 
-/// A folder of `class` named `name`: its named head, its block and the
-/// folder's u32 `0`.
-fn plain_folder(archive: &mut Archive, class: &'static str, name: &str, id: u32, tail: Tail) {
-    archive.object(class);
-    named(archive, Some(name), Schema::Plain, id);
+/// The folder of `node`: its named head, its block and the folder's u32 `0`.
+fn folder(archive: &mut Archive, of: &Node, tail: Tail) {
+    node(archive, of, Schema::Plain);
     block(archive, tail);
     archive.u32(0);
 }
 
 /// `moFavoriteFolder_c`: the folder and u32 `0`, u32 `1`.
 fn favorites(archive: &mut Archive) {
-    plain_folder(
-        archive,
-        "moFavoriteFolder_c",
-        "Favorites",
-        ids::FAVORITES,
-        TAIL,
-    );
+    folder(archive, &nodes::FAVORITES, TAIL);
     archive.u32(0);
     archive.u32(1);
 }
@@ -201,8 +148,8 @@ const HISTORY_ITEM_WORDS: [u32; 4] = [1, 0x4000_0000, u32::MAX, 0];
 /// [`HISTORY_ITEM_WORDS`], an empty `CString` and a `moCompFeature_c` naming
 /// the feature by its object identifier.
 fn history(archive: &mut Archive, features: &[Feature]) {
-    plain_folder(archive, "moHistoryFolder_c", "History", ids::HISTORY, TAIL);
-    let count = archive.count16(features.len(), "history item count");
+    folder(archive, &nodes::HISTORY, TAIL);
+    let count = archive.count(features.len(), "history item count");
     archive.u16(count);
     for feature in features {
         archive.object("moHistoryFeatItemData_c");
@@ -218,43 +165,22 @@ fn history(archive: &mut Archive, features: &[Feature]) {
 
 /// `moSelectionSetFolder_c`: the folder, u16 `0` and u32 `1`.
 fn selection_sets(archive: &mut Archive) {
-    plain_folder(
-        archive,
-        "moSelectionSetFolder_c",
-        "Selection Sets",
-        ids::SELECTION_SETS,
-        ADDED_FOLDER_TAIL,
-    );
+    folder(archive, &nodes::SELECTION_SETS, ADDED_FOLDER_TAIL);
     archive.u16(0);
     archive.u32(1);
 }
 
-fn annotations(archive: &mut Archive, numbering: &Numbering) {
-    archive.object("moDetailCabinet_c");
-    named(
-        archive,
-        Some("Annotations"),
-        Schema::Plain,
-        ids::ANNOTATIONS,
-    );
+fn annotations(archive: &mut Archive, notes: &Node, notes_end: &Node) {
+    node(archive, &nodes::ANNOTATIONS, Schema::Plain);
     block_open(archive, 2);
-    let notes = archive.object("moNotesAreaFtrFolder_c");
-    named(archive, Some("Notes"), Schema::Plain, numbering.notes);
+    let area = node(archive, notes, Schema::Plain);
     block(archive, ADDED_FOLDER_TAIL);
     archive.u32(0);
-    archive.object("moNotesAreaFtrFolder_c");
-    named(
-        archive,
-        Some("Notes1___EndTag___"),
-        Schema::Plain,
-        numbering.notes_end,
-    );
-    block(archive, ADDED_FOLDER_TAIL);
-    archive.u32(0);
-    archive.reference(notes);
+    folder(archive, notes_end, ADDED_FOLDER_TAIL);
+    archive.reference(area);
     archive.zeros(8);
     archive.u32s(&[1, 1, 1, 0, 1, 1]);
-    archive.reference(notes);
+    archive.reference(area);
     block_close(archive, Tail { word64: 0, ..TAIL });
     archive.u16(0);
     archive.f64(1.0);
@@ -282,19 +208,11 @@ impl Plane {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(super) const fn node(self) -> Node {
         match self {
-            Self::Front => "Front Plane",
-            Self::Top => "Top Plane",
-            Self::Right => "Right Plane",
-        }
-    }
-
-    pub(super) fn tree_id(self) -> u32 {
-        match self {
-            Self::Front => ids::FRONT_PLANE,
-            Self::Top => ids::TOP_PLANE,
-            Self::Right => ids::RIGHT_PLANE,
+            Self::Front => nodes::FRONT_PLANE,
+            Self::Top => nodes::TOP_PLANE,
+            Self::Right => nodes::RIGHT_PLANE,
         }
     }
 
@@ -330,15 +248,10 @@ impl Plane {
 /// `moRefPlane_c`: the feature, its body head and the plane's own bytes
 /// (§2.3).
 fn reference_plane(archive: &mut Archive, plane: Plane) {
-    archive.object("moRefPlane_c");
-    named(
-        archive,
-        Some(plane.name()),
-        Schema::Geometric,
-        plane.tree_id(),
-    );
+    node(archive, &plane.node(), Schema::Geometric);
     block(archive, Tail { word64: 0, ..TAIL });
-    body_head(archive, None, &[]);
+    body_head(archive, None, &[], [0; 3]);
+    body_head_end(archive);
     archive.zeros(6);
     archive.u32(0);
     archive.zeros(44);
@@ -381,8 +294,7 @@ fn plane_data(archive: &mut Archive, plane: Plane) {
 /// of one point with a fixed relation, ending with its plane, the Front
 /// plane, as a `moCompRefPlane_c`.
 fn origin(archive: &mut Archive) {
-    archive.object("moOriginProfileFeature_c");
-    named(archive, Some("Origin"), Schema::Geometric, ids::ORIGIN);
+    node(archive, &nodes::ORIGIN, Schema::Geometric);
     block(archive, Tail { word64: 0, ..TAIL });
     archive.zeros(10);
     archive.object("sgSketch");
@@ -396,17 +308,11 @@ fn origin(archive: &mut Archive) {
     archive.zeros(36);
     archive.zeros(6);
     archive.u16(1);
-    archive.zeros(8);
-    archive.u32(u32::MAX);
-    archive.zeros(16);
-    archive.u32(FIXED_RELATION);
-    archive.u32(2);
-    archive.u16(0);
-    archive.u32(0xfffe);
-    archive.object("sgPointHandle");
-    archive.u16(0);
-    archive.u32(u32::MAX);
-    archive.u32(0);
+    relation(
+        archive,
+        SketchRelationKind::Fixed.native_code(),
+        &[Operand::Point(0)],
+    );
     archive.zeros(14);
     archive.object("suObList");
     archive.u16(0);
@@ -414,24 +320,10 @@ fn origin(archive: &mut Archive) {
     archive.u16(0);
     archive.u16(0);
     archive.zeros(4);
-    archive.zeros(76);
-    archive.cstring("");
-    archive.zeros(42);
-    archive.u32(1);
-    archive.u32(0);
-    archive.u32(0);
-    archive.zeros(24);
+    settings(archive, 1, 0);
     archive.null();
     archive.zeros(38);
-    archive.u32(3);
-    archive.u8(1);
-    archive.u32(0);
-    archive.u16(0);
-    archive.u32(0);
-    archive.u32(NO_CONTOUR_GROUPS);
-    archive.u16(0);
-    archive.null();
-    origin_plane(archive);
+    sketch_end(archive, Plane::Front, PlaneUse::Origin);
 }
 
 /// The origin point's sketch record (§2 point records).
@@ -469,31 +361,6 @@ fn origin_point(archive: &mut Archive) {
 /// Every user sketch's identifier exceeds it (sldprt.md §2.3, EV-16).
 pub(super) const ORIGIN_PLANE_REFERENCE: u32 = super::config::FIRST_BODY_ID;
 
-/// The origin sketch's plane: a `moCompRefPlane_c` naming the Front plane by
-/// its identifier, with the identity frame and the trailer of the native
-/// origin sketches: three zero bytes, u32 `4`, i32 `-7`, u32 `0`,
-/// [`ORIGIN_PLANE_REFERENCE`], u32 `0` and no hops.
-fn origin_plane(archive: &mut Archive) {
-    archive.object("moCompRefPlane_c");
-    unit_component(archive, 0);
-    archive.u32(ids::FRONT_PLANE);
-    archive.u32(TIME_STAMP);
-    archive.u16(0);
-    archive.u16(3);
-    archive.u16(0);
-    archive.u8(0);
-    archive.f64s(&[0.0, 0.0, 0.0, 1.0]);
-    archive.zeros(3);
-    archive.u32(4);
-    archive.i32(-7);
-    archive.u32(0);
-    archive.u32(ORIGIN_PLANE_REFERENCE);
-    archive.u32(0);
-    archive.u16(0);
-    archive.u16(0);
-    archive.zeros(4);
-}
-
 /// A `moUnitComponent_c` in its long form (§2.3): u16 `2`, the flag word,
 /// 39 bytes (the body identifier twice at +3 and +7 when `body` is not
 /// zero), sixteen `ff` bytes and twenty zero bytes.
@@ -518,20 +385,9 @@ fn base_body(archive: &mut Archive, body: &Body, component: u32) {
     archive.object("moBaseBody_c");
     named(archive, Some(&body.name), Schema::Plain, body.feature_id);
     block(archive, BASE_BODY_TAIL);
-    body_head(archive, Some(std::slice::from_ref(&component)), &[body.id]);
-    archive.object("moPMarkRecord_c");
-    archive.u32(10);
-    archive.u32(0);
-    archive.u32(0);
-    archive.zeros(8);
-    archive.u32s(&[0, 0, 0, 0]);
-    archive.u32(0);
-    archive.u32(0);
-    archive.u32(0);
-    archive.u32(1);
-    archive.u32(body.id);
-    archive.cstring(&body.guid);
-    archive.zeros(14);
+    body_head(archive, Some(&[component]), &[body.id], [0; 3]);
+    body_head_end(archive);
+    mark_record(archive, BASE_BODY_MARK_X, Some(body));
     archive.cstring("");
     archive.u32(1);
     archive.cstring(&body.name);
