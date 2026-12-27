@@ -160,17 +160,12 @@ fn a_boundary_use_holds_only_the_points_of_its_own_part() {
             .unwrap(),
         )),
     );
-    let round = arc("round", (0.0, 0.0), 10.0, [0.0, 0.1]);
-    let past = |angle: f64| Point2::new(10.0 * angle.cos(), 10.0 * angle.sin());
     for (curve, range, point, held) in [
         (&whole, [0.5, 1.0], Point2::new(2.0, 0.0), false),
         (&whole, [0.0, 0.5], Point2::new(2.0, 0.0), true),
         (&whole, [0.5, 1.0], Point2::new(5.0 - 5.0e-7, 0.0), true),
         (&spline, [0.5, 1.0], Point2::new(2.0, 0.0), false),
         (&spline, [0.0, 0.5], Point2::new(2.0, 0.0), true),
-        (&round, [0.0, 0.1], past(0.1 + 0.5e-7), true),
-        (&round, [0.0, 0.1], past(-0.5e-7), true),
-        (&round, [0.0, 0.05], past(0.05 + 3.0e-7), false),
     ] {
         assert_eq!(
             super::super::point_on_profile_boundary_use(
@@ -182,6 +177,28 @@ fn a_boundary_use_holds_only_the_points_of_its_own_part() {
             held,
             "{} {range:?} {point:?}",
             curve.id()
+        );
+    }
+}
+
+#[test]
+fn an_arc_use_holds_the_points_past_its_ends_within_the_tolerance() {
+    let round = arc("round", (0.0, 0.0), 10.0, [0.0, 0.1]);
+    let past = |angle: f64| Point2::new(10.0 * angle.cos(), 10.0 * angle.sin());
+    for (range, point, held) in [
+        ([0.0, 0.1], past(0.1 + 0.5e-7), true),
+        ([0.0, 0.1], past(-0.5e-7), true),
+        ([0.0, 0.05], past(0.05 + 3.0e-7), false),
+    ] {
+        assert_eq!(
+            super::super::point_on_profile_boundary_use(
+                point,
+                &forward_boundary_use(round.id().clone(), range),
+                &round,
+                TOLERANCE,
+            ),
+            held,
+            "{range:?} {point:?}"
         );
     }
 }
