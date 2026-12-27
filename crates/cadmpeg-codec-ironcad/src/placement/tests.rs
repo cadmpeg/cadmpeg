@@ -217,3 +217,30 @@ fn an_unnamed_copy_record_is_read_with_its_copy_path() {
     assert_eq!(scene[1].paths, [vec![0x40, 0x57]]);
     assert!(scene[1].transform.is_some());
 }
+
+#[test]
+fn a_part_copy_record_of_an_unknown_version_is_read_and_flagged() {
+    let mut copy = object("Copy", 3, PART_COPY_CLASS);
+    copy.extend(property("ModelGUID", "{1}"));
+    copy.extend(long_gap());
+    copy.extend(matrix(IDENTITY, [0.03, 0.0, 0.0]));
+    let payload = [
+        feature("Block"),
+        scene_record("Part", IDENTITY, [0.0; 3]),
+        copy,
+    ]
+    .concat();
+    let scene = records(&payload);
+    let summary: Vec<_> = scene
+        .iter()
+        .map(|record| {
+            (
+                record.name.as_str(),
+                record.is_part(),
+                record.version_unrecognized,
+            )
+        })
+        .collect();
+    assert_eq!(summary, [("Part", true, false), ("Copy", true, true)]);
+    assert_eq!(scene[1].transform.unwrap().affine_rows()[0][3], 30.0);
+}

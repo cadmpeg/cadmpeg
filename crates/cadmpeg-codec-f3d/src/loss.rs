@@ -484,6 +484,7 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the uninterpreted header flag at offset 21.
     ParameterHeaderFlagUninterpreted,
     ParameterDrivenFlagAssumed,
+    ParameterRoleAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
     DimensionFrameUnread,
@@ -505,6 +506,7 @@ pub(crate) enum F3dLossCode {
     BodyAppearanceUnread,
     BodyPresentationVersionAssumed,
     BodyAppearanceOwnerAssumed,
+    SnapshotBodyMapOwnerAssumed,
     ParameterExpressionUnbound,
     ParameterReferencedDesignUnscoped,
     ParameterOwnerOutsideTimeline,
@@ -1558,6 +1560,7 @@ impl F3dLossCode {
             Self::ParameterTrailerFlagUninterpreted => "parameter.trailer-flag-uninterpreted",
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
+            Self::ParameterRoleAssumed => "parameter.role-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
             Self::DimensionFrameUnread => "dimension.frame-unread",
@@ -1581,6 +1584,7 @@ impl F3dLossCode {
             Self::BodyAppearanceUnread => "material.body-appearance-unread",
             Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
             Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
+            Self::SnapshotBodyMapOwnerAssumed => "material.snapshot-body-map-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
@@ -2697,6 +2701,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
@@ -2718,6 +2723,7 @@ impl F3dLossCode {
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
+            | Self::SnapshotBodyMapOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
             | Self::OccurrenceAppearanceAssumed
@@ -3498,6 +3504,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
@@ -3869,6 +3876,7 @@ impl F3dLossCode {
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
+            | Self::SnapshotBodyMapOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
             | Self::OccurrenceAppearanceAssumed
@@ -4498,6 +4506,7 @@ mod tests {
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
+                "parameter.role-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
                 "dimension.frame-unread",
@@ -4519,6 +4528,7 @@ mod tests {
                 "material.body-appearance-unread",
                 "material.body-presentation-version-assumed",
                 "material.body-appearance-owner-assumed",
+                "material.snapshot-body-map-owner-assumed",
                 "parameter.expression-unbound",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",

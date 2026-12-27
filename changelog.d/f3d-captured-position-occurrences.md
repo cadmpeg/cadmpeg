@@ -1,0 +1,1 @@
+Read identity locators and zero-marker path wrappers for captured Position rows. State uniquely bound occurrences as component selections beside each row's record number and matrix. Count only unstated row occurrences in the native-value loss. Keep final assembly placements unchanged.

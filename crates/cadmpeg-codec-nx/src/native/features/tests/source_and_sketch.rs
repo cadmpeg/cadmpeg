@@ -153,6 +153,7 @@ fn nx_sketch_record_joins_exact_operation_and_ordered_input_lanes() {
         )
         .unwrap(),
         stable_identity: None,
+        chain_place: None,
         source_offset: 700,
     };
     let record = FeatureOperationRecord {
@@ -353,6 +354,7 @@ fn sketch_point_blocks_establish_ordered_datum_csys_dependencies() {
         value: value.to_string(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset: 100 + u64::from(ordinal),
     };
     let labels = [label("csys", "DATUM_CSYS", 0), label("sketch", "SKETCH", 1)];
@@ -660,7 +662,9 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
         id: "reference".to_string(),
         operation_label: "earlier".to_string(),
         ordinal: Some(0),
-        body: crate::om::reference_index::FeatureReferenceToken::from_wire(20, &[20]).unwrap(),
+        body: crate::om::reference_index::FeatureReferenceToken::from_wire(20, &[20])
+            .unwrap()
+            .into(),
         source_offset: 0,
     }];
     let bindings = [SegmentBodyBinding {

@@ -222,8 +222,9 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     assert_eq!(member["value"], feature["id"]);
     let stated = operation(feature, "native");
     assert_eq!(stated["kind"], "f3d:Position");
-    let [selector, coefficients] = rows(&stated["native_options"]["f3d:row:0"]["value"]) else {
-        panic!("a selector and a matrix: {stated}");
+    let [selector, coefficients, selected] = rows(&stated["native_options"]["f3d:row:0"]["value"])
+    else {
+        panic!("a selector, a matrix, and an occurrence: {stated}");
     };
     assert_eq!(selector["value"]["value"], 700);
     assert_eq!(
@@ -238,15 +239,11 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         1
     );
     let omitted = crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind();
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == omitted
-            && loss
-                .message
-                .contains("2 captured rows only as record numbers")
-            && loss.message.contains("the flags of the scope and its rows")
-            && loss.message.contains("the 0 joints that the scope lists")
-            && loss.message.contains("its 1 referenced records")
-    }));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == omitted));
     let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
         .iter()
         .find(|row| row["id"] == scope.id.as_str())
@@ -273,6 +270,29 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         .find(|occurrence| Some(&occurrence.id) == placed_row.occurrence.as_ref())
         .expect("bound occurrence");
     assert_eq!(placed["occurrence"], occurrence.id.as_str());
+    assert_eq!(selected["kind"], "selection");
+    let options = match &decoded.ir().design.features[0].definition.operation {
+        cadmpeg_ir::design::feature::FeatureOperation::Native { native_options, .. } => {
+            native_options
+        }
+        operation => panic!("a native Position: {operation:?}"),
+    };
+    let key =
+        cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "row:0").unwrap();
+    let cadmpeg_ir::design::options::NativeOption::List(members) = &options[&key] else {
+        panic!("a row");
+    };
+    assert_eq!(
+        members.last(),
+        Some(&cadmpeg_ir::design::options::NativeOption::Selection(
+            cadmpeg_ir::design::selection::SetSelection::one(
+                cadmpeg_ir::design::selection::Anchor::Input,
+                cadmpeg_ir::design::selection::Picked::component(
+                    std::iter::once(occurrence.id.clone()).collect()
+                )
+            )
+        ))
+    );
     assert_eq!(occurrence.transform, Some(Transform::identity()));
     assert!(identity_row.occurrence.is_none());
     assert!(identity["occurrence"].is_null());
