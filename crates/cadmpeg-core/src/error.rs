@@ -89,6 +89,12 @@ impl CodecError {
         Self::Malformed(message.to_string())
     }
 
+    /// Whether the run failed and not the bytes: an I/O failure or a resource
+    /// refusal. A reader that contains the errors of one part passes it on.
+    pub const fn is_fatal(&self) -> bool {
+        matches!(self, Self::Io(_) | Self::ResourceLimit(_))
+    }
+
     /// Builds a truncation error at a qualified source location.
     pub const fn truncated(location: SourceLocation, operation: &'static str) -> Self {
         Self::Truncated {
