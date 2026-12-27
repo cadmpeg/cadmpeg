@@ -17,7 +17,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
-use cadmpeg_ir::design::ids::{ParameterId, SketchId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::names::{
     CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName, NativeNameValue,
     TopoName,
@@ -239,7 +239,7 @@ pub(super) fn state(
             kind,
             target,
             tools,
-        } => body::combine(*kind, target, tools),
+        } => body::combine(*kind, target, tools, &operation.combined),
         Definition::TrimBody { target, tools } => {
             Stated::partly_read(body::split(body::selection(target), body::selection(tools)))
         }
@@ -460,6 +460,18 @@ const fn unresolved(family: OperationFamily) -> Stated {
 
 fn unread<O: MemberOrder>() -> Selection<O> {
     Selection::new(Anchor::Input, Picks::Unread)
+}
+
+/// A selection of the results of `features`.
+fn feature_results<O: MemberOrder>(features: Option<&[FeatureId]>) -> Selection<O> {
+    let Some(features) = features else {
+        return unread();
+    };
+    let picks = features
+        .iter()
+        .map(|feature| Picked::new(PickTarget::FeatureResult(feature.clone())))
+        .collect();
+    Selection::named(Anchor::Input, picks).unwrap_or_else(|_| unread())
 }
 
 /// A selection of `edges` by the names of the faces beside them.
@@ -835,11 +847,7 @@ fn pattern(
         }
     } else {
         PatternSeeds::Features {
-            features: repeats.map_or_else(unread, |repeats| {
-                let seeds = repeats.seeds.iter().cloned();
-                let picks = seeds.map(|seed| Picked::new(PickTarget::FeatureResult(seed)));
-                Selection::named(Anchor::Input, picks.collect()).unwrap_or_else(|_| unread())
-            }),
+            features: feature_results(repeats.map(|repeats| repeats.seeds.as_slice())),
             method: None,
         }
     };
@@ -877,20 +885,23 @@ fn sphere(value: Sphere) -> FeatureOperation {
     }))
 }
 
-fn feature_boolean(mode: FeatureBooleanMode) -> Boolean {
+fn feature_boolean(mode: FeatureBooleanMode, operation: &Operation) -> Boolean {
+    let targets = Some(Targets::Selected(feature_results(
+        operation.combined.targets.as_deref(),
+    )));
     match mode {
         FeatureBooleanMode::Create => Boolean::NewBody,
         FeatureBooleanMode::Unite => Boolean::Apply {
             op: BooleanOp::Join,
-            targets: Some(Targets::Selected(unread())),
+            targets,
         },
         FeatureBooleanMode::Subtract => Boolean::Apply {
             op: BooleanOp::Cut,
-            targets: Some(Targets::Selected(unread())),
+            targets,
         },
         FeatureBooleanMode::Intersect => Boolean::Apply {
             op: BooleanOp::Intersect,
-            targets: Some(Targets::Selected(unread())),
+            targets,
         },
     }
 }
@@ -1028,7 +1039,7 @@ fn extrude(
     });
     let boolean = value
         .boolean
-        .map(feature_boolean)
+        .map(|mode| feature_boolean(mode, operation))
         .or_else(|| value.new_body.then_some(Boolean::NewBody));
     let mut stated = Stated::partly_read(FeatureOperation::Extrude(Box::new(Extrude {
         direction,
@@ -1106,7 +1117,7 @@ fn revolve(
         ..Revolve::new(
             Selection::new(Anchor::Input, picks),
             SolidOutput {
-                boolean: value.boolean.map(feature_boolean),
+                boolean: value.boolean.map(|mode| feature_boolean(mode, operation)),
                 ..SolidOutput::new()
             },
         )
@@ -1149,7 +1160,7 @@ fn sweep(value: &SweepRecord, operation: &Operation, parameters: &ParameterIndex
         SweepControls::new(),
         SpineLimits::new(),
         SolidOutput {
-            boolean: value.boolean.map(feature_boolean),
+            boolean: value.boolean.map(|mode| feature_boolean(mode, operation)),
             ..SolidOutput::new()
         },
     ))));

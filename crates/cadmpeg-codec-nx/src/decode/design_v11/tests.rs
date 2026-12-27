@@ -31,6 +31,7 @@ pub(super) fn operation(key: &str, label: &str, definition: Definition) -> Opera
         outputs: Vec::new(),
         parents: Vec::new(),
         uses: Vec::new(),
+        combined: crate::native::operation::CombinedResults::default(),
     }
 }
 

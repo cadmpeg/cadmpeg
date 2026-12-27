@@ -64,6 +64,7 @@ use super::NxCodec;
 mod assembly_placement;
 mod blend_history;
 mod body_write;
+mod boolean_bodies;
 
 mod annotation_paths;
 mod assembly_occurrences;

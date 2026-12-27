@@ -35,6 +35,15 @@ pub(crate) struct Operation {
     pub(crate) outputs: Vec<BodyId>,
     pub(crate) parents: Vec<FeatureId>,
     pub(crate) uses: Vec<ParameterUse>,
+    pub(crate) combined: CombinedResults,
+}
+
+/// The bodies that an operation combines, each by the feature that wrote it
+/// last. `None` where one of a list is not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CombinedResults {
+    pub(crate) targets: Option<Vec<FeatureId>>,
+    pub(crate) tools: Option<Vec<FeatureId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

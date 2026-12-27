@@ -28,6 +28,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 mod assembly_occurrences;
+mod body_results;
 pub(super) mod body_selection;
 pub(super) mod expressions;
 pub(super) mod feature_projection;
@@ -1141,6 +1142,8 @@ fn attach_feature_operations(
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
     let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
+    let feature_bodies = crate::native::features::feature_operation_bodies(&scan.container)?;
+    let mut body_results = body_results::BodyResults::default();
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -1535,12 +1538,16 @@ fn attach_feature_operations(
             .map(|frame| frame.operation_record.as_str()),
     );
     for label in chronological_labels {
-        if !projects_neutral_feature(&label.value)
-            || hole_packages.internal_operations.contains(&label.id)
-        {
-            continue;
-        }
-        let Some(source_id) = feature_ids_by_operation.get(label.id.as_str()) else {
+        let source_id = feature_ids_by_operation
+            .get(label.id.as_str())
+            .filter(|_| projects_neutral_feature(&label.value))
+            .filter(|_| !hole_packages.internal_operations.contains(&label.id));
+        let combined = feature_bodies
+            .get(&label.id)
+            .filter(|_| label.chain_place.is_some())
+            .map(|bodies| body_results.advance(bodies, source_id))
+            .unwrap_or_default();
+        let Some(source_id) = source_id else {
             continue;
         };
         let id = source_id.clone();
@@ -2239,6 +2246,7 @@ fn attach_feature_operations(
                     expression: parameter_use.expression.clone(),
                 })
                 .collect(),
+            combined,
         };
         history.operations.push(operation);
         if !deletes_body && !operation_body_writes.is_empty() {

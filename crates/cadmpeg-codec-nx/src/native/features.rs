@@ -3996,6 +3996,45 @@ pub(super) fn feature_operation_edge_picks(
     Ok(picks)
 }
 
+/// A body of a feature-history section: the number of the section and that of
+/// the name record of the body.
+pub(super) type HistoryBody = (usize, usize);
+
+/// The bodies that a feature operation combines and writes.
+pub(super) struct FeatureBodies {
+    /// The targets and the tools. `None` where they do not read.
+    pub(super) combined: Option<[Vec<HistoryBody>; 2]>,
+    pub(super) written: Vec<HistoryBody>,
+}
+
+/// The bodies of each feature operation, by the id of its label.
+pub(super) fn feature_operation_bodies(
+    container: &Container,
+) -> Result<BTreeMap<String, FeatureBodies>, cadmpeg_core::CodecError> {
+    let mut bodies = BTreeMap::new();
+    let mut section = 0;
+    visit_feature_history_operations(container, |bytes, operations, labels| {
+        let named = |numbers: Vec<usize>| {
+            numbers
+                .into_iter()
+                .map(|number| (section, number))
+                .collect::<Vec<_>>()
+        };
+        let stated = crate::om::boolean_bodies::operation_bodies(bytes, operations);
+        for (label, stated) in labels.iter().zip(stated) {
+            let bodies_of = FeatureBodies {
+                combined: stated
+                    .combined
+                    .map(|combined| [named(combined.targets), named(combined.tools)]),
+                written: named(stated.written.into_iter().collect()),
+            };
+            bodies.insert(label.clone(), bodies_of);
+        }
+        section += 1;
+    })?;
+    Ok(bodies)
+}
+
 /// What a `Pattern Feature` operation repeats, by the ids of operation labels.
 pub(super) struct FeaturePatternMembers {
     pub(super) seeds: Vec<String>,

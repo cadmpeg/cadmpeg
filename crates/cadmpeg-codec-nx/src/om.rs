@@ -30,6 +30,7 @@ use operation_record::{OperationBodyInput, OperationPayload, OperationRecord};
 use sketch_references::SketchReferenceField;
 pub(crate) mod block_construction;
 pub(crate) mod body_write;
+pub(crate) mod boolean_bodies;
 pub(crate) mod common_frame;
 mod core_reader;
 pub(crate) mod direct_reference;

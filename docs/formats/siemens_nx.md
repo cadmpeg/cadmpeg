@@ -1172,6 +1172,27 @@ or the coordinate system of that sketch, and the `results` those that it makes. 
 the form of a `label`, and each byte of `state` is at most `0f`. Null references can stand
 before the `ff[9]`, so the lists are at the one place of the payload where all four read.
 
+**Combined bodies.** A body of the section has a name record, an object that ends with
+
+```text
+payload_ref number 01 93 8e 01
+```
+
+An operation that joins, cuts or intersects bodies lists them at the start of its
+`UGS::ModlUtils::BooleanComponent`:
+
+```text
+e0 7f ff ff ff 01 (00|01)  targets  00  tools
+targets, tools  00 | 01  length  record_ref[length]
+```
+
+Each `record_ref` names the record of a body. An `EXTRUDE` has one target and no tools. An
+operation that makes a new body has no targets. The body image of a body-write frame is
+the same reference: `00..7f` is relative to the object of the operation. The operation
+writes its target again, so the target is the result of the last operation before it that
+writes this body. The decoder states a target by that feature, where the section has one
+chain and the operation writes one body. The role of `(00|01)` is not known.
+
 **Pattern members.** A `Pattern Feature` payload begins with
 `class 00 00 01 00 00 01  length  record_ref[length]`, its seeds. Its `results` are the
 `Instance Feature` operations of its instances, and the `results` of these are the copies of

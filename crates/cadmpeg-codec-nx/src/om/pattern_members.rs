@@ -177,13 +177,13 @@ struct Owned {
     results: Vec<usize>,
 }
 
-fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {
+pub(super) fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {
     bytes.get(*at..)?.starts_with(expected).then_some(())?;
     *at += expected.len();
     Some(())
 }
 
-fn object(bytes: &[u8], at: &mut usize, holder: usize) -> Option<usize> {
+pub(super) fn object(bytes: &[u8], at: &mut usize, holder: usize) -> Option<usize> {
     match read_model_ref(bytes, at, holder)? {
         ModelRef::Index(object) => Some(object),
         ModelRef::Null => None,
@@ -191,7 +191,7 @@ fn object(bytes: &[u8], at: &mut usize, holder: usize) -> Option<usize> {
 }
 
 /// The length of a list that can be empty: `00`, or `01` and the length.
-fn optional_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
+pub(super) fn optional_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
     if literal(bytes, at, &[0x00]).is_some() {
         return Some(0);
     }
