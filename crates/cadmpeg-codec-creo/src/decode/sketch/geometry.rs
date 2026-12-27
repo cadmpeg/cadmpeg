@@ -565,9 +565,11 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                 _ => return None,
             };
             let axes = EllipseAxes {
-                angle: first_axis[1].atan2(first_axis[0]),
-                radii: [first_radius, second_radius],
                 range: bounds,
+                ..EllipseAxes::new(
+                    first_axis[1].atan2(first_axis[0]),
+                    [first_radius, second_radius],
+                )
             }
             .major_first();
             Some((
