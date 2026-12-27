@@ -627,11 +627,7 @@ impl Shape {
                         Self::Point(center) => (center.scale(2.0) - first.through, first.direction),
                         _ => return None,
                     };
-                    let reflected = Straight {
-                        through: reflected_point,
-                        direction: reflected_dir,
-                        length: None,
-                    };
+                    let reflected = Straight::new(reflected_point, reflected_dir);
                     Some(
                         second
                             .parallel(reflected, tolerance)

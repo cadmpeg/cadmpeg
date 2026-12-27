@@ -434,14 +434,13 @@ mod tests {
     fn expression_rewrites_and_visits_measure_selection_identities() {
         let old = FeatureId::mint("test:design:feature#old").unwrap();
         let new = FeatureId::mint("test:design:feature#new").unwrap();
-        let expr: Expression = Expression::Neutral(Neutral(Node::Measure(Box::new(Measure {
-            kind: MeasureKind::Length,
-            of: MeasureTarget::Selection(Selection::one(
+        let expr: Expression = Expression::Neutral(Neutral(Node::Measure(Box::new(Measure::new(
+            MeasureKind::Length,
+            MeasureTarget::Selection(Selection::one(
                 Anchor::Current,
                 Picked::new(PickTarget::Feature(old.clone())),
             )),
-            cached: None,
-        }))));
+        )))));
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut visited = Vec::new();
         expr.visit_identity_references(&ctx, &mut |id| {

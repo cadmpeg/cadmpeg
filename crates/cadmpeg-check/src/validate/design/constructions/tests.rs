@@ -72,26 +72,26 @@ fn coincident(entity: PrincipalEntity) -> ConstructionInput {
             subject: Subject::Whole,
             relation: Relation::Coincident,
         }),
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked::new(PickTarget::Principal {
                     entity,
                     container: None,
                 })])
                 .unwrap(),
             ),
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        ))),
+        ..ConstructionInput::new()
     }
 }
 
 fn raised_plane(inputs: Vec<ConstructionInput>) -> CadIr {
     let mut ir = document();
-    ir.design.features[0].definition.operation = FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(Construction::<kinds::Plane> {
+    ir.design.features[0].definition.operation =
+        FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(Construction::<
+            kinds::Plane,
+        > {
             inputs,
             after: vec![PostStep::Translate {
                 axis: FrameAxis::Z,
@@ -101,11 +101,7 @@ fn raised_plane(inputs: Vec<ConstructionInput>) -> CadIr {
             mode: None,
             resolved: None,
             resolved_in: BTreeMap::new(),
-        }),
-        link: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+        }))));
     ir
 }
 
