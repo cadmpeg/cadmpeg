@@ -271,8 +271,9 @@ pub(super) fn stored_thread(
             stored.construction.layout = thread::DesignThreadLayout::Assumed;
         }
         stored.groups_from_table |= !stored.construction.groups_hold(scope)
-            || table_groups(&stored, scope, owners)
-                .is_some_and(|table| !stored.construction.names_the_groups(&table));
+            || (stored.complete
+                && table_groups(&stored, scope, owners)
+                    .is_some_and(|table| !stored.construction.names_the_groups(&table)));
         Some((layout, stored))
     });
     let first = |holds: &dyn Fn(Layout, &StoredThread) -> bool| {

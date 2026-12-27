@@ -26,7 +26,7 @@ fn absent_flattened_scope_payloads_preserve_the_wire() {
 #[test]
 fn thread_nominal_size_preserves_spelling_and_derives_numeric_wire_value() {
     let wire = |text: &str, number: &str| {
-        format!("{{\"form\":\"standard\",\"class\":\"6g\",\"designation_offset\":38,\"designation\":\"M1\",\"nominal_size_text\":\"{text}\",\"nominal_size\":{number},\"profile\":\"ISO Metric profile\",\"major_diameter\":1.0,\"minor_diameter\":0.5,\"pitch\":0.1,\"pitch_diameter\":0.75,\"modeled\":false,\"angle\":60.0,\"face_group_record_indices\":[10]}}")
+        format!("{{\"external\":true,\"class\":\"6g\",\"designation_offset\":38,\"designation\":\"M1\",\"nominal_size_text\":\"{text}\",\"nominal_size\":{number},\"profile\":\"ISO Metric profile\",\"major_diameter\":1.0,\"minor_diameter\":0.5,\"pitch\":0.1,\"pitch_diameter\":0.75,\"modeled\":false,\"angle\":60.0,\"full_length\":true,\"end\":\"high\",\"layout\":\"stated\",\"hand\":\"right\",\"face_group_record_indices\":[10]}}")
     };
     for (text, number) in [
         ("1.0", "1.0"),
@@ -53,15 +53,18 @@ fn thread_nominal_size_preserves_spelling_and_derives_numeric_wire_value() {
     .expect_err("derived nominal size");
     assert!(error.to_string().contains("nominal_size"));
     assert!(error.to_string().contains("nominal_size_text"));
-    let compact = wire("1.0", "1.0").replace("\"standard\"", "\"compact\"");
+    let held = wire("1.0", "1.0");
     for index in [1, u32::MAX] {
-        let json = compact.replace("\"face_group_record_indices\"", &format!("\"trailing_reference_record_index\":{index},\"trailing_reference_offset\":100,\"face_group_record_indices\""));
+        let json = held.replace("\"end\"", &format!("\"trailing_reference_record_index\":{index},\"trailing_reference_offset\":100,\"end\""));
         assert_wire_preserved::<crate::records::feature::thread::DesignThreadConstruction>(&json);
     }
-    let invalid = compact.replace("\"face_group_record_indices\"", "\"trailing_reference_record_index\":0,\"trailing_reference_offset\":100,\"face_group_record_indices\"");
+    let invalid = held.replace(
+        "\"end\"",
+        "\"trailing_reference_record_index\":0,\"trailing_reference_offset\":100,\"end\"",
+    );
     let error =
         serde_json::from_str::<crate::records::feature::thread::DesignThreadConstruction>(&invalid)
-            .expect_err("nonzero compact trailer reference");
+            .expect_err("nonzero Hole reference");
     assert!(error
         .to_string()
         .contains("trailing_reference_record_index"));
