@@ -255,6 +255,13 @@ fn an_intersection_without_a_cache_first_form_loads_and_writes_its_released_shap
         }
     ));
     assert_eq!(json::to_value(&read).unwrap()["asm"], wire["asm"]);
+
+    let mut unstated = wire;
+    unstated["asm"] = cadmpeg_core::json!({});
+    let error = json::from_value::<ProceduralCurveDefinition>(unstated)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("one of discontinuity_flag"), "{error}");
 }
 
 #[test]
@@ -302,6 +309,12 @@ fn a_cache_first_intersection_states_its_tolerance_once_and_reverses_its_bounds(
         json::from_value::<ProceduralCurveDefinition>(wire.clone()).unwrap(),
         definition
     );
+    let mut both = wire.clone();
+    both["asm"]["discontinuity_flag"] = cadmpeg_core::json!(true);
+    let error = json::from_value::<ProceduralCurveDefinition>(both)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("one of discontinuity_flag"), "{error}");
     wire["cache"] = cadmpeg_core::json!({"fit_tolerance": 0.75});
     let error = json::from_value::<ProceduralCurveDefinition>(wire)
         .unwrap_err()

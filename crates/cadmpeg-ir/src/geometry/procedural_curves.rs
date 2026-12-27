@@ -576,17 +576,66 @@ pub enum DeformableCurveSource {
 /// stays `false`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", schemars(with = "IntersectionAsmWire"))]
+#[serde(try_from = "IntersectionAsmWire", into = "IntersectionAsmWire")]
 pub enum IntersectionAsm {
     /// Native boolean following the discontinuity arrays, in the layout whose
     /// support context precedes the solved cache.
     DiscontinuityFlag(bool),
     /// Serializer fields of the layout whose solved cache precedes the support
     /// context, with the solved-cache tolerance.
-    CacheFirst(
-        #[cfg_attr(feature = "schema", schemars(with = "CacheFirstCurveForm"))]
-        Box<CacheFirstCurveForm<FiniteReal>>,
-    ),
+    CacheFirst(Box<CacheFirstCurveForm<FiniteReal>>),
+}
+
+/// ASM intersection record. It states exactly one of its two fields.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct IntersectionAsmWire {
+    /// Native boolean following the discontinuity arrays, in the layout whose
+    /// support context precedes the solved cache.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_discontinuity_flag"
+    )]
+    discontinuity_flag: Option<bool>,
+    /// Serializer fields of the layout whose solved cache precedes the support
+    /// context, with the solved-cache tolerance.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_cache_first"
+    )]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<CacheFirstCurveForm>"))]
+    cache_first: Option<Box<CacheFirstCurveForm<FiniteReal>>>,
+}
+
+impl From<IntersectionAsm> for IntersectionAsmWire {
+    fn from(asm: IntersectionAsm) -> Self {
+        let (discontinuity_flag, cache_first) = match asm {
+            IntersectionAsm::DiscontinuityFlag(flag) => (Some(flag), None),
+            IntersectionAsm::CacheFirst(form) => (None, Some(form)),
+        };
+        Self {
+            discontinuity_flag,
+            cache_first,
+        }
+    }
+}
+
+impl TryFrom<IntersectionAsmWire> for IntersectionAsm {
+    type Error = &'static str;
+
+    fn try_from(wire: IntersectionAsmWire) -> Result<Self, Self::Error> {
+        match (wire.discontinuity_flag, wire.cache_first) {
+            (Some(flag), None) => Ok(Self::DiscontinuityFlag(flag)),
+            (None, Some(form)) => Ok(Self::CacheFirst(form)),
+            (None, None) | (Some(_), Some(_)) => {
+                Err("an ASM intersection record states one of discontinuity_flag and cache_first")
+            }
+        }
+    }
 }
 
 impl IntersectionAsm {
@@ -955,6 +1004,12 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_blend_surface, SurfaceId, "blend_surface");
 cadmpeg_core::named_optional_field!(deserialize_fit_tolerance, FitTolerance, "fit_tolerance");
 cadmpeg_core::named_optional_field!(deserialize_asm, IntersectionAsm, "asm");
+cadmpeg_core::named_optional_field!(deserialize_discontinuity_flag, bool, "discontinuity_flag");
+cadmpeg_core::named_optional_field!(
+    deserialize_cache_first,
+    Box<CacheFirstCurveForm<FiniteReal>>,
+    "cache_first"
+);
 
 const SURFACE_CURVE_ONE_FIT_HOME: &str =
     "a surface curve states a fit tolerance and a cache-first tail";
