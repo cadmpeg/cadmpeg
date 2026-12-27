@@ -19,7 +19,12 @@ fn fallback(
     notes: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     crate::history::fragment_fallback::apply_group(
-        selection, group, operands, identities, boundaries, notes,
+        selection,
+        group,
+        &Operands::of(operands),
+        &Operands::of(identities),
+        boundaries,
+        notes,
     );
 }
 

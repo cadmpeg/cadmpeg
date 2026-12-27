@@ -327,15 +327,9 @@ pub(super) fn bind_face_selection(
                             return true;
                         };
                         operands
-                            .iter()
-                            .filter(|operand| {
-                                cadmpeg_f3d_native::ids::native_stream(&operand.id) == Some(stream)
-                                    && operand.scope_record_index == scope.record_index
-                                    && operand.scope_reference_ordinal
-                                        == target.scope_reference_ordinal
-                                    && operand.group_record_index() == Some(target.record_index)
-                                    && operand.group_member_ordinal() == Some(ordinal)
-                                    && operand.record_index() == member.value
+                            .members(target, ordinal, member.value)
+                            .filter(|(_, operand)| {
+                                operand.scope_reference_ordinal == target.scope_reference_ordinal
                             })
                             .count()
                             != 1

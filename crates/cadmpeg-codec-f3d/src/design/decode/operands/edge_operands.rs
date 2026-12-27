@@ -292,6 +292,7 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
         let key = (stream, header.record_index);
         header_index.insert(key, header);
     }
+    let groups = ScopeGroups::of(groups);
     let mut out = Vec::new();
     for scope in scopes
         .iter()
@@ -309,22 +310,16 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
         for (scope_reference_ordinal, record_index) in
             scope.reference_members().values().copied().enumerate()
         {
-            let mut matches = groups
-                .iter()
-                .filter(|group| {
-                    native_stream(&group.id) == Some(stream)
-                        && group.scope_record_index == scope.record_index
-                })
-                .filter_map(|group| {
-                    let mut ordinals = group
-                        .members()
-                        .iter()
-                        .map(|member| &member.value)
-                        .enumerate()
-                        .filter(|(_, member)| **member == record_index);
-                    let (ordinal, _) = ordinals.next()?;
-                    ordinals.next().is_none().then_some((group, ordinal))
-                });
+            let mut matches = groups.of_scope(scope).iter().filter_map(|group| {
+                let mut ordinals = group
+                    .members()
+                    .iter()
+                    .map(|member| &member.value)
+                    .enumerate()
+                    .filter(|(_, member)| **member == record_index);
+                let (ordinal, _) = ordinals.next()?;
+                ordinals.next().is_none().then_some((group, ordinal))
+            });
             let Some((group, group_member_ordinal)) = matches.next() else {
                 continue;
             };

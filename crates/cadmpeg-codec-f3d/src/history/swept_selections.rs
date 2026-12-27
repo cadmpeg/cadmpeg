@@ -72,6 +72,7 @@ pub(crate) fn read(
     sources: &Sources<'_>,
 ) -> Selected {
     let mut selected = Selected::default();
+    let faces = Operands::of(sources.faces);
     let mut sketches = FastMap::default();
     for sketch in sources.sketches {
         sketches.entry(&sketch.id).or_insert(sketch);
@@ -136,14 +137,14 @@ pub(crate) fn read(
         };
         selected.scope(scope, selection);
         if let Some((group, state_id, slots)) = face_pick {
-            selected.faces(sources, group, state_id, slots, inferred);
+            selected.faces(sources.groups, &faces, group, state_id, slots, inferred);
         }
     }
     let groups = ScopeGroups::of(sources.groups);
-    let operands = (&Operands::of(sources.bodies), &Operands::of(sources.faces));
+    let operands = (&Operands::of(sources.bodies), &faces);
     for scope in sources.scopes {
         for (group, state_id, slots) in limits(scope, groups.of_scope(scope), targets, operands) {
-            selected.faces(sources, &group, state_id, &slots, false);
+            selected.faces(sources.groups, &faces, &group, state_id, &slots, false);
         }
     }
     selected
@@ -173,17 +174,18 @@ impl Selected {
 
     fn faces(
         &mut self,
-        sources: &Sources<'_>,
+        groups: &[DesignConstructionOperandGroup],
+        faces: &Operands<'_, DesignFaceOperand>,
         native: &str,
         state_id: i64,
         slots: &[i64],
         inferred: bool,
     ) {
-        if let Some(group) = sources.groups.iter().find(|group| group.id == native) {
+        if let Some(group) = groups.iter().find(|group| group.id == native) {
             let selection = DesignGroupSelection {
                 entity: DesignGroupEntity::Face,
                 state_id,
-                member_slots: member_slots(group, sources.faces),
+                member_slots: member_slots(group, faces),
                 slots: slots.to_vec(),
                 inferred,
                 member_evidence: Vec::new(),
@@ -472,17 +474,13 @@ pub(crate) fn bind_operand_regions(
 
 fn member_slots(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignFaceOperand],
+    operands: &Operands<'_, DesignFaceOperand>,
 ) -> Vec<Option<i64>> {
     group
         .members()
         .iter()
         .map(|member| {
-            let operand = operands.iter().find(|operand| {
-                operand.scope_record_index == group.scope_record_index
-                    && operand.record_index() == member.value
-                    && native_stream(&operand.id) == native_stream(&group.id)
-            })?;
+            let operand = operands.at(group, member.value).next()?;
             match operand.resolved_face_slots[..] {
                 [slot] => Some(slot),
                 _ => None,

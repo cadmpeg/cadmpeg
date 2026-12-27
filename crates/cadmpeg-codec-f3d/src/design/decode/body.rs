@@ -2395,15 +2395,20 @@ mod tests {
         );
         with_scan(&archive, |scan| {
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let (selection, bindings) =
-                super::design_model_selection_and_bindings(&ctx, scan).unwrap();
+            let (_, bindings) = super::design_model_selection_and_bindings(&ctx, scan).unwrap();
             assert_eq!(bindings.len(), 1);
             assert_eq!(bindings[0].entity_suffix, 42);
-            let owners = selection
-                .losses
-                .iter()
-                .filter(|loss| loss.code == F3dLossCode::BodyOwnersUnread.kind());
-            assert_eq!(owners.count(), 1);
+            let given_up = crate::design::decode::meta::primary_frames_given_up(scan).unwrap();
+            assert_eq!(
+                given_up
+                    .iter()
+                    .map(crate::design::decode::record::GivenUpFrame::span)
+                    .collect::<Vec<_>>(),
+                [(
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
+                    0..32
+                )]
+            );
         });
     }
 
