@@ -24,8 +24,7 @@ use crate::body_records::BodyRecords;
 use crate::container::DocStreams;
 use crate::extents::slot;
 use crate::feature_list::{
-    apply, feature_id, feature_indices, function_span, keep_native, sole_changing_feature, Kind,
-    Listed,
+    apply, feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -166,23 +165,19 @@ pub(super) fn project<'a>(
             (_, true) => "the copy is assumed to keep the source coordinates",
         };
         let feature = &mut ir.design.features[index];
-        if document.is_none() || transform.is_none() {
-            keep_native(feature, FUNCTION, native_options);
-        } else {
-            let operation = FeatureOperation::Stored {
-                bodies: None,
-                tessellations: Vec::new(),
-                origin: StoredOrigin::Linked(Box::new(Link {
-                    document,
-                    transform,
-                    scale,
-                    ..Link::new()
-                })),
-                native_options,
-                source_settings: BTreeMap::new(),
-            };
-            apply(feature, Ok((operation, true)), losses);
-        }
+        let operation = FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Linked(Box::new(Link {
+                document,
+                transform,
+                scale,
+                ..Link::new()
+            })),
+            native_options,
+            source_settings: BTreeMap::new(),
+        };
+        apply(feature, Ok((operation, true)), losses);
         losses.push(SolidEdgeLossCode::FeaturePartCopyAssumed.note(format!("part copy uses a linked source; the first three double slots are assumed to be x, y and z scale factors; equal positive factors state uniform scale; {placement}")));
         losses.push(
             SolidEdgeLossCode::FeaturePartCopyUnread
@@ -205,7 +200,7 @@ pub(crate) fn state_bodies(
         .product_definitions
         .iter()
         .filter(|definition| !definition.is_root())
-        .flat_map(|definition| definition.listed_bodies())
+        .flat_map(cadmpeg_ir::ProductDefinition::listed_bodies)
         .collect();
     let mut unowned = ir
         .geometry

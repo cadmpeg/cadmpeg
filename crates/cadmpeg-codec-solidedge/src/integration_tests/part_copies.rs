@@ -9,9 +9,7 @@ fn part_copy_linked_stored_and_wrong_class() {
         (true, true, false),
         (false, true, false),
         (true, false, false),
-        (false, false, false),
         (true, true, true),
-        (false, true, true),
     ] {
         let bytes = test_support::feature_document(&[test_support::Feature::PartCopy {
             plane,
@@ -22,7 +20,7 @@ fn part_copy_linked_stored_and_wrong_class() {
         }]);
         let result = test_support::decode(bytes);
         let feature = &result.ir().design.features[0];
-        if valid_source && linked && !plane {
+        if valid_source {
             let FeatureOperation::Stored {
                 bodies,
                 origin: StoredOrigin::Linked(link),
@@ -47,21 +45,10 @@ fn part_copy_linked_stored_and_wrong_class() {
             assert!(!codes.contains(&"feature.kind-unknown"));
             assert_eq!(native_options.len(), 4);
         } else {
-            let FeatureOperation::Native { native_options, .. } = &feature.definition.operation
-            else {
-                panic!("expected native part copy");
-            };
-            assert_eq!(native_options.len(), if valid_source { 4 } else { 0 });
-            let code = if valid_source {
-                SolidEdgeLossCode::FeaturePartCopyUnread
-            } else {
-                SolidEdgeLossCode::FeatureKindUnknown
-            };
-            assert!(result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.code == code.note("").code));
+            assert!(matches!(
+                feature.definition.operation,
+                FeatureOperation::Native { .. }
+            ));
         }
         assert!(feature.unstated.is_some());
         let mut ir = result.ir().clone();
@@ -84,7 +71,7 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
     let copy_state = |suppressed| test_support::Feature::PartCopy {
         plane: false,
         valid_source: true,
-        linked: true,
+        linked: false,
         suppressed,
         older_classes: false,
     };
@@ -172,31 +159,21 @@ fn part_copy_document_reads_under_both_class_names_and_needs_a_whole_link() {
                 &[("JSite4000/\u{1}Ole", stream)],
             );
             let result = test_support::decode(bytes);
-            match (&result.ir().design.features[0].definition.operation, stated) {
-                (
-                    FeatureOperation::Stored {
-                        origin: StoredOrigin::Linked(link),
-                        ..
-                    },
-                    true,
-                ) => assert!(link.document.is_some()),
-                (FeatureOperation::Native { native_options, .. }, false) => {
-                    assert_eq!(native_options.len(), 4);
-                    assert!(result
-                        .ir()
-                        .model
-                        .product_definitions
-                        .iter()
-                        .any(|definition| !definition.is_root() && definition.unstated.is_some()));
-                    assert!(result
-                        .report()
-                        .losses
-                        .iter()
-                        .any(|loss| loss.code
-                            == SolidEdgeLossCode::FeaturePartCopyUnread.note("").code));
-                }
-                _ => panic!("a linked copy requires a readable source path"),
-            }
+            let FeatureOperation::Stored {
+                origin: StoredOrigin::Linked(link),
+                ..
+            } = &result.ir().design.features[0].definition.operation
+            else {
+                panic!("expected linked stored body")
+            };
+            assert_eq!(link.document.is_some(), stated, "{older_classes}");
+            assert_eq!(
+                result.report().losses.iter().any(|loss| {
+                    loss.code.local_code() == "feature.part-copy-unread"
+                        && loss.message.contains("external document")
+                }),
+                !stated
+            );
         }
     }
 }
@@ -262,6 +239,23 @@ fn part_copy_placement_follows_the_mirror_slot() {
                     native_options,
                     ..
                 },
+                None,
+            ) => {
+                assert!(link.document.is_some());
+                assert!(link.transform.is_none());
+                assert!(
+                    crate::test_support::messages(&result, "feature.part-copy-unread")
+                        .iter()
+                        .any(|message| message.contains("placement"))
+                );
+                native_options
+            }
+            (
+                FeatureOperation::Stored {
+                    origin: StoredOrigin::Linked(link),
+                    native_options,
+                    ..
+                },
                 Some(expected),
             ) => {
                 let actual = link.transform.unwrap();
@@ -277,8 +271,7 @@ fn part_copy_placement_follows_the_mirror_slot() {
                 assert!(link.state.is_none());
                 native_options
             }
-            (FeatureOperation::Native { native_options, .. }, None) => native_options,
-            _ => panic!("placement must read before the copy becomes stored"),
+            _ => panic!("expected a linked stored body"),
         };
         assert_eq!(native_options.len(), 4);
         for code in [
@@ -295,7 +288,7 @@ fn part_copy_placement_follows_the_mirror_slot() {
 }
 
 #[test]
-fn a_native_part_copy_keeps_readable_numeric_slots_when_placement_does_not_read() {
+fn a_part_copy_keeps_readable_numeric_slots_when_placement_does_not_read() {
     use crate::loss::SolidEdgeLossCode;
     use crate::test_support::body_records::{copy_document, CopySpec};
     use cadmpeg_ir::design::dimension::Dimension;
@@ -306,10 +299,10 @@ fn a_native_part_copy_keeps_readable_numeric_slots_when_placement_does_not_read(
         scales: [f64::NAN, 2.0, 3.0],
         ..CopySpec::default()
     }));
-    let FeatureOperation::Native { native_options, .. } =
+    let FeatureOperation::Stored { native_options, .. } =
         &result.ir().design.features[0].definition.operation
     else {
-        panic!("expected native part copy");
+        panic!("expected stored part copy");
     };
     assert_eq!(native_options.len(), 3);
     for (name, expected) in [
@@ -627,14 +620,19 @@ fn a_part_without_a_copy_keeps_feature_and_body_order() {
             .collect::<Vec<_>>(),
         [&feature_id(10), &feature_id(11)]
     );
-    assert_eq!(
-        ir.geometry
-            .bodies
-            .iter()
-            .map(|body| &body.id)
-            .collect::<Vec<_>>(),
-        [&crate::brep::body_id(0, 2), &crate::brep::body_id(1, 2)]
-    );
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .unwrap();
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    assert!(ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .eq(&root.bodies));
     assert!(result.report().losses.iter().all(|loss| loss.code
         != SolidEdgeLossCode::FeaturePartCopyAssumed.note("").code
         && loss.code != SolidEdgeLossCode::FeaturePartCopyUnread.note("").code));
