@@ -90,7 +90,7 @@ fn instance_records_state_a_typed_payload_reference() {
             super::instance_references_omit_only_the_seed(
                 &bytes,
                 &records,
-                PAYLOAD_RECORD,
+                (PAYLOAD_RECORD, super::PayloadForm { older: true, typed },),
                 &[INSTANCE],
                 [2, 1],
             ),

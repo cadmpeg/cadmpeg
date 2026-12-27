@@ -923,7 +923,7 @@ fn exact_rectangular_pattern_secondary_direction(
 fn instance_references_omit_only_the_seed(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    payload: u32,
+    (payload, form): (u32, PayloadForm),
     references: &[u32],
     counts: [u32; 2],
 ) -> bool {
@@ -934,9 +934,9 @@ fn instance_references_omit_only_the_seed(
             return None;
         };
         if !zeros_in(bytes, start + instance::ZERO_RUN..start + instance::KEY)
-            || marked_record_reference(bytes, start + instance::PAYLOAD) != Some(payload)
+            || form.reference(bytes, start + instance::PAYLOAD) != Some(payload)
             || next_indexed_record_offset(bytes, start + instance::ZERO_RUN)
-                != Some(start + instance::LEN)
+                != Some(start + form.widened(instance::LEN, &[instance::PAYLOAD]))
         {
             return None;
         }
@@ -1043,7 +1043,7 @@ fn exact_rectangular_pattern_distribution(
         if !instance_references_omit_only_the_seed(
             bytes,
             records,
-            record_index,
+            (record_index, form),
             &references,
             counts,
         ) {
