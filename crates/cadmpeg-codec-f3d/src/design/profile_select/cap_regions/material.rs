@@ -1422,7 +1422,9 @@ fn picked(
                     .map(|over| (point, over)),
             );
         }
-        readings.push((asked > 0 && read.len() == asked, read));
+        // Without a chord, a region with no point to ask is too thin to hold one.
+        let is_asked = asked > 0 || !outline.has_chords();
+        readings.push((is_asked && read.len() == asked, read));
     }
     let columns = readings
         .iter()
