@@ -15,6 +15,7 @@ fn material_asset_attachment_retains_the_tiff_copy() {
     let scan = crate::scan::Scan {
         container,
         streams: Vec::new(),
+        losses: Vec::new(),
     };
     let copy = cadmpeg_core::decode::u64_from_index(texture.len());
     for (limit, admitted) in [(copy, true), (copy - 1, false)] {

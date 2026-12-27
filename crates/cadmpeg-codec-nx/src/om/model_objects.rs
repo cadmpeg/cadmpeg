@@ -169,6 +169,65 @@ pub(crate) struct ModelObjectTable<'a> {
     by_oid: BTreeMap<u32, usize>,
 }
 
+fn find_monotone_object_table(
+    section: &[u8],
+    max_off_u32: u32,
+    min_tail: usize,
+    allow_exact_count: bool,
+) -> Option<(usize, usize, usize, usize)> {
+    let mut best: Option<(usize, usize, usize, usize)> = None;
+    let mut at = 16;
+    while at + min_tail <= section.len() {
+        let Some(rel) = find(&section[at..], &[0, 0, 0, 0]) else {
+            break;
+        };
+        let zero_pos = at + rel;
+        let offs_start = zero_pos + 4;
+        let Some(first) = View::u32_le_at(section, offs_start) else {
+            break;
+        };
+        let Some(second) = View::u32_le_at(section, offs_start + 4) else {
+            break;
+        };
+        if first > 0 && first <= second && second <= max_off_u32 {
+            let mut cursor = offs_start;
+            let mut prev = first;
+            let mut run = 0usize;
+            while let Some(value) = View::u32_le_at(section, cursor) {
+                if value >= prev && value <= max_off_u32 {
+                    prev = value;
+                    run += 1;
+                    cursor += 4;
+                } else {
+                    break;
+                }
+            }
+            if run >= 2 {
+                if let Some(count_u32) = View::u32_le_at(section, cursor) {
+                    let count = cadmpeg_core::decode::index_from_u32(count_u32);
+                    let ids_start = cursor + 4;
+                    let ids_end = count
+                        .checked_mul(4)
+                        .and_then(|bytes| ids_start.checked_add(bytes));
+                    let run_ok =
+                        run == count + 1 || run == count + 2 || (allow_exact_count && run == count);
+                    if count >= 1 && run_ok && ids_end.is_some_and(|end| end <= section.len()) {
+                        if best.is_none_or(|(best_count, ..)| count > best_count) {
+                            best = Some((count, offs_start, run, ids_start));
+                        }
+                        at = ids_end.unwrap_or(section.len());
+                        continue;
+                    }
+                }
+            }
+            at = offs_start;
+        } else {
+            at = zero_pos + 1;
+        }
+    }
+    best
+}
+
 impl<'a> ModelObjectTable<'a> {
     /// Locates the largest valid monotone object-offset and object-ID table
     /// inside a framed OM section.
@@ -176,60 +235,8 @@ impl<'a> ModelObjectTable<'a> {
         let section = span.bytes;
         let max_off = section.len().checked_sub(OM_OBJECT_BASE_OFFSET)?;
         let max_off_u32 = u32::try_from(max_off).ok()?;
-
-        let mut best: Option<(usize, usize, usize, usize)> = None;
-        let mut at = 16;
-        while at + 16 <= section.len() {
-            let Some(rel) = find(&section[at..], &[0, 0, 0, 0]) else {
-                break;
-            };
-            let zero_pos = at + rel;
-            let offs_start = zero_pos + 4;
-            let Some(first) = View::u32_le_at(section, offs_start) else {
-                break;
-            };
-            let Some(second) = View::u32_le_at(section, offs_start + 4) else {
-                break;
-            };
-            if first > 0 && first <= second && second <= max_off_u32 {
-                let mut cursor = offs_start;
-                let mut prev = first;
-                let mut run = 0usize;
-                while let Some(value) = View::u32_le_at(section, cursor) {
-                    if value >= prev && value <= max_off_u32 {
-                        prev = value;
-                        run += 1;
-                        cursor += 4;
-                    } else {
-                        break;
-                    }
-                }
-                if run >= 2 {
-                    if let Some(count_u32) = View::u32_le_at(section, cursor) {
-                        let count = cadmpeg_core::decode::index_from_u32(count_u32);
-                        let ids_start = cursor + 4;
-                        let ids_end = count
-                            .checked_mul(4)
-                            .and_then(|bytes| ids_start.checked_add(bytes));
-                        if count >= 1
-                            && (run == count + 1 || run == count + 2)
-                            && ids_end.is_some_and(|end| end <= section.len())
-                        {
-                            if best.is_none_or(|(best_count, ..)| count > best_count) {
-                                best = Some((count, offs_start, run, ids_start));
-                            }
-                            at = ids_end.unwrap_or(section.len());
-                            continue;
-                        }
-                    }
-                }
-                at = offs_start;
-            } else {
-                at = zero_pos + 1;
-            }
-        }
-
-        let (count, offs_start, run, ids_start) = best?;
+        let (count, offs_start, run, ids_start) =
+            find_monotone_object_table(section, max_off_u32, 16, false)?;
         let mut offsets = Vec::with_capacity(run);
         for index in 0..run {
             offsets.push(View::u32_le_at(section, offs_start + index * 4)?);
@@ -301,60 +308,8 @@ impl<'a> ExpressionObjectTable<'a> {
         find(section, b"UGS::EXP_expression")?;
         let max_off = section.len().checked_sub(OM_OBJECT_BASE_OFFSET)?;
         let max_off_u32 = u32::try_from(max_off).ok()?;
-
-        let mut best: Option<(usize, usize, usize, usize)> = None;
-        let mut at = 16;
-        while at + 12 <= section.len() {
-            let Some(rel) = find(&section[at..], &[0, 0, 0, 0]) else {
-                break;
-            };
-            let zero_pos = at + rel;
-            let offs_start = zero_pos + 4;
-            let Some(first) = View::u32_le_at(section, offs_start) else {
-                break;
-            };
-            let Some(second) = View::u32_le_at(section, offs_start + 4) else {
-                break;
-            };
-            if first > 0 && first <= second && second <= max_off_u32 {
-                let mut cursor = offs_start;
-                let mut prev = first;
-                let mut run = 0usize;
-                while let Some(value) = View::u32_le_at(section, cursor) {
-                    if value >= prev && value <= max_off_u32 {
-                        prev = value;
-                        run += 1;
-                        cursor += 4;
-                    } else {
-                        break;
-                    }
-                }
-                if run >= 2 {
-                    if let Some(count_u32) = View::u32_le_at(section, cursor) {
-                        let count = cadmpeg_core::decode::index_from_u32(count_u32);
-                        let ids_start = cursor + 4;
-                        let ids_end = count
-                            .checked_mul(4)
-                            .and_then(|bytes| ids_start.checked_add(bytes));
-                        if count >= 1
-                            && (run == count || run == count + 1 || run == count + 2)
-                            && ids_end.is_some_and(|end| end <= section.len())
-                        {
-                            if best.is_none_or(|(best_count, ..)| count > best_count) {
-                                best = Some((count, offs_start, run, ids_start));
-                            }
-                            at = ids_end.unwrap_or(section.len());
-                            continue;
-                        }
-                    }
-                }
-                at = offs_start;
-            } else {
-                at = zero_pos + 1;
-            }
-        }
-
-        let (count, offs_start, run, ids_start) = best?;
+        let (count, offs_start, run, ids_start) =
+            find_monotone_object_table(section, max_off_u32, 12, true)?;
         let mut offsets = Vec::with_capacity(run.max(count + 1));
         for index in 0..run {
             offsets.push(View::u32_le_at(section, offs_start + index * 4)?);
@@ -620,26 +575,10 @@ pub(crate) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
             let target = self_idx.checked_add_signed(delta)?;
             Some(ModelRef::Index(target))
         }
-        0x80..=0x8f => {
-            let b1 = *bytes.get(*at + 1)?;
-            *at += 2;
-            Some(ModelRef::Index(
-                (usize::from(b0 - 0x80) << 8) | usize::from(b1),
-            ))
-        }
-        0x90 => {
-            let b1 = *bytes.get(*at + 1)?;
-            let b2 = *bytes.get(*at + 2)?;
-            *at += 3;
-            Some(ModelRef::Index((usize::from(b1) << 8) | usize::from(b2)))
-        }
-        0xa0..=0xaf => {
-            let b1 = *bytes.get(*at + 1)?;
-            let b2 = *bytes.get(*at + 2)?;
-            *at += 3;
-            Some(ModelRef::Index(
-                (usize::from(b0 - 0xa0) << 16) | (usize::from(b1) << 8) | usize::from(b2),
-            ))
+        0x80..=0x8f | 0x90 | 0xa0..=0xaf => {
+            let token = super::state_index::StateIndexToken::read_at(bytes, *at)?;
+            *at += token.raw().len();
+            Some(ModelRef::Index(usize::try_from(token.value()).ok()?))
         }
         _ => None,
     }

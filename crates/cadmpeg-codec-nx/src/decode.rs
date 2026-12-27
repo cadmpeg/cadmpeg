@@ -54,6 +54,7 @@ pub(crate) fn decode<'a>(
         .body
         .losses
         .extend(scan.container.deviation_losses());
+    decoded.body.losses.extend(scan.losses.iter().cloned());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
     Ok(decoded)
 }
