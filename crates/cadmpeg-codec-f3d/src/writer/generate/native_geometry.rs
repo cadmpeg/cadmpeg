@@ -6049,24 +6049,16 @@ fn native_embedded_surface_with_bounds(
     geometry: &SurfaceGeometry,
     bounds: &[Option<f64>; 4],
 ) -> Result<(), CodecError> {
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
-            native_embedded_surface(bytes, geometry)?;
-            for bound in bounds {
-                native_optional_f64(bytes, *bound);
-            }
+    if let Some(solved) = geometry.solved() {
+        if native_analytic_surface(bytes, solved, native_ident, Some(bounds))? {
             return Ok(());
         }
-        SurfaceGeometry::Solved(solved)
-            if native_analytic_surface(bytes, solved, native_ident, Some(bounds))? =>
-        {
-            return Ok(());
-        }
-        _ => {}
     }
-    Err(CodecError::Malformed(
-        "support bounds require an embeddable analytic or spline support".into(),
-    ))
+    native_embedded_surface(bytes, geometry)?;
+    for bound in bounds {
+        native_optional_f64(bytes, *bound);
+    }
+    Ok(())
 }
 
 fn native_revision_surface_tail<F: Default>(

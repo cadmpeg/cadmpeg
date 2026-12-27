@@ -1321,7 +1321,9 @@ struct ContextTail {
     fields: ContextFields,
 }
 
-fn discontinuity_arrays(cur: &mut Cur<'_>) -> Option<([Vec<f64>; 3], [Range<usize>; 3])> {
+type DiscontinuityArrays = ([Vec<f64>; 3], [Range<usize>; 3]);
+
+fn discontinuity_arrays(cur: &mut Cur<'_>) -> Option<DiscontinuityArrays> {
     let mut arrays = [const { Vec::new() }; 3];
     let mut fields = [const { 0..0 }; 3];
     for (values, fields) in arrays.iter_mut().zip(&mut fields) {

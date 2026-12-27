@@ -593,6 +593,7 @@ pub enum IntersectionAsm {
     /// Layout whose solved cache precedes the support context.
     CacheFirst {
         /// Cache-first serializer fields, with the solved-cache tolerance.
+        #[cfg_attr(feature = "schema", schemars(with = "CacheFirstCurveForm"))]
         form: Box<CacheFirstCurveForm<FiniteReal>>,
     },
 }
