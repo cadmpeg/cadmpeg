@@ -1023,7 +1023,7 @@ fn a_parameter_curve_from_two_stations_reaches_a_collapsed_corner_at_either_end(
         &[poles[0], poles[2]],
         false,
     );
-    let index = ModelIndex::new(&ir);
+    let index = ModelIndex::build(&ir);
     let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
     crate::test_support::with_service_context(|ctx| {
         let sides = super::fit::Sides {
