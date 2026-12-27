@@ -477,7 +477,7 @@ fn pieces<'a>(
     flat: &FlatAxis,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<Vec<Piece<'a>>>, CodecError> {
-    let mut places = HashMap::new();
+    let mut places: HashMap<_, usize> = HashMap::new();
     let mut pieces: Vec<Piece<'a>> = Vec::new();
     for (region, held) in sampled.iter().enumerate() {
         for ring in std::iter::once(region).chain(held.nested.iter().copied()) {
