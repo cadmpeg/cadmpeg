@@ -508,9 +508,11 @@ fn spline_text(
 }
 
 fn knots_text(knots: &[f64], multiplicities: &[usize]) -> String {
-    let runs = knots.iter().zip(multiplicities);
-    runs.map(|(knot, count)| format!("{knot} {count} "))
-        .collect()
+    let mut runs = Vec::with_capacity(2 * knots.len());
+    for (knot, count) in knots.iter().zip(multiplicities) {
+        runs.extend([knot.to_string(), count.to_string()]);
+    }
+    runs.join(" ") + " "
 }
 
 fn curve_text(curve: &NurbsCurve) -> Result<String, CodecError> {
