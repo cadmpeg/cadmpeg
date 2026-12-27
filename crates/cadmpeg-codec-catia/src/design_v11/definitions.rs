@@ -190,13 +190,9 @@ impl<'a> Reader<'_, 'a> {
             self.values::<12>(record, "_Coord")?
         {
             if !origin {
-                inputs.push(
-                    triple([ox, oy, oz], Value::length)
-                        .map(|[x, y, z]| ScalarDimension::Position { x, y, z })
-                        .map(|value| {
-                            input((Subject::Origin, Relation::Coordinates), None, Some(value))
-                        }),
-                );
+                inputs.push(position([ox, oy, oz]).map(|value| {
+                    input((Subject::Origin, Relation::Coordinates), None, Some(value))
+                }));
             }
             let stored = [
                 (Subject::XAxis, [xx, xy, xz]),
@@ -206,11 +202,9 @@ impl<'a> Reader<'_, 'a> {
             for ((subject, axis), selected) in stored.into_iter().zip(axes) {
                 if !selected {
                     inputs.push(
-                        triple(axis, Value::real)
-                            .map(|[x, y, z]| ScalarDimension::Components { x, y, z })
-                            .map(|value| {
-                                input((subject, Relation::Coordinates), None, Some(value))
-                            }),
+                        components(axis).map(|value| {
+                            input((subject, Relation::Coordinates), None, Some(value))
+                        }),
                     );
                 }
             }
@@ -743,6 +737,14 @@ fn native_relation(name: &str) -> Option<Relation> {
 }
 
 const ALONG_DIRECTION: i32 = 1;
+
+fn position(values: [Value; 3]) -> Option<ScalarDimension> {
+    triple(values, Value::length).map(|[x, y, z]| ScalarDimension::Position { x, y, z })
+}
+
+fn components(values: [Value; 3]) -> Option<ScalarDimension> {
+    triple(values, Value::real).map(|[x, y, z]| ScalarDimension::Components { x, y, z })
+}
 
 fn triple<Q>(
     [x, y, z]: [Value; 3],

@@ -28,7 +28,7 @@ use crate::native::named_records::NamedRecord;
 use crate::native::named_value::StoredValue;
 use crate::operation::shape::OptionValue;
 use crate::operation::{
-    BallRadius, Drawn, EdgeSet, End, Ends, Layout, Operands, PatternOperands, ScalarKind,
+    BallRadius, EdgeSet, End, Ends, Layout, Operands, PatternOperands, ScalarKind,
 };
 
 const HALF_TURN_DEGREES: f64 = 180.0;
