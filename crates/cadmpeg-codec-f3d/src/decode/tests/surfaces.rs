@@ -1185,8 +1185,8 @@ fn generated_t_spline_surface_decodes_and_writes_inline_subtransform() {
     assert_eq!(
         native
             .parameter_ranges()
-            .map(cadmpeg_ir::topology::ParameterInterval::endpoints),
-        [[-20.0, 30.0], [-40.0, 50.0]]
+            .map(|range| range.map(cadmpeg_ir::topology::ParameterInterval::endpoints)),
+        [Some([-20.0, 30.0]), Some([-40.0, 50.0])]
     );
     assert_eq!((native.type_code(), native.trailing_value()), (7, 9));
     let TSplineSubtransform::Inline(inline) = native.subtransform() else {

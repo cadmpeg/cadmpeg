@@ -221,6 +221,26 @@ fn an_orphan_child_is_omitted() {
 }
 
 #[test]
+fn a_fragment_without_a_root_file_places_the_parts_of_its_top_assembly() {
+    let (mut ir, part) = cube();
+    ir.fragment = true;
+    let mut top = definition("top", Vec::new());
+    let (placed, _, _) = occurrence("cube", &part, None, 0, shifted(4.0));
+    top.occurrences.push(placed.id.clone());
+    ir.model.product_definitions = vec![part, top];
+    ir.model.occurrences.push(placed);
+    let parts = part_structure(&ir);
+    assert!(parts.omitted.is_empty(), "{:?}", parts.omitted);
+    assert!(parts
+        .assemblies
+        .iter()
+        .flat_map(|assembly| &assembly.instances)
+        .any(|instance| instance
+            .placement
+            .is_some_and(|placement| placement.translation == [4.0, 0.0, 0.0])));
+}
+
+#[test]
 fn an_identity_root_with_one_identity_body_child_places_both_by_identity_transforms() {
     let (mut ir, part) = cube();
     let body = ir.geometry.bodies[0].id.clone();
