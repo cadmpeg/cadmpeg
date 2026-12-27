@@ -2,7 +2,7 @@
 //! ASM `delta_state` history: `BulletinBoard` chain framing and historical
 //! `RecordTable` materialization (`docs/formats/asm.md` section 3.2).
 
-use crate::kernel_header::RefWidth;
+use crate::kernel_header::{KernelFamily, RefWidth};
 use crate::nurbs::reader::take_tagged_int;
 use crate::sab::{Record, Token};
 use crate::stream_error::StreamFailure;
@@ -163,8 +163,66 @@ pub fn materialize_archived_records<'v>(
     })
 }
 
-pub(crate) const HISTORY_SECTION_END: &str = "End-of-ASM-History-Section";
-pub(crate) const ACTIVE_DATA_END: &str = "End-of-ASM-data";
+/// What the framed records of a history state about its snapshot: the records
+/// after the last state, without the record that ends the data.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SnapshotCensus {
+    snapshots: usize,
+    boundaries: usize,
+    entities: usize,
+}
+
+/// The revision identifiers of the snapshot records of a history, and the
+/// length of its active `RecordTable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotBinding {
+    /// Identifiers in stream order; `None` where the changes do not name them.
+    pub ids: Option<std::ops::Range<i64>>,
+    /// Active `RecordTable` length, where the history states it.
+    pub active: Option<usize>,
+}
+
+impl SnapshotCensus {
+    /// Count one framed record. Returns whether it belongs to the snapshot.
+    pub fn count(&mut self, name: &str) -> bool {
+        let end = KernelFamily::of_end_record(name).is_some();
+        let section = KernelFamily::of_history_section_end(name).is_some();
+        self.boundaries += usize::from(end || section);
+        self.snapshots += usize::from(!end);
+        self.entities += usize::from(!end && !section);
+        !end
+    }
+
+    /// Count a state whose records do not frame.
+    pub fn count_unframed(&mut self) {
+        self.snapshots += 1;
+        self.entities += 1;
+    }
+
+    /// How many snapshot records are counted.
+    #[must_use]
+    pub fn snapshots(&self) -> usize {
+        self.snapshots
+    }
+
+    /// Whether the counted records are boundary records only, as in a history
+    /// that only inserts.
+    fn is_insert_only(self) -> bool {
+        self.boundaries != 0 && self.entities == 0
+    }
+
+    /// Bind the counted snapshot to the changes of the history.
+    #[must_use]
+    pub fn bind(self, changes: impl Iterator<Item = EntityChange> + Clone) -> SnapshotBinding {
+        let ids = snapshot_revision_ids(changes.clone(), self.snapshots);
+        let active = match &ids {
+            Some(ids) => usize::try_from(ids.start).ok().filter(|&count| count > 0),
+            None if self.is_insert_only() => inserted_record_count(changes),
+            None => None,
+        };
+        SnapshotBinding { ids, active }
+    }
+}
 
 /// One record of a `delta_state`, as the history walks read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,10 +293,6 @@ impl EntityChange {
     }
 }
 
-fn is_history_boundary_record(record: &StateRecordView<'_>) -> bool {
-    matches!(record.name, HISTORY_SECTION_END | ACTIVE_DATA_END)
-}
-
 /// Active `RecordTable` length of a history whose archived revision
 /// identifiers form the run `n..n + count` with `n > 0`; `n` is the length.
 pub fn archived_active_record_count(
@@ -264,35 +318,24 @@ pub fn archived_active_record_count(
 /// Insert-only chains use the active records themselves as every revision, so
 /// their bulletin-board references cover every non-header slot exactly once.
 pub fn insert_only_active_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
-    let mut has_boundary_record = false;
+    let mut census = SnapshotCensus::default();
     for record in states.iter().flat_map(|state| &state.records) {
-        if record.revision_id.is_some() || !is_history_boundary_record(record) {
+        if record.revision_id.is_some() {
             return None;
         }
-        has_boundary_record = true;
+        census.count(record.name);
     }
-    if !has_boundary_record {
-        return None;
-    }
-    inserted_record_count(states)
+    let changes = states.iter().flat_map(|state| &state.changes);
+    census
+        .is_insert_only()
+        .then(|| inserted_record_count(changes.copied()))?
 }
 
-/// Check the slot coverage of an insert-only chain after the caller has
-/// verified that the stream contains only boundary records.
-pub fn inserted_record_count(states: &[DeltaStateView<'_>]) -> Option<usize> {
-    inserted_count_of_changes(
-        states
-            .iter()
-            .flat_map(|state| state.changes.iter().copied()),
-    )
-}
-
-/// [`inserted_record_count`] over a stream of changes: every change inserts,
-/// and the inserted slots are exactly `1..=M`. Linear time; the seen-bitset
-/// is allocated only after the slot range is checked against the count.
-pub(crate) fn inserted_count_of_changes(
-    changes: impl Iterator<Item = EntityChange>,
-) -> Option<usize> {
+/// Active `RecordTable` length of a history that holds boundary records only:
+/// every change inserts, and the inserted slots are exactly `1..=M`. Linear
+/// time; the seen-bitset is allocated only after the slot range is checked
+/// against the count.
+pub(crate) fn inserted_record_count(changes: impl Iterator<Item = EntityChange>) -> Option<usize> {
     let mut inserted = Vec::new();
     for change in changes {
         let new_ref = change.new_ref().filter(|_| change.old_ref().is_none())?;
@@ -1016,7 +1059,7 @@ pub fn dense_record_archive_with_prefix(
                 StateRecords::Framed(rows) => rows,
             };
             for row in rows {
-                if row.name == ACTIVE_DATA_END {
+                if KernelFamily::of_end_record(&row.name).is_some() {
                     continue;
                 }
                 if !ends_at_terminator(bytes, &(row.offset..row.offset + row.len)) {
@@ -1515,7 +1558,7 @@ fn frame_history_chain_inner(
     let snapshot_count = states
         .iter()
         .flat_map(|state| &state.records)
-        .filter(|record| record.name != ACTIVE_DATA_END)
+        .filter(|record| KernelFamily::of_end_record(&record.name).is_none())
         .count();
     let changes = states
         .iter()
@@ -1524,7 +1567,7 @@ fn frame_history_chain_inner(
         for (record, id) in states
             .iter_mut()
             .flat_map(|state| &mut state.records)
-            .filter(|record| record.name != ACTIVE_DATA_END)
+            .filter(|record| KernelFamily::of_end_record(&record.name).is_none())
             .zip(ids)
         {
             record.revision_id = Some(id);

@@ -48,10 +48,40 @@ impl KernelFamily {
     /// The family whose streams end with a record of `name`.
     #[must_use]
     pub fn of_end_record(name: &str) -> Option<Self> {
-        [Self::Acis, Self::Asm]
+        Self::BOTH
             .into_iter()
             .find(|family| family.end_record() == name)
     }
+
+    /// The name of the record that opens a history partition of the family.
+    #[must_use]
+    pub const fn history_preamble(self) -> &'static str {
+        match self {
+            Self::Acis => "Begin-of-ACIS-History-Data",
+            Self::Asm => "Begin-of-ASM-History-Data",
+        }
+    }
+
+    /// The name of the record between the last state of a history and its
+    /// snapshot.
+    #[must_use]
+    pub const fn history_section_end(self) -> &'static str {
+        match self {
+            Self::Acis => "End-of-ACIS-History-Section",
+            Self::Asm => "End-of-ASM-History-Section",
+        }
+    }
+
+    /// The family that writes a record of `name` before a snapshot.
+    #[must_use]
+    pub fn of_history_section_end(name: &str) -> Option<Self> {
+        Self::BOTH
+            .into_iter()
+            .find(|family| family.history_section_end() == name)
+    }
+
+    /// Every family.
+    pub const BOTH: [Self; 2] = [Self::Acis, Self::Asm];
 }
 
 /// Integer and reference payload width of a kernel stream.

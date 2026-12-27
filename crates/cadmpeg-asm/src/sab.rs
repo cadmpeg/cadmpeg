@@ -12,7 +12,7 @@
 //! preserves byte synchronization and record extents without requiring semantic
 //! decoding of each payload.
 
-use crate::kernel_header::{BinaryHeader, RefWidth};
+use crate::kernel_header::{BinaryHeader, KernelFamily, RefWidth};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::{DecodeContext, DepthGuard, View};
 use cadmpeg_core::CodecError;
@@ -41,23 +41,28 @@ pub(crate) enum Boundary {
 
 impl Boundary {
     pub(crate) fn of<W: AsRef<[u8]>>(parts: &[W]) -> Option<Self> {
-        let named = |name: &&[u8]| match parts {
-            [whole] => whole.as_ref() == *name,
+        let named = |name: &str| match parts {
+            [whole] => whole.as_ref() == name.as_bytes(),
             words => words
                 .iter()
                 .map(AsRef::as_ref)
-                .eq(name.split(|byte| *byte == b'-')),
+                .eq(name.split('-').map(str::as_bytes)),
         };
-        if parts.first()?.as_ref() == b"delta_state" || HISTORY_PREAMBLES.iter().any(named) {
+        let families = KernelFamily::BOTH;
+        if parts.first()?.as_ref() == b"delta_state"
+            || families
+                .iter()
+                .any(|family| named(family.history_preamble()))
+        {
             Some(Self::History)
         } else {
-            DATA_ENDS.iter().any(named).then_some(Self::End)
+            families
+                .iter()
+                .any(|family| named(family.end_record()))
+                .then_some(Self::End)
         }
     }
 }
-
-const HISTORY_PREAMBLES: [&[u8]; 2] = [b"Begin-of-ACIS-History-Data", b"Begin-of-ASM-History-Data"];
-const DATA_ENDS: [&[u8]; 2] = [b"End-of-ACIS-data", b"End-of-ASM-data"];
 
 const BOUNDARY_WORDS: usize = 5;
 
@@ -185,7 +190,7 @@ pub(crate) fn scan_history_boundary(
     None
 }
 
-fn history_section_chain(parts: &[&str]) -> bool {
+pub(crate) fn history_section_chain(parts: &[&str]) -> bool {
     matches!(parts, ["End", "of", "ASM" | "ACIS", "History", "Section"])
 }
 

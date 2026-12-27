@@ -22,13 +22,13 @@ use super::summary::{
 };
 use crate::history::{
     active_span, after_state_separator, delta_state_offsets, dense_revision_slots,
-    ends_at_terminator, holds_active, inserted_count_of_changes, read_delta_state,
-    snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView, EntityChange,
-    StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
+    ends_at_terminator, holds_active, read_delta_state, BulletinBoardItem, DeltaStateHeader,
+    DeltaStateView, EntityChange, SnapshotBinding, SnapshotCensus, StateRecordView,
 };
 use crate::kernel_header::RefWidth;
 use crate::sab::{
-    Extent, FrameGate, RecordScan, RecordScanner, RecordSink, ScanToken, SessionGate, Token,
+    history_section_chain, Extent, FrameGate, RecordScan, RecordScanner, RecordSink, ScanToken,
+    SessionGate, Token,
 };
 use crate::stream_error::StreamFailure;
 use crate::units::LEN_TO_MM;
@@ -988,7 +988,7 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
         if self.tables.is_none() {
             return;
         }
-        if matches!(parts, ["End", "of", "ASM" | "ACIS", "History", "Section"]) {
+        if history_section_chain(parts) {
             self.embedded = EmbeddedNameState::AwaitingHead;
             return;
         }
@@ -1214,8 +1214,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let mut changes = Vec::new();
         let mut rows: Vec<Row> = Vec::new();
         let mut snapshots: Vec<(Option<RevisionMeta>, bool)> = Vec::new();
-        let mut boundary = false;
-        let mut only_boundaries = true;
+        let mut census = SnapshotCensus::default();
         for (ordinal, &offset) in offsets.iter().enumerate() {
             let first_change = changes.len();
             let read = read_delta_state(bytes, offset, width, |item| {
@@ -1243,13 +1242,11 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                     Extent::OpenEnd,
                     usize::MAX,
                     |tables, name, row, meta| {
-                        let keep = name != ACTIVE_DATA_END;
+                        let keep = census.count(name);
                         let snapshot = keep.then(|| {
                             snapshots.push((meta, ends_at_terminator(bytes, &row)));
                             snapshots.len() - 1
                         });
-                        boundary = true;
-                        only_boundaries &= name == ACTIVE_DATA_END || name == HISTORY_SECTION_END;
                         rows.push(Row {
                             start: row.start,
                             end: row.end,
@@ -1275,15 +1272,8 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         if states.is_empty() {
             return Ok(None);
         }
-        let ids = snapshot_revision_ids(changes.iter().copied(), snapshots.len());
-        let active = match &ids {
-            Some(ids) => usize::try_from(ids.start).ok().filter(|&count| count > 0),
-            None if boundary && only_boundaries => {
-                inserted_count_of_changes(changes.iter().copied())
-            }
-            None => None,
-        };
-        let archived = ids.as_ref().map_or(0, |_| snapshots.len());
+        let SnapshotBinding { ids, active } = census.bind(changes.iter().copied());
+        let archived = ids.map_or(0, |_| snapshots.len());
         if archived == 0 {
             self.tables.clear_entries();
         }

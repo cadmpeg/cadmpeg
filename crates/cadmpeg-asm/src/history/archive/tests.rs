@@ -7,9 +7,9 @@ use crate::brep::carriers::StreamCarriers;
 use crate::history::{
     archived_active_record_count, dense_record_archive, frame_history_chain, frame_state_records,
     inserted_record_count, snapshot_revision_ids, ChainFraming, DeltaStateView, EntityChange,
-    StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
+    StateRecordView,
 };
-use crate::kernel_header::RefWidth;
+use crate::kernel_header::{KernelFamily, RefWidth};
 use crate::nurbs::toks::{ReferenceReach as TokenReferenceReach, SubtypeTable};
 use crate::sab::{
     AttributeBase, Boundary, Extent, Record, RecordScan, RecordScanner, RecordSink, ScanToken,
@@ -44,7 +44,7 @@ fn put_str_short(out: &mut Vec<u8>, text: &str) {
 }
 
 fn put_end_data(out: &mut Vec<u8>) {
-    put_name(out, ACTIVE_DATA_END);
+    put_name(out, KernelFamily::Asm.end_record());
     out.push(0x11);
 }
 
@@ -197,45 +197,57 @@ fn t1_linear_indexing_insert_only_and_snapshot_edge_cases() {
         records: Vec::new(),
     };
     // Unordered 1..=4 succeeds and returns active count 5.
-    let unordered = [view(vec![
+    let unordered = [
         EntityChange::Insert { new: 4 },
         EntityChange::Insert { new: 2 },
         EntityChange::Insert { new: 1 },
         EntityChange::Insert { new: 3 },
-    ])];
-    assert_eq!(inserted_record_count(&unordered), Some(5));
+    ];
+    assert_eq!(inserted_record_count(unordered.into_iter()), Some(5));
 
     // Gap (missing 2), duplicate (1, 1), zero/negative (0, -1), update present -> None.
     assert_eq!(
-        inserted_record_count(&[view(vec![
-            EntityChange::Insert { new: 1 },
-            EntityChange::Insert { new: 3 },
-        ])]),
+        inserted_record_count(
+            [
+                EntityChange::Insert { new: 1 },
+                EntityChange::Insert { new: 3 },
+            ]
+            .into_iter()
+        ),
         None
     );
     assert_eq!(
-        inserted_record_count(&[view(vec![
-            EntityChange::Insert { new: 1 },
-            EntityChange::Insert { new: 1 },
-        ])]),
+        inserted_record_count(
+            [
+                EntityChange::Insert { new: 1 },
+                EntityChange::Insert { new: 1 },
+            ]
+            .into_iter()
+        ),
         None
     );
     assert_eq!(
-        inserted_record_count(&[view(vec![
-            EntityChange::Insert { new: 0 },
-            EntityChange::Insert { new: 1 },
-        ])]),
+        inserted_record_count(
+            [
+                EntityChange::Insert { new: 0 },
+                EntityChange::Insert { new: 1 },
+            ]
+            .into_iter()
+        ),
         None
     );
     assert_eq!(
-        inserted_record_count(&[view(vec![EntityChange::Insert { new: -1 }])]),
+        inserted_record_count([EntityChange::Insert { new: -1 }].into_iter()),
         None
     );
     assert_eq!(
-        inserted_record_count(&[view(vec![
-            EntityChange::Insert { new: 1 },
-            EntityChange::Update { old: 2, new: 1 },
-        ])]),
+        inserted_record_count(
+            [
+                EntityChange::Insert { new: 1 },
+                EntityChange::Update { old: 2, new: 1 },
+            ]
+            .into_iter()
+        ),
         None
     );
 
@@ -924,7 +936,7 @@ fn t4_integer_tags_negative_refs_attributes_raw_token8_and_dual_subtypes() {
         ],
     );
     // Wrapped attribute record rev 9: End-of-ASM-History-Section + name-attrib (Legacy: Ref(-1), Ref(4), Ref(-1), Ref(1))
-    put_name(&mut bytes, HISTORY_SECTION_END);
+    put_name(&mut bytes, KernelFamily::Asm.history_section_end());
     put_name(&mut bytes, "name-attrib");
     put_int(&mut bytes, width, REF, -1);
     put_int(&mut bytes, width, REF, 4);
@@ -1139,7 +1151,12 @@ fn review_discarded_boundary_records_do_not_leak_unmapped_refs() {
     put_history_preamble(&mut bytes_a);
     put_state(&mut bytes_a, width, (2, -1, -1, 0), &[(2, 1)]);
     put_plain(&mut bytes_a, width, "point", &[(REF, -1)]);
-    put_plain(&mut bytes_a, width, ACTIVE_DATA_END, &[(REF, 999)]);
+    put_plain(
+        &mut bytes_a,
+        width,
+        KernelFamily::Asm.end_record(),
+        &[(REF, 999)],
+    );
     let archive_a = build_archive(&bytes_a, width, 510);
     assert_eq!(archive_a.revision_count(), 3);
 
@@ -1150,7 +1167,12 @@ fn review_discarded_boundary_records_do_not_leak_unmapped_refs() {
     put_plain(&mut bytes_b, width, "point", &[(REF, -1)]);
     put_history_preamble(&mut bytes_b);
     put_state(&mut bytes_b, width, (2, -1, -1, 0), &[(-1, 1)]);
-    put_plain(&mut bytes_b, width, HISTORY_SECTION_END, &[(REF, 999)]);
+    put_plain(
+        &mut bytes_b,
+        width,
+        KernelFamily::Asm.history_section_end(),
+        &[(REF, 999)],
+    );
     let archive_b = build_archive(&bytes_b, width, 511);
     assert_eq!(archive_b.revision_count(), 2);
 }
