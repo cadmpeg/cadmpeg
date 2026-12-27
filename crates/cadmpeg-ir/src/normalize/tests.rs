@@ -1897,7 +1897,7 @@ fn leading_z_offset_with_two_whole_coincident_inputs_stays_valid() {
             ),
             input(
                 Relation::Coincident,
-                selection(named(vec![pick(PickTarget::Principal {
+                selection(named(vec![Picked::new(PickTarget::Principal {
                     entity: PrincipalEntity::Origin,
                     container: None,
                 })])),
