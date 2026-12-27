@@ -857,7 +857,7 @@ impl<'a> DecodeContext<'a> {
                                 Ok(Some(decoded)) => {
                                     proxy_transferred = self.commit_subd_surface(
                                         source_order,
-                                        key.clone(),
+                                        &key,
                                         decoded,
                                         scale != MillimeterScale::IDENTITY,
                                     )?;
@@ -1970,7 +1970,7 @@ impl<'a> DecodeContext<'a> {
             Ok(Some(decoded)) => {
                 if self.commit_subd_surface(
                     source_order,
-                    key,
+                    &key,
                     decoded,
                     scale != MillimeterScale::IDENTITY,
                 )? {
@@ -2013,7 +2013,7 @@ impl<'a> DecodeContext<'a> {
     fn commit_subd_surface(
         &mut self,
         source_order: usize,
-        key: cadmpeg_ir::ids::IdentityKey,
+        key: &cadmpeg_ir::ids::IdentityKey,
         decoded: crate::subd::DecodedSubd,
         scaled: bool,
     ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -2051,7 +2051,7 @@ impl<'a> DecodeContext<'a> {
             body: body_id,
             region: region_id,
             shell: shell_id,
-        } = unplaced::object_body_ids(&key);
+        } = unplaced::object_body_ids(key);
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
             for derived in [
                 cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
