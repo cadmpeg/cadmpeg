@@ -1285,16 +1285,11 @@ mod tests {
                     .expect("line fixture"),
                 ))
             };
-            Curve {
-                parameter_range: None,
-                id: crate::identity::compose_checked::<CurveId>(
-                    &crate::identity::VISIBGEOM_CURVE,
-                    id,
-                )
-                .expect("curve id"),
+            Curve::new(
+                crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, id)
+                    .expect("curve id"),
                 geometry,
-                source_object: None,
-            }
+            )
         };
         let rows = [
             row(10, [Some(face(1)), Some(face(2))]),
@@ -1563,12 +1558,10 @@ mod tests {
                 2,
                 plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
             ),
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#3".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            },
+            Surface::new(
+                SurfaceId::mint("creo:visibgeom:surface#3".to_string()).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ),
         ]);
 
         let transferred = crate::decode::with_service_context(|ctx| {
@@ -1641,9 +1634,9 @@ mod tests {
             offset: 0,
         }];
 
-        let extrusion = Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#1".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        let extrusion = Surface::new(
+            SurfaceId::mint("creo:visibgeom:surface#1".to_string()).expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::from_lanes(
                     cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                         1,
@@ -1666,8 +1659,7 @@ mod tests {
                 )
                 .expect("valid test surface"),
             )),
-            source_object: None,
-        };
+        );
         let plane = model_surface(
             2,
             plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
@@ -1771,11 +1763,10 @@ mod tests {
             row(10, [Some(face(1)), Some(face(2))]),
             row(11, [Some(face(2)), Some(face(1))]),
         ];
-        let source_curve = Curve {
-            parameter_range: None,
-            id: crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, 10)
+        let source_curve = Curve::new(
+            crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, 10)
                 .expect("curve id"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -1784,8 +1775,7 @@ mod tests {
                 )
                 .expect("circle fixture"),
             )),
-            source_object: None,
-        };
+        );
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let mut ir = CadIr::empty();
         crate::decode::with_service_context(|ctx| carriers.admit_curve(ctx, &mut ir, source_curve))
