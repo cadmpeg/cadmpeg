@@ -21,6 +21,7 @@ default = [
   "creo",
   "dgn",
   "dwg",
+  "dxf",
   "edrawings",
   "f3d",
   "fcstd",
@@ -58,6 +59,7 @@ catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
 dwg = ["_reader", "dep:cadmpeg-codec-dwg"]
+dxf = ["_reader", "dep:cadmpeg-codec-dxf"]
 edrawings = ["_reader", "dep:cadmpeg-codec-edrawings"]
 f3d = ["_binary", "dep:cadmpeg-codec-f3d"]
 fcstd = ["_binary", "dep:cadmpeg-codec-freecad"]
@@ -106,6 +108,7 @@ cadmpeg-codec-catiav4 = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
 cadmpeg-codec-dwg = { workspace = true, optional = true }
+cadmpeg-codec-dxf = { workspace = true, optional = true }
 cadmpeg-codec-edrawings = { workspace = true, optional = true }
 cadmpeg-codec-f3d = { workspace = true, optional = true }
 cadmpeg-codec-freecad = { workspace = true, optional = true }

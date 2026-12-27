@@ -44,6 +44,10 @@ reader!(DGN, cadmpeg_ir::format_id!("dgn"), &["dgn"], || Box::new(
 reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || Box::new(
     cadmpeg_codec_dwg::DwgCodec
 ));
+#[cfg(feature = "dxf")]
+reader!(DXF, cadmpeg_ir::format_id!("dxf"), &["dxf"], || Box::new(
+    cadmpeg_codec_dxf::DxfCodec
+));
 #[cfg(feature = "edrawings")]
 reader!(
     EDRAWINGS,
@@ -222,6 +226,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &DGN,
     #[cfg(feature = "dwg")]
     &DWG,
+    #[cfg(feature = "dxf")]
+    &DXF,
     #[cfg(feature = "edrawings")]
     &EDRAWINGS,
     #[cfg(feature = "f3d")]
