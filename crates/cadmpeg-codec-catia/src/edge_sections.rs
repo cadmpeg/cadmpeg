@@ -38,11 +38,10 @@ use crate::places::first_by_id;
 
 mod exact;
 mod fit;
-pub(crate) mod support;
 mod trace;
 
+use crate::support::{Foot, Support};
 use fit::{SectionPoint, Sides};
-use support::{Foot, Support};
 use trace::{Outlines, Trace};
 
 const LARGEST_TOLERANCE_MM: f64 = 0.1;
@@ -251,14 +250,7 @@ fn curves(
     let geometry = &ir.geometry;
     let index = ModelIndex::new_model_only(ir);
     let surfaces = first_by_id(geometry.surfaces.iter().map(|item| (&item.id, item)));
-    let curves = first_by_id(geometry.curves.iter().map(|item| (&item.id, item)));
     let faces = first_by_id(geometry.faces.iter().map(|item| (&item.id, item)));
-    let surface_constructions = first_by_id(
-        geometry
-            .procedural_surfaces
-            .iter()
-            .map(|item| (&item.id, item)),
-    );
     let curve_constructions = first_by_id(
         geometry
             .procedural_curves
@@ -271,16 +263,7 @@ fn curves(
             continue;
         }
         let support = match surfaces.get(*id) {
-            Some(surface) => Support::new(
-                &index,
-                surface,
-                |surface| {
-                    let id = surface.geometry.procedural_construction()?;
-                    surface_constructions.get(id).copied()
-                },
-                |id| surfaces.get(id).copied(),
-                |id| curves.get(id)?.geometry.solved(),
-            ),
+            Some(surface) => Support::new(&index, surface),
             None => None,
         };
         supports.insert((*id).clone(), support);

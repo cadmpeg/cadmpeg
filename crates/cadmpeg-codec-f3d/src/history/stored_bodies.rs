@@ -2,12 +2,12 @@
 //! Bind stored-body scopes.
 
 use crate::brep::Brep;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Body;
-use std::collections::HashMap;
 
 pub(super) struct ActiveBodies<'a> {
-    by_slot: HashMap<i64, Vec<&'a BodyId>>,
+    by_slot: FastMap<i64, Vec<&'a BodyId>>,
     unqualified_source: Option<&'a str>,
     /// Whether the ids of the bodies name their BREP.
     qualified: bool,
@@ -15,7 +15,7 @@ pub(super) struct ActiveBodies<'a> {
 
 impl<'a> ActiveBodies<'a> {
     pub(super) fn new(bodies: &'a [Body], primary_brep: Option<&'a str>) -> Self {
-        let mut by_slot = HashMap::<i64, Vec<&BodyId>>::new();
+        let mut by_slot = FastMap::<i64, Vec<&BodyId>>::default();
         for body in bodies {
             if let Some(slot) = super::body_closures::stable_ref(body.id.as_str()) {
                 by_slot.entry(slot).or_default().push(&body.id);

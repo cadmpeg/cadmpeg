@@ -647,7 +647,7 @@ note = "Type tag, XMT index, and the `node_id:u32` at record offset +4."
 name = "shell_node"
 kind = "byte"
 section = "5.1"
-anchor = "| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12` (=1), `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`) |"
+anchor = "| SHELL (13)  | `node_id +4`, `attributes +8`, `body_ref +10`, `next_shell +12`, `first_face +14`, sentinels `+16/+18` (=1), `region_ref +20`, `face_anchor +22` (`1` or `first_face`) |"
 size = 24
 endianness = "big"
 
@@ -670,14 +670,14 @@ name = "body_ref"
 offset = 10
 type = "xmt_ref"
 source = "spec"
-anchor = "`body_ref +10`, `next_shell +12` (=1)"
+anchor = "`body_ref +10`, `next_shell +12`"
 
 [[record.field]]
 name = "next_shell"
 offset = 12
 type = "xmt_ref"
 source = "spec"
-anchor = "`next_shell +12` (=1), `first_face +14`"
+anchor = "`next_shell +12`, `first_face +14`"
 
 [[record.field]]
 name = "first_face"

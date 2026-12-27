@@ -3,8 +3,11 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::design::construction::Relation;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{SketchOrigin, SketchPlane};
-use cadmpeg_ir::{Codec, DecodeOptions};
+use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
 use crate::F3dCodec;
 
@@ -56,4 +59,33 @@ fn a_fusion_sketch_starts_at_the_origin_that_fusion_reads_back() {
         }
         assert_eq!(sketch.origin, Some(SketchOrigin::Stored), "{name}");
     }
+    midplane_of_two_faces_has_checked_roles(&result);
+}
+
+/// The plane `P4` lies midway between two opposed faces of a box.
+fn midplane_of_two_faces_has_checked_roles(result: &DecodeResult) {
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("P4"))
+        .expect("the plane P4");
+    let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+        panic!("a datum")
+    };
+    let DatumElement::Plane(plane) = &datum.element else {
+        panic!("a plane")
+    };
+    let [input] = plane.inputs.as_slice() else {
+        panic!("one input of two faces")
+    };
+    let role = input.role.as_ref().expect("a role");
+    assert_eq!(role.relation, Relation::Midway);
+    let code = crate::loss::F3dLossCode::WorkPlaneInputRolesUnchecked.kind();
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == code && loss.message.contains(feature.id.as_str())));
 }

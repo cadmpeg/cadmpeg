@@ -29,8 +29,10 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_core::text::NonBlankString;
 
 use crate::autograph::{Autograph, FaceCode, FaceRecord, Target, EXTRUSION_KIND, REVOLUTION_KIND};
-use crate::design::mint;
-use crate::history::{Curve, Frame, History, Operation};
+use crate::frame::Frame;
+use crate::history::{History, Operation};
+use crate::ids::mint;
+use crate::sketch::Curve;
 
 const AUTOGRAPH_ATTRIBUTE: &str = "Autograph-Alibre-attrib";
 const STATE_ATTRIBUTE: &str = "StateID-Alibre-attrib";

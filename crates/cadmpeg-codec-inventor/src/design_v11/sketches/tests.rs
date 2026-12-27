@@ -569,6 +569,34 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
         },
         false,
     );
+    add_entity(
+        &mut ir,
+        "ellipse",
+        Geometry::Circle {
+            center: Point2::new(8.0, 0.0),
+            radius: length(1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "hub",
+        Geometry::Point {
+            position: Point2::new(8.0, 0.0),
+        },
+        false,
+    );
+    for entity in &mut ir.entities {
+        if entity.id == entity_id("ellipse") {
+            let radius = |value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("radius");
+            entity.curve = crate::sketch::read::ReadCurve::geometric(PlanarCurve::Ellipse {
+                center: FinitePoint2::new(Point2::new(8.0, 0.0)).expect("center"),
+                major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).expect("axis"),
+                radii: [radius(3.0), radius(2.0)],
+                range: None,
+            });
+        }
+    }
     let entities = ir.entities.clone();
     let center = |name: &str, curve: &str, point: &str| {
         crate::sketch::read::design_constraint(
@@ -599,14 +627,15 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
     };
     let constraints = vec![
         center("bound", "circle", "center"),
+        center("ellipse-center", "ellipse", "hub"),
         center("beside", "arc", "beside"),
         center("concentric", "circle", "arc"),
     ];
-    let held = ["arc", "beside", "center", "circle"]
+    let held = ["arc", "beside", "center", "circle", "ellipse", "hub"]
         .map(|name| format!("inventor:pmdc:entity#{name}"))
         .into_iter()
         .chain(
-            ["bound", "beside", "concentric"]
+            ["bound", "ellipse-center", "beside", "concentric"]
                 .map(|name| format!("inventor:pmdc:constraint#{name}")),
         )
         .chain(["inventor:pmdc:sketch#test".to_owned()])
@@ -632,13 +661,15 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
             .find(|entity| entity.id == entity_id(name))
             .expect("point entity")
     };
-    assert_eq!(
-        point("center").roles,
-        [EntityRole {
-            of: entity_id("circle"),
-            role: DefiningRole::Center,
-        }]
-    );
+    for (name, curve) in [("center", "circle"), ("hub", "ellipse")] {
+        assert_eq!(
+            point(name).roles,
+            [EntityRole {
+                of: entity_id(curve),
+                role: DefiningRole::Center,
+            }]
+        );
+    }
     assert!(point("beside").roles.is_empty());
     let kept = ir
         .design

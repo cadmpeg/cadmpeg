@@ -90,7 +90,7 @@ fn a_repeated_name_without_an_owner_takes_the_record_number() {
 #[test]
 fn a_parameter_of_another_quantity_drives_no_constraint() {
     let mut model = assembly("", "0.375");
-    model.parameters[0].kind = crate::history::ParameterKind::Real;
+    model.parameters[0].kind = crate::units::ParameterKind::Real;
     assert_eq!(driver(&model, &model.constraints[0]), None);
     assert!(driver(&model, &model.constraints[1]).is_some());
 }

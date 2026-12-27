@@ -7,6 +7,7 @@ use super::{DesignDerivedContext, ZERO_GUID};
 fn record() -> serde_json::Value {
     cadmpeg_core::json!({
         "id": "f3d:Design/BulkStream.dat:design-derived-context#900",
+        "external_derived": true,
         "byte_offset": 900,
         "record_index": 40,
         "ordinal": 1,
@@ -29,7 +30,15 @@ fn record() -> serde_json::Value {
                     null
                 ]
             }
-        ]
+        ],
+        "component_scopes": [43, 44],
+        "component_sources": [
+            [{ "kind": "occurrence", "record_index": 77, "matches_source_identity": true }]
+        ],
+        "listed_sources": [{
+            "source": { "kind": "component", "record_index": 78, "matches_source_identity": true },
+            "local_record_index": 90
+        }]
     })
 }
 
@@ -47,7 +56,14 @@ fn a_derived_context_keeps_its_fields_in_the_native_namespace() {
     let context = read(record()).unwrap();
     assert_eq!(json::to_value(&context).unwrap(), record());
     let mut least = record();
-    for key in ["source_asset", "source_version_urn"] {
+    for key in [
+        "external_derived",
+        "source_asset",
+        "source_version_urn",
+        "component_scopes",
+        "component_sources",
+        "listed_sources",
+    ] {
         least.as_object_mut().unwrap().remove(key);
     }
     least["scopes"] = cadmpeg_core::json!([]);
@@ -87,6 +103,37 @@ fn a_derived_context_off_its_rules_is_refused() {
             "scopes",
             cadmpeg_core::json!([{ "scope_record_index": 41, "other": 1 }]),
         ),
+        ("component_scopes", cadmpeg_core::json!([0])),
+        ("component_scopes", cadmpeg_core::json!([])),
+        ("component_sources", cadmpeg_core::json!([])),
+        (
+            "component_sources",
+            cadmpeg_core::json!([[{ "kind": "occurrence", "record_index": 0 }]]),
+        ),
+        (
+            "component_sources",
+            cadmpeg_core::json!([[{ "kind": "body", "record_index": 77 }]]),
+        ),
+        ("component_sources", cadmpeg_core::json!([[]])),
+        (
+            "listed_sources",
+            cadmpeg_core::json!([{ "source": { "kind": "body", "record_index": 78 },
+                "local_record_index": 90 }]),
+        ),
+        (
+            "listed_sources",
+            cadmpeg_core::json!([{ "source": { "kind": "joint", "record_index": 78 },
+                "local_record_index": 0 }]),
+        ),
+        (
+            "scopes",
+            cadmpeg_core::json!([{ "scope_record_index": 41, "sources": [
+                { "kind": "occurrence", "record_index": 77 }
+            ] }]),
+        ),
+        ("component_scopes", cadmpeg_core::json!([40])),
+        ("component_scopes", cadmpeg_core::json!([41])),
+        ("component_scopes", cadmpeg_core::json!([43, 43])),
         ("other", cadmpeg_core::json!(1)),
     ] {
         let mut changed = record();

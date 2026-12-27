@@ -402,3 +402,177 @@ fn heavy_evaluation_intra_parallel_matches_serial_and_measure_bounds() {
     assert_eq!(par_measured.records, serial_measured.records);
     assert_eq!(par_measured.outside, serial_measured.outside);
 }
+
+#[test]
+fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
+    use std::sync::{Arc, Mutex};
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, Spool};
+    use cadmpeg_core::text::{CodecId, NonBlankString};
+
+    use crate::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use crate::design::ids::{ContainerId, EvaluationId};
+    use crate::design::names::{NameEntry, NativeName, NativeNameValue};
+    use crate::design::refs::{EntityRef, Evaluated, Position, RecordRef};
+    use crate::document::CadIr;
+    use crate::ids::{FaceId, Identity, PointId, ProductDefinitionId};
+    use crate::math::Point3;
+    use crate::native::NativeRecord;
+    use crate::topology::Point;
+    use crate::units::FinitePoint3;
+
+    #[derive(Debug, Default)]
+    struct MemSpool(Mutex<Vec<u8>>);
+
+    impl Spool for MemSpool {
+        fn restart(&self) {
+            self.0.lock().expect("lock").clear();
+        }
+        fn append(&self, bytes: &[u8]) {
+            self.0.lock().expect("lock").extend_from_slice(bytes);
+        }
+        fn append_shared(&self, bytes: Arc<Vec<u8>>) {
+            self.0.lock().expect("lock").extend_from_slice(&bytes);
+        }
+    }
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("ctx");
+
+    let mut ir = CadIr::empty();
+    let codec = CodecId::new("f3d").expect("codec");
+    let scope = ProductDefinitionId::mint("f3d:root:part#0").expect("scope");
+    let container = ContainerId::mint("f3d:root:container#0").expect("container");
+
+    // 1) Populate geometry.points (>= 128 elements) and design.names (>= 128 entries)
+    for i in 0..220_usize {
+        let id = PointId::mint(format!("f3d:root:pt#{i:04}")).expect("point id");
+        let pos = FinitePoint3::new(Point3::new(
+            f64::from(u32::try_from(i).expect("u32")),
+            -0.0,
+            0.25,
+        ))
+        .expect("finite");
+        ir.geometry.points.push(Point::new(id, pos, None));
+        let face_id = FaceId::mint(format!("f3d:root:face#{i:04}")).expect("face id");
+        ir.design.names.entries_mut().insert(
+            EntityRef::Face(face_id),
+            NameEntry {
+                name: None,
+                native: Some(NativeName {
+                    codec: codec.clone(),
+                    value: NativeNameValue::Text(
+                        NonBlankString::new(format!("face-{i}")).expect("text"),
+                    ),
+                }),
+            },
+        );
+    }
+
+    // 2) Populate multiple design.evaluations with StateDelta.{records, removed, names}
+    for e in 0..8_usize {
+        let mut delta = StateDelta::default();
+        for i in 0..160_usize {
+            let pid = PointId::mint(format!("f3d:root:pt#e{e}_{i:04}")).expect("delta pt");
+            let pos = FinitePoint3::new(Point3::new(
+                1.5,
+                f64::from(u32::try_from(i).expect("u32")),
+                -0.0,
+            ))
+            .expect("finite");
+            delta.records.points.push(Point::new(pid, pos, None));
+            delta.removed.push(RecordRef::Point(
+                PointId::mint(format!("f3d:root:pt#r{e}_{i:04}")).expect("removed pt"),
+            ));
+            let fid = FaceId::mint(format!("f3d:root:face#e{e}_{i:04}")).expect("delta face");
+            delta.names.insert(
+                EntityRef::Face(fid),
+                Some(NameEntry {
+                    name: None,
+                    native: Some(NativeName {
+                        codec: codec.clone(),
+                        value: NativeNameValue::Text(
+                            NonBlankString::new(format!("eval-{e}-face-{i}")).expect("text"),
+                        ),
+                    }),
+                }),
+            );
+        }
+        ir.design.evaluations.push(Evaluation {
+            id: EvaluationId::mint(format!("f3d:root:eval#{e:04}")).expect("eval id"),
+            scope: scope.clone(),
+            configuration: None,
+            of: Evaluated::State(Position::Start(container.clone())),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: StateBase::Empty,
+                delta,
+            }),
+            native_ref: None,
+        });
+    }
+
+    // 3) Populate native.* arena (>= 128 records)
+    let native_records: Vec<NativeRecord> = (0..220_usize)
+        .map(|i| {
+            let id = Identity::new(format!("f3d:root:nat#{i:04}")).expect("nat id");
+            let json = format!(r#"{{"id":"{}","index":{},"flag":true}}"#, id.as_str(), i);
+            NativeRecord::from_canonical_identity(&ctx, id, json, 1).expect("native record")
+        })
+        .collect();
+    let mut namespace = crate::native::NativeNamespace::default();
+    namespace.arenas_mut().insert(
+        NonBlankString::new("test_records").expect("arena name"),
+        native_records,
+    );
+    ir.native.0.insert(codec, namespace);
+
+    ir.finalize();
+
+    let run_spooled = |workers: usize| {
+        super::with_test_workers(workers, || {
+            let spool = MemSpool::default();
+            let (rendering, measured) =
+                crate::hash::spooled_canonical_json(&ir, &spool).expect("spooled");
+            let bytes = spool.0.into_inner().expect("inner");
+            (
+                bytes,
+                rendering.content_digest(),
+                rendering.payload_digest(),
+                measured,
+            )
+        })
+    };
+
+    let (bytes_1, digest_1, payload_1, measured_1) = run_spooled(1);
+    let (bytes_8, digest_8, payload_8, measured_8) = run_spooled(8);
+
+    assert_eq!(
+        bytes_8, bytes_1,
+        "1T vs 8T spooled JSON bytes must match bit-for-bit"
+    );
+    assert_eq!(
+        digest_8, digest_1,
+        "1T vs 8T content_digest SHA-256 must match"
+    );
+    assert_eq!(
+        payload_8, payload_1,
+        "1T vs 8T payload_digest SHA-256 must match"
+    );
+    assert_eq!(measured_8.records, measured_1.records);
+    assert_eq!(measured_8.outside, measured_1.outside);
+
+    let (vec_1, vm_1) = super::with_test_workers(1, || {
+        crate::hash::measured_canonical_json(&ir).expect("measured 1T")
+    });
+    let (vec_8, vm_8) = super::with_test_workers(8, || {
+        crate::hash::measured_canonical_json(&ir).expect("measured 8T")
+    });
+    assert_eq!(vec_8, vec_1);
+    assert_eq!(vec_8, bytes_1);
+    assert_eq!(vm_8.records, vm_1.records);
+    assert_eq!(vm_8.outside, vm_1.outside);
+}

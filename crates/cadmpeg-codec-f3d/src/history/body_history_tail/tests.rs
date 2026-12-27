@@ -10,6 +10,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::products::ProductDefinition;
+use std::collections::HashMap;
 
 fn body(slot: i64) -> BodyId {
     BodyId::mint(format!("f3d:brep/panel.smbh/brep:entity#{slot}")).unwrap()

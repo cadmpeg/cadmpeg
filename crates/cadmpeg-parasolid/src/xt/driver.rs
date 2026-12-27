@@ -81,7 +81,7 @@ use crate::xt::carrier::support_uv::{
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
     SerializedSupportUv, SupportUvCompletionScope, SupportUvLaneWork,
 };
-use crate::xt::carrier::sweep::scale_is_section_radius;
+use crate::xt::carrier::swept::scale_is_section_radius;
 use crate::xt::emitted::carrier::run_charts_through_vertices;
 use crate::xt::emitted::project::BoundedChart;
 use crate::xt::give_up::{give_up_record, give_up_unread, PartStream, PendingParts};
@@ -4257,12 +4257,9 @@ fn bound_chart_trims(
         .map(|(index, procedural)| (&procedural.id, index))
         .collect();
     let mut bounded_curves = Vec::new();
-    let mut stated = BTreeMap::<u32, usize>::new();
+    let stated = cadmpeg_core::decode::unique_keys(view.trimmed_curves.iter().map(|trim| trim.xmt));
     for trim in &view.trimmed_curves {
-        *stated.entry(trim.xmt).or_default() += 1;
-    }
-    for trim in &view.trimmed_curves {
-        if stated.get(&trim.xmt) != Some(&1) {
+        if !stated.contains(&trim.xmt) {
             continue;
         }
         let Some(basis_id) = curves.get(&trim.state.basis()) else {

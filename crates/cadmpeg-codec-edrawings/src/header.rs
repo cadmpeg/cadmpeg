@@ -282,7 +282,7 @@ fn frame_general_bracket(
         }
         let next = bytes.get(end + 1).copied();
         let valid_follower = match next {
-            Some(opcode) => crate::hsf::is_known_opcode(opcode),
+            Some(opcode) => is_known_opcode(opcode),
             None => delta == 0,
         };
         if valid_follower {
@@ -359,6 +359,81 @@ fn decode_field(bytes: &[u8]) -> (Option<String>, bool, usize) {
         cleaned.filter(|text| text != UNSET_TEXT),
         assumed,
         removed_count,
+    )
+}
+
+const fn is_known_opcode(opcode: u8) -> bool {
+    matches!(
+        opcode,
+        b'[' | b'z'
+            | 1
+            | b':'
+            | b';'
+            | b'I'
+            | b'B'
+            | b'b'
+            | b'}'
+            | b'>'
+            | b'('
+            | b')'
+            | b's'
+            | b'r'
+            | b'<'
+            | b'{'
+            | b'?'
+            | b'q'
+            | b'U'
+            | 0x16
+            | b'v'
+            | b'n'
+            | b'm'
+            | b'%'
+            | b'$'
+            | b'~'
+            | 8
+            | 9
+            | 0x0c
+            | b'"'
+            | b'V'
+            | b'H'
+            | b'R'
+            | b'='
+            | 0x0e
+            | b'+'
+            | b'-'
+            | 0x0d
+            | b'@'
+            | b'J'
+            | b'j'
+            | b'f'
+            | b'F'
+            | b'*'
+            | b'P'
+            | b'W'
+            | b'p'
+            | b'O'
+            | b'!'
+            | b'0'
+            | 0x07
+            | b'h'
+            | b't'
+            | b'i'
+            | b'd'
+            | b'N'
+            | b'X'
+            | b'l'
+            | b'L'
+            | b'G'
+            | b'C'
+            | b'c'
+            | b'T'
+            | b'x'
+            | b'E'
+            | b'e'
+            | 0x10
+            | b'M'
+            | b'S'
+            | b'&'
     )
 }
 

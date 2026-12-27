@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
-pub(crate) mod attributes;
 mod dimensions;
 mod elements;
 pub(super) mod tags;
@@ -27,10 +26,11 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+use crate::attributes;
 use crate::container::{ContainerScan, UnitHeapConflict};
 use crate::loss::CreoLossCode;
 
-use self::attributes::{Attribute, Value};
+use crate::attributes::{Attribute, Value};
 
 #[derive(Default)]
 struct Tolerance<'a> {
@@ -141,10 +141,7 @@ pub(super) fn transfer(
                 continue;
             }
             let key = (element.owner, element.owner_type);
-            owners
-                .entry(key)
-                .and_modify(|held| *held = None)
-                .or_insert(Some((element, name)));
+            cadmpeg_core::decode::insert_unique(&mut owners, key, (element, name));
         }
         element_tables.push((name, elements));
     }

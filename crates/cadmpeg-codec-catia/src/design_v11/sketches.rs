@@ -13,7 +13,7 @@ use cadmpeg_ir::native::native_record_id;
 use super::datums;
 use super::selections::{self, Reach};
 use crate::operation::Target;
-use crate::sketch::record::{ConstraintRecord, SketchFrame, SketchRecord};
+use crate::sketch_record::{ConstraintRecord, SketchFrame, SketchRecord};
 
 /// The design sketch of `record`. Its plane lies on `support` and has the
 /// frame the decoder reads. A plane with neither has one input whose picks are

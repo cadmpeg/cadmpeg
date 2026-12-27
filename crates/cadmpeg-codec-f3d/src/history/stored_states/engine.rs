@@ -19,7 +19,7 @@ use cadmpeg_asm::brep::incremental::{
 };
 use cadmpeg_asm::brep::LocalAsmBrep;
 use cadmpeg_asm::history::{
-    ArchiveLease, ArchivedRecord, ExecutionAuthority, MemoryLedger, SlotVersions,
+    materialize_slots, ArchiveLease, ArchivedRecord, ExecutionAuthority, MemoryLedger, SlotVersions,
 };
 use cadmpeg_asm::ids::BrepIdScope;
 use cadmpeg_asm::kernel_header::KernelHeader;
@@ -43,6 +43,46 @@ pub(super) enum StateArchive<'a> {
         authority: ExecutionAuthority,
     },
     Legacy(&'a HistoricalRecordArchive),
+}
+
+impl<'a> StateArchive<'a> {
+    /// The record of `revision` where it carries `slot`.
+    #[inline]
+    fn load<T>(
+        self,
+        slot: i64,
+        revision: i64,
+        archived: impl FnOnce(ArchivedRecord) -> T,
+        borrowed: impl FnOnce(&'a Record) -> T,
+    ) -> Option<T> {
+        match self {
+            Self::Lease {
+                lease,
+                ledger,
+                authority,
+            } => {
+                let key = lease.archive().key_at_slot(revision, slot)?;
+                Some(archived(lease.materialize_as(key, ledger, authority).ok()?))
+            }
+            Self::Legacy(archive) => archive
+                .get(revision)
+                .filter(|record| i64::try_from(record.index) == Ok(slot))
+                .map(borrowed),
+        }
+    }
+
+    /// The records of `versions` in slot order, for a decode by
+    /// `Purpose::State`.
+    pub(super) fn table(self, versions: &SlotVersions) -> Option<Vec<TableRecord<'a>>> {
+        materialize_slots(versions.iter(), |(slot, revision)| {
+            self.load(
+                slot,
+                revision,
+                |record| TableRecord::Archived(Arc::new(record)),
+                TableRecord::Borrowed,
+            )
+        })
+    }
 }
 
 /// One live record materialized on demand from an [`ArchiveLease`] or borrowed
@@ -595,7 +635,7 @@ impl F3dIncrementalDecoder {
         archive: StateArchive<'_>,
         source: &UnitSource<'_, '_>,
     ) -> Result<UnitDecodeResult, CodecError> {
-        let Some(table) = materialize_table_for_fallback(versions, archive) else {
+        let Some(table) = archive.table(versions) else {
             return Err(CodecError::malformed("its record table is incomplete"));
         };
         self.invalidate_retention();
@@ -660,9 +700,7 @@ pub(super) fn build_full_slot_changes(
     archive: StateArchive<'_>,
 ) -> Vec<AsmSlotChange> {
     let mut slots: Vec<i64> = versions.keys().collect();
-    if versions.has_overflow() {
-        slots.sort_unstable();
-    }
+    slots.sort_unstable();
     build_delta_slot_changes(&slots, versions, archive)
 }
 
@@ -678,73 +716,15 @@ pub(super) fn build_delta_slot_changes(
             changes.push(AsmSlotChange::Remove { slot });
             continue;
         };
-        let materialized = match archive {
-            StateArchive::Lease {
-                lease,
-                ledger,
-                authority,
-            } => {
-                let raw = lease.archive();
-                raw.record_key(revision)
-                    .filter(|&key| {
-                        raw.slot_of(key).map(cadmpeg_asm::history::SlotId::get) == Some(slot)
-                    })
-                    .and_then(|key| lease.materialize_as(key, ledger, authority).ok())
-                    .map(SlotRecord::from_archived)
-            }
-            StateArchive::Legacy(legacy) => legacy
-                .get(revision)
-                .filter(|record| i64::try_from(record.index).ok() == Some(slot))
-                .map(|record| SlotRecord::from_record(Arc::new(record.clone()))),
-        };
+        let materialized = archive.load(slot, revision, SlotRecord::from_archived, |record| {
+            SlotRecord::from_record(Arc::new(record.clone()))
+        });
         match materialized {
             Some(record) => changes.push(AsmSlotChange::Upsert { slot, record }),
             None => changes.push(AsmSlotChange::Unresolved { slot }),
         }
     }
     changes
-}
-
-/// Materializes the complete sorted record table on demand ONLY for rare
-/// `Purpose::State` fallback (and test `Decode::Model` parity checks).
-pub(super) fn materialize_table_for_fallback<'a>(
-    versions: &SlotVersions,
-    archive: StateArchive<'a>,
-) -> Option<Vec<TableRecord<'a>>> {
-    if versions.is_empty() {
-        return None;
-    }
-    let mut slots: Vec<i64> = versions.keys().collect();
-    if versions.has_overflow() {
-        slots.sort_unstable();
-    }
-    let mut out = Vec::with_capacity(slots.len());
-    for slot in slots {
-        let revision = versions.get(slot)?;
-        let record = match archive {
-            StateArchive::Lease {
-                lease,
-                ledger,
-                authority,
-            } => {
-                let raw = lease.archive();
-                let key = raw.record_key(revision)?;
-                if raw.slot_of(key)?.get() != slot {
-                    return None;
-                }
-                TableRecord::Archived(Arc::new(lease.materialize_as(key, ledger, authority).ok()?))
-            }
-            StateArchive::Legacy(legacy) => {
-                let record = legacy.get(revision)?;
-                if i64::try_from(record.index).ok() != Some(slot) {
-                    return None;
-                }
-                TableRecord::Borrowed(record)
-            }
-        };
-        out.push(record);
-    }
-    Some(out)
 }
 
 /// `check_links` over the attributes that `out` inserts or changes, in row

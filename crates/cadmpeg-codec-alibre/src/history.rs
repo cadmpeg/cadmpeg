@@ -14,37 +14,20 @@ use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::constraint_check::Geometry;
-use crate::dimension_check;
+use crate::dimension_check::{self, DimensionAnnotation};
+use crate::frame::{Frame, Vec2, Vec3};
 use crate::loss::AlibreLossCode;
 use crate::part21::{Instance, Part21, Value};
-use crate::units::{display_units, DisplayUnits};
-
-pub(crate) const CM_TO_MM: f64 = 10.0;
+use crate::sketch::{
+    Constraint, Curve, PointRole, Primitive, Sketch, SketchAxis, SketchPoint, Support,
+};
+use crate::units::{display_units, DisplayUnits, ParameterKind, CM_TO_MM};
 
 const ARC_TOLERANCE: f64 = 1.0e-6;
 const SKETCH_DISTANCE_TOLERANCE_MM: f64 = 1.0e-6;
 
 fn bad(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
-}
-
-pub(crate) type Vec2 = [f64; 2];
-pub(crate) type Vec3 = [f64; 3];
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Frame {
-    pub(crate) origin: Vec3,
-    pub(crate) x: Vec3,
-    pub(crate) y: Vec3,
-    pub(crate) z: Vec3,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParameterKind {
-    Length,
-    Angle,
-    Real,
-    Integer(i64),
 }
 
 const LENGTH_CODE: i64 = 0;
@@ -59,93 +42,6 @@ pub(crate) struct Parameter {
     pub(crate) kind: ParameterKind,
     pub(crate) equation: Option<String>,
     pub(crate) value: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PointRole {
-    Start,
-    End,
-    Center,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Curve {
-    Point(Vec2),
-    Line {
-        start: Vec2,
-        end: Vec2,
-    },
-    Circle {
-        center: Vec2,
-        radius: f64,
-    },
-    /// A circular arc from `start` to `end`, counterclockwise about `center`.
-    Arc {
-        center: Vec2,
-        radius: f64,
-        start: Vec2,
-        end: Vec2,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Primitive {
-    pub(crate) record: u32,
-    pub(crate) curve: Curve,
-    /// The integer of the `BLOCKPRIMITIVE`, where it is also the position of
-    /// the primitive in its block, counted from 1. A lateral face record
-    /// names its sketch curve by this number (`alibre.md` §4.7).
-    pub(crate) number: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SketchPoint {
-    pub(crate) record: u32,
-    pub(crate) position: Vec2,
-    pub(crate) owner: Option<(u32, PointRole)>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SketchAxis {
-    X,
-    Y,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Constraint {
-    Distance {
-        record: u32,
-        a: u32,
-        b: u32,
-        value: f64,
-    },
-    Coincident {
-        record: u32,
-        a: u32,
-        b: u32,
-    },
-    Parallel {
-        record: u32,
-        line: u32,
-        axis: SketchAxis,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Support {
-    Plane(usize),
-    Face(String),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Sketch {
-    pub(crate) record: u32,
-    pub(crate) name: String,
-    pub(crate) frame: Frame,
-    pub(crate) support: Support,
-    pub(crate) primitives: Vec<Primitive>,
-    pub(crate) points: Vec<SketchPoint>,
-    pub(crate) constraints: Vec<Constraint>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,17 +129,6 @@ pub(crate) struct Feature {
     pub(crate) record: u32,
     pub(crate) name: String,
     pub(crate) operation: Operation,
-}
-
-#[derive(Debug)]
-pub(crate) struct DimensionAnnotation {
-    pub(crate) feature: usize,
-    pub(crate) parameter: usize,
-    pub(crate) plane: Frame,
-    pub(crate) points: [Vec2; 3],
-    pub(crate) direction: Option<Vec2>,
-    pub(crate) length: Option<f64>,
-    pub(crate) font: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -352,16 +237,6 @@ struct Reader<'a> {
     plane_at: BTreeMap<u32, usize>,
     axis_at: BTreeMap<u32, usize>,
     history: History,
-}
-
-impl Sketch {
-    fn point_index(source: &[SketchPoint]) -> BTreeMap<u32, &SketchPoint> {
-        let mut points = BTreeMap::new();
-        for point in source {
-            points.entry(point.record).or_insert(point);
-        }
-        points
-    }
 }
 
 fn point(part: &Part21, id: u32, dims: usize) -> Result<Vec<f64>, CodecError> {

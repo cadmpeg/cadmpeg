@@ -56,6 +56,7 @@ use cadmpeg_parasolid::Carrier;
 
 use crate::dialect;
 use crate::history::refs::PartitionTopology;
+use crate::ids::{shape_key, signed_scope};
 use crate::items::BodySourceRef;
 use crate::loss::Shapr3dLossCode;
 use crate::msgpack;
@@ -623,38 +624,6 @@ fn collect_imported_bodies(
     Ok(sources)
 }
 
-pub(crate) fn shape_key(row: &crate::sqlite::Row<'_, '_>, fallback: usize) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    if let Some(id) = row.get_i64("ShapeID") {
-        return signed_scope('r', id);
-    }
-    if let Some(bytes) = row.get_bytes("ShapeID") {
-        if !bytes.is_empty() {
-            if let Ok(text) = std::str::from_utf8(bytes) {
-                if !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                    return text.to_ascii_lowercase();
-                }
-            }
-            let mut hex = String::with_capacity(bytes.len() * 2);
-            for &b in bytes {
-                hex.push(char::from(HEX[usize::from(b >> 4)]));
-                hex.push(char::from(HEX[usize::from(b & 0x0f)]));
-            }
-            return hex;
-        }
-    }
-    fallback.to_string()
-}
-
-fn signed_scope(prefix: char, id: i64) -> String {
-    if id >= 0 {
-        format!("{prefix}{id}")
-    } else {
-        let mag = id.unsigned_abs();
-        format!("{prefix}n{mag}")
-    }
-}
-
 fn decode_transform_matrix(bytes: &[u8]) -> Result<Option<Transform>, String> {
     let value = msgpack::decode(bytes).map_err(|err| format!("transform decode failed: {err}"))?;
     let mat = names::rigid_mat4_from_msgpack(&value)
@@ -1116,25 +1085,13 @@ fn decode_one_body(
     for body in &mut geometry.bodies {
         apply_source_overrides(body, source);
     }
-    let body_by_region: BTreeMap<String, BodyId> = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str().to_owned(), region.body.clone()))
-        .collect();
-    let body_by_shell: BTreeMap<String, BodyId> = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            let body = body_by_region.get(shell.region.as_str())?.clone();
-            Some((shell.id.as_str().to_owned(), body))
-        })
-        .collect();
-    let mut faces_by_body: BTreeMap<String, Vec<(FaceId, Option<i64>)>> = BTreeMap::new();
+    let owners = geometry.body_owners();
+    let mut faces_by_body: BTreeMap<&str, Vec<(FaceId, Option<i64>)>> = BTreeMap::new();
     for face in &geometry.faces {
         let node_id = host.face_node_ids.get(face.id.as_str()).copied();
-        if let Some(body_id) = body_by_shell.get(face.shell.as_str()) {
+        if let Some(body_id) = owners.of_face(face) {
             faces_by_body
-                .entry(body_id.as_str().to_owned())
+                .entry(body_id.as_str())
                 .or_default()
                 .push((face.id.clone(), node_id));
         }

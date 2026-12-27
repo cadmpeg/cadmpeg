@@ -3,7 +3,6 @@
 
 use crate::decode::analytic::equations::CarrierEquation;
 use crate::decode::analytic::equations::ConeEquation;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::equations::SphereEquation;
 use crate::decode::analytic::equations::TorusEquation;
 use crate::decode::analytic::planes::solve_carriers;
@@ -12,10 +11,8 @@ use crate::decode::operation::RevolutionAxis;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch::geometry::section_arc_geometry;
 use crate::decode::sketch_transfer::identity::materialized_saved_section_external_ids;
-use crate::decode::surfaces::intersection_candidates::axis_containing_plane_torus_circle_candidates;
-use crate::decode::surfaces::intersection_candidates::coaxial_cone_torus_circle_candidates;
 use crate::decode::surfaces::intersection_resolve::resolve_curve_candidates;
-use crate::decode::surfaces::intersection_resolve::select_unique_curve_candidate;
+use crate::decode::surfaces::intersections::carrier_intersection_components;
 use crate::decode::sweep::nurbs::interpolation_spline_surface;
 use crate::decode::sweep::nurbs::placed_section_nurbs;
 use crate::decode::sweep::nurbs::saved_spline_nurbs;
@@ -25,6 +22,7 @@ use crate::decode::sweep::pcurves::revolution_profile_boundary_pcurve;
 use crate::decode::sweep::pcurves::revolved_brep_surface;
 use crate::decode::sweep::pcurves::RevolutionBoundary;
 use crate::decode::sweep::surfaces::revolved_nurbs_surface;
+use crate::plane::PlaneEquation;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::surface_row;
@@ -446,6 +444,49 @@ fn tensor_product_collocation_preserves_position_and_derivative_order() {
 }
 
 #[test]
+fn mixed_corner_derivatives_follow_the_point_grid_order() {
+    let zero = [0.0; 3];
+    let corner = |u: usize, v: usize| {
+        let mut mixed = [zero; 4];
+        mixed[u * 2 + v] = [0.0, 0.0, 9.0];
+        let grid = crate::interpolation_grid::InterpolationGrid::try_new(
+            vec![zero; 4],
+            vec![0.0, 1.0],
+            vec![0.0, 1.0],
+            vec![zero; 4],
+            vec![zero; 4],
+            mixed,
+        )
+        .expect("grid work admission")
+        .expect("complete interpolation grid");
+        crate::decode::with_service_context(|ctx| {
+            interpolation_spline_surface(
+                ctx,
+                &grid,
+                &"mixed corner fixture",
+                &mut crate::lane_refusal::LaneRefusals::new(),
+            )
+        })
+        .expect("test spline allocation")
+        .expect("bicubic surface")
+    };
+    for (u, v) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let nurbs = corner(u, v);
+        for i in 0..4 {
+            for j in 0..4 {
+                let pole = nurbs.pole(i, j).expect("bicubic pole");
+                let nonzero = (i, j) == (1 + u, 1 + v);
+                assert_eq!(
+                    pole.z.abs() > 1.0e-9,
+                    nonzero,
+                    "corner {u} {v}, pole {i} {j}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn nonplanar_saved_spline_places_as_model_curve() {
     let transform = crate::placement::FeatureSectionTransform::new(
         917,
@@ -755,22 +796,19 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 2.0,
     });
-    let candidates = coaxial_cone_torus_circle_candidates(cone, secant_torus);
+    let candidates = carrier_intersection_components(cone, secant_torus);
     assert_eq!(candidates.len(), 2);
-    assert!(resolve_curve_candidates(
-        coaxial_cone_torus_circle_candidates(cone, secant_torus),
-        None,
-    )
-    .is_none());
+    assert!(
+        resolve_curve_candidates(carrier_intersection_components(cone, secant_torus), None,)
+            .is_none()
+    );
     let upper_parameter = f64::midpoint(1.0, 7.0_f64.sqrt());
     let upper_radius = 2.0 + upper_parameter;
-    assert!(matches!(select_unique_curve_candidate(
-            candidates,
-            [
+    assert!(matches!(resolve_curve_candidates(
+            candidates, Some([
                 [upper_radius, 0.0, upper_parameter],
                 [0.0, upper_radius, upper_parameter],
-            ],
-        ), Some((Solved(Circle(circle_curve)), "coaxial_cone_torus_circle"))
+            ])), Some((Solved(Circle(circle_curve)), "coaxial_cone_torus_circle"))
                 if {
                     let center = circle_curve.center().get();
     let radius = circle_curve.radius().get();
@@ -797,7 +835,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 5.0,
         minor_radius: 3.0 / 2.0_f64.sqrt(),
     });
-    let tangent_candidates = coaxial_cone_torus_circle_candidates(cone, tangent_torus);
+    let tangent_candidates = carrier_intersection_components(cone, tangent_torus);
     assert!(
         matches!(tangent_candidates.as_slice(), [(Solved(Circle(circle_curve)), "coaxial_cone_torus_circle")]
                 if {
@@ -815,7 +853,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
                 })
     );
     assert!(resolve_curve_candidates(
-        coaxial_cone_torus_circle_candidates(cone, tangent_torus),
+        carrier_intersection_components(cone, tangent_torus),
         Some([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
     )
     .is_none());
@@ -826,7 +864,7 @@ fn coaxial_cone_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 2.0,
     });
-    assert!(coaxial_cone_torus_circle_candidates(cone, shifted_torus).is_empty());
+    assert!(carrier_intersection_components(cone, shifted_torus).is_empty());
 }
 
 #[test]
@@ -842,11 +880,11 @@ fn axis_containing_plane_torus_components_support_edges_and_vertices() {
         major_radius: 3.0,
         minor_radius: 1.0,
     });
-    let candidates = axis_containing_plane_torus_circle_candidates(plane, torus);
+    let candidates = carrier_intersection_components(plane, torus);
     assert_eq!(candidates.len(), 2);
     assert!(resolve_curve_candidates(candidates.clone(), None).is_none());
     assert!(
-        matches!(select_unique_curve_candidate(candidates, [[4.0, 0.0, 0.0], [3.0, 0.0, 1.0]]), Some((
+        matches!(resolve_curve_candidates(candidates, Some([[4.0, 0.0, 0.0], [3.0, 0.0, 1.0]])), Some((
                     Solved(Circle(circle_curve)),
                     "axis_containing_plane_torus_meridian_circle",
                 )) if {
@@ -876,7 +914,7 @@ fn axis_containing_plane_torus_components_support_edges_and_vertices() {
         origin: [0.0, 0.5, 0.0],
         normal: [0.0, 1.0, 0.0],
     });
-    assert!(axis_containing_plane_torus_circle_candidates(offset_plane, torus).is_empty());
+    assert!(carrier_intersection_components(offset_plane, torus).is_empty());
 }
 
 mod nurbs_boundaries;

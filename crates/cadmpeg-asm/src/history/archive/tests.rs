@@ -1312,3 +1312,115 @@ fn review_subtype_lease_cache_budgets_owned_strings_and_evicts_exact_bytes() {
     ));
     assert_eq!(tiny_ledger.live_bytes(), 0);
 }
+
+#[test]
+fn chunk0_non_summary_heads_and_batch_materialization_match_single_record() {
+    for width in [RefWidth::Four, RefWidth::Eight] {
+        let mut bytes = Vec::new();
+        put_history_header(&mut bytes, width);
+        // rev 0: asmheader (non-SUMMARY_HEADS, empty payload)
+        put_plain(&mut bytes, width, "asmheader", &[]);
+        // rev 1: point with chunk 0 = negative ref (-1)
+        put_name(&mut bytes, "point");
+        put_int(&mut bytes, width, REF, -1);
+        put_int(&mut bytes, width, INT, 42);
+        bytes.push(0x11);
+        // rev 2: transform with chunk 0 = resolved ref -> rev 1 (slot 1)
+        put_name(&mut bytes, "transform");
+        put_int(&mut bytes, width, REF, 1);
+        put_int(&mut bytes, width, INT, 7);
+        bytes.push(0x11);
+        // rev 3: plane-surface with chunk 0 = resolved ref -> rev 2 (slot 2)
+        put_name(&mut bytes, "plane-surface");
+        put_int(&mut bytes, width, REF, 2);
+        put_int(&mut bytes, width, REF, -1);
+        bytes.push(0x11);
+        // rev 4: straight-curve with chunk 0 = integer (non-ref!)
+        put_name(&mut bytes, "straight-curve");
+        put_int(&mut bytes, width, INT, 99);
+        put_int(&mut bytes, width, REF, 1);
+        bytes.push(0x11);
+        // rev 5: pcurve with chunk 0 = resolved ref -> rev 3 (slot 3)
+        put_name(&mut bytes, "pcurve");
+        put_int(&mut bytes, width, REF, 3);
+        bytes.push(0x11);
+        put_history_preamble(&mut bytes);
+        put_state(
+            &mut bytes,
+            width,
+            (2, -1, -1, 0),
+            &[(-1, 1), (-1, 2), (-1, 3), (-1, 4), (-1, 5)],
+        );
+        put_end_data(&mut bytes);
+
+        let archive = build_archive(&bytes, width, 600);
+        let lease = archive.lease(&bytes).unwrap();
+        let ledger = MemoryLedger::with_budget(16 << 20);
+
+        for rev in 0..=5_i64 {
+            let key = archive.record_key(rev).unwrap();
+            let meta = archive.meta(key).unwrap();
+            assert!(!meta.has(RevisionMeta::SUMMARIZED));
+            assert_eq!(archive.chunk(key, 0), Err(NeedsMaterialization));
+
+            let leased_c0 = lease.chunk(key, 0).unwrap();
+            let materialized = lease.materialize(key, &ledger).unwrap();
+            let expected_c0 = materialized.as_record().chunk(0).map(|tok| match *tok {
+                Token::Ref(v) => ChunkSummary::Ref(match SlotId::new(v) {
+                    Some(slot) => ChunkRef::Resolved(slot),
+                    None => ChunkRef::Negative(v),
+                }),
+                Token::Long(v) => ChunkSummary::Integer {
+                    tag: IntegerTag::Long,
+                    value: v,
+                },
+                _ => ChunkSummary::Other,
+            });
+            assert_eq!(leased_c0, expected_c0, "width={width:?} rev={rev}");
+            match expected_c0 {
+                Some(ChunkSummary::Ref(expected_ref)) => {
+                    assert_eq!(meta.chunk0(), Some(expected_ref));
+                }
+                _ => assert_eq!(meta.chunk0(), None),
+            }
+        }
+
+        // Batch shared-slab materialization matches single-record materialization bit-for-bit.
+        let batch_ids = archive.validate_batch(&[0, 1, 2, 3, 4, 5]).unwrap();
+        let bound = lease.bind(&batch_ids).unwrap();
+        let mat_batch = bound
+            .materialize_all_as(&ledger, ExecutionAuthority::SpeculativeWorker)
+            .unwrap();
+        assert_eq!(mat_batch.records().len(), 6);
+        assert!(mat_batch.reserved_bytes() > 0);
+        for (pos, rec) in mat_batch.records().iter().enumerate() {
+            let single = bound.materialize_at(pos, &ledger).unwrap();
+            let s = single.as_record();
+            assert_eq!(rec.index, s.index);
+            assert_eq!(rec.name, s.name);
+            assert_eq!(rec.offset, s.offset);
+            assert_eq!(rec.len, s.len);
+            assert_eq!(rec.tokens.as_slice(), s.tokens.as_slice());
+            assert_eq!(rec.tokens.flags(), s.tokens.flags());
+        }
+        drop(mat_batch);
+        assert_eq!(ledger.live_bytes(), 0);
+
+        // Empty batch reserves 0 bytes and succeeds cleanly.
+        let empty_ids = archive.validate_batch(&[]).unwrap();
+        let empty_bound = lease.bind(&empty_ids).unwrap();
+        let empty_mat = empty_bound
+            .materialize_all_as(&ledger, ExecutionAuthority::SpeculativeWorker)
+            .unwrap();
+        assert!(empty_mat.records().is_empty());
+        assert_eq!(empty_mat.reserved_bytes(), 0);
+
+        // Tight ledger denies batch reservation cleanly without leaking live bytes.
+        let tight = MemoryLedger::with_budget(1);
+        assert!(matches!(
+            bound.materialize_all_as(&tight, ExecutionAuthority::SpeculativeWorker),
+            Err(MaterializeError::ReservationDenied { .. })
+        ));
+        assert_eq!(tight.live_bytes(), 0);
+    }
+}

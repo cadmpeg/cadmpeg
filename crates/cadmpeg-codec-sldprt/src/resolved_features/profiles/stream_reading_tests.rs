@@ -398,12 +398,10 @@ fn the_stream_box_a_signature_binding_left_unbound_is_a_second_reading() {
     assert!(decoded.sketches.iter().any(|sketch| sketch.id == circle_id));
 }
 
-/// A stream circle whose loop has the length of the marker box's loop keeps
-/// the binding (`sldprt.md`, marker records against a profile-stream
-/// sketch), but its geometry is not the box's: the marker box joins the
-/// model unbound, and its loss states that it adds loops.
+/// A stream circle as long as the marker box's loop is not that loop
+/// (`sldprt.md`, marker records against a profile-stream sketch).
 #[test]
-fn a_stream_circle_with_the_marker_loop_length_keeps_the_marker_box_unbound() {
+fn a_stream_circle_with_the_marker_loop_length_yields_to_the_marker_box() {
     let circle_id = stream_id(0);
     let [width, height] = BOX;
     let radius = 2.0 * (width + height) / std::f64::consts::TAU;
@@ -415,10 +413,8 @@ fn a_stream_circle_with_the_marker_loop_length_keeps_the_marker_box_unbound() {
         )],
         &circle_id,
     );
-    assert_eq!(bound_sketch(&decoded.features), Some(&circle_id));
-    assert_eq!(decoded.rebound.as_ref(), Some(&circle_id));
+    assert_eq!(bound_sketch(&decoded.features), Some(&marker_sketch_id()));
     assert_marker_box_retained(&decoded);
-    assert!(unbound_note(&decoded).contains("closes loops that the stream sketch does not"));
 }
 
 fn assert_no_marker_sketch(decoded: &Decoded) {

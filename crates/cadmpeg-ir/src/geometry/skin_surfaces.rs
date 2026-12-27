@@ -130,7 +130,15 @@ cadmpeg_core::named_optional_field!(deserialize_member_vector, Vector3, "vector"
 cadmpeg_core::named_optional_field!(deserialize_path, CurveId, "path");
 
 /// One profile member of a revision-integer `skin_spl_sur` section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RevisionSkinMember {
@@ -165,7 +173,15 @@ pub struct RevisionSkinMember {
 }
 
 /// One section of a revision-integer `skin_spl_sur` record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RevisionSkinEntry {
@@ -212,7 +228,15 @@ pub struct RevisionSkinEntry {
 /// section doubles, the section vector, the section double, and the optional
 /// member vector are retained as stored. They are not lengths, not the arc
 /// endpoints, and not inputs of the blend.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RevisionSkinConstruction {
