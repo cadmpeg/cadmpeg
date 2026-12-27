@@ -359,6 +359,8 @@ fn face_region(
     })
 }
 
+type RegionBucketKey = (usize, usize, Option<(String, bool)>);
+
 pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mapping<Profile> {
     let sketches = inputs.sketches.borrow();
     let mut recovery = inputs
@@ -367,7 +369,6 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         .map_err(|_| "the sketch-region recovery state is already in use")?;
     let mut sketch: Option<SketchId> = None;
     let mut regions: Vec<TrimmedRegion> = Vec::new();
-    type RegionBucketKey = (usize, usize, Option<(String, bool)>);
     let mut region_buckets: BTreeMap<RegionBucketKey, Vec<usize>> = BTreeMap::new();
     let mut resolved_picks: BTreeMap<&str, TrimmedRegion> = BTreeMap::new();
     let mut assumed_crossing_picks = Vec::new();
@@ -695,7 +696,7 @@ fn edge_enters(edge: &Edge, ring: &Ring, budget: &mut Budget) -> Mapping<bool> {
     };
     let inside = |point: [f64; 2]| ring.contains(point);
     if edge.conic().is_some() {
-        return conic_enters(edge, &met, on_boundary, inside, roundoff);
+        return Ok(conic_enters(edge, &met, on_boundary, inside, roundoff));
     }
     let mut touched = Vec::new();
     for side in &met {
@@ -1337,7 +1338,7 @@ fn walk_boundary(
     let outline: Vec<&Edge> = edges.iter().chain(&closing).collect();
     budget.work(curves.len().checked_mul(outline.len()).ok_or(BUDGET_LOSS)?)?;
     for curve in &curves {
-        if conic_enters(curve, &outline, on_boundary, inside, roundoff)? {
+        if conic_enters(curve, &outline, on_boundary, inside, roundoff) {
             return Ok(false);
         }
     }
@@ -1354,9 +1355,9 @@ fn conic_enters(
     on_boundary: impl Fn([f64; 2]) -> bool,
     inside: impl Fn([f64; 2]) -> bool,
     roundoff: f64,
-) -> Mapping<bool> {
+) -> bool {
     let Some(conic) = curve.conic() else {
-        return Ok(false);
+        return false;
     };
     let [from, to] = curve.range;
     let span = if curve.closed {
@@ -1367,7 +1368,7 @@ fn conic_enters(
     let mut cuts = vec![0.0, span];
     for edge in outline {
         let Ok(points) = contacts(edge, curve) else {
-            return Ok(true);
+            return true;
         };
         for [x, y] in points {
             let [u, v] = conic.normalize([x - conic.center[0], y - conic.center[1]]);
@@ -1380,7 +1381,7 @@ fn conic_enters(
     cuts.sort_by(f64::total_cmp);
     let (cosine, sine) = conic.vectors();
     let reach = conic.radii[0].max(conic.radii[1]);
-    Ok(cuts.windows(2).any(|pair| {
+    cuts.windows(2).any(|pair| {
         if (pair[1] - pair[0]) * reach <= roundoff {
             return false;
         }
@@ -1390,7 +1391,7 @@ fn conic_enters(
             conic.center[1] + c * cosine[1] + s * sine[1],
         ];
         !on_boundary(middle) && inside(middle)
-    }))
+    })
 }
 
 fn line_cuts<'a>(

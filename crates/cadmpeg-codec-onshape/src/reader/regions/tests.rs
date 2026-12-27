@@ -35,18 +35,18 @@ fn curved_endpoint_height_crossings_agree_with_lines_and_reversed_uses() {
     for ellipse in [false, true] {
         for reverse in [false, true] {
             let upper = half_ring(ellipse, 0.0, PI, reverse);
-            assert!(!upper.contains([-3.0, 0.0]).unwrap());
-            assert!(!upper.contains([3.0, 0.0]).unwrap());
-            assert!(upper.contains([0.0, 0.5]).unwrap());
-            assert!(!upper.contains([0.0, -0.5]).unwrap());
+            assert!(!upper.contains([-3.0, 0.0]));
+            assert!(!upper.contains([3.0, 0.0]));
+            assert!(upper.contains([0.0, 0.5]));
+            assert!(!upper.contains([0.0, -0.5]));
             let lower = half_ring(ellipse, PI, TAU, reverse);
-            assert!(!lower.contains([-3.0, 0.0]).unwrap());
-            assert!(lower.contains([0.0, -0.5]).unwrap());
+            assert!(!lower.contains([-3.0, 0.0]));
+            assert!(lower.contains([0.0, -0.5]));
             let left = half_ring(ellipse, FRAC_PI_2, 3.0 * FRAC_PI_2, reverse);
             for y in [-1.0, 1.0] {
-                assert!(!left.contains([-3.0, y]).unwrap());
+                assert!(!left.contains([-3.0, y]));
             }
-            assert!(left.contains([-0.5, 0.0]).unwrap());
+            assert!(left.contains([-0.5, 0.0]));
         }
     }
 }
@@ -62,10 +62,10 @@ fn full_carrier_seams_and_interior_tangencies_do_not_double_count() {
         let ring = Ring {
             edges: vec![(edge("closed", g), false)],
         };
-        assert!(ring.contains([0.0, 0.0]).unwrap());
-        assert!(!ring.contains([-3.0, 0.0]).unwrap());
+        assert!(ring.contains([0.0, 0.0]));
+        assert!(!ring.contains([-3.0, 0.0]));
         for y in [-1.0, 1.0] {
-            assert!(!ring.contains([-3.0, y]).unwrap());
+            assert!(!ring.contains([-3.0, y]));
         }
     }
 }
@@ -91,7 +91,7 @@ fn rotated_ellipse_endpoints_near_extrema_keep_crossing_parity() {
             edges: vec![(arc, reverse), (chord, reverse)],
         };
         for y in heights {
-            assert!(!ring.contains([-6.0, y]).unwrap());
+            assert!(!ring.contains([-6.0, y]));
         }
     }
 }
@@ -542,7 +542,7 @@ fn rotated_ellipse_carriers_have_all_four_closed_form_intersections() {
         let points = intersections(&a, &b).unwrap();
         assert_eq!(points.len(), 4, "{points:?}");
         for point in points {
-            for conic in [a.conic().unwrap().unwrap(), b.conic().unwrap().unwrap()] {
+            for conic in [a.conic().unwrap(), b.conic().unwrap()] {
                 let normalized = conic.normalize(point);
                 assert!((dot(normalized, normalized) - 1.0).abs() < EPS_CONIC_RESIDUAL);
             }
