@@ -418,11 +418,8 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
             cursor = next;
         }
     }
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let (_, next) = psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-    }
-    (cursor == body.len()).then_some(())?;
+    let tail = body.get(cursor..)?;
+    (tail.is_empty() || psb::is_entity_reference(tail)).then_some(())?;
 
     let parameter_span = (second_parameter - first_parameter).abs();
     let mut spans =

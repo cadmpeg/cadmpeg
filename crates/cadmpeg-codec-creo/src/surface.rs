@@ -503,7 +503,7 @@ pub(crate) fn associated_spline_replay_prototype<'p>(
     let complete_bounds = replays
         .complete_bounds
         .get_or_insert_with(|| complete_surface_array_bounds(payload));
-    let Some(frame) = frame_containing(complete_bounds, row.offset) else {
+    let Some(frame) = frame_containing(complete_bounds, row.offset, |span| span) else {
         return Ok(None);
     };
     Ok((|| {
@@ -1719,7 +1719,8 @@ impl SurfaceParameterRecord {
     ) -> Option<()> {
         let terminal_end = terminal.end();
         let suffix = self.body.get(terminal_end..)?;
-        (matches!(suffix, [] | [0x00 | 0x10 | 0x18]) || is_entity_reference(suffix)).then_some(())
+        (matches!(suffix, [] | [0x00 | 0x10 | 0x18]) || psb::is_entity_reference(suffix))
+            .then_some(())
     }
 
     fn type24_single_diameter_round_frame(&self) -> Option<PositionalCylinderFrame> {
@@ -2014,7 +2015,7 @@ impl SurfaceParameterRecord {
         let frame_reaches_body_end = |frame: &SurfaceParameterScalarFrame| {
             self.body
                 .get(frame.end()..)
-                .is_some_and(|suffix| suffix.is_empty() || is_entity_reference(suffix))
+                .is_some_and(|suffix| suffix.is_empty() || psb::is_entity_reference(suffix))
         };
         self.scalar_frames
             .iter()
@@ -2169,7 +2170,8 @@ impl SurfaceParameterRecord {
                 return None;
             }
             if let Some(reference) = self.opaque_spans.get(1) {
-                if reference.offset != directrix.end() || !is_entity_reference(&reference.raw) {
+                if reference.offset != directrix.end() || !psb::is_entity_reference(&reference.raw)
+                {
                     return None;
                 }
             }
@@ -2188,12 +2190,6 @@ impl SurfaceParameterRecord {
         })
         .filter(|frame| frame.plane_axes().is_some())
     }
-}
-
-/// Whether the bytes are exactly one complete entity reference.
-fn is_entity_reference(bytes: &[u8]) -> bool {
-    bytes.first() == Some(&psb::token::ENTITY_REF)
-        && psb::reference_id(bytes, 1).is_ok_and(|(_, end)| end == bytes.len())
 }
 
 /// The cylinder whose envelope corners lie one diameter apart along exactly one
@@ -2239,7 +2235,8 @@ fn type24_round_edge_shell_end(body: &[u8], cache: &scalar::ScalarCache) -> Opti
         [0x18, ..] => Some(1),
         [0x32, _, _, _, _, _, _, _, ..] => Some(8),
         [0x19, ..] => scalar::decode_round_edge_coordinate(body, 1, cache).map(|(_, end)| end),
-        _ => cylinder_control_end(body, 0),
+        [0xeb..=0xed, 0xba, _, _, _, ..] => Some(5),
+        _ => None,
     }
 }
 
@@ -2863,12 +2860,16 @@ fn rows_within<'a>(rows: &'a [SurfaceRow], span: &Range<usize>) -> &'a [SurfaceR
     &rows[start..start + length]
 }
 
-/// The one of `spans`, which are in offset order and disjoint, that holds
-/// `offset`.
-pub(crate) fn frame_containing(spans: &[Range<usize>], offset: usize) -> Option<&Range<usize>> {
-    spans[..spans.partition_point(|span| span.start <= offset)]
+/// The one of `items` whose span holds `offset`. The spans are in offset order
+/// and disjoint.
+pub(crate) fn frame_containing<T>(
+    items: &[T],
+    offset: usize,
+    span: impl Fn(&T) -> &Range<usize>,
+) -> Option<&T> {
+    items[..items.partition_point(|item| span(item).start <= offset)]
         .last()
-        .filter(|span| span.contains(&offset))
+        .filter(|item| span(item).contains(&offset))
 }
 
 /// The frame of a row, and the bytes from the row to the next row of its frame.
@@ -2877,7 +2878,7 @@ fn row_spans<'a>(
     rows: &[SurfaceRow],
     frames: &'a [Range<usize>],
 ) -> Option<(&'a Range<usize>, Range<usize>)> {
-    let frame = frame_containing(frames, row.offset)?;
+    let frame = frame_containing(frames, row.offset, |span| span)?;
     let end = rows_within(rows, &(row.offset + 1..frame.end))
         .first()
         .map_or(frame.end, |next| next.offset);
@@ -3059,7 +3060,8 @@ impl RowReadings {
     }
 
     fn frame_of(&self, row: &SurfaceRow) -> Option<usize> {
-        frame_at(&self.frames, row.offset).map(|frame| frame.span.start)
+        frame_containing(&self.frames, row.offset, |frame| &frame.span)
+            .map(|frame| frame.span.start)
     }
 
     fn kept(&self, candidates: &[SurfaceRow], boundary_types: &[BoundaryType]) -> Vec<SurfaceRow> {
@@ -3152,12 +3154,6 @@ pub(crate) fn cross_section_rows_with_packed_readings(
     payload: &[u8],
 ) -> (Vec<SurfaceRow>, Vec<PackedRowReading>) {
     rows_and_packed_readings(payload, &[BoundaryType::Code00, BoundaryType::Code06])
-}
-
-fn frame_at(frames: &[SurfaceArrayFrame], offset: usize) -> Option<&SurfaceArrayFrame> {
-    frames[..frames.partition_point(|frame| frame.span.start <= offset)]
-        .last()
-        .filter(|frame| frame.span.contains(&offset))
 }
 
 /// The fields of a payload that bound its rows in every row reading.
@@ -3269,7 +3265,8 @@ fn row_candidates(
             .get(labels.partition_point(|label| *label <= type_offset))
             .copied()
             .unwrap_or(payload.len());
-        let containing_frame_start = frame_at(frames, type_offset).map(|frame| frame.span.start);
+        let containing_frame_start = frame_containing(frames, type_offset, |frame| &frame.span)
+            .map(|frame| frame.span.start);
         let short = id_ending_at(payload, type_offset);
         let anchored =
             |start: usize| row_prefix::id_anchored(payload, start, containing_frame_start);
@@ -3300,7 +3297,8 @@ fn row_candidates(
     }
     result.as_mut_slice().sort_by_key(|(row, _)| row.offset);
     result.dedup_by_key(|(row, _)| row.offset);
-    result.retain(|(row, _)| frame_containing(&fields.parameters, row.offset).is_none());
+    result
+        .retain(|(row, _)| frame_containing(&fields.parameters, row.offset, |span| span).is_none());
     let mut counts = BTreeMap::<u32, [usize; 2]>::new();
     for (row, anchored) in &result {
         let [total, starts] = counts.entry(row.id).or_default();
@@ -3324,8 +3322,8 @@ fn row_candidates(
             .map(|frame| frame.span.clone())
             .collect::<Vec<_>>();
         rows.retain(|row| {
-            frame_containing(&overfull, row.offset).is_none()
-                || frame_containing(&fields.parameter_gaps, row.offset).is_none()
+            frame_containing(&overfull, row.offset, |span| span).is_none()
+                || frame_containing(&fields.parameter_gaps, row.offset, |span| span).is_none()
         });
     }
     RowCandidates { rows, repeated }
@@ -4028,26 +4026,39 @@ fn parent_feature_array_trailer(body: &[u8]) -> bool {
     matches!(&rest[cursor..], [] | [0xe1] | [0xe1, 0xf6, 0xf6])
 }
 
-/// The end of the cylinder control field `eb..ed ba <payload3>`, whose payload
-/// holds no scalar.
-fn cylinder_control_end(body: &[u8], offset: usize) -> Option<usize> {
-    matches!(body.get(offset..)?, [0xeb..=0xed, 0xba, _, _, _, ..]).then_some(offset + 5)
-}
-
-/// Where a row-body walk goes on after an offset that starts no scalar. The
-/// bytes `eb..ed ba` open a control field only when a scalar follows its
-/// payload; else the scalar can follow them directly.
-fn opaque_field_end(
+/// The scalars of a cylinder body in prefixed-control form, and the end of the
+/// row body: the control field `eb ba <payload3>`, one scalar, `12`, seven
+/// scalars and an optional entity reference. The payload can hold a byte that opens a scalar or
+/// closes a compound, and in other bodies a scalar follows `eb ba` directly, so
+/// only the whole layout selects this form.
+fn prefixed_round_scalars(
     kind: SurfaceKind,
     body: &[u8],
-    offset: usize,
     cache: &scalar::ScalarCache,
-) -> usize {
-    (kind == SurfaceKind::Cylinder)
-        .then(|| cylinder_control_end(body, offset))
-        .flatten()
-        .filter(|end| decode_row_scalar(kind, body, *end, cache).is_some())
-        .unwrap_or(offset + 1)
+) -> Option<(Vec<SurfaceParameterScalar>, usize)> {
+    (kind == SurfaceKind::Cylinder && body.starts_with(&[0xeb, 0xba])).then_some(())?;
+    let mut cursor = 5;
+    let mut scalars = Vec::new();
+    while scalars.len() < 8 {
+        if scalars.len() == 1 {
+            (body.get(cursor) == Some(&0x12)).then_some(())?;
+            cursor += 1;
+        }
+        let (value, end) = decode_row_scalar(kind, body, cursor, cache)?;
+        scalars.push(SurfaceParameterScalar {
+            value: Some(value),
+            raw: body.get(cursor..end)?.to_vec().into(),
+            offset: cursor,
+        });
+        cursor = end;
+    }
+    let mut row_end = cursor;
+    if body.get(row_end) == Some(&psb::token::ENTITY_REF) {
+        row_end = psb::reference_id(body, row_end + 1).ok()?.1;
+    }
+    (matches!(body.get(row_end), None | Some(&psb::token::COMPOUND_CLOSE))
+        || named_record_length(body, row_end).is_some())
+    .then_some((scalars, row_end))
 }
 
 fn decode_row_scalar(
@@ -4143,6 +4154,9 @@ fn scalar_tokens(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Vec<SurfaceParameterScalar> {
+    if let Some((scalars, _)) = prefixed_round_scalars(kind, body, cache) {
+        return scalars;
+    }
     let mut tokens = Vec::new();
     let positional_plane_corners = (kind == SurfaceKind::Plane)
         .then(|| first_coordinate_plane_corner_tokens(body, cache))
@@ -4241,7 +4255,7 @@ fn scalar_tokens(
             });
             cursor = next;
         } else {
-            cursor = opaque_field_end(kind, body, cursor, cache);
+            cursor += 1;
         }
     }
     tokens
@@ -4410,7 +4424,7 @@ fn named_record_boundary(
     } else {
         None
     };
-    let mut cursor = 0;
+    let mut cursor = prefixed_round_scalars(kind, body, cache).map_or(0, |(_, end)| end);
     while cursor < body.len() {
         if let Some(layout) = cone_half_angle {
             if cursor == layout.start {
@@ -4428,7 +4442,7 @@ fn named_record_boundary(
             }
             cursor = next;
         } else {
-            cursor = opaque_field_end(kind, body, cursor, cache);
+            cursor += 1;
         }
     }
     None
@@ -4638,7 +4652,7 @@ impl InlineReadings {
     /// invariants or its envelope.
     fn interpret(
         self,
-        kind: SurfaceKind,
+        row: &SurfaceRow,
         local_start: usize,
         losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
         carrier_of: impl Fn(&InlineReading) -> Option<Option<InlineSurfaceCarrier>>,
@@ -4650,7 +4664,7 @@ impl InlineReadings {
         };
         let mut geometric = result.withheld_cone_origin;
         for reading in &self.readings {
-            if kind == SurfaceKind::TorusOrSphere
+            if row.kind == SurfaceKind::TorusOrSphere
                 && inline_suffix_frame_directions(reading.frame.values.get()).is_some()
             {
                 let [major, minor] = reading.suffix;
@@ -4671,17 +4685,21 @@ impl InlineReadings {
             }
         }
         if self.capped {
-            note_inline_readings_capped(losses);
+            note_inline_readings_capped(row, losses);
             result.type26_minor_radius = InlineType26MinorRadius::Withheld;
         }
         geometric.then_some(result)
     }
 }
 
-fn note_inline_readings_capped(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let loss = crate::loss::CreoLossCode::InlineFrameReadingsCapped.note(
-        "inline local-system search stopped at its bound; the carrier stays native because a later reading may differ",
-    );
+fn note_inline_readings_capped(
+    row: &SurfaceRow,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let loss = crate::loss::CreoLossCode::InlineFrameReadingsCapped.note(format!(
+        "Surface {} at byte {} has more local-system readings than the search bound; its carrier stays native because a later reading may differ",
+        row.id, row.offset
+    ));
     if !losses.contains(&loss) {
         losses.push(loss);
     }
@@ -4689,11 +4707,12 @@ fn note_inline_readings_capped(losses: &mut Vec<cadmpeg_ir::report::loss::LossNo
 
 fn inline_surface_body(
     ctx: &DecodeContext<'_>,
-    kind: SurfaceKind,
+    row: &SurfaceRow,
     body: &[u8],
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
+    let kind = row.kind;
     if let Some(layout) = revolution::complete_rows::inline_body(kind, body) {
         return Ok(Some(layout));
     }
@@ -4761,7 +4780,7 @@ fn inline_surface_body(
     if matrix.is_some_and(|layout| layout.carrier.is_some()) {
         return Ok(matrix);
     }
-    let legacy = legacy_inline_surface_body(ctx, kind, body, cache, losses)?;
+    let legacy = legacy_inline_surface_body(ctx, row, body, cache, losses)?;
     Ok(if legacy.is_some_and(|layout| layout.carrier.is_some()) {
         legacy
     } else {
@@ -4783,11 +4802,12 @@ fn floating_rotation_cylinder_body(
 
 fn legacy_inline_surface_body(
     ctx: &DecodeContext<'_>,
-    kind: SurfaceKind,
+    row: &SurfaceRow,
     body: &[u8],
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
+    let kind = row.kind;
     let standard_envelope = decode_inline_surface_envelope(kind, body, cache);
     let four_bound_envelope = decode_inline_four_bound_cylinder_envelope(kind, body, cache);
     let referenced_envelope = decode_inline_referenced_cylinder_envelope(kind, body, cache);
@@ -4826,7 +4846,7 @@ fn legacy_inline_surface_body(
                 withheld_cone_origin_start: None,
             }));
         }
-        return inline_surface_suffix_body(ctx, kind, body, cache, losses);
+        return inline_surface_suffix_body(ctx, row, body, cache, losses);
     };
     let Some(local_start) = envelope.close.checked_add(1) else {
         return Ok(None);
@@ -4841,7 +4861,7 @@ fn legacy_inline_surface_body(
             return Ok(None);
         };
         let found = inline_readings(ctx, kind, local, cache, |end| end == local.len())?.interpret(
-            kind,
+            row,
             local_start,
             losses,
             |reading| {
@@ -4861,17 +4881,18 @@ fn legacy_inline_surface_body(
     if sole_layout.is_some() {
         Ok(finish_inline_layout(sole_layout.as_ref(), ambiguous_layout))
     } else {
-        inline_surface_suffix_body(ctx, kind, body, cache, losses)
+        inline_surface_suffix_body(ctx, row, body, cache, losses)
     }
 }
 
 fn inline_surface_suffix_body(
     ctx: &DecodeContext<'_>,
-    kind: SurfaceKind,
+    row: &SurfaceRow,
     body: &[u8],
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
+    let kind = row.kind;
     let mut sole_layout = None;
     let mut ambiguous_layout = false;
     let mut discovery_capped = false;
@@ -4897,7 +4918,7 @@ fn inline_surface_suffix_body(
         for relative_close in terminal_closes {
             let bounded = &local[..relative_close];
             let found = inline_readings(ctx, kind, bounded, cache, |end| end == bounded.len())?
-                .interpret(kind, local_start, losses, |reading| {
+                .interpret(row, local_start, losses, |reading| {
                     let directions = inline_suffix_frame_directions(reading.frame.values.get())?;
                     Some(inline_surface_suffix_carrier(kind, reading, directions))
                 });
@@ -4918,7 +4939,7 @@ fn inline_surface_suffix_body(
         }
     }
     if discovery_capped {
-        note_inline_readings_capped(losses);
+        note_inline_readings_capped(row, losses);
         if let Some(layout) = &mut sole_layout {
             layout.type26_minor_radius = InlineType26MinorRadius::Withheld;
         }
@@ -5627,13 +5648,7 @@ pub(crate) fn parameter_records_for_rows_cached(
             )?
         };
         let inline = if fillet_body_end.is_none() && positional_spline_close.is_none() {
-            inline_surface_body(
-                ctx,
-                row.kind,
-                &payload[*body_start..body_end],
-                cache,
-                losses,
-            )?
+            inline_surface_body(ctx, row, &payload[*body_start..body_end], cache, losses)?
         } else {
             None
         };
@@ -5739,21 +5754,14 @@ pub(crate) fn parameter_records_for_rows_cached(
                     matrix_named.and_then(cylinder_frame_readers::CylinderRotationFrame::frame);
                 let revolution_frame = revolution_named.and_then(revolution::Admission::frame);
                 let named = matrix_named.is_some() || revolution_named.is_some();
+                // Where both productions admit a frame, the complete rotation
+                // wins: it reads a quarter-turn envelope in the lane of that form.
                 let named_frame = revolution_frame.or(matrix_frame);
-                let conflict =
-                    matrix_frame
-                        .zip(revolution_frame)
-                        .is_some_and(|(matrix, revolution)| {
-                            !cylinder_frame_readers::positional_cylinder_frames_agree(
-                                matrix, revolution,
-                            )
-                        });
                 let inline_without_carrier = inline.filter(|layout| layout.carrier.is_none());
                 let revolution_refused = refused_rotation_inline
                     || (revolution_named.is_some() && named_frame.is_none())
                     || inline_without_carrier.is_some_and(|layout| layout.rotation_frame);
                 let refused = revolution_refused
-                    || conflict
                     || (named && named_frame.is_none())
                     || inline_without_carrier.is_some_and(|layout| layout.matrix_frame);
                 // A row has one carrier, so its first unresolved reading is its only loss.
@@ -5766,7 +5774,7 @@ pub(crate) fn parameter_records_for_rows_cached(
                     losses.push(crate::loss::CreoLossCode::RevolutionCarrierUnresolved.note(format!("Cylinder {} at byte {} requires an agreeing complete rotation field, positive radius, and bounded envelope; its source remains native", row.id,row.offset)));
                 } else if refused {
                     losses.push(crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.note(format!(
-                        "Cylinder {} at payload byte {} has a rotation frame that conflicts with its bounded envelope or with a second complete reading; its source remains native", row.id, row.offset,
+                        "Cylinder {} at payload byte {} has a rotation frame that conflicts with its bounded envelope; its source remains native", row.id, row.offset,
                     )));
                 }
                 if refused {
@@ -5852,8 +5860,8 @@ pub(crate) fn contour_records_for_rows_cached(
     let mut records = Vec::new();
     let mut spline_replays = SplineReplayPrototypes::default();
     for (index, row) in rows.iter().enumerate() {
-        let frame_end =
-            frame_containing(&frames, row.offset).map_or(payload.len(), |frame| frame.end);
+        let frame_end = frame_containing(&frames, row.offset, |span| span)
+            .map_or(payload.len(), |frame| frame.end);
         let row_end = rows
             .get(index + 1)
             .filter(|next| next.offset < frame_end)
@@ -5876,7 +5884,7 @@ pub(crate) fn contour_records_for_rows_cached(
         let contour_start = if let Some(close) = positional_spline_close {
             close.checked_add(1)
         } else if let Some(layout) =
-            inline_surface_body(ctx, row.kind, &payload[body_start..row_end], cache, losses)?
+            inline_surface_body(ctx, row, &payload[body_start..row_end], cache, losses)?
         {
             let Some(contour_start) = layout
                 .terminal_close
@@ -6637,7 +6645,7 @@ fn scalar_surface_body_compound_close(
     if closed.is_some() {
         return closed;
     }
-    let mut cursor = 0;
+    let mut cursor = prefixed_round_scalars(kind, body, cache).map_or(0, |(_, end)| end);
     while cursor < body.len() {
         if body[cursor] == psb::token::COMPOUND_CLOSE {
             return Some(cursor);
@@ -6651,7 +6659,7 @@ fn scalar_surface_body_compound_close(
         if let Some((_, next)) = decode_row_scalar(kind, body, cursor, cache) {
             cursor = next;
         } else {
-            cursor = opaque_field_end(kind, body, cursor, cache);
+            cursor += 1;
         }
     }
     None

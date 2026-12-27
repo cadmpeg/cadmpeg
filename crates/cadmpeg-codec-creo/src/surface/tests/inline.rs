@@ -93,7 +93,7 @@ fn positional_cylinder_prefers_column_major_orthonormal_frame_over_row_major_fal
     let parsed = crate::decode::with_service_context(|ctx| {
         crate::surface::legacy_inline_surface_body(
             ctx,
-            crate::surface::SurfaceKind::Cylinder,
+            &crate::test_support::surface_row(7, crate::surface::SurfaceKind::Cylinder, 4, 0),
             &body,
             &scalar::ScalarCache::default(),
             &mut Vec::new(),
@@ -109,8 +109,9 @@ fn positional_cylinder_prefers_column_major_orthonormal_frame_over_row_major_fal
     assert!((frame.radius.get() - 1.0).abs() <= 1.0e-12);
 }
 
-/// The carrier of a cylinder body with one identity frame for each radius.
+/// The carrier of a cylinder row with one identity frame for each radius.
 fn cylinder_from_readings(
+    row_id: u32,
     radii: &[f64],
     capped: bool,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -132,8 +133,9 @@ fn cylinder_from_readings(
         withheld_cone_end: None,
         capped,
     };
+    let row = crate::test_support::surface_row(row_id, SurfaceKind::Cylinder, 4, 20);
     let found = readings
-        .interpret(SurfaceKind::Cylinder, 0, losses, |reading| {
+        .interpret(&row, 0, losses, |reading| {
             let directions =
                 crate::surface::inline_suffix_frame_directions(reading.frame.values.get())?;
             Some(crate::surface::inline_surface_suffix_carrier(
@@ -149,20 +151,26 @@ fn cylinder_from_readings(
 #[test]
 fn a_reading_outside_the_radius_domain_does_not_contradict_a_carrier() {
     let mut losses = Vec::new();
-    assert!(cylinder_from_readings(&[2.0, -2.0], false, &mut losses).is_some());
-    assert!(cylinder_from_readings(&[2.0, 3.0], false, &mut losses).is_none());
+    assert!(cylinder_from_readings(7, &[2.0, -2.0], false, &mut losses).is_some());
+    assert!(cylinder_from_readings(7, &[2.0, 3.0], false, &mut losses).is_none());
     assert!(losses.is_empty());
 }
 
 #[test]
-fn a_capped_search_withholds_its_carrier_with_one_loss() {
+fn a_capped_search_withholds_its_carrier_with_one_loss_for_each_row() {
     let mut losses = Vec::new();
-    for _ in 0..2 {
-        assert!(cylinder_from_readings(&[2.0], true, &mut losses).is_none());
+    for row_id in [7, 7, 9] {
+        assert!(cylinder_from_readings(row_id, &[2.0], true, &mut losses).is_none());
     }
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::CreoLossCode::InlineFrameReadingsCapped.kind()
-    );
+    assert_eq!(losses.len(), 2);
+    for (loss, row) in losses
+        .iter()
+        .zip(["Surface 7 at byte 20 ", "Surface 9 at byte 20 "])
+    {
+        assert_eq!(
+            loss.code,
+            crate::loss::CreoLossCode::InlineFrameReadingsCapped.kind()
+        );
+        assert!(loss.message.starts_with(row), "{}", loss.message);
+    }
 }

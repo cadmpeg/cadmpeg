@@ -283,7 +283,8 @@ fn surface_prototype_frame_bounds(
     let Some(relative_prototype_offset) = prototype_offset.checked_sub(section.offset()) else {
         return Ok(None);
     };
-    let Some(frame) = crate::surface::frame_containing(complete_bounds, relative_prototype_offset)
+    let Some(frame) =
+        crate::surface::frame_containing(complete_bounds, relative_prototype_offset, |span| span)
     else {
         return Ok(None);
     };
@@ -771,10 +772,18 @@ struct SectionSplineReplays {
 impl SectionSplineReplays {
     fn new(scan: &ContainerScan, section: &crate::container::Section) -> Self {
         Self {
-            relative_rows: relative_records(&scan.surfaces.rows, section, |row| &mut row.offset),
-            records: relative_records(&scan.surfaces.prototype_records, section, |record| {
-                &mut record.offset
-            }),
+            relative_rows: relative_records(
+                &scan.surfaces.rows,
+                section,
+                |row| row.offset,
+                |row, offset| row.offset = offset,
+            ),
+            records: relative_records(
+                &scan.surfaces.prototype_records,
+                section,
+                |record| record.offset,
+                |record, offset| record.offset = offset,
+            ),
             prototypes: crate::surface::SplineReplayPrototypes::default(),
             cache: None,
         }
@@ -805,15 +814,17 @@ fn owns_spline_row(
 fn relative_records<T: Clone>(
     records: &[T],
     section: &crate::container::Section,
-    offset: impl Fn(&mut T) -> &mut usize,
+    offset: impl Fn(&T) -> usize,
+    place: impl Fn(&mut T, usize),
 ) -> Vec<T> {
     records
         .iter()
-        .cloned()
-        .filter_map(|mut record| {
-            let at = offset(&mut record);
-            section.contains(*at).then_some(())?;
-            *at = at.checked_sub(section.offset())?;
+        .filter_map(|record| {
+            let at = offset(record);
+            section.contains(at).then_some(())?;
+            let relative = at.checked_sub(section.offset())?;
+            let mut record = record.clone();
+            place(&mut record, relative);
             Some(record)
         })
         .collect()

@@ -2552,7 +2552,7 @@ fn geomlists_value(sections: &[ScannedSection<'_>], label: &[u8]) -> Option<u32>
 }
 
 fn legacy_geom_depend_value(persistence: &legacy::Persistence, field_name: &str) -> Option<u32> {
-    let mut values = persistence
+    let values = persistence
         .integer_values
         .rows
         .iter()
@@ -2569,8 +2569,7 @@ fn legacy_geom_depend_value(persistence: &legacy::Persistence, field_name: &str)
             };
             u32::try_from(*value).ok()
         });
-    let value = values.next()?;
-    values.all(|other| other == value).then_some(value)
+    crate::uniqueness::all_equal(values)
 }
 
 fn reference_scan(

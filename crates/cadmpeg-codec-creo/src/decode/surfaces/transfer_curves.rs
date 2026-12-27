@@ -30,7 +30,7 @@ use crate::decode::analytic::vertices::{
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::exactly_one;
+use crate::uniqueness::{all_equal, exactly_one};
 use crate::vecmath::points_agree_within;
 
 use super::intersection_candidates::{Component, FixedCandidates};
@@ -249,31 +249,19 @@ fn shared_sphere_seam_circle(
         ids
     };
     let target = pair(row.faces);
-    let mut found: Option<CurveGeometry> = None;
-    for sibling in rows {
-        if sibling.id == row.id || pair(sibling.faces) != target {
-            continue;
-        }
+    all_equal(rows.iter().filter_map(|sibling| {
+        (sibling.id != row.id && pair(sibling.faces) == target).then_some(())?;
         let (namespace, _) = scan.curves.curve_namespace(sibling.id);
-        let Ok(id) = crate::identity::compose_checked::<CurveId>(namespace, sibling.id) else {
-            continue;
-        };
-        let Some(curve) = curves.iter().find(|curve| curve.id == id) else {
-            continue;
-        };
+        let id = crate::identity::compose_checked::<CurveId>(namespace, sibling.id).ok()?;
+        let curve = curves.iter().find(|curve| curve.id == id)?;
         let geometry = source_carriers.curve_geometry(curve);
-        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) = geometry else {
-            continue;
-        };
-        if !curve_contains_points(geometry, points) {
-            continue;
-        }
-        if found.as_ref().is_some_and(|existing| existing != geometry) {
-            return None;
-        }
-        found = Some(geometry.clone());
-    }
-    found
+        (matches!(
+            geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        ) && curve_contains_points(geometry, points))
+        .then_some(geometry)
+    }))
+    .cloned()
 }
 
 fn path_maps_onto_once(

@@ -103,16 +103,18 @@ fn a_round_envelope_ignores_scalar_bytes_in_its_control_payload() {
 }
 
 #[test]
-fn a_scalar_directly_after_control_bytes_is_no_control_payload() {
-    let mut payload = vec![7, 0x24, 4, 0x01, 0, 0, 0xed, 0xba];
-    payload.extend_from_slice(&[0x83, 0x50, 0xff, 0xff, 0, 0, 0]);
-    payload.extend_from_slice(&[0x2f, 0, 0, 0x2f, 0x10, 0, 0xe3]);
-    let offsets = parameter_records(&payload)[0]
-        .scalar_tokens
-        .iter()
-        .map(|token| token.offset)
-        .collect::<Vec<_>>();
-    assert_eq!(offsets, [2, 9, 12]);
+fn a_scalar_directly_after_control_bytes_is_read_for_every_tail() {
+    for tail in 0..=u8::MAX {
+        let mut payload = vec![7, 0x24, 4, 0x01, 0, 0, 0xed, 0xba];
+        payload.extend_from_slice(&[0x83, 0x50, 0xff, tail, 0, 0, 0]);
+        payload.extend_from_slice(&[0x2f, 0, 0, 0x2f, 0x10, 0, 0xe3]);
+        let offsets = parameter_records(&payload)[0]
+            .scalar_tokens
+            .iter()
+            .map(|token| token.offset)
+            .collect::<Vec<_>>();
+        assert_eq!(offsets, [2, 9, 12], "scalar tail {tail:#04x}");
+    }
 }
 
 fn torus_envelope_payload(coordinates: &[&[u8]]) -> Vec<u8> {

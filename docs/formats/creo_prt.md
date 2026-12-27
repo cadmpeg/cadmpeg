@@ -1442,8 +1442,7 @@ extent interval lies inside the carrier coordinate extrema within scaled
 `1e-4` tolerance; a coordinate parallel to the carrier axis has stored
 endpoints equal to the carrier endpoints within scaled `1e-9` tolerance. A frame
 either production admits is admitted, and the complete-rotation frame wins
-when both do. A frame neither admits is refused, and each production that
-recognized the body records its own loss. An inline body that the
+when both do. A frame neither admits is refused, with one loss for the row. An inline body that the
 complete-rotation production refuses is still given to the coordinate-axis
 production. A quarter-turn or positive-lower-bound bend envelope followed by
 such a matrix is read first by its own production; a frame that production
@@ -1608,9 +1607,9 @@ seven-scalar second-diameter-and-extent frame. The selector and auxiliary value
 do not contribute geometry. The prefixed-control form begins with the five-byte
 control field `eb ba <payload3>`, followed by the one-scalar first-diameter
 frame, literal `12`, and the seven-scalar second-diameter-and-extent frame. The
-control field does not contribute geometry. A scalar follows its payload
-directly; where none does, `eb ba`, `ec ba` or `ed ba` opens no such field and
-the next scalar can follow these two bytes. A replay body may append one
+control field does not contribute geometry. It exists only as part of this
+complete layout. In any other body the next scalar can follow `eb ba`, `ec ba`
+or `ed ba` directly. A replay body may append one
 complete reference encoded as `f7 <reference-id>` after the last scalar frame;
 that reference does not alter the envelope. The diameter endpoints are distinct. Exactly one
 coordinate span between the extent endpoints equals their absolute difference.
