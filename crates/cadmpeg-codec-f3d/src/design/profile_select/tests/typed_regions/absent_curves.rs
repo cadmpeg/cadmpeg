@@ -20,6 +20,8 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
 use std::collections::BTreeSet;
 
+mod later_curves;
+
 const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
 const TOP: u64 = 109;
@@ -632,17 +634,12 @@ fn a_capped_reading_leaves_no_unique_reading() {
 
 #[test]
 fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
-    let mut two = RECTANGLE.to_vec();
-    two.push((SECOND, (15.0, 0.0), (15.0, 10.0)));
-    let mut ambiguous = grown();
-    ambiguous.push(track(SECOND, BOTTOM, TOP));
     let mut unreplaced = grown();
     unreplaced.pop();
     let untracked = grown().split_off(1);
     let mut open = RECTANGLE;
     open[1].2 = (20.0, 5.0);
-    let cases: [(&[Segment], Vec<TrackedCurve>); 5] = [
-        (&two, ambiguous),
+    let cases: [(&[Segment], Vec<TrackedCurve>); 4] = [
         (&RECTANGLE, unreplaced),
         (&RECTANGLE, untracked),
         (&RECTANGLE, Vec::new()),
@@ -983,7 +980,8 @@ fn a_tracked_curve_that_another_stored_ring_names_does_not_replace_a_lost_curve(
     assert_eq!(curves, expected);
     bound.assert_assumed("{305}", "{304}");
 
-    // Without the right wedge, `X` is as good a reading as `Y2`.
+    // Without the right wedge, the table alone does not part `X` from `Y2`.
+    // `Y2` alone was drawn after `Y`.
     let bound = bind(Case {
         segments: &segments,
         loops: &loops,
@@ -991,5 +989,5 @@ fn a_tracked_curve_that_another_stored_ring_names_does_not_replace_a_lost_curve(
         profile: &[P, Q, X, Y2],
         ..Case::default()
     });
-    bound.assert_native();
+    bound.assert_assumed("later curves {305}", "{304}");
 }
