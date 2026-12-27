@@ -5,6 +5,7 @@ pub(crate) mod construction;
 
 use crate::layout::{align_scope_extended_prefix as extended, align_scope_prefix as compact};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::records::feature::align::{DesignAlignEnvelope, DesignAlignForm};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -51,22 +52,16 @@ pub(crate) fn decode_align_envelope(
     let (form, shift) = if length == compact::LEN {
         (DesignAlignForm::Compact, 0)
     } else if length == extended::LEN {
-        if View::u32_le_at(bytes, start.checked_add(extended::EXTRA_CODE)?)?
-            != extended::EXTRA_CODE_VALUE
-        {
-            return None;
-        }
         (DesignAlignForm::Extended, extended::LEN - compact::LEN)
     } else {
         return None;
     };
     let view = View::over_retained(bytes).child(start, start.checked_add(length)?)?;
-    if view.window().get(compact::HEADER_ZERO..compact::ZERO) != Some(&compact::HEADER_ZERO_VALUE) {
+    if empty_prologue_end(view.window(), 0)? != compact::FIRST_MARKER + shift {
         return None;
     }
     let at = |offset| start.checked_add(offset)?.checked_add(shift);
     for (offset, expected) in [
-        (compact::ZERO, compact::ZERO_VALUE),
         (compact::FIRST_MARKER, compact::FIRST_MARKER_VALUE),
         (compact::SECOND_MARKER, compact::SECOND_MARKER_VALUE),
     ] {

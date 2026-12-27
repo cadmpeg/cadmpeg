@@ -1,10 +1,10 @@
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::mesh_convert_input_prefix as input;
 use crate::layout::mesh_convert_output_prefix as output;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use cadmpeg_core::decode::{bounded_count, bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct MeshConversionScope {
