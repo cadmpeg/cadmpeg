@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bind, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe};
+use super::{bind, DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe};
 use crate::test_support::history::{
     authored_timeline, delta_state, history, three_faces_at_one_vertex, unlocated_recipe_reference,
 };
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
-    AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalEdgeSample, AsmHistoricalFaceSample, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalTopology,
+    AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalTopology, HistoricalFaceSurface,
 };
 use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
@@ -19,6 +19,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use std::collections::HashMap;
@@ -131,19 +132,30 @@ fn read(
         kind,
         &[("f3d:history", states)],
         &HashMap::new(),
-        recipe,
-        tokens,
-        locus,
+        recipe_name(recipe, tokens, locus),
     )
+}
+
+fn recipe_name(
+    recipe: ConstructionRecipeKind,
+    tokens: &[&str],
+    locus: DatumLocus,
+) -> DatumInputName {
+    DatumInputName::Recipe(DatumRecipe {
+        kind: recipe,
+        references: tokens
+            .iter()
+            .map(|token| unlocated_recipe_reference(1, token, 301, &[]))
+            .collect(),
+        locus,
+    })
 }
 
 fn read_among(
     kind: DesignFeatureKind,
     histories: &[(&str, Vec<(i64, AsmHistoricalTopology)>)],
     scope_histories: &HashMap<String, String>,
-    recipe: ConstructionRecipeKind,
-    tokens: &[&str],
-    locus: DatumLocus,
+    name: DatumInputName,
 ) -> Vec<DesignDatumInput> {
     let mut feature = DesignParameterScope::try_empty(
         &format!("{STREAM}:design-parameter-scope#1"),
@@ -179,14 +191,7 @@ fn read_among(
         vec![DatumInputPick {
             scope: 1,
             record_index: RECORD,
-            name: DatumInputName::Recipe(DatumRecipe {
-                kind: recipe,
-                references: tokens
-                    .iter()
-                    .map(|token| unlocated_recipe_reference(1, token, 301, &[]))
-                    .collect(),
-                locus,
-            }),
+            name,
         }],
         &[authored_timeline(STREAM, &[1, 2])],
         &histories,
@@ -304,9 +309,11 @@ fn a_datum_selects_in_the_history_of_the_feature_before_it() {
             DesignFeatureKind::CoordinateSystem,
             &[own.clone(), other.clone()],
             &scope_histories,
-            ConstructionRecipeKind::Vertex,
-            &["6", "2", "5"],
-            DatumLocus::Point(CORNER),
+            recipe_name(
+                ConstructionRecipeKind::Vertex,
+                &["6", "2", "5"],
+                DatumLocus::Point(CORNER),
+            ),
         );
         let [input] = inputs.as_slice() else {
             panic!("one input");
@@ -417,4 +424,133 @@ fn a_point_limit_without_one_common_vertex_in_its_own_history_is_unresolved() {
         assert_eq!(input.record_index, RECORD);
         assert_eq!((input.entity, input.position), (None, None), "{tokens:?}");
     }
+}
+
+const RADIUS: f64 = 5.0;
+
+/// The faces of the shared topology: 10 with the outward normal -z, 11 with +z, and the
+/// cylinder 12 with its outward normal away from its axis.
+fn faced_state() -> AsmHistoricalTopology {
+    let mut topology = state();
+    let plane = || {
+        HistoricalFaceSurface::Plane(
+            PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), Z, X).unwrap(),
+        )
+    };
+    let cylinder =
+        HistoricalFaceSurface::Cylinder(CylinderSurface::try_new(CORNER, X, Y, RADIUS).unwrap());
+    topology.face_samples = [
+        (10, plane(), true),
+        (11, plane(), false),
+        (12, cylinder, false),
+    ]
+    .map(|(face, surface, reversed)| AsmHistoricalFaceSample {
+        face,
+        surface,
+        reversed,
+    })
+    .to_vec()
+    .into();
+    topology
+}
+
+fn facing(point: Point3, normal: Vector3, sole: bool) -> DatumLocus {
+    DatumLocus::Facing {
+        point,
+        normal,
+        sole,
+    }
+}
+
+fn target(
+    topology: AsmHistoricalTopology,
+    names: &[&str],
+    locus: DatumLocus,
+) -> Vec<DesignDatumInput> {
+    read(
+        DesignFeatureKind::Decal,
+        topology,
+        ConstructionRecipeKind::Face,
+        names,
+        locus,
+    )
+}
+
+fn body_target(
+    topology: AsmHistoricalTopology,
+    reference: i64,
+    locus: DatumLocus,
+) -> Vec<DesignDatumInput> {
+    read_among(
+        DesignFeatureKind::Decal,
+        &[("f3d:history", vec![(4, topology)])],
+        &HashMap::new(),
+        DatumInputName::Body(DatumBody {
+            design_references: vec![reference],
+            locus,
+        }),
+    )
+}
+
+#[test]
+fn a_whole_body_target_selects_the_face_that_holds_the_centre_with_its_normal() {
+    let at = |point, normal| body_target(faced_state(), 301, facing(point, normal, true));
+    let face = |slot| entity(DesignDatumEntityKind::Face, slot, false);
+    let down = Z.scale(-1.0);
+    assert_eq!(at(CORNER, Z), face(11));
+    assert_eq!(at(CORNER, down), face(10), "a reversed face faces down");
+    assert!(at(CORNER, Y).is_empty());
+    assert!(at(Point3::new(40.0, 30.0, 0.001), Z).is_empty());
+    let on_chord = |part: f64| Point3::new(45.0, 30.0 + RADIUS * part, 0.0);
+    assert_eq!(at(on_chord(1.0), Y), face(12));
+    assert_eq!(at(on_chord(0.995), Y), face(12));
+    assert!(at(on_chord(0.98), Y).is_empty());
+    assert!(at(on_chord(1.001), Y).is_empty());
+    assert!(body_target(faced_state(), 302, facing(CORNER, Z, true)).is_empty());
+}
+
+#[test]
+fn a_whole_body_target_with_two_faces_at_the_centre_stays_unresolved() {
+    let mut topology = faced_state();
+    let mut samples = topology.face_samples.to_vec();
+    samples[0].reversed = false;
+    topology.face_samples = samples.into();
+    assert!(body_target(topology, 301, facing(CORNER, Z, true)).is_empty());
+}
+
+#[test]
+fn a_recipe_target_takes_the_named_face_that_holds_the_centre() {
+    let mut topology = faced_state();
+    topology.persistent_subentity_tags = vec![tag("6", 10), tag("6", 11), tag("5", 12)].into();
+    assert_eq!(
+        target(topology, &["6"], facing(CORNER, Z, true)),
+        entity(DesignDatumEntityKind::Face, 11, false)
+    );
+}
+
+#[test]
+fn a_recipe_target_away_from_the_centre_is_read_by_its_names_beside_another_target() {
+    let aside = |sole| target(faced_state(), &["5"], facing(CORNER, Z, sole));
+    assert_eq!(
+        aside(false),
+        entity(DesignDatumEntityKind::Face, 12, true),
+        "another target can hold the centre"
+    );
+    assert!(
+        aside(true).is_empty(),
+        "the placement contradicts the sole target"
+    );
+}
+
+#[test]
+fn a_sole_recipe_target_on_a_surface_that_is_not_compared_is_read_by_its_names() {
+    let mut topology = faced_state();
+    let mut samples = topology.face_samples.to_vec();
+    samples[2].surface =
+        HistoricalFaceSurface::Sphere(SphereSurface::try_new(CORNER, Z, X, RADIUS).unwrap());
+    topology.face_samples = samples.into();
+    assert_eq!(
+        target(topology, &["5"], facing(CORNER, Z, true)),
+        entity(DesignDatumEntityKind::Face, 12, true)
+    );
 }

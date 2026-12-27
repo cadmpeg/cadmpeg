@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The records that datum features take as their inputs, and the points that
-//! limit an Extrude, and what each names.
+//! The records that datum features take as their inputs, the points that limit
+//! an Extrude, and the targets of a Decal, and what each names.
 
 use super::entity_selections::parse_work_point_sketch_point_frame;
 use super::limit_places::LimitPlaces;
@@ -18,7 +18,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::decal::{DesignDecalImage, DesignRecordHeader};
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -32,6 +32,7 @@ use cadmpeg_f3d_native::records::feature::work_geometry::{
 };
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -55,8 +56,22 @@ pub(crate) enum DatumLocus {
     Line(Point3, Vector3),
     Normal(Point3, Vector3),
     Axis(Point3, Vector3),
+    /// A face at the point whose outward normal there is the unit vector.
+    Facing {
+        point: Point3,
+        normal: Vector3,
+        /// No other input can hold the point.
+        sole: bool,
+    },
     /// The feature stores no geometry of the input.
     Unplaced,
+}
+
+/// The persistent Design references of a whole body whose face takes a Decal.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DatumBody {
+    pub(crate) design_references: Vec<i64>,
+    pub(crate) locus: DatumLocus,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +86,7 @@ pub(crate) enum DatumInputName {
     Unread,
     SketchPoint(String),
     Recipe(DatumRecipe),
+    Body(DatumBody),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +103,8 @@ pub(crate) struct DatumInputRecords<'a> {
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) sketch_points: &'a [SketchPoint],
     pub(crate) types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
+    pub(crate) decals: &'a [DesignDecalImage],
+    pub(crate) bodies: &'a [DesignBodyRecipeOperand],
 }
 
 impl<'a> DatumInputRecords<'a> {
@@ -104,8 +122,7 @@ impl<'a> DatumInputRecords<'a> {
             stream,
             types: stream_types_by_entity(self.types, entry),
             headers,
-            recipes: self.recipes,
-            sketch_points: self.sketch_points,
+            inputs: self,
         }
     }
 }
@@ -139,6 +156,7 @@ pub(crate) fn read(
                 | DesignFeatureKind::WorkPoint
                 | DesignFeatureKind::JointOrigin
                 | DesignFeatureKind::CoordinateSystem
+                | DesignFeatureKind::Decal
         ) && scope.extrude_prologue().is_none()
         {
             continue;
@@ -246,8 +264,7 @@ struct Reader<'a, 'c> {
     stream: &'a str,
     types: crate::design::decode::meta::StreamTypes<'a>,
     headers: &'a HashMap<(&'a str, u32), &'a DesignRecordHeader>,
-    recipes: &'a [ConstructionRecipe],
-    sketch_points: &'a [SketchPoint],
+    inputs: DatumInputRecords<'a>,
 }
 
 impl Reader<'_, '_> {
@@ -284,12 +301,72 @@ impl Reader<'_, '_> {
                     })
                     .collect()
             }
+            DesignFeatureKind::Decal => Ok(self.decal(scope)),
             _ => DirectJointOriginCarrier::input_records(scope, self.bytes)
                 .unwrap_or_default()
                 .into_iter()
                 .map(|record| Ok((record, self.frame_input(record)?)))
                 .collect(),
         }
+    }
+
+    fn decal(&self, scope: &DesignParameterScope) -> Vec<(u32, DatumInputName)> {
+        let mut images = self.inputs.decals.iter().filter(|image| {
+            image.scope_record_index() == scope.record_index
+                && native_stream(&image.id) == Some(self.stream)
+        });
+        let (Some(image), None) = (images.next(), images.next()) else {
+            return Vec::new();
+        };
+        let Some(placement) = &image.placement else {
+            return Vec::new();
+        };
+        let Some(group) = self.inputs.groups.iter().find(|group| {
+            group.record_index == image.target_group_record_index
+                && group.scope_record_index == scope.record_index
+                && native_stream(&group.id) == Some(self.stream)
+        }) else {
+            return Vec::new();
+        };
+        let [x, y, z] = placement.origin.map(|value| value * MM_PER_CM);
+        let locus = DatumLocus::Facing {
+            point: Point3::new(x, y, z),
+            normal: Vector3::from(placement.normal),
+            sole: group.members().len() == 1,
+        };
+        group
+            .members()
+            .iter()
+            .map(|member| (member.value, self.decal_target(scope, member.value, locus)))
+            .collect()
+    }
+
+    fn decal_target(
+        &self,
+        scope: &DesignParameterScope,
+        record: u32,
+        locus: DatumLocus,
+    ) -> DatumInputName {
+        let body = self.inputs.bodies.iter().find(|operand| {
+            operand.record_index() == record
+                && operand.scope_record_index == scope.record_index
+                && native_stream(&operand.id) == Some(self.stream)
+        });
+        if let Some(body) = body {
+            return DatumInputName::Body(DatumBody {
+                design_references: body
+                    .references()
+                    .iter()
+                    .filter_map(|reference| i64::try_from(reference.design_reference).ok())
+                    .collect(),
+                locus,
+            });
+        }
+        self.headers
+            .get(&(self.stream, record))
+            .filter(|_| self.registered(record, RECIPE_GUID))
+            .and_then(|header| self.recipe(header, locus))
+            .map_or(DatumInputName::Unread, DatumInputName::Recipe)
     }
 
     fn limits(&self, records: &[u32]) -> Result<Vec<(u32, DatumInputName)>, CodecError> {
@@ -317,7 +394,7 @@ impl Reader<'_, '_> {
             self.records,
             self.stream,
             header,
-            self.recipes,
+            self.inputs.recipes,
             (
                 kind,
                 RecipeOperandTerminator::NextIndexedAfterRecipe { limit },
@@ -473,12 +550,16 @@ impl Reader<'_, '_> {
         else {
             return Ok(DatumInputName::Unread);
         };
-        Ok(
-            resolve_sketch_point_selection(frame, header, record, self.stream, self.sketch_points)?
-                .map_or(DatumInputName::Unread, |selection| {
-                    DatumInputName::SketchPoint(selection.point_native_id.clone())
-                }),
-        )
+        Ok(resolve_sketch_point_selection(
+            frame,
+            header,
+            record,
+            self.stream,
+            self.inputs.sketch_points,
+        )?
+        .map_or(DatumInputName::Unread, |selection| {
+            DatumInputName::SketchPoint(selection.point_native_id.clone())
+        }))
     }
 
     fn recipe(&self, header: &DesignRecordHeader, locus: DatumLocus) -> Option<DatumRecipe> {
@@ -496,7 +577,7 @@ impl Reader<'_, '_> {
                 self.records,
                 self.stream,
                 header,
-                self.recipes,
+                self.inputs.recipes,
                 (
                     kind,
                     RecipeOperandTerminator::NextIndexedAfterRecipe { limit },

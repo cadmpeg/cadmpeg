@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::limit_vertices;
-use super::{read, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
+use super::{read, DatumBody, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
 use crate::container::ContainerScan;
 use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::test_support::indexed_header;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
-use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::decal::{DesignDecalImage, DesignRecordHeader};
 use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
@@ -23,11 +24,12 @@ use cadmpeg_f3d_native::records::identity::{Located, RecordedValue, ReferenceRun
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::{
-    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
+    DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -126,28 +128,33 @@ fn axis_input(
     });
     read_scope(
         &scope,
-        &[],
-        &[],
+        Held::default(),
         (bytes.as_slice(), record_at, name_at),
         kind,
     )
 }
 
+#[derive(Clone, Copy, Default)]
+struct Held<'a> {
+    groups: &'a [DesignConstructionOperandGroup],
+    sketch_points: &'a [SketchPoint],
+    decals: &'a [DesignDecalImage],
+    bodies: &'a [DesignBodyRecipeOperand],
+}
+
 fn read_scope(
     scope: &DesignParameterScope,
-    groups: &[DesignConstructionOperandGroup],
-    sketch_points: &[SketchPoint],
+    held: Held<'_>,
     selected: (&[u8], usize, usize),
     kind: ConstructionRecipeKind,
 ) -> Vec<DatumInputPick> {
-    let held = (groups, sketch_points);
     with_records(held, selected, kind, |ctx, scan, records| {
         read(ctx, scan, std::slice::from_ref(scope), records).unwrap()
     })
 }
 
 fn with_records<T>(
-    (groups, sketch_points): (&[DesignConstructionOperandGroup], &[SketchPoint]),
+    held: Held<'_>,
     (bytes, record_at, name_at): (&[u8], usize, usize),
     kind: ConstructionRecipeKind,
     read: impl FnOnce(&DecodeContext<'_>, &ContainerScan<'_>, DatumInputRecords<'_>) -> T,
@@ -172,7 +179,7 @@ fn with_records<T>(
         class_tag: "369".to_owned().try_into().unwrap(),
         record_index: SELECTION,
     };
-    let selection_guid = if sketch_points.is_empty() {
+    let selection_guid = if held.sketch_points.is_empty() {
         RECIPE_GUID
     } else {
         "5A1BF548-241F-46FD-9FB5-E4B05126EB9D"
@@ -194,10 +201,12 @@ fn with_records<T>(
             scan,
             DatumInputRecords {
                 headers: std::slice::from_ref(&header),
-                groups,
+                groups: held.groups,
                 recipes: std::slice::from_ref(&recipe),
-                sketch_points,
+                sketch_points: held.sketch_points,
                 types: &types,
+                decals: held.decals,
+                bodies: held.bodies,
             },
         )
     })
@@ -299,7 +308,12 @@ fn point_limit(
     group.frame.auxiliary_records = (100..100 + locators)
         .map(|value| Located { value, offset: 0 })
         .collect();
-    read_scope(&scope, &[group], sketch_points, selected, kind)
+    let held = Held {
+        groups: &[group],
+        sketch_points,
+        ..Held::default()
+    };
+    read_scope(&scope, held, selected, kind)
 }
 
 #[test]
@@ -394,7 +408,10 @@ fn a_vertex_recipe_of_a_placed_group_gives_its_names() {
         ),
     ] {
         let (bytes, record_at, name_at) = selection(name, program);
-        let held = (std::slice::from_ref(&group), &[][..]);
+        let held = Held {
+            groups: std::slice::from_ref(&group),
+            ..Held::default()
+        };
         let selected = (bytes.as_slice(), record_at, name_at);
         let found = with_records(held, selected, kind, |ctx, scan, records| {
             limit_vertices(ctx, scan, limits, records).unwrap()
@@ -407,4 +424,139 @@ fn a_vertex_recipe_of_a_placed_group_gives_its_names() {
             .collect::<Vec<_>>();
         assert_eq!(read, names);
     }
+}
+
+const BODY: u32 = 220;
+const TARGET_GROUP: u32 = 120;
+
+/// What the target group of a Decal with the `members` names. Its placement
+/// has the centre (1, 2, 3) cm and the normal +z.
+fn decal_targets(
+    members: &[u32],
+    placed: bool,
+    sketch_points: &[SketchPoint],
+) -> Vec<DatumInputPick> {
+    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
+    let mut image = cadmpeg_core::json!({
+        "id": format!("{stream}:decal#0"), "scope_record_index": 1,
+        "scope_layout": "compact", "asset_reference_offset": 222,
+        "scope_code": 1, "scope_code_offset": 232, "target_group_record_index": TARGET_GROUP,
+        "target_group_reference_offset": 234, "asset_class_tag": "258",
+        "asset_record_index": 17, "asset_byte_offset": 100, "asset_frame_length": 30,
+        "asset_entity_suffix": 50, "asset_entity_reference_offset": 120,
+        "name_class_tag": "279", "name_record_index": 18, "name_byte_offset": 130,
+        "name_frame_length": 41, "asset_name": "mark.png", "asset_name_offset": 155
+    });
+    if placed {
+        image["placement"] = cadmpeg_core::json!({
+            "byte_offset": 0, "class_tag": "267", "type_version": 7, "vertex_count": 3, "ordinal": 1,
+            "u_axis": [2.0, 0.0, 0.0], "v_axis": [0.0, 1.0, 0.0],
+            "flag_bytes": cadmpeg_ir::native::bytes::NativeBytes::from([1u8, 0, 0]),
+            "scalar_separator": 1, "reference_separator": 1, "normal_gap": 4,
+            "normal": [0.0, 0.0, 1.0], "origin": [1.0, 2.0, 3.0], "image_name": "mark",
+            "triangle_index_count": 3
+        });
+    }
+    let image: DesignDecalImage = json::from_value(image).unwrap();
+    let mut group = crate::test_support::extrusion::group(
+        1,
+        TARGET_GROUP,
+        members,
+        DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A),
+    );
+    group.id = format!("{stream}:group#{TARGET_GROUP}");
+    let body: DesignBodyRecipeOperand = json::from_value(cadmpeg_core::json!({
+        "id": format!("{stream}:body-recipe#220"), "scope_record_index": 1,
+        "scope_reference_ordinal": 0, "record_index": BODY, "byte_offset": 0, "class_tag": "365",
+        "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "asset_id_offset": 56,
+        "context_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "context_id_offset": 150,
+        "references": [{
+            "design_reference": 301, "design_reference_offset": 25, "form": 33, "form_offset": 33
+        }],
+        "nested_record_index": BODY + 3, "nested_record_index_offset": 38, "recipe_id": "recipe",
+        "next_record_index": BODY + 4, "next_byte_offset": 240
+    }))
+    .unwrap();
+    let scope = DesignParameterScope::try_empty(
+        &format!("{stream}:design-parameter-scope#1"),
+        DesignFeatureKind::Decal,
+        1,
+    )
+    .unwrap();
+    let (bytes, record_at, name_at) = selection(b"face_recipe_data", &[0, -1]);
+    read_scope(
+        &scope,
+        Held {
+            groups: std::slice::from_ref(&group),
+            decals: std::slice::from_ref(&image),
+            bodies: std::slice::from_ref(&body),
+            sketch_points,
+        },
+        (bytes.as_slice(), record_at, name_at),
+        ConstructionRecipeKind::Face,
+    )
+}
+
+fn facing(sole: bool) -> DatumLocus {
+    DatumLocus::Facing {
+        point: Point3::new(10.0, 20.0, 30.0),
+        normal: Vector3::new(0.0, 0.0, 1.0),
+        sole,
+    }
+}
+
+#[test]
+fn a_recipe_target_of_a_decal_is_sought_at_the_centre_of_its_placement() {
+    assert_recipe(
+        &decal_targets(&[SELECTION], true, &[]),
+        SELECTION,
+        ConstructionRecipeKind::Face,
+        facing(true),
+    );
+    assert!(decal_targets(&[SELECTION], false, &[]).is_empty());
+}
+
+#[test]
+fn a_decal_names_each_member_of_its_target_group() {
+    let picks = decal_targets(&[SELECTION, BODY, 230], true, &[]);
+    let [recipe, body, other] = picks.as_slice() else {
+        panic!("three targets, found {picks:?}")
+    };
+    assert_recipe(
+        std::slice::from_ref(recipe),
+        SELECTION,
+        ConstructionRecipeKind::Face,
+        facing(false),
+    );
+    assert_eq!(
+        (body.record_index, &body.name),
+        (
+            BODY,
+            &DatumInputName::Body(DatumBody {
+                design_references: vec![301],
+                locus: facing(false),
+            })
+        )
+    );
+    assert_eq!(
+        (other.record_index, &other.name),
+        (230, &DatumInputName::Unread)
+    );
+}
+
+#[test]
+fn a_decal_member_whose_type_is_no_recipe_selection_names_nothing() {
+    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
+    let mut point =
+        crate::design::test_support::sketch_point_draft(format!("{stream}:sketch-point#7"), 7);
+    point.owner_reference = Some(304);
+    let point = SketchPoint::try_from(point).unwrap();
+    let picks = decal_targets(&[SELECTION], true, &[point]);
+    let [pick] = picks.as_slice() else {
+        panic!("one target, found {picks:?}")
+    };
+    assert_eq!(
+        (pick.record_index, &pick.name),
+        (SELECTION, &DatumInputName::Unread)
+    );
 }

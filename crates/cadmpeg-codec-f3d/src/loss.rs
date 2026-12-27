@@ -305,6 +305,7 @@ pub(crate) enum F3dLossCode {
     FeatureDatumElementUnresolved,
     FeatureDatumRecipeAssumed,
     FeatureDatumReferencedFaceAssumed,
+    FeatureDecalTargetAssumed,
     HistoryRecordFramingFailed,
     DesignBodyBindingUnresolved,
     HistoryOnlyBodyOmitted,
@@ -1329,6 +1330,7 @@ impl F3dLossCode {
             Self::FeatureDatumElementUnresolved => "feature.datum-element-unresolved",
             Self::FeatureDatumRecipeAssumed => "feature.datum-recipe-assumed",
             Self::FeatureDatumReferencedFaceAssumed => "feature.datum-referenced-face-assumed",
+            Self::FeatureDecalTargetAssumed => "feature.decal-target-assumed",
             Self::FaceRecipeMatchWorkExceeded => "feature.face-recipe-work-exceeded",
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
             Self::DesignBodyBindingUnresolved => "design.body-binding-unresolved",
@@ -2318,6 +2320,7 @@ impl F3dLossCode {
             | Self::FeatureDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceTransitionFacesAssumed
             | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDecalTargetAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
@@ -3345,6 +3348,7 @@ impl F3dLossCode {
             | Self::FeatureDeleteFaceUnconfirmed
             | Self::FeatureDeleteFaceTransitionFacesAssumed
             | Self::FeatureDatumReferencedFaceAssumed
+            | Self::FeatureDecalTargetAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
             | Self::FeatureShellRemovedFaceUnresolved
@@ -4340,6 +4344,7 @@ mod tests {
                 "feature.datum-element-unresolved",
                 "feature.datum-recipe-assumed",
                 "feature.datum-referenced-face-assumed",
+                "feature.decal-target-assumed",
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
                 "design.history-only-body-omitted",

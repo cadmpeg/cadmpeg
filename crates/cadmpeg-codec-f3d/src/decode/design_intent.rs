@@ -1982,6 +1982,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             recipes: &prereqs.construction_recipes,
             sketch_points: &[],
             types: &prereqs.design_types,
+            decals: &[],
+            bodies: &[],
         },
     )?;
     let profile_faces = crate::history::extrude_target::other_component::profile::bind(
@@ -3378,6 +3380,8 @@ fn extend_related_design_records(
             recipes: &prereqs.construction_recipes,
             sketch_points,
             types: &prereqs.design_types,
+            decals: &design.design_decal_images,
+            bodies: &design.design_body_recipe_operands,
         },
     )?;
     let foot_origins =
