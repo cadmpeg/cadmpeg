@@ -1051,6 +1051,7 @@ impl DesignExtrudePrologue {
     }
 }
 
+pub mod cap_profile;
 pub mod limit_face;
 pub mod opposed_normal;
 pub mod profile_places;

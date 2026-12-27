@@ -219,7 +219,7 @@ impl<'a> ExtrudeFastIndex<'a> {
 }
 
 pub(crate) mod absent_curves;
-mod cap_regions;
+pub(crate) mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
