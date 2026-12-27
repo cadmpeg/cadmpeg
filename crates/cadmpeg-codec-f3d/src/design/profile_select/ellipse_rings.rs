@@ -2,7 +2,8 @@
 //! Read counted region selections that name an ellipse as rings of whole curves.
 
 use super::{
-    resolved_sketch_profile_regions, sketch_profile_member_entity, DesignSketchProfileOperand,
+    resolved_sketch_profile_regions, sketch_profile_member_entity_indexed,
+    DesignSketchProfileOperand,
 };
 use crate::design::geometry::whole_curve_range;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
@@ -106,7 +107,9 @@ fn ring_curves<'a>(
             if member.incidence_values.map(u32::from) != WHOLE_CURVE {
                 return None;
             }
-            let id = sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)?;
+            let id = sketch_profile_member_entity_indexed(
+                stream, owner, member, sketch, curves, entities, None,
+            )?;
             entities
                 .iter()
                 .find(|entity| entity.id() == id)

@@ -1542,8 +1542,8 @@ fn bind_one_extrude_profile_selection_indexed(
                                 stream,
                                 profile_operand,
                                 sketch,
-                                curve_resolution.curve_identities,
-                                curve_resolution.sketch_entities,
+                                curve_resolution.paths.curve_identities,
+                                curve_resolution.paths.sketch_entities,
                                 scoped_resolution.linear_tolerance,
                             )
                         })

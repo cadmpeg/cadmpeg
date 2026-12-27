@@ -137,7 +137,7 @@ impl Fixture {
                 &self.curves,
                 &self.entities,
                 resolution,
-                true,
+                region_members::Reading::ASSUMED,
             )
         })
         .unwrap()
