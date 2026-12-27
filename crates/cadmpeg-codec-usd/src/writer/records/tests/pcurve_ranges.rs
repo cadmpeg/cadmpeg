@@ -11,7 +11,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
 
-use super::super::{pcurve_nurbs, use_range};
+use super::super::{pcurve_nurbs, use_range, UseRange};
 
 fn spline() -> PcurveGeometry {
     PcurveGeometry::Nurbs {
@@ -85,7 +85,10 @@ fn written_with_record_range(
             None,
         ),
     };
-    let range = use_range(&use_, &pcurve, sense, edge);
+    let range = match use_range(&use_, &pcurve, sense, edge) {
+        UseRange::Range(range) => Some(range),
+        UseRange::OutsideDomain | UseRange::Missing => None,
+    };
     pcurve_nurbs(geometry, range).map(|curve| curve.points)
 }
 
@@ -155,4 +158,61 @@ fn a_pcurve_without_knots_takes_one_unit_for_each_span() {
             [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
         );
     }
+}
+
+#[test]
+fn edge_range_rounding_overshoot_clamps_to_pcurve_domain() {
+    let use_ = use_over(None);
+    let pcurve = Pcurve {
+        id: use_.pcurve.clone(),
+        geometry: spline(),
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    assert_eq!(
+        use_range(&use_, &pcurve, Sense::Forward, Some([1.5, 3.0 + 1e-15])),
+        UseRange::Range([1.5, 3.0])
+    );
+    assert_eq!(
+        use_range(&use_, &pcurve, Sense::Reversed, Some([1.0 - 1e-15, 2.5])),
+        UseRange::Range([2.5, 1.0])
+    );
+}
+
+#[test]
+fn tiny_domain_does_not_get_absolute_floor_slack() {
+    let tiny = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1e-12, 1e-12],
+            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("a tiny spline"),
+    };
+    let use_ = use_over(None);
+    let pcurve = Pcurve {
+        id: use_.pcurve.clone(),
+        geometry: tiny,
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    assert_eq!(
+        use_range(&use_, &pcurve, Sense::Forward, Some([0.0, 1e-12 + 1e-11])),
+        UseRange::OutsideDomain
+    );
+}
+
+#[test]
+fn pcurve_nurbs_rejects_negative_weights() {
+    let negative = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+            Some(vec![1.0, -1.0]),
+            false,
+        )
+        .expect("IR allows negative NonZeroReal weight"),
+    };
+    assert!(pcurve_nurbs(&negative, Some([0.0, 1.0])).is_none());
 }

@@ -109,17 +109,14 @@ pub(crate) fn enumerate_instances<'ir>(
         for body in &root.bodies {
             place(body.as_str(), Vec::new(), Transform::identity(), None)?;
         }
-        let mut pending: Vec<(Vec<&Occurrence>, Transform)> = owned(root, &occurrences)
+        let mut pending: Vec<(Vec<&Occurrence>, Transform)> = owned_occurrences(root, &occurrences)
             .into_iter()
             .rev()
             .map(|occurrence| (vec![occurrence], Transform::identity()))
             .collect();
         while let Some((path, above)) = pending.pop() {
             let last = path[path.len() - 1];
-            if path[..path.len() - 1]
-                .iter()
-                .any(|earlier| earlier.id == last.id)
-            {
+            if path_cycles(&path) {
                 return Err(EnumerationFailure {
                     reason: UnavailableReason::PlacementOccurrenceChainBroken,
                     entity: Some(last.id.as_str().to_owned()),
@@ -140,8 +137,7 @@ pub(crate) fn enumerate_instances<'ir>(
                 continue;
             };
             let chain: Vec<&OccurrenceId> = path.iter().map(|entry| &entry.id).collect();
-            let shown = instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied())
-                .unwrap_or(&prototype.bodies);
+            let shown = resolve_shown_bodies(root, prototype, &path, &definitions);
             for body in shown {
                 place(
                     body.as_str(),
@@ -150,7 +146,7 @@ pub(crate) fn enumerate_instances<'ir>(
                     Some(last.id.as_str()),
                 )?;
             }
-            for child in owned(prototype, &occurrences).into_iter().rev() {
+            for child in owned_occurrences(prototype, &occurrences).into_iter().rev() {
                 let mut child_path = path.clone();
                 child_path.push(child);
                 pending.push((child_path, placement));
@@ -160,9 +156,26 @@ pub(crate) fn enumerate_instances<'ir>(
     Ok(placed)
 }
 
-fn owned<'ir>(
+pub(crate) fn path_cycles(path: &[&Occurrence]) -> bool {
+    let Some((last, earlier)) = path.split_last() else {
+        return false;
+    };
+    earlier.iter().any(|entry| entry.id == last.id)
+}
+
+pub(crate) fn resolve_shown_bodies<'ir>(
+    from: &'ir ProductDefinition,
     definition: &'ir ProductDefinition,
-    occurrences: &FastMap<&str, &'ir Occurrence>,
+    path: &[&'ir Occurrence],
+    definitions: &FastMap<&'ir str, &'ir ProductDefinition>,
+) -> &'ir [BodyId] {
+    instance_bodies(from, path, |id| definitions.get(id.as_str()).copied())
+        .unwrap_or(&definition.bodies)
+}
+
+pub(crate) fn owned_occurrences<'ir>(
+    definition: &'ir ProductDefinition,
+    occurrences: &FastMap<&'ir str, &'ir Occurrence>,
 ) -> Vec<&'ir Occurrence> {
     definition
         .occurrences

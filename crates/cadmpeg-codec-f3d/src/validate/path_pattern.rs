@@ -112,17 +112,16 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             }
             _ => false,
         };
-        let members = scope.reference_members();
         let valid = scope.kind()
             == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
             && settings_valid
             && start_valid
             && settings
                 .start_record_index
-                .is_none_or(|index| members.values().any(|member| *member == index))
+                .is_none_or(|index| scope.names_record(index))
             && settings
                 .path_group_record_index
-                .is_none_or(|index| members.values().any(|member| *member == index));
+                .is_none_or(|index| scope.names_record(index));
         if !valid {
             super::push_constant_finding(
                 findings,

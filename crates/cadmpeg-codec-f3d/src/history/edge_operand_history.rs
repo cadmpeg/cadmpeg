@@ -575,11 +575,7 @@ fn select_tagged_edge<'a>(
                     .any(|&pick| {
                         pick != record
                             && index.sole(Edge, pick) == Some(edge)
-                            && transition
-                                .scope
-                                .reference_members()
-                                .values()
-                                .any(|member| *member == pick)
+                            && transition.scope.names_record(pick)
                     })
             };
             if !operand
