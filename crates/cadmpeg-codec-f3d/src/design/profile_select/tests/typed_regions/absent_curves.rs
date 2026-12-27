@@ -796,6 +796,42 @@ fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
     }
 }
 
+const CUT: u64 = 121;
+const BACK: u64 = 124;
+
+/// The ring of the left part runs from its left side along a cut to x 5 and
+/// back. Two lines lie on the cut, and the ring lists each of them once.
+fn bind_cut(form: Form, held: &[Segment], cut: &[Stored]) -> Bound {
+    let left = [&LEFT_PART[..], cut].concat();
+    let right = right_part((DIVIDER, true, [1, 1]));
+    bind(Case {
+        form,
+        segments: &[&RECTANGLE[..], held].concat(),
+        loops: &[(true, &OUTLINE)],
+        parts: &[&left, &right],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    })
+}
+
+#[test]
+fn doubled_curves_along_a_cut_into_a_part_leave_the_outline() {
+    let both: [Stored; 2] = [(CUT, false, [1, 1]), (BACK, false, [1, 1])];
+    let inside: Segment = (CUT, (0.0, 5.0), (5.0, 5.0));
+    let on_the_edge: Segment = (CUT, (0.0, 0.0), (5.0, 0.0));
+    let outside: Segment = (CUT, (0.0, 20.0), (5.0, 20.0));
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind_cut(form, &[], &both).assert_outline(Some("{115, 121, 124}"));
+        bind_cut(form, &[inside], &both).assert_outline(Some("{115, 124}"));
+        bind_cut(form, &[], &both[..1]).assert_native();
+        bind_cut(form, &[], &[both[0], both[0]]).assert_native();
+        for held in [on_the_edge, outside] {
+            bind_cut(form, &[held], &both).assert_native();
+        }
+    }
+}
+
 /// The outline of two picked parts closes without `SECOND`, which the Sketch
 /// lost with `DIVIDER`.
 #[test]

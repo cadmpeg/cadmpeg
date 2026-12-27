@@ -4,8 +4,8 @@
 use super::own_rings::{self, sole_region, Coincident};
 use super::stored_rings::{member_selections, rings, Entry, Loop, StoredRegion};
 use super::{
-    native_stream, DesignOperandRole, DesignParameterScope, ScopedExtrudeProfileResolution,
-    SketchCurveSelectionResolution,
+    native_stream, transition_check, DesignOperandRole, DesignParameterScope,
+    ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
@@ -26,36 +26,90 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-/// Whether each curve that the first region of `region` does not name lies
-/// between further regions: they list it in both directions, and an absent curve
-/// piece by piece.
-fn leaves_out_inner_curves(region: &StoredRegion, held: &HeldCurves<'_>) -> bool {
+/// The entries of the curves inside the area of `region` that do not lie
+/// between two parts, each with the position of its ring. The first region
+/// does not name these curves. A curve between two parts is listed in both
+/// directions, and an absent curve piece by piece.
+fn one_sided_curves<'a>(
+    region: &'a StoredRegion,
+    held: &HeldCurves<'_>,
+) -> Vec<(usize, &'a Entry)> {
     let outline = region
         .first
         .iter()
         .flat_map(|stored| &stored.entries)
         .map(Entry::identity)
         .collect::<HashSet<_>>();
-    let mut inner = BTreeMap::<_, [Vec<[u32; 2]>; 2]>::new();
-    for entry in region
-        .further
-        .iter()
-        .flatten()
-        .flat_map(|stored| &stored.entries)
-        .filter(|entry| !outline.contains(&entry.identity()))
-    {
-        inner.entry(entry.identity()).or_default()[usize::from(entry.reversed)].push(entry.piece);
-    }
-    inner
-        .into_iter()
-        .all(|((primary, _), [mut along, mut against])| {
-            if held.holds(primary) {
-                return !along.is_empty() && !against.is_empty();
+    let mut inner = BTreeMap::<_, Vec<(usize, &Entry)>>::new();
+    for (ring, stored) in region.further.iter().flatten().enumerate() {
+        for entry in &stored.entries {
+            if !outline.contains(&entry.identity()) {
+                inner
+                    .entry(entry.identity())
+                    .or_default()
+                    .push((ring, entry));
             }
-            along.sort_unstable();
-            against.sort_unstable();
-            along == against
-        })
+        }
+    }
+    inner.retain(|(primary, _), entries| {
+        let [mut along, mut against] = [false, true].map(|reversed| {
+            entries
+                .iter()
+                .filter(|(_, entry)| entry.reversed == reversed)
+                .map(|(_, entry)| entry.piece)
+                .collect::<Vec<_>>()
+        });
+        if held.holds(*primary) {
+            return along.is_empty() || against.is_empty();
+        }
+        along.sort_unstable();
+        against.sort_unstable();
+        along != against
+    });
+    inner.into_values().flatten().collect()
+}
+
+/// Whether the curves can lie in pairs along cuts into the parts: a ring that
+/// runs along a cut and back lists one curve of a pair on each way.
+fn line_cuts(one_sided: &[(usize, &Entry)]) -> bool {
+    let mut names = HashSet::new();
+    let mut counts = BTreeMap::<usize, usize>::new();
+    for (ring, entry) in one_sided {
+        if !names.insert(entry.identity()) {
+            return false;
+        }
+        *counts.entry(*ring).or_default() += 1;
+    }
+    counts.values().all(|count| count % 2 == 0)
+}
+
+/// Whether the Sketch holds none of the curves, or holds them inside `area`.
+fn lie_inside(
+    one_sided: &[(usize, &Entry)],
+    area: &SketchProfileRegion,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    for (_, entry) in one_sided {
+        if !held.holds(entry.primary_id) {
+            continue;
+        }
+        let middle = held
+            .entity(entry)
+            .and_then(|id| {
+                resolution
+                    .profile_work
+                    .find_entity(resolution.entities, &id)
+            })
+            .and_then(|entity| Some(entity.geometry.whole_segment()?.middle()));
+        let Some(middle) = middle else {
+            return Ok(false);
+        };
+        if transition_check::is_inside(middle, area, held.sketch, resolution)? != Some(true) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 struct StoredProfile<'a> {
@@ -593,7 +647,8 @@ pub(super) fn from_outlines(
         if parts.is_empty() {
             resolution.profile_work.set_assumed(assumed);
             outlined |= !region.further.is_empty();
-            let outline = if leaves_out_inner_curves(region, &held) {
+            let one_sided = one_sided_curves(region, &held);
+            let outline = if line_cuts(&one_sided) {
                 area(&region.first)?
             } else {
                 None
@@ -601,6 +656,9 @@ pub(super) fn from_outlines(
             let Some(outline) = outline else {
                 return Ok(None);
             };
+            if !lie_inside(&one_sided, &outline, &held, resolution)? {
+                return Ok(None);
+            }
             parts.push(outline);
         }
         for part in parts {
@@ -641,7 +699,7 @@ pub(super) fn beside_held_pieces(
     let mut absent = BTreeSet::new();
     let mut areas = Vec::new();
     for region in &stored.regions {
-        if !region.is_composed() || !leaves_out_inner_curves(region, &held) {
+        if !region.is_composed() || !one_sided_curves(region, &held).is_empty() {
             return Ok(None);
         }
         let mut loops = region.first.clone();
