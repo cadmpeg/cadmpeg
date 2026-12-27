@@ -24,6 +24,7 @@ fn refused() -> Refusal {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Dimension {
     Scalar,
+    Count,
     Length,
     Angle,
 }
@@ -31,14 +32,17 @@ pub(crate) enum Dimension {
 impl Dimension {
     pub(super) const fn quantity(self) -> Quantity {
         match self {
-            Self::Scalar => Quantity::REAL,
+            Self::Scalar | Self::Count => Quantity::REAL,
             Self::Length => Quantity::LENGTH,
             Self::Angle => Quantity::ANGLE,
         }
     }
 
     pub(super) fn kind(self) -> ValueKind {
-        ValueKind::Quantity(self.quantity())
+        match self {
+            Self::Count => ValueKind::Integer,
+            _ => ValueKind::Quantity(self.quantity()),
+        }
     }
 }
 
@@ -86,7 +90,7 @@ pub(super) fn definition(
             Err(_) => Definition::stated(source.to_owned()),
         });
     }
-    let unit = if dimension == Dimension::Scalar {
+    let unit = if matches!(dimension, Dimension::Scalar | Dimension::Count) {
         ""
     } else {
         unit(super::text(parameter, "units")?)
@@ -117,7 +121,7 @@ pub(super) fn unit(word: &str) -> Option<(f64, Dimension, UnitSymbol)> {
 }
 
 pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
-    let factor = if dimension == Dimension::Scalar {
+    let factor = if matches!(dimension, Dimension::Scalar | Dimension::Count) {
         1.0
     } else {
         let (factor, actual, _) = unit(super::text(parameter, "units").ok()?)?;

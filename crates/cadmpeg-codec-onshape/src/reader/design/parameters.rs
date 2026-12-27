@@ -13,6 +13,7 @@ use crate::reader::expression::Definition;
 use crate::reader::features;
 use crate::reader::parameter::{self, Kind, Parameter, Row, VariableReferenceScope};
 
+use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
@@ -241,10 +242,16 @@ pub(super) fn project_one<'a>(
                 .is_some_and(|symbol| symbol.canonical().1 == parameter.dimension.quantity())
         }),
         kind: Some(parameter.dimension.kind()),
-        value: row
-            .value
-            .and_then(FiniteReal::new)
-            .map(ParameterValue::Number),
+        value: row.value.and_then(|value| {
+            if parameter.dimension == expression::Dimension::Count {
+                (value.fract() == 0.0)
+                    .then(|| truncate_f64_to_i64(value))
+                    .flatten()
+                    .map(ParameterValue::Integer)
+            } else {
+                FiniteReal::new(value).map(ParameterValue::Number)
+            }
+        }),
         comment,
         native_options: role
             .and_then(option)

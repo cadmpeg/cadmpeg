@@ -762,7 +762,7 @@ fn parse_entry(name: String, index: usize, row: &Value) -> Result<TableEntry, St
             let unit_suffix = match dim {
                 Dimension::Length => " mm",
                 Dimension::Angle => " rad",
-                Dimension::Scalar => "",
+                Dimension::Scalar | Dimension::Count => "",
             };
             resolved = Some((
                 canonical,

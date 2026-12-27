@@ -51,7 +51,7 @@ fn a_value_is_that_of_the_operators_signs_and_units_of_its_text() {
             true,
         ),
         ("3 mm / 2 mm", Dimension::Scalar, 1.5, Some("mm"), true),
-        ("7", Dimension::Scalar, 7.0, None, false),
+        ("7", Dimension::Count, 7.0, None, false),
     ] {
         let read = evaluate(source, dimension, &history).unwrap();
         assert!(
