@@ -203,12 +203,10 @@ mod tests {
     use cadmpeg_ir::scalar::NonZeroReal;
 
     fn make_curve(geometry: NurbsCurve) -> Curve {
-        Curve {
-            id: CurveId::mint("test:length:curve#c1").unwrap(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-            parameter_range: None,
-            source_object: None,
-        }
+        Curve::new(
+            CurveId::mint("test:length:curve#c1").unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+        )
     }
 
     #[test]

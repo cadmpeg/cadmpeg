@@ -753,7 +753,7 @@ witness = "code:crates/cadmpeg-codec-freecad/src/lib.rs:1115"
 # published document.
 [format.sldprt]
 complete = false
-aliases = ["sldasm"]
+aliases = ["sldasm", "slddrw"]
 
 [[dialect]]
 # `SldprtDialect::from_declaration` owns the identity boundary and

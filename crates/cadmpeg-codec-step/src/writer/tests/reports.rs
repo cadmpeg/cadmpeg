@@ -585,12 +585,18 @@ fn writer_reports_appearance_without_base_color() {
     ));
 }
 
-fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool) -> CadIr {
+fn duplicate_target_style_ir(target_kind: &str, reverse: bool, same_color: bool) -> CadIr {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    let target = if body_target {
-        AppearanceTarget::Body(ir.geometry.bodies[0].id.clone())
-    } else {
-        AppearanceTarget::Face(ir.geometry.faces[0].id.clone())
+    let model = &ir.geometry;
+    let target = match target_kind {
+        "body" => AppearanceTarget::Body(model.bodies[0].id.clone()),
+        "face" => AppearanceTarget::Face(model.faces[0].id.clone()),
+        "surface" => AppearanceTarget::Surface(model.surfaces[0].id.clone()),
+        "curve" => AppearanceTarget::Curve(model.curves[0].id.clone()),
+        "edge" => AppearanceTarget::Edge(model.edges[0].id.clone()),
+        "point" => AppearanceTarget::Point(model.points[0].id.clone()),
+        "vertex" => AppearanceTarget::Vertex(model.vertices[0].id.clone()),
+        other => panic!("no target {other}"),
     };
     let red = AppearanceId::mint("test:model:appearance#red").expect("identity grammar");
     let blue = AppearanceId::mint("test:model:appearance#blue").expect("identity grammar");
@@ -627,10 +633,13 @@ fn duplicate_target_style_ir(body_target: bool, reverse: bool, same_color: bool)
 
 #[test]
 fn the_first_of_two_bindings_colours_its_target() {
-    for (body_target, target_kind) in [(true, "body"), (false, "face")] {
+    let targets = [
+        "body", "face", "surface", "curve", "edge", "point", "vertex",
+    ];
+    for target_kind in targets {
         for reverse in [false, true] {
             let (output, report) = written_step(
-                &duplicate_target_style_ir(body_target, reverse, false),
+                &duplicate_target_style_ir(target_kind, reverse, false),
                 StepSchema::Ap214,
             );
             let (written, other, reported) = if reverse {
@@ -649,12 +658,14 @@ fn the_first_of_two_bindings_colours_its_target() {
         }
     }
 
-    let (equivalent_output, equivalent_report) = written_step(
-        &duplicate_target_style_ir(false, false, true),
-        StepSchema::Ap214,
-    );
-    assert!(equivalent_report.losses.is_empty(), "{equivalent_report:?}");
-    assert_eq!(equivalent_output.matches("STYLED_ITEM").count(), 1);
+    for target_kind in &targets[1..] {
+        let (equivalent_output, equivalent_report) = written_step(
+            &duplicate_target_style_ir(target_kind, false, true),
+            StepSchema::Ap214,
+        );
+        assert!(equivalent_report.losses.is_empty(), "{equivalent_report:?}");
+        assert_eq!(equivalent_output.matches("= STYLED_ITEM(").count(), 1);
+    }
 }
 
 #[test]
@@ -681,7 +692,7 @@ fn a_display_colour_stands_before_a_bound_appearance() {
 
 #[test]
 fn a_binding_on_one_instance_does_not_colour_the_body() {
-    let mut ir = duplicate_target_style_ir(true, false, false);
+    let mut ir = duplicate_target_style_ir("body", false, false);
     let body = ir.geometry.bodies[0].id.clone();
     ir.model.appearance_bindings[0].target = in_one_instance(AppearanceTarget::Body(body));
 
@@ -698,7 +709,7 @@ fn a_binding_on_one_instance_does_not_colour_the_body() {
 
 #[test]
 fn an_appearance_of_a_definition_colours_its_bodies() {
-    let mut ir = duplicate_target_style_ir(true, false, false);
+    let mut ir = duplicate_target_style_ir("body", false, false);
     cadmpeg_ir::examples::add_document_root(&mut ir);
     ir.geometry.faces[0].color = cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0);
     let definition = ir.model.product_definitions[0].id.clone();

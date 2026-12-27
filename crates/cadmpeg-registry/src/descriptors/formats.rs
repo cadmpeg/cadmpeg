@@ -156,7 +156,7 @@ writable!(
     SLDPRT,
     SLDPRT_OUTPUT,
     cadmpeg_ir::format_id!("sldprt"),
-    &["sldprt", "sldasm"],
+    &["sldprt", "sldasm", "slddrw"],
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec),
     &["sldprt", "sldasm"],
     super::OutputPhysics::Binary,

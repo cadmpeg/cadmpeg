@@ -7,10 +7,11 @@ use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
 
 fn support(key: &str) -> SourceObjectAssociation {
     SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("iges"),
         geometry_role: Some(SourceGeometryRole::Support),
-        object_id: NonBlankString::new(key).expect("non-blank key"),
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("iges"),
+            NonBlankString::new(key).expect("non-blank key"),
+        )
     }
 }
 

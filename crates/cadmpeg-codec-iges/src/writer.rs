@@ -191,8 +191,8 @@ fn body(
         let mut body = ExportBody::new(
             bytes,
             EntityCensus {
-                basis: CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(counts),
+                ..EntityCensus::new(CensusBasis::TargetRecords)
             },
             write_path,
             coverage,
