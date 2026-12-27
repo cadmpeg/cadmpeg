@@ -483,10 +483,10 @@ fn counted_angular_frame_reads_pi_half_with_ec_and_ee_scalars() {
 #[test]
 fn prototype_pcurve_endpoints_rejects_null_and_truncated_curve_id() {
     let tail = b"\xe0\x02crv_pnt_arr\0\xf9\x02\x04\x0f\x0f\x0f\x0f\x0f\x0f\x0f\x0f";
-    for bad_id in [&[0xe1_u8][..], &[0x80_u8][..]] {
+    for (bad_id, suffix) in [(&[0xe1_u8][..], &tail[..]), (&[0x80_u8][..], &[][..])] {
         let mut payload = b"crv_array\0\xe0\x01crv_id\0".to_vec();
         payload.extend_from_slice(bad_id);
-        payload.extend_from_slice(tail);
+        payload.extend_from_slice(suffix);
         let mut losses = Vec::new();
         assert!(
             crate::curve::prototype_pcurve_endpoints(&payload, &mut losses).is_empty(),
@@ -519,7 +519,7 @@ fn expression_helix_reads_external_dimension_symbol() {
 
 #[test]
 fn unframed_boundary_anchored_curve_row_reports_loss() {
-    let mut payload = b"topol_ref_data\0".to_vec();
+    let mut payload = b"crv_array\0topol_ref_data\0".to_vec();
     payload.extend_from_slice(&[
         21, 0, 4, 1, 0xf6, 0xff, 1, 2, 21, 21, 0, 0, 0xe3, 0xe1, 0xe3,
     ]);

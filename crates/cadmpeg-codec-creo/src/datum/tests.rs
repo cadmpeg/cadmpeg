@@ -120,12 +120,8 @@ fn unreadable_datum_plane_row_reports_loss() {
     let mut datum = b"srf_array\0\xf8\x01".to_vec();
     datum.extend([4, 0x22, 1, 1, 1, 0]);
     datum.extend([0x0f; 4]);
-    for value in [2.0_f64, 0.0, 3.0, 5.0, 0.0, -3.0] {
-        if value == 0.0 {
-            datum.push(0x0f);
-        } else {
-            datum.extend(ieee8(value));
-        }
+    for value in [2.0_f64, 1.0, 3.0, 5.0, 4.0, -3.0] {
+        datum.extend(ieee8(value));
     }
     let result = crate::test_support::decode_section("ActDatums", datum);
     let code = crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.kind();
@@ -142,10 +138,10 @@ fn positional_datum_plane_decodes_in_lane_cached_scalar() {
     positional.extend([4, 0x22, 1, 1, 1, 0]);
     positional.extend([0x0f; 4]);
     positional.extend(ieee8(2.0));
-    positional.push(0x0f);
+    positional.extend(ieee8(1.0));
     positional.extend(ieee8(3.0));
     positional.extend([0x18, 0x00]);
-    positional.push(0x0f);
+    positional.extend(ieee8(-1.0));
     positional.extend(ieee8(-3.0));
     let plane = planes(&positional, &mut Vec::new())
         .pop()

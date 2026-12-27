@@ -117,7 +117,7 @@ fn complete_legacy_directory_admits_more_than_4096_entries() {
 #[test]
 fn toc_directory_row_with_bad_header_reports_loss() {
     let mut data = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n".to_vec();
-    let toc_header = b"#UGC_TOC 2 2 1 32\n";
+    let toc_header = b"#UGC_TOC 2 2 2 32\n";
     let body_start = data.len() + toc_header.len() + 64;
     let valid_section = b"#BasicData\nabc";
     let bad_section = b"#WrongName\ndef";

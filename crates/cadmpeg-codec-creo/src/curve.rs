@@ -5123,7 +5123,20 @@ fn evaluate_creo_numeric_relation_function(
                 dimension,
             )?
         }
-        _ => return None,
+        _ => {
+            let mut numbers = [0.0; 3];
+            for (index, argument) in arguments.iter().enumerate() {
+                let slot = numbers.get_mut(index)?;
+                let Number(value) = argument else {
+                    return None;
+                };
+                *slot = value.get();
+            }
+            CurveExpressionValue::number(evaluate_creo_math_function(
+                name,
+                &numbers[..arguments.len()],
+            )?)?
+        }
     };
     Some(value)
 }
