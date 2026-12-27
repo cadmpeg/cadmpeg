@@ -235,6 +235,7 @@ pub(crate) struct FeatureInventory {
     pub(crate) entity_style_links: Vec<PmDcEntityStyleLink>,
     pub(crate) kernel_entity_links: Vec<PmDcKernelEntityLink>,
     pub(crate) work_planes: Vec<PmDcWorkPlane>,
+    pub(crate) boundary_patch_loops: HashMap<(String, u32), boundary_patch::EdgeLoop>,
     pub(crate) issues: Vec<RecordIssue>,
 }
 
@@ -642,6 +643,11 @@ pub(crate) fn inventory(
             .records
             .iter()
             .any(|record| record.type_id == CIRCULAR_PATTERN_FEATURE_TYPE);
+        let has_boundary_patch_loop = segment.kind == SegmentKind::PmDc
+            && table
+                .records
+                .iter()
+                .any(|record| record.type_id == boundary_patch::LOOP_SET_TYPE);
         for record in &table.records {
             cadmpeg_core::decode::insert_unique_with(record_types, record.ordinal, || {
                 Some(type_id_string(record.type_id))
@@ -898,6 +904,14 @@ pub(crate) fn inventory(
                     )?;
                 }
             }
+        }
+        if has_boundary_patch_loop {
+            boundary_patch::collect_loops(
+                segment.pair.token.as_str(),
+                version,
+                table,
+                &mut inventory.boundary_patch_loops,
+            );
         }
         if has_circular_pattern || has_rectangular_pattern {
             for record in table
@@ -2571,9 +2585,13 @@ pub(crate) fn project(
                             );
                         })
                         .ok(),
-                    FeatureFamily::BoundaryPatch => {
-                        boundary_patch::project(ctx, feature, label, &index)
-                    }
+                    FeatureFamily::BoundaryPatch => boundary_patch::project(
+                        ctx,
+                        feature,
+                        label,
+                        &index,
+                        &inventory.boundary_patch_loops,
+                    ),
                     FeatureFamily::FaceDraft => face_draft::project(ctx, feature, &index),
                 }
                 .transpose()?
@@ -5646,6 +5664,7 @@ pub(crate) mod tests {
             ParameterValue::Length(value) => (PmDcUnitDimension::Length, value.get()),
             ParameterValue::Angle(value) => (PmDcUnitDimension::Angle, value.get()),
             ParameterValue::Real(value) => (PmDcUnitDimension::Dimensionless, value.get()),
+            ParameterValue::Force(value) => (PmDcUnitDimension::Force, value.get()),
         };
         parameter.dimension = dimension;
         parameter.number = cadmpeg_ir::scalar::FiniteReal::new(number);

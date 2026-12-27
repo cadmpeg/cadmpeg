@@ -70,7 +70,7 @@ fn decode(
     }
     install_definitions(&mut scan, definitions);
     let result = crate::decode::decode_for_test(&scan);
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
     result

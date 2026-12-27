@@ -39,7 +39,7 @@ pub(super) fn read(
         EntryRecord {
             name,
             compression: ZipCompression::of(header.method),
-            encrypted: header.flags & 1 != 0,
+            encrypted: header.is_encrypted(),
             flags: header.flags,
             crc32: header.crc32,
             compressed_size: extent.compressed,
@@ -51,7 +51,7 @@ pub(super) fn read(
                 start: central,
                 end: next,
             }),
-            utf8_name: header.flags & 0x800 != 0,
+            utf8_name: header.is_utf8(),
             local_header_error,
             metadata_error: None,
             unreadable_range: None,

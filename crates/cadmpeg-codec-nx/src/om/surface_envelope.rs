@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface construction envelopes and derived token positions.
 
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{located_tokens, relocate_token_field, PayloadIndexToken};
 use super::thru_curve_controls::ThruCurveControls;
 use std::num::NonZeroU8;
 
@@ -21,37 +22,23 @@ pub(crate) struct SurfaceFeaturePayloadReferenceField {
 
 impl SurfaceFeaturePayloadReferenceField {
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = base.checked_add(self.origin)?;
-        let leading_len = 17
-            + self.tokens[..11]
-                .iter()
-                .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-                .sum::<u64>();
-        let trailing_len = self.tokens[11..]
-            .iter()
-            .map(|token| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>()
-            + cadmpeg_core::decode::u64_from_index(TRAILING_SUFFIX.len());
-        origin.checked_add(leading_len)?;
-        origin
-            .checked_add(cadmpeg_core::decode::u64_from_index(self.trailing_start))?
-            .checked_add(trailing_len)?;
+        let origin = relocate_token_field(self.origin, base, 17, &self.tokens[..11])?;
+        let trailing =
+            origin.checked_add(cadmpeg_core::decode::u64_from_index(self.trailing_start))?;
+        relocate_token_field(
+            trailing,
+            0,
+            cadmpeg_core::decode::u64_from_index(TRAILING_SUFFIX.len()),
+            &self.tokens[11..],
+        )?;
         self.origin = origin;
         Some(self)
     }
     pub(crate) fn references(&self) -> [(PayloadIndexToken, u64); 14] {
-        let mut at = self.origin + 5;
-        std::array::from_fn(|slot| {
-            if slot == 3 {
-                at += 12;
-            }
-            if slot == 11 {
-                at = self.origin + cadmpeg_core::decode::u64_from_index(self.trailing_start);
-            }
-            let token = self.tokens[slot];
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            (token, offset)
+        located_tokens(&self.tokens, self.origin + 5, |slot, at| match slot {
+            3 => at + 12,
+            11 => self.origin + cadmpeg_core::decode::u64_from_index(self.trailing_start),
+            _ => at,
         })
     }
 }
@@ -78,21 +65,16 @@ impl ThruCurvePayloadReferenceField {
             .sum::<usize>()
     }
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = base.checked_add(self.origin)?;
-        origin.checked_add(cadmpeg_core::decode::u64_from_index(self.byte_len()))?;
-        self.origin = origin;
+        self.origin = relocate_token_field(self.origin, base, 23, &self.tokens)?;
         Some(self)
     }
     pub(crate) fn references(&self) -> [(PayloadIndexToken, u64); 9] {
-        let mut at = self.origin + 5;
-        std::array::from_fn(|slot| {
+        located_tokens(&self.tokens, self.origin + 5, |slot, at| {
             if slot == 3 {
-                at += 11;
+                at + 11
+            } else {
+                at
             }
-            let token = self.tokens[slot];
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            (token, offset)
         })
     }
 }
@@ -107,46 +89,39 @@ pub(crate) fn skin_parameter_class_index(record: OperationPayload<'_>) -> Option
 pub(crate) fn surface_feature_payload_references(
     record: OperationPayload<'_>,
 ) -> Option<SurfaceFeaturePayloadReferenceField> {
-    let discriminator = *record.payload().first()?;
+    let payload = record.payload();
+    let discriminator = *payload.first()?;
     match record.name() {
         "SKIN" if matches!(discriminator, 0x3e | 0x3f) => {}
         "Studio Surface" if discriminator == 0x14 => {}
         _ => return None,
     }
-    if record.payload().get(1..5) != Some(&[0, 0, 1, 0]) {
-        return None;
-    }
-    let mut at = 5;
-    let first = PayloadIndexToken::read(record.payload().get(at..)?)?;
-    at += first.raw().len();
+    let mut r = Reader {
+        bytes: payload,
+        at: 1,
+    };
+    r.fixed(&[0, 0, 1, 0])?;
+    let first = r.payload()?;
     let mut tokens = [first; 14];
     for (slot, token) in tokens[..11].iter_mut().enumerate().skip(1) {
         if slot == 3 {
-            if record.payload().get(at..at + 2) != Some(&[1, 9])
-                || record.payload().get(at + 10..at + 12) != Some(&[1, 9])
-            {
-                return None;
-            }
-            at += 12;
+            r.fixed(&[1, 9])?;
+            r.take(8)?;
+            r.fixed(&[1, 9])?;
         }
-        *token = PayloadIndexToken::read(record.payload().get(at..)?)?;
-        at += token.raw().len();
+        *token = r.payload()?;
     }
     let trailing_start = super::unique_candidate(
-        record
-            .payload()
+        payload
             .windows(TRAILING_PREFIX.len())
             .enumerate()
             .filter_map(|(start, bytes)| (bytes == TRAILING_PREFIX).then_some(start)),
     )? + TRAILING_PREFIX.len();
-    at = trailing_start;
+    r.at = trailing_start;
     for token in &mut tokens[11..] {
-        *token = PayloadIndexToken::read(record.payload().get(at..)?)?;
-        at += token.raw().len();
+        *token = r.payload()?;
     }
-    if record.payload().get(at..at + TRAILING_SUFFIX.len()) != Some(&TRAILING_SUFFIX) {
-        return None;
-    }
+    r.fixed(&TRAILING_SUFFIX)?;
     Some(SurfaceFeaturePayloadReferenceField {
         origin: cadmpeg_core::decode::u64_from_index(record.payload_offset()),
         trailing_start,
@@ -157,44 +132,35 @@ pub(crate) fn surface_feature_payload_references(
 pub(crate) fn thru_curve_payload_references(
     record: OperationPayload<'_>,
 ) -> Option<ThruCurvePayloadReferenceField> {
-    if record.name() != "THRU_CURVE" || record.payload().get(1..5) != Some(&[0, 0, 1, 0]) {
+    let payload = record.payload();
+    if record.name() != "THRU_CURVE" {
         return None;
     }
-    let discriminator = NonZeroU8::new(*record.payload().first()?)?;
-    let read = |at: &mut usize| {
-        let token = PayloadIndexToken::read(record.payload().get(*at..)?)?;
-        *at += token.raw().len();
-        Some(token)
+    let mut r = Reader {
+        bytes: payload,
+        at: 0,
     };
-    let mut at = 5;
-    let leading = [read(&mut at)?, read(&mut at)?, read(&mut at)?];
-    if record.payload().get(at..at + 2) != Some(&[1, 8]) {
-        return None;
-    }
-    let controls = ThruCurveControls::try_from(
-        <[u8; 9]>::try_from(record.payload().get(at + 2..at + 11)?).ok()?,
-    )
-    .ok()?;
-    at += 11;
+    let discriminator = NonZeroU8::new(r.byte()?)?;
+    r.fixed(&[0, 0, 1, 0])?;
+    let leading = [r.payload()?, r.payload()?, r.payload()?];
+    r.fixed(&[1, 8])?;
+    let controls = ThruCurveControls::try_from(<[u8; 9]>::try_from(r.take(9)?).ok()?).ok()?;
     let tokens = [
         leading[0],
         leading[1],
         leading[2],
-        read(&mut at)?,
-        read(&mut at)?,
-        read(&mut at)?,
-        read(&mut at)?,
-        read(&mut at)?,
-        read(&mut at)?,
+        r.payload()?,
+        r.payload()?,
+        r.payload()?,
+        r.payload()?,
+        r.payload()?,
+        r.payload()?,
     ];
-    if record.payload().get(at) != Some(&4)
-        || record.payload().get(at + 2) != Some(&0xa0)
-        || record.payload().get(at + 5..at + 7) != Some(&[0x13, 1])
-    {
-        return None;
-    }
-    let trailing_control = NonZeroU8::new(*record.payload().get(at + 1)?)?;
-    let trailing_value = record.payload().get(at + 3..at + 5)?.try_into().ok()?;
+    r.fixed(&[4])?;
+    let trailing_control = NonZeroU8::new(r.byte()?)?;
+    r.fixed(&[0xa0])?;
+    let trailing_value = r.take(2)?.try_into().ok()?;
+    r.fixed(&[0x13, 1])?;
     Some(ThruCurvePayloadReferenceField {
         discriminator,
         controls,

@@ -106,6 +106,16 @@ struct Typed {
 /// runs along that axis between `ends`, and the outline sketch of the flange
 /// is a rectangle as wide as the bend.
 fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed {
+    typed_flange_past("", ends, retained)
+}
+
+/// Type a flange as `typed_flange` does, with the Keywords records `between`
+/// after the sheet and before the flange.
+fn typed_flange_past(
+    between: &str,
+    ends: [f64; 2],
+    retained: (&CodecName, &NativeOption),
+) -> Typed {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     use cadmpeg_ir::scalar::PositiveLength;
@@ -114,19 +124,24 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
     use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchPlacement, SketchProfiles};
     use crate::resolved_features::edge_flanges::{Form, Picks as EdgePicks};
 
-    let keywords = br#"<Keywords Name="Bracket">
+    let keywords = format!(
+        r#"<Keywords Name="Bracket">
         <Feature Name="Rule" Type="Sheet-Metal" id="31"/>
         <Feature Name="Base" Type="Base-Flange" id="32"/>
-        <Feature Name="Sheet" Type="Localized-Sheet" id="33"/>
-        <Feature Name="Edge" Type="Edge-Flange" id="34"/>
-        <Feature Name="Bend" Type="OneBend" id="35">
+        <Feature Name="Sheet" Type="Localized-Sheet" id="33"/>{between}
+        <Feature Name="Edge" Type="Edge-Flange" id="35"/>
+        <Feature Name="Bend" Type="OneBend" id="36">
             <Dimension Name="D7">12.5</Dimension>
             <Dimension Name="D4">1.25</Dimension>
             <Dimension Name="D1">2</Dimension>
         </Feature>
-        <Feature Name="Outline" Type="Sketch" id="35"/>
-    </Keywords>"#;
-    let ir = super::super::tests::part_with_history(keywords, &[("moSheetMetal_c", "Sheet", 33)]);
+        <Feature Name="Outline" Type="Sketch" id="36"/>
+    </Keywords>"#
+    );
+    let ir = super::super::tests::part_with_history(
+        keywords.as_bytes(),
+        &[("moSheetMetal_c", "Sheet", 33)],
+    );
     let native = crate::test_support::native::sldprt_native(&ir);
     let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let entries = Entries::new(
@@ -255,7 +270,7 @@ fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed 
     }];
     let flanges = [EdgeFlange {
         feature: edge_record.to_string(),
-        source: Some(34),
+        source: Some(35),
         bend: Some(bend_record.to_string()),
         bends: vec![bend_record.to_string()],
         children_disagree: false,
@@ -356,6 +371,23 @@ fn a_flange_on_a_part_of_its_edge_names_the_assumed_extent_option() {
     let message = &typed.notes[1].message;
     assert!(message.contains(typed.feature.id.as_str()));
     assert!(message.contains("extent option"));
+}
+
+#[test]
+fn a_record_without_a_class_between_the_wall_and_the_flange_keeps_the_sheet() {
+    let (key, value) = retained();
+    for kind in ["Quantity", "Quantité", "Transformation d'esquisse"] {
+        let between = format!(r#"<Feature Name="Between" Type="{kind}" id="34"/>"#);
+        let typed = typed_flange_past(&between, [0.0, 10.0], (&key, &value));
+        assert_eq!(typed.flange.width, Some(FlangeWidth::Full), "{kind}");
+        assert_eq!(
+            codes(&typed),
+            [
+                SldprtLossCode::DesignSheetFlangeReliefUnread.kind(),
+                SldprtLossCode::DesignSheetFlangeSheetAssumed.kind(),
+            ]
+        );
+    }
 }
 
 #[test]

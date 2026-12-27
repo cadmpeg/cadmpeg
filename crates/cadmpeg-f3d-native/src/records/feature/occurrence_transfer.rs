@@ -284,41 +284,66 @@ impl DesignOccurrenceTransfer {
                 return false;
             }
         }
-        let relative = |offset: Option<u64>, matrix: &SketchPlacementMatrix| match offset {
-            Some(at) => at.checked_sub(scope.byte_offset()).map(Some),
-            None => (*matrix == SketchPlacementMatrix::IDENTITY).then_some(None),
-        };
-        let Some(target_at) = relative(self.target_transform_offset, &self.target_transform) else {
-            return false;
-        };
-        let mut layouts = [0, MARKED_PROLOGUE_BYTES]
-            .into_iter()
-            .flat_map(|marked| [(marked, 0), (marked, TYPED_REFERENCE_BYTES)]);
-        let at = |offset: usize, (marked, typed): (usize, usize), references: usize| {
-            u64_from_index(offset + marked + references * typed)
-        };
-        match (&self.source, scope.kind_name()) {
-            (DesignOccurrenceTransferSource::Cut { .. }, "CutPaste") => target_at
-                .is_none_or(|target| layouts.any(|form| target == at(cut_prefix::LEN, form, 4))),
-            (
-                DesignOccurrenceTransferSource::Copy {
-                    source_transform,
-                    source_transform_offset,
-                },
-                "CopyPaste",
-            ) => match relative(*source_transform_offset, source_transform) {
-                None => false,
-                Some(None) => target_at.is_none_or(|target| {
-                    layouts.any(|form| target == at(copy_identity_prefix::LEN, form, 3))
-                }),
-                Some(Some(source)) => layouts.any(|form| {
-                    source == at(copy_prefix::SOURCE_TRANSFORM, form, 1)
-                        && target_at.is_none_or(|target| target == at(copy_prefix::LEN, form, 3))
-                }),
-            },
-            _ => false,
+        let target = (self.target_transform_offset, &self.target_transform);
+        match &self.source {
+            DesignOccurrenceTransferSource::Cut { .. } => {
+                scope.kind_name() == "CutPaste"
+                    && stored_or_identity(scope, target, |target| {
+                        prefix_offsets(cut_prefix::LEN, 4).any(|at| at == target)
+                    })
+            }
+            DesignOccurrenceTransferSource::Copy {
+                source_transform,
+                source_transform_offset,
+            } => copy_placements_valid(scope, (*source_transform_offset, source_transform), target),
         }
     }
+}
+
+/// Whether a `CopyPaste` scope can store its source and its target placement at
+/// the given offsets. A placement without an offset is the identity.
+pub fn copy_placements_valid(
+    scope: &DesignParameterScope,
+    source: (Option<u64>, &SketchPlacementMatrix),
+    target: (Option<u64>, &SketchPlacementMatrix),
+) -> bool {
+    scope.kind_name() == "CopyPaste"
+        && match source.0 {
+            None => {
+                *source.1 == SketchPlacementMatrix::IDENTITY
+                    && stored_or_identity(scope, target, |target| {
+                        prefix_offsets(copy_identity_prefix::LEN, 3).any(|at| at == target)
+                    })
+            }
+            Some(_) => prefix_offsets(copy_prefix::SOURCE_TRANSFORM, 1)
+                .zip(prefix_offsets(copy_prefix::LEN, 3))
+                .any(|(source_at, target_at)| {
+                    stored_or_identity(scope, source, |source| source == source_at)
+                        && stored_or_identity(scope, target, |target| target == target_at)
+                }),
+        }
+}
+
+/// Whether a placement is the identity that a flag states, or is stored at an
+/// offset in its scope that `admits` accepts.
+fn stored_or_identity(
+    scope: &DesignParameterScope,
+    (offset, matrix): (Option<u64>, &SketchPlacementMatrix),
+    admits: impl Fn(u64) -> bool,
+) -> bool {
+    match offset {
+        Some(at) => at.checked_sub(scope.byte_offset()).is_some_and(admits),
+        None => *matrix == SketchPlacementMatrix::IDENTITY,
+    }
+}
+
+/// The places of the member at `offset` behind `references` references, in each
+/// form of the prologue and of the references.
+fn prefix_offsets(offset: usize, references: usize) -> impl Iterator<Item = u64> {
+    [0, MARKED_PROLOGUE_BYTES]
+        .into_iter()
+        .flat_map(|marked| [(marked, 0), (marked, TYPED_REFERENCE_BYTES)])
+        .map(move |(marked, typed)| u64_from_index(offset + marked + references * typed))
 }
 
 /// Bytes that the marked prologue of a paste scope adds before its references.

@@ -291,6 +291,8 @@ pub enum Shape {
         radius: f64,
         /// The point at the middle of an arc.
         middle: Option<Vector3>,
+        /// The start and end points of an arc.
+        ends: Option<[Vector3; 2]>,
     },
     /// An ellipse, or an arc on its ellipse.
     Ellipse {
@@ -326,14 +328,22 @@ impl Shape {
     #[must_use]
     pub fn circle(center: [f64; 2], radius: f64, arc: Option<[f64; 2]>) -> Self {
         let center = plane(center);
+        let at = |angle: f64| {
+            let (sin, cos) = angle.portable_sin_cos();
+            center + plane([radius * cos, radius * sin])
+        };
+        let (middle, ends) = match arc {
+            Some([start, end]) => {
+                let end = if end < start { end + TAU } else { end };
+                (Some(at(start.midpoint(end))), Some([at(start), at(end)]))
+            }
+            None => (None, None),
+        };
         Self::Circle {
             center,
             radius,
-            middle: arc.map(|[start, end]| {
-                let end = if end < start { end + TAU } else { end };
-                let (sin, cos) = start.midpoint(end).portable_sin_cos();
-                center + plane([radius * cos, radius * sin])
-            }),
+            middle,
+            ends,
         }
     }
 
@@ -358,11 +368,10 @@ impl Shape {
         match curve {
             PlanarCurve::Point(point) => Some(Self::point(at(point))),
             PlanarCurve::Line { start, end } => Self::segment(at(start), at(end)),
-            PlanarCurve::InfiniteLine { through, direction } => Some(Self::Line(Straight {
-                through: plane(at(through)),
-                direction: plane(direction.get()),
-                length: None,
-            })),
+            PlanarCurve::InfiniteLine { through, direction } => Some(Self::Line(Straight::new(
+                plane(at(through)),
+                plane(direction.get()),
+            ))),
             PlanarCurve::Circle { center, radius } => {
                 Some(Self::circle(at(center), radius.get(), None))
             }
@@ -404,9 +413,11 @@ impl Shape {
                 let direction = Vector3::from(line.direction());
                 let start = curve.range.map_or(0.0, IncreasingParameterInterval::lower);
                 Some(Self::Line(Straight {
-                    through: Vector3::new(origin.x, origin.y, origin.z) + direction.scale(start),
-                    direction,
                     length: curve.range.map(|range| range.upper() - range.lower()),
+                    ..Straight::new(
+                        Vector3::new(origin.x, origin.y, origin.z) + direction.scale(start),
+                        direction,
+                    )
                 }))
             }
         }
@@ -415,13 +426,7 @@ impl Shape {
     /// The origin or an axis of a sketch, in its plane.
     #[must_use]
     pub fn of_frame(entity: PrincipalEntity) -> Option<Self> {
-        let axis = |direction| {
-            Self::Line(Straight {
-                through: plane([0.0; 2]),
-                direction: plane(direction),
-                length: None,
-            })
-        };
+        let axis = |direction| Self::Line(Straight::new(plane([0.0; 2]), plane(direction)));
         match entity {
             PrincipalEntity::Origin => Some(Self::point([0.0; 2])),
             PrincipalEntity::XAxis => Some(axis([1.0, 0.0])),
@@ -478,7 +483,9 @@ impl Shape {
         }
     }
 
-    fn meets(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
+    /// A point that is another point or that lies on a line or a circle.
+    #[must_use]
+    pub fn meets(self, other: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         match (self, other) {
             (Self::Point(first), Self::Point(second)) => {
                 Some(Residual::positions(first, second, tolerance))
@@ -595,22 +602,63 @@ impl Shape {
             }
             _ => None,
         };
+        let pair_mirrors = |a: [Vector3; 2], b: [Vector3; 2]| -> Option<Residual> {
+            let direct = across(a[0], b[0])?.and(across(a[1], b[1])?);
+            let swapped = across(a[0], b[1])?.and(across(a[1], b[0])?);
+            Some(direct.or(swapped))
+        };
         match (self, other) {
             (Self::Point(first), Self::Point(second)) => across(first, second),
+            (Self::Line(first), Self::Line(second)) => match (first.end(), second.end()) {
+                (Some(first_end), Some(second_end)) => {
+                    pair_mirrors([first.through, first_end], [second.through, second_end])
+                }
+                (None, None) => {
+                    let (reflected_point, reflected_dir) = match about {
+                        Self::Line(axis) => {
+                            let along = axis.direction;
+                            let offset = first.through - axis.through;
+                            let foot = axis.through + along.scale(offset.dot(along));
+                            let point = foot.scale(2.0) - first.through;
+                            let dir =
+                                along.scale(2.0 * first.direction.dot(along)) - first.direction;
+                            (point, dir)
+                        }
+                        Self::Point(center) => (center.scale(2.0) - first.through, first.direction),
+                        _ => return None,
+                    };
+                    let reflected = Straight::new(reflected_point, reflected_dir);
+                    Some(
+                        second
+                            .parallel(reflected, tolerance)
+                            .and(second.on(reflected.through, tolerance)),
+                    )
+                }
+                _ => None,
+            },
             (
                 Self::Circle {
                     center: first,
                     radius: first_radius,
-                    ..
+                    middle: first_middle,
+                    ends: first_ends,
                 },
                 Self::Circle {
                     center: second,
                     radius: second_radius,
-                    ..
+                    middle: second_middle,
+                    ends: second_ends,
                 },
             ) => {
                 let sizes = Residual::lengths(first_radius, second_radius, tolerance);
-                Some(across(first, second)?.and(sizes))
+                let base = across(first, second)?.and(sizes);
+                match (first_middle, first_ends, second_middle, second_ends) {
+                    (None, None, None, None) => Some(base),
+                    (Some(fm), Some(fe), Some(sm), Some(se)) => {
+                        Some(base.and(across(fm, sm)?).and(pair_mirrors(fe, se)?))
+                    }
+                    _ => None,
+                }
             }
             _ => None,
         }
@@ -719,6 +767,10 @@ impl<S: SketchSpace> SketchRelation<S> {
         value: Option<f64>,
         tolerance: &impl Tolerance,
     ) -> Option<Residual> {
+        let shape = |operand: &Operand<S>| match operand {
+            Operand::Frame(frame) => Shape::of_frame(*frame),
+            other => shape(other),
+        };
         let entity = |id: &S::Entity| shape(&Operand::Entity(id.clone()));
         match self {
             Self::Coincident { a, b } => shape(a)?.meets(shape(b)?, tolerance),

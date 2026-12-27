@@ -89,9 +89,8 @@ fn two_entities_of_one_rank_leave_the_point_without_an_entity() {
     assert_eq!(
         ambiguous,
         [AmbiguousPoint {
-            curve: &id("line"),
-            point: CurvePoint::Start,
             entities: vec![&id("second"), &id("first")],
+            ..AmbiguousPoint::new(&id("line"), CurvePoint::Start)
         }]
     );
     let line = id("line");

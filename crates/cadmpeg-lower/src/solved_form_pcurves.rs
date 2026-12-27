@@ -23,10 +23,10 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    MAX_GEOMETRY_NESTING,
+    ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry, MAX_GEOMETRY_NESTING,
 };
-use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::ids::{PcurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -148,18 +148,16 @@ impl RecordChart {
 }
 
 struct WrittenSurfaces<'ir, F> {
-    surfaces: HashMap<&'ir SurfaceId, &'ir Surface>,
-    constructions: HashMap<&'ir ProceduralSurfaceId, &'ir ProceduralSurface>,
-    curves: HashMap<&'ir CurveId, &'ir CurveGeometry>,
+    records: TopologyRecords<'ir>,
     as_solved_form: F,
 }
 
 impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces<'ir, F> {
     fn constructed(&self, id: &SurfaceId) -> Option<(&'ir Surface, &'ir ProceduralSurface)> {
-        let surface = *self.surfaces.get(id)?;
+        let surface = self.records.surfaces(id.as_str())?;
         let construction = self
-            .constructions
-            .get(surface.geometry.procedural_construction()?)?;
+            .records
+            .procedural_surfaces(surface.geometry.procedural_construction()?.as_str())?;
         Some((surface, construction))
     }
 
@@ -216,13 +214,16 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
                     None => support,
                 }
             }
-            _ => {
-                ArcChart::of_solved_form(geometry, construction, |id| self.curves.get(id).copied())
-            }
+            _ => ArcChart::of_solved_form(geometry, construction, |id| {
+                Some(&self.records.curves(id.as_str())?.geometry)
+            }),
         }
     }
 
-    fn subsets(&self) -> Vec<(ProceduralSurfaceId, SubsetSurfaceConstruction)> {
+    fn subsets(
+        &self,
+        surfaces: &[Surface],
+    ) -> Vec<(ProceduralSurfaceId, SubsetSurfaceConstruction)> {
         let over_record = |surface: &Surface| {
             let (_, construction) = self.constructed(&surface.id)?;
             let definition = construction.definition();
@@ -246,11 +247,7 @@ impl<'ir, F: Fn(&Surface, &ProceduralSurfaceDefinition) -> bool> WrittenSurfaces
             );
             Some((construction.id.clone(), restated.ok()?))
         };
-        let mut subsets: Vec<_> = self
-            .surfaces
-            .values()
-            .filter_map(|surface| over_record(surface))
-            .collect();
+        let mut subsets: Vec<_> = surfaces.iter().filter_map(over_record).collect();
         subsets.sort_by(|(left, _), (right, _)| left.cmp(right));
         subsets
     }
@@ -285,21 +282,7 @@ pub fn redrawn_pcurves(
         return Ok(RedrawnPcurves::default());
     }
     let written = WrittenSurfaces {
-        surfaces: model
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, surface))
-            .collect(),
-        constructions: model
-            .procedural_surfaces
-            .iter()
-            .map(|construction| (&construction.id, construction))
-            .collect(),
-        curves: model
-            .curves
-            .iter()
-            .map(|curve| (&curve.id, &curve.geometry))
-            .collect(),
+        records: TopologyRecords::new(model),
         as_solved_form,
     };
     let charts: HashMap<_, _> = model
@@ -321,14 +304,12 @@ pub fn redrawn_pcurves(
             loops.extend(face.loops.stated().map(|id| (id, chart)));
         }
     }
-    let edges: HashMap<_, _> = model
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge.param_range()))
-        .collect();
+    let records = &written.records;
     let on_edges = model.coedges.iter().filter_map(|coedge| {
         let chart = *loops.get(&coedge.owner_loop)?;
-        let edge_range = edges.get(&coedge.edge).copied().flatten();
+        let edge_range = records
+            .edges(coedge.edge.as_str())
+            .and_then(cadmpeg_ir::topology::Edge::param_range);
         Some(
             coedge
                 .pcurves
@@ -353,7 +334,7 @@ pub fn redrawn_pcurves(
             .extend(stated);
     }
     let mut redrawn = RedrawnPcurves {
-        subsets: written.subsets(),
+        subsets: written.subsets(&model.surfaces),
         ..RedrawnPcurves::default()
     };
     for pcurve in &model.pcurves {

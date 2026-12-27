@@ -131,8 +131,8 @@ pub(super) fn assert_lossless_and_valid(decoded: &DecodeResult) {
         "{:#?}",
         decoded.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

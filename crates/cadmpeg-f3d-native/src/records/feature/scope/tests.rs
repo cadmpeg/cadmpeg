@@ -333,3 +333,111 @@ fn a_component_pattern_wire_holds_one_copy_of_each_seed_at_distinct_keys() {
         assert!(error.to_string().contains("component_pattern"));
     }
 }
+
+#[test]
+fn a_path_pattern_scope_keeps_its_settings_without_a_source_spelling() {
+    use crate::records::feature::patterns::DesignPathPatternSettings;
+
+    let mut scope = super::DesignParameterScope::try_empty(
+        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+        super::DesignFeatureKind::PathPattern,
+        40,
+    )
+    .unwrap();
+    if let super::DesignScopePayloadMut::PathPattern(slot) = scope.payload_mut() {
+        *slot = Some(DesignPathPatternSettings::default());
+    }
+    let restored = json::from_value::<super::DesignParameterScope>(json::to_value(&scope).unwrap());
+    assert_eq!(restored.ok(), Some(scope));
+}
+
+#[test]
+fn a_native_scope_with_the_name_of_a_typed_family_stays_native() {
+    for name in ["PathPattern", "SilhouetteSplit"] {
+        let scope = super::DesignParameterScope::try_empty(
+            "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+            super::DesignFeatureKind::native(name),
+            40,
+        )
+        .unwrap();
+        let restored: super::DesignParameterScope =
+            json::from_value(json::to_value(&scope).unwrap()).unwrap();
+        assert_eq!(restored.kind(), super::DesignFeatureKind::native(name));
+    }
+}
+
+#[test]
+fn a_scope_refuses_every_payload_of_another_family() {
+    let mut stored = json::to_value(
+        super::DesignParameterScope::try_empty(
+            "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+            super::DesignFeatureKind::Mirror,
+            40,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    stored["replace_face_operation"] = cadmpeg_core::json!({
+        "tangent_chain": false,
+        "replacement_group_record_indices": [1],
+        "target_group_record_indices": [2],
+        "trailing_identity": "11111111-1111-4111-8111-111111111111"
+    });
+    let refused = |stored: &serde_json::Value| {
+        json::from_value::<super::DesignParameterScope>(stored.clone())
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(refused(&stored).contains("payload disagrees with kind"));
+    stored["contour_flange_operation"] =
+        cadmpeg_core::json!({"operation": {"value": 4, "offset": 0}});
+    assert!(refused(&stored).contains("contour_flange_operation, replace_face_operation"));
+}
+
+#[test]
+fn a_fixed_scope_tail_has_a_stated_length() {
+    use crate::records::feature::scope_layout::parameter_scope_tail_length_is_valid as valid;
+
+    for kind in ["Extrude", "Hole", "Assemble", "CopyPasteBodies"] {
+        for length in [72, 76, 77, 78, 87, 88] {
+            assert!(valid(kind, length), "{kind} {length}");
+        }
+        for length in [80, 90, 112, 300, 588] {
+            assert!(!valid(kind, length), "{kind} {length}");
+        }
+    }
+    assert!(valid("Hole", 109) && !valid("Extrude", 109));
+    assert!(valid("Assemble", 99) && !valid("Extrude", 99));
+}
+
+#[test]
+fn a_scope_without_references_can_end_with_the_typed_tail() {
+    use crate::layout::move_face_marker_zero_prologue as prologue;
+    use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
+    use cadmpeg_core::decode::u64_from_index;
+
+    let tailed = |length: usize, previous: Option<usize>| {
+        let mut scope = super::DesignParameterScope::try_empty(
+            "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+            super::DesignFeatureKind::MoveFace,
+            40,
+        )
+        .unwrap();
+        scope.try_edit(|draft| {
+            draft.reference_members = super::ReferenceRun::located(Vec::new());
+            draft.reference_count_offset = u64_from_index(prologue::REFERENCE_COUNT);
+            draft.kind_offset = draft.reference_count_offset + 12;
+            draft.feature_ordinal_offset = draft.kind_offset + 20;
+            draft.paired_byte_offset = draft.feature_ordinal_offset + u64_from_index(length);
+            draft.frame_length = draft.paired_byte_offset;
+            draft.history_state_id = previous.map(|_| 2);
+            draft.previous_history_state_id = previous.map(|_| 1);
+            draft.previous_history_state_id_offset =
+                previous.map(|at| draft.feature_ordinal_offset + u64_from_index(at));
+        })
+    };
+    tailed(typed_tail::LEN, None).unwrap();
+    tailed(typed_tail::LEN, Some(typed_tail::PREVIOUS_HISTORY_STATE_ID)).unwrap();
+    assert!(tailed(typed_tail::LEN, Some(30)).is_err());
+    assert!(tailed(typed_tail::LEN + 2, None).is_err());
+}

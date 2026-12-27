@@ -95,9 +95,11 @@ fn plane_frame_admission_preserves_the_unit_and_orthogonality_tolerance() {
 
 fn radial_kind(sweep: f64, radial_maps: Vec<SubdRadialSymmetryMap>) -> SubdSymmetryKind {
     SubdSymmetryKind::Radial(SubdRadialSymmetry {
-        segments: std::num::NonZeroU32::new(1).unwrap(),
-        sweep: FiniteReal::new(sweep).unwrap(),
         radial_maps,
+        ..SubdRadialSymmetry::new(
+            std::num::NonZeroU32::new(1).unwrap(),
+            FiniteReal::new(sweep).unwrap(),
+        )
     })
 }
 
@@ -188,8 +190,8 @@ fn symmetry_pair_admission_requires_distinct_sources_and_targets() {
 #[test]
 fn radial_maps_keep_repeated_selectors_and_sources() {
     let map = |pairs| SubdRadialSymmetryMap {
-        selector: SubdRadialMapSelector::Ef,
         pairs,
+        ..SubdRadialSymmetryMap::new(SubdRadialMapSelector::Ef)
     };
     for maps in [
         vec![map(vec![]), map(vec![])],

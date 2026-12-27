@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::{CadirRead, ReadFailure, ReadOptions};
+use crate::examples::unit_cube;
+use crate::report::strictness::Strictness;
+use crate::report::Severity;
+use crate::test_support::document_read::{codes, listed, points, read};
+use crate::CadIr;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
-
-use super::{CadirRead, ReadFailure, ReadOptions};
-use crate::examples::unit_cube;
-use crate::report::loss::LossNote;
-use crate::report::strictness::Strictness;
-use crate::report::Severity;
-use crate::CadIr;
 
 mod stand_ins;
 
@@ -17,21 +16,6 @@ fn wire() -> (CadIr, Value) {
     let ir = unit_cube().unwrap();
     let value = json::to_value(&ir).unwrap();
     (ir, value)
-}
-
-fn read(bytes: &[u8]) -> CadirRead {
-    CadIr::read(bytes, &ReadOptions::default()).unwrap()
-}
-
-fn codes(report: &[LossNote]) -> Vec<String> {
-    report
-        .iter()
-        .map(|entry| format!("{}/{}", entry.code.namespace(), entry.code.local_code()))
-        .collect()
-}
-
-fn points(value: &mut Value) -> &mut Vec<Value> {
-    value["geometry"]["points"].as_array_mut().unwrap()
 }
 
 #[test]
@@ -140,7 +124,7 @@ fn product_members_no_decoder_states_read_back() {
 /// with it (§8.1).
 #[test]
 fn a_given_up_state_takes_the_list_that_names_its_body() {
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let scope = ir.design.evaluations[0].scope.clone();
     let mut record = ir.geometry.bodies[0].clone();
     record.id = crate::ids::BodyId::mint("test:design:body#stored").unwrap();
@@ -371,15 +355,6 @@ fn a_given_up_part_retains_the_canonical_json_of_its_text() {
     assert_eq!(retained.data(), Some(text.as_bytes()));
 }
 
-fn listed<'m>(message: &'m str, field: &str) -> Vec<&'m str> {
-    message
-        .split(&format!("{field}=["))
-        .nth(1)
-        .and_then(|tail| tail.split(']').next())
-        .map(|list| list.split(", ").filter(|id| !id.is_empty()).collect())
-        .unwrap_or_default()
-}
-
 /// A sidecar read with the document loses the annotations of each record
 /// the read gives up and of each record it drops with one, keeps those of a
 /// record the read keeps, and gains the retained text of each part the read
@@ -437,7 +412,7 @@ fn a_given_up_record_takes_the_annotations_of_its_sidecar() {
 /// (§3.2, §3.3).
 #[test]
 fn a_given_up_record_takes_the_annotations_of_the_delta_records_it_drops() {
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let face = ir.geometry.faces[0].clone();
     let shell = face.shell.clone();
     let own = crate::topology::Face {
@@ -792,25 +767,15 @@ fn a_record_past_the_expression_bound_is_given_up() {
     let shallow: crate::design::expr::Neutral =
         json::from_value(json!({"text": "1", "refs": [], "measures": []})).unwrap();
     let parameter = |id: &str| DesignParameter {
-        id: crate::design::ids::ParameterId::mint(id).unwrap(),
-        scope: crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
-            .unwrap(),
-        owner: None,
-        position: None,
-        name: None,
         kind: Some(crate::design::units::ValueKind::Text),
-        unit: None,
-        definition: ParameterDefinition::Expression(crate::design::expr::Expression::Neutral(
-            shallow.clone(),
-        )),
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-        native_ref: None,
+        ..DesignParameter::new(
+            crate::design::ids::ParameterId::mint(id).unwrap(),
+            crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
+                .unwrap(),
+            ParameterDefinition::Expression(crate::design::expr::Expression::Neutral(
+                shallow.clone(),
+            )),
+        )
     };
     let mut ir = unit_cube().unwrap();
     ir.design.parameters.extend([

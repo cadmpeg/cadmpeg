@@ -13,6 +13,7 @@ mod body_ownership;
 mod bound_steps;
 mod brep_counts;
 mod component_copies;
+mod damaged_properties;
 mod design_v11;
 mod display_precedence;
 mod distance_joints;

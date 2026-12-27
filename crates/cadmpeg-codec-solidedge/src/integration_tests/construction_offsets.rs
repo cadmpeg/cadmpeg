@@ -65,7 +65,7 @@ fn decode_construction_offset(kept: usize) -> cadmpeg_ir::codec::DecodeResult {
 fn assert_neutral_model_is_valid(result: &cadmpeg_ir::codec::DecodeResult) {
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings
@@ -196,7 +196,7 @@ fn construction_offset_states_each_face_that_its_proxy_counts() {
         assert_eq!(picks.as_slice().len(), 2);
         let mut ir = result.ir().clone();
         ir.source = None;
-        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(!report
             .findings
             .iter()

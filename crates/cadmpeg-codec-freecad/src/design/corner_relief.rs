@@ -72,7 +72,7 @@ fn read_cut(
     owned: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Result<ReadCut, &'static str>, CodecError> {
-    let form = match super::enumeration_label(ctx, owned, "ReliefSketch")?.as_deref() {
+    let form = match super::enumeration_label(owned, "ReliefSketch") {
         Some("Circle") => ReliefForm::Round,
         Some("Square") => ReliefForm::Square,
         Some("Circle-Scaled" | "Square-Scaled" | "Weld-Scaled") => {

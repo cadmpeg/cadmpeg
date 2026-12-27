@@ -20,7 +20,8 @@ fn synthetic_bundles_pass_neutral_and_source_fidelity_validation() {
             .decode(&mut Cursor::new(fixture(name)), &DecodeOptions::default())
             .unwrap();
         let (ir, _report, fidelity) = decoded.into_parts();
-        let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+        let validation =
+            cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
         assert!(validation.is_ok(), "{name}: {validation:#?}");
     }
 }
