@@ -990,12 +990,14 @@ pub fn decode_int32_cdp2(
     )
 }
 
+type Cdp2Packet = (u32, u8, Vec<i32>, usize);
+
 fn int32_cdp2(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
     decode_values: bool,
-) -> Result<Option<(u32, u8, Vec<i32>, usize)>, CodecError> {
+) -> Result<Option<Cdp2Packet>, CodecError> {
     let decoded: Option<Result<_, CodecError>> = (|| {
         let _depth = propagate_resource!(ctx.enter_nested(if decode_values {
             "decode JT integer packet"

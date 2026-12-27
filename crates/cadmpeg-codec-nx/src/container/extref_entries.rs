@@ -28,17 +28,21 @@ fn record_header(view: &mut View<'_>) -> Option<(u16, usize)> {
 }
 
 fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
-    if view.u8()? != ENTRY_MARKER {
+    let header = view.take(handle_set::LEN - handle_set::MARKER_A)?;
+    if header.first() != Some(&ENTRY_MARKER) {
         return None;
     }
     let mut slots = [0; 4];
-    for slot in &mut slots {
-        *slot = view.u32_le()?;
+    for (i, slot) in slots.iter_mut().enumerate() {
+        *slot = View::u32_le_at(header, handle_set::ID_SLOTS - handle_set::MARKER_A + i * 4)?;
     }
-    if view.u8()? != ENTRY_MARKER {
+    if header.get(handle_set::MARKER_B - handle_set::MARKER_A) != Some(&ENTRY_MARKER) {
         return None;
     }
-    let count = view.u8().filter(|count| *count >= 2)?;
+    let count = header
+        .get(handle_set::COUNT - handle_set::MARKER_A)
+        .copied()
+        .filter(|count| *count >= 2)?;
     let handle_token_count = usize::from(count - 1);
     let handle_bytes = view.take(handle_token_count.checked_mul(HANDLE_TOKEN_LEN)?)?;
     for token in handle_bytes.as_chunks::<HANDLE_TOKEN_LEN>().0 {
