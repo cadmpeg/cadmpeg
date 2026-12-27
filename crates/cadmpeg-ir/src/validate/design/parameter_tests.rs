@@ -888,3 +888,19 @@ fn a_bend_equation_value_has_the_quantity_its_rule_yields() {
         "bendangle",
     ));
 }
+
+#[test]
+fn a_dimension_bound_to_a_bare_negation_warns() {
+    let mut ir = with_width();
+    let mut negated = parameter("negated", LENGTH);
+    negated.definition = expression("-$0", &[reference("width")]);
+    negated.value = Some(number(-10.0));
+    ir.design.parameters.push(negated);
+    ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
+        Dimension::Parameter(id("parameter", "negated")),
+    ));
+    assert_warning(&ir, "design.dimension-binds-bare-negation");
+
+    ir.design.parameters[1].definition = expression("$0 + 1[mm]", &[reference("width")]);
+    assert_no_finding(&ir, "design.dimension-binds-bare-negation");
+}

@@ -301,7 +301,7 @@ A condition this document states on the content of a document is a condition of 
 
 ### 3.1 Decode
 
-The decoder returns `CadIr`, losses, and `SourceFidelity`. The wrapper first sorts every arena by id (§2.2) and runs one normalizer, which puts every one-spelling rule of this document into its canonical form (the positions of §5.3, the selection and construction spellings of §5.8 and §5.9, D43, D48, and the instance-target `state` of §8), so no decoder implements a spelling rule of its own; it then checks invariants and adds missing-delivery losses. Validation still checks every one-spelling rule (part 10), because a document can come from elsewhere than a decode.
+The decoder returns `CadIr`, losses, and `SourceFidelity`. The wrapper first sorts every arena by id (§2.2) and runs one normalizer, which puts every one-spelling rule of this document into its canonical form (the positions of §5.3, the selection and construction spellings of §5.8 and §5.9, D43, and the instance-target `state` of §8), so no decoder implements a spelling rule of its own; it then checks invariants and adds missing-delivery losses. Decoders keep D48, and validation checks it. Validation still checks every one-spelling rule (part 10), because a document can come from elsewhere than a decode.
 
 **Decode sets.** A source design can span files: an assembly file holds placements and constraints, and each component's history, geometry, and names live in the component's own file (SolidWorks, Inventor, NX, Creo, CATIA; FreeCAD links). A decode takes the root file, the members of the archive the root file is (a Fusion `.f3z` holds the designs its components reference as members), and the component files the caller supplies, and yields one document with one design scope per file (§5.1). A component whose file is neither supplied nor an archive member is a product definition with external storage (§8.1): its occurrences, and picks into it by native name, are kept. Source keys repeat across the files of a set (Creo feature ids, copied Inventor files), so every ID of a record read from a component file is qualified by that file's definition: its `<scope>` begins with the definition's key and `@` (§2.2). A record read from a component file therefore has a different id when the file is decoded alone and when it is decoded inside a set. Each file keeps its own source: `CadIr.source` is the root file's format and dialect layers, and each component file's are its definition's `Storage::File.source` (§8.1), so the files of one set may hold different releases and dialects.
 
@@ -2037,6 +2037,7 @@ pub enum NativeOption {
     Real(Dimension<FiniteReal>),
     Length(Dimension<Length>),
     Angle(Dimension<Angle>),
+    Area(Dimension<Area>),
     Text(Dimension<NonBlankString>),
     Blank(BlankText),
     Selection(SetSelection),

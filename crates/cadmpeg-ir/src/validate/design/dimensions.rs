@@ -403,6 +403,27 @@ fn check_bound(
             );
         }
     }
+    if let crate::design::parameter::ParameterDefinition::Expression(
+        crate::design::expr::Expression::Neutral(crate::design::expr::Neutral(
+            crate::design::expr::Node::Unary {
+                op: crate::design::expr::UnaryOp::Negate | crate::design::expr::UnaryOp::Not,
+                operand,
+            },
+        )),
+    ) = &record.definition
+    {
+        if matches!(operand.as_ref(), crate::design::expr::Node::Reference(_)) {
+            super::warning(
+                findings,
+                holder,
+                crate::rule!(
+                    "design.dimension-binds-bare-negation",
+                    "a {} dimension binds {id}, whose expression is a bare negation of one reference",
+                    value.name
+                ),
+            );
+        }
+    }
 }
 
 fn check_sketch_constraints<S: SketchSpace>(

@@ -131,7 +131,7 @@ rewrite_record_identity!(Construction<kinds::Axis>, []; {inputs, after, solution
 rewrite_record_identity!(Construction<kinds::Plane>, []; {inputs, after, solution, mode, resolved, resolved_in});
 rewrite_record_identity!(Construction<kinds::Frame>, []; {inputs, after, solution, mode, resolved, resolved_in});
 rewrite_record_identity!(Construction<kinds::Curve>, []; {inputs, after, solution, mode, resolved, resolved_in});
-rewrite_enum_identity!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Text(value), Blank(value), Selection(value), OrderedSelection(value), Point(value), Vector(value), Frame(value), List(value)});
+rewrite_enum_identity!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Area(value), Text(value), Blank(value), Selection(value), OrderedSelection(value), Point(value), Vector(value), Frame(value), List(value)});
 
 /// The parameter references and measure-selection identities of an expression:
 /// the `Reference` and `Measure` leaves of its tree, walked on a work stack
@@ -346,6 +346,7 @@ impl crate::one_zero::OneZero for NativeOption {
                 Self::Real(value) => value.one_zero(),
                 Self::Length(value) => value.one_zero(),
                 Self::Angle(value) => value.one_zero(),
+                Self::Area(value) => value.one_zero(),
                 Self::Text(value) => value.one_zero(),
                 Self::Blank(value) => value.one_zero(),
                 Self::Selection(value) => value.one_zero(),
