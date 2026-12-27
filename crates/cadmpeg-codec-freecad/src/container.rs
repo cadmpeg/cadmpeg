@@ -10,7 +10,7 @@ use std::path::Path;
 use cadmpeg_container::{ArchiveSnapshot, MemberPath, PackageEvidence};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::tree::XmlDocument;
-use cadmpeg_core::decode::{ArenaClass, ByteRange, DecodeArena, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{ArenaClass, ByteRange, DecodeArena, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::Confidence;
@@ -33,12 +33,7 @@ pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confi
     let evidence = PackageEvidence::read(ctx, prefix, is_document_member, |head| {
         contains(head, b"<Document") && contains(head, b"SchemaVersion")
     })?;
-    Ok(match evidence {
-        PackageEvidence::Signed => Confidence::High,
-        PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-        PackageEvidence::Zip => Confidence::Low,
-        PackageEvidence::None => Confidence::No,
-    })
+    Ok(evidence.confidence())
 }
 
 pub(crate) struct Persistence<'a> {
@@ -148,42 +143,48 @@ pub(crate) fn scan<'a>(
                 "unsafe ZIP entry path {name:?}"
             )));
         }
-        let opened = if let Some(bytes) = expanded {
-            let deflate = file.compression == cadmpeg_container::ZipCompression::Deflate;
-            if deflate {
-                deflated.insert(name.clone(), file.stored(root)?.window());
-            }
-            let span = ByteRange {
-                start: 0,
-                end: file.uncompressed_size,
-            };
-            if deflate
-                && classify(&name) == ContainerRole::Brep
-                && ctx.wants(cadmpeg_core::decode::Product::StoredStates)
-            {
-                ctx.register_slice(View::over_retained(&bytes), span)?;
-                shapes.insert(name, bytes);
-            } else {
-                let view = ctx.register_slice(
-                    View::over_retained(side.alloc(bytes.into_boxed_slice())),
-                    span,
-                )?;
-                data.insert(name, view);
-            }
-            return Ok(());
+        let deflate = file.compression == cadmpeg_container::ZipCompression::Deflate;
+        // The decode releases the bytes of a shape early, so they stay out of the arena.
+        let releasable = deflate
+            && classify(&name) == ContainerRole::Brep
+            && ctx.wants(cadmpeg_core::decode::Product::StoredStates);
+        let expanded = match expanded {
+            Some(bytes) => Some(Ok(bytes)),
+            None if releasable => Some(ctx.run_part(|| archive.open_owned(ctx, &name))?),
+            None => None,
+        };
+        let opened = if let Some(expanded) = expanded {
+            expanded.map(Member::Owned)
         } else if name == "Document.xml" {
             document
                 .take()
                 .ok_or_else(|| CodecError::malformed("ZIP has two Document.xml entries"))?
+                .map(Member::Held)
         } else {
-            ctx.run_part(|| archive.open(ctx, &name))?
+            ctx.run_part(|| archive.open(ctx, &name))?.map(Member::Held)
         };
         let error = match opened {
-            Ok(view) => {
-                if file.compression == cadmpeg_container::ZipCompression::Deflate {
+            Ok(member) => {
+                if deflate {
                     deflated.insert(name.clone(), file.stored(root)?.window());
                 }
-                data.insert(name, view);
+                let span = ByteRange {
+                    start: 0,
+                    end: file.uncompressed_size,
+                };
+                match member {
+                    Member::Held(view) => {
+                        data.insert(name, view);
+                    }
+                    Member::Owned(bytes) if releasable => {
+                        ctx.register_slice(View::over_retained(&bytes), span)?;
+                        shapes.insert(name, bytes);
+                    }
+                    Member::Owned(bytes) => {
+                        let bytes = side.alloc(bytes.into_boxed_slice());
+                        data.insert(name, ctx.register_slice(View::over_retained(bytes), span)?);
+                    }
+                }
                 return Ok(());
             }
             Err(error) => error,
@@ -237,67 +238,67 @@ pub(crate) fn scan<'a>(
     })
 }
 
+/// The bytes of one member: in the arena of the decode, or on their own.
+enum Member<'a> {
+    Held(View<'a>),
+    Owned(Vec<u8>),
+}
+
 fn open_members<'a>(
     ctx: &DecodeContext<'a>,
     archive: &ArchiveSnapshot<'a>,
     mut accept: impl FnMut(&cadmpeg_container::EntryRecord, Option<Vec<u8>>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     use cadmpeg_container::ZipCompression;
-    use cadmpeg_core::parallelism::{parallelism, stream, Window};
+    use cadmpeg_core::decode::{wave_ranges, ForkOptions};
+    use cadmpeg_core::parallelism::parallelism;
+
+    const WAVE_ENTRIES: usize = 128;
+    const WAVE_BYTES: u64 = 128 * 1024 * 1024;
+
     let files = archive.entries();
-    let start = ctx.checkpoint();
-    let total = files
-        .iter()
-        .filter(|file| {
-            file.name != "Document.xml"
-                && !file.encrypted
-                && matches!(
-                    file.compression,
-                    ZipCompression::Deflate | ZipCompression::Zstd
-                )
-        })
-        .try_fold(0_u64, |total, file| {
-            total.checked_add(file.uncompressed_size)
-        });
-    let arena = DecodeArena::new();
-    let probe = start.resume(&arena);
-    if !total.is_some_and(|size| size != 0 && probe.begin_expand(ExpandSpec::Exact(size)).is_ok()) {
-        return files.iter().try_for_each(|file| accept(file, None));
+    let inflate_parallel = |file: &cadmpeg_container::EntryRecord| {
+        file.name != "Document.xml"
+            && !file.encrypted
+            && matches!(
+                file.compression,
+                ZipCompression::Deflate | ZipCompression::Zstd
+            )
+    };
+    let weight = |file: &cadmpeg_container::EntryRecord| {
+        if inflate_parallel(file) {
+            file.uncompressed_size
+        } else {
+            0
+        }
+    };
+    let workers = parallelism();
+    for wave in wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, weight) {
+        let wave_files = &files[wave];
+        let mut inflated = ctx
+            .fork_each_with(
+                ForkOptions {
+                    workers,
+                    max_inflight_weight: Some(WAVE_BYTES),
+                },
+                wave_files,
+                weight,
+                |local, file| {
+                    if inflate_parallel(file) {
+                        archive.open_owned(local, &file.name).ok().map(Some)
+                    } else {
+                        Some(None)
+                    }
+                },
+            )
+            .into_iter()
+            .map_while(|fork| ctx.commit_fork(&fork).then_some(fork.value))
+            .fuse();
+        for file in wave_files {
+            accept(file, inflated.next().flatten())?;
+        }
     }
-    let workers = parallelism().min(files.len());
-    let mut result = Ok(());
-    stream(
-        files.len(),
-        workers,
-        Window {
-            items: 2 * workers,
-            weight: usize::MAX,
-        },
-        |index| {
-            let file = &files[index];
-            if file.name == "Document.xml"
-                || file.encrypted
-                || !matches!(
-                    file.compression,
-                    ZipCompression::Deflate | ZipCompression::Zstd
-                )
-            {
-                return None;
-            }
-            let arena = DecodeArena::new();
-            let worker = start.resume(&arena);
-            let bytes = archive.open_owned(&worker, &file.name).ok()?;
-            Some((bytes, worker.take_trace()))
-        },
-        |_| 0,
-        |index, prepared| {
-            let bytes =
-                prepared.and_then(|(bytes, trace)| ctx.accept_trace(&trace).then_some(bytes));
-            result = accept(&files[index], bytes);
-            result.is_ok()
-        },
-    );
-    result
+    Ok(())
 }
 
 fn admit_persistence<'a>(

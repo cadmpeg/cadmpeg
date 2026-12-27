@@ -8,11 +8,10 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent};
 
 use crate::operation::{Operation, PrincipalPlane, Record as OperationRecord};
-use crate::sketch::record::{ConstraintRecord, ProfileMarks, SketchRecord};
+use crate::sketch_record::{ConstraintRecord, ProfileMarks, SketchRecord};
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
-use crate::design_v11;
 use crate::ids::neutral_history_id;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::feature_tree::compact_entries;
@@ -130,7 +129,7 @@ pub(crate) fn transfer_design_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     native: &CatiaNative,
     named: &NamedRecords<'_>,
-    graph_scope: &crate::decode::ModelingGraphScope,
+    graph_scope: &crate::object_graph::ModelingGraphScope,
 ) -> Result<DesignFeatureTransfer, cadmpeg_core::CodecError> {
     let objects = native
         .object_graphs
@@ -148,7 +147,7 @@ pub(crate) fn transfer_design_features(
             .pair(&object.parent, object.owner_entity_id)
             .filter(|(_, record)| Some(record.id.as_str()) == object.owner_record.as_deref())
             .and_then(|(entity, _)| entity.compact_class.as_ref())
-            .and_then(|class| design_v11::classes::read(&class.name))
+            .and_then(|class| crate::classes::read(&class.name))
     };
     let mut transfer = DesignFeatureTransfer::default();
 
@@ -157,15 +156,14 @@ pub(crate) fn transfer_design_features(
         .iter()
         .filter(|object| graph_scope.contains(object.parent.as_str()))
     {
-        let is_plane =
-            class_of(object).is_none_or(|class| design_v11::classes::PLANES.contains(&class));
+        let is_plane = class_of(object).is_none_or(|class| crate::classes::PLANES.contains(&class));
         let definition = reference_plane_record(object, &records).filter(|_| is_plane);
         if let Some(definition) = definition {
             let plane = object
                 .owner_design_object
                 .as_deref()
                 .and_then(|owner| design_objects.get(owner).copied())
-                .filter(|owner| class_of(owner) == Some(design_v11::classes::PLANE))
+                .filter(|owner| class_of(owner) == Some(crate::classes::PLANE))
                 .unwrap_or(object);
             transfer_reference_plane(ctx, &mut transfer, plane, definition)?;
         }
@@ -231,7 +229,7 @@ fn is_admitted_native_reference_plane_class(name: &str) -> bool {
 }
 
 pub(crate) fn principal_plane(class: &str, second: Option<&str>) -> Option<PrincipalPlane> {
-    if class == design_v11::classes::PLANE {
+    if class == crate::classes::PLANE {
         return PrincipalPlane::from_class(second?);
     }
     PrincipalPlane::from_class(class)
@@ -251,7 +249,7 @@ fn is_sketch(
     class: &str,
     second: Option<&str>,
 ) -> bool {
-    use design_v11::classes::{EARLY_SKETCH, SKETCH, SKETCH_SUPPORTS};
+    use crate::classes::{EARLY_SKETCH, SKETCH, SKETCH_SUPPORTS};
     (class == SKETCH && second == Some("Sketch"))
         || (class == EARLY_SKETCH
             && named
@@ -275,7 +273,7 @@ fn is_pattern_copy<'n>(
         else {
             return ControlFlow::Break(None);
         };
-        let is_tool = link.class() == design_v11::classes::GENERATIVE_TOOL
+        let is_tool = link.class() == crate::classes::GENERATIVE_TOOL
             && named
                 .record(graph, owner)
                 .is_some_and(|pattern| pattern.fields().entity("GenerTool") == Some(id));
@@ -292,7 +290,7 @@ fn admit_compact_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     native: &CatiaNative,
     named: &NamedRecords<'_>,
-    graph_scope: &crate::decode::ModelingGraphScope,
+    graph_scope: &crate::object_graph::ModelingGraphScope,
     pairs: &PairedRecords<'_, '_>,
     transfer: &mut DesignFeatureTransfer,
 ) -> Result<(), CodecError> {

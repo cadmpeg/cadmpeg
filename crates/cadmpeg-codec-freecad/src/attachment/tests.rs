@@ -88,3 +88,29 @@ fn assert_support_attachment_and_offset_frame(support: &str) {
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
     assert_valid_document(result.ir());
 }
+
+#[test]
+fn effective_frame_cancels_large_translations_without_overflow() {
+    let frame = |rows| crate::native::frame::FiniteFrame::try_from(rows).expect("rigid frame");
+    let record = crate::native::AttachmentRecord::try_new(
+        "attachment".to_owned(),
+        "object".to_owned(),
+        Vec::new(),
+        None,
+        Some(frame([
+            [0.6, 0.8, 0.0, -1.79e308],
+            [-0.8, 0.6, 0.0, 0.258e308],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])),
+        Some(frame([
+            [1.0, 0.0, 0.0, 1.29e308],
+            [0.0, 1.0, 0.0, 1.29e308],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])),
+    )
+    .expect("the product is finite");
+    let [[_, _, _, x], ..] = record.effective_frame();
+    assert!((x / 1.6e306 - 1.0).abs() < 1.0e-10, "got {x}");
+}

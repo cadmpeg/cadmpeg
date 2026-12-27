@@ -23,6 +23,8 @@ use cadmpeg_ir::CadIr;
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 
+mod occurrences;
+
 /// The placement of `body` where it is a similarity that no two frames state.
 fn stated_in_geometry(body: &Body) -> Option<Transform> {
     body.transform.filter(|transform| {
@@ -30,18 +32,20 @@ fn stated_in_geometry(body: &Body) -> Option<Transform> {
     })
 }
 
-/// `ir` with each body under a scale or a reflection replaced by its image,
-/// and the losses of that.
+/// `ir` with each scaled or mirrored occurrence split into a rigid placement of
+/// a variant definition, each body under a scale or a reflection replaced by
+/// its image, and the losses of that.
 pub(super) fn placed_bodies<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     schema: StepSchema,
 ) -> Result<(Cow<'ir, CadIr>, Vec<LossNote>), CodecError> {
-    let placements = (ir.geometry.bodies.iter())
+    let (split, mut losses) = occurrences::placed_occurrences(ctx, ir, schema)?;
+    let placements = (split.geometry.bodies.iter())
         .filter_map(|body| Some((body.id.clone(), stated_in_geometry(body)?)))
         .collect();
-    let placed = cadmpeg_lower::placed_bodies::placed_bodies(ctx, ir, "step:writer", placements)?;
-    let mut losses = Vec::new();
+    let placed =
+        cadmpeg_lower::placed_bodies::placed_bodies(ctx, &split, "step:writer", placements)?;
     if schema.supports_operator_3d() {
         losses.extend(placed.kept.iter().map(|(body, reason)| {
             StepLossCode::PlacementOperator.note(format!(
@@ -65,7 +69,11 @@ pub(super) fn placed_bodies<'ir>(
             reduced.collect::<Vec<_>>().join(", ")
         )));
     }
-    Ok((placed.document, losses))
+    let document = match placed.document {
+        Cow::Owned(document) => Cow::Owned(document),
+        Cow::Borrowed(_) => split,
+    };
+    Ok((document, losses))
 }
 
 #[cfg(test)]

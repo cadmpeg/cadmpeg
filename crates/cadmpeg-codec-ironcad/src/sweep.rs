@@ -7,6 +7,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::regions::linear_form::Side as AxisSide;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -681,14 +682,13 @@ fn turned(outlines: &[Outline], turn: f64, place: Place) -> Option<Boundary> {
             .iter()
             .flat_map(|outline| outline.sides.iter().flat_map(|side| side.samples))
     };
-    let right = samples().any(|([x, _], _)| x > AGREEMENT_MM);
-    let left = samples().any(|([x, _], _)| x < -AGREEMENT_MM);
+    let axis_side = AxisSide::of_values(samples().map(|([x, _], _)| x), AGREEMENT_MM);
     let sides = || outlines.iter().flat_map(|outline| &outline.sides);
     let ambiguous = outlines
         .iter()
         .filter(|outline| outline.circle.is_none())
         .any(|outline| outline.sides.iter().any(|side| side.bulge >= SEMICIRCLE));
-    if (right && left) || turn <= 0.0 || ambiguous {
+    if axis_side == AxisSide::Both || turn <= 0.0 || ambiguous {
         return None;
     }
     let mut boundary = Boundary::default();
@@ -733,7 +733,11 @@ fn turned(outlines: &[Outline], turn: f64, place: Place) -> Option<Boundary> {
         boundary.arc_middles.push(middle);
     }
     // The profile moves to -z where it lies at a positive x.
-    let ahead = if right { 1.0 } else { -1.0 };
+    let ahead = if axis_side == AxisSide::Positive {
+        1.0
+    } else {
+        -1.0
+    };
     for (angle, side) in [(0.0, -ahead), (turn, ahead)] {
         let (sin, cos) = angle.portable_sin_cos();
         let normal = [-side * sin, 0.0, -side * cos];
@@ -797,16 +801,7 @@ impl KernelFace<'_> {
 
 /// The faces of `topology`, each with its body and its carrier.
 fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace<'_>>)> {
-    let regions: HashMap<_, _> = topology
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect();
-    let shells: HashMap<_, _> = topology
-        .shells
-        .iter()
-        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-        .collect();
+    let owners = topology.body_owners();
     let surfaces: HashMap<_, _> = topology
         .surfaces
         .iter()
@@ -818,7 +813,7 @@ fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace
         .map(|body| (&body.id, body_map(body.transform)))
         .collect();
     let faces = topology.faces.iter().filter_map(|face| {
-        let &body = shells.get(&face.shell)?;
+        let body = owners.of_face(face)?;
         let carrier = surfaces
             .get(&face.surface)
             .and_then(|geometry| match geometry {
@@ -1042,7 +1037,7 @@ impl Boundary {
             });
             samples.collect::<Option<Vec<_>>>()
         };
-        placement.is_proper_rigid().then_some(())?;
+        (placement.rigid_deviation() <= SIMILARITY_TOLERANCE).then_some(())?;
         Some(Self {
             faces: self.faces.iter().map(placed).collect::<Option<_>>()?,
             through: placed(&self.through)?,

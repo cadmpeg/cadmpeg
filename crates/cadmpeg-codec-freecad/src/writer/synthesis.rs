@@ -393,15 +393,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         };
         builder.add_object(name, "App::Part")?;
         origin(&mut builder, name, *index)?;
-        label(
-            &mut builder,
-            name,
-            definition
-                .label
-                .as_deref()
-                .or(definition.source_name.as_deref())
-                .unwrap_or(name),
-        )?;
+        label(&mut builder, name, definition.name().unwrap_or(name))?;
         let children = definition
             .bodies
             .iter()

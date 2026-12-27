@@ -17,10 +17,10 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 
 use super::super::{native_flag, native_integer, native_option, native_text, transfer_parameters};
-use crate::decode::ModelingGraphScope;
 use crate::loss::CatiaLossCode;
 use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::test_support::test_formula::{Field, FormulaStream, Stored};
 use crate::test_support::test_parameters::{inputs, name, text};
 use crate::CatiaCodec;

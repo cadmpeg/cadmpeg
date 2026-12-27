@@ -61,6 +61,7 @@ use cadmpeg_ir::report::{
     check::{Check, Finding, RuleName},
     Severity as FindingSeverity,
 };
+use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::ContainerSummary;
@@ -1486,11 +1487,12 @@ impl CodecBackend for FcstdCodec {
                     .iter()
                     .map(|property| property.id.as_str())
                     .collect::<HashSet<_>>();
+                let mut refer = |text: &str| referenced.extend(property_ids.get(text).copied());
                 for feature in &design.features {
-                    native::collect_named(feature, &property_ids, &mut referenced)?;
+                    string_values(feature, &mut refer)?;
                 }
                 for entity in &design.sketch_entities {
-                    native::collect_named(&entity.source_settings, &property_ids, &mut referenced)?;
+                    string_values(&entity.source_settings, &mut refer)?;
                 }
                 let mut properties = graph
                     .properties

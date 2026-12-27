@@ -5,8 +5,9 @@ use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
-use crate::attribute_table::{self, UnstatableAttributeTable};
 use crate::card::{CardScan, ScannedLine, Section};
+use crate::depth::delivers_native_arenas;
+use crate::parameter::attribute_table::{self, UnstatableAttributeTable};
 
 use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
 use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
@@ -1993,10 +1994,6 @@ where
         values.push(build(entry)?);
     }
     Ok(values)
-}
-
-pub(crate) fn delivers_native_arenas(ctx: &DecodeContext<'_>) -> bool {
-    ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry
 }
 
 fn native_cards<'a>(scan: &'a CardScan<'_>) -> Vec<NativeCard<'a>> {

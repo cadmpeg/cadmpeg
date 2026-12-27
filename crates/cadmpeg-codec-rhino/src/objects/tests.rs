@@ -622,7 +622,7 @@ fn an_object_record_with_a_null_class_wrapper_is_an_empty_object() {
     body.extend(short_chunk(archive, 0x8200_007f, 0));
     let bytes = crc_chunk(archive, 0x2000_8070, &body);
     let chunk = crate::chunks::chunk_at(&bytes, 0, bytes.len(), archive, false).expect("record");
-    let record = crate::container::Record::long(chunk.typecode, chunk.range(), chunk.body());
+    let record = crate::records::Record::long(chunk.typecode, chunk.range(), chunk.body());
 
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(

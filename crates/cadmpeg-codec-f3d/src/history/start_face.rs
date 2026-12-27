@@ -3,7 +3,7 @@
 //! member selects none and the stored states show one
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
-use std::collections::HashSet;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -29,7 +29,7 @@ struct Travel {
 
 struct Change<'a> {
     before: &'a AsmHistoricalTopology,
-    changed: HashSet<i64>,
+    changed: FastSet<i64>,
     caps: Vec<&'a AsmHistoricalPlane>,
     linear_tolerance: f64,
     angular_tolerance: f64,

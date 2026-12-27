@@ -15,14 +15,14 @@ use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::CadIr;
 
-use super::classes;
-use super::history::member_feature_id;
 use super::producers::Producer;
 use super::StaleRecords;
+use crate::classes;
 use crate::ids::neutral_history_id;
 use crate::native::feature_tree::{
     part_root, CatiaFeatureContainer, CatiaFeatureMember, CatiaSegmentValue,
 };
+use crate::native::member_feature_id;
 
 const PATTERN_CLASSES: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
 
@@ -350,7 +350,7 @@ fn name_stored(
         }
     }
     for state in current {
-        if let Position::After(Member::Feature(feature)) = &state.at {
+        if let Some(feature) = state.at.feature() {
             if let Some(bodies) = named.get_mut(feature) {
                 bodies.retain(|body| state.bodies.contains(body));
             }
@@ -826,9 +826,10 @@ mod tests {
     use super::{entity_of, result_out_feature, CadIr, FeatureOperation, Member, Position};
     use crate::native::feature_tree::{
         CatiaCompactSegment, CatiaFeatureContainer, CatiaFeatureMember, CatiaFeatureReference,
-        CatiaFeatureTarget, CatiaFieldToken, CatiaSegmentValue,
+        CatiaFeatureTarget, CatiaSegmentValue,
     };
     use crate::native::CatiaDesignClass;
+    use crate::wire::tokens::CatiaFieldToken;
 
     fn class(name: &str) -> CatiaDesignClass {
         CatiaDesignClass {
@@ -911,7 +912,7 @@ mod tests {
     }
 
     fn feature_id_of(entity: u32) -> cadmpeg_ir::design::ids::FeatureId {
-        super::super::history::member_feature_id(1, entity).expect("feature identity")
+        crate::native::member_feature_id(1, entity).expect("feature identity")
     }
 
     fn native_container(
@@ -1194,13 +1195,7 @@ mod tests {
     }
 
     fn entity_of_position(at: &Position) -> u32 {
-        match at {
-            Position::After(Member::Feature(feature)) => entity_of(feature.as_str()),
-            Position::After(Member::Container(container)) | Position::Start(container) => {
-                entity_of(container.as_str())
-            }
-        }
-        .expect("an entity")
+        entity_of(at.id()).expect("an entity")
     }
 
     fn stored_part(listed: &[(u32, &str)]) -> CadIr {
