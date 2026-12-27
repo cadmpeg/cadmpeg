@@ -452,7 +452,8 @@ impl<'a> Records<'a> {
                     (1.0, proc_surf.record_bounds())
                 } else if let Some(pi) = updated.parameter_interval() {
                     let scaled =
-                        FiniteVector::new(pi.get().map(|end| end * d_scale)).ok_or_else(|| {
+                        IncreasingParameterInterval::new(pi.endpoints().map(|end| end * d_scale))
+                            .ok_or_else(|| {
                             format!(
                                 "surface '{surface_id}' has a non-finite placed extrusion interval"
                             )

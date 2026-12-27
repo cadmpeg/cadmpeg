@@ -16,6 +16,7 @@ use cadmpeg_ir::Annotations;
 use super::{V1AnnotationPayload, V1Plane, V1String};
 use crate::annotations::{V2AnnotationPayload, V2Text};
 use crate::chunks::{Chunk, FramingError};
+use crate::container::framing_error;
 use crate::dimensions::{self, V2Annotation, V2Family};
 use crate::loss::RhinoLossCode;
 use crate::settings::{scaled_coordinate, CoordinateLane, MillimeterScale, Plane};
@@ -43,7 +44,7 @@ pub(super) fn transfer(
     scale: MillimeterScale,
 ) -> Result<Vec<LossNote>, CodecError> {
     let offset = chunk.header_start;
-    let Some(shown) = shown(payload, scale, offset).map_err(refusal)? else {
+    let Some(shown) = shown(payload, scale, offset).map_err(framing_error)? else {
         return Ok(Vec::new());
     };
     match shown {
@@ -63,8 +64,8 @@ pub(super) fn transfer(
                 .collect())
         }
         Shown::Dimension(annotation, family) => {
-            let dimension =
-                dimensions::v2_dimension(annotation, family, chunk.range()).map_err(refusal)?;
+            let dimension = dimensions::v2_dimension(annotation, family, chunk.range())
+                .map_err(framing_error)?;
             let layouts = Layouts::without_pages();
             let projected = dimensions::project(
                 ctx,
@@ -98,13 +99,6 @@ pub(super) fn transfer(
                 .map(|(code, what)| unstated(code, offset, what))
                 .collect())
         }
-    }
-}
-
-fn refusal(error: FramingError) -> CodecError {
-    match error {
-        FramingError::Resource(limit) => CodecError::ResourceLimit(limit),
-        other => super::malformed(&other),
     }
 }
 

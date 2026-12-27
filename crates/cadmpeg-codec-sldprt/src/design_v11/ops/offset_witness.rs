@@ -97,10 +97,7 @@ fn one_height(heights: &[Option<f64>]) -> Option<f64> {
 }
 
 fn height(reader: &Reader<'_>, face: &FaceId, travel: UnitVector3) -> Option<f64> {
-    let context = reader.context;
-    let face = context.faces.iter().find(|row| &row.id == face)?;
-    let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
-    across(&surface.geometry, travel)
+    across(&reader.context.surface_of(face)?.geometry, travel)
 }
 
 fn across(geometry: &SurfaceGeometry, travel: UnitVector3) -> Option<f64> {

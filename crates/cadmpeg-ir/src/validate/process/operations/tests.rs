@@ -640,21 +640,13 @@ fn a_tool_axis_control_picks_entities_of_its_kind() {
     let picking = |kind: NameKind| {
         let mut selection = workpiece_selection(Some(0));
         selection.selection.picks = Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::Entity(TopoName::Generated {
-                    kind,
-                    feature: design::feature("extrude"),
-                    role: None,
-                    generator: None,
-                    index: Some(1),
-                }),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
+            Members::new(vec![Picked::new(PickTarget::Entity(TopoName::Generated {
+                kind,
+                feature: design::feature("extrude"),
+                role: None,
+                generator: None,
+                index: Some(1),
+            }))])
             .unwrap(),
         );
         selection

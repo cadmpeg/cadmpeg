@@ -84,17 +84,9 @@ fn links_hold(
         .scalar_owners()
         .iter()
         .all(|(reference, kind)| {
-            let mut matching_owners = owners.iter().filter(|owner| {
-                design_stream(owner.id()) == stream
-                    && owner.record_index() == reference.value
-                    && owner.scope_record_index() == scope.record_index
-            });
-            let Some(owner) = matching_owners.next() else {
+            let Some(owner) = scope.sole_owner_at(reference.value, owners) else {
                 return false;
             };
-            if matching_owners.next().is_some() {
-                return false;
-            }
             let mut matching_parameters = parameters.iter().filter(|parameter| {
                 design_stream(&parameter.id) == stream
                     && parameter.record_index == owner.parameter_record_index()
