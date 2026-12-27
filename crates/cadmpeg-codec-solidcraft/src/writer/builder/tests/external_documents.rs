@@ -44,11 +44,8 @@ fn state_current(ir: CadIr) -> CadIr {
 
 fn state_after(mut ir: CadIr, feature: FeatureId, status: EvaluationStatus) -> CadIr {
     ir.design.scopes[0].current = vec![CurrentState {
-        at: Position::After(Member::Feature(feature)),
         bodies: ir.model.product_definitions[0].bodies.clone(),
-        poses: BTreeMap::new(),
-        status,
-        native_ref: None,
+        ..CurrentState::new(Position::After(Member::Feature(feature)), status)
     }];
     ir
 }
