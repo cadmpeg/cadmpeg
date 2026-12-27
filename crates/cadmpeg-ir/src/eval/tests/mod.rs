@@ -1771,26 +1771,19 @@ fn revolution_surface_maps_a_normalized_line_domain_to_its_distance_carrier() {
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex_id.clone(),
-            point: start_point_id,
-            tolerance: None,
-        },
-        Vertex {
-            id: end_vertex_id.clone(),
-            point: end_point_id,
-            tolerance: None,
-        },
+        Vertex::new(start_vertex_id.clone(), start_point_id),
+        Vertex::new(end_vertex_id.clone(), end_point_id),
     ]);
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:entity#normalized-profile-edge").expect("valid identity"),
-        carrier: crate::topology::EdgeCarrier::new(Some(directrix_id.clone()), Some([0.0, 10.0]))
-            .unwrap(),
         ends: Some(crate::topology::EdgeEnds::new(
             start_vertex_id,
             end_vertex_id,
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:entity#normalized-profile-edge").expect("valid identity"),
+            crate::topology::EdgeCarrier::new(Some(directrix_id.clone()), Some([0.0, 10.0]))
+                .unwrap(),
+        )
     });
     ir.geometry.surfaces.push(bare_surface(
         surface_id.clone(),
@@ -1938,21 +1931,12 @@ fn bare_surface(
     id: crate::ids::SurfaceId,
     geometry: crate::geometry::SurfaceGeometry,
 ) -> crate::geometry::Surface {
-    crate::geometry::Surface {
-        id,
-        geometry,
-        source_object: None,
-    }
+    crate::geometry::Surface::new(id, geometry)
 }
 
 fn bare_curve(
     id: crate::ids::CurveId,
     geometry: crate::geometry::CurveGeometry,
 ) -> crate::geometry::Curve {
-    crate::geometry::Curve {
-        parameter_range: None,
-        id,
-        geometry,
-        source_object: None,
-    }
+    crate::geometry::Curve::new(id, geometry)
 }

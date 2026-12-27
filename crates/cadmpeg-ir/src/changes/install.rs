@@ -138,9 +138,10 @@ impl CadIr {
                 .find(|entry| entry.occurrence == occurrence)
             {
                 Some(entry) => push_missing(&mut entry.bodies, bodies),
-                None => definition
-                    .instance_bodies
-                    .push(InstanceBodies { occurrence, bodies }),
+                None => definition.instance_bodies.push(InstanceBodies {
+                    bodies,
+                    ..InstanceBodies::new(occurrence)
+                }),
             }
         }
         upsert(&mut self.geometry, state.records.into_owned());

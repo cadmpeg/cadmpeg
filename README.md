@@ -104,6 +104,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [CATIA V5 `.CATPart`](docs/format-support.md#catia-v5-catpart)                                                        | L3    | Model          | No    |
 | [Creo View `.pvz`](docs/format-support.md#creo-view-pvz)                                                              | L3    | Model          | No    |
 | [IronCAD `.ics`](docs/format-support.md#ironcad-ics)                                                                  | L3    | Model          | No    |
+| [Open CASCADE BRep `.brep` and `.brp`](docs/format-support.md#open-cascade-brep-brep-and-brp)                         | L3    | Model          | No    |
 | [Rhino `.3dm`](docs/format-support.md#rhino-3dm)                                                                      | L3    | Model          | Yes   |
 | [Siemens NX `.prt`](docs/format-support.md#siemens-nx-prt)                                                            | L3    | Model          | No    |
 | [OpenUSD layers](docs/format-support.md#openusd-layers)                                                               | L2    | Geometry       | Yes   |
