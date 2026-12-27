@@ -142,52 +142,27 @@ pub(super) fn straight_parameter_scale(rec: &Record) -> f64 {
 /// toward the tube center.
 /// `Su × Sv` of a negative-radius sphere already points toward its center.
 pub fn decode_surface(rec: &Record) -> Option<(SolvedSurfaceGeometry, bool)> {
-    let carrier = collect_carrier(rec);
-    let origin = carrier.first_position()?;
-    let vectors = carrier.vectors();
-    let doubles = carrier.doubles();
-    let &[first, second] = vectors else {
-        return None;
-    };
-    match rec.head() {
-        "plane" => Some((analytic::plane(origin, first, second)?, false)),
-        "cone" => {
-            let ratio = *doubles.first().unwrap_or(&1.0);
-            let sine = *doubles.get(1).unwrap_or(&0.0);
-            let cosine = *doubles.get(2).unwrap_or(&1.0);
-            Some((
-                analytic::cone(origin, first, second, ratio, [sine, cosine])?,
-                cosine < 0.0,
-            ))
-        }
-        "sphere" => Some((
-            analytic::sphere(origin, second, first, *doubles.first()?)?,
-            false,
-        )),
-        "torus" => {
-            let [major_radius, minor_radius] = [*doubles.first()?, *doubles.get(1)?];
-            Some((
-                analytic::torus(origin, first, second, major_radius, minor_radius)?,
-                (minor_radius < 0.0)
-                    != (major_radius < 0.0 && major_radius.abs() < minor_radius.abs()),
-            ))
-        }
-        _ => None,
-    }
+    let start = rec
+        .tokens
+        .iter()
+        .position(|token| matches!(token, Token::Position(_)))?;
+    let mut cur = crate::nurbs::toks::Cur::at(&rec.tokens, start);
+    let (surface, inward, _) =
+        crate::nurbs::proc_curve::parse_analytic_surface(rec.head(), &mut cur, false)?;
+    Some((surface, inward))
+}
+
+fn ref_after_optional_long(record: &Record, slot: usize) -> Option<i64> {
+    let shift = usize::from(matches!(record.chunk(slot), Some(Token::Long(_))));
+    record.ref_at(slot + shift)
 }
 
 pub(super) fn vertex_point_ref(record: &Record) -> Option<i64> {
-    match record.chunk(4) {
-        Some(Token::Long(_)) => record.ref_at(5),
-        _ => record.ref_at(4),
-    }
+    ref_after_optional_long(record, 4)
 }
 
 pub(crate) fn coedge_pcurve_ref(record: &Record) -> Option<i64> {
-    match record.chunk(9) {
-        Some(Token::Long(_)) => record.ref_at(10),
-        _ => record.ref_at(9),
-    }
+    ref_after_optional_long(record, 9)
 }
 
 pub(super) fn is_edge_record(record: &Record) -> bool {
@@ -440,13 +415,17 @@ pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
     Some((record.ref_at(8)?, sense_at(record, 9)))
 }
 
+pub(super) fn curve_use_flag(sense: Sense) -> u8 {
+    match sense {
+        Sense::Forward => 1,
+        Sense::Reversed => 2,
+    }
+}
+
 pub(crate) fn curve_senses(records: &[Record]) -> crate::fast_hash::FastMap<i64, u8> {
     let mut senses = crate::fast_hash::FastMap::default();
     for (index, sense) in records.iter().filter_map(edge_curve_sense) {
-        *senses.entry(index).or_insert(0u8) |= match sense {
-            Sense::Forward => 1,
-            Sense::Reversed => 2,
-        };
+        *senses.entry(index).or_insert(0u8) |= curve_use_flag(sense);
     }
     senses
 }

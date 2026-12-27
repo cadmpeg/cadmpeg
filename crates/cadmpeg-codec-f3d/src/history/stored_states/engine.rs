@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use cadmpeg_asm::brep::carriers::StreamCarriers;
 use cadmpeg_asm::brep::incremental::{
-    decode_whole_state_local, ArenaKind, AsmIncrementalEngine, AsmRewindCheckpoint, AsmSlotChange,
+    decode_whole_local, ArenaKind, AsmIncrementalEngine, AsmRewindCheckpoint, AsmSlotChange,
     AsmStepError, AsmStepInput, AsmStepOutput, OrderKey, SlotRecord, WaveExecutionOutput,
-    WaveStepInput,
+    WaveStepInput, WholeDecodeMode,
 };
 use cadmpeg_asm::brep::LocalAsmBrep;
 use cadmpeg_asm::history::{
@@ -664,7 +664,7 @@ impl F3dIncrementalDecoder {
                 self.unapplied.clear();
             }
         }
-        let local = decode_whole_state_local(
+        let local = decode_whole_local(
             ctx,
             table,
             source.bytes,
@@ -672,6 +672,7 @@ impl F3dIncrementalDecoder {
             None,
             source.stream,
             cadmpeg_f3d_native::ids::ID_FORMAT,
+            WholeDecodeMode::State,
         )?;
         crate::brep::check_links(&local.as_brep().attributes)?;
         Ok(UnitDecodeResult::WholeLocal(Box::new(local)))

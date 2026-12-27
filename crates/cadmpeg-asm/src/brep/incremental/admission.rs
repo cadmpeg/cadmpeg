@@ -719,37 +719,17 @@ impl PassthroughUnknownTracker {
         minter: &ScopeMinter,
     ) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
         let triggers = self.triggers_of(slot);
-        let old = self.passthrough_entries.get(slot).cloned();
-        let Some(rec) = record.filter(|_| triggers.any()) else {
-            if let Some(prev) = self.passthrough_entries.remove(slot) {
-                self.trace_totals.remove_retained_bytes(prev.retained_bytes);
-                return Ok((Some(prev.order_key), None));
-            }
-            return Ok((None, None));
-        };
-        let span = rec.bytes_in(bytes)?;
-        let retained = ctx.retained_copy(span, "retain ASM unknown record")?;
-        let retained_bytes = u64_from_index(span.len());
-        let id = minter.unknown_record_id(rec)?;
-        let unknown = Arc::new(UnknownRecord::retained(
-            id,
-            u64_from_index(rec.offset),
-            retained,
-            Vec::new(),
-        ));
-        let order_key = OrderKey::new(OrderPass::Unknowns, slot, 0);
-        let entry = Arc::new(TrackedUnknownEntry {
-            order_key,
-            record: unknown,
-            retained_bytes,
+        sync_tracked_entry(
+            &mut self.passthrough_entries,
+            &mut self.trace_totals,
+            ctx,
+            OrderPass::Unknowns,
+            slot,
+            record.filter(|_| triggers.any()),
             triggers,
-        });
-        if let Some(prev) = old {
-            self.trace_totals.remove_retained_bytes(prev.retained_bytes);
-        }
-        self.trace_totals.add_retained_bytes(retained_bytes);
-        self.passthrough_entries.insert(slot, Arc::clone(&entry));
-        Ok((Some(order_key), Some(entry)))
+            bytes,
+            minter,
+        )
     }
 
     /// Synchronize the independent `Pass::Shells` retained entry for `shell_slot`.
@@ -761,37 +741,17 @@ impl PassthroughUnknownTracker {
         bytes: &[u8],
         minter: &ScopeMinter,
     ) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
-        let old = self.shell_entries.get(shell_slot).cloned();
-        let Some(rec) = retain_record else {
-            if let Some(prev) = self.shell_entries.remove(shell_slot) {
-                self.trace_totals.remove_retained_bytes(prev.retained_bytes);
-                return Ok((Some(prev.order_key), None));
-            }
-            return Ok((None, None));
-        };
-        let span = rec.bytes_in(bytes)?;
-        let retained = ctx.retained_copy(span, "retain ASM unknown record")?;
-        let retained_bytes = u64_from_index(span.len());
-        let id = minter.unknown_record_id(rec)?;
-        let unknown = Arc::new(UnknownRecord::retained(
-            id,
-            u64_from_index(rec.offset),
-            retained,
-            Vec::new(),
-        ));
-        let order_key = OrderKey::new(OrderPass::Shells, shell_slot, 0);
-        let entry = Arc::new(TrackedUnknownEntry {
-            order_key,
-            record: unknown,
-            retained_bytes,
-            triggers: PassthroughTriggerMask(0),
-        });
-        if let Some(prev) = old {
-            self.trace_totals.remove_retained_bytes(prev.retained_bytes);
-        }
-        self.trace_totals.add_retained_bytes(retained_bytes);
-        self.shell_entries.insert(shell_slot, Arc::clone(&entry));
-        Ok((Some(order_key), Some(entry)))
+        sync_tracked_entry(
+            &mut self.shell_entries,
+            &mut self.trace_totals,
+            ctx,
+            OrderPass::Shells,
+            shell_slot,
+            retain_record,
+            PassthroughTriggerMask(0),
+            bytes,
+            minter,
+        )
     }
 
     /// Retained `Pass::Unknowns` entry for `slot`, if any.
@@ -833,4 +793,49 @@ impl PassthroughUnknownTracker {
     pub fn shell_entries(&self) -> impl Iterator<Item = (i64, &Arc<TrackedUnknownEntry>)> {
         self.shell_entries.iter()
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_tracked_entry(
+    entries: &mut SlotPagedMap<Arc<TrackedUnknownEntry>>,
+    trace_totals: &mut AdditiveTraceTotals,
+    ctx: &DecodeContext<'_>,
+    pass: OrderPass,
+    slot: i64,
+    retain_record: Option<&Record>,
+    triggers: PassthroughTriggerMask,
+    bytes: &[u8],
+    minter: &ScopeMinter,
+) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
+    let old = entries.get(slot).cloned();
+    let Some(rec) = retain_record else {
+        if let Some(prev) = entries.remove(slot) {
+            trace_totals.remove_retained_bytes(prev.retained_bytes);
+            return Ok((Some(prev.order_key), None));
+        }
+        return Ok((None, None));
+    };
+    let span = rec.bytes_in(bytes)?;
+    let retained = ctx.retained_copy(span, "retain ASM unknown record")?;
+    let retained_bytes = u64_from_index(span.len());
+    let id = minter.unknown_record_id(rec)?;
+    let unknown = Arc::new(UnknownRecord::retained(
+        id,
+        u64_from_index(rec.offset),
+        retained,
+        Vec::new(),
+    ));
+    let order_key = OrderKey::new(pass, slot, 0);
+    let entry = Arc::new(TrackedUnknownEntry {
+        order_key,
+        record: unknown,
+        retained_bytes,
+        triggers,
+    });
+    if let Some(prev) = old {
+        trace_totals.remove_retained_bytes(prev.retained_bytes);
+    }
+    trace_totals.add_retained_bytes(retained_bytes);
+    entries.insert(slot, Arc::clone(&entry));
+    Ok((Some(order_key), Some(entry)))
 }

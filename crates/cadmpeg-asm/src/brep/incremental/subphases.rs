@@ -10,9 +10,6 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
-use cadmpeg_ir::eval::end_order::EndOrder;
-use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -49,7 +46,7 @@ use crate::brep::entity;
 use crate::brep::geometry::{
     coedge_pcurve_ref, decode_curve, decode_surface, pcurve_metadata, sense_at, vertex_point_ref,
 };
-use crate::brep::line_pcurves::{line_of, same_values, EVALUATION_ROUNDING};
+use crate::brep::line_pcurves::{line_of, same_values, verify_restated_pcurve_range};
 use crate::brep::records::BodyNativeKey;
 use crate::brep::topology::intcurve_recovery::EdgeUseContext;
 use crate::brep::{
@@ -145,6 +142,37 @@ pub(crate) struct SurfaceUnitResult {
     pub(crate) trace: DecodeTrace,
 }
 
+fn run_with_local_trace<T>(
+    ctx: &DecodeContext<'_>,
+    run: impl FnOnce(&DecodeContext<'_>) -> Result<T, CodecError>,
+    set_trace: impl FnOnce(&mut T, DecodeTrace),
+) -> Result<T, CodecError> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let local = ctx.checkpoint().resume(&arena);
+    let mut result = run(&local)?;
+    set_trace(&mut result, local.take_trace());
+    Ok(result)
+}
+
+fn read_entity_color_and_name(
+    ctx: &DecodeContext<'_>,
+    graph: &LiveSlotGraph,
+    record: &Record,
+) -> Result<(Option<Color>, Option<String>, u64), CodecError> {
+    let color = attribute_chain_color_carrier(record, |idx| graph.record(idx))
+        .map(|(_, decoded)| decoded.color);
+    let (name, name_retained_bytes) =
+        match attribute_chain_name_with(record, |idx| graph.record(idx)) {
+            Some(text) => {
+                let len = u64_from_index(text.len());
+                ctx.retain_bytes(len, "ASM attribute name")?;
+                (Some(text.to_owned()), len)
+            }
+            None => (None, 0),
+        };
+    Ok((color, name, name_retained_bytes))
+}
+
 pub(super) fn compute_surface_unit(
     ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
@@ -153,11 +181,11 @@ pub(super) fn compute_surface_unit(
     shared: Option<&StreamCarriers<'_>>,
     minter: &ScopeMinter,
 ) -> Result<SurfaceUnitResult, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let result = compute_surface_unit_inner(&local, graph, slot, token_table, shared, minter)?;
-    let trace = local.take_trace();
-    Ok(SurfaceUnitResult { trace, ..result })
+    run_with_local_trace(
+        ctx,
+        |local| compute_surface_unit_inner(local, graph, slot, token_table, shared, minter),
+        |result, trace| result.trace = trace,
+    )
 }
 
 fn compute_surface_unit_inner(
@@ -308,11 +336,11 @@ pub(super) fn compute_raw_pcurve_unit(
     shared: Option<&StreamCarriers<'_>>,
     minter: &ScopeMinter,
 ) -> Result<RawPcurveUnitResult, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let res = compute_raw_pcurve_unit_inner(&local, graph, pc_slot, token_table, shared, minter)?;
-    let trace = local.take_trace();
-    Ok(RawPcurveUnitResult { trace, ..res })
+    run_with_local_trace(
+        ctx,
+        |local| compute_raw_pcurve_unit_inner(local, graph, pc_slot, token_table, shared, minter),
+        |result, trace| result.trace = trace,
+    )
 }
 
 fn compute_raw_pcurve_unit_inner(
@@ -471,18 +499,20 @@ pub(super) fn compute_curve_unit<'s>(
     surface_lookup: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
     pcurve_lookup: impl Fn(i64) -> Option<&'s PcurveNurbs>,
 ) -> Result<CurveUnitResult, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let res = compute_curve_unit_inner(
-        &local,
-        graph,
-        cv_slot,
-        decodes,
-        surface_lookup,
-        pcurve_lookup,
-    )?;
-    let trace = local.take_trace();
-    Ok(CurveUnitResult { trace, ..res })
+    run_with_local_trace(
+        ctx,
+        |local| {
+            compute_curve_unit_inner(
+                local,
+                graph,
+                cv_slot,
+                decodes,
+                surface_lookup,
+                pcurve_lookup,
+            )
+        },
+        |result, trace| result.trace = trace,
+    )
 }
 
 fn compute_curve_unit_inner<'s>(
@@ -1092,16 +1122,7 @@ pub(super) fn compute_face_unit(
         )
     });
 
-    let color =
-        attribute_chain_color_carrier(r, |idx| graph.record(idx)).map(|(_, decoded)| decoded.color);
-    let (name, name_retained_bytes) = match attribute_chain_name_with(r, |idx| graph.record(idx)) {
-        Some(text) => {
-            let len = u64_from_index(text.len());
-            ctx.retain_bytes(len, "ASM attribute name")?;
-            (Some(text.to_owned()), len)
-        }
-        None => (None, 0),
-    };
+    let (color, name, name_retained_bytes) = read_entity_color_and_name(ctx, graph, r)?;
     let shell_index = graph
         .subshell_ancestor_shells
         .get(owner)
@@ -1301,16 +1322,7 @@ pub(super) fn compute_body_unit(
         .ref_at(5)
         .and_then(|tr| graph.record(tr))
         .and_then(decode_transform);
-    let color =
-        attribute_chain_color_carrier(r, |idx| graph.record(idx)).map(|(_, decoded)| decoded.color);
-    let (name, name_retained_bytes) = match attribute_chain_name_with(r, |idx| graph.record(idx)) {
-        Some(text) => {
-            let len = u64_from_index(text.len());
-            ctx.retain_bytes(len, "ASM attribute name")?;
-            (Some(text.to_owned()), len)
-        }
-        None => (None, 0),
-    };
+    let (color, name, name_retained_bytes) = read_entity_color_and_name(ctx, graph, r)?;
 
     let body = Arc::new(Body {
         transform,
@@ -1357,12 +1369,13 @@ pub(super) fn compute_pcurve_restate(
     resabs: Option<PositiveLength>,
     lookups: &impl PcurveRestateLookup,
 ) -> Result<PcurveRestateOutput, CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let local = ctx.checkpoint().resume(&arena);
-    let out =
-        compute_pcurve_restate_inner(&local, raw_pcurve, referencing_coedges, resabs, lookups)?;
-    let trace = local.take_trace();
-    Ok(PcurveRestateOutput { trace, ..out })
+    run_with_local_trace(
+        ctx,
+        |local| {
+            compute_pcurve_restate_inner(local, raw_pcurve, referencing_coedges, resabs, lookups)
+        },
+        |result, trace| result.trace = trace,
+    )
 }
 
 fn compute_pcurve_restate_inner(
@@ -1505,46 +1518,19 @@ fn compute_pcurve_restate_inner(
         let start = start_pt.position().get();
         let end = end_pt.position().get();
 
-        let image = |parameter: f64| -> Result<Option<Point3>, CodecError> {
-            let uv = match pcurve_uv(ctx, &raw_pcurve.geometry, parameter) {
-                Ok(uv) => uv.get(),
-                Err(EvaluationFailure::ResourceLimit(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit))
-                }
-                Err(_) => return Ok(None),
-            };
-            match surface_point(ctx, &surface.geometry, uv.u, uv.v) {
-                Ok(pt) => Ok(Some(pt.get())),
-                Err(EvaluationFailure::ResourceLimit(limit)) => {
-                    Err(CodecError::ResourceLimit(limit))
-                }
-                Err(_) => Ok(None),
-            }
-        };
-        let order =
-            |range: [f64; 2], base: f64, rounding: f64| -> Result<Option<EndOrder>, CodecError> {
-                let (Some(a), Some(b)) = (image(range[0])?, image(range[1])?) else {
-                    return Ok(None);
-                };
-                let meets = |img: Point3, vertex: Point3| {
-                    let magnitude = [img.x, img.y, img.z, vertex.x, vertex.y, vertex.z]
-                        .into_iter()
-                        .fold(0.0_f64, |largest, value| largest.max(value.abs()));
-                    Point3::distance(img, vertex) <= base + rounding * magnitude
-                };
-                Ok(EndOrder::of(
-                    meets(a, start) && meets(b, end),
-                    meets(a, end) && meets(b, start),
-                ))
-            };
-
-        if order(held, held_base, EVALUATION_ROUNDING)?.is_some() {
+        let Some(range) = verify_restated_pcurve_range(
+            ctx,
+            &raw_pcurve.geometry,
+            &surface.geometry,
+            start,
+            end,
+            held,
+            [first, last],
+            held_base,
+            stated_base,
+        )?
+        else {
             continue;
-        }
-        let range = match order([first, last], stated_base, 0.0)?.and_then(EndOrder::sense) {
-            Some(Sense::Forward) => [first, last],
-            Some(Sense::Reversed) => [last, first],
-            None => continue,
         };
         let directed = DirectedParameterRange::new(range).map_err(CodecError::malformed)?;
         let mut updated_coedge = (**raw_coedge).clone();

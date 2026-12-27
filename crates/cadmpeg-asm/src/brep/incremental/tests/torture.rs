@@ -873,8 +873,8 @@ fn t9_coedge_sense_flip_and_loopless_double_sided_sphere_purpose_unit_vs_state()
         .expect("whole unit decode");
     assert_eq!(out_whole.to_asm_brep().bodies[0].kind, BodyKind::Solid);
 
-    // `decode_whole_unit_local` -> `Solid`; `decode_whole_state_local` -> `Sheet`!
-    let unit_local = decode_whole_unit_local(
+    // `WholeDecodeMode::Unit` -> `Solid`; `WholeDecodeMode::State` -> `Sheet`!
+    let unit_local = decode_whole_local(
         &ctx,
         &sphere_recs,
         &bytes,
@@ -882,11 +882,12 @@ fn t9_coedge_sense_flip_and_loopless_double_sided_sphere_purpose_unit_vs_state()
         None,
         "t9",
         FORMAT,
+        WholeDecodeMode::Unit,
     )
     .expect("unit local");
     assert_eq!(unit_local.as_brep().bodies[0].kind, BodyKind::Solid);
 
-    let state_local = decode_whole_state_local(
+    let state_local = decode_whole_local(
         &ctx,
         &sphere_recs,
         &bytes,
@@ -894,6 +895,7 @@ fn t9_coedge_sense_flip_and_loopless_double_sided_sphere_purpose_unit_vs_state()
         None,
         "t9",
         FORMAT,
+        WholeDecodeMode::State,
     )
     .expect("state local");
     assert_eq!(state_local.as_brep().bodies[0].kind, BodyKind::Sheet);

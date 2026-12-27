@@ -1176,7 +1176,7 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
     let bytes = [0_u8; 16];
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
-    let whole = decode_whole_unit_local(
+    let whole = decode_whole_local(
         &ctx,
         &records,
         &bytes,
@@ -1184,6 +1184,7 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
         None,
         "unit_slim",
         FORMAT,
+        WholeDecodeMode::Unit,
     )
     .unwrap();
     let mut engine = AsmIncrementalEngine::new(FORMAT, None);

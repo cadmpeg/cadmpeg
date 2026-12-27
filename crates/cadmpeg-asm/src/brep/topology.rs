@@ -795,9 +795,9 @@ pub(super) fn classify_edge_curve_senses_dense(
         if !reach.has(c_pos, R_CURVE) {
             continue;
         }
-        let flag = match sense_at(edge, 9) {
-            Sense::Reversed => R_CURVE_REVERSED_USE,
-            Sense::Forward => R_CURVE_FORWARD_USE,
+        let flag = match super::geometry::curve_use_flag(sense_at(edge, 9)) {
+            2 => R_CURVE_REVERSED_USE,
+            _ => R_CURVE_FORWARD_USE,
         };
         reach.insert(c_pos, flag);
     }
