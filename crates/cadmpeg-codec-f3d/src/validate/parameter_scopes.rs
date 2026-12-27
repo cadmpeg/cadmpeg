@@ -1131,10 +1131,16 @@ pub(super) fn validate_parameter_scopes(
                                 .take(2)
                                 .eq(limit_reference_indices.iter())
                     })
-                } else if wide_family {
+                } else if let Some(start) = match operand_frame_variant {
+                    Some(variant) if variant.is_wide_family() => Some(0),
+                    Some(design::assembly::AssemblyOperandFrameVariant::LegacyClass388) => Some(4),
+                    Some(design::assembly::AssemblyOperandFrameVariant::LegacyClass383) => Some(8),
+                    _ => None,
+                } {
                     scope
                         .reference_members()
                         .values()
+                        .skip(start)
                         .take(alignment.owners.len())
                         .eq(alignment.owners.iter().map(|owner| &owner.value))
                 } else if variable_reference {

@@ -75,3 +75,25 @@ fn a_placement_that_differs_in_its_last_bit_keeps_the_direct_transform_once() {
         [Some(nudged())]
     );
 }
+
+#[test]
+fn two_matching_insert_references_return_ambiguous() {
+    let carrier = compact_carrier(2, TRANSFORM);
+    let carrier_length = carrier.len();
+    let (untyped, untyped_scope, _) = fixture(&carrier, 57, SHIFTED_MATRIX);
+    let (construction, _) = tail_form(&untyped, &untyped_scope).expect("tail form");
+    let document = super::document_with_placement(ROLE, untyped[..carrier_length].to_vec());
+    let decoded = crate::F3dCodec
+        .decode(
+            &mut std::io::Cursor::new(document),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut references = f3d_native(decoded.ir()).xref_references;
+    references.push(references[0].clone());
+    let stream = &references[0].placement_source.as_ref().unwrap().stream;
+    assert!(matches!(
+        component_insert_reference(&references, stream, &construction),
+        super::super::InsertReferenceMatch::Ambiguous
+    ));
+}

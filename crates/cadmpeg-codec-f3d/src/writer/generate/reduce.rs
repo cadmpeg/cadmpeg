@@ -1436,7 +1436,14 @@ impl<'a> Reduction<'a> {
     }
 
     fn drop_unwritable_pcurves(&mut self) {
-        let unwritable = super::smbh::unwritable_pcurves(&self.ir.geometry);
+        let native = self
+            .ir
+            .native
+            .own(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec))
+            .and_then(|namespace| {
+                cadmpeg_f3d_native::native::F3dNative::load_inner(self.ctx, namespace).ok()
+            });
+        let unwritable = super::smbh::unwritable_pcurves(&self.ir.geometry, native.as_ref());
         if unwritable.is_empty() {
             return;
         }
@@ -2769,5 +2776,140 @@ mod tests {
             .count();
             assert_eq!(lists, 1, "{arena}");
         }
+    }
+
+    #[test]
+    fn restore_sketch_shapes_restores_only_unwritten_sketch_wires() {
+        use super::{Reduction, SketchShapes};
+        use cadmpeg_ir::codec::write::MissingStateForm;
+        use cadmpeg_ir::design::construction::{
+            Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+        };
+        use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
+        use cadmpeg_ir::design::evaluation::EvaluationStatus;
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ProductDefinitionId, SketchId};
+        use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
+        use cadmpeg_ir::design::refs::Member;
+        use cadmpeg_ir::design::scope::DesignScope;
+        use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+        use cadmpeg_ir::ids::BodyId;
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::topology::{Body, BodyKind};
+        use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+        let wire_a = BodyId::mint("test:body#wire-a").unwrap();
+        let wire_b = BodyId::mint("test:body#wire-b").unwrap();
+        ir.geometry
+            .bodies
+            .push(Body::new(wire_a.clone(), BodyKind::Wire));
+        ir.geometry
+            .bodies
+            .push(Body::new(wire_b.clone(), BodyKind::Wire));
+
+        let def_id = ProductDefinitionId::mint("test:def#0").unwrap();
+        let timeline_id = ContainerId::mint("test:container#timeline").unwrap();
+        let frame = FrameValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            x_axis: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+            y_axis: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+        };
+        let xy_input = ConstructionInput {
+            role: InputRole::Reference,
+            reference: InputReference::Pick(PickTarget::Principal {
+                entity: PrincipalEntity::XyPlane,
+                container: None,
+            }),
+            resolved: None,
+        };
+        let make_sketch = |name: &str, placed_feature: bool| {
+            let fid = FeatureId::mint(format!("test:feature#{name}")).unwrap();
+            let sid = SketchId::mint(format!("test:sketch#{name}")).unwrap();
+            let mut feat = cadmpeg_test_support::design::bare_feature(
+                fid.clone(),
+                FeatureOperation::Sketch(sid.clone()),
+            );
+            if placed_feature {
+                feat.placement = Some(Box::new(Construction {
+                    inputs: Vec::new(),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: Some(frame.clone()),
+                    resolved_in: std::collections::BTreeMap::new(),
+                }));
+            }
+            let mut sketch = Sketch::new(
+                sid,
+                fid.clone(),
+                SketchPlane::Placed(Box::new(Construction {
+                    inputs: vec![xy_input.clone()],
+                    resolved: Some(frame.clone()),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved_in: std::collections::BTreeMap::new(),
+                })),
+                SketchSolve::new(EvaluationStatus::Current),
+            );
+            sketch.native_ref =
+                Some(cadmpeg_ir::ids::NativeObjectId::mint(format!("test:native:{name}")).unwrap());
+            (fid, feat, sketch)
+        };
+        let (fid_a, feat_a, sketch_a) = make_sketch("a", false);
+        let (fid_b, feat_b, sketch_b) = make_sketch("b", true);
+        ir.design.features.extend([feat_a, feat_b]);
+        ir.design.sketches.extend([sketch_a, sketch_b]);
+        ir.design.containers.push(Container::Ordered {
+            name: None,
+            id: timeline_id.clone(),
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(fid_a), Member::Feature(fid_b)],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        });
+        let mut scope = DesignScope::new(def_id);
+        scope.roots.push(timeline_id);
+        ir.design.scopes.push(scope);
+
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+        let mut omitted_ir = ir.clone();
+        omitted_ir
+            .geometry
+            .bodies
+            .retain(|body| body.id != wire_a && body.id != wire_b);
+
+        crate::test_support::with_decode_context(|ctx| {
+            let before = Reduction::new(ctx, token, &ir, MissingStateForm::GeometryTrue);
+            let mut reduction =
+                Reduction::new(ctx, token, &omitted_ir, MissingStateForm::GeometryTrue);
+            reduction.sketch_shapes = SketchShapes::Omitted {
+                before: Box::new(before),
+                shapes: vec![
+                    (wire_a.to_string(), "test:native:a".to_owned()),
+                    (wire_b.to_string(), "test:native:b".to_owned()),
+                ],
+            };
+            reduction
+                .restore_sketch_shapes()
+                .expect("partial sketch-shape restore");
+            let remaining = reduction
+                .ir
+                .geometry
+                .bodies
+                .iter()
+                .map(|body| body.id.as_str())
+                .collect::<Vec<_>>();
+            assert!(
+                !remaining.contains(&wire_a.as_str()),
+                "written sketch wire should stay omitted: {remaining:?}"
+            );
+            assert!(
+                remaining.contains(&wire_b.as_str()),
+                "unwritten sketch wire should be restored: {remaining:?}"
+            );
+        });
     }
 }

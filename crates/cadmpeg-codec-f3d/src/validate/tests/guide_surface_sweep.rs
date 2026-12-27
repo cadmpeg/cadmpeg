@@ -121,7 +121,7 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
                 "primary_identity": 1,
                 "primary_identity_offset": 3221,
                 "next_record_index": 33,
-                "next_byte_offset": 3250,
+                "next_byte_offset": 3229,
             }))
             .unwrap();
         let mut groups = vec![

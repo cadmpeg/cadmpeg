@@ -1279,3 +1279,110 @@ fn generated_source_less_subset_curve_restates_its_stored_subset_int_cur() {
         }
     }
 }
+
+#[test]
+fn line_pcurve_reparameterizes_to_owning_edge_native_range() {
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::math::Point2;
+
+    let source = f3d_with_smbh(&synthetic_geometry_with_pcurve_smbh());
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("generated inline pcurve decode");
+    let mut source_less = into_source_less(decoded);
+    let coedge = &mut source_less.geometry.coedges[0];
+    let edge_id = coedge.edge.clone();
+    coedge.pcurves[0].parameter_range = Some(DirectedParameterRange::new([0.0, 1.0]).unwrap());
+    let edge = source_less
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == edge_id)
+        .expect("owning edge");
+    let curve_id = edge.curve().cloned();
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(curve_id, Some([0.0, 25.0])).unwrap();
+    let pcurve = &mut source_less.geometry.pcurves[0];
+    pcurve.geometry = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(2.0, -1.0), Point2::new(0.5, 2.0)).unwrap(),
+    );
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "reparameterized line pcurve encode",
+        "reparameterized line pcurve round trip",
+    );
+    let PcurveGeometry::Nurbs { nurbs } = &round_trip.ir().geometry.pcurves[0].geometry else {
+        panic!("decoded line pcurve should be NURBS");
+    };
+    let expected_end = match source_less
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| Some(&curve.id) == source_less.geometry.edges[0].curve())
+        .map(|curve| &curve.geometry)
+    {
+        Some(cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_),
+        )) => 2.5,
+        _ => 25.0,
+    };
+    assert_eq!(
+        nurbs.knots().as_slice(),
+        &[0.0, 0.0, expected_end, expected_end]
+    );
+    assert_eq!(
+        nurbs.pole_rows().raw_points(),
+        vec![Point2::new(2.0, -1.0), Point2::new(2.5, 1.0)]
+    );
+}
+
+#[test]
+fn nonlinear_pcurve_with_mismatched_edge_range_is_omitted() {
+    use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::math::Point2;
+
+    let source = f3d_with_smbh(&synthetic_geometry_with_pcurve_smbh());
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .expect("generated inline pcurve decode");
+    let mut source_less = into_source_less(decoded);
+    let coedge = &mut source_less.geometry.coedges[0];
+    let edge_id = coedge.edge.clone();
+    coedge.pcurves[0].parameter_range = Some(DirectedParameterRange::new([0.0, 1.0]).unwrap());
+    let edge = source_less
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == edge_id)
+        .expect("owning edge");
+    let curve_id = edge.curve().cloned();
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(curve_id, Some([0.0, 25.0])).unwrap();
+    source_less.geometry.pcurves[0].geometry = PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            1.0,
+        )
+        .unwrap(),
+    );
+    let (bytes, report) = cadmpeg_ir::codec::Codec::encode(
+        &F3dCodec,
+        &source_less,
+        &cadmpeg_ir::codec::EncodeOptions::default(),
+    )
+    .expect("encode with omitted mismatched pcurve");
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::F3dLossCode::WriterPcurveOmitted.kind()),
+        "{:#?}",
+        report.losses
+    );
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode with omitted mismatched pcurve");
+    assert!(decoded.ir().geometry.pcurves.is_empty());
+}

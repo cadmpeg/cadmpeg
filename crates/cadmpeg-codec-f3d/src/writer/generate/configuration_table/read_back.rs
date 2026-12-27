@@ -646,3 +646,105 @@ impl<'a> Destination<'a> {
         ));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+    use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
+    use cadmpeg_ir::design::ids::{FeatureId, ProductDefinitionId};
+    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+    use cadmpeg_ir::design::scope::DesignScope;
+    use cadmpeg_ir::design::units::{Unit, UnitSymbol, ValueKind};
+    use cadmpeg_ir::scalar::{FiniteReal, Length};
+
+    #[test]
+    fn compare_parameters_uses_scoped_vocabulary_for_colliding_names() {
+        let scope = ProductDefinitionId::mint("test:def#0").unwrap();
+        let feature = FeatureId::mint("test:feature#0").unwrap();
+        let doc_x_id = ParameterId::mint("test:param#doc_x").unwrap();
+        let feat_x_id = ParameterId::mint("test:param#feat_x").unwrap();
+        let feat_y_id = ParameterId::mint("test:param#feat_y").unwrap();
+        let mm = Unit::from(UnitSymbol::Mm);
+        let mk_param = |id: ParameterId,
+                        owner: Option<ParameterOwner>,
+                        name: &str,
+                        definition: ParameterDefinition,
+                        value: f64| {
+            DesignParameter {
+                id,
+                scope: scope.clone(),
+                owner,
+                position: None,
+                name: Some(cadmpeg_core::text::NonBlankString::new(name).unwrap()),
+                kind: Some(ValueKind::Quantity(mm.quantity().clone())),
+                unit: Some(mm.clone()),
+                definition,
+                value: Some(ParameterValue::Number(FiniteReal::new(value).unwrap())),
+                display: None,
+                tolerance: None,
+                general_tolerance_key: None,
+                favorite: None,
+                comment: None,
+                driving_of: None,
+            }
+        };
+        let doc_x = mk_param(
+            doc_x_id,
+            None,
+            "x",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                Node::literal(10.0, UnitSymbol::Mm.into()).unwrap(),
+            ))),
+            10.0,
+        );
+        let feat_x = mk_param(
+            feat_x_id.clone(),
+            Some(ParameterOwner::Feature(feature.clone())),
+            "x",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(
+                Node::literal(2.0, UnitSymbol::Mm.into()).unwrap(),
+            ))),
+            2.0,
+        );
+        let feat_y = mk_param(
+            feat_y_id.clone(),
+            Some(ParameterOwner::Feature(feature)),
+            "y",
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
+                Node::Reference(ParameterRef::new(RefTarget::Parameter(feat_x_id))),
+                AddOp::Add,
+                Node::literal(1.0, UnitSymbol::Mm.into()).unwrap(),
+            )))),
+            3.0,
+        );
+        let mut ir = CadIr::empty();
+        ir.design.scopes.push(DesignScope::new(scope));
+        ir.design.parameters = vec![doc_x, feat_x, feat_y];
+        let mut parameters = BTreeMap::new();
+        parameters.insert(
+            feat_y_id.clone(),
+            ParameterPlacement {
+                id: feat_y_id.clone(),
+                name: "y".to_owned(),
+                expression: "x + 1 mm".to_owned(),
+                value: Some(CellValue::Length(Length::new(3.0).unwrap())),
+            },
+        );
+        let mut configured_parameters = BTreeSet::new();
+        configured_parameters.insert(feat_y_id);
+        let destination = Destination {
+            documents: Cow::Owned(Vec::new()),
+            rows: BTreeMap::new(),
+            test_rows: None,
+            parameters,
+            features: BTreeMap::new(),
+            configured_parameters,
+            part_numbers: BTreeMap::new(),
+            generated: true,
+        };
+        let mut losses = Vec::new();
+        destination.compare_parameters(&ir, &ir, &mut losses);
+        assert!(losses.is_empty(), "unexpected false losses: {losses:#?}");
+    }
+}

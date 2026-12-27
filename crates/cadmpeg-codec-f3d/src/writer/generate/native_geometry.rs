@@ -4807,6 +4807,7 @@ fn native_support_pcurve_with_offset(
     geometry: &PcurveGeometry,
     offset: [f64; 2],
     range: [f64; 2],
+    target_range: Option<[f64; 2]>,
 ) -> Result<PcurveNurbs, CodecError> {
     let mut native = native_support_pcurve_for_range(support, geometry, range)?;
     native.try_map_control_points(|_, point| {
@@ -4814,6 +4815,17 @@ fn native_support_pcurve_with_offset(
         cadmpeg_ir::units::FinitePoint2::new(Point2::new(point.u - offset[0], point.v - offset[1]))
             .ok_or_else(|| CodecError::malformed("pcurve UV offset subtraction overflows"))
     })?;
+    if let Some([t0, t1]) = target_range {
+        if native.degree() == 1 && native.knots().as_slice().len() == 4 {
+            native = PcurveNurbs::new(
+                native.degree(),
+                vec![t0, t0, t1, t1],
+                native.pole_rows().clone(),
+                native.periodic(),
+            )
+            .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
+        }
+    }
     Ok(native)
 }
 
@@ -5134,6 +5146,20 @@ mod pcurve_chart_tests {
             nurbs.pole_rows(),
             PcurveNurbsPoles::Rational { .. }
         ));
+    }
+
+    #[test]
+    fn line_pcurve_uses_requested_parameter_range_as_knot_domain() {
+        use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+        let line = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(1.0, 2.0), Point2::new(3.0, 0.0)).unwrap(),
+        );
+        let nurbs = super::native_pcurve_geometry(&line, [0.0, 10.0])
+            .expect("line pcurve should convert over [0, 10]");
+        assert_eq!(nurbs.degree(), 1);
+        assert_eq!(nurbs.knots().as_slice(), &[0.0, 0.0, 10.0, 10.0]);
+        let poles = nurbs.pole_rows().raw_points();
+        assert_eq!(poles, vec![Point2::new(1.0, 2.0), Point2::new(31.0, 2.0)]);
     }
 }
 
@@ -5460,6 +5486,7 @@ pub(super) fn native_pcurve(
     form: &NativePcurveForm<'_>,
     support: &SurfaceGeometry,
     range: [f64; 2],
+    target_range: Option<[f64; 2]>,
 ) -> Result<(), CodecError> {
     let inline = match form {
         NativePcurveForm::Reference {
@@ -5481,7 +5508,7 @@ pub(super) fn native_pcurve(
     };
     let uv_offset = inline.uv_offset();
     let native_geometry =
-        native_support_pcurve_with_offset(support, geometry, uv_offset.get(), range)?;
+        native_support_pcurve_with_offset(support, geometry, uv_offset.get(), range, target_range)?;
     native_ident(bytes, "pcurve")?;
     native_ref(bytes, -1);
     native_i64(bytes, -1);
@@ -5507,8 +5534,10 @@ pub(super) fn native_ref_pcurve_companion(
     uv_offset: [f64; 2],
     support: &SurfaceGeometry,
     range: [f64; 2],
+    target_range: Option<[f64; 2]>,
 ) -> Result<(), CodecError> {
-    let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset, range)?;
+    let native_geometry =
+        native_support_pcurve_with_offset(support, geometry, uv_offset, range, target_range)?;
     let lifted = native_geometry
         .lift(|point| Point3::new(point.u * 10.0, point.v * 10.0, 0.0))
         .map_err(|error| CodecError::NotImplemented(error.to_string()))?;

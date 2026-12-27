@@ -186,7 +186,7 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
                     .enumerate()
                     .map(|(i, &value)| Located {
                         value,
-                        offset: scope_offset + 500 + u64_from_index(i) * 11,
+                        offset: 220 + u64_from_index(i) * 10,
                     })
                     .collect();
                 let alignment = DesignAssemblyAlignment::try_new(

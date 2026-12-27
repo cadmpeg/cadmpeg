@@ -717,6 +717,123 @@ fn a_carrier_whose_encoding_fails_still_drops_its_body() {
     );
 }
 
+#[test]
+fn bounded_hyperbola_edge_keeps_its_faces() {
+    use cadmpeg_ir::geometry::analytic::HyperbolaCurve;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let edge = &mut ir.geometry.edges[0];
+    let curve = edge.curve().cloned().expect("a cube edge curve");
+    edge.carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve.clone()), Some([0.0, 1.0])).unwrap();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve)
+        .expect("the edge's curve")
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+        HyperbolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+        )
+        .unwrap(),
+    ));
+    let (_, decoded) = write(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 6);
+}
+
+#[test]
+fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::ProceduralCurve;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let edge = ir.geometry.edges[0].clone();
+    let curve_id = edge.curve().cloned().expect("a cube edge curve");
+    let faces = ir
+        .geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.edge == edge.id)
+        .filter_map(|coedge| {
+            ir.geometry
+                .loops
+                .iter()
+                .find(|lp| lp.id == coedge.owner_loop)
+                .and_then(|lp| ir.geometry.faces.iter().find(|face| face.id == lp.face))
+        })
+        .map(|face| face.surface.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(faces.len(), 2);
+    let range = edge.param_range().expect("cube edge range").get();
+    let construction =
+        cadmpeg_ir::ids::ProceduralCurveId::mint("generated:test:intersection#0").unwrap();
+    let context = IntcurveSupportContext::without_discontinuities(
+        [
+            IntcurveSupportSide {
+                surface: Some(faces[0].clone()),
+                ..IntcurveSupportSide::new()
+            },
+            IntcurveSupportSide {
+                surface: Some(faces[1].clone()),
+                ..IntcurveSupportSide::new()
+            },
+        ],
+        range,
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::Intersection {
+            context,
+            asm: None,
+            cache: None,
+        },
+    ));
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve_id)
+        .unwrap()
+        .geometry = CurveGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let (bytes, report) = cadmpeg_ir::codec::Codec::encode(
+        &crate::F3dCodec,
+        &ir,
+        &cadmpeg_ir::codec::EncodeOptions::default(),
+    )
+    .expect("encode cube with cacheless intersection");
+    assert!(
+        report.losses.iter().any(
+            |loss| loss.code == F3dLossCode::WriterProceduralReduced.kind()
+                && loss.message.contains("fitted as a spline carrier")
+        ),
+        "{:#?}",
+        report.losses
+    );
+    let decoded = cadmpeg_ir::codec::Codec::decode(
+        &crate::F3dCodec,
+        &mut std::io::Cursor::new(bytes),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .expect("decode cube with fitted intersection")
+    .into_parts()
+    .0;
+    assert_eq!(decoded.geometry.faces.len(), 6);
+    assert_eq!(decoded.geometry.bodies.len(), 1);
+    assert_eq!(
+        decoded.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+}
+
 mod edge_ranges;
 mod native_records;
 mod per_record;

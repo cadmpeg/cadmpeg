@@ -398,3 +398,126 @@ fn generated_f3d_rewrites_a_subset_edge_range_on_its_local_parameter() {
         .get();
     assert!((start - 0.5).abs() < 1.0e-12 && (end - 4.0).abs() < 1.0e-12);
 }
+
+fn wire_body_with_straight_direction(direction: [f64; 3], reverse_edge_use: bool) -> Vec<u8> {
+    let mut bytes = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
+    let old_dir: [u8; 24] = [1.0_f64, 0.0, 0.0]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let new_dir: [u8; 24] = direction
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let pos = bytes
+        .windows(24)
+        .rposition(|window| window == old_dir)
+        .expect("straight direction vector");
+    bytes[pos..pos + 24].copy_from_slice(&new_dir);
+    if reverse_edge_use {
+        let edge_marker = b"edge";
+        let edge_at = bytes
+            .windows(edge_marker.len())
+            .position(|window| window == edge_marker)
+            .expect("edge record");
+        let sense_at = bytes[..edge_at]
+            .iter()
+            .rposition(|&byte| byte == 0x0b)
+            .expect("coedge sense byte before edge");
+        bytes[sense_at] = 0x0a;
+    }
+    bytes
+}
+
+#[test]
+fn straight_curve_nonunit_direction_preserves_scale_on_range_and_origin_edits() {
+    let decoded = decode_full_smbh(&wire_body_with_straight_direction([2.0, 0.0, 0.0], false));
+    let (mut edited_range, _, fidelity) = decoded.clone().into_parts();
+    let original_range = edited_range.geometry.edges[0].param_range().unwrap().get();
+    let new_end = original_range[1] + 10.0;
+    let curve = edited_range.geometry.edges[0].curve().cloned();
+    edited_range.geometry.edges[0].carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(curve, Some([original_range[0], new_end])).unwrap();
+    let range_round_trip =
+        rewrite_and_decode_full(&edited_range, &fidelity, "non-unit straight range edit");
+    let got_range = range_round_trip.ir().geometry.edges[0]
+        .param_range()
+        .unwrap()
+        .get();
+    assert!(
+        (got_range[0] - original_range[0]).abs() < 1.0e-9
+            && (got_range[1] - new_end).abs() < 1.0e-9,
+        "expected [{}, {new_end}], got {got_range:?}",
+        original_range[0]
+    );
+
+    let (mut edited_origin, _, fidelity) = decoded.into_parts();
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line),
+    ) = &mut edited_origin.geometry.curves[0].geometry
+    else {
+        panic!("expected straight line curve");
+    };
+    *line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+        cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0),
+        *line.direction().as_raw(),
+    )
+    .unwrap();
+    let origin_round_trip =
+        rewrite_and_decode_full(&edited_origin, &fidelity, "non-unit straight origin edit");
+    let got_origin_range = origin_round_trip.ir().geometry.edges[0]
+        .param_range()
+        .unwrap()
+        .get();
+    assert!(
+        (got_origin_range[0] - original_range[0]).abs() < 1.0e-9
+            && (got_origin_range[1] - original_range[1]).abs() < 1.0e-9,
+        "expected {original_range:?}, got {got_origin_range:?}"
+    );
+}
+
+#[test]
+fn straight_curve_used_only_by_reversed_edge_preserves_direction_on_origin_edit() {
+    let decoded = decode_full_smbh(&wire_body_with_straight_direction([1.0, 0.0, 0.0], true));
+    let (mut edited, _, fidelity) = decoded.into_parts();
+    let before_dir = match &edited.geometry.curves[0].geometry {
+        cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line),
+        ) => *line.direction().as_raw(),
+        other => panic!("expected line curve, got {other:?}"),
+    };
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line),
+    ) = &mut edited.geometry.curves[0].geometry
+    else {
+        panic!("expected straight line curve");
+    };
+    *line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+        cadmpeg_ir::math::Point3::new(3.0, 4.0, 0.0),
+        before_dir,
+    )
+    .unwrap();
+    let round_trip = rewrite_and_decode_full(&edited, &fidelity, "reversed straight origin edit");
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Line(after_line),
+    ) = &round_trip.ir().geometry.curves[0].geometry
+    else {
+        panic!("expected straight line curve");
+    };
+    let after_dir = *after_line.direction().as_raw();
+    assert!(
+        (after_dir.x - before_dir.x).abs() < 1.0e-9
+            && (after_dir.y - before_dir.y).abs() < 1.0e-9
+            && (after_dir.z - before_dir.z).abs() < 1.0e-9,
+        "expected direction {before_dir:?}, got {after_dir:?}"
+    );
+    let after_origin = after_line.origin().get();
+    assert!(
+        (after_origin.x - 3.0).abs() < 1.0e-9 && (after_origin.y - 4.0).abs() < 1.0e-9,
+        "expected origin (3, 4, 0), got {after_origin:?}"
+    );
+}
