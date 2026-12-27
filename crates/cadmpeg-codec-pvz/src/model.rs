@@ -647,9 +647,8 @@ fn tessellation(
                 .ok_or("a vertex normal is not finite")
         })
         .transpose()?;
-    let lanes =
-        TessellationMesh::from_checked_list_lanes(positions, mesh.triangles.clone(), normals)
-            .map_err(|error| error.to_string())?;
+    let lanes = TessellationMesh::from_list_lanes(positions, mesh.triangles.clone(), normals)
+        .map_err(|error| error.to_string())?;
     let groups = mesh
         .patches
         .iter()

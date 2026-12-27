@@ -345,6 +345,7 @@ pub(in crate::native) struct ParasolidRecords {
     pub(super) attribute_field_uses: Vec<ParasolidAttributeFieldUse>,
     pub(super) topology_attribute_list_references: Vec<ParasolidTopologyAttributeListReference>,
     pub(super) topology_attribute_class_uses: Vec<ParasolidTopologyAttributeClassUse>,
+    pub(crate) attribute_facts: Vec<(usize, cadmpeg_parasolid::xt::attribute::AttributeFacts)>,
 }
 
 pub(crate) struct SegmentRecords {
@@ -607,6 +608,7 @@ impl FeatureRecords {
 
 pub(in crate::native) struct OmRecords {
     pub(super) assembly_placements: Vec<AssemblyPlacement>,
+    pub(super) refused_assembly_placements: Vec<u64>,
     pub(super) assembly_children: AssemblyChildren,
     pub(super) om_record_areas: Vec<OmRecordArea>,
     pub(super) audit_trail_rows: Vec<OmAuditTrailRow>,
@@ -682,6 +684,8 @@ pub(crate) struct SegmentLineage {
     data_blocks: Vec<DataBlock>,
     inputs: Vec<FeatureInputBlock>,
     body_data_block_uses: Vec<FeatureBodyDataBlockUse>,
+    data_block_object_frames: Vec<DataBlockObjectFrame>,
+    body_segment_uses: Vec<FeatureBodySegmentUse>,
     body_reference_occurrences: Vec<FeatureBodyReference>,
     members: Vec<FeatureOperationBodyMember>,
     operands: Vec<FeatureOperationBodyOperand>,
@@ -700,6 +704,15 @@ pub(crate) fn extract_segment_lineage(
     let blocks = data_blocks(container)?;
     let inputs = feature_input_blocks(container)?;
     let body_data_block_uses = feature_body_data_block_uses(&references, &inputs, &blocks);
+    let data_block_object_frames = data_block_object_frames(ctx, container)?;
+    let body_segment_uses = feature_body_segment_uses(
+        &references,
+        &body_data_block_uses,
+        &inputs,
+        &blocks,
+        &bindings,
+        &data_block_object_frames,
+    );
     let body_reference_occurrences = feature_body_reference_occurrences(container)?;
     let members = feature_operation_body_members(container)?;
     let operands = feature_operation_body_operands(
@@ -714,6 +727,7 @@ pub(crate) fn extract_segment_lineage(
         labels: &labels,
         references: &references,
         data_block_uses: &body_data_block_uses,
+        segment_uses: &body_segment_uses,
         data_blocks: &blocks,
         booleans: &booleans,
         operands: &operands,
@@ -728,6 +742,8 @@ pub(crate) fn extract_segment_lineage(
         data_blocks: blocks,
         inputs,
         body_data_block_uses,
+        data_block_object_frames,
+        body_segment_uses,
         body_reference_occurrences,
         members,
         operands,
@@ -754,11 +770,10 @@ pub(crate) fn terminal_feature_body_ids(
     let mut selected = BTreeSet::new();
     for binding in bindings {
         let status = statuses_by_binding.remove(binding.id.as_str())?;
-        let prefix = format!("nx:s{}:", binding.stream_ordinal);
-        for body in emitted
-            .iter()
-            .filter(|body| body.as_str().starts_with(&prefix))
-        {
+        for body in emitted.iter().filter(|body| {
+            crate::parasolid::body_stream_index(body)
+                == Some(cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
+        }) {
             mapped.insert(body);
             if status.terminal && !selected.contains(body) {
                 let body_id = body.clone();
@@ -785,6 +800,8 @@ impl NativeModel {
             data_blocks,
             inputs: feature_input_blocks,
             body_data_block_uses: feature_body_data_block_uses,
+            data_block_object_frames,
+            body_segment_uses: feature_body_segment_uses,
             body_reference_occurrences: feature_body_reference_occurrences,
             members: feature_operation_body_members,
             operands: feature_operation_body_operands,
@@ -795,7 +812,6 @@ impl NativeModel {
             None => extract_segment_lineage(ctx, container, streams)?,
         };
         let operation_stores = OperationStores::new(&feature_input_blocks);
-        let data_block_object_frames = data_block_object_frames(ctx, container)?;
         let segment_index_rows = segment_index_rows(ctx, container)?;
         let om_index = super::om::OmLinkIndex::new(container)?;
         let segment_stream_links = segment_stream_links(ctx, container, streams)?;
@@ -974,14 +990,6 @@ impl NativeModel {
                 &feature_hole_package_construction_group_lanes,
                 &feature_simple_hole_construction_groups,
             );
-        let feature_body_segment_uses = feature_body_segment_uses(
-            &feature_body_references,
-            &feature_body_data_block_uses,
-            &feature_input_blocks,
-            &data_blocks,
-            &segment_body_bindings,
-            &data_block_object_frames,
-        );
         let feature_input_block_identity_groups =
             feature_input_block_identity_groups(&feature_input_blocks);
         let display_jt_indices = display_jt_indices(ctx, container)?;
@@ -1017,6 +1025,7 @@ impl NativeModel {
             container,
             &display_jt_shape_lod_elements,
             &display_jt_initial_face_degree_symbols,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_coordinates = display_jt_vertex_coordinates(
             ctx,
@@ -1512,7 +1521,8 @@ impl NativeModel {
             &object_uuid_values,
         )?;
         let (saved_toggle_streams, saved_toggle_entries) = saved_toggle_records(container);
-        let mut assembly_placements = assembly_placements(container)?;
+        let (mut assembly_placements, refused_assembly_placements) =
+            assembly_placements(container)?;
         super::assembly_placement::bind_object_records(&mut assembly_placements, &object_records);
         let assembly_children = if assembly_placements.is_empty() {
             AssemblyChildren::default()
@@ -1600,6 +1610,7 @@ impl NativeModel {
                 attribute_field_uses: parasolid_attribute_field_uses,
                 topology_attribute_list_references: parasolid_topology_attribute_list_references,
                 topology_attribute_class_uses: parasolid_topology_attribute_class_uses,
+                attribute_facts,
             },
             segments: SegmentRecords {
                 index_rows: segment_index_rows,
@@ -1751,6 +1762,7 @@ impl NativeModel {
             },
             om: OmRecords {
                 assembly_placements,
+                refused_assembly_placements,
                 assembly_children,
                 om_record_areas,
                 audit_trail_rows,
@@ -1808,6 +1820,12 @@ impl NativeModel {
                 persistent_handles,
             },
         })
+    }
+
+    pub(crate) fn take_attribute_facts(
+        &mut self,
+    ) -> Vec<(usize, cadmpeg_parasolid::xt::attribute::AttributeFacts)> {
+        std::mem::take(&mut self.parasolid.attribute_facts)
     }
 
     pub(super) fn is_empty(&self) -> bool {

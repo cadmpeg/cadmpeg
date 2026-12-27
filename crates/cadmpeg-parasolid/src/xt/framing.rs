@@ -14,6 +14,7 @@
 use cadmpeg_core::decode::View;
 
 use crate::pointer;
+use crate::records::node_type;
 use crate::xmt::NonNullXmt;
 use crate::xt::attribute::attribute_record_end;
 use crate::xt::node_kind::NodeKind;
@@ -170,15 +171,15 @@ pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end
     }
 }
 
-const FEATURE: u8 = 90;
+const FEATURE: u8 = node_type::GROUP.to_be_bytes()[1];
 
-pub(crate) const MEMBER_OF_FEATURE: u8 = 91;
+pub(crate) const MEMBER_OF_FEATURE: u8 = node_type::MEMBER_OF_GROUP.to_be_bytes()[1];
 
-const CHART: u8 = 40;
+const CHART: u8 = node_type::CHART.to_be_bytes()[1];
 
-const TERM: u8 = 41;
+const TERM: u8 = node_type::LIMIT.to_be_bytes()[1];
 
-const RING_LINK: u8 = 141;
+const RING_LINK: u8 = node_type::GEOMETRIC_OWNER.to_be_bytes()[1];
 
 pub(crate) const ATTRIBUTE_RECORDS: std::ops::RangeInclusive<u8> = 0x4f..=0x54;
 

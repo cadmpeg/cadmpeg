@@ -441,7 +441,7 @@ pub(super) fn decode(
                 }
             }
         }
-        let rows = match cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
+        let rows = match cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
             local_vertices,
             local_triangles,
             normals,
