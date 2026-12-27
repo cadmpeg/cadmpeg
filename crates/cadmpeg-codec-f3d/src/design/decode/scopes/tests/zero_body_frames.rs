@@ -56,7 +56,7 @@ fn metadata_record(bytes: &[u8], kind: &str) -> Option<u32> {
             draft.feature_ordinal_offset = 165 + 2 * u64_from_index(kind.len());
         })
         .unwrap();
-    let construction = exact_base_feature_construction(bytes, &scope).unwrap()?;
+    let construction = exact_base_feature_construction(bytes, &scope)?;
     let DesignBaseFeatureConstruction::ResultBodies {
         metadata_record, ..
     } = construction
