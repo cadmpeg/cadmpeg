@@ -167,11 +167,7 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         before.procedural_curves.iter().map(|row| row.id.as_str()),
         after.procedural_curves.iter().map(|row| row.id.as_str()),
     );
-    let by_id = before
-        .curves
-        .iter()
-        .map(|row| (&row.id, row))
-        .collect::<BTreeMap<_, _>>();
+    let records = TopologyRecords::new(before);
     let mut on_edges = BTreeSet::new();
     let mut pending = before
         .edges
@@ -180,7 +176,7 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         .cloned()
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
-        if let Some(curve) = by_id.get(&id) {
+        if let Some(curve) = records.curves(id.as_str()) {
             if on_edges.insert(id) {
                 pending.extend(listed(curve));
             }

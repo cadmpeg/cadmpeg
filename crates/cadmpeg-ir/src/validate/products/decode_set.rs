@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::document::CadIr;
 use crate::ids::component;
+use crate::index::records::TopologyRecords;
 use crate::products::{ProductDefinition, Storage};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
@@ -236,8 +237,7 @@ struct TopologyOwners<'a> {
     edge_refs: Children<'a>,
     vertex_refs: Children<'a>,
     children: HashMap<&'a str, Vec<&'a str>, crate::index::FastBuildHasher>,
-    edges: HashMap<&'a str, &'a crate::topology::Edge, crate::index::FastBuildHasher>,
-    vertices: HashMap<&'a str, &'a crate::topology::Vertex, crate::index::FastBuildHasher>,
+    records: TopologyRecords<'a>,
 }
 
 impl<'a> TopologyOwners<'a> {
@@ -290,16 +290,7 @@ impl<'a> TopologyOwners<'a> {
             edge_refs,
             vertex_refs,
             children,
-            edges: geometry
-                .edges
-                .iter()
-                .map(|edge| (edge.id.as_str(), edge))
-                .collect(),
-            vertices: geometry
-                .vertices
-                .iter()
-                .map(|vertex| (vertex.id.as_str(), vertex))
-                .collect(),
+            records: TopologyRecords::new(geometry),
         }
     }
 
@@ -320,14 +311,14 @@ impl<'a> TopologyOwners<'a> {
                 .ids
                 .extend(self.carriers.get(id).into_iter().flatten().copied());
         }
-        for edge in edges.iter().filter_map(|id| self.edges.get(id)) {
+        for edge in edges.iter().filter_map(|id| self.records.edges(id)) {
             owned.push(edge.id.as_str());
             if let Some(curve) = edge.carrier.curve() {
                 owned.push(curve.as_str());
             }
             vertices.extend(edge.vertices().map(crate::ids::VertexId::as_str));
         }
-        for vertex in vertices.iter().filter_map(|id| self.vertices.get(id)) {
+        for vertex in vertices.iter().filter_map(|id| self.records.vertices(id)) {
             owned.push(vertex.id.as_str());
             owned.push(vertex.point.as_str());
         }

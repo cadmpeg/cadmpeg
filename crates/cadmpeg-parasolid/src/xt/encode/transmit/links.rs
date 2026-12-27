@@ -353,7 +353,7 @@ fn link_body_members(sources: &Sources<'_>, links: &mut Links) -> Result<(), Cod
     for coedge in &geometry.coedges {
         let (Some(body), Some(edge)) = (
             bodies.get(&coedge.owner_loop),
-            sources.owners.edges.get(&coedge.edge),
+            sources.owners.records.edges(coedge.edge.as_str()),
         ) else {
             continue;
         };

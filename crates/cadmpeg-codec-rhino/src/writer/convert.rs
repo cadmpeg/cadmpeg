@@ -96,8 +96,7 @@ pub(super) fn curve_nurbs(
 }
 
 pub(super) struct CompoundIndex<'a> {
-    curves: HashMap<&'a str, &'a Curve>,
-    compounds: HashMap<&'a str, &'a CompoundCurveConstruction>,
+    records: TopologyRecords<'a>,
 }
 
 enum Joint<'a> {
@@ -124,23 +123,7 @@ impl<'a> Joint<'a> {
 impl<'a> CompoundIndex<'a> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
         Self {
-            curves: ir
-                .geometry
-                .curves
-                .iter()
-                .map(|curve| (curve.id.as_str(), curve))
-                .collect(),
-            compounds: ir
-                .geometry
-                .procedural_curves
-                .iter()
-                .filter_map(|procedure| match procedure.definition() {
-                    ProceduralCurveDefinition::Compound(compound) => {
-                        Some((procedure.id.as_str(), compound))
-                    }
-                    _ => None,
-                })
-                .collect(),
+            records: TopologyRecords::new(&ir.geometry),
         }
     }
 
@@ -151,7 +134,11 @@ impl<'a> CompoundIndex<'a> {
                 None | Some(SolvedCurveGeometry::Unknown { .. } | SolvedCurveGeometry::Composite { .. }),
         } = &curve.geometry
         {
-            if let Some(compound) = self.compounds.get(construction.as_str()) {
+            if let Some(ProceduralCurveDefinition::Compound(compound)) = self
+                .records
+                .procedural_curves(construction.as_str())
+                .map(ProceduralCurve::definition)
+            {
                 return Some(Joint::Compound(compound));
             }
         }
@@ -164,19 +151,19 @@ impl<'a> CompoundIndex<'a> {
     }
 
     pub(super) fn is_joined(&self, id: &str) -> bool {
-        self.curves
-            .get(id)
+        self.records
+            .curves(id)
             .is_some_and(|curve| self.joint(curve).is_some())
     }
 
     pub(super) fn direct_components(&self, id: &str) -> Vec<&'a Curve> {
-        self.curves
-            .get(id)
+        self.records
+            .curves(id)
             .and_then(|curve| self.joint(curve))
             .map(|joint| joint.components())
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(component, _)| self.curves.get(component).copied())
+            .filter_map(|(component, _)| self.records.curves(component))
             .collect()
     }
 
@@ -186,7 +173,7 @@ impl<'a> CompoundIndex<'a> {
     ) -> BTreeSet<&'a str> {
         let mut pending = curves
             .into_iter()
-            .filter_map(|id| self.curves.get(id).copied())
+            .filter_map(|id| self.records.curves(id))
             .collect::<Vec<_>>();
         let mut components = BTreeSet::new();
         while let Some(curve) = pending.pop() {
@@ -195,8 +182,8 @@ impl<'a> CompoundIndex<'a> {
                 .map(|joint| joint.components())
                 .unwrap_or_default()
             {
-                if let Some((id, curve)) = self.curves.get_key_value(component) {
-                    if components.insert(*id) {
+                if let Some(curve) = self.records.curves(component) {
+                    if components.insert(curve.id.as_str()) {
                         pending.push(curve);
                     }
                 }
@@ -224,8 +211,8 @@ impl<'a> CompoundIndex<'a> {
                 let mut breaks: Vec<f64> = Vec::new();
                 for (id, _) in joint.components() {
                     let component = self
-                        .curves
-                        .get(id)
+                        .records
+                        .curves(id)
                         .ok_or_else(|| format!("its component {id} is missing"))?;
                     let [d0, d1] = self.domain(ctx, component)?;
                     let start = match breaks.last_mut() {
@@ -291,7 +278,7 @@ impl<'a> CompoundIndex<'a> {
         id: &str,
         range: [f64; 2],
     ) -> Option<Result<NurbsCurve, String>> {
-        let curve = self.curves.get(id)?;
+        let curve = self.records.curves(id)?;
         let joint = self.joint(curve)?;
         Some(
             self.nurbs(ctx, curve, &joint, range, 0.0)
@@ -377,8 +364,8 @@ impl<'a> CompoundIndex<'a> {
                 continue;
             }
             let component = self
-                .curves
-                .get(id)
+                .records
+                .curves(id)
                 .ok_or_else(|| format!("its component {id} is missing"))?;
             let [d0, d1] = self.domain(ctx, component)?;
             let local = span.map(|parameter| {
