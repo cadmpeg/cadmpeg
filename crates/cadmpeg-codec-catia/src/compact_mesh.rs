@@ -1174,7 +1174,7 @@ mod tests {
 
     #[test]
     fn markers_that_claim_one_block_again_end_the_search() {
-        let mut marker = prefix_count_first(3000, 0x01);
+        let mut marker = prefix_count_first(9000, 0x01);
         // These zeros keep the reals that cross a marker finite, so that each
         // marker claims all of the bytes up to the filler.
         marker.splice(4..4, [0; 4]);
