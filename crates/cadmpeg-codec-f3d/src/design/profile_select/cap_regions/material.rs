@@ -18,7 +18,8 @@
 //! A region over which the step has nothing to do is no part of the profile
 //! when the stored rings omit a curve that bounds it. Picked, the region would
 //! have that curve on its outline, and the rings would name it. A region that a
-//! stored hole ring bounds is no part of the profile either.
+//! stored hole ring bounds is no part of the profile either. When these rules do
+//! not decide each such region, the rings pick the ones around which they run.
 
 use std::collections::{HashMap, HashSet};
 
@@ -1437,9 +1438,6 @@ fn picked(
     if let Some(names) = names {
         idle.retain(|region| !names.bound_hole(&sampled[*region].region.boundary));
     }
-    if !idle.is_empty() && !rules_out(names?, outlines, &idle, &selected, tolerance) {
-        return None;
-    }
     let ends = (reach, has_level_ends(travel));
     let regions = selected
         .iter()
@@ -1454,22 +1452,74 @@ fn picked(
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
+    Some((selected, idle))
+}
+
+/// Whether each corner of a new side wall lies on the outline of `regions`.
+fn holds_corners(
+    change: &Change,
+    outlines: &[Outline<'_>],
+    regions: &[usize],
+    tolerance: f64,
+) -> bool {
     let mut outline = HashMap::new();
-    for side in selected
-        .iter()
-        .flat_map(|picked| &outlines[picked.region].sides)
-    {
+    for side in regions.iter().flat_map(|region| &outlines[*region].sides) {
         outline.entry(side.key).or_insert((side, 0_usize)).1 += 1;
     }
-    change
-        .corners
-        .iter()
-        .all(|corner| {
-            outline
-                .values()
-                .any(|(side, count)| count % 2 == 1 && side.distance(*corner) <= tolerance)
-        })
-        .then_some((selected, idle))
+    change.corners.iter().all(|corner| {
+        outline
+            .values()
+            .any(|(side, count)| count % 2 == 1 && side.distance(*corner) <= tolerance)
+    })
+}
+
+/// What the stored rings say about the regions without work for the step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Idle {
+    /// They pick none of them.
+    RuledOut,
+    /// They pick the regions around which they run.
+    BySides,
+}
+
+impl Idle {
+    fn of(
+        names: &RingNames,
+        (sampled, outlines): (&[Sampled<'_>], &[Outline<'_>]),
+        idle: &[usize],
+        selected: &[Picked],
+        resolution: ScopedExtrudeProfileResolution<'_>,
+    ) -> Self {
+        let claimed = || {
+            let picked = selected.iter().map(|picked| picked.region);
+            names.claim(
+                &curves_around(sampled, idle.iter().copied()),
+                &curves_around(sampled, picked),
+                resolution,
+            )
+        };
+        let tolerance = resolution.linear_tolerance;
+        if rules_out(names, outlines, idle, selected, tolerance) && !claimed() {
+            Self::RuledOut
+        } else {
+            Self::BySides
+        }
+    }
+}
+
+/// Whether the stored rings name more than half of the length of an outline as
+/// a side of the area inside it.
+fn is_named_around(names: &RingNames, outline: &Outline<'_>, tolerance: f64) -> bool {
+    let area = outline.area();
+    let [mut named, mut whole] = [0.0_f64; 2];
+    for side in &outline.sides {
+        let length = side.length();
+        whole += length;
+        if let Some(on_left) = side.has_on_left(&area, tolerance) {
+            named += length * names.share_beside(side.key.0, on_left);
+        }
+    }
+    named > 0.5 * whole
 }
 
 /// The pieces that an odd number of `rings` hold: the outline of the area that
@@ -1521,6 +1571,15 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) profile: PlanarProfileRef,
     /// How many regions without work for the step the stored rings rule out.
     pub(in crate::design::profile_select) ruled_out: usize,
+    /// How many regions without work for the step the stored rings run around.
+    pub(in crate::design::profile_select) taken: usize,
+}
+
+impl ChangedRegions {
+    /// Whether the names of the stored rings decide a region that shows nothing.
+    pub(in crate::design::profile_select) fn uses_names(&self) -> bool {
+        self.ruled_out > 0 || self.taken > 0
+    }
 }
 
 /// `places` holds the placements of the components of the Extrude and of the
@@ -1571,16 +1630,27 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some((shown, idle)) = picked(&change, travel, regions, tolerance, names) else {
         return Ok(None);
     };
-    let claimed = !idle.is_empty()
-        && names.is_some_and(|names| {
-            let picked = shown.iter().map(|picked| picked.region);
-            names.claim(
-                &curves_around(&sampled, idle.iter().copied()),
-                &curves_around(&sampled, picked),
-                resolution,
-            )
-        });
-    if claimed {
+    let mut selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
+    let mut taken = 0;
+    if !idle.is_empty() {
+        let Some(names) = names else {
+            return Ok(None);
+        };
+        if Idle::of(names, regions, &idle, &shown, resolution) == Idle::BySides {
+            let around = idle
+                .iter()
+                .copied()
+                .filter(|region| is_named_around(names, &outlines[*region], tolerance))
+                .collect::<Vec<_>>();
+            if around.is_empty() {
+                return Ok(None);
+            }
+            taken = around.len();
+            selected.extend(around);
+            selected.sort_unstable();
+        }
+    }
+    if !holds_corners(&change, &outlines, &selected, tolerance) {
         return Ok(None);
     }
     if travel.operation == DesignExtrudeOperation::Join
@@ -1588,7 +1658,6 @@ pub(in crate::design::profile_select) fn changed_regions(
     {
         return Ok(None);
     }
-    let selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
     let Some(ResolvedProfileSelection::Regions(regions)) =
         chosen_regions(&sampled, &selected, tolerance, work)
     else {
@@ -1601,7 +1670,8 @@ pub(in crate::design::profile_select) fn changed_regions(
         .ok()
         .map(|profile| ChangedRegions {
             profile,
-            ruled_out: idle.len(),
+            ruled_out: idle.len() - taken,
+            taken,
         }))
 }
 

@@ -8,7 +8,9 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
 
-use super::super::{carrier_pieces_contain, sides_of_middle, Aabb2, Sampled, SIDE_OFFSET};
+use super::super::{
+    carrier_pieces_contain, distance, sides_of_middle, Aabb2, Sampled, SIDE_OFFSET,
+};
 use crate::design::geometry::{boundary_use_carrier, boundary_use_samples};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -32,6 +34,8 @@ pub(super) struct Side<'a> {
     parts: Vec<PlanarSegment>,
     /// How far the curve can lie from its chords. Zero for a line or an arc.
     slack: f64,
+    /// Whether the parts run in the direction of the curve.
+    is_forward: bool,
 }
 
 impl<'a> Side<'a> {
@@ -41,11 +45,14 @@ impl<'a> Side<'a> {
     ) -> Result<Option<Self>, CodecError> {
         let (entities, work) = (resolution.entities, Some(resolution.profile_work));
         let key = use_key(use_);
+        let [from, to] = use_.parameter_range.endpoints();
+        let is_forward = from <= to;
         if let Some(carrier) = boundary_use_carrier(use_, entities, work) {
             return Ok(Some(Self {
                 key,
                 parts: vec![carrier],
                 slack: 0.0,
+                is_forward,
             }));
         }
         let points = boundary_use_samples(use_, entities, work, 2 * CHORDS, resolution.ctx)?;
@@ -64,7 +71,47 @@ impl<'a> Side<'a> {
             key,
             parts,
             slack: CHORD_SLACK * apart,
+            is_forward,
         }))
+    }
+
+    /// The points on the two sides of the middle of the curve.
+    fn beside_middle(&self, tolerance: f64) -> Option<(Point2, Point2)> {
+        sides_of_middle(self.middle(), SIDE_OFFSET * (self.slack + tolerance))
+    }
+
+    /// Whether `area` lies on the left of the curve in its own direction.
+    pub(super) fn has_on_left(&self, area: &Area, tolerance: f64) -> Option<bool> {
+        let (first, second) = self.beside_middle(tolerance)?;
+        // The first point lies on the left of a line and outside an arc.
+        let is_first_left = match self.middle() {
+            PlanarSegment::Line { .. } => true,
+            PlanarSegment::Arc {
+                start_angle,
+                end_angle,
+                ..
+            } => end_angle < start_angle,
+        };
+        match [first, second].map(|point| area.holds(point, tolerance)) {
+            [Some(true), Some(false)] => Some(is_first_left == self.is_forward),
+            [Some(false), Some(true)] => Some(is_first_left != self.is_forward),
+            _ => None,
+        }
+    }
+
+    pub(super) fn length(&self) -> f64 {
+        self.parts
+            .iter()
+            .map(|part| match part {
+                PlanarSegment::Line { start, end } => distance(*start, *end),
+                PlanarSegment::Arc {
+                    radius,
+                    start_angle,
+                    end_angle,
+                    ..
+                } => radius.get() * (end_angle - start_angle).abs(),
+            })
+            .sum()
     }
 
     /// The part of the curve at its middle.
@@ -173,8 +220,7 @@ pub(super) fn probes<'a>(
     }
     let mut outside = Vec::new();
     for side in &outline.sides {
-        let offset = SIDE_OFFSET * (side.slack + tolerance);
-        let Some((left, right)) = sides_of_middle(side.middle(), offset) else {
+        let Some((left, right)) = side.beside_middle(tolerance) else {
             continue;
         };
         let (inner, outer) = match [left, right].map(|point| area.holds(point, tolerance)) {

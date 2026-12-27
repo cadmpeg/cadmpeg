@@ -2,9 +2,9 @@
 //! The curves of a Sketch that the stored rings of an Extrude name, and the
 //! curves that these rings could name and do not.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
@@ -32,6 +32,9 @@ pub(super) struct RingNames {
     omitted: FastSet<SketchEntityId>,
     /// The curves of each stored hole ring that no exterior ring repeats.
     holes: Vec<Vec<WholeCurve>>,
+    /// How much of a curve the rings name with the picked area on its left and
+    /// on its right.
+    shares: FastMap<SketchEntityId, [f64; 2]>,
 }
 
 impl RingNames {
@@ -44,7 +47,13 @@ impl RingNames {
             named,
             omitted,
             holes: Vec::new(),
+            shares: FastMap::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_shares(self, shares: FastMap<SketchEntityId, [f64; 2]>) -> Self {
+        Self { shares, ..self }
     }
 
     #[cfg(test)]
@@ -101,7 +110,12 @@ impl RingNames {
             };
             Some((id, range))
         };
-        let holes = hole_rings(&stored_regions(scope, selection).unwrap_or_default())
+        let stored = stored_regions(scope, selection).unwrap_or_default();
+        let shares = named_shares(&stored)
+            .into_iter()
+            .filter_map(|(name, shares)| Some((whole_curve(name)?.0, shares)))
+            .collect();
+        let holes = hole_rings(&stored)
             .into_iter()
             .filter_map(|ring| ring.into_iter().map(whole_curve).collect())
             .collect();
@@ -109,7 +123,16 @@ impl RingNames {
             named,
             omitted,
             holes,
+            shares,
         })
+    }
+
+    /// The part of `curve` that the rings name with the picked area on its left,
+    /// or on its right.
+    pub(super) fn share_beside(&self, curve: &SketchEntityId, on_left: bool) -> f64 {
+        self.shares
+            .get(curve)
+            .map_or(0.0, |shares| shares[usize::from(!on_left)].clamp(0.0, 1.0))
     }
 
     /// Whether `boundary` is a stored hole ring: it runs along each curve of
@@ -181,6 +204,27 @@ fn stored_regions(
         }
     }
     Some(regions)
+}
+
+/// The part of each curve that the rings of the picked parts name, with the
+/// picked area on its left and on its right. An entry without its flag has the
+/// area on the left of the curve.
+fn named_shares(regions: &[StoredRegion]) -> BTreeMap<(u64, u64), [f64; 2]> {
+    let mut shares = BTreeMap::<_, [f64; 2]>::new();
+    for region in regions {
+        let own = std::slice::from_ref(&region.first);
+        let parts = if region.further.is_empty() {
+            own
+        } else {
+            region.further.as_slice()
+        };
+        for entry in parts.iter().flatten().flat_map(|ring| &ring.entries) {
+            let [_, pieces] = entry.piece;
+            let named = shares.entry(entry.identity()).or_default();
+            named[usize::from(entry.reversed)] += 1.0 / f64::from(pieces.max(1));
+        }
+    }
+    shares
 }
 
 /// The curves of each hole ring around the picked area. A ring that is also an

@@ -26,6 +26,7 @@ mod cylinders;
 mod idle_regions;
 mod islands;
 mod other_component;
+mod ring_sides;
 mod splines;
 mod stored_holes;
 
