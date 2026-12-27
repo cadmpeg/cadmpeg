@@ -53,6 +53,8 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::EdgeIntervalReanchored { .. } => Code::TopologyEdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => Code::TopologyEdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => Code::TopologyEdgeIntervalDropped,
+        XtLoss::RingEdgeStartConflict { .. } => Code::TopologyRingEdgeStartConflict,
+        XtLoss::PcurveIntervalDropped { .. } => Code::TopologyPcurveIntervalDropped,
         XtLoss::FinPcurveIncidenceAssumed { .. } => Code::TopologyFinPcurveIncidenceAssumed,
         XtLoss::TopologyShellWithheld { .. } => Code::TopologyOwnershipWithheld,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,

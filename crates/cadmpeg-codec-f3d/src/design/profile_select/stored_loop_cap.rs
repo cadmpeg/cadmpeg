@@ -377,4 +377,4 @@ fn bounds_region(regions: &[SketchProfileRegion], curve: &SketchEntityId) -> boo
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

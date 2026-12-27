@@ -42,6 +42,7 @@ pub(crate) enum InventorLossCode {
     SurfaceTorusSheetUnresolved,
     SurfaceTorusSheetAssumed,
     GeometryHelixAxisAssumed,
+    GeometryIntersectionWayAssumed,
     GeometryTolerantCoedgeExtensionUnsettled,
     GeometryTolerantCoedgeExtensionTailUnread,
     TopologyFaceBoundaryUnstated,
@@ -395,6 +396,7 @@ impl InventorLossCode {
             Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
             Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::GeometryIntersectionWayAssumed => "geometry.intersection-way-assumed",
             Self::GeometryTolerantCoedgeExtensionUnsettled => {
                 "geometry.tolerant-coedge-extension-unsettled"
             }
@@ -807,6 +809,7 @@ impl InventorLossCode {
             | Self::UfrxTableMalformed
             | Self::AssemblyOccurrenceRecordUnread
             | Self::GeometryHelixAxisAssumed
+            | Self::GeometryIntersectionWayAssumed
             | Self::GeometryTolerantCoedgeExtensionUnsettled
             | Self::GeometryTolerantCoedgeExtensionTailUnread
             | Self::SurfaceTorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
@@ -1129,6 +1132,7 @@ mod tests {
                 "surface.torus-sheet-unresolved",
                 "surface.torus-sheet-assumed",
                 "geometry.helix-axis-assumed",
+                "geometry.intersection-way-assumed",
                 "geometry.tolerant-coedge-extension-unsettled",
                 "geometry.tolerant-coedge-extension-tail-unread",
                 "topology.face-boundary-unstated",

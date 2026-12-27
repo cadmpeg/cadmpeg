@@ -47,11 +47,7 @@ pub fn complete_parametric_curve_caches(
         procedural_curves::ProceduralCurveDefinition, surface_curves::SurfaceCurveFamily,
         CurveGeometry, SolvedCurveGeometry,
     };
-    let surfaces: HashMap<_, _> = brep
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
+    let supports = parametric_curve_supports(brep);
     let constructions: HashMap<_, _> = brep
         .procedural_curves
         .iter()
@@ -61,31 +57,30 @@ pub fn complete_parametric_curve_caches(
     let mut ends = Vec::new();
     let mut inputs = Vec::new();
     let mut slots = Vec::new();
-    for curve in &mut brep.curves {
+    for (position, curve) in brep.curves.iter().enumerate() {
         let CurveGeometry::Procedural {
             construction,
-            cache: cache @ None,
-        } = &mut curve.geometry
+            cache: None,
+        } = &curve.geometry
         else {
             continue;
         };
         let Some(ProceduralCurveDefinition::SurfaceCurve {
             family: SurfaceCurveFamily::Parametric { context, .. },
             ..
-        }) = constructions.get(&*construction)
+        }) = constructions.get(construction)
         else {
             continue;
         };
         let side = &context.sides()[0];
-        let (Some(surface), Some(pcurve)) = (
+        let (Some(support), Some(pcurve)) = (
             side.surface
                 .as_ref()
-                .and_then(|surface| surfaces.get(surface).copied()),
+                .and_then(|surface| supports.get(surface).copied()),
             side.pcurve.as_ref(),
         ) else {
             continue;
         };
-        let support = super::super::carrier::Support::Surface(surface);
         let breaks: &[f64] = match &pcurve.geometry {
             cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } => nurbs.knots(),
             _ => &[],
@@ -96,7 +91,7 @@ pub fn complete_parametric_curve_caches(
             context.parameter_range().endpoints(),
             breaks,
         ));
-        slots.push((&curve.id, cache));
+        slots.push(position);
     }
     let fits = ordered_fits(
         ctx,
@@ -106,11 +101,12 @@ pub fn complete_parametric_curve_caches(
             ReplaySolves::fit_surface_curve(solves, ctx, support, pcurve, range, breaks)
         },
     )?;
-    for ((id, cache), fit) in slots.into_iter().zip(fits) {
-        if let Some(nurbs) = fit {
+    for (position, fit) in slots.into_iter().zip(fits) {
+        let curve = &mut brep.curves[position];
+        if let (CurveGeometry::Procedural { cache, .. }, Some(nurbs)) = (&mut curve.geometry, fit) {
             let poles = nurbs.control_points();
             if let (Some(first), Some(last)) = (poles.first(), poles.last()) {
-                ends.push((id.clone(), first.get(), last.get()));
+                ends.push((curve.id.clone(), first.get(), last.get()));
             }
             *cache = Some(SolvedCurveGeometry::Nurbs(nurbs));
             fitted += 1;
@@ -120,6 +116,59 @@ pub fn complete_parametric_curve_caches(
         orient_edges_along_fitted_curves(brep, &ends);
     }
     Ok(fitted)
+}
+
+/// The support that each surface is for the parameter-space curves on it. A
+/// linear sweep states no bounds along its direction, so it has no solved form
+/// but still has a point at each parameter pair.
+fn parametric_curve_supports(
+    brep: &ProjectedBrep,
+) -> HashMap<&cadmpeg_ir::ids::SurfaceId, super::super::carrier::Support<'_>> {
+    use super::super::carrier::Support;
+    use cadmpeg_ir::geometry::{
+        procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SurfaceGeometry,
+    };
+    let sweeps: HashMap<_, _> = brep
+        .procedural_surfaces
+        .iter()
+        .filter_map(|procedural| match procedural.definition() {
+            ProceduralSurfaceDefinition::LinearSweep(sweep) => Some((&procedural.id, sweep)),
+            _ => None,
+        })
+        .collect();
+    let curves: HashMap<_, _> = if sweeps.is_empty() {
+        HashMap::default()
+    } else {
+        brep.curves
+            .iter()
+            .map(|curve| (&curve.id, &curve.geometry))
+            .collect()
+    };
+    brep.surfaces
+        .iter()
+        .map(|surface| {
+            let sweep = match &surface.geometry {
+                SurfaceGeometry::Procedural {
+                    construction,
+                    cache: None,
+                } => sweeps.get(construction).and_then(|sweep| {
+                    Some(Support::LinearSweep {
+                        directrix: match curves.get(sweep.directrix())? {
+                            CurveGeometry::Solved(section) => section,
+                            // The cache of a construction only approximates it.
+                            CurveGeometry::Procedural { .. } => return None,
+                        },
+                        direction: sweep.direction().get(),
+                    })
+                }),
+                _ => None,
+            };
+            (
+                &surface.id,
+                sweep.unwrap_or(Support::Surface(&surface.geometry)),
+            )
+        })
+        .collect()
 }
 
 fn orient_edges_along_fitted_curves(

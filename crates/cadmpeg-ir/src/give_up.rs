@@ -45,7 +45,7 @@ pub(crate) mod stand_in;
 use restate::{names, Restate, Schema};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Arena {
+pub enum Arena {
     Home {
         home: &'static str,
         field: &'static str,
@@ -57,7 +57,7 @@ pub(crate) enum Arena {
 }
 
 impl Arena {
-    pub(crate) fn home(home: &str, field: &str) -> Option<Self> {
+    pub fn home(home: &str, field: &str) -> Option<Self> {
         let home = ArenaHome::parse(home)?;
         ArenaName::ALL
             .iter()
@@ -89,7 +89,7 @@ impl Arena {
             )
     }
 
-    fn is_evaluations(&self) -> bool {
+    pub(crate) fn is_evaluations(&self) -> bool {
         matches!(
             self,
             Self::Home {
@@ -106,7 +106,7 @@ impl Arena {
         }
     }
 
-    fn classes(&self) -> Vec<ArenaClass> {
+    pub fn classes(&self) -> Vec<ArenaClass> {
         match self {
             Self::Home { home, field } => ArenaName::ALL
                 .iter()
@@ -128,13 +128,13 @@ impl std::fmt::Display for Arena {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Seed {
-    pub(crate) arena: Arena,
-    pub(crate) id: String,
+pub struct Seed {
+    pub arena: Arena,
+    pub id: String,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Released {
+pub struct Released {
     pub(crate) path: String,
     pub(crate) dropped: BTreeSet<String>,
     pub(crate) marked: BTreeSet<String>,
@@ -331,7 +331,7 @@ pub(crate) enum NativeLinks {
 #[derive(Debug, Default)]
 pub(crate) struct References {
     pub(crate) native_links: NativeLinks,
-    ids: HashMap<String, usize, FastBuildHasher>,
+    pub(crate) ids: HashMap<String, usize, FastBuildHasher>,
     held: Vec<usize>,
     named_by: Vec<Vec<usize>>,
     holders: Vec<(Arena, String)>,
@@ -1362,7 +1362,7 @@ fn text(ir: &CadIr, arena: &Arena, id: &str) -> Option<String> {
     }
 }
 
-fn take(ir: &mut CadIr, arena: &Arena, id: &str) -> usize {
+pub(crate) fn take(ir: &mut CadIr, arena: &Arena, id: &str) -> usize {
     match arena {
         Arena::Home { home, field } => ir.remove_records(home, field, id),
         Arena::Native { codec, arena } => ir.native.remove_records(codec, arena, id),

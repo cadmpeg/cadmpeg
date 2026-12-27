@@ -153,7 +153,15 @@ containers are invalid. `Properties.Count` equals the number of `Property` recor
 Property names are unique across both record kinds within one container. A property family is
 selected by an exact registered runtime type. An unregistered runtime type does not select a family
 from a substring of its name.
-A missing unrelated file attachment does not supply admitted side-entry data. A Geometry property needs only the side entry that holds its payload; for an exact shape, that is the entry its direct `Part` carrier names. A malformed link-property payload has source-only XML and no admitted values or links; no empty link or replacement scalar is inferred.
+A missing unrelated file attachment does not supply admitted side-entry data. A Geometry property needs only the side entry that holds its payload; for an exact shape, that is the entry its direct `Part` carrier names. A malformed payload of a link property or of an `App::PropertyEnumeration` has source-only XML and no admitted values or links; no empty link or replacement scalar is inferred, and each reader sees the property as absent. It has the loss `metadata.persistence-payload-unresolved`.
+
+An `App::PropertyEnumeration` has exactly one direct leaf `Integer` with the zero-based index of the
+selected entry in `value`; a negative index selects nothing. When the `Integer` has
+`CustomEnum="true"`, it is followed by exactly one `CustomEnumList`; its `count` equals the number of
+direct `Enum` children, and each `Enum` has a `value` attribute and no child elements. Without that
+marker, `CustomEnumList` is absent. The index selects from this list when it has entries, and from the
+built-in list of the property otherwise. An index past a list that has entries is malformed. GUI
+enumeration properties have the same grammar.
 
 A `Property` contains its runtime-type-specific value XML. A `_Property` has no persisted value.
 A transient `Placement` restores the rigid root location of the object's stored `Shape`, or the
@@ -444,7 +452,8 @@ Additional wire memberships remain in the native shape record with
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
 A face with no surface and no triangulation has no carrier. The decoder does not state it: its shell
-is `unstated: members` (CADIR §5.6), with `fcstd/topology.face-surface-unstated`.
+is `unstated: members` (CADIR §5.6), with `fcstd/topology.face-surface-unstated`. A shell of which no
+face has a carrier stays, and the other bodies of the shape are kept.
 A face whose every boundary wire uses one seam edge forward and reversed, where the edge's two
 parameter-space curves on the face surface are equal records, encloses no (u, v) area. The
 reader keeps that face with its loop and coedges as stored, with
@@ -894,7 +903,9 @@ rules, with the cells it references read first in dependency order:
   keeps its quantity, and the remainder of a plain number by a quantity raises;
   `x ^ n` and `pow(x, n)` multiply each exponent by the constant `n` where each product is an
   integer.
-- `abs`, `round`, `trunc`, `ceil`, `floor`, `mod`, `hypot`, `cath`, `href`, `sum`, `min`, `max`,
+- `mod(a, b)` divides the unit of `a` by the unit of `b`, as a quotient does, and its number is the
+  remainder of the two numbers in internal units, with the sign of `a`.
+- `abs`, `round`, `trunc`, `ceil`, `floor`, `hypot`, `cath`, `href`, `sum`, `min`, `max`,
   `average`, and `stddev` keep the quantity of their values, and an aggregate passes over an
   argument that is no number (text, `None`, a tuple, a set) and stops at a text, Boolean, or `None`
   cell of a range and at an argument that raises; `sqrt` and `cbrt` divide its
@@ -1290,7 +1301,9 @@ non-null shape whose root location is a rigid transform, that transform is the r
 `Placement` of the object
 and replaces the persisted `Placement` value. Otherwise the persisted `Placement` value applies. The
 bodies of a definition that an occurrence uses are in the frame of their object, and the occurrence
-carries its placement. The bodies of a definition that no occurrence uses keep their root location.
+carries its placement. A root location that is not rigid, or that differs between the bodies, is not
+the placement: each body keeps the part of its root location that the placement does not hold. The
+bodies of a definition that no occurrence uses keep their root location.
 Local prototypes resolve to component ids; cross-document links keep the document token and target
 object without attempting to open the document. Missing local targets, invalid array counts,
 non-finite transforms, and container cycles are validation errors; external targets remain
@@ -1470,8 +1483,10 @@ when `LinkTransform` enables it. A scalar link applies scalar placement and scal
 linked prototype placement. Nonuniform scale does not commute with rotation or translation.
 
 A `Draft` array is a `Part::FeaturePython` whose `App::PropertyPythonObject` `Proxy` names class
-`Array` of module `draftobjects.array` or class `PointArray` of module `draftobjects.pointarray`.
-`Base` is an `App::PropertyLink` to the copied object, and `Count` is an `App::PropertyInteger`,
+`Array` of module `draftobjects.array`, class `PointArray` of module `draftobjects.pointarray`, or
+class `PathArray` of module `draftobjects.patharray`.
+`Base` is an `App::PropertyLink` to the copied object (or `App::PropertyLinkGlobal` on a
+`PathArray`), and `Count` is an `App::PropertyInteger`,
 the number of copies. The array states its copies in one of two carriers:
 
 - An array that links its base stores no `Shape`. `PlacementList[i]` is the full placement of copy
@@ -1530,7 +1545,7 @@ interval along one axis. A bound number that the layout does not name emits
 `feature.operand-not-transferred`.
 
 An array of two or more copies that is no such pattern emits `feature.array-layout-unstated`, which
-names the reason: its `ArrayType` is absent or another type, as for a point array; a number does not
+names the reason: its `ArrayType` is absent or another type, as for a point array or a path array; a number does not
 read; an interval, the axis, or the angle is zero; `AxisReference` names an object; `IntervalAxis` is
 not zero; its copies are scaled; or its numbers do not give a stored placement.
 
@@ -1565,11 +1580,8 @@ has exactly one kind carrier: `ObjectToGround` or `JointType`. Both carriers are
 canonical `ObjectToGround` runtime type is `App::PropertyLinkGlobal`. Legacy `App::PropertyLink`
 and `App::PropertyLinkSub` carriers are accepted only with one object target and no nonempty
 subelement; all other runtime types are invalid. `JointType` is exactly
-`App::PropertyEnumeration` and has exactly one direct `Integer`. When the `Integer` has
-`CustomEnum="true"`, it is followed by exactly one direct `CustomEnumList`; its `count` equals the
-number of direct `Enum` children, and each `Enum` has a `value` attribute and no child elements.
-Without that marker, `CustomEnumList` is absent. The zero-based index selects the matching ordered
-`Enum` value when present, and an out-of-range index remains the numeric native family.
+`App::PropertyEnumeration`. The entry that it selects is the joint family; an index with no entry is
+the numeric native family.
 `Reference1` and `Reference2` use `App::PropertyXLinkSub`; the migration form
 `App::PropertyXLinkSubHidden` is accepted for older Assembly-rooted records. Each connector
 property has exactly one direct `XLink` target. That target may have zero, one, or multiple ordered
@@ -1587,8 +1599,9 @@ is the form that precedes the `Angle` property, which `FreeCAD` migrates by the 
 `EnableAngleMax`, `EnableLengthMin`, `EnableLengthMax`, `Detach1`, `Detach2`, `Suppressed`, and
 `Activated` are `App::PropertyBool` properties with one `Bool` value. `Activated` is the form that
 precedes `Suppressed`, and `FreeCAD`'s migration sets `Suppressed` to its negation. Wrong runtime
-types, root value tags, missing values, and duplicate values are malformed, except for
-`Activated`: an `Activated` property of another form stays in its native property, the joint's
+types, root value tags, missing values, and duplicate values are malformed. A malformed property of a
+joint is given up as `record.unreadable`, and the joint keeps its other properties; a joint whose
+`JointType` is malformed is given up alone. `Activated` is an exception: an `Activated` property of another form stays in its native property, the joint's
 suppression comes from `Suppressed`, and the joint emits `feature.joint-flag-unread`.
 Each connector-frame and connector-offset carrier is an `App::PropertyPlacement` property with at
 most one `PropertyPlacement` value and the same representation discriminator, null-axis fallback,
@@ -2489,7 +2502,12 @@ The display of a face is the first of these statements that exists:
    with `Transparency` and `ShapeMaterial`.
 
 The color of an earlier feature of a Body belongs to the state after that feature and does not color
-the Body. A face is shown only when each of these statements allows it:
+the Body. Where the stored `Shape` of a `Draft` array repeats its placed copy occurrences, a uniform
+`ShapeAppearance` binds onto each copy occurrence with outer precedence. Where the stored `Shape`
+of a Body's `Tip` repeats the Body's current state and its
+appearance binding matches a uniform appearance already held on the Body's current geometry for
+that entity kind, removing the duplicate `Tip` binding is not counted as an appearance held outside
+the current geometry. A face is shown only when each of these statements allows it:
 
 1. No occurrence along its path is hidden, from the outermost container or link inward. A link and
    the linked object have separate visibilities.
@@ -2606,11 +2624,14 @@ the radial stock left, and `DepthOffset` of a surface or a waterline moves the p
 edges offsets a closed contour as it does a face's, and the model an open one lies on decides its
 side.
 
+A `Base` entry that names an axis or a plane of a sketch or of a `PartDesign::CoordinateSystem` is the
+typed pick of that part of the frame; another subelement keeps its native name.
 A CAM object whose `Base` is a whole-object link takes the path of the operations it links. A ramp's
 `Angle` is measured from the tool axis. From 1.1 a lead stores a radius, an angle, and a style for
 each end; before 1.1 it stores a length and a style for each end, and an arc's sweep is 90°. A lead's
 extension lengthens its straight move. A tag dressup stores `Positions`, and `Disabled` lists the
-indices of the positions that make no tag. An array or a copy leaves its base in the operation list.
+indices of the positions that make no tag; an entry that is not a whole number leaves the operation
+partial with `process.operand-not-transferred`. An array or a copy leaves its base in the operation list.
 
 A value with an expression is bound to the values the expression names. A value that an expression
 drives or names is a parameter, and so is each value that no field of its record states. An empty
@@ -2838,16 +2859,15 @@ measurement is computed from the references, so decode does not select `Value`, 
 Each registered scalar, vector, position, or format carrier has at most one property with that name
 and exactly one root value when present. Duplicate named carriers or duplicate root values are
 invalid. Text-list carriers retain all ordered text values; this cardinality rule applies only to
-scalar, vector, and format carriers. An `App::PropertyEnumeration` has one selected `Integer`
-carrier; its optional `CustomEnumList` is metadata and does not count as another selected value.
+scalar, vector, and format carriers.
 Registered annotation carriers use direct value roots. `Float` and `String` are leaf roots with
 only the lowercase `value` attribute. `PropertyVector` is a leaf root with only `valueX`, `valueY`,
 and `valueZ`. `StringList` has only the `count` attribute and direct `String` children; `count`
 equals the number of children, and each child is a leaf with only the lowercase `value` attribute.
 Nested elements, unsupported or case-variant attributes, missing required attributes, and
 non-whitespace text in these carrier roots are malformed; whitespace used for XML formatting is
-ignored. CADIR decision: an absent optional carrier remains absent, while a present malformed
-registered carrier refuses the document before neutral annotation transfer.
+ignored. CADIR decision: an absent optional carrier remains absent. A present malformed
+registered carrier is given up as `record.unreadable`, and the record keeps its other carriers.
 `X` and `Y` use `App::PropertyDistance`; historical
 `App::PropertyLength` and `App::PropertyFloat` forms are accepted. `Scale` uses
 `App::PropertyFloatConstraint` with the historical `App::PropertyFloat` form, and `Rotation` uses
@@ -2856,9 +2876,8 @@ registered carrier refuses the document before neutral annotation transfer.
 supplies the scalar; `X`, `Y`, `Rotation`, and historical plain `App::PropertyFloat` forms have
 no other scalar attributes. A `Scale` `App::PropertyFloatConstraint` root may also carry finite
 `min`, `max`, and `step` constraint attributes; these do not supply the scalar. Unsupported or
-case-variant attributes and a missing or non-finite `value` are malformed. CADIR decision: an
-absent optional scalar remains absent, while a present malformed registered scalar refuses the
-document before neutral drawing transfer. `Direction` and `XDirection` use
+case-variant attributes and a missing or non-finite `value` are malformed. A malformed scalar is given
+up as the other carriers are. `Direction` and `XDirection` use
 `App::PropertyVector`; captions and format strings use `App::PropertyString`; scale, measure,
 dimension, and projection modes use `App::PropertyEnumeration`; and lock or perspective flags use
 `App::PropertyBool`. `XSource` uses `App::PropertyXLinkList`; `Sources` uses
@@ -2938,7 +2957,8 @@ emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `ObjectOrigin`, `Focus1`, `Focus2`, `OnEdge`, `CenterOfCurvature`, `CenterOfMass`,
 `IntersectionPoint`, `Vertex`, `ProximityPoint1`, `ProximityPoint2`, `AxisOfInertia1`,
 `AxisOfInertia2`, `AxisOfInertia3`, `InertialCS`, `FaceNormal`, `OZX`, `OZY`, `OXY`, `OXZ`,
-`OYZ`, `OYX`, `ParallelPlane`, and `MidPoint`. An index outside this list is malformed.
+`OYZ`, `OYX`, `ParallelPlane`, and `MidPoint`. An index outside this list is malformed. A malformed support, map mode, or offset is
+given up as `record.unreadable`, and the attachment keeps its other parts.
 CADIR decision: no separate neutral map-mode field is introduced. `AttachmentRecord.map_mode` is
 a native record field and retains the persisted zero-based index as decimal text; the fixed names
 are validation metadata, not a replacement value.
@@ -3748,7 +3768,7 @@ No other FreeCAD code carries a strict floor.
 
 The schema-4 target constructs a new document when the input has no retained FCStd
 archive graph, when a geometry-depth decode holds bodies, or when an input of a schema-4
-document changed after its decode in a record that the retained-document path does not write
+document has an edit after its decode that the retained-document path does not write
 and construction holds the complete input: its design history or, without one, each of its
 bodies. Construction uses the
 parametric path when the input carries design history that the path admits, and topology
@@ -3760,14 +3780,11 @@ objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
 and a `Spreadsheet::Sheet` (`Parameters`) with `ExpressionEngine` entries for
 non-literal parameter references. Admission requires one resolved product definition
 and one ordered scope with no occurrences, assemblies, configurations, suppression,
-rollback, unstated history, or unproduced bodies; parameters without
-tolerances or display overrides; XY-plane sketches with one simple closed loop of
-lines or circles, consistent construction geometry, and supported planar constraints
-(excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
-and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
+rollback, unstated history, or unproduced bodies; XY-plane sketches with one simple closed loop of
+lines or circles and consistent construction geometry; and one-sided, positive, blind, profile-normal
 solid `NewBody` pads or single-resolved-target `Cut` pockets. Where one feature is outside
 these admission limits, the writer takes the first usable state that the document stores at
-or after that feature, provided that the state is one solid body with flat faces and that
+or after that feature, provided that the state is one solid body whose face boundaries close in the parameters of their surfaces and that
 the features behind it are within the limits. A `Part::Feature` named `StoredGeometry` holds
 the shape of the state. The `BaseFeature` of the `PartDesign::Body` links to it, a
 `PartDesign::FeatureBase` is the first member of the Body, and the later features build on
@@ -3780,9 +3797,9 @@ An edited input with a retained archive graph does not take this fallback.
 written. In the B-rep text, an empty line follows the record of a face without a
 triangulation, because Open CASCADE reads that line in the search for one. Each `App::Part`
 has an `App::Origin`, without which FreeCAD cannot recompute it. Topology synthesis leaves
-out each face whose surface, boundary, or edge curve
-has no B-rep text form, each wire edge, free vertex, and subdivision cage of a shell, and
-each body of which no face remains. `fcstd/writer.record-omitted` names the record and the
+out each face whose surface, boundary, or edge curve has no B-rep text form, each subdivision cage
+of a shell, and each body of which no member remains. A wire edge and a free vertex of a shell
+stand in the compound of their body. `fcstd/writer.record-omitted` names the record and the
 reason. The region of an omitted face is written as a compound of shells, not as a solid;
 `export:face.partial` and `export:solid.partial` name partial topology, which is written in
 the same form. A document written with no body charges `export:output.empty`. The write is
@@ -3793,6 +3810,11 @@ single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
 `fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
 of 100 mm about its stated point, and `fcstd/writer.line-length-assumed` names it.
+A sketch relation without a FreeCAD form does not end the admission: the sketch is written without
+the relation, and `fcstd/writer.record-omitted` names it with the reason. Such relations are a
+distance along a stated direction, a Euclidean distance that is not positive, a relation of an
+element with itself, an orientation of a frame axis, an equality of more than two members, and each
+relation kind that has no constraint type.
 Omitted metadata fields in the represented design arenas
 (`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,
 `sketch_entities`, and `sketch_constraints`) are reported with
@@ -3801,8 +3823,15 @@ arena vocabulary, and native records from other formats are reported through nat
 dispositions.
 
 A parameter becomes one spreadsheet cell with its expression as the formula. Arithmetic,
-comparisons, conditions, and every CADIR function except `sign` have a FreeCAD form. `ln`
-becomes `log`, `if` becomes `?:`, and `and`, `or`, and `not` become nested conditionals.
+comparisons, conditions, and every CADIR function have a FreeCAD form. `ln` becomes `log`, and `if`
+becomes `?:`. FreeCAD reads a choice as a condition only where it is an operand of a comparison, so
+`and`, `or`, `not`, and a Boolean constant become a nested choice of 1 and 0 that is compared with 1.
+`sign(x)` becomes `(x > -(x)) ? 1 : ((x < -(x)) ? -1 : 0)`, and `mod(a, b)` becomes
+`a - trunc(a / b) * b`, since the `mod` of FreeCAD divides the units; an operand of either whose text
+is longer than 4096 bytes has no FreeCAD form. A number keeps its source unit: `grad`, `arcmin`, and
+`arcsec` become `gon`, `M`, and `AS`, and a revolution becomes 360 `deg`. The tolerance, the display
+override, and the native options of a parameter have no cell form, and `fcstd/writer.record-omitted`
+names them.
 A parameter whose expression has no FreeCAD form, such as a source expression that is not
 translated, becomes a cell with its stored value, and `export:parameter.flattened` names the
 parameter and the reason. A driven parameter becomes a cell with its stored value, and the sketch
@@ -3811,8 +3840,9 @@ Of a cycle of references, the parameter that closes it becomes a cell with its s
 `export:dependency.cycle-broken` names it. A parameter with neither a FreeCAD form nor a stored
 value, one whose expression has no value of its quantity, and one that is no numeric quantity have
 no cell, and `export:parameter.flattened` names them. A formula that reads such a parameter becomes
-the stored value of its own parameter. A dimension that takes its value from a parameter without a
-cell puts the design history outside the admission limits.
+the stored value of its own parameter. A sketch dimension that takes its value from a parameter
+without a cell is left out, and a feature length that does puts the design history outside the
+admission limits.
 
 Topology synthesis applies when the input has no design history, or a history that the
 parametric path does not admit. Each supported body
@@ -3823,24 +3853,62 @@ definitions become `App::Part` containers; occurrences become `App::Link` object
 transparency, and visibility. RGB channels have eight-bit precision; transparency is a
 percentage.
 
-Topology synthesis supports face shells with analytic surfaces, circular cones, and
-non-periodic NURBS surfaces with forward normals. Edge carriers support lines, conics,
-and non-periodic NURBS curves. Lines and open curves need a stated edge parameter
-interval. Closed circles and ellipses use a full turn when the interval is absent;
-`fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face
-shell members, and unsupported carriers omit the affected body with
-`fcstd/writer.record-omitted`. The same code names unwritten topology and geometry,
-product fields, face display fields, and reduced color precision. The export arena
-vocabulary reports omitted features, PMI, materials, drawings, pcurves, and other
+Topology synthesis supports analytic surfaces, circular cones, and NURBS surfaces. A periodic
+NURBS surface is written open over one period that starts at the low corner of its face. The
+corner is the lowest parameter of the whole boundary, not of its vertices. A boundary longer than one
+period leaves out its face. A
+surface whose normal is reversed turns the orientation of the face. Edge carriers support lines,
+conics, and NURBS curves; every other solved curve is written as its NURBS form over the edge
+interval. An edge without a curve takes it from the parameter curves or the surfaces of its faces,
+and `fcstd/geometry.edge-pcurve-agreement-sampled` and
+`fcstd/geometry.edge-pcurve-sampled-to-bspline` name each edge whose curve rests on samples. Lines
+and open curves need a stated edge parameter interval. Closed circles and ellipses use a full turn
+when the interval is absent; `fcstd/writer.interval-assumed` names that assumption. An unsupported
+carrier omits the affected face with `fcstd/writer.record-omitted`. The same code names unwritten
+topology and geometry, product fields, face display fields, and reduced color precision.
+
+OCCT admits no inner knot of a multiplicity above the degree and no end knot of a multiplicity above
+`degree + 1`, and one such spline makes the whole shape unreadable. A CADIR spline can join two arcs
+with a multiplicity of `degree + 1` or more. When the two poles at the join agree within the
+`1e-7` tolerance of a vertex, the writer states multiplicity `degree` and one pole. Two such poles
+with weights in one ratio scale the weights of all poles after the join by that ratio. The writer
+leaves out the poles that belong to no span. A join between two different poles is a jump.
+`fcstd/writer.record-omitted` names the face that a jump, or a weight that is not positive, leaves
+out.
+
+A FreeCAD placement is a rotation and a translation, and FreeCAD reads a scaled, mirrored, or sheared
+shape location as an invalid shape. The writer applies such a body placement to the geometry of the
+body. A body whose geometry has no form under its placement is left out.
+
+FreeCAD computes no parameter curves when it reads a text B-rep. A curved face whose edges have none
+has no area and no closed boundary there. The writer states a parameter curve for each use of an
+edge by a curved face: the stated parameter curve of the use or, on a plane, cylinder, cone, sphere,
+or torus, the line in the parameters that maps onto the edge. The `v` parameter of a cone is the
+distance along its generator in the text form and the distance along its axis in CADIR. A boundary
+that goes through a pole gets an edge without length there: a degenerated edge record with one
+parameter curve and two equal vertices. A face whose boundary goes around the surface gets a seam
+edge between vertices on one meridian, with the two parameter curves of its two uses in one record.
+`fcstd/writer.record-omitted` names each face whose boundary does not close in the parameters of its
+surface; the face is written with its edges and without parameter curves.
+
+The export arena vocabulary reports omitted features, PMI, materials, drawings, and other
 unrepresented arenas. Native records from other formats are reported through native
 dispositions.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and
-loss accounting. It writes edits of native property values and of archive members. A change of
-another record leaves this path for construction, and the report states the declined patch as the
-synthesis cause. Where construction does not hold the complete input, or the target is schema 2 or
-schema 3, this path holds the changed record as the source stores it and reports
-`export:edit.dropped`. It writes a `deflate` entry record as a compression-method-8 member that holds
+loss accounting. It writes edits of native property values, of archive members, and of design
+parameters. An edited parameter is written where the document stores it: the `content` of its
+spreadsheet cell, the `Value` of its sketch constraint, the `value` of its scalar property, and the
+`expression` of each `ExpressionEngine` entry that binds that value. A constraint angle is in
+radians and a scalar angle property in degrees. A reference is written as the address of a cell of
+the same sheet, or as the object name with the cell address, the property name, or
+`Constraints.` and the constraint name. The object of a changed input gets the recompute mark. A
+formula for a property without an entry, and a reference to a constraint without a name, have no
+written form. An edit that this path does not write leaves it for construction, and the report
+states the declined patch as the synthesis cause. Where construction does not hold the complete
+input, or the target is schema 2 or schema 3, this path writes the edits that it holds, keeps each
+other changed record as the source stores it, and reports `export:edit.dropped` with the design
+record, or with the document for a change outside the design. It writes a `deflate` entry record as a compression-method-8 member that holds
 the retained stream unchanged, with the CRC-32 and sizes of the logical bytes. A document decoded
 below `DecodeDepth::Design` retains no archive entry set, so the writer constructs it. Schema 2 and schema 3 remain retained-document targets.

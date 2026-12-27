@@ -8,7 +8,7 @@ fn a_rule_states_the_name_and_the_values_that_fusion_shows() {
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/sheet_rule_relief_width.f3d"
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());
     let sheet = operation(feature(&ir, "EdgeFlange1"), "sheet_metal");
