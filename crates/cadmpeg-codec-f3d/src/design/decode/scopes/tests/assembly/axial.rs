@@ -132,8 +132,7 @@ fn an_axial_operand_takes_the_active_one_of_several_inserts_of_its_role() {
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
             &mut scopes,
             &mut losses,
-        )
-        .unwrap();
+        );
         let selected = axial_targets(&scopes[0]).map(|[target, _]| match target {
             DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
                 component_insert_scope_record_index,
