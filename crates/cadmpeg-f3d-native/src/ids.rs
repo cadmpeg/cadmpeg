@@ -27,8 +27,13 @@ fn rsplit_once_ascii(s: &str, needle: u8) -> Option<(&str, &str)> {
 
 #[inline]
 pub fn native_stream(id: &str) -> Option<&str> {
-    let (scope, _) = id.strip_prefix(SCHEME_PREFIX)?.split_once(':')?;
-    id.get(..SCHEME_PREFIX.len() + scope.len())
+    let prefix_len = if id.starts_with(SCHEME_PREFIX) {
+        SCHEME_PREFIX.len()
+    } else {
+        0
+    };
+    let (scope, _) = id[prefix_len..].split_once(':')?;
+    id.get(..prefix_len + scope.len())
 }
 
 /// Parse a signed ASCII decimal integer with exact `str::parse::<i64>` semantics.
@@ -887,6 +892,8 @@ mod tests {
             ),
             Some("f3d:appearance"),
         );
-        assert_eq!(super::native_stream("design:feature#1"), None);
+        assert_eq!(super::native_stream("stream:act-entity#7"), Some("stream"),);
+        assert_eq!(super::native_stream("f3d:design"), None);
+        assert_eq!(super::native_stream("no_colon"), None);
     }
 }
