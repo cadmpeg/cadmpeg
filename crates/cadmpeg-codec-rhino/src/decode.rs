@@ -3604,7 +3604,7 @@ fn stage_extrusion_body<'b>(
                     ir,
                     annotations,
                     suffix.clone(),
-                    SolvedCurveGeometry::Nurbs(boundary.end_nurbs.clone()),
+                    boundary.end_nurbs.clone(),
                     association,
                 )
             };
@@ -3676,19 +3676,20 @@ fn stage_extrusion_body<'b>(
             )?);
         }
 
-        let [start, end] = boundary.seam.map(FinitePoint3::get);
-        let span = end.vector_from(start);
-        let direction = cadmpeg_ir::units::FiniteVector3::new(span)
-            .and_then(cadmpeg_ir::units::UnitVector3::normalized_nonzero)
-            .ok_or_else(|| staging(&"the seam has no length"))?;
+        let path_range = [path_start, path_end];
+        let seam_line = NurbsCurve::from_lanes(
+            1,
+            cadmpeg_ir::geometry::nurbs::linear_knots(path_range),
+            boundary.seam.map(FinitePoint3::get).to_vec(),
+            None,
+            false,
+        )
+        .map_err(|error| staging(&error))?;
         let seam_curve = push_derived_curve(
             ir,
             annotations,
             lateral_key.clone().then(cadmpeg_ir::identity_key!(".seam")),
-            SolvedCurveGeometry::Line(cadmpeg_ir::geometry::analytic::LineCurve::new(
-                boundary.seam[0],
-                direction,
-            )),
+            seam_line,
             association,
         );
         let seam = cadmpeg_ir::ids::EdgeId::compose(
@@ -3698,11 +3699,8 @@ fn stage_extrusion_body<'b>(
         annotate_derived(annotations, &seam);
         ir.geometry.edges.push(Edge {
             id: seam.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(seam_curve),
-                Some([0.0, span.norm()]),
-            )
-            .map_err(|error| staging(&error))?,
+            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(seam_curve), Some(path_range))
+                .map_err(|error| staging(&error))?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertices[0].clone(),
                 vertices[1].clone(),
@@ -3718,7 +3716,7 @@ fn stage_extrusion_body<'b>(
         };
         let [profile_start, profile_end] = profile_range;
         let along_profile = (chart(1.0, 0.0), profile_range);
-        let along_path = (chart(0.0, 1.0), [path_start, path_end]);
+        let along_path = (chart(0.0, 1.0), path_range);
         let mut uses = Vec::new();
         for (index, (edge, origin, (direction, range), against)) in [
             (&rims[0], chart(0.0, path_start), along_profile, false),
@@ -3829,7 +3827,7 @@ fn push_derived_curve(
     ir: &mut CadIr,
     annotations: &mut impl ExactnessTarget,
     key: IdentityKey,
-    geometry: SolvedCurveGeometry,
+    curve: NurbsCurve,
     association: &SourceObjectAssociation,
 ) -> cadmpeg_ir::ids::CurveId {
     let id = cadmpeg_ir::ids::CurveId::compose(
@@ -3840,7 +3838,7 @@ fn push_derived_curve(
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: id.clone(),
-        geometry: CurveGeometry::Solved(geometry),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
         source_object: Some(association.clone()),
     });
     id
