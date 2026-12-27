@@ -216,7 +216,7 @@ pub(crate) struct NameSources<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) element_maps: &'a [crate::native::element_map::ElementMapRecord],
-    pub(crate) occurrences: &'a [crate::brep::topology_transfer::TopologyOccurrence],
+    pub(crate) occurrences: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
 }
 
 pub(crate) fn state(
@@ -347,7 +347,7 @@ pub(crate) fn state(
     populate_current_names(ir, element_maps, occurrences)?;
     let maps_by_property = name_resolvers(element_maps);
     let mut occurrences_by_property =
-        HashMap::<&str, Vec<&crate::brep::topology_transfer::TopologyOccurrence>>::default();
+        HashMap::<&str, Vec<&cadmpeg_brep::topology_transfer::TopologyOccurrence>>::default();
     for occurrence in occurrences {
         occurrences_by_property
             .entry(occurrence.property.as_str())
@@ -697,7 +697,7 @@ fn name_occurrence(
     entries: &mut BTreeMap<EntityRef, NameEntry>,
     held: &EntityIds<'_>,
     map: &NameResolver<'_>,
-    occurrence: &crate::brep::topology_transfer::TopologyOccurrence,
+    occurrence: &cadmpeg_brep::topology_transfer::TopologyOccurrence,
     id: &str,
 ) -> Result<(), CodecError> {
     let holds = match occurrence.indexed_name {
@@ -729,7 +729,7 @@ fn name_occurrence(
 fn populate_current_names(
     ir: &mut CadIr,
     element_maps: &[crate::native::element_map::ElementMapRecord],
-    occurrences: &[crate::brep::topology_transfer::TopologyOccurrence],
+    occurrences: &[cadmpeg_brep::topology_transfer::TopologyOccurrence],
 ) -> Result<(), CodecError> {
     if ir.design.scopes.is_empty() || element_maps.is_empty() {
         return Ok(());
@@ -780,7 +780,7 @@ fn current_state_names(ir: &CadIr, records: &Topology) -> BTreeMap<EntityRef, Na
 fn element_names_for_state(
     property: &str,
     maps: &HashMap<&str, NameResolver<'_>>,
-    occurrences: &HashMap<&str, Vec<&crate::brep::topology_transfer::TopologyOccurrence>>,
+    occurrences: &HashMap<&str, Vec<&cadmpeg_brep::topology_transfer::TopologyOccurrence>>,
     id_map: &IdMap,
     records: &Topology,
 ) -> Result<BTreeMap<EntityRef, NameEntry>, CodecError> {

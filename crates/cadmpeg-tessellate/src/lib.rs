@@ -45,6 +45,15 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::CadIr;
 
+pub(crate) fn eval_in_slice<T, R>(
+    admission: EvaluationAdmission<'_, '_>,
+    work: &cadmpeg_core::decode::WorkBudget,
+    eval: impl FnOnce(EvaluationAdmission<'_, '_>) -> Result<T, cadmpeg_ir::eval::EvaluationFailure<R>>,
+) -> Result<Option<T>, Refusal> {
+    cadmpeg_ir::eval::finite_or_refusal(admission.within_work_slice(work, eval))
+        .map_err(Refusal::resource)
+}
+
 /// Accuracy and size limits of a tessellation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {

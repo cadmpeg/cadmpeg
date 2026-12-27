@@ -910,45 +910,37 @@ fn decode_one_body(
             return Ok(());
         }
     };
-    let stripped = match cadmpeg_parasolid::records::primary::strip_user_fields(payload) {
-        Ok(Some(stripped)) => {
-            if stripped.any_nonzero {
-                losses.push(Shapr3dLossCode::BodyPartial.note(format!(
-                    "{label}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not yet transferred",
-                    stripped.user_field_words
-                )));
-            }
-            Some(stripped.bytes)
-        }
-        Ok(None) => None,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-            return Err(error);
-        }
-        Err(error) => {
-            losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
-                "{label}: Parasolid user-field framing failed: {error}"
-            )));
-            return Ok(());
-        }
+    let Some(stripped) = Shapr3dLossCode::BodyUnreadable.optional(
+        cadmpeg_parasolid::records::primary::strip_user_fields(payload),
+        format_args!("{label}: Parasolid user-field framing failed"),
+        losses,
+    )?
+    else {
+        return Ok(());
     };
+    let stripped = stripped.map(|stripped| {
+        if stripped.any_nonzero {
+            losses.push(Shapr3dLossCode::BodyPartial.note(format!(
+                "{label}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not yet transferred",
+                stripped.user_field_words
+            )));
+        }
+        stripped.bytes
+    });
     let payload = stripped.as_deref().unwrap_or(payload);
-    let records = match PrimaryRecords::read(payload) {
-        Ok(Some(records)) if records.is_terminated() => records,
-        Ok(Some(_) | None) => {
-            losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
-                "{label}: Parasolid node sequence does not frame to its terminator"
-            )));
-            return Ok(());
-        }
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-            return Err(error);
-        }
-        Err(error) => {
-            losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
-                "{label}: Parasolid node sequence failed to frame: {error}"
-            )));
-            return Ok(());
-        }
+    let Some(records) = Shapr3dLossCode::BodyUnreadable.optional(
+        PrimaryRecords::read(payload),
+        format_args!("{label}: Parasolid node sequence failed to frame"),
+        losses,
+    )?
+    else {
+        return Ok(());
+    };
+    let Some(records) = records.filter(PrimaryRecords::is_terminated) else {
+        losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
+            "{label}: Parasolid node sequence does not frame to its terminator"
+        )));
+        return Ok(());
     };
     if holds_no_node(payload) || has_only_metadata_nodes(&records) {
         return Ok(());
@@ -997,24 +989,22 @@ fn decode_one_body(
         hooks: &mut host,
     };
 
-    let mut decoded = match cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host) {
-        Ok(Ok(decoded)) => decoded,
-        Ok(Err(refused)) => {
+    let Some(decoded) = Shapr3dLossCode::BodyUnreadable.optional(
+        cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host),
+        format_args!("{label}: Parasolid decode failed"),
+        losses,
+    )?
+    else {
+        return Ok(());
+    };
+    let mut decoded = match decoded {
+        Ok(decoded) => decoded,
+        Err(refused) => {
             losses.push(
                 Shapr3dLossCode::BodyUnreadable
                     .note(format!("{label}: Parasolid decode refused the stream")),
             );
             given_up.extend(refused.given_up);
-            return Ok(());
-        }
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-            return Err(error);
-        }
-        Err(error) => {
-            losses.push(
-                Shapr3dLossCode::BodyUnreadable
-                    .note(format!("{label}: Parasolid decode failed: {error}")),
-            );
             return Ok(());
         }
     };
