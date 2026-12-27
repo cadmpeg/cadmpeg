@@ -158,3 +158,82 @@ fn polyedge_segment_uuid_owned_by_two_records_is_charged_as_ambiguous() {
         .expect("validate the neutral model")
         .is_ok());
 }
+
+#[test]
+fn polyedge_mismatched_parameter_count_is_rejected() {
+    let mut segment = 1_i32.to_le_bytes().to_vec();
+    segment.extend(0_i32.to_le_bytes());
+    segment.extend([0_u8; 15]);
+    segment.push(9);
+    segment.extend(2_i32.to_le_bytes());
+    segment.extend(17_i32.to_le_bytes());
+    for value in [0.0_f64, 4.0, 1.0, 3.0] {
+        segment.extend(value.to_le_bytes());
+    }
+    segment.push(1);
+    for value in [10.0_f64, 20.0, 2.0, 6.0] {
+        segment.extend(value.to_le_bytes());
+    }
+    let segment = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &segment);
+    let segment_class = [
+        0x87, 0x7a, 0xf4, 0x42, 0x1b, 0x5b, 0x31, 0x4e, 0xab, 0x87, 0x46, 0x39, 0xd7, 0x83, 0x25,
+        0xd6,
+    ];
+    let mut payload = vec![0x10];
+    payload.extend(1_i32.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+    payload.extend(0_i32.to_le_bytes());
+    payload.extend([0_u8; 48]);
+    // 1 segment requires 2 joint parameters, not 3.
+    payload.extend(3_i32.to_le_bytes());
+    for value in [0.0_f64, 5.0, 10.0] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend(class_wrapper(segment_class, &segment));
+
+    let objects = vec![object_record_with_payload(
+        ArchiveVersion::V5,
+        4,
+        super::CURVE_CLASS.to_wire(),
+        &payload,
+    )];
+    let scan = scan_with_objects(&objects);
+    let result = crate::decode::decode_for_test(&scan);
+    assert!(
+        !result
+            .ir()
+            .native
+            .namespace_any("rhino")
+            .and_then(|ns| ns.arenas().get("features"))
+            .is_some_and(|features| !features.is_empty()),
+        "polyedge with 1 segment and 3 joint parameters must not be admitted: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn polyedge_nested_segment_checksum_warning_is_reported() {
+    let mut payload = polyedge_payload();
+    // Flip the last byte of the nested segment class-data chunk's CRC (just before class_end).
+    let class_end_len =
+        crate::test_support::test_dump::short_chunk(ArchiveVersion::V8, 0x8002_7fff, 0).len();
+    let target = payload.len() - class_end_len - 1;
+    payload[target] ^= 0x01;
+    let objects = vec![object_record_with_payload(
+        ArchiveVersion::V5,
+        4,
+        super::CURVE_CLASS.to_wire(),
+        &payload,
+    )];
+    let scan = scan_with_objects(&objects);
+    let result = crate::decode::decode_for_test(&scan);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()),
+        "nested segment wrapper IntegrityFailure warning was discarded: {:?}",
+        result.report().losses
+    );
+}

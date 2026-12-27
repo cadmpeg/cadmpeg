@@ -661,3 +661,110 @@ fn anonymous_settings_payload_checksum_mismatch_warns() {
 
 mod embedded_records;
 mod rendering_checksums;
+
+#[test]
+fn units_with_zero_tolerance_preserves_valid_unit_scale() {
+    let mut bytes = Vec::new();
+    bytes.extend(102_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes()); // millimeters
+    bytes.extend(0.0_f64.to_le_bytes()); // invalid zero absolute tolerance
+    bytes.extend(0.01_f64.to_le_bytes());
+    bytes.extend(0.1_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(0.001_f64.to_le_bytes());
+    bytes.extend(utf16_bytes(""));
+    let (data, record) = metadata_record(0x2000_8031, bytes);
+    let parsed = settings::parse_units(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &data,
+        &record,
+    );
+    assert!(
+        parsed.is_ok(),
+        "valid unit millimeters must survive zero tolerance: {parsed:?}"
+    );
+}
+
+#[test]
+fn duplicate_layer_uuid_diagnostic_matches_ambiguous_ownership() {
+    let id = [0x44; 16];
+    let (_metadata, warnings) = layer_metadata_with_record_count_and_id(&[0], None, 2, id);
+    let msg = warnings
+        .messages()
+        .find(|message| message.contains("duplicate layer UUID"))
+        .expect("duplicate layer UUID warning");
+    assert!(
+        !msg.contains("first record owns archive identity"),
+        "diagnostic contradicts ambiguous layer UUID ownership: {msg}"
+    );
+}
+
+#[test]
+fn settings_mesh_plugin_attributes_and_earth_anchor_are_not_silently_dropped() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let mesh_rec = support::crc_chunk(archive, 0x2000_8032, &support::mesh_parameters(archive));
+    let mut plugin_body = vec![0x10];
+    plugin_body.extend(1_i32.to_le_bytes());
+    let mut pref = [0x55; 16].to_vec();
+    pref.extend(1_i32.to_le_bytes());
+    for text in ["PluginA", "Org", "Addr"] {
+        pref.extend(utf16_bytes(text));
+    }
+    plugin_body.extend(support::anonymous_chunk(archive, 0, &pref));
+    let plugin_rec = support::crc_chunk(archive, 0x2000_8135, &plugin_body);
+
+    let mut attrs_body = vec![0x13];
+    attrs_body.extend(1.0_f64.to_le_bytes());
+    attrs_body.extend([0, 0, 0, 0]);
+    attrs_body.extend([0_i32; 3].into_iter().flat_map(i32::to_le_bytes));
+    let mut page_units = 100_i32.to_le_bytes().to_vec();
+    page_units.extend(2_i32.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.1_f64.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &page_units));
+    attrs_body.extend([0x66; 16]);
+    for coord in [1.0_f64, 2.0, 3.0] {
+        attrs_body.extend(coord.to_le_bytes());
+    }
+    let mut anchor = Vec::new();
+    for val in [47.6_f64, -122.3, 12.0] {
+        anchor.extend(val.to_le_bytes());
+    }
+    for val in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+        anchor.extend(val.to_le_bytes());
+    }
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &anchor));
+    let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
+
+    let settings_table = support::table(archive, 0x1000_0002, &[mesh_rec, plugin_rec, attrs_rec]);
+    let bytes = support::minimal_document("80", &[settings_table]);
+    let result = crate::RhinoCodec
+        .decode(&bytes, DecodeOptions::default())
+        .expect("decode settings document");
+    let losses = &result.report().losses;
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("render mesh") || loss.message.contains("0x20008032")),
+        "RENDER_MESH silently dropped: {losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("plugin") || loss.message.contains("0x20008135")),
+        "PLUGIN_LIST silently dropped: {losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("earth anchor")
+                || loss.message.contains("base point")
+                || loss.message.contains("0x20008134")),
+        "ATTRIBUTES base point / earth anchor silently dropped: {losses:?}"
+    );
+}

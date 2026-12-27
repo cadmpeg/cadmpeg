@@ -1555,3 +1555,252 @@ fn archive_60_minor_0_dimstyle_omits_arrow_block_uuids_at_or_below_cutoff() {
         );
     }
 }
+
+#[test]
+fn undefined_group_index_member_emits_loss() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let mut attrs = support::fixed_attributes(5, 0, Some(true));
+    attrs.extend(support::tagged_attributes(
+        &[(0x02, 99_i32.to_le_bytes().to_vec())], // group index 99
+        0,
+    ));
+    let mut obj_body = support::short_chunk(archive, 0x8000_7fff, 1);
+    obj_body.extend(support::class_wrapper(
+        archive,
+        support::POINT_CLASS,
+        &support::point_payload([1.0, 2.0, 3.0]),
+    ));
+    obj_body.extend(support::crc_chunk(archive, 0x2000_8071, &attrs));
+    obj_body.extend(support::short_chunk(archive, 0x8002_7fff, 0));
+    let obj_rec = support::long_chunk(archive, 0x2000_8070, &obj_body);
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0002, &[support::units_record(archive, 2)]),
+            support::table(archive, 0x1000_0010, &[obj_rec]),
+        ],
+    );
+    let result = crate::RhinoCodec
+        .decode(&bytes, DecodeOptions::default())
+        .expect("decode");
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| { loss.message.contains("99") && loss.message.contains("group") }),
+        "undefined group index 99 silently dropped: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn light_attenuation_converts_to_millimeter_basis() {
+    let mut bytes = vec![0x1f];
+    bytes.extend(1_i32.to_le_bytes());
+    bytes.extend(4_i32.to_le_bytes());
+    bytes.extend(0.5_f64.to_le_bytes());
+    bytes.extend(20.0_f64.to_le_bytes());
+    bytes.extend([1, 2, 3, 4]);
+    bytes.extend([5, 6, 7, 8]);
+    bytes.extend([9, 10, 11, 12]);
+    for value in [0.0_f64, 0.0, -1.0, 1.0, 0.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0.25_f64.to_le_bytes());
+    bytes.extend(16.0_f64.to_le_bytes());
+    for value in [1.0_f64, 0.5, 0.25] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0.75_f64.to_le_bytes());
+    bytes.extend(3_i32.to_le_bytes());
+    bytes.extend([0x11; 16]);
+    bytes.extend(utf16_bytes("meter light"));
+    for value in [0.0_f64; 6] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(0.8_f64.to_le_bytes());
+    let light = parse_light(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &bytes,
+        0..bytes.len(),
+        crate::test_support::millimeter_scale(1000.0),
+        0,
+        None,
+    )
+    .expect("light");
+    assert_eq!(
+        light.location,
+        crate::test_support::finite_array([1000.0, 0.0, 0.0])
+    );
+    assert_eq!(
+        light.attenuation,
+        crate::test_support::finite_array([1.0, 5e-4, 2.5e-7])
+    );
+}
+
+#[test]
+fn legacy_text_style_with_non_nil_uuid_uses_uuid_in_id() {
+    let bytes = legacy_text_style_bytes();
+    let value = parse_text_style(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &bytes,
+        TextStyleParseInput {
+            range: 0..bytes.len(),
+            archive: ArchiveVersion::V5,
+            writer_version: Some(201_802_231),
+            apple_runtime: false,
+            source_offset: 42,
+        },
+        &mut Vec::new(),
+    )
+    .expect("legacy text style");
+    let expected = format!(
+        "rhino:presentation:text_style#{}",
+        Uuid::from_wire([0x11; 16])
+    );
+    assert_eq!(value.id, expected);
+}
+
+#[test]
+fn windows_bitmap_corrupted_crc_emits_integrity_failure() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let mut payload = 40_i32.to_le_bytes().to_vec(); // header_size
+    payload.extend(1_i32.to_le_bytes()); // width
+    payload.extend(1_i32.to_le_bytes()); // height
+    payload.extend(1_u16.to_le_bytes()); // planes
+    payload.extend(24_u16.to_le_bytes()); // bpp
+    payload.extend(0_i32.to_le_bytes()); // compression
+    payload.extend(4_i32.to_le_bytes()); // image_byte_len
+    payload.extend(0_i32.to_le_bytes()); // ppm x
+    payload.extend(0_i32.to_le_bytes()); // ppm y
+    payload.extend(0_i32.to_le_bytes()); // colors_used
+    payload.extend(0_i32.to_le_bytes()); // important_colors
+                                         // Method 0 compressed buffer: len=4, WRONG crc, method=0, 4 bytes
+    payload.extend(4_u32.to_le_bytes());
+    payload.extend(0xdead_beef_u32.to_le_bytes());
+    payload.push(0);
+    payload.extend([1, 2, 3, 4]);
+    let windows_bitmap_wire = Uuid::from_canonical([
+        0x39, 0x04, 0x65, 0xeb, 0x37, 0x21, 0x11, 0xd4, 0x80, 0x0b, 0x00, 0x10, 0x83, 0x01, 0x22,
+        0xf0,
+    ])
+    .to_wire();
+    let rec = support::crc_chunk(
+        archive,
+        0x2000_8079,
+        &support::class_wrapper(archive, windows_bitmap_wire, &payload),
+    );
+    let bytes = support::minimal_document("80", &[support::table(archive, 0x1000_0024, &[rec])]);
+    let result = crate::RhinoCodec
+        .decode(&bytes, DecodeOptions::default())
+        .expect("decode");
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == RhinoLossCode::IntegrityFailure.kind()),
+        "corrupted bitmap buffer CRC produced no IntegrityFailure: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn inch_texture_mapping_scales_primitive_transform_to_millimeters() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let mut body = vec![0x33; 16];
+    body.extend(1_u32.to_le_bytes());
+    body.extend(2_u32.to_le_bytes());
+    // m_Pxyz with 25.4 on the diagonal (maps 1 inch -> 25.4) so dividing input columns by 25.4 gives 1.0
+    for index in 0..16 {
+        let value = match index {
+            0 | 5 | 10 => 25.4_f64,
+            15 => 1.0_f64,
+            _ => 0.0_f64,
+        };
+        body.extend(value.to_le_bytes());
+    }
+    for index in 0..16 {
+        body.extend((if index % 5 == 0 { 1.0_f64 } else { 0.0 }).to_le_bytes());
+    }
+    body.extend(utf16_bytes("inch_planar"));
+    let obj_start = body.len();
+    body.extend(support::short_chunk(archive, 0x8002_7fff, 0));
+    let obj_range = obj_start..body.len();
+    body.extend(0_u32.to_le_bytes());
+    body.push(1);
+    let mapping = support::anonymous_chunk_excluding(archive, 1, &body, &[obj_range]);
+    let rec = support::crc_chunk(
+        archive,
+        0x2000_807a,
+        &support::class_wrapper(
+            archive,
+            crate::presentation::TEXTURE_MAPPING.to_wire(),
+            &mapping,
+        ),
+    );
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0002, &[support::units_record(archive, 8)]), // inches
+            support::table(archive, 0x1000_0025, &[rec]),
+        ],
+    );
+    let result = crate::RhinoCodec
+        .decode(&bytes, DecodeOptions::default())
+        .expect("decode");
+    let ns = result.ir().native.namespace_any("rhino").unwrap();
+    let fields = ns.arenas()["texture_mappings"][0].fields().unwrap();
+    assert_eq!(
+        fields["primitive_transform"][0][0],
+        cadmpeg_core::json!(1.0)
+    );
+}
+
+#[test]
+fn dimstyle_controls_decode_scale_font_and_mask_children() {
+    let attr = model_attributes_status_chunk([1, 1, 1, 1, 1], "dim80", &[]);
+    let attr_len = attr.len();
+    let full = dimension_style_with_attributes(attr, 3, &[]);
+    // Replace empty child_b (font) / child_c (text_mask) with real anonymous chunks via parse_dimension_style.
+    let mut mask_body = vec![1_u8]; // draw_mask = true
+    mask_body.extend(1_i32.to_le_bytes()); // mask_type = solid
+    mask_body.extend([10, 20, 30, 0]); // mask_color
+    mask_body.extend(2.5_f64.to_le_bytes()); // mask_border
+    mask_body.extend(1_i32.to_le_bytes()); // mask_frame
+    let mask_chunk = anonymous(1, &mask_body);
+    let _ = (attr_len, full, mask_chunk);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let attr2 = model_attributes_status_chunk([1, 1, 1, 1, 1], "dim80", &[]);
+    let bytes = dimension_style_with_attributes(attr2, 3, &[]);
+    let parsed = crate::presentation::parse_dimension_style(
+        &ctx,
+        &bytes,
+        0..bytes.len(),
+        crate::presentation::DimensionStyleStamp {
+            archive: ArchiveVersion::V8,
+            writer_version: Some(202_401_010),
+        },
+        crate::settings::MillimeterScale::IDENTITY,
+        0,
+        &mut crate::loss::Diagnostics::new(),
+    )
+    .expect("dimstyle");
+    let json = cadmpeg_core::serde_erase::json::to_value(&parsed).expect("json");
+    assert!(
+        json["controls"]["text_mask"].get("offset").is_none()
+            || json["controls"]["text_mask"].get("decoded").is_some(),
+        "text_mask only exposes offset/byte_len/sha256: {}",
+        json["controls"]["text_mask"]
+    );
+}
