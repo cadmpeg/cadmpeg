@@ -280,28 +280,31 @@ fn normal_side(stored: DesignFlangeSide) -> NormalSide {
     }
 }
 
-fn selection_has_sketch_native_pick<O: MemberOrder>(selection: &Selection<O>) -> bool {
+fn selection_has_pick<O: MemberOrder>(
+    selection: &Selection<O>,
+    pred: impl Fn(&PickTarget) -> bool,
+) -> bool {
     matches!(
         &selection.picks,
-        Picks::Named(picks)
-            if picks.as_slice().iter().any(|pick| matches!(
-                pick.target,
-                PickTarget::Native {
-                    within: Some(NativeOwner::Sketch(_))
-                }
-            ))
+        Picks::Named(picks) if picks.as_slice().iter().any(|pick| pred(&pick.target))
     )
 }
 
+fn selection_has_sketch_native_pick<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    selection_has_pick(selection, |target| {
+        matches!(
+            target,
+            PickTarget::Native {
+                within: Some(NativeOwner::Sketch(_))
+            }
+        )
+    })
+}
+
 fn selection_has_resolved_target<O: MemberOrder>(selection: &Selection<O>) -> bool {
-    matches!(
-        &selection.picks,
-        Picks::Named(picks)
-            if picks
-                .as_slice()
-                .iter()
-                .any(|pick| !matches!(pick.target, PickTarget::Native { within: None }))
-    )
+    selection_has_pick(selection, |target| {
+        !matches!(target, PickTarget::Native { within: None })
+    })
 }
 
 pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
@@ -731,6 +734,15 @@ fn is_rule_thickness(copy: f64, settings: Option<u32>, source: &mut Source<'_>) 
     equal
 }
 
+fn rule_supplies_bend_radius(
+    settings: Option<&DesignSheetMetalSettings>,
+    source: &Source<'_>,
+) -> bool {
+    settings.is_some_and(|settings| {
+        rule_bend_radius(settings).is_some() && source.read.rule(source.scope, settings).is_some()
+    })
+}
+
 fn bend_radius(
     stored: Option<f64>,
     ruled: bool,
@@ -862,9 +874,7 @@ pub(super) fn edge_flange(
         }
     };
     let settings = source.read.settings(source.scope, stored.settings);
-    let ruled = settings.is_some_and(|settings| {
-        rule_bend_radius(settings).is_some() && source.read.rule(source.scope, settings).is_some()
-    });
+    let ruled = rule_supplies_bend_radius(settings, source);
     let overridden = settings.is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
     let other_scalar = stored
         .thickness_copy
@@ -1567,11 +1577,10 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             None
         }
     };
-    let overridden = source
-        .read
-        .settings(source.scope, None)
-        .is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
-    let radius = bend_radius(None, false, source);
+    let settings = source.read.settings(source.scope, None);
+    let overridden = settings.is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
+    let ruled = !overridden && rule_supplies_bend_radius(settings, source);
+    let radius = bend_radius(None, ruled, source);
     let radius = typed_bend_radius(radius, overridden, &mut native_options);
     let zone = bend_zone(&lines, source);
     if zone.is_none() {
