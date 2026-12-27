@@ -2999,10 +2999,9 @@ fn ring_edge_refusal(
     (!once).then_some("has a range that does not traverse its closed curve once")
 }
 
-pub(crate) fn traverses_closed_curve_once(
-    solved: &SolvedCurveGeometry,
-    range: [f64; 2],
-) -> Option<bool> {
+/// Whether `range` runs over the closed curve `solved` exactly once. `None` for
+/// a curve that is not closed.
+pub fn traverses_closed_curve_once(solved: &SolvedCurveGeometry, range: [f64; 2]) -> Option<bool> {
     let domain = solved.closed_traversal_range()?.endpoints();
     let [low, high] = [range[0].min(range[1]), range[0].max(range[1])];
     Some(match solved {
@@ -3632,19 +3631,19 @@ fn linear_pcurve_point(span: &[f64], poles: &[Point2], parameter: f64) -> Point2
     }
 }
 
+/// The coedge use interval of a FIN whose curve is a `TRIMMED_CURVE`: the FIN
+/// runs from `parm_1` to `parm_2` (`parasolid.md` §6.4).
+pub fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
+    (range.iter().all(|value| value.is_finite()) && range[0] != range[1]).then_some(range)
+}
+
 /// Snap a pcurve trim range onto the pcurve's knot domain, admitting modeler
 /// floating-point noise as a relative distance of the domain width.
 ///
 /// A periodic pcurve keeps a range no wider than one period, which may cross
 /// the seam. Returns `None` when an endpoint leaves the domain by more than
 /// the snap distance.
-/// The coedge use interval of a FIN whose curve is a `TRIMMED_CURVE`: the FIN
-/// runs from `parm_1` to `parm_2` (`parasolid.md` §6.4).
-fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
-    (range.iter().all(|value| value.is_finite()) && range[0] != range[1]).then_some(range)
-}
-
-fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
+pub fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
     if let PcurveGeometry::Nurbs { nurbs } = geometry {
         if nurbs.periodic() {
             let [lower, upper] = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
@@ -4645,7 +4644,9 @@ fn split_partial_hierarchy(
     Ok(())
 }
 
-pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
+/// Takes the kind of each body from its edge uses and faces, as for a body
+/// whose BODY record states none (`parasolid.md` §5.3).
+pub fn classify_body_kinds(ir: &mut CadIr) {
     let body_count = ir.geometry.bodies.len();
     let mut body_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         body_count,

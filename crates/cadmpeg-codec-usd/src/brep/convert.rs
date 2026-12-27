@@ -16,9 +16,12 @@ use super::{
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
-use cadmpeg_ir::geometry::nurbs::sides::{NaturalBoundary, SIDE_CORNERS};
+use cadmpeg_ir::geometry::nurbs::sides::{side_gap, NaturalBoundary, SIDE_CORNERS};
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::cross;
@@ -1198,24 +1201,58 @@ fn mapped_point(point: [f64; 2], maps: &[ParamMap; 2]) -> [f64; 2] {
     [maps[0].apply(point[0]), maps[1].apply(point[1])]
 }
 
+/// The straight spans of `curve`, each traced with its image under `maps`.
+fn mapped_polyline(
+    curve: &NurbsCurveRecord<2>,
+    maps: &[ParamMap; 2],
+    tolerance: TraceTolerance<'_>,
+) -> Option<NurbsCurveRecord<2>> {
+    let image = |t: f64| evaluate(curve, t).map(|point| mapped_point(point, maps));
+    let mut out: Option<NurbsCurveRecord<2>> = None;
+    for ends in curve.knots.get(1..=curve.points.len())?.windows(2) {
+        let [start, end] = [ends[0], ends[1]];
+        if start >= end {
+            continue;
+        }
+        let span = traced(&image, start, end, tolerance)?;
+        match &mut out {
+            None => out = Some(span),
+            Some(out) => {
+                out.knots.pop();
+                out.knots.extend(span.knots.get(span.order..)?);
+                out.points.extend(span.points.get(1..)?);
+                out.weights.extend(span.weights.get(1..)?);
+            }
+        }
+    }
+    out
+}
+
 fn mapped_pcurve(
     curve: &NurbsCurveRecord<2>,
     maps: &[ParamMap; 2],
     tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
-    let exact = maps.iter().enumerate().all(|(axis, map)| {
-        *map == ParamMap::Identity
-            || curve
-                .points
-                .iter()
-                .all(|point| point[axis] == curve.points[0][axis])
-    });
-    let out = if exact || curve.order == 2 {
+    let keeps_line = |points: &[[f64; 2]]| {
+        maps.iter().enumerate().all(|(axis, map)| {
+            *map == ParamMap::Identity || points.iter().all(|point| point[axis] == points[0][axis])
+        })
+    };
+    let straight = curve.order == 2;
+    let along_axes = || {
+        curve
+            .points
+            .windows(2)
+            .all(|ends| keeps_line(ends) || (0..2).any(|axis| ends[0][axis] == ends[1][axis]))
+    };
+    let out = if keeps_line(&curve.points) || straight && along_axes() {
         let mut out = curve.clone();
         for point in &mut out.points {
             *point = mapped_point(*point, maps);
         }
         out
+    } else if straight {
+        mapped_polyline(curve, maps, tolerance)?
     } else {
         let domain = [
             *curve.knots.get(curve.order - 1)?,
@@ -1259,9 +1296,24 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
         SurfaceKind::Sphere => [u, (side * dz).portable_atan2(radial)],
         SurfaceKind::Torus => {
-            let tube = 1.0_f64.copysign(param(1)?);
-            let (across, along) = (tube * (radial - param(0)?), tube * dz);
-            [u, branch(along.portable_atan2(across), guide[1])]
+            let (major, minor) = (param(0)?, param(1)?);
+            let tube = 1.0_f64.copysign(minor);
+            let around = |radial: f64| {
+                let (across, along) = (tube * (radial - major), tube * dz);
+                branch(along.portable_atan2(across), guide[1])
+            };
+            let outer = [u, around(radial)];
+            if minor.abs() <= major.abs() {
+                return Some(outer);
+            }
+            let across_axis = branch(u + std::f64::consts::PI, guide[0]);
+            let inner = [across_axis, around(-radial)];
+            let off = |uv: [f64; 2]| (uv[0] - guide[0]).portable_hypot(uv[1] - guide[1]);
+            if off(inner) < off(outer) {
+                inner
+            } else {
+                outer
+            }
         }
         SurfaceKind::Plane | SurfaceKind::Extrusion | SurfaceKind::Revolution => return None,
     })
@@ -1753,26 +1805,18 @@ fn grid_nearest(surface: &NurbsSurfaceRecord, point: V3) -> Option<[f64; 2]> {
 }
 
 fn closes(surface: &NurbsSurfaceRecord, axis: usize, tolerance: f64) -> bool {
-    let Some(domain) = surface_domain(surface) else {
-        return false;
+    let gap = || {
+        let ends = surface_domain(surface)?[axis];
+        let fixed = [SurfaceParameterAxis::U, SurfaceParameterAxis::V][axis];
+        let surface = surface.surface(1.0, [false; 2]).ok()?;
+        let [low, high] = ends.map(|at| {
+            nurbs_surface_isocurve(EvaluationAdmission::Standard, &surface, fixed, at)
+                .ok()
+                .flatten()
+        });
+        side_gap(low?.weighted_poles(), high?.weighted_poles())
     };
-    let other = 1 - axis;
-    (0..=SEARCH_CELLS).all(|step| {
-        let along = domain[other][0]
-            + (domain[other][1] - domain[other][0])
-                * cadmpeg_core::convert::f64_from_index(step).unwrap_or(0.0)
-                / cadmpeg_core::convert::f64_from_index(SEARCH_CELLS).unwrap_or(1.0);
-        let mut low = [0.0; 2];
-        let mut high = [0.0; 2];
-        low[axis] = domain[axis][0];
-        high[axis] = domain[axis][1];
-        low[other] = along;
-        high[other] = along;
-        match (surface_point(surface, low), surface_point(surface, high)) {
-            (Some(a), Some(b)) => dot(sub(a, b), sub(a, b)).sqrt() <= tolerance,
-            _ => false,
-        }
-    })
+    gap().is_some_and(|gap| gap <= tolerance)
 }
 
 fn derived_guide(

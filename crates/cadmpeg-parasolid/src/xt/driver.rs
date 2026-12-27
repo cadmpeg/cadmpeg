@@ -378,7 +378,8 @@ pub(crate) fn spun_frame_assumption(
     )
 }
 
-fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
+/// The kind that a BODY `body_type` byte states (`parasolid.md` §5.3).
+pub fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
     match body_type {
         1 => Some(BodyKind::Solid),
         2 => Some(BodyKind::Wire),

@@ -8,8 +8,8 @@ use cadmpeg_ir::design::ops::sketch::{DefiningRole, Operand, PlanarCurve, Sketch
 use cadmpeg_ir::report::Severity;
 
 use crate::test_support::{
-    cluster_and_map, cluster_table, decode, document, messages, profile_2d_body, profile_body,
-    profile_set_body, second_member_table, type_table, Object, ProfileFrame,
+    cluster_and_map, cluster_table, decode, document, messages, navigator_body, profile_2d_body,
+    profile_body, profile_set_body, second_member_table, type_table, Object, ProfileFrame,
 };
 
 const CLASSES: &[&str] = &[
@@ -59,6 +59,11 @@ fn form(name: &str) -> u16 {
 }
 
 fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
+    build_listed(&[10], members, extra)
+}
+
+/// An extrusion of the profile object 101.
+fn extrusion_part() -> Vec<u8> {
     let mut part = vec![0_u8; 136 - 8];
     part[132 - 8..136 - 8].copy_from_slice(&0_u32.to_le_bytes());
     let name = b"JMProtrusionFunction\0";
@@ -68,30 +73,13 @@ fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
     after[72..76].copy_from_slice(&101_u32.to_le_bytes());
     part.extend_from_slice(&after);
 
+    part
+}
+
+fn build_listed(listed: &[u32], members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
     let mut owner = vec![0_u8; 40];
     owner.extend_from_slice(b"JMTransmigrateAssocFunction\0");
     owner.extend_from_slice(&[0_u8; 80]);
-
-    let mut nav = vec![0_u8; 20];
-    nav[4..20].copy_from_slice(&[
-        0x50, 0x6d, 0xf6, 0x44, 0xd1, 0x4d, 0xce, 0x11, 0xbf, 0x4e, 0x08, 0x00, 0x36, 0x01, 0xc7,
-        0x2a,
-    ]);
-    nav.extend_from_slice(&0_u32.to_le_bytes());
-    nav.extend_from_slice(&0_u32.to_le_bytes());
-    nav.extend_from_slice(&[0_u8; 147]);
-    let nav_name = b"JMFeatureNavigatorPartModified\0";
-    nav.extend_from_slice(&u32::try_from(nav_name.len()).unwrap().to_le_bytes());
-    nav.extend_from_slice(nav_name);
-    nav.extend_from_slice(&[0_u8; 68]);
-    for word in [0_u32, 0, 1, 1, 5, 10, 4] {
-        nav.extend_from_slice(&word.to_le_bytes());
-    }
-    for id in [1_u32, 2, 3, 10] {
-        nav.extend_from_slice(&0_u32.to_le_bytes());
-        nav.extend_from_slice(&id.to_le_bytes());
-    }
-    nav.extend_from_slice(&0_u32.to_le_bytes());
 
     let frame = ProfileFrame {
         origin: [0.0, 0.0, 0.0],
@@ -105,9 +93,13 @@ fn build_doc(members: &[u32], extra: Vec<(u32, &str, Vec<u8>)>) -> Vec<u8> {
         (1, "ReferencePlaneObject", vec![0_u8; 16]),
         (2, "ReferencePlaneObject", vec![0_u8; 16]),
         (3, "ReferencePlaneObject", vec![0_u8; 16]),
-        (4, "FeatureNavigatorObject", nav),
+        (
+            4,
+            "FeatureNavigatorObject",
+            navigator_body([1, 2, 3], listed),
+        ),
         (5, "CLSID_JMPartOwner", owner),
-        (10, "CLSID_JMPart", part),
+        (10, "CLSID_JMPart", extrusion_part()),
         (
             100,
             "CLSID_JProfileSet",
@@ -825,4 +817,50 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
         messages(&result, "sketch.relations-unread"),
         vec!["1 profile member(s) of class CLSID_JColinear2d are not read: proxy operand"]
     );
+}
+
+#[test]
+fn a_shared_sketch_picks_only_a_plane_listed_before_its_first_user() {
+    let mut plane = [0_u8; 100];
+    plane[37 + 8..37 + 16].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    plane[13 + 8..13 + 16].copy_from_slice(&0.012_f64.to_le_bytes());
+    let mut proxy = [0_u8; 673];
+    proxy[8..12].copy_from_slice(&0x8000_0025_u32.to_le_bytes());
+    proxy[20..25].copy_from_slice(&[0xC8, 0x04, 0x93, 0x48, 0x00]);
+    for slot in [673 - 176, 673 - 148] {
+        proxy[slot..slot + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+        proxy[slot + 4..slot + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+        proxy[slot + 8..slot + 12].copy_from_slice(&20_u32.to_le_bytes());
+    }
+    let mut collinear = vec![0_u8; 22 - 8];
+    put_u32(&mut collinear, 8, 200);
+    put_u32(&mut collinear, 12, 401);
+    for (listed, picked) in [([20, 10, 11], 1), ([10, 20, 11], 0)] {
+        let result = decode(build_listed(
+            &listed,
+            &[200, 300],
+            vec![
+                (11, "CLSID_JMPart", extrusion_part()),
+                (20, "ReferencePlaneObject", plane[8..].to_vec()),
+                (200, "CLSID_JLine2d", line_body(0.0, 0.012, 0.02, 0.012)),
+                (300, "CLSID_JColinear2d", collinear.clone()),
+                (401, "CLSID_JMTopologyProxy", proxy[8..].to_vec()),
+            ],
+        ));
+        let relations = &result.ir().design.sketch_constraints;
+        let models = relations.iter().filter(|constraint| {
+            matches!(
+                constraint.relation,
+                SketchRelation::Collinear {
+                    b: Operand::Model(_),
+                    ..
+                }
+            )
+        });
+        assert_eq!(models.count(), picked, "{listed:?}");
+        assert_eq!(
+            messages(&result, "sketch.relations-unread").len(),
+            1 - picked
+        );
+    }
 }

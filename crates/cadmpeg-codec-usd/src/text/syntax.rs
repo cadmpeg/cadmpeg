@@ -11,6 +11,9 @@ pub(crate) struct Layer {
     pub(crate) metadata: Vec<MetaItem>,
     pub(crate) prims: Vec<PrimSpec>,
     pub(crate) root_order: Option<Vec<String>>,
+    /// Whether the layer holds only the prims that end before a syntax
+    /// error.
+    pub(crate) cut: bool,
 }
 
 /// A prim specifier (§5.1).
