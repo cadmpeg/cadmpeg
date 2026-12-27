@@ -307,45 +307,14 @@ impl Reader<'_, '_> {
             ));
         }
         let angle = self.measure()?;
-        let cross = first.normal.cross(second.normal);
-        let square = cross.dot(cross);
-        if square.sqrt() <= EPS_DIRECTION {
-            return Err("the two parents are parallel".to_owned());
-        }
-        let origin = (second
-            .normal
-            .cross(cross)
-            .scale(first.origin.dot(first.normal))
-            + cross
-                .cross(first.normal)
-                .scale(second.origin.dot(second.normal)))
-        .scale(1.0 / square);
-        let line = cross.scale(1.0 / square.sqrt());
+        let axis = intersection(&first, &second)?;
+        let origin = axis.origin;
+        let line = axis.direction;
         let normal = first.normal.scale(angle.cos()) + line.cross(first.normal).scale(angle.sin());
         let stated = if first.opposed { angle + PI } else { angle };
-        let axis = Construction::<kinds::Axis> {
-            inputs: vec![
-                input(
-                    Subject::Whole,
-                    Relation::Coincident,
-                    first.reference.clone(),
-                ),
-                input(Subject::Whole, Relation::Coincident, second.reference),
-            ],
-            resolved: Some(AxisValue {
-                origin: finite_point(origin)?,
-                direction: UnitVector3::normalized(line)
-                    .ok_or("the line of the two parents has no direction")?,
-            }),
-            ..Construction::default()
-        };
         Ok(Built {
             inputs: vec![
-                input(
-                    Subject::Whole,
-                    Relation::Coincident,
-                    InputReference::Built(Box::new(AnyConstruction::Axis(axis))),
-                ),
+                input(Subject::Whole, Relation::Coincident, axis.reference),
                 ConstructionInput {
                     value: Some(ScalarDimension::Angle(Dimension::Literal(
                         Angle::new(half_turn(stated)).ok_or("the plane angle is not finite")?,
@@ -606,21 +575,49 @@ impl Reader<'_, '_> {
     fn cross_direction(&self) -> Result<(Vector3, InputReference), String> {
         let first = self.parent(slots::FIRST_PARENT, "first parent")?;
         let second = self.parent(slots::SECOND_PARENT, "second parent")?;
-        let direction = UnitVector3::normalized(first.normal.cross(second.normal))
-            .ok_or("the two parents are parallel")?;
-        let built = Construction::<kinds::Direction> {
-            inputs: [first.reference, second.reference]
-                .into_iter()
-                .map(|reference| input(Subject::Whole, Relation::Perpendicular, reference))
-                .collect(),
-            resolved: Some(direction),
-            ..Construction::default()
-        };
-        Ok((
-            Vector3::from(direction),
-            InputReference::Built(Box::new(AnyConstruction::Direction(built))),
-        ))
+        let axis = intersection(&first, &second)?;
+        Ok((axis.direction, axis.reference))
     }
+}
+
+struct Line {
+    origin: Vector3,
+    direction: Vector3,
+    reference: InputReference,
+}
+
+fn intersection(first: &Parent, second: &Parent) -> Result<Line, String> {
+    let cross = first.normal.cross(second.normal);
+    let square = cross.dot(cross);
+    if square.sqrt() <= EPS_DIRECTION {
+        return Err("the two parents are parallel".to_owned());
+    }
+    let origin = (second
+        .normal
+        .cross(cross)
+        .scale(first.origin.dot(first.normal))
+        + cross
+            .cross(first.normal)
+            .scale(second.origin.dot(second.normal)))
+    .scale(1.0 / square);
+    let direction = cross.scale(1.0 / square.sqrt());
+    let axis = Construction::<kinds::Axis> {
+        inputs: [&first.reference, &second.reference]
+            .into_iter()
+            .map(|reference| input(Subject::Whole, Relation::Coincident, reference.clone()))
+            .collect(),
+        resolved: Some(AxisValue {
+            origin: finite_point(origin)?,
+            direction: UnitVector3::normalized(direction)
+                .ok_or("the line of the two parents has no direction")?,
+        }),
+        ..Construction::default()
+    };
+    Ok(Line {
+        origin,
+        direction,
+        reference: InputReference::Built(Box::new(AnyConstruction::Axis(axis))),
+    })
 }
 
 fn face_parent(object: &Object<'_>, what: &str) -> Result<Parent, String> {

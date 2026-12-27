@@ -2461,7 +2461,7 @@ contains that point. With both slots empty, it coincides with the parent.
 A straight edge in slot +124 directs the x axis: edge sense `3` uses the
 edge direction and `4` reverses it. A second parent in slot +96 supplies
 an alternative direction: the first parent normal crossed with the second
-parent normal.
+parent normal. The decoder states it as the axis where the two parents meet.
 
 Type `12` states an angled plane. With an empty edge slot, two reference
 planes supply the axis at their intersection, directed by the first normal

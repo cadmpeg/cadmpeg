@@ -240,11 +240,15 @@ fn a_second_parent_directs_the_x_axis_of_a_parallel_plane() {
         let Some(InputReference::Built(built)) = &axis.reference else {
             panic!("expected a nested construction")
         };
-        let AnyConstruction::Direction(direction) = built.as_ref() else {
-            panic!("expected a direction")
+        let AnyConstruction::Axis(line) = built.as_ref() else {
+            panic!("expected an axis")
         };
+        assert!(line
+            .inputs
+            .iter()
+            .all(|input| role(input) == (Subject::Whole, &Relation::Coincident)));
         assert_eq!(
-            target(&direction.inputs[1]),
+            target(&line.inputs[1]),
             &principal(PrincipalEntity::YzPlane)
         );
     }
@@ -573,7 +577,7 @@ fn parallel_parent_refusals_keep_the_stored_frame() {
                 set_slot(&mut parts, slots::EDGE_SENSE, 13);
             }
             9 => set_slot(&mut parts, slots::MEASURE, 999),
-            _ => unreachable!(),
+            _ => panic!("unexpected case"),
         }
         let decoded = decode_plane(&parts, 20);
         decoded.assert_stays();
@@ -603,7 +607,7 @@ fn angled_parent_refusals_keep_the_stored_frame() {
                 set_slot(&mut parts, slots::MEASURE, 16);
             }
             8 => set_slot(&mut parts, slots::EDGE_SENSE, 0),
-            _ => unreachable!(),
+            _ => panic!("unexpected case"),
         }
         decode_plane(&parts, 20).assert_stays();
     }
@@ -655,7 +659,7 @@ fn three_point_refusals_keep_the_stored_frame() {
                     *x_axis = Z;
                 }
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected case"),
         }
         decode_plane(&parts, 20).assert_stays();
     }
@@ -728,7 +732,7 @@ fn arc_parent_refusals_keep_the_stored_frame() {
                 let (_, curve) = parts.iter_mut().find(|(id, _)| *id == 32).unwrap();
                 *curve = PlanePart::Line;
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected case"),
         }
         decode_plane(&parts, 20).assert_stays();
     }
@@ -783,7 +787,7 @@ fn incomplete_and_duplicate_function_records_keep_the_stored_frame() {
                 body.extend_from_slice(b"JMCreateReferencePlane\0");
             }
             3 => body[371 - 8..375 - 8].copy_from_slice(&99_u32.to_le_bytes()),
-            _ => unreachable!(),
+            _ => panic!("unexpected case"),
         }
         let mut parts = measured(11.0, 0.01, 2.0);
         parts.push((20, PlanePart::RawPlane(body)));
@@ -807,7 +811,7 @@ fn a_face_parent_with_multiple_or_nonplanar_records_stays_stored() {
             }
             1 => proxy[15 - 8..19 - 8].copy_from_slice(&2_u32.to_le_bytes()),
             2 => proxy[40 - 8] = 3,
-            _ => unreachable!(),
+            _ => panic!("unexpected case"),
         }
         let mut parts = measured(11.0, 0.01, 2.0);
         parts.extend([
