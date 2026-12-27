@@ -32,6 +32,15 @@ pub(super) fn side_one_edge(
     }
 }
 
+fn side_one_candidate_from_sets(edge_sets: &[&[i64]], candidate_edges: &[i64]) -> Option<i64> {
+    let common = common_edges(edge_sets.iter().copied().map(Some))?;
+    sole(
+        common
+            .into_iter()
+            .filter(|edge| candidate_edges.contains(edge)),
+    )
+}
+
 pub(super) fn side_one_common_edge(
     structure: Option<&DesignEdgeRecipeStructure>,
     reference_contexts: &[DesignEdgeRecipeReferenceContext],
@@ -41,16 +50,11 @@ pub(super) fn side_one_common_edge(
     if ordinals.len() < 2 {
         return None;
     }
-    let common = common_edges(
-        ordinals
-            .into_iter()
-            .map(|ordinal| shared_edges(reference_contexts, ordinal)),
-    )?;
-    sole(
-        common
-            .into_iter()
-            .filter(|edge| candidate_edges.contains(edge)),
-    )
+    let edge_sets = ordinals
+        .into_iter()
+        .map(|ordinal| shared_edges(reference_contexts, ordinal))
+        .collect::<Option<Vec<_>>>()?;
+    side_one_candidate_from_sets(&edge_sets, candidate_edges)
 }
 
 pub(super) fn side_one_recipe_edge(
@@ -64,13 +68,7 @@ pub(super) fn side_one_recipe_edge(
         .into_iter()
         .map(|ordinal| shared_edges(reference_contexts, ordinal).filter(|edges| !edges.is_empty()))
         .collect::<Option<Vec<_>>>()?;
-    let common = common_edges(edge_sets.iter().map(Some))?;
-    sole(
-        common
-            .into_iter()
-            .filter(|edge| candidate_edges.contains(edge)),
-    )
-    .or_else(|| {
+    side_one_candidate_from_sets(&edge_sets, candidate_edges).or_else(|| {
         crate::design::edge_resolve::resolved_edge_candidate_intersection(selectors, edge_sets)
     })
 }

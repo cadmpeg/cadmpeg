@@ -10,12 +10,12 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{
     AdmittedPrefix, AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity,
-    IdentityComponent, IdentityKey, LoopId, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
+    IdentityComponent, IdentityKey, LoopId, PcurveId, PointId, RegionId, ShellId, SurfaceId,
+    UnknownId, VertexId,
 };
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 
-use crate::brep::attributes::UNNAMED_RECORD;
+use crate::brep::attributes::unknown_record_kind;
 use crate::brep::emit::SAVED_EDGE_BODY_ORIGIN;
 use crate::brep::identity_rewrite::Qualifier;
 use crate::brep::records::identity::NativeRecordNamespace;
@@ -81,16 +81,14 @@ impl ScopeMinter {
     /// namespace (no-op when unscoped), without consulting any thread-local scope.
     pub(crate) fn qualify_brep(
         &self,
+        ctx: &DecodeContext<'_>,
         brep: crate::brep::AsmBrep,
     ) -> Result<crate::brep::AsmBrep, CodecError> {
         let Some(ns) = self.namespace() else {
             return Ok(brep);
         };
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (qualify_ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
         let qualifier = Qualifier::new(self.format, ns);
-        let mut qualified = qualifier.clone().qualify(&qualify_ctx, brep)?;
+        let mut qualified = qualifier.clone().qualify(ctx, brep)?;
         for regions in qualified.chain_order.body_regions.values_mut() {
             for r in regions.iter_mut() {
                 let id = Identity::new(qualifier.id(r.as_str())).map_err(CodecError::malformed)?;
@@ -199,18 +197,6 @@ impl ScopeMinter {
     }
 
     #[inline]
-    pub(crate) fn procedural_surface(&self, slot: i64) -> ProceduralSurfaceId {
-        let ns = self.brep_ns(&cadmpeg_ir::identity_component!("procedural_surface"));
-        ProceduralSurfaceId::compose(&ns, IdentityKey::from(slot))
-    }
-
-    #[inline]
-    pub(crate) fn procedural_curve(&self, slot: i64) -> ProceduralCurveId {
-        let ns = self.brep_ns(&cadmpeg_ir::identity_component!("procedural_curve"));
-        ProceduralCurveId::compose(&ns, IdentityKey::from(slot))
-    }
-
-    #[inline]
     pub(crate) fn tolerant_coedge_curve(&self, slot: i64) -> CurveId {
         let ns = self.brep_ns(&cadmpeg_ir::identity_component!("tolerant-coedge-curve"));
         CurveId::compose(&ns, IdentityKey::from(slot))
@@ -246,16 +232,7 @@ impl ScopeMinter {
     }
 
     pub(crate) fn unknown_record_id(&self, rec: &Record) -> Result<UnknownId, CodecError> {
-        let head = if rec.head().is_empty() {
-            UNNAMED_RECORD
-        } else {
-            rec.head()
-        };
-        let kind = IdentityComponent::try_new(head.to_owned()).map_err(|error| {
-            CodecError::malformed(format_args!(
-                "invalid ASM source identity component: {error}"
-            ))
-        })?;
+        let kind = unknown_record_kind(rec)?;
         let id = match &self.scope {
             Some(scope) => scope.try_brep_identity(&kind, rec.index)?,
             None => self.format.try_brep_identity(&kind, rec.index)?,

@@ -8,8 +8,8 @@
 
 use super::body_closures::stable_ref;
 use super::face_boundaries::face_boundary_edges;
-use super::face_resolution::effective_faces;
 use super::topology_cache::TopologyQueryCache;
+use crate::design::face_resolve::effective_faces;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use std::collections::BTreeSet;

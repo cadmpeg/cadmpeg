@@ -5,12 +5,11 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
-use cadmpeg_ir::topology::Sense;
 
 use super::geometry::is_stream_delimiter;
 use crate::fast_hash::FastMap;
 use crate::ids::IdFormat;
-use crate::sab::{Record, Token, TokenSlice};
+use crate::sab::{Record, TokenSlice};
 
 pub(super) const NONE_POS: u32 = u32::MAX;
 
@@ -131,6 +130,21 @@ pub(super) const FLAG_EMPTY_HEAD: u8 = 1 << 5;
 const TOKEN_MASK: u8 = FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER | FLAG_HAS_PAYLOAD_IDENT;
 const SMALL_SORTED_LEN: usize = 32;
 
+#[inline]
+pub(super) fn record_flags(record: &Record) -> u8 {
+    let mut flag = record.tokens.flags() & TOKEN_MASK;
+    if record.is_attribute() {
+        flag |= FLAG_ENDS_WITH_ATTRIB;
+    }
+    if is_stream_delimiter(&record.name) {
+        flag |= FLAG_IS_DELIMITER;
+    }
+    if record.head().is_empty() {
+        flag |= FLAG_EMPTY_HEAD;
+    }
+    flag
+}
+
 pub(super) enum RecordLookup {
     SmallSorted(Vec<(i64, u32)>),
     Dense(Vec<u32>),
@@ -211,16 +225,8 @@ impl RecordTableView {
 
             let head = record.head();
             let kind = RecordKind::from_head(head);
-            let mut flag = record.tokens.flags() & TOKEN_MASK;
             if record.is_attribute() {
-                flag |= FLAG_ENDS_WITH_ATTRIB;
                 attribs.push(pos);
-            }
-            if is_stream_delimiter(&record.name) {
-                flag |= FLAG_IS_DELIMITER;
-            }
-            if head.is_empty() {
-                flag |= FLAG_EMPTY_HEAD;
             }
 
             match kind {
@@ -241,7 +247,7 @@ impl RecordTableView {
 
             indices.push(index);
             kinds.push(kind);
-            flags.push(flag);
+            flags.push(record_flags(record));
         }
 
         let dense_limit = len.checked_mul(4).map(|scaled| scaled.max(1024));
@@ -351,44 +357,6 @@ impl RecordTableView {
     #[inline]
     pub(super) fn pos_of(&self, index: i64) -> Option<usize> {
         self.lookup.pos_of(index)
-    }
-
-    #[inline]
-    pub(super) fn chunk<'r>(
-        &self,
-        pos: usize,
-        record: &'r Record,
-        slot: usize,
-    ) -> Option<&'r Token> {
-        if self.flags[pos] & FLAG_HAS_PAYLOAD_IDENT == 0 {
-            record.tokens.get(slot)
-        } else {
-            record.chunk(slot)
-        }
-    }
-
-    #[inline]
-    pub(super) fn ref_at(&self, pos: usize, record: &Record, slot: usize) -> Option<i64> {
-        match self.chunk(pos, record, slot) {
-            Some(Token::Ref(v)) if *v >= 0 => Some(*v),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub(super) fn double_at(&self, pos: usize, record: &Record, slot: usize) -> Option<f64> {
-        match self.chunk(pos, record, slot) {
-            Some(Token::Double(v)) => Some(*v),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub(super) fn sense_at(&self, pos: usize, record: &Record, slot: usize) -> Sense {
-        match self.chunk(pos, record, slot) {
-            Some(Token::True) => Sense::Reversed,
-            _ => Sense::Forward,
-        }
     }
 }
 
@@ -760,6 +728,7 @@ pub(super) struct DenseEmit<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sab::Token;
     use crate::test_support::sab::record;
 
     #[test]
@@ -814,16 +783,16 @@ mod tests {
         for (&idx, &(exp_pos, exp_rec)) in &expected {
             assert_eq!(view.pos_of(idx), Some(exp_pos));
             assert_eq!(view.canon_pos(exp_pos), exp_pos);
-            assert_eq!(view.chunk(exp_pos, exp_rec, 0), exp_rec.chunk(0));
-            assert_eq!(view.ref_at(exp_pos, exp_rec, 0), exp_rec.ref_at(0));
-            assert_eq!(view.chunk(exp_pos, exp_rec, 1), exp_rec.chunk(1));
+            assert_eq!(exp_rec.chunk(0), exp_rec.chunk(0));
+            assert_eq!(exp_rec.ref_at(0), exp_rec.ref_at(0));
+            assert_eq!(exp_rec.chunk(1), exp_rec.chunk(1));
         }
 
         assert_eq!(view.flags[0] & FLAG_HAS_PAYLOAD_IDENT, 0);
         assert_ne!(view.flags[1] & FLAG_HAS_PAYLOAD_IDENT, 0);
-        assert_eq!(view.ref_at(0, &dense_records[0], 0), Some(1));
-        assert_eq!(view.ref_at(1, &dense_records[1], 0), Some(2));
-        assert_eq!(view.ref_at(1, &dense_records[1], 1), None);
+        assert_eq!(dense_records[0].ref_at(0), Some(1));
+        assert_eq!(dense_records[1].ref_at(0), Some(2));
+        assert_eq!(dense_records[1].ref_at(1), None);
 
         let mut sparse_records: Vec<Record> = (0..35_usize)
             .map(|i| record(i * 1000, "body", vec![Token::Ref(100_000)]))

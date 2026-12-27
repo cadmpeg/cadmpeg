@@ -338,28 +338,15 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         if target_ordinal < 2 {
             continue;
         }
-        let Some((expected_section, expected_block)) = expected_target
-            .strip_prefix("nx:om-data-blocks-")
-            .and_then(|tail| tail.split_once(":block#"))
+        let Some((section_ordinal, block_ordinal)) =
+            crate::container::OffsetBlockId::parse_canonical(expected_target)
         else {
             continue;
         };
-        let section_ordinal = expected_section.parse::<usize>().ok();
-        let block_ordinal = expected_block.parse::<usize>().ok();
-        let canonical = section_ordinal.is_some_and(|section| {
-            expected_section.len()
-                == section
-                    .checked_ilog10()
-                    .map_or(1, |digits| cadmpeg_core::decode::index_from_u32(digits) + 1)
-        }) && block_ordinal.is_some_and(|block| {
-            expected_block.len()
-                == block
-                    .checked_ilog10()
-                    .map_or(1, |digits| cadmpeg_core::decode::index_from_u32(digits) + 1)
-        });
-        if !canonical || block_ordinal != Some(target_ordinal) {
+        if block_ordinal != target_ordinal {
             continue;
         }
+        let section_ordinal = Some(section_ordinal);
 
         let mut candidate = None;
         let mut ambiguous = false;
@@ -419,11 +406,9 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         );
         let operation_label = header.operation_label.clone();
         let construction_header = header.id.clone();
-        let first_block = format!(
-            "nx:om-data-blocks-{section_ordinal}:block#{}",
-            target_ordinal - 1
-        );
-        let second_block = format!("nx:om-data-blocks-{section_ordinal}:block#{target_ordinal}");
+        let first_block =
+            crate::container::OffsetBlockId::mint(section_ordinal, target_ordinal - 1);
+        let second_block = crate::container::OffsetBlockId::mint(section_ordinal, target_ordinal);
         let data_blocks = [first_block, second_block];
 
         lanes.push(FeaturePointConstructionScalarLane {
@@ -969,7 +954,9 @@ pub(in crate::native) fn feature_operation_body_operands(
             continue;
         }
         let operand_data_block = member_store
-            .map(|store| format!("{store}:block#{}", member.member.atom.value()))
+            .map(|store| {
+                crate::container::OffsetBlockId::mint_in_store(store, member.member.atom.value())
+            })
             .filter(|id| block_ids.contains(id.as_str()));
         if member_store.is_some() && operand_data_block.is_none() {
             continue;
@@ -1766,10 +1753,7 @@ pub(super) fn data_block_object_frame_id(
     data_block: &str,
     ordinal: usize,
 ) -> Result<String, cadmpeg_core::CodecError> {
-    let Some((section, block)) = data_block
-        .strip_prefix("nx:om-data-blocks-")
-        .and_then(|rest| rest.split_once(":block#"))
-    else {
+    let Some((section, block)) = crate::container::OffsetBlockId::split_section(data_block) else {
         return Err(cadmpeg_core::CodecError::Malformed(
             "invalid NX data block object frame source".into(),
         ));
@@ -1791,7 +1775,10 @@ pub(super) fn unique_offset_data_block_id(
 }
 
 pub(super) fn format_offset_data_block_id(section_ordinal: usize, object_index: u32) -> String {
-    format!("nx:om-data-blocks-{section_ordinal}:block#{object_index}")
+    crate::container::OffsetBlockId::mint(
+        section_ordinal,
+        cadmpeg_core::decode::index_from_u32(object_index),
+    )
 }
 
 pub(super) fn unique_offset_data_store(

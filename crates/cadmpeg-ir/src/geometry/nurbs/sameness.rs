@@ -85,9 +85,11 @@ impl NurbsCurve {
     /// and the poles of this curve.
     ///
     /// Weights agree up to one common factor. `tolerance` bounds the
-    /// difference of two knots and of two weights relative to one and to the
-    /// larger of the two; `same_point` decides for a pole of this curve and
-    /// one of `other`, so it can also map the one onto the other.
+    /// difference of two knots relative to one and to the larger of the two,
+    /// and the difference of two weights relative to the larger of the two,
+    /// however small both are beside the weight of the first pole.
+    /// `same_point` decides for a pole of this curve and one of `other`, so it
+    /// can also map the one onto the other.
     #[must_use]
     pub fn is_same_curve(
         &self,
@@ -150,13 +152,63 @@ fn poles_agree<S: Spline>(
     (0..count).try_for_each(|index| {
         let (first_point, first_weight) = first.pole(index)?;
         let (second_point, second_weight) = partner(index)?;
-        let weights_agree = close(
-            first_weight / first_unit,
-            second_weight / second_unit,
+        let weights_agree = weight_ratios_close(
+            first_weight,
+            first_unit,
+            second_weight,
+            second_unit,
             tolerance,
         );
         (weights_agree && same_point(first_point, second_point)).then_some(())
     })
+}
+
+fn split_nonzero_f64(value: f64) -> (f64, i32) {
+    let mut bits = value.to_bits();
+    let exp_of = |b: u64| i32::try_from((b >> 52) & 0x7ff).unwrap_or(0);
+    let mut exp = exp_of(bits);
+    let extra = if exp == 0 {
+        bits = (value * 18_014_398_509_481_984.0).to_bits(); // 2^54
+        exp = exp_of(bits);
+        -54
+    } else {
+        0
+    };
+    (
+        f64::from_bits((bits & 0x800f_ffff_ffff_ffff) | (1023 << 52)),
+        exp - 1023 + extra,
+    )
+}
+
+fn weight_ratios_close(
+    first_weight: f64,
+    first_unit: f64,
+    second_weight: f64,
+    second_unit: f64,
+    tolerance: f64,
+) -> bool {
+    let ((m1, e1), (mu1, eu1)) = (
+        split_nonzero_f64(first_weight),
+        split_nonzero_f64(first_unit),
+    );
+    let ((m2, e2), (mu2, eu2)) = (
+        split_nonzero_f64(second_weight),
+        split_nonzero_f64(second_unit),
+    );
+    let (re1, re2) = (e1 - eu1, e2 - eu2);
+    let max_exp = re1.max(re2);
+    let scale = |m: f64, shift: i32| {
+        if shift < -1074 {
+            0.0
+        } else {
+            m * 2.0_f64.powi(shift)
+        }
+    };
+    let (a, b) = (
+        scale(m1 / mu1, re1 - max_exp),
+        scale(m2 / mu2, re2 - max_exp),
+    );
+    (a - b).abs() <= tolerance * a.abs().max(b.abs())
 }
 
 fn knots_agree(
