@@ -180,6 +180,15 @@ pub(crate) fn assign(
                 history.features[index].ordinal = ordinal;
             }
             history.features.sort_by_key(|feature| feature.ordinal);
+        } else {
+            losses.push(
+                SldprtLossCode::HistoryConstructionOrderAssumed.note(format!(
+                    "{} keeps the order of siblings: the feature tree does not reach {} of {} features",
+                    history.id,
+                    history.features.len() - order.len(),
+                    history.features.len()
+                )),
+            );
         }
     }
 }
