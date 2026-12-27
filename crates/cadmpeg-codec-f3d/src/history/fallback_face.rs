@@ -274,6 +274,24 @@ pub(super) fn withdraw_neighbor_faces(
     )));
 }
 
+/// Withdraw the fallback faces of a bounded-face operand whose first prefix
+/// operand names other faces, for the face `named` that these names give.
+pub(super) fn replace_contradicted_faces(
+    operand: &mut DesignFaceOperand,
+    named: Option<i64>,
+    withdrawals: &mut Withdrawals,
+) {
+    let faces = withdraw(operand, withdrawals);
+    if let Some(face) = named {
+        super::face_operand_history::select_own_face(operand, face, withdrawals);
+        return;
+    }
+    withdrawals.losses.push(F3dLossCode::FeatureFaceOperandFallbackContradicted.note(format!(
+        "Face operand {} withdraws the faces {faces:?} that its history fallback selects: the first prefix operand of its recipe names other faces, and its names give no single face.",
+        operand.id,
+    )));
+}
+
 /// Take the selected faces from `operand` and from its candidate lanes.
 fn withdraw(operand: &mut DesignFaceOperand, withdrawals: &mut Withdrawals) -> Vec<i64> {
     let faces = std::mem::take(&mut operand.resolved_face_slots);

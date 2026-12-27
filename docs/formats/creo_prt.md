@@ -6201,19 +6201,13 @@ nonzero and perpendicular. The local z axis is the datum normal, the local x
 axis is its in-plane reference direction, and the stored origin is the datum
 origin. Incomplete sibling `local_sys` fields do not compete with the complete
 frame.
-A class-923 feature that no rule above places instead uses its owned plane row
-of the `NovisGeom` namespace. The feature owns exactly one `NovisGeom` plane row
-whose identifier is unique in that namespace. A complete counted `srf_array`
-frame bounds the prototype's owning row.
-The prototype lies within that row's span, before the next row or frame end.
-A binding requires a complete counted frame and exactly one prototype in the row. The complete plane
-`local_sys` of the bound prototype supplies the datum origin, normal, and
-in-plane reference direction by the same rule as a visible first-instance
-plane row; a local system that this rule does not admit states no plane. A
-`NovisGeom` plane row without a prototype states only two scalar slots and no
-frame; the feature then states no plane. A `parent_table` of the feature, with
-its `creo:parents` option, names the parent features. It does not state how the plane depends on
-them, so the picks of the datum input stay unread.
+A class-923 feature that no rule above places uses its unique owned plane row
+of the `NovisGeom` namespace when the complete counted row stores one admitted
+frame and an agreeing envelope. Named and positional frames use the
+construction-plane rules below. A separately decoded prototype frame must
+state the same plane. A zero outline with a frame origin outside its plane
+leaves placement unresolved. A `parent_table` with the `creo:parents` option
+names parent features; its datum placement instructions remain unread.
 A class-923 feature that states no plane by these rules carries the loss
 `feature.datum-plane-unplaced`.
 
@@ -6837,36 +6831,66 @@ The positional row scalar `0e` encodes `-0.5`.
 
 Positional `ActDatums` plane rows contain flat `envlp(2x2)` and `outline(2x3)` scalar sequences without `f9` array openers. Their outlines use the held-coordinate plane rule of named rows. The datum-plane set includes the named datum row and positional `geom_type = 0x22` rows.
 
-Named `srf_array` plane rows store `outline\0 f9 02 03` followed by two
-model-space corner triples. The scalar lane resolves `18 <index>` through the
-section-local dictionary of distinct `46` tokens. The six slot encodings are
-contiguous and consume the bounded field body. A complete outline with
-exactly one equal coordinate pair defines the corresponding axis-aligned plane
-and offset.
+Named `srf_array` plane rows store `envlp\0 f9 02 02`, four parameter
+limits, `outline\0 f9 02 03`, and two model-space corner triples. Their
+`srf_prim_ptr(plane)` record stores `local_sys\0 f9 04 03` and twelve scalars.
+Positional plane bodies store the four parameter limits and six outline
+coordinates, an optional class reference, `e3`, twelve frame scalars, an optional
+`e1` null contour pointer, an optional class reference, and `e3`. A non-null
+contour record follows the frame close. The contour record does not change the
+frame's twelve slots.
 
-Named and positional datum outlines use the same bounded model-coordinate
-lane. In this lane, `73 <tail6>` reconstructs
-`[3f e8 <tail6>]`, `bb <tail6>` reconstructs `[bf e8 <tail6>]`,
-`a5 <tail6>` reconstructs `[bf d0 <tail6>]`, and `9f <tail6>` reconstructs
-`[40 14 <tail6>]`.
+Construction-plane envelopes and frames use the `fillet_srf` scalar stream.
+The constant selectors `0b` and `0c` supply 0.06 and 0.1. Selectors `11..17`
+supply pi, pi/2, 2*pi, 3*pi/2, -pi, -pi/2, and -2*pi. Prefixes `00`, `01`, and
+`02` replace the low one, two, or three IEEE bytes of their selected constant.
+`eb <bytes4>` stores the first four IEEE bytes and four zero low bytes.
+`18` is zero, `0f` is +1, `10` is -1, `2d <tail7>` reconstructs
+`[40 <tail7>]`, and `46 <tail7>` reconstructs `[c0 <tail7>]`. The grouped
+`41 <tail7>` form reconstructs `[bf <tail7>]`; `45 <tail6>` reconstructs
+`[bf <tail6> 00]`; `5c <tail6>` reconstructs `[3f d1 <tail6>]`. Repeats expand
+within their owning field: `e4`, `e5`, and `e6` add one, two, and three copies of
+the previous scalar; `e7 <count>` adds the stated positive count. A run that
+exceeds the field count leaves the field unread.
 
-In a named datum outline, exactly one pair of standalone-zero slots at
-positions `k` and `k+3` identifies coordinate axis `k` and plane offset zero.
-Zero pairs or multiple pairs do not define a plane equation.
-Datum-outline nonzero coordinates use the bounded model-coordinate DICT lane. `5e..a3`
-set the two-byte IEEE prefix to `0x3f75 + prefix`; `a4..a6`,
-`a7..b2`, `b3..cf`, `d0..dc`, `dd`, and `de..df` set it to
-`0xbf2b + prefix`, `0xbf2c + prefix`, `0xbf2d + prefix`, `0xbf2e + prefix`,
-`0xbf2f + prefix`, and `0xbf32 + prefix`, respectively. Each prefix is
-followed by `tail6`.
-The `28` and `41` forms reconstruct `[3f, tail7]`; the fixed `2c`, `4c..4d`,
-`50`, and `54` forms reconstruct
-`[3f, tail6, 00]`. The `2d` and `46` forms retain their eight-byte
-`[40, tail7]` and `[c0, tail7]` forms, respectively. Each complete token consumes one
-coordinate slot; a missing or incomplete token leaves the outline unresolved.
-The `41` scalar form therefore occupies eight bytes: the prefix followed by
-seven payload bytes. The seven-byte `45` and `5c` tokens consume one slot but
-retain an unresolved numeric value.
+The frame matrix stores its axes in columns. Slots 0, 3, 6 form local x;
+slots 1, 4, 7 form local y; slots 2, 5, 8 form local z. Slots 9 to 11 store the
+origin. The matrix is orthonormal and right-handed. Local z is the plane
+normal and local x is its parameter reference direction.
+
+An active datum outline has exactly one equal coordinate pair. The frame
+normal must be parallel to that coordinate axis and both outline corners
+must lie in the frame plane. Its parameter rectangle reproduces the outline
+box by the same rule as a hidden plane. The held coordinate retains its stored sign.
+The neutral carrier keeps the stored frame origin, normal and reference
+direction. The datum-geometry record retains the held-coordinate equation.
+
+A hidden plane with distinct outline corners stores a bounding box. The four
+parameter-rectangle corners, mapped through the stored frame, reproduce the
+coordinate minima and maxima of that box. The limits are increasing in both
+parameter directions. This rule applies to tilted planes as well as planes
+parallel to a model coordinate plane. A one-point outline supplies no extent;
+its point lies in the stored frame plane. The complete frame supplies the
+plane equation and parameter axes.
+
+A stored construction frame requires a complete counted row.
+Each materialized plane row in an incomplete counted array reports
+`geometry.construction-plane-unread`. An incomplete frame, an invalid matrix,
+or disagreement between the frame and outline also reports this code and
+leaves the stored frame unread. Every decoded complete `local_sys` of
+an owned datum-plane feature definition must state the same plane; disagreement leaves the
+construction carrier unread with the same code. The disagreement note names the stored
+local frame and stored outline. Hidden and active-datum planes supply reference
+carriers. Their section namespace does not grant them solid-face ownership.
+
+CADIR assumption: when a positional hidden row has no admitted complete stored row,
+two complete outline corners with exactly one held coordinate define an
+axis-aligned reference plane at that coordinate. The other two coordinates
+must differ. The carrier retains the first outline corner as its origin and
+uses a neutral parameter reference direction. Each transferred carrier on this
+path reports `geometry.construction-plane-envelope-assumed`. A complete stored
+row takes precedence over this assumption. A one-point outline cannot supply
+the assumed plane.
 
 A `gsec3d_ptr.ref_planes` row stores a typed model reference. Its first four
 fields are `plane_id`, `ref_type`, `ext_ref_id`, and `known_ext_id`; the last

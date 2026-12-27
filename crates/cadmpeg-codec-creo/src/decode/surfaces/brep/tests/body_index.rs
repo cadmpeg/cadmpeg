@@ -521,6 +521,33 @@ fn owner_grouping_keeps_visible_body_face_sharing_active_datum_id() {
 }
 
 #[test]
+fn construction_planes_are_ineligible_face_references_even_in_nd_layout() {
+    use super::super::is_neutral_face_reference;
+    use crate::decode::surfaces::NativeSurfaceNamespaces;
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::container::Layout::Nd;
+    scan.surfaces
+        .nonvisible_rows
+        .push(feature_four_plane_row(41, 0));
+    let plane = crate::datum::DatumPlane::new(crate::axis::Axis::Z, 5.0).expect("plane");
+    scan.planes.datums.push(
+        crate::datum::DatumPlaneRecord::new(42, 4, plane, 5.0, [[None; 2]; 2], 0)
+            .expect("datum outline"),
+    );
+    let namespaces = NativeSurfaceNamespaces::new(&scan);
+    for id in [41, 42] {
+        assert!(!is_neutral_face_reference(&scan, &namespaces, id));
+    }
+    scan.surfaces
+        .rows
+        .extend([feature_four_plane_row(41, 1), feature_four_plane_row(42, 2)]);
+    let namespaces = NativeSurfaceNamespaces::new(&scan);
+    for id in [41, 42] {
+        assert!(is_neutral_face_reference(&scan, &namespaces, id));
+    }
+}
+
+#[test]
 fn wire_only_components_use_body_rows_and_refuse_conflicting_bodies() {
     let component = FaceComponent::new_for_test(vec![1, 2, 3], vec![10]).expect("wire component");
     let admitted = vec![&component];
