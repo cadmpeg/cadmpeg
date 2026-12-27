@@ -30,12 +30,14 @@ use cadmpeg_parasolid::xt::stream::DescriptionKind;
 mod configuration_bindings;
 pub(crate) mod native_layout;
 
+use crate::dialect::SldprtDialect;
 use crate::layout::block_frame_header as block_hdr;
 use crate::layout::cache_cell_header as cache_hdr;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::tail_directory_entry as dir_ent;
 use crate::layout::zlb_wrapper_header as zlb_hdr;
 use crate::parasolid::ZlibFrame;
+use crate::sole::{sole, unanimous_by};
 
 pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
 /// The stated `version` of the native outer header (spec §1.1).
@@ -1697,8 +1699,7 @@ fn is_features_manifest_name(name: Option<&str>) -> bool {
 
 fn explicit_active_configuration_index(scan: &ContainerScan<'_>) -> Option<usize> {
     let active = active_configuration_name_ref(scan)?;
-    let indices = scan.solidworks.configuration_source_indices.get(active)?;
-    (indices.len() == 1).then(|| indices[0])
+    sole(scan.solidworks.configuration_source_indices.get(active)?).copied()
 }
 
 pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
@@ -1707,18 +1708,12 @@ pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> 
         .unique_ref()
         .and_then(|(_, name)| name)
         .or_else(|| {
-            (matches!(
+            matches!(
                 scan.solidworks.manifest_active_configuration,
                 ManifestActiveConfiguration::Absent
-            ) && scan.solidworks.configuration_names.len() == 1)
-                .then(|| {
-                    scan.solidworks
-                        .configuration_names
-                        .iter()
-                        .next()
-                        .map(String::as_str)
-                })
-                .flatten()
+            )
+            .then(|| sole(&scan.solidworks.configuration_names))?
+            .map(String::as_str)
         })
 }
 
@@ -2075,14 +2070,12 @@ pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a s
 }
 
 pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
-    let versions = storage_sw_versions(scan);
-    let first = versions.first()?.1;
-    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
-    (row != crate::dialect::SldprtDialect::Unknown
-        && versions.iter().all(|(_, version)| {
-            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
-        }))
-    .then_some(first)
+    let row = |version: &str| SldprtDialect::from_declaration(Some(version));
+    let versions = storage_sw_versions(scan)
+        .into_iter()
+        .map(|(_, version)| version);
+    unanimous_by(versions, |a, b| row(a) == row(b))
+        .filter(|version| row(version) != SldprtDialect::Unknown)
 }
 
 #[cfg(test)]

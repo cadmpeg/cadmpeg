@@ -17,11 +17,12 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::Annotations;
 use cadmpeg_lower::record_edits::{edited_records, EditedRecords};
 
+use crate::stored::IR_TO_NATIVE;
+
 pub(crate) fn patch_partition(
     ir: &CadIr,
     annotations: &Annotations,
     source: Option<(&crate::writer::RetainedImage<'_>, &CadIr)>,
-    scale: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(String, Vec<u8>)>, CodecError> {
     if !crate::writer::requires_native_partition(ir) {
@@ -105,17 +106,17 @@ pub(crate) fn patch_partition(
     let points = |payload: &mut [u8], offset, old: &Point, new: &Point| {
         let patched = point_values.get(&offset).is_some_and(|&values| {
             let [old, new] = [old, new].map(|point| point.position().get());
-            crate::brep::patch::patch_point_values(payload, values, old, new, scale)
+            crate::brep::patch::patch_point_values(payload, values, old, new)
         });
         Ok(patched.then_some(()))
     };
     let surfaces = |payload: &mut [u8], offset, old: &Surface, new: &Surface| {
         let change = (&old.geometry, &new.geometry);
-        patch_surface(payload, offset, change, &record_ends, scale)
+        patch_surface(payload, offset, change, &record_ends)
     };
     let curves = |payload: &mut [u8], offset, old: &Curve, new: &Curve| {
         let change = (&old.geometry, &new.geometry);
-        patch_curve(payload, offset, change, &record_ends, scale)
+        patch_curve(payload, offset, change, &record_ends)
     };
     if patch_records(&edits.points, annotations, &mut payload, points)?.is_none()
         || patch_records(&edits.surfaces, annotations, &mut payload, surfaces)?.is_none()
@@ -387,18 +388,17 @@ fn patch_surface(
     offset: usize,
     (old, new): (&SurfaceGeometry, &SurfaceGeometry),
     record_ends: &HashMap<usize, usize>,
-    scale: f64,
 ) -> Result<Option<()>, CodecError> {
     match (old, new) {
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(old)),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
-        ) => crate::brep::patch::patch_nurbs_surface(payload, offset, old, new, scale),
+        ) => crate::brep::patch::patch_nurbs_surface(payload, offset, old, new),
         (_, geometry @ SurfaceGeometry::Solved(solved)) => {
             let (_, values) = cadmpeg_parasolid::xt::encode::surface_values(
                 geometry,
                 cadmpeg_parasolid::xt::encode::surface_reference(solved),
-                scale,
+                IR_TO_NATIVE,
                 super::writer::XT_PRODUCT_LABEL,
             )?;
             Ok(patch_record_values(payload, record_ends, offset, &values))
@@ -412,17 +412,19 @@ fn patch_curve(
     offset: usize,
     (old, new): (&CurveGeometry, &CurveGeometry),
     record_ends: &HashMap<usize, usize>,
-    scale: f64,
 ) -> Result<Option<()>, CodecError> {
     if let (
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(old)),
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new)),
     ) = (old, new)
     {
-        return crate::brep::patch::patch_nurbs_curve(payload, offset, old, new, scale);
+        return crate::brep::patch::patch_nurbs_curve(payload, offset, old, new);
     }
-    let (_, values) =
-        cadmpeg_parasolid::xt::encode::curve_values(new, scale, super::writer::XT_PRODUCT_LABEL)?;
+    let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
+        new,
+        IR_TO_NATIVE,
+        super::writer::XT_PRODUCT_LABEL,
+    )?;
     Ok(patch_record_values(payload, record_ends, offset, &values))
 }
 

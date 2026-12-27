@@ -765,7 +765,7 @@ impl SideGenerators {
                 by_offset.entry(offset).or_default().push(*entity);
             }
         }
-        let (Some(&list_index), true) = (list_indices.first(), list_indices.len() == 1) else {
+        let Some(&list_index) = sole(&list_indices) else {
             return false;
         };
         let raw_offsets = lists.curves_of(list_index);

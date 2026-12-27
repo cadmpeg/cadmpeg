@@ -66,7 +66,8 @@ use cadmpeg_parasolid::xt::encode::{
 use self::body_records::BodyRecords;
 use self::digests::LocalDigest;
 use crate::container::MARKER;
-use crate::stored::{IR_TO_NATIVE, NATIVE_TO_IR};
+use crate::sole::sole;
+use crate::stored::{finite_f64, IR_TO_NATIVE, NATIVE_TO_IR};
 
 const TYPED_BODY_RESOLUTION_SIZE: f64 = 1000.0;
 const TYPED_BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
@@ -77,13 +78,10 @@ pub(crate) const XT_PRODUCT_LABEL: &str = "SLDPRT";
 
 pub(crate) const DERIVED_SEAM_CURVE_PREFIX: &str = "sldprt:brep:curve#sphere-seam-face:";
 
-pub(crate) fn emitter_profile(
-    schema: SchemaDiscriminant,
-    length_scale: f64,
-) -> EmitterProfile<'static> {
+pub(crate) fn emitter_profile(schema: SchemaDiscriminant) -> EmitterProfile<'static> {
     EmitterProfile {
         schema,
-        length_scale,
+        length_scale: IR_TO_NATIVE,
         body_resolution_size: TYPED_BODY_RESOLUTION_SIZE,
         body_linear_resolution: TYPED_BODY_LINEAR_RESOLUTION,
         first_use_marker: Some(0xff),
@@ -390,7 +388,6 @@ pub(crate) fn write_semantic_with_records(
         ctx,
     )?;
     let linear_resolution = precision::written_linear_resolution(normalized.tolerances.linear);
-    let length_scale = IR_TO_NATIVE;
     let patched_partition = if retained_partition.is_none()
         && LocalDigest::LinearTolerance.matches(ctx, digests, &normalized)?
     {
@@ -401,7 +398,6 @@ pub(crate) fn write_semantic_with_records(
                 .zip(source)
                 .map(|(image, source)| Ok::<_, CodecError>((image, source.comparison(ctx)?.ir())))
                 .transpose()?,
-            length_scale,
             ctx,
         )?
     } else {
@@ -442,8 +438,7 @@ pub(crate) fn write_semantic_with_records(
         {
             Vec::new()
         } else {
-            let generated =
-                faceless_partitions(ir, &configurations, (length_scale, written_resolution))?;
+            let generated = faceless_partitions(ir, &configurations, written_resolution)?;
             bodiless_partitions.extend(generated.bodiless);
             losses.extend(generated.losses);
             generated.sections
@@ -455,7 +450,7 @@ pub(crate) fn write_semantic_with_records(
             "the body is not written",
         ));
         let encoded = body_drop::encode_without_unwritable_bodies(ir, None, |ir| {
-            generated_partitions(ir, &configurations, (length_scale, written_resolution))
+            generated_partitions(ir, &configurations, written_resolution)
         })?;
         losses.extend(encoded.losses);
         if let Some(reduced) = &encoded.reduced {
@@ -514,7 +509,6 @@ pub(crate) fn write_semantic_with_records(
                 annotations,
                 &owners,
                 &mut retained_swobjects,
-                length_scale,
                 &mut unwritten,
             );
         }
@@ -542,7 +536,7 @@ pub(crate) fn write_semantic_with_records(
     } else {
         false
     };
-    let (objects, units) = metadata_payloads(ir, length_scale, replay_swobjects, &mut unwritten);
+    let (objects, units) = metadata_payloads(ir, replay_swobjects, &mut unwritten);
     if replay_swobjects {
         generated_partition_sections
             .extend(retained_swobjects.iter().map(|(name, _)| name.clone()));
@@ -598,7 +592,7 @@ pub(crate) fn write_semantic_with_records(
                 payload,
                 omitted,
                 unwritable,
-            } = tessellation_payload(ir, length_scale)?;
+            } = tessellation_payload(ir)?;
             let stored = payload.is_empty()
                 && retained_records.iter().any(|record| {
                     annotations
@@ -1365,23 +1359,23 @@ fn linear_tolerance_unstated(
 fn generated_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
 ) -> Result<Generated, CodecError> {
     if ir.geometry.faces.is_empty() {
-        return faceless_partitions(ir, configurations, (length_scale, linear_resolution));
+        return faceless_partitions(ir, configurations, linear_resolution);
     }
     if !configurations.is_empty() {
-        return configuration_partitions(ir, configurations, (length_scale, linear_resolution));
+        return configuration_partitions(ir, configurations, linear_resolution);
     }
     let mut generated = Generated::default();
-    push_partition(ir, 0, (length_scale, linear_resolution), &mut generated)?;
+    push_partition(ir, 0, linear_resolution, &mut generated)?;
     Ok(generated)
 }
 
 fn push_partition(
     document: &CadIr,
     index: u32,
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
     generated: &mut Generated,
 ) -> Result<(), CodecError> {
     if let Some(face) = document
@@ -1401,7 +1395,7 @@ fn push_partition(
             "SLDPRT has no record for the surface of any face of body {body}"
         )));
     }
-    let mut profile = emitter_profile(schema_discriminant(&writable.ir), length_scale);
+    let mut profile = emitter_profile(schema_discriminant(&writable.ir));
     profile.body_linear_resolution = linear_resolution;
     let stream = writable.transmit_stream(&profile, &PartStructure::default())?;
     generated
@@ -1423,7 +1417,7 @@ fn push_partition(
 pub(crate) fn configuration_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
 ) -> Result<Generated, CodecError> {
     let configured = configurations
         .iter()
@@ -1480,7 +1474,7 @@ pub(crate) fn configuration_partitions(
                     &state,
                     configuration,
                     index,
-                    (length_scale, linear_resolution),
+                    linear_resolution,
                     &mut generated,
                 )?;
             }
@@ -1488,7 +1482,7 @@ pub(crate) fn configuration_partitions(
                 push_partition(
                     &partition_document(ir, &records, &display, &bodies)?,
                     index,
-                    (length_scale, linear_resolution),
+                    linear_resolution,
                     &mut generated,
                 )?;
             }
@@ -1505,14 +1499,14 @@ fn stored_partition(
     state: &CadIr,
     configuration: &Configuration,
     index: u32,
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
     generated: &mut Generated,
 ) -> Result<(), CodecError> {
     let encoded =
         body_drop::encode_without_unwritable_bodies(state, Some(&configuration.id), |state| {
             let mut stored = Generated::default();
             if !state.geometry.bodies.is_empty() {
-                push_partition(state, index, (length_scale, linear_resolution), &mut stored)?;
+                push_partition(state, index, linear_resolution, &mut stored)?;
             }
             Ok(stored)
         })?;
@@ -1569,7 +1563,7 @@ fn stored_document(ir: &CadIr, configuration: &Configuration) -> Option<CadIr> {
 fn faceless_partitions(
     ir: &CadIr,
     configurations: &[Configuration],
-    (length_scale, linear_resolution): (f64, f64),
+    linear_resolution: f64,
 ) -> Result<Generated, CodecError> {
     let mut indices = BTreeMap::<u32, Option<(CadIr, &Configuration)>>::new();
     for configuration in configurations {
@@ -1592,7 +1586,7 @@ fn faceless_partitions(
                     &state,
                     configuration,
                     index,
-                    (length_scale, linear_resolution),
+                    linear_resolution,
                     &mut generated,
                 )?;
             }
@@ -1610,7 +1604,7 @@ fn bodiless_partition(
     bodiless: &mut Vec<String>,
 ) -> Result<(String, Vec<u8>), CodecError> {
     let section = format!("Contents/Config-{index}-Partition");
-    let profile = emitter_profile(SchemaDiscriminant::SchSw33103, 1.0);
+    let profile = emitter_profile(SchemaDiscriminant::SchSw33103);
     let mut payload = write_transmit_stream(&CadIr::empty(), &profile)?;
     payload.extend(write_transmit_header(
         "deltas body",
@@ -1880,7 +1874,6 @@ fn patch_retained_swobjects_metadata(
     annotations: &Annotations,
     owners: &metadata_owners::MetadataOwners,
     sections: &mut [(String, Vec<u8>)],
-    length_scale: f64,
     unwritten: &mut UnwrittenAttributes,
 ) -> BTreeMap<String, Vec<String>> {
     use std::cmp::Reverse;
@@ -1901,7 +1894,7 @@ fn patch_retained_swobjects_metadata(
             continue;
         }
         let Some(provenance) = provenance else {
-            let reason = MetadataRecord::project(attribute, length_scale, |_| Ok(()))
+            let reason = MetadataRecord::project(attribute, |_| Ok(()))
                 .err()
                 .unwrap_or(Unwritten::NoSerializer);
             unwritten.record(attribute.id.as_str(), reason, Held::Nothing);
@@ -1939,7 +1932,7 @@ fn patch_retained_swobjects_metadata(
         };
         let result = usize::try_from(offset)
             .map_err(|_| Unwritten::RetainedMismatch)
-            .and_then(|offset| patch_retained_record(payload, offset, attribute, length_scale));
+            .and_then(|offset| patch_retained_record(payload, offset, attribute));
         match result {
             Ok(()) => written.entry(stream).or_default().push(id.to_owned()),
             Err(reason) => unwritten.record(id, reason, Held::Source),
@@ -1970,7 +1963,6 @@ fn patch_retained_record(
     payload: &mut [u8],
     offset: usize,
     attribute: &cadmpeg_ir::attributes::SourceAttribute,
-    length_scale: f64,
 ) -> Result<(), Unwritten> {
     if attribute.name == "configuration_manager"
         && crate::metadata::configuration_manager::values(payload, offset).is_some_and(|values| {
@@ -1981,7 +1973,7 @@ fn patch_retained_record(
     }
     let retained = |token: &'static [u8]| require_token(payload, offset, token);
     let mismatch = |_: CodecError| Unwritten::RetainedMismatch;
-    match MetadataRecord::project(attribute, length_scale, retained)? {
+    match MetadataRecord::project(attribute, retained)? {
         MetadataRecord::BoundingEnvelope(values) => {
             let [Some(AttributeValue::Vector(current))] = attribute.values.as_slice() else {
                 return Err(Unwritten::Unrepresentable);
@@ -2102,8 +2094,7 @@ fn patch_retained_metadata_reals(
             .checked_mul(8)
             .and_then(|relative| start.checked_add(relative))
             .ok_or_else(|| CodecError::Malformed("retained metadata offset overflow".into()))?;
-        let original = cadmpeg_core::decode::View::f64_le_at(payload, offset)
-            .filter(|value| value.is_finite())
+        let original = finite_f64(payload, offset)
             .ok_or_else(|| CodecError::Malformed("invalid retained metadata real".into()))?;
         let projected = if index < scaled {
             original * NATIVE_TO_IR
@@ -2526,7 +2517,6 @@ enum MetadataRecord {
 impl MetadataRecord {
     fn project(
         attribute: &cadmpeg_ir::attributes::SourceAttribute,
-        length_scale: f64,
         retained: impl FnOnce(&'static [u8]) -> Result<(), CodecError>,
     ) -> Result<Self, Unwritten> {
         use cadmpeg_ir::attributes::AttributeValue;
@@ -2541,7 +2531,7 @@ impl MetadataRecord {
                 };
                 let values = ratios::<4>(values).ok_or(invalid)?;
                 retained(BOUNDING_ENVELOPE_TOKEN)?;
-                Self::BoundingEnvelope(scaled(values, length_scale).ok_or(invalid)?)
+                Self::BoundingEnvelope(values.map(|value| value * IR_TO_NATIVE))
             }
             "default_reference_plane" => {
                 let [Some(AttributeValue::Vector(origin)), Some(AttributeValue::Vector(frame))] =
@@ -2553,7 +2543,7 @@ impl MetadataRecord {
                     return Err(invalid);
                 };
                 retained(DEFAULT_REFERENCE_PLANE_TOKEN)?;
-                let origin = scaled(origin, length_scale).ok_or(invalid)?;
+                let origin = origin.map(|value| value * IR_TO_NATIVE);
                 Self::DefaultReferencePlane { origin, frame }
             }
             "transformed_reference_enclosure" => {
@@ -2562,14 +2552,14 @@ impl MetadataRecord {
                 else {
                     return Err(invalid);
                 };
-                let (Some(center), Some(upper), Some(lower), Some([radius])) = (
-                    ratios::<3>(center).and_then(|v| scaled(v, length_scale)),
-                    ratios::<3>(upper).and_then(|v| scaled(v, length_scale)),
-                    ratios::<3>(lower).and_then(|v| scaled(v, length_scale)),
-                    scaled([radius.get()], length_scale),
-                ) else {
+                let (Some(center), Some(upper), Some(lower)) =
+                    (ratios::<3>(center), ratios::<3>(upper), ratios::<3>(lower))
+                else {
                     return Err(invalid);
                 };
+                let [center, upper, lower] =
+                    [center, upper, lower].map(|point| point.map(|value| value * IR_TO_NATIVE));
+                let radius = radius.get() * IR_TO_NATIVE;
                 let values = [
                     center[0], center[1], center[2], upper[0], upper[1], upper[2], lower[0],
                     lower[1], lower[2], radius,
@@ -2619,14 +2609,6 @@ fn ratios<const N: usize>(values: &[FiniteReal]) -> Option<[f64; N]> {
     Some(values.map(FiniteReal::get))
 }
 
-fn scaled<const N: usize>(values: [f64; N], scale: f64) -> Option<[f64; N]> {
-    let products = values.map(|value| value * scale);
-    products
-        .iter()
-        .all(|product| product.is_finite())
-        .then_some(products)
-}
-
 fn unwritable(attribute: &cadmpeg_ir::attributes::SourceAttribute) -> Option<Unwritten> {
     if attribute.values.iter().any(Option::is_none) {
         Some(Unwritten::NoValue)
@@ -2657,7 +2639,6 @@ fn metadata_attributes(ir: &CadIr) -> Vec<&cadmpeg_ir::attributes::SourceAttribu
 
 fn metadata_payloads(
     ir: &CadIr,
-    length_scale: f64,
     retained_swobjects: bool,
     unwritten: &mut UnwrittenAttributes,
 ) -> (Vec<u8>, Option<Vec<u8>>) {
@@ -2674,7 +2655,7 @@ fn metadata_payloads(
             unwritten.record(id, reason, Held::Nothing);
             continue;
         }
-        match MetadataRecord::project(attribute, length_scale, |_| Ok(())) {
+        match MetadataRecord::project(attribute, |_| Ok(())) {
             Ok(MetadataRecord::BoundingEnvelope(values)) => {
                 objects.extend_from_slice(BOUNDING_ENVELOPE_TOKEN);
                 objects.extend_from_slice(&1u32.to_le_bytes());
@@ -2745,10 +2726,7 @@ fn retained_display_sections(
         if !names.insert(name.to_owned()) {
             continue;
         }
-        let mut sources = scan.sections().filter(|source| source.name() == Some(name));
-        let (Some(source), None) = (sources.next(), sources.next()) else {
-            return None;
-        };
+        let source = sole(scan.sections().filter(|source| source.name() == Some(name)))?;
         result.push((name.to_owned(), source.payload().to_vec()));
     }
     Some(result)
@@ -2858,7 +2836,7 @@ struct DisplayLists {
     unwritable: BTreeMap<String, Vec<String>>,
 }
 
-fn tessellation_payload(ir: &CadIr, length_scale: f64) -> Result<DisplayLists, CodecError> {
+fn tessellation_payload(ir: &CadIr) -> Result<DisplayLists, CodecError> {
     let mut lists = DisplayLists {
         payload: Vec::new(),
         omitted: Vec::new(),
@@ -2880,7 +2858,7 @@ fn tessellation_payload(ir: &CadIr, length_scale: f64) -> Result<DisplayLists, C
             if written == 0 {
                 display_list_header(&mut lists.payload, &mesh)?;
             }
-            display_list_table(&mut lists.payload, &mesh, length_scale)
+            display_list_table(&mut lists.payload, &mesh)
         });
         match channels_written {
             Ok(true) => {}
@@ -2918,7 +2896,6 @@ fn display_list_header(
 fn display_list_table(
     out: &mut Vec<u8>,
     mesh: &cadmpeg_ir::tessellation::Tessellation,
-    length_scale: f64,
 ) -> Result<bool, CodecError> {
     type AuxiliaryWriter = fn(&mut Vec<u8>, &[u32]) -> Result<(), CodecError>;
     let strips = mesh
@@ -2931,7 +2908,7 @@ fn display_list_table(
     for point in mesh.vertices() {
         for value in [point.x, point.y, point.z] {
             positions.extend_from_slice(
-                &tessellation_f32(value * length_scale, "position")?.to_le_bytes(),
+                &tessellation_f32(value * IR_TO_NATIVE, "position")?.to_le_bytes(),
             );
         }
     }

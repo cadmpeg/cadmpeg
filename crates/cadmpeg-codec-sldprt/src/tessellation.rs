@@ -11,6 +11,8 @@ use crate::brep::PersistentFaceIdentity;
 use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
 use crate::framed_string::text_range;
+use crate::sole::unanimous;
+use crate::stored::millimetres;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
@@ -459,14 +461,11 @@ pub(crate) struct FaceKeyBinding {
 
 impl DisplayFace {
     pub(crate) fn feature_source_id(&self) -> Option<FeatureSourceId> {
-        let mut sources = self
-            .surface_references
-            .iter()
-            .map(PersistentSurfaceReference::feature_source_id);
-        let source = sources.next()?;
-        sources
-            .all(|candidate| candidate == source)
-            .then_some(source)
+        unanimous(
+            self.surface_references
+                .iter()
+                .map(PersistentSurfaceReference::feature_source_id),
+        )
     }
 }
 
@@ -682,7 +681,10 @@ fn probe_table(
                 let (Some(x), Some(y), Some(z)) = (read(p), read(p + 4), read(p + 8)) else {
                     return Ok(None);
                 };
-                vertices.push(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0));
+                let Some(vertex) = millimetres([x, y, z]) else {
+                    return Ok(None);
+                };
+                vertices.push(vertex.get());
             }
         } else if index == 2 {
             for i in 0..count {
