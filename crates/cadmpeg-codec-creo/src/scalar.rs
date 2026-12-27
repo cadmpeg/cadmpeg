@@ -1439,9 +1439,7 @@ fn decode_support_frame_productions(
     if let Some((frame, cursor)) =
         decode_stateful_scalar_frame_prefix::<12>(body, cache, StatefulScalarKind::Plane)
     {
-        if axis_unit_matrix_prefix(body, &frame)
-            && orthogonal_plane_columns(&frame.values).is_some()
-        {
+        if axis_unit_matrix_prefix(body, &frame) && has_orthonormal_columns(&frame.values) {
             if cursor != body.len() || rotation_plane_axes(&frame.values).is_none() {
                 return Ok(None);
             }
@@ -2092,33 +2090,19 @@ pub(crate) fn axis_unit_matrix_slots_prefix(
     Some((support_slots_to_local_system(slots)?, end))
 }
 
-fn orthogonal_plane_columns(values: &[f64; 12]) -> Option<[[f64; 3]; 3]> {
-    let u = [values[0], values[3], values[6]];
-    let v = [values[1], values[4], values[7]];
-    let n = [values[2], values[5], values[8]];
-    values.iter().all(|value| value.is_finite()).then_some(())?;
-    for direction in [u, v, n] {
-        ((crate::vecmath::dot(direction, direction) - 1.0).abs() <= EPS_SUPPORT_FRAME_AGREEMENT)
-            .then_some(())?;
-    }
-    for (first, second) in [(u, v), (u, n), (v, n)] {
-        (crate::vecmath::dot(first, second).abs() <= EPS_SUPPORT_FRAME_AGREEMENT).then_some(())?;
-    }
-    Some([u, v, n])
+fn has_orthonormal_columns(values: &[f64; 12]) -> bool {
+    crate::vecmath::local_system_transform(*values)
+        .is_some_and(|frame| frame.rigid_deviation() <= EPS_SUPPORT_FRAME_AGREEMENT)
 }
 
+/// The unit x and z columns of a right-handed `local_sys`.
 pub(crate) fn rotation_plane_axes(values: &[f64; 12]) -> Option<([f64; 3], [f64; 3])> {
-    let [u, v, n] = orthogonal_plane_columns(values)?;
-    ((crate::vecmath::dot(
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
-        ),
-        n,
-    ) - 1.0)
-        .abs()
-        <= EPS_SUPPORT_FRAME_AGREEMENT)
-        .then_some(())?;
-    Some((crate::vecmath::normalize(u)?, crate::vecmath::normalize(n)?))
+    let frame = crate::vecmath::local_system_transform(*values)?;
+    (frame.rigid_mirrored(EPS_SUPPORT_FRAME_AGREEMENT) == Some(false)).then_some(())?;
+    Some((
+        crate::vecmath::normalize([values[0], values[3], values[6]])?,
+        crate::vecmath::normalize([values[2], values[5], values[8]])?,
+    ))
 }
 
 fn rotation_plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<([f64; 9], usize)> {
@@ -2145,7 +2129,7 @@ fn rotation_plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<([f64; 9], 
     let directions = [a, 0.0, b, 0.0, middle, 0.0, c, 0.0, d];
     let mut values = [0.0; 12];
     values[..9].copy_from_slice(&directions);
-    orthogonal_plane_columns(&values)?;
+    has_orthonormal_columns(&values).then_some(())?;
     Some((directions, cursor))
 }
 

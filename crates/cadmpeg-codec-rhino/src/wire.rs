@@ -126,19 +126,6 @@ pub(crate) trait DecoderBound {
     fn decoder_bound(self) -> Self;
 }
 
-/// How far the axes of a stored frame may be from unit length and from right
-/// angles.
-pub(crate) const EPS_FRAME: f64 = 1.0e-10;
-
-pub(crate) fn orthonormal(axes: &[Vector3]) -> bool {
-    axes.iter().enumerate().all(|(index, axis)| {
-        (axis.norm() - 1.0).abs() <= EPS_FRAME
-            && axes[..index]
-                .iter()
-                .all(|other| axis.dot(*other).abs() <= EPS_FRAME)
-    })
-}
-
 pub(crate) fn close_vector(left: Vector3, right: Vector3, tolerance: f64) -> bool {
     (left.x - right.x).abs() <= tolerance
         && (left.y - right.y).abs() <= tolerance

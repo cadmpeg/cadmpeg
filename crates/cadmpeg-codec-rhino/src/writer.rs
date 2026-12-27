@@ -3170,12 +3170,15 @@ fn check_frame(
     frame: cadmpeg_ir::units::OrthonormalFrame3,
     family: &str,
 ) -> Result<(), CodecError> {
-    if crate::wire::orthonormal(&[*frame.axis().as_raw(), *frame.reference().as_raw()]) {
+    let [normal, x] = [*frame.axis().as_raw(), *frame.reference().as_raw()];
+    if [normal.norm() - 1.0, x.norm() - 1.0, normal.dot(x)]
+        .iter()
+        .all(|deviation| deviation.abs() <= EPS_WRITE_DEGENERATE)
+    {
         return Ok(());
     }
     Err(CodecError::NotImplemented(format!(
-        "{family} {id} frame is not orthonormal to Rhino's tighter bound {}",
-        crate::wire::EPS_FRAME
+        "{family} {id} frame is not orthonormal to Rhino's tighter bound {EPS_WRITE_DEGENERATE}"
     )))
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -23,11 +23,15 @@ fn disjoint_native_parameter_regions_service<'a>(
         disjoint_native_parameter_regions(
             ctx,
             loops,
-            (face_id, surface),
-            incidence,
-            solved_vertices,
-            native_pcurves,
-            curve_evidence,
+            &super::super::FaceBoundary {
+                face_id,
+                surface,
+                incidence,
+                vertices: solved_vertices,
+                native_pcurves,
+                two_chart_pcurves: &[],
+                curves: curve_evidence,
+            },
         )
     })
     .expect("split the disjoint native parameter regions")
@@ -71,7 +75,6 @@ fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
         );
         let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
         let curve_evidence = NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &BTreeSet::new(),
             model_curves: &[],
             curve_positions: &curve_positions,
             source_carriers: &source_carriers,
@@ -223,9 +226,7 @@ fn disjoint_cylinder_regions_sample_solved_curves_across_the_seam() {
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let nonlinear = BTreeSet::new();
     let curve_evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &nonlinear,
         model_curves: &curves,
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,
@@ -321,25 +322,46 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         offset: 0,
     };
     let loops = [&first, &second];
-    assert!(super::super::regions::disjoint_planar_regions(
-        &[],
-        &loops,
-        (5, &surface),
-        &incidence,
-        &vertices,
-    )
+    let boundary = super::super::FaceBoundary {
+        face_id: 5,
+        surface: &surface,
+        incidence: &incidence,
+        vertices: &vertices,
+        native_pcurves: &NativePcurveCandidates::new(),
+        two_chart_pcurves: &[],
+        curves: NativeCurveEvidence {
+            model_curves: &[],
+            curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
+                std::iter::empty::<&str>(),
+                "creo:visibgeom:curve#",
+            ),
+            source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        },
+    };
+    let regions = |boundary: super::super::FaceBoundary<'_>| {
+        crate::decode::with_service_context(|ctx| {
+            super::super::regions::planar_regions(
+                ctx,
+                &loops,
+                &boundary,
+                super::super::regions::PolygonGroupMode::DisjointOnly,
+            )
+        })
+        .expect("region operation")
+    };
+    assert!(regions(super::super::FaceBoundary {
+        two_chart_pcurves: &[],
+        ..boundary
+    })
     .is_none());
     for samples in [
         chord_samples.clone(),
         chord_samples.into_iter().rev().collect(),
     ] {
-        let groups = super::super::regions::disjoint_planar_regions(
-            &[make_record(samples)],
-            &loops,
-            (5, &surface),
-            &incidence,
-            &vertices,
-        )
+        let groups = regions(super::super::FaceBoundary {
+            two_chart_pcurves: &[make_record(samples)],
+            ..boundary
+        })
         .expect("sampled curved loop separates from the lower loop");
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0][0].half_edges()[0].curve_id, 10);
@@ -467,9 +489,7 @@ fn periodic_cylinder_regions_compare_unwrapped_u_bounds_modulo_one_turn() {
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let nonlinear = BTreeSet::new();
     let curve_evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &nonlinear,
         model_curves: &curves,
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,
