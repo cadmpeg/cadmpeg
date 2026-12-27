@@ -1004,50 +1004,16 @@ fn curve_equation_prohibited_constructs(lines: &[CurveExpressionLine]) -> Vec<St
                 prohibited.insert(keyword.to_owned());
             }
         }
-        let bytes = source.as_bytes();
-        let mut cursor = 0;
-        while cursor < bytes.len() {
-            if matches!(bytes[cursor], b'\'' | b'"') {
-                let delimiter = bytes[cursor];
-                cursor += 1;
-                while bytes.get(cursor).is_some_and(|byte| *byte != delimiter) {
-                    cursor += 1;
-                }
-                cursor += usize::from(bytes.get(cursor) == Some(&delimiter));
-                continue;
+        for (name, called) in relation_names(source) {
+            if let Some(function) = PROHIBITED_FUNCTIONS
+                .iter()
+                .find(|function| called && source[name.clone()].eq_ignore_ascii_case(function))
+            {
+                prohibited.insert((*function).to_owned());
             }
-            if bytes[cursor] == b'_' || bytes[cursor].is_ascii_alphabetic() {
-                let start = cursor;
-                let Some(end) = expression_identifier_end(bytes, start) else {
-                    cursor += 1;
-                    continue;
-                };
-                cursor = end;
-                let mut following = cursor;
-                while bytes.get(following).is_some_and(u8::is_ascii_whitespace) {
-                    following += 1;
-                }
-                let name = &source[start..end];
-                if bytes.get(following) == Some(&b'(')
-                    && PROHIBITED_FUNCTIONS
-                        .iter()
-                        .any(|candidate| name.eq_ignore_ascii_case(candidate))
-                    && !prohibited
-                        .iter()
-                        .any(|known: &String| known.eq_ignore_ascii_case(name))
-                {
-                    let mut name = name.to_owned();
-                    name.make_ascii_lowercase();
-                    prohibited.insert(name);
-                }
-                continue;
-            }
-            cursor += 1;
         }
     }
-    let mut ordered = Vec::new();
-    ordered.extend(prohibited);
-    ordered
+    prohibited.into_iter().collect()
 }
 
 #[derive(Default)]
@@ -1091,16 +1057,16 @@ fn expression_assignment(line: &CurveExpressionLine) -> Option<CurveExpressionAs
     } = &target
     {
         dependencies.push(parameter.to_owned());
-        extend_expression_dependencies(&mut dependencies, row)?;
+        extend_expression_dependencies(&mut dependencies, row);
         if let Some(column) = column {
-            extend_expression_dependencies(&mut dependencies, column)?;
+            extend_expression_dependencies(&mut dependencies, column);
         }
     } else if let CurveExpressionTarget::FunctionWrite { arguments, .. } = &target {
         for argument in arguments {
-            extend_expression_dependencies(&mut dependencies, argument)?;
+            extend_expression_dependencies(&mut dependencies, argument);
         }
     }
-    extend_expression_dependencies(&mut dependencies, expression)?;
+    extend_expression_dependencies(&mut dependencies, expression);
     Some(CurveExpressionAssignment {
         target,
         expression: expression.to_owned(),
@@ -1111,52 +1077,61 @@ fn expression_assignment(line: &CurveExpressionLine) -> Option<CurveExpressionAs
     })
 }
 
-fn extend_expression_dependencies(dependencies: &mut Vec<String>, expression: &str) -> Option<()> {
+/// The names in `expression` outside quoted text, numbers and unit brackets, and whether an
+/// argument list follows each.
+fn relation_names(expression: &str) -> impl Iterator<Item = (std::ops::Range<usize>, bool)> + '_ {
     let bytes = expression.as_bytes();
     let mut cursor = 0;
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\'' | b'"') {
-            let delimiter = bytes[cursor];
-            cursor += 1;
-            while bytes.get(cursor).is_some_and(|byte| *byte != delimiter) {
-                cursor += 1;
-            }
-            if bytes.get(cursor) == Some(&delimiter) {
-                cursor += 1;
-            }
-        } else if let Some(length) = number_length(&bytes[cursor..]) {
-            cursor += length;
-        } else if bytes[cursor] == b'[' {
-            if let Some(end) = bytes[cursor + 1..].iter().position(|byte| *byte == b']') {
-                cursor += end + 2;
+    std::iter::from_fn(move || {
+        while let Some(&byte) = bytes.get(cursor) {
+            let close = match byte {
+                b'\'' | b'"' => Some(byte),
+                b'[' => Some(b']'),
+                _ => None,
+            };
+            let rest = &bytes[cursor + 1..];
+            if let Some(close) = close {
+                cursor = match rest.iter().position(|byte| *byte == close) {
+                    Some(length) => cursor + length + 2,
+                    None if byte == b'[' => cursor + 1,
+                    None => bytes.len(),
+                };
+            } else if let Some(length) = number_length(&bytes[cursor..]) {
+                cursor += length;
+            } else if let Some(end) = expression_identifier_end(bytes, cursor) {
+                let name = cursor..end;
+                cursor = end;
+                let called = expression[end..].trim_ascii_start().starts_with('(');
+                return Some((name, called));
             } else {
                 cursor += 1;
             }
-        } else if bytes[cursor] == b'_' || bytes[cursor].is_ascii_alphabetic() {
-            let start = cursor;
-            let end = expression_identifier_end(bytes, start)?;
-            cursor = end;
-            let dependency = &expression[start..cursor];
-            let mut following = cursor;
-            while bytes.get(following).is_some_and(u8::is_ascii_whitespace) {
-                following += 1;
-            }
-            let function =
-                bytes.get(following) == Some(&b'(') && creo_relation_function(dependency).is_some();
-            let constant = reserved_relation_scalar(dependency).is_some();
-            if !function
-                && !constant
-                && !dependencies
-                    .iter()
-                    .any(|existing| existing.eq_ignore_ascii_case(dependency))
-            {
-                dependencies.push(dependency.to_owned());
-            }
-        } else {
-            cursor += 1;
+        }
+        None
+    })
+}
+
+/// The names in `expression` that refer to a parameter or a dimension.
+pub(crate) fn relation_references(
+    expression: &str,
+) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    relation_names(expression).filter_map(|(name, called)| {
+        let text = &expression[name.clone()];
+        let function = called && creo_relation_function(text).is_some();
+        (!function && reserved_relation_scalar(text).is_none()).then_some(name)
+    })
+}
+
+fn extend_expression_dependencies(dependencies: &mut Vec<String>, expression: &str) {
+    for name in relation_references(expression) {
+        let dependency = &expression[name];
+        if !dependencies
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(dependency))
+        {
+            dependencies.push(dependency.to_owned());
         }
     }
-    Some(())
 }
 
 fn split_expression_assignment(source: &str) -> Option<(&str, &str)> {
@@ -1295,13 +1270,8 @@ fn curve_expression_solve_program(lines: &[CurveExpressionLine]) -> CurveExpress
             continue;
         }
         let mut dependencies = Vec::new();
-        if extend_expression_dependencies(&mut dependencies, left).is_none()
-            || extend_expression_dependencies(&mut dependencies, right).is_none()
-        {
-            program.unresolved_control = true;
-            block.valid = false;
-            continue;
-        }
+        extend_expression_dependencies(&mut dependencies, left);
+        extend_expression_dependencies(&mut dependencies, right);
         block.statements.push(PendingCurveExpressionSolveStatement {
             equation: CurveExpressionEquation {
                 left: left.to_owned(),
@@ -5792,54 +5762,17 @@ fn nonlinear_equations_are_smooth(block: &CurveExpressionSolveBlock) -> bool {
 }
 
 fn nonlinear_expression_is_smooth(expression: &str) -> bool {
-    let bytes = expression.as_bytes();
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        if matches!(bytes[cursor], b'\'' | b'"') {
-            let delimiter = bytes[cursor];
-            cursor += 1;
-            while bytes.get(cursor).is_some_and(|byte| *byte != delimiter) {
-                cursor += 1;
-            }
-            if bytes.get(cursor) != Some(&delimiter) {
-                return false;
-            }
-            cursor += 1;
-            continue;
-        }
-        if matches!(
-            bytes[cursor],
-            b'=' | b'!' | b'~' | b'<' | b'>' | b'&' | b'|'
-        ) {
-            return false;
-        }
-        if bytes[cursor] == b'_' || bytes[cursor].is_ascii_alphabetic() {
-            let start = cursor;
-            let Some(end) = expression_identifier_end(bytes, start) else {
-                return false;
-            };
-            cursor = end;
-            let mut following = cursor;
-            while bytes.get(following).is_some_and(u8::is_ascii_whitespace) {
-                following += 1;
-            }
-            if bytes.get(following) == Some(&b'(') {
-                let name = &expression[start..end];
-                let smooth = [
-                    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh",
-                    "log", "ln", "exp", "pow", "sqrt",
-                ]
-                .into_iter()
-                .any(|candidate| name.eq_ignore_ascii_case(candidate));
-                if !smooth {
-                    return false;
-                }
-            }
-            continue;
-        }
-        cursor += 1;
-    }
-    true
+    const SMOOTH_FUNCTIONS: [&str; 15] = [
+        "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "log", "ln",
+        "exp", "pow", "sqrt",
+    ];
+    !expression.contains(['=', '!', '~', '<', '>', '&', '|'])
+        && relation_names(expression).all(|(name, called)| {
+            !called
+                || SMOOTH_FUNCTIONS
+                    .iter()
+                    .any(|function| expression[name.clone()].eq_ignore_ascii_case(function))
+        })
 }
 
 fn nonlinear_initial_guesses(
