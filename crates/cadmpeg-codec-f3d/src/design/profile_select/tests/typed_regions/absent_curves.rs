@@ -796,6 +796,33 @@ fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
     }
 }
 
+/// The outline of two picked parts closes without `SECOND`, which the Sketch
+/// lost with `DIVIDER`.
+#[test]
+fn an_outline_beside_a_lost_curve_needs_the_parts_to_share_their_other_lost_curve() {
+    let lost: Stored = (SECOND, false, [1, 1]);
+    let outline = [&OUTLINE[..], &[lost]].concat();
+    for (against, shared) in [(true, true), (false, false)] {
+        let right = [&right_part((DIVIDER, against, [1, 1]))[..], &[lost]].concat();
+        for form in [Form::Nested, Form::CurveSelection] {
+            let bound = bind(Case {
+                form,
+                loops: &[(true, &outline)],
+                parts: &[&LEFT_PART, &right],
+                tracked: Vec::new(),
+                profile: &[],
+                ..Case::default()
+            });
+            if shared {
+                assert_eq!(bound.outline(), bound.curves(&WHOLE));
+                bound.assert_assumed("without the curves", "{118}");
+            } else {
+                bound.assert_native();
+            }
+        }
+    }
+}
+
 /// Two lines that cross, `P` and `Q`, and a side that closes each of the two
 /// wedges between them. The Sketch lost the side `Y` of the left wedge and
 /// holds `Y2` in its place.

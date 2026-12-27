@@ -1315,19 +1315,24 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             |aabb: Option<Aabb>, other: Aabb| Some(aabb.map_or(other, |aabb| aabb.union(other)));
         let mut aabb: Option<Aabb> = None;
         for edge in self.owners.body_edges(body) {
+            if self.owners.is_seam_edge(edge) {
+                continue;
+            }
             if let Some(Ok(curve_box)) = edges.get(edge).map(|geometry| &geometry.bbox) {
                 aabb = union(aabb, curve_box.aabb);
             }
         }
         if let Ok(placement) = placement {
-            for point in self.owners.body_vertex_points(body) {
-                aabb = union(aabb, Aabb::of_point(placement.point(point)));
-            }
             if aabb.is_none() {
                 for face in self.owners.body_faces(body) {
                     if let Some(carrier_box) = self.carrier_box(face, *placement) {
                         aabb = union(aabb, carrier_box);
                     }
+                }
+            }
+            if aabb.is_none() {
+                for point in self.owners.body_vertex_points(body) {
+                    aabb = union(aabb, Aabb::of_point(placement.point(point)));
                 }
             }
         }

@@ -3,9 +3,7 @@
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::{
-    assert_finding, assert_no_finding, entity, feature, id, named, pick, split_by_tools, with,
-};
+use super::{assert_finding, assert_no_finding, entity, feature, id, named, split_by_tools, with};
 use crate::design::feature::FeatureOperation;
 use crate::design::names::{CodecId, NameKind, NativeName};
 use crate::design::ops::body::{Kept, SplitMode, SplitTool};
@@ -33,7 +31,7 @@ fn split_by(tools: Vec<Picked>) -> FeatureOperation {
 fn a_geometry_split_tool_is_not_one_datum_pick_alone() {
     let message = "design.splittool-geometry-picks-one-datum-principal";
     let datum = || {
-        pick(PickTarget::Datum {
+        Picked::new(PickTarget::Datum {
             feature: feature("plane"),
             part: None,
         })
@@ -92,7 +90,7 @@ fn native_pieces_of_one_resolved_face_share_one_count() {
                 NonBlankString::new(name).unwrap(),
             )),
             resolved: Some(vec![EntityRef::Face(id("face", face))]),
-            ..pick(PickTarget::Native { within: None })
+            ..Picked::new(PickTarget::Native { within: None })
         };
         piece(of, index, count)
     };
