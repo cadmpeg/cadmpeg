@@ -344,14 +344,14 @@ fn brep_scopes(
     (scopes, splits)
 }
 
-fn brep_scope(
+fn brep_scope<'a>(
     ir: &CadIr,
-    index: &BodyIndex<'_>,
+    index: &BodyIndex<'a>,
     identity: String,
     body: &cadmpeg_ir::topology::Body,
     region: &cadmpeg_ir::topology::Region,
     shell: &cadmpeg_ir::ids::ShellId,
-    faces: &[&cadmpeg_ir::topology::Face],
+    faces: &[&'a cadmpeg_ir::topology::Face],
 ) -> BrepScope {
     fn ids<T: EntitySchema>(records: &[T]) -> impl Iterator<Item = String> + '_ {
         records.iter().map(|record| record.identity().to_owned())

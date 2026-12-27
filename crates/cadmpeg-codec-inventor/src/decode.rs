@@ -2326,8 +2326,7 @@ fn decode_container<'a>(
                 crate::design_v11::body_producers::project(ir, &results)?;
                 crate::design_v11::outputs::project(ir, &results, &joined);
                 crate::design_v11::omissions::charge(
-                    &ctx.policy().limits,
-                    token,
+                    (&ctx.policy().limits, token),
                     ir,
                     reads,
                     (&results, &joined),

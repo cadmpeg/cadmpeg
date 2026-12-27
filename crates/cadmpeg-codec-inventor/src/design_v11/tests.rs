@@ -391,8 +391,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     let mut losses = Vec::new();
     omissions::charge(
-        &cadmpeg_core::decode::ResourceLimits::default(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (std::slice::from_ref(&result), &bodies),
@@ -451,11 +453,13 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     for (max_state_chain_depth, unread) in [(1, 0), (0, 1)] {
         losses.clear();
         omissions::charge(
-            &cadmpeg_core::decode::ResourceLimits {
-                max_state_chain_depth,
-                ..cadmpeg_core::decode::ResourceLimits::default()
-            },
-            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+            (
+                &cadmpeg_core::decode::ResourceLimits {
+                    max_state_chain_depth,
+                    ..cadmpeg_core::decode::ResourceLimits::default()
+                },
+                cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+            ),
             &stored,
             reads,
             (std::slice::from_ref(&result), &bodies),
@@ -478,8 +482,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     losses.clear();
     omissions::charge(
-        &cadmpeg_core::decode::ResourceLimits::default(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (std::slice::from_ref(&result), &bodies),
@@ -497,8 +503,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         .edges
         .push(cadmpeg_core::text::NonBlankString::new("edge-1").expect("edge"));
     omissions::charge(
-        &cadmpeg_core::decode::ResourceLimits::default(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (&[missing], &bodies),

@@ -74,8 +74,7 @@ fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
 }
 
 pub(crate) fn charge(
-    limits: &ResourceLimits,
-    token: NativeToken,
+    (limits, token): (&ResourceLimits, NativeToken),
     ir: &CadIr,
     reads: Reads<'_>,
     (results, bodies): (&[FeatureResult], &HashMap<String, BodyId>),

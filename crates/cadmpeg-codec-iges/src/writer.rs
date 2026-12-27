@@ -3925,7 +3925,7 @@ fn validate_trimmed_sheet_topology<'a>(
         }
         named(body.id.as_str(), || {
             let regions = complete_regions(index, &body.id)?;
-            let ([region], BodyKind::Sheet) = (&regions[..], body.kind) else {
+            let ([region], BodyKind::Sheet) = (regions, body.kind) else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES semantic writer only encodes single-face sheet body {}",
                     body.id
