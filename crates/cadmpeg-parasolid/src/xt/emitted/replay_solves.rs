@@ -2157,7 +2157,7 @@ pub(crate) trait KeySink {
                 self.numbers(&[sphere.radius().get()])
             }
             SolvedSurfaceGeometry::Torus(torus) => {
-                self.add([5].into_iter())?;
+                self.add([5, u64::from(torus.parameter_frame_reversed())].into_iter())?;
                 self.frame(torus.center().get(), torus.frame())?;
                 self.numbers(&[torus.major_radius().get(), torus.minor_radius().get()])
             }

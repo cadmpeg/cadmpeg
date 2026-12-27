@@ -2,8 +2,9 @@
 //! Selected faces of a `MoveFace` or `OffsetFaces` feature, from the transitions
 //! that move them and from the bounded-face recipes of the group members.
 
+use crate::design::face_resolve::effective_faces;
+use crate::history::body_closures::stable_ref;
 use crate::history::face_motion::FaceMotion;
-use crate::history::{body_closures::stable_ref, face_resolution::effective_faces};
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;

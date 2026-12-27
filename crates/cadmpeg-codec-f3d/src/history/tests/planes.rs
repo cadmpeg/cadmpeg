@@ -121,17 +121,19 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     );
 
     {
+        let types =
+            crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
         bind_mirror_selection_planes(
             std::slice::from_mut(&mut scope),
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
-            &[],
-            (std::slice::from_ref(&history), &HashMap::new()),
-            &crate::test_support::origin_types::origin_design_types(
-                "f3d:Design/MetaStream.dat",
-                39,
-            ),
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: &[],
+                identities: &[],
+                histories: std::slice::from_ref(&history),
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
     };
 
@@ -148,17 +150,19 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
 
     operand.primary_identity = 44;
     {
+        let types =
+            crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
         bind_mirror_selection_planes(
             std::slice::from_mut(&mut scope),
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
-            &[],
-            (std::slice::from_ref(&history), &HashMap::new()),
-            &crate::test_support::origin_types::origin_design_types(
-                "f3d:Design/MetaStream.dat",
-                39,
-            ),
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: &[],
+                identities: &[],
+                histories: std::slice::from_ref(&history),
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
     };
 
@@ -533,12 +537,15 @@ fn bound_mirror_plane_with_history_count(
         .collect::<Vec<_>>();
     bind_mirror_selection_planes(
         std::slice::from_mut(&mut scope),
-        std::slice::from_ref(&group),
-        std::slice::from_ref(&operand),
-        &[],
-        &identities,
-        (&histories, &HashMap::new()),
-        design_types,
+        &crate::history::selection::MirrorSelectionInputs {
+            groups: std::slice::from_ref(&group),
+            operands: std::slice::from_ref(&operand),
+            face_operands: &[],
+            identities: &identities,
+            histories: &histories,
+            scope_histories: &HashMap::new(),
+            design_types,
+        },
     );
     scope
         .mirror_construction()
@@ -744,17 +751,19 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
                 "next_record_index": 42, "next_byte_offset": 29
             }))
             .expect("mirror plane selection");
+        let types =
+            crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
         bind_mirror_selection_planes(
             std::slice::from_mut(&mut scope),
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
-            &[],
-            (histories, &HashMap::new()),
-            &crate::test_support::origin_types::origin_design_types(
-                "f3d:Design/MetaStream.dat",
-                39,
-            ),
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: &[],
+                identities: &[],
+                histories,
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
         let construction = scope.mirror_construction().expect("mirror construction");
         (
@@ -962,12 +971,15 @@ fn a_construction_plane_identity_names_its_work_plane_without_an_assumption() {
         let mut scopes = [mirror, work_plane];
         bind_mirror_selection_planes(
             &mut scopes,
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
-            &[],
-            (histories, &HashMap::new()),
-            &types,
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: &[],
+                identities: &[],
+                histories,
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
         let construction = scopes[0]
             .mirror_construction()
@@ -1141,12 +1153,15 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
         let mut scopes = [mirror];
         bind_mirror_selection_planes(
             &mut scopes,
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            std::slice::from_ref(&face),
-            &[],
-            (std::slice::from_ref(&history), &HashMap::new()),
-            &types,
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: std::slice::from_ref(&face),
+                identities: &[],
+                histories: std::slice::from_ref(&history),
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
         scopes[0]
             .mirror_construction()
