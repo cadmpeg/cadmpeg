@@ -858,7 +858,7 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         ));
         ir
     };
-    let endpoint_key = |ir: &CadIr, solves: &ReplaySolves| {
+    let endpoint_key = |ir: &CadIr| {
         let index = ModelIndex::build(ir);
         let proc_curve = &ir.geometry.procedural_curves[0];
         let owner = index
@@ -868,7 +868,7 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         else {
             panic!("expected intersection curve");
         };
-        SupportEndpointKey::from_inputs(solves, &index, owner, context, None).unwrap()
+        CompactInputKey::from_support_endpoints(&index, owner, context, None).unwrap()
     };
 
     let pos_geom = torus_surface(false);
@@ -907,7 +907,7 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         probe.support_surface_stamp(&SurfaceGeometry::Solved(pos_geom)),
         probe.support_surface_stamp(&SurfaceGeometry::Solved(neg_geom))
     );
-    assert_ne!(endpoint_key(&pos_ir, &probe), endpoint_key(&neg_ir, &probe));
+    assert_ne!(endpoint_key(&pos_ir), endpoint_key(&neg_ir));
 
     // Order A: warming positive must not suppress clearing negative.
     let solves_pos_first = ReplaySolves::default();
