@@ -204,10 +204,7 @@ fn aggregate(
             ),
         ],
     )?;
-    for unit in name.encode_utf16() {
-        out.raw(&unit.to_le_bytes());
-    }
-    out.byte(0).reference(ROOT_INSTANCE);
+    out.code_units(name).byte(0).reference(ROOT_INSTANCE);
     Ok(())
 }
 

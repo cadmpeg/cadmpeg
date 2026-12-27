@@ -50,7 +50,7 @@ fn three_record_instance() -> Vec<u8> {
     ] {
         let mut logical = RECORD_MARKER.to_vec();
         for value in [schema, guid, "base", ""] {
-            super::push_lp(&mut logical, value).unwrap();
+            super::push_lp_text(&mut logical, value).unwrap();
         }
         if instance.is_empty() {
             instance.extend_from_slice(
@@ -1282,8 +1282,8 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
 fn a_protein_appearance_record_truncated_past_its_guid_is_refused() {
     let guid = "11111111-2222-3333-4444-555555555555";
     let mut logical = RECORD_MARKER.to_vec();
-    super::push_lp(&mut logical, "GenericSchema").unwrap();
-    super::push_lp(&mut logical, guid).unwrap();
+    super::push_lp_text(&mut logical, "GenericSchema").unwrap();
+    super::push_lp_text(&mut logical, guid).unwrap();
     logical.extend_from_slice(&u32::MAX.to_le_bytes());
     let instance = super::page_logical(&logical).unwrap();
 

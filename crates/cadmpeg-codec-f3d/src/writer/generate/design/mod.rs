@@ -39,6 +39,7 @@ mod item;
 pub(in crate::writer) mod parameters;
 mod revolve;
 mod roster;
+pub(super) mod shapes;
 mod sketch;
 #[cfg(test)]
 mod tests;
