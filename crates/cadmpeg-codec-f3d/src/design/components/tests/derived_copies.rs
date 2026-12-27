@@ -92,7 +92,7 @@ fn a_mirror_step_names_its_seed_unless_another_step_copies_its_container() {
     };
     let step = |record: u32, carrier, path: &[&str]| {
         let mut construction =
-            derived_construction(carrier, record + 1, record, super::super::IDENTITY);
+            derived_construction(carrier, record + 1, record, crate::xref::IDENTITY_ROWS);
         construction.reference.target = 400;
         construction.component_mirror = Some(DesignComponentMirrorStep {
             seed_path: path.iter().map(|digit| key(digit)).collect(),
