@@ -82,10 +82,8 @@ fn an_operand_whose_stream_has_no_body_in_the_input_state_stays_native() {
     ] {
         let (resolved, losses) = picked(held);
         assert_eq!(resolved, [Some(body(own)), None]);
-        let [loss] = losses.as_slice() else {
-            panic!("{losses:?}")
-        };
-        assert_eq!(loss.code, F3dLossCode::FeaturePickStateUnstored.kind());
-        assert!(loss.message.contains("41"), "{}", loss.message);
+        let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+        assert_eq!(codes, [&F3dLossCode::FeaturePickStateUnstored.kind()]);
+        assert!(losses[0].message.contains("41"), "{losses:?}");
     }
 }

@@ -35,27 +35,37 @@ fn history_id(source: &str) -> String {
 /// A history with the state pair 2 -> 9, whose body with `SLOT` the Design
 /// entity `design_id` made.
 fn linked_history(source: &str, design_id: &str) -> AsmHistory {
+    history_of(source, design_id, [SLOT, SLOT])
+}
+
+/// As [`linked_history`], with another body in the state 9.
+fn relinked_history(source: &str, design_id: &str) -> AsmHistory {
+    history_of(source, design_id, [SLOT + 1, SLOT])
+}
+
+fn history_of(source: &str, design_id: &str, bodies: [i64; 2]) -> AsmHistory {
     let id = history_id(source);
-    let states = [(9, Some(2)), (2, None)].map(|(state_id, previous)| {
-        (
-            AsmDeltaState {
-                next_ref: previous,
-                ..delta_state(format!("{id}:asm-delta-state#{state_id}"), &id, state_id)
-            },
-            Some(AsmHistoricalTopology {
-                bodies: vec![SLOT].into(),
-                body_design_links: vec![AsmHistoricalBodyDesignLink {
-                    body: SLOT,
-                    design_id: design_id.into(),
-                    design_reference: 8,
-                    length_assumed: false,
-                }]
-                .into(),
-                ..AsmHistoricalTopology::default()
-            }),
-            Vec::new(),
-        )
-    });
+    let states =
+        [(9, Some(2), bodies[0]), (2, None, bodies[1])].map(|(state_id, previous, body)| {
+            (
+                AsmDeltaState {
+                    next_ref: previous,
+                    ..delta_state(format!("{id}:asm-delta-state#{state_id}"), &id, state_id)
+                },
+                Some(AsmHistoricalTopology {
+                    bodies: vec![body].into(),
+                    body_design_links: vec![AsmHistoricalBodyDesignLink {
+                        body,
+                        design_id: design_id.into(),
+                        design_reference: 8,
+                        length_assumed: false,
+                    }]
+                    .into(),
+                    ..AsmHistoricalTopology::default()
+                }),
+                Vec::new(),
+            )
+        });
     history(id.clone(), 0, None, false, states.into())
 }
 
@@ -259,4 +269,71 @@ fn a_body_of_another_stream_gives_no_faces_of_the_state_of_its_feature() {
     };
     assert_eq!(faces(None), Some((2, vec![11, 12])));
     assert_eq!(faces(Some(SECOND)), None);
+}
+
+fn in_components(histories: &[AsmHistory], states: Option<(i64, i64)>) -> DesignBodyRecipeOperand {
+    let context = "22222222-2222-2222-2222-222222222222";
+    let naming_spaces = [component_context(STREAM, context, "BREP.second.smbh")];
+    let recipes = [recipe("2036")];
+    let mut scopes = [scope(100, Some((9, 2))), scope(300, states)];
+    scopes[0].identity_history = Some(FIRST.to_owned());
+    let bound = [FIRST, SECOND].map(history_id);
+    let scope_histories = scopes
+        .iter()
+        .zip(bound)
+        .map(|(scope, history)| (scope.id.clone(), history))
+        .collect::<HashMap<_, _>>();
+    let mut held = operand(100, 140, "2036", FIRST);
+    held.context_id = context.to_owned().try_into().unwrap();
+    let mut operands = [held];
+    bind_body_recipe_operand_history_candidates(
+        &mut operands,
+        &recipes,
+        &scopes,
+        &naming_spaces,
+        histories,
+    );
+    bind(
+        &mut operands,
+        &recipes,
+        &scopes,
+        &naming_spaces,
+        histories,
+        &scope_histories,
+    );
+    let [held] = operands;
+    held
+}
+
+#[test]
+fn the_component_of_an_operand_stands_before_the_history_of_its_scope() {
+    let histories = [
+        linked_history(FIRST, "1018"),
+        linked_history(SECOND, "2036"),
+    ];
+    let held = in_components(&histories, None);
+    assert_eq!(held.resolved_body_state_id, Some(2));
+    assert_eq!(held.resolved_body_slot, Some(SLOT));
+    assert_eq!(held.resolved_brep_source.as_deref(), Some(SECOND));
+}
+
+/// A step of the other component commits the state with this number there.
+#[test]
+fn an_operand_reads_no_state_that_another_scope_commits() {
+    let histories = [
+        linked_history(FIRST, "1018"),
+        linked_history(SECOND, "2036"),
+    ];
+    let held = in_components(&histories, Some((9, 2)));
+    assert_eq!(held.resolved_body_state_id, None);
+    assert_eq!(held.resolved_body_slot, Some(SLOT));
+    assert_eq!(held.resolved_brep_source.as_deref(), Some(SECOND));
+
+    let histories = [
+        linked_history(FIRST, "1018"),
+        relinked_history(SECOND, "2036"),
+    ];
+    let held = in_components(&histories, Some((9, 2)));
+    assert_eq!(held.resolved_body_slot, None);
+    assert_eq!(held.resolved_brep_source, None);
 }
