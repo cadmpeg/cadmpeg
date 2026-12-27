@@ -3,8 +3,8 @@ use super::shared_frames::zeros;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
-    captured_position_matrix as matrix, captured_position_prefix as prefix,
-    captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
+    captured_position_prefix as prefix, captured_position_row as row,
+    captured_position_suffix as suffix, captured_position_v4 as v4,
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, View};
@@ -483,20 +483,13 @@ fn read_row(bytes: &[u8], view: &mut View<'_>) -> Option<DesignCapturedPosition>
     };
     view.seek(read.end)?;
     let matrix = match view.u8()? {
-        0 => {
-            let offset = u64_from_index(view.position());
+        0 => Some(Located::read(view, |view| {
             let mut values = [FiniteReal::ZERO; 16];
-            let mut coefficients =
-                view.child(view.position(), view.position().checked_add(matrix::LEN)?)?;
             for value in &mut values {
-                *value = FiniteReal::new(coefficients.f64_le()?)?;
+                *value = FiniteReal::new(view.f64_le()?)?;
             }
-            view.seek(coefficients.position())?;
-            Some(Located {
-                value: values,
-                offset,
-            })
-        }
+            Some(values)
+        })?),
         1 => None,
         _ => return None,
     };

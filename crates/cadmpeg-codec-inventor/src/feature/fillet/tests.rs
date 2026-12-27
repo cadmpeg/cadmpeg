@@ -262,33 +262,14 @@ pub(crate) fn project_inventory_fixture(
     ));
     let design = crate::design::DesignInventory {
         parameters: raw_parameters,
-        expressions: Vec::new(),
-        units: Vec::new(),
-        parameter_tables: Vec::new(),
         model_roots: vec![root],
         brep_segments: vec![crate::design::scope::BrepSegmentName {
             display_name: "PmBRepSegment".into(),
             role: crate::design::scope::BrepSegmentRole::Document,
         }],
-        issues: Vec::new(),
-        opaque_base_units: std::collections::HashMap::default(),
-        display_units: crate::design::DocumentDisplayUnits::default(),
+        ..crate::design::DesignInventory::default()
     };
-    let sketch = crate::sketch::SketchInventory {
-        projection_links: Vec::new(),
-        edge_items: Vec::new(),
-        selector_sources: Vec::new(),
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        patterns: Vec::new(),
-        block_definitions: Vec::new(),
-        block_folders: Vec::new(),
-        issues: Vec::new(),
-    };
+    let sketch = crate::sketch::SketchInventory::default();
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &[],

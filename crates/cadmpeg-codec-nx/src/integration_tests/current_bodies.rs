@@ -292,3 +292,49 @@ fn an_assumed_exclusion_is_reported_when_the_selected_stream_has_no_body() {
     assert_eq!(decode(0), (true, false));
     assert_eq!(decode(4), (false, true));
 }
+
+/// The labels of the features of a part, by whether the part suppresses them.
+fn labels_by_suppression(bytes: Vec<u8>) -> [Vec<String>; 3] {
+    use cadmpeg_ir::design::dimension::Dimension;
+
+    let result = decode_prt(bytes);
+    let mut labels = [Vec::new(), Vec::new(), Vec::new()];
+    for feature in &result.ir().design.features {
+        let slot = match feature.suppressed {
+            Some(Dimension::Literal(false)) => 0,
+            Some(Dimension::Literal(true)) => 1,
+            _ => 2,
+        };
+        labels[slot].push(feature.name.clone().expect("an operation label"));
+    }
+    labels
+}
+
+#[test]
+fn ctc_03_states_that_its_features_are_not_suppressed() {
+    let [active, suppressed, unstated] = labels_by_suppression(CTC_03.to_vec());
+    assert!(active.len() > 100, "{}", active.len());
+    assert_eq!(suppressed, Vec::<String>::new());
+    assert!(unstated.iter().all(|label| label == "DELETE"));
+}
+
+#[test]
+fn the_state_byte_of_one_operation_suppresses_its_feature_alone() {
+    /// The state byte of a `BLEND` operation.
+    const BLEND_STATE: usize = 664_069;
+    let mut bytes = CTC_03.to_vec();
+    let [active_before, _, unstated_before] = labels_by_suppression(bytes.clone());
+    assert_eq!(bytes[BLEND_STATE], 0x01);
+    for state in [0x02, 0x12] {
+        bytes[BLEND_STATE] = state;
+        let [active, suppressed, unstated] = labels_by_suppression(bytes.clone());
+        assert_eq!(active.len(), active_before.len() - 1);
+        assert_eq!(suppressed, ["BLEND"]);
+        assert_eq!(unstated, unstated_before);
+    }
+    for state in [0x05, 0x11] {
+        bytes[BLEND_STATE] = state;
+        let [active, ..] = labels_by_suppression(bytes.clone());
+        assert_eq!(active, active_before);
+    }
+}

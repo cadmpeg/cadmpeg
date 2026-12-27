@@ -62,7 +62,8 @@ pub(crate) struct ReadEntity {
     pub(crate) id: SketchEntityId,
     pub(crate) sketch: SketchId,
     pub(crate) curve: ReadCurve,
-    pub(crate) construction: bool,
+    /// `None` where the source flags do not state it.
+    pub(crate) construction: Option<bool>,
     pub(crate) native_ref: Option<String>,
     pub(crate) endpoint_refs: Vec<String>,
 }
@@ -70,6 +71,14 @@ pub(crate) struct ReadEntity {
 impl ReadEntity {
     pub(crate) fn is_point(&self) -> bool {
         matches!(self.curve.planar, Some(PlanarCurve::Point(_)))
+    }
+
+    pub(crate) fn is_construction(&self) -> bool {
+        self.construction == Some(true)
+    }
+
+    pub(crate) fn construction_unread(&self) -> bool {
+        self.construction.is_none() && !self.is_point()
     }
 
     pub(crate) fn class(&self) -> Option<EntityClass> {
@@ -113,7 +122,7 @@ impl<'a> From<&'a ReadEntity> for ArrangedEntity<'a> {
         Self {
             id: &entity.id,
             sketch: &entity.sketch,
-            construction: entity.construction,
+            construction: entity.is_construction(),
             curve: entity.curve.planar.as_ref().map(Cow::Borrowed),
         }
     }
@@ -607,7 +616,7 @@ mod tests {
             id: entity_id(name),
             sketch: sketch.clone(),
             curve: ReadCurve::native(cadmpeg_core::nonblank_literal!("point")),
-            construction: false,
+            construction: Some(false),
             native_ref: Some(format!("inventor:pmdc:entity#{name}")),
             endpoint_refs: Vec::new(),
         }

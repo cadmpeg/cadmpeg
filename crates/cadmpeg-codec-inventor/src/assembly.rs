@@ -97,6 +97,7 @@ pub(crate) mod changed_solids;
 pub(crate) mod constraints;
 pub(crate) mod features;
 mod native_records;
+mod segment_records;
 pub(crate) mod work_geometry;
 
 #[derive(Debug)]
@@ -105,6 +106,7 @@ pub(crate) struct AssemblyInventory<'a> {
     pub(crate) placements: Vec<AssemblyPlacement<'a>>,
     pub(crate) representations: Vec<DesignViewRepresentation<'a>>,
     pub(crate) visibility_off: Vec<DesignViewVisibilityOff<'a>>,
+    pub(crate) visibility_unread: usize,
     pub(crate) groundings: Vec<OccurrenceGrounding<'a>>,
     pub(crate) instances: Vec<ComponentInstance>,
     pub(crate) issues: Vec<RecordIssue>,
@@ -117,6 +119,7 @@ pub(crate) struct ComponentInstance {
     pub(crate) header_id: u16,
     pub(crate) component_reference: u32,
     pub(crate) reference_index: Option<u32>,
+    pub(crate) transform: CompactMatrix,
     pub(crate) occurrence_id: u32,
     pub(crate) occurrence_key: u32,
     pub(crate) instance_number: u32,
@@ -252,7 +255,11 @@ pub(crate) struct AssemblyProjection {
     pub(crate) occurrences: Vec<Occurrence>,
     pub(crate) grounded: BTreeSet<OccurrenceId>,
     pub(crate) nested_hidden: usize,
+    /// Visibility records that no active representation admits or rejects.
+    pub(crate) view_unmatched: usize,
     pub(crate) suppressed_flagged: usize,
+    /// Component instances whose state record has no placement to join.
+    pub(crate) state_unlinked: usize,
     pub(crate) unblocked: usize,
     pub(crate) unresolved_placements: BTreeMap<UnresolvedCause, NonZeroUsize>,
     pub(crate) unbuilt_placements: Vec<(String, DropCause)>,
@@ -365,7 +372,9 @@ impl OccurrenceBuilder {
             occurrences: self.occurrences,
             grounded: self.grounded,
             nested_hidden: 0,
+            view_unmatched: 0,
             suppressed_flagged: 0,
+            state_unlinked: 0,
             unblocked: 0,
             unresolved_placements: self.unresolved,
             unbuilt_placements,
@@ -391,7 +400,12 @@ pub(crate) fn project_occurrences(
             .iter()
             .map(|record| (record.occurrence_id, record)),
     );
-    let hidden_paths = active_hidden_paths(&states);
+    let active_paths = active_hidden_paths(&states);
+    let view_unmatched = match active_paths {
+        Some(_) => 0,
+        None => stored_hidden(&states).count(),
+    };
+    let hidden_paths = active_paths.unwrap_or_default();
     let hidden_ids: HashSet<u32> = hidden_paths
         .iter()
         .filter_map(|path| match path {
@@ -477,6 +491,7 @@ pub(crate) fn project_occurrences(
         .count();
     Ok(AssemblyProjection {
         nested_hidden,
+        view_unmatched,
         suppressed_flagged,
         unblocked,
         ..projection.finish()
@@ -515,6 +530,7 @@ pub(crate) fn project_component_instances(
             .filter_map(|placement| placement.component_digest()),
     );
     let mut suppressed_flagged = 0;
+    let mut state_unlinked = 0;
     let mut projection = OccurrenceBuilder::default();
     for source in instances {
         let occurrence_id = source.occurrence_id;
@@ -529,10 +545,8 @@ pub(crate) fn project_component_instances(
         if !projection.claim(occurrence_id)? {
             continue;
         }
-        let flags = placements
-            .get(&occurrence_id)
-            .copied()
-            .flatten()
+        let placement = placements.get(&occurrence_id).copied().flatten();
+        let flags = placement
             .and_then(AssemblyPlacementRecord::component_digest)
             .filter(|digest| placed_once.contains(digest))
             .and_then(|digest| linked_flags.get(digest))
@@ -542,10 +556,15 @@ pub(crate) fn project_component_instances(
         if suppressed {
             suppressed_flagged += 1;
         }
-        let transform = match projection.place(occurrence_id, &placements, suppressed)? {
-            Placed::At(transform) => Some(transform),
-            Placed::Absent => None,
-            Placed::GivenUp => continue,
+        if placement.is_none() {
+            state_unlinked += 1;
+        }
+        let Some(transform) = placement
+            .and_then(|placement| placement.transform.placement())
+            .or_else(|| source.transform.placement())
+        else {
+            projection.give_up(occurrence_id, DropCause::InvalidTransform)?;
+            continue;
         };
         let mut occurrence = projection.occurrence(
             ctx,
@@ -555,7 +574,7 @@ pub(crate) fn project_component_instances(
                 path: cadmpeg_core::text::NonBlankString::new(reference.path.as_str()),
                 ..ExternalDocument::default()
             },
-            transform,
+            Some(transform),
         )?;
         if flags & GROUNDED_FLAGS_BIT != 0 {
             ctx.charge_entities(1, "project Inventor component grounding")?;
@@ -567,6 +586,7 @@ pub(crate) fn project_component_instances(
     }
     Ok(AssemblyProjection {
         suppressed_flagged,
+        state_unlinked,
         ..projection.finish()
     })
 }
@@ -602,17 +622,26 @@ pub(crate) fn unbuilt_losses(
         .collect()
 }
 
-fn active_hidden_paths<'a>(states: &OccurrenceStates<'a>) -> Vec<&'a [u32]> {
-    let (Some(name), Some(positions)) = (states.active_design_view, states.record_ordinals) else {
-        return Vec::new();
-    };
-    let matched: Vec<&DesignViewRepresentationRecord> = states
+fn stored_hidden<'a>(
+    states: &OccurrenceStates<'a>,
+) -> impl Iterator<Item = &'a DesignViewVisibilityOffRecord> {
+    states
+        .visibility_off
+        .iter()
+        .filter(|state| state.value == 0)
+}
+
+/// The occurrence paths that the active representation hides, or `None` when
+/// the document does not name exactly one stored representation as active.
+fn active_hidden_paths<'a>(states: &OccurrenceStates<'a>) -> Option<Vec<&'a [u32]>> {
+    let name = states.active_design_view?;
+    let positions = states.record_ordinals?;
+    let mut matched = states
         .representations
         .iter()
-        .filter(|representation| representation.name == name)
-        .collect();
-    let [representation] = matched.as_slice() else {
-        return Vec::new();
+        .filter(|representation| representation.name == name);
+    let (Some(representation), None) = (matched.next(), matched.next()) else {
+        return None;
     };
     let members: HashSet<(String, u32)> = representation
         .member_references
@@ -623,15 +652,11 @@ fn active_hidden_paths<'a>(states: &OccurrenceStates<'a>) -> Vec<&'a [u32]> {
                 .map(|ordinal| (representation.segment_token.clone(), ordinal))
         })
         .collect();
-    states
-        .visibility_off
-        .iter()
-        .filter(|state| {
-            state.value == 0
-                && members.contains(&(state.segment_token.clone(), state.record_ordinal))
-        })
+    let paths = stored_hidden(states)
+        .filter(|state| members.contains(&(state.segment_token.clone(), state.record_ordinal)))
         .map(|state| state.occurrence_path.as_slice())
-        .collect()
+        .collect();
+    Some(paths)
 }
 
 fn linked_state_records<'b>(
@@ -659,26 +684,18 @@ pub(crate) fn inventory<'a>(
     let mut placements = Vec::new();
     let mut representations = Vec::new();
     let mut visibility_off = Vec::new();
+    let mut visibility_unread = 0;
     let mut groundings = Vec::new();
     let mut instances = Vec::new();
     let mut issues = Vec::new();
     let mut paths = HashMap::new();
     let mut positions = None;
-    for segment in &document.segments {
-        let relevant = matches!(
-            segment.kind,
-            SegmentKind::AmDc
-                | SegmentKind::AmGraphics
-                | SegmentKind::DesignView
-                | SegmentKind::AmRx
-        );
-        if !relevant {
-            continue;
-        }
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        let version = segment.version_major().unwrap_or(0);
+    for (segment, version, table) in document.record_tables(&[
+        SegmentKind::AmDc,
+        SegmentKind::AmGraphics,
+        SegmentKind::DesignView,
+        SegmentKind::AmRx,
+    ]) {
         if segment.kind == SegmentKind::DesignView {
             paths.clear();
             let mut targets = RecordReferenceTargets::default();
@@ -749,8 +766,11 @@ pub(crate) fn inventory<'a>(
                 )
             } else if segment.kind == SegmentKind::DesignView
                 && record.type_id == VISIBILITY_OFF_TYPE
-                && !stores_component_instances(version)
             {
+                if stores_component_instances(version) {
+                    visibility_unread += 1;
+                    continue;
+                }
                 parse_visibility_off(
                     record.payload,
                     version,
@@ -784,6 +804,7 @@ pub(crate) fn inventory<'a>(
         placements,
         representations,
         visibility_off,
+        visibility_unread,
         groundings,
         instances,
         issues,
@@ -878,7 +899,7 @@ fn parse_component_instance(
     )?;
     let component_reference = cursor.u32("component instance component reference")?;
     cursor.u32("component instance state")?;
-    cursor.prefixed_matrix()?;
+    let (_, transform) = cursor.prefixed_matrix()?;
     cursor.skip(
         COMPONENT_INSTANCE_STATE_LEN,
         "component instance state bytes",
@@ -905,6 +926,7 @@ fn parse_component_instance(
         header_id,
         component_reference,
         reference_index: None,
+        transform,
         occurrence_id,
         occurrence_key,
         instance_number,
@@ -2019,6 +2041,7 @@ mod tests {
             header_id: 4,
             component_reference: 0x8000_0001,
             reference_index,
+            transform: assembly_placement(occurrence_id).transform,
             occurrence_id,
             occurrence_key: occurrence_id,
             instance_number: 1,
@@ -2125,7 +2148,8 @@ mod tests {
             &[],
         )
         .expect("projection fits service policy");
-        assert_eq!(projection.occurrences.len(), 3);
+        assert_eq!(projection.occurrences.len(), 4);
+        assert_eq!(projection.state_unlinked, 1);
         assert_eq!(projection.definitions.len(), 2);
         let second = &projection.occurrences[1];
         let rows = second.transform.expect("a placed occurrence").rows();
@@ -2152,12 +2176,70 @@ mod tests {
         assert_eq!(
             projection
                 .unresolved_placements
-                .get(&super::UnresolvedCause::Placement)
-                .copied()
-                .map(NonZeroUsize::get),
-            Some(1)
+                .get(&super::UnresolvedCause::Placement),
+            None
         );
-        assert_eq!(projection.unbuilt_placements.len(), 3);
+        assert_eq!(projection.unbuilt_placements.len(), 2);
         assert!(projection.grounded.is_empty());
+    }
+
+    fn component_instance_payload(occurrence_id: u32, x: f64) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend(0_u32.to_le_bytes());
+        payload.extend(4_u16.to_le_bytes());
+        for word in [6, 0x8000_0001, 0] {
+            payload.extend(u32::to_le_bytes(word));
+        }
+        payload.extend(0x8421_u16.to_le_bytes());
+        payload.extend(0x7bd6_u16.to_le_bytes());
+        payload.extend(x.to_le_bytes());
+        payload.extend([0; 101]);
+        for word in [0, occurrence_id, 1, 0, 1, 0, 0] {
+            payload.extend(u32::to_le_bytes(word));
+        }
+        payload
+    }
+
+    #[test]
+    fn an_instance_without_a_graphics_placement_stands_at_its_own_transform() {
+        with_first_record(
+            &primary_envelope_fixture(),
+            super::COMPONENT_INSTANCE_TYPE,
+            &component_instance_payload(7, 1.25),
+            DecodePolicy::service(),
+            |segment| {
+                segment.kind = SegmentKind::AmRx;
+                segment.registry = Some(crate::rse::RegistryJoin { version_major: 10 });
+            },
+            |ctx, rse| {
+                let found = inventory(ctx, rse)?;
+                let [instance] = found.instances.as_slice() else {
+                    panic!("one component instance must be read");
+                };
+                let mut instance = ComponentInstanceRecord::from_instance(ctx, instance)?;
+                instance.reference_index = Some(1);
+                let projection = super::project_component_instances(
+                    ctx,
+                    &[instance],
+                    &[database_reference(1, "synthetic/first.ipt")],
+                    &[],
+                    &[],
+                )?;
+                let [occurrence] = projection.occurrences.as_slice() else {
+                    panic!("the instance must be placed by its own transform");
+                };
+                let rows = occurrence.transform.expect("a placed occurrence").rows();
+                assert_eq!(rows[0], [1.0, 0.0, 0.0, 12.5]);
+                assert_eq!(occurrence.suppressed, None);
+                assert!(projection.unbuilt_placements.is_empty());
+                assert_eq!(
+                    crate::decode::instance_state_loss(projection.state_unlinked)
+                        .map(|loss| loss.code),
+                    Some(crate::loss::InventorLossCode::AssemblyInstanceStateUnlinked.kind())
+                );
+                Ok(())
+            },
+        )
+        .expect("a component instance record");
     }
 }
