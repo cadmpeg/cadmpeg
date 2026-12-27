@@ -974,6 +974,25 @@ fn an_edge_on_a_displayed_border_gives_each_coedge_its_parameter_curve() {
     assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
 }
 
+#[test]
+fn a_parameter_line_that_ends_beside_zero_gives_each_coedge_its_parameter_curve() {
+    let (low, high) = (-1.515_971_652_896_143_8, 1.065_814_103_64e-14);
+    let row = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 4.0, z)];
+    let swept = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![low, low, low, high, high, high], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(vec![row(0.0, 0.0), row(1.0, 2.0), row(2.0, 0.0)], None),
+        false,
+    )
+    .expect("surface");
+    let samples = [0.0_f64, 0.5, 1.0, 1.5, 2.0].map(|x| Point3::new(x, 1.0, x * (2.0 - x)));
+    let cut = plane(Point3::new(0.0, 1.0, 0.0), Y, X);
+    let mut ir = edge_between([SolvedSurfaceGeometry::Nurbs(swept), cut], &samples, true);
+    assert!(complete(&mut ir).is_empty());
+    assert_eq!(curve(&ir).1, [low, high]);
+    assert_eq!(ir.geometry.pcurves.len(), 2);
+}
+
 fn hub(spokes: u32) -> (CadIr, [Point3; 3]) {
     let path = [0.0, 1.0, 2.0].map(|x| Point3::new(10.0 * x, 0.0, 0.0));
     let sides = [plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)];

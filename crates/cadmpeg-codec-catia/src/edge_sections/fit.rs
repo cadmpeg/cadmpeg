@@ -406,13 +406,14 @@ pub(super) fn parameter_curve(
         };
         Ok::<_, ResourceLimit>(Some((node, foot, foot.point.distance(point.get()))))
     };
-    let gap = |span: &TraceSpan, fraction: f64| {
-        let image = support.point(ctx, span.point(fraction))?;
-        Ok::<_, ResourceLimit>(match (image, at(span.parameter(fraction))?) {
+    let miss = |uv: Point2, t: f64| {
+        Ok::<_, ResourceLimit>(match (support.point(ctx, uv)?, at(t)?) {
             (Some(image), Some(point)) => image.distance(point.get()),
             _ => f64::INFINITY,
         })
     };
+    let gap =
+        |span: &TraceSpan, fraction: f64| miss(span.point(fraction), span.parameter(fraction));
     let (before, after) = parameters.split_at(parameters.len() / 2);
     let Some((&first, after)) = after.split_first() else {
         return Ok(None);
@@ -454,9 +455,12 @@ pub(super) fn parameter_curve(
         Ok::<_, ResourceLimit>(middle.map(|(node, _, off)| (node, off)))
     })?;
     let mut distance = 0.0_f64;
+    for node in &traced.nodes {
+        distance = distance.max(miss(node.uv, node.t)?);
+    }
     for pair in traced.nodes.windows(2) {
         let span = TraceSpan::between(&pair[0], &pair[1]);
-        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        for fraction in [0.25, 0.5, 0.75] {
             distance = distance.max(gap(&span, fraction)?);
         }
     }
