@@ -76,6 +76,7 @@ mod enlarge;
 mod extract_face;
 mod intersection;
 mod nurbs;
+mod operation_order;
 mod part_tolerances;
 mod skin_classes;
 mod swp104;

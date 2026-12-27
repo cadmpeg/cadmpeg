@@ -850,16 +850,6 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 **Need.** For each family, save a minimal single-feature part twice, changing one authored control (edge or face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
 
-### OM-4065E. Operation label order and main-line mark order
-
-**Question.** Which stored field gives the construction order of body-writing operations whose `GROUP`s the main line creates in another order than their labels?
-
-**Known.** `siemens_nx.md` §7.1 orders the operations of a record area by descending label offset. `parasolid.md` §4.2 "**Feature join.**" places each body-writing operation at the mark whose change creates its `GROUP`.
-
-**Need.** Save a part with three body-writing features. Reorder two of them, update, and save again. Compare the label offsets, the main-line marks of the `GROUP`s, and the order in the Part Navigator.
-
-**Conflict.** The two orders disagree: an operation with a later label place can have a `GROUP` at an earlier mark. One possible cause is an edit of an early feature that creates its `GROUP` again; no record states it. The decoder orders the timeline by label place, and orders the names of one entity by mark.
-
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream

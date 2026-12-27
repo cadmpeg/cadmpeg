@@ -1435,6 +1435,7 @@ fn attach_feature_operations(
         const PREFIX: &str = "nx:feature-history:feature#";
 
         if !projects_neutral_feature(&label.value)
+            || features.feature_delete_stand_ins.contains(&label.id)
             || hole_packages.internal_operations.contains(&label.id)
         {
             continue;
@@ -2141,11 +2142,6 @@ fn attach_feature_operations(
                             &label.id,
                             native_parameters,
                         )?,
-                        empty_delete_stub: label.objects.values().iter().all(Option::is_none)
-                            && operation_body_writes.is_empty()
-                            && features
-                                .feature_empty_delete_stubs
-                                .contains(label.id.as_str()),
                         skin_class: features
                             .feature_skin_parameter_classes
                             .get(label.id.as_str())

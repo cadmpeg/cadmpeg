@@ -376,10 +376,13 @@ saved terminal image is the body's pre-operation geometry.
 
 `DELETE` is a body-deletion operation only when its bounded record contains the
 primary-body field. A `DELETE` record without that field does not identify a
-body target. It remains native, except where it names no object at all: its
-parameter class is `UGS::CM_STUB_PARMS`, every reference slot of its record
-header and its payload is null, and it has no body write. Such a record has
-no operand and no result, and projects as a history node.
+body target. Where its parameter class is `UGS::CM_STUB_PARMS` and it has no body
+write, the record is the stand-in of the part: a part has one, whether its history
+has other operations or none, and it stands in no operation chain (§7.1). It is no
+step of the construction and creates no neutral feature. Its native record remains.
+The slots of its payload can name objects of the `model` section through the
+external-object link table: a datum plane, a datum axis and three others. Another
+`DELETE` record without the primary-body field remains native.
 
 A `DELETE` payload begins with one nullable reference field `control:u8, 00 00 01 00 01, count:u8, nullable-reference[count-1], 00`. The control byte is the one-based class-registry ordinal for `UGS::CM_STUB_PARMS`. A non-null reference uses the canonical payload object-index form `f0, value:u8` for `0..255` or `f1, value:u16 BE` for `256..65535`; a null slot is one `ff` byte. Every non-null slot independently uses the unique-store resolution rule. The field retains the control byte, all ordered nullable indices, exact tokens, resolved blocks, and source offsets. The count includes one implicit slot and lies in `2..255`. A fixed-byte mismatch, a reference-count mismatch, noncanonical or truncated reference, missing terminator, or wrong operation family rejects the field atomically without rejecting the bounded operation record. The field does not identify a body target.
 
@@ -1073,13 +1076,24 @@ A printable OM string value is framed as `66 32 03, declared_len:u8, text[declar
 
 A labeled feature-history operation record begins at the fixed operation-header marker and ends at its complete family-specific boundary, or otherwise at the next validated operation header or the record-area boundary. Its label is `03, declared_len:u8, printable_name[declared_len-2], 00`. The operation payload begins immediately after that null terminator and extends through the operation-record boundary. Payload strings use `04, declared_len:u8, utf8_text[declared_len-2], 00`; the text is non-empty valid UTF-8 and contains no control characters.
 
-Within one feature-history record area, operation records are stored in reverse
-construction order. Exact native records and labels retain source order.
-Neutral feature ordinals and dependency precedence order labels by descending
-absolute label source offset within each record area. Record areas are ordered
-by the ascending absolute source offset of their first label. These serialized
-offsets are the construction-order fields; no sequence field, timestamp, or
-predecessor reference is required.
+**The operation chain.** A feature-history section has an object table: ascending
+`u32 LE` object offsets from byte 12 of the section, a `u32 LE` count, and that many
+distinct `u32 LE` object ids. Each object starts with two numbers: `01..7f`, or `80..9f`,
+`a0..bf` or `c0..df` with one, two or three more bytes. Where both take one byte, they end
+at the boundary that **Externalized record boundaries** gives with its `base` of 14. An
+operation record lies in one object. After the two numbers, the object has a link to the
+next operation in construction order, in the form of a model-object reference: `00..7f` is relative to the object that holds it, where `40` is the object
+itself, `80..8f` and one byte, `90` and two bytes, and `a0..af` and two bytes are object
+numbers, and `ff` ends the chain. One chain links all operations of the section but the stand-in `DELETE` (§2),
+which is no step of the construction. The order of the records in the section is not the construction
+order.
+
+Exact native records and labels retain source order, and each label retains its place in
+the chain. Neutral feature ordinals and dependency precedence follow the chain. Where the
+table or the links do not give one chain of all operations but the stand-in, also where
+a `DELETE` that names a body stands outside it, they order the labels by
+descending absolute source offset. Record areas are ordered by the ascending absolute
+source offset of their first label.
 
 The feature-history state block follows the operation records. Its object-index
 token is one byte for `00..7f`, `80..8f` plus one low byte for
@@ -1170,7 +1184,7 @@ Cross-section projection from `feature_history` into the `model` and `expression
 Inside `model`-section objects:
 
 - **Self-delimiting OM scalars** encode exact one-byte constants `00`/`80` (`±0.0`), `01`/`81` (`±1.0`), `02`/`82` (`±2.0`), `03`/`83` (`±0.5`), and `04`/`84` (`±0.25`); eight-byte shifted binary64 values with lead byte `20..3f` or `a0..bf` (`raw[0] = b0 + 0x10`, big-endian IEEE-754 binary64 multiplied by `0.25`); and four-byte truncated binary64 values with lead byte `40..5f` or `c0..df` (`raw[0] = b0 - 0x10`, low four bytes zero, multiplied by `0.25`). Non-finite values are rejected.
-- **Intra-section object references** at object index `self_idx` encode `ff` as null, `01..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90 hi lo` as `(hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
+- **Intra-section object references** at object index `self_idx` encode `ff` as null, `00..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90 hi lo` as `(hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
 - **`UGS::MATRIX`** contains `00 38 01, (03|07), refcount:compact_u15` (optionally preceded by an object-header prefix) followed by six OM scalars `(ux, uy, uz, vx, vy, vz)` with `w = u × v`, admitted only when `u` and `v` are unit-length and mutually orthogonal.
 - **`UGS::CSYS`** carries `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 04` followed by three OM scalars `(ox, oy, oz)` stating an orthonormal `FrameValue`.
 - **`UGS::DIRR`** carries `80 d9 01 03 01 c0, b1:u8, 00 00, b2:u8, (01|02) 00, (01|03)` followed by three unit-length OM scalars `(dx, dy, dz)`.
@@ -1283,7 +1297,8 @@ A `DELETE` operation with a primary-body field projects as a neutral
 delete-selected-bodies feature. The field identifies the selected body, not an
 output. A uniquely bound body image resolves the selection; an ambiguous body
 binding retains the native selection. Without the primary-body field, the
-record does not identify a body target and remains a native operation.
+record does not identify a body target; §2 states which of these records is the
+stand-in of the part, and the others remain native operations.
 
 A `TEXT` operation is a history feature that builds curves, the outlines of a
 text. §7.1 "The `TEXT` operation label identifies a text curve." defines its

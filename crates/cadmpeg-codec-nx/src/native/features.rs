@@ -123,10 +123,20 @@ pub(super) struct FeatureOperationLabel {
         deserialize_with = "deserialize_stable_identity"
     )]
     pub(super) stable_identity: Option<String>,
+    /// The place in the chain of operations that the section links, from its
+    /// first operation. An operation outside the chain has none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_chain_place"
+    )]
+    pub(super) chain_place: Option<u32>,
     /// Absolute file offset of the `03` label tag.
     pub(super) source_offset: u64,
 }
 
+/// The labels in construction order: by the chain of each section, and by
+/// descending offset where a section has no chain.
 pub(super) fn feature_operation_chronological_labels(
     labels: &[FeatureOperationLabel],
 ) -> Vec<&FeatureOperationLabel> {
@@ -145,6 +155,7 @@ pub(super) fn feature_operation_chronological_labels(
             .get(left.section_link.as_str())
             .cmp(&sections.get(right.section_link.as_str()))
             .then_with(|| left.section_link.cmp(&right.section_link))
+            .then_with(|| left.chain_place.cmp(&right.chain_place))
             .then_with(|| right.source_offset.cmp(&left.source_offset))
     });
     ordered
@@ -3849,6 +3860,50 @@ fn format_feature_child_id(parent: &str, suffix: &'static str, ordinal: usize) -
     format!("{parent}{suffix}{ordinal:010}")
 }
 
+/// The place of each record in the operation chain of its section. Only the
+/// stand-in record of the part stands outside the chain. Where another record
+/// does, the section has no chain.
+fn operation_chain_places(
+    container: &Container,
+    entry_offset: u64,
+    section: &crate::om::Section<'_>,
+    records: &[(usize, crate::om::operation_record::OperationRecord<'_>)],
+) -> Vec<Option<u32>> {
+    let places = usize::try_from(entry_offset)
+        .ok()
+        .and_then(|offset| section.in_entry(container.data.get(offset..)?))
+        .and_then(|bytes| {
+            let header = |record: &crate::om::operation_record::OperationRecord<'_>| {
+                record
+                    .label()
+                    .header
+                    .end_offset()
+                    .checked_sub(section.offset)
+            };
+            let headers = records
+                .iter()
+                .map(|(_, record)| header(record))
+                .collect::<Option<Vec<_>>>()?;
+            let apart = records
+                .iter()
+                .filter(|(_, record)| {
+                    construction_records::is_delete_stand_in(&section.types, *record)
+                })
+                .map(|(_, record)| header(record))
+                .collect::<Option<Vec<_>>>()?;
+            crate::om::operation_chain::operation_places(bytes, &headers, &apart)
+        });
+    places.map_or_else(
+        || vec![None; records.len()],
+        |places| {
+            places
+                .into_iter()
+                .map(|place| place.and_then(|place| u32::try_from(place).ok()))
+                .collect()
+        },
+    )
+}
+
 pub(super) fn feature_operation_labels(
     container: &Container,
 ) -> Result<Vec<FeatureOperationLabel>, cadmpeg_core::CodecError> {
@@ -3860,8 +3915,9 @@ pub(super) fn feature_operation_labels(
         let section_key = format!("{:010}", history.ordinal);
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         let records = section.operation_records_with_label_ordinals();
+        let places = operation_chain_places(container, entry_offset, section, &records);
 
-        for (ordinal, record) in records {
+        for ((ordinal, record), chain_place) in records.into_iter().zip(places) {
             let label = record.label();
             let ordinal_u32 = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("NX feature operation ordinal exceeds u32"))?;
@@ -3880,6 +3936,7 @@ pub(super) fn feature_operation_labels(
                 value: label.value.to_owned(),
                 objects: label.header.objects(),
                 stable_identity: None,
+                chain_place,
                 source_offset,
             });
         }
@@ -7238,6 +7295,7 @@ fn deserialize_reference_lane_count<'de, D: serde::Deserializer<'de>>(
 mod test_support;
 
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
+cadmpeg_core::named_optional_field!(deserialize_chain_place, u32, "chain_place");
 cadmpeg_core::named_optional_field!(deserialize_tag, u8, "tag");
 cadmpeg_core::named_optional_field!(deserialize_data_block, String, "data_block");
 cadmpeg_core::named_optional_field!(deserialize_ordinal, u32, "ordinal");

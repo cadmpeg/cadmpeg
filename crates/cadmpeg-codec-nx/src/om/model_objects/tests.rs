@@ -141,6 +141,14 @@ fn model_ref_decodes_null_relative_and_absolute_encodings() {
     );
     assert_eq!(at, 1);
 
+    // The lowest relative form.
+    at = 0;
+    assert_eq!(
+        read_model_ref(&[0x00], &mut at, 100),
+        Some(ModelRef::Index(36))
+    );
+    assert_eq!(at, 1);
+
     // Relative underflow is refused.
     at = 0;
     assert_eq!(read_model_ref(&[0x01], &mut at, 5), None);

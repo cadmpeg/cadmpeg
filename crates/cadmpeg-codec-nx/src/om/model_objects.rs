@@ -721,7 +721,7 @@ pub(crate) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
             *at += 1;
             Some(ModelRef::Null)
         }
-        0x01..=0x7f => {
+        0x00..=0x7f => {
             *at += 1;
             let delta = isize::from(b0) - 0x40;
             let target = self_idx.checked_add_signed(delta)?;
