@@ -6,6 +6,7 @@ use super::record_archive::RecordArchive;
 use super::sheet_metal_fixture::{append_settings, SCOPE, SETTINGS};
 use super::sheet_metal_rule::Rule;
 use super::{lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::presentation::{
     BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
 };
@@ -15,7 +16,6 @@ const RIP_GUID: &str = "DF92E94F-7F86-495F-814D-B3DD2D139C5E";
 const CORNER_CLOSURE_GUID: &str = "25C0150F-1326-46F3-8F4F-BAA52D09251E";
 const SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 const BODY_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
-const POINT_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 const RESULT: u32 = 1590;
 const RESULT_BODY: u32 = 1595;
 const GAP_OWNER: u32 = 1540;
@@ -155,7 +155,7 @@ pub(crate) fn f3d_with_rip(smbh: &[u8], frame: RipFrame) -> Vec<u8> {
         }
         if let Some(points) = frame.points {
             let point = point_body(points[at].0, PICKS[at], owners[at]);
-            records.append((POINT_GUID, 3), POINTS[at], &point, &[]);
+            records.append((POINT_DATA_TYPE_GUID, 3), POINTS[at], &point, &[]);
             records.append((SELECTION_GUID, 3), PICKS[at], &[0; 10], &[]);
         }
     }

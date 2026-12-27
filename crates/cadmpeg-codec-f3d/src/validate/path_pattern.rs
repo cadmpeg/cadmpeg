@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate the record links of decoded `PathPattern` settings.
 
-use super::{design_stream, registered_row, type_table, Ctx};
+use super::{design_stream, Ctx};
 use crate::design::decode::scopes::path_pattern::{settings_field, settings_reference_len};
 use crate::layout::{
     path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
     path_pattern_start as start_layout,
 };
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::entity_header::{registered_row, type_table};
 use cadmpeg_f3d_native::records::feature::patterns::{
     PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
 };
@@ -19,7 +20,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             continue;
         };
         let stream = design_stream(&scope.id);
-        let rows = type_table(ctx.native, stream);
+        let rows = type_table(&ctx.native.design_types, stream);
         let typed_header = |record_index: u32, (guid, version): (&str, u32)| {
             let mut headers = ctx
                 .native
@@ -111,17 +112,16 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             }
             _ => false,
         };
-        let members = scope.reference_members();
         let valid = scope.kind()
             == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
             && settings_valid
             && start_valid
             && settings
                 .start_record_index
-                .is_none_or(|index| members.values().any(|member| *member == index))
+                .is_none_or(|index| scope.names_record(index))
             && settings
                 .path_group_record_index
-                .is_none_or(|index| members.values().any(|member| *member == index));
+                .is_none_or(|index| scope.names_record(index));
         if !valid {
             super::push_constant_finding(
                 findings,

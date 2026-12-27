@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Archive-wide wire primitives and checked numeric conversions.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::hash::Hash;
 
@@ -19,6 +20,16 @@ pub(crate) const ANONYMOUS: u32 = 0x4000_8000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Uuid {
     bytes: [u8; uuid_wire::LEN],
+}
+
+/// The key of a record: its UUID, or `place` for a record without a UUID or
+/// with the UUID of a record before it.
+pub(crate) fn record_key(seen: &mut HashSet<Uuid>, id: Uuid, place: fmt::Arguments<'_>) -> String {
+    if !id.is_nil() && seen.insert(id) {
+        id.to_string()
+    } else {
+        place.to_string()
+    }
 }
 
 impl Uuid {

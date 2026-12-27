@@ -2,6 +2,8 @@
 //! Parse solid primitive construction frames and their parameter owners.
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
@@ -173,8 +175,7 @@ pub(super) fn exact_solid_primitive(
                     offset_y: offset_y.evaluated_value(),
                     offset_y_record_index: offset_y.record_index(),
                     offset_y_offset: offset_y.evaluated_value_offset(),
-                    transform: frame_transform.map(|frame| frame.value),
-                    transform_offset: frame_transform.map(|frame| frame.offset),
+                    transform: frame_transform,
                     operation,
                     operation_offset: u64_from_index(operation_offset),
                 },
@@ -251,19 +252,9 @@ fn exact_marked_reference_box_prologue(
             .checked_sub(scope.byte_offset())?,
     )
     .ok()?;
-    let marked = bytes.get(at(marked_box::ZERO_RUN_10)?..at(marked_box::FORM_MARKER)?)? == [0; 10];
-    if !marked
-        && (bytes.get(at(prefixed_box::ZERO_RUN_9)?..at(prefixed_box::ONE_PREFIX)?)? != [0; 9]
-            || View::u32_le_at(bytes, at(prefixed_box::ONE_PREFIX)?)? != 1
-            || bytes.get(at(prefixed_box::ZERO_FLAG)?) != Some(&0))
-    {
-        return None;
-    }
-    let prefix_shift = if marked {
-        0
-    } else {
-        prefixed_box::MATRIX - marked_box::MATRIX
-    };
+    let prefix_shift =
+        empty_prologue_end(bytes, start)?.checked_sub(at(marked_box::FORM_MARKER)?)?;
+    let marked = prefix_shift == 0;
     let fixed = match (marked, relative_count) {
         (true, marked_box::REFERENCE_COUNT) => {
             Some((marked_box::GUID_CODE_UNIT_COUNT, marked_box::ZERO_RUN_3))
@@ -296,21 +287,14 @@ fn exact_marked_reference_box_prologue(
         || bytes.get(prefix_at(marked_box::ZERO_BEFORE_MATRIX)?) != Some(&0)
         || !is_null_guid_utf16(bytes, at(guid)?)
         || bytes.get(at(zeros)?..at(relative_count)?)? != [0; 3]
-        || View::u32_le_at(bytes, at(relative_count)?)? != u32::try_from(count).ok()?
     {
         return None;
     }
-    for (ordinal, member) in members.iter().enumerate() {
-        let entry = at(relative_count)?
-            .checked_add(4)?
-            .checked_add(ordinal.checked_mul(11)?)?;
-        if marked_record_reference(bytes, entry) != Some(*member)
-            || scope.reference_members().offsets().nth(ordinal).copied()
-                != Some(u64_from_index(entry.checked_add(1)?))
-            || members[..ordinal].contains(member)
-        {
-            return None;
-        }
+    let (stored, _) = located_references_at(bytes, at(relative_count)?, false)?;
+    if stored != scope.reference_members().located_rows()?
+        || (1..count).any(|ordinal| members[..ordinal].contains(&members[ordinal]))
+    {
+        return None;
     }
     let names_box_members = |end: usize| -> Option<bool> {
         for (ordinal, distance) in [1, 6, 5, 4, 7, 3, 2].into_iter().enumerate() {

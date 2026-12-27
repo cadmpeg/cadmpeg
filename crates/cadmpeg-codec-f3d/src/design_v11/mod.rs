@@ -66,6 +66,7 @@ mod primitive;
 mod profile_operands;
 mod read;
 pub(crate) mod records;
+mod removed_occurrences;
 mod revolve;
 mod rib;
 mod selections;
@@ -83,7 +84,7 @@ mod thread;
 mod timeline;
 mod treatment;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -150,9 +151,15 @@ pub(crate) struct Reads<'a> {
     pub(crate) scope_joints: &'a [ScopeJoint],
     pub(crate) document: Option<Sources<'a>>,
     pub(crate) walk: Option<&'a Walk<'a>>,
+    /// The history that each scope of an archive binds, in its root document
+    /// and in its members.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
-    pub(crate) root_body_slots: Option<&'a records::BodySlotIndex>,
+    pub(crate) removed_occurrences:
+        Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
+    pub(crate) history_facts: records::HistoryFacts,
     pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
+    pub(crate) member_body_tails:
+        &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
     pub(crate) retain_member_scopes: bool,
     pub(crate) pre_compact:
         Option<fn(NativeToken, &mut CadIr, Option<&mut cadmpeg_ir::annotations::Annotations>)>,
@@ -227,8 +234,10 @@ pub(crate) fn project_with_states(
         walk,
         retain_member_scopes,
         member_scope_histories,
-        root_body_slots,
+        removed_occurrences,
+        history_facts,
         root_body_tails,
+        member_body_tails,
         pre_compact,
         pre_compact_annotations,
     } = reads;
@@ -257,9 +266,12 @@ pub(crate) fn project_with_states(
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             let mut loaded = Records::load(ctx, namespace)?;
-            if let Some(slots) = root_body_slots {
-                loaded.body_slots.merge_mapped(slots, str::to_owned);
+            if let Some(targets) = removed_occurrences {
+                loaded
+                    .removed_occurrences
+                    .extend_mapped(targets, str::to_owned)?;
             }
+            loaded.attach(history_facts);
             merged_records.insert(loaded)
         }
         (None, None) => return Ok(Projected::default()),
@@ -378,12 +390,16 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
+    let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(
         ctx,
         &stored,
         scope_records,
         timelines,
-        &records.design_types,
+        timeline::ItemRecords {
+            types: &records.design_types,
+            removals: Some(&removal_options),
+        },
         &records.design_timeline_groups,
         losses,
     )?;
@@ -643,23 +659,19 @@ pub(crate) fn project_with_states(
         &ir.model.occurrences,
         &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
+    let scope_histories = member_scope_histories.or_else(|| walk.map(|walk| walk.scope_histories));
     let mut index = read::Index::new(
         records,
         &ir.model.assets,
-        walk.map(|walk| walk.scope_histories),
-        (
-            &ir.geometry.bodies,
-            &ir.geometry.subds,
-            &ir.geometry.procedural_surfaces,
-        ),
+        scope_histories,
+        &ir.geometry,
         &ir.design.features,
     );
-    if let Some(body_tails) = src_body_tails {
-        index.body_tails = body_tails?;
-    } else if !root_body_tails.is_empty() {
-        index.body_tails = root_body_tails.to_vec();
-    }
-    let body_tails = index.body_tails.clone();
+    let body_tails = match src_body_tails {
+        Some(tails) => tails?,
+        None => root_body_tails.to_vec(),
+    };
+    index.body_tails = [body_tails.as_slice(), member_body_tails].concat();
     let inserted = merged_document.then(|| combine_tools::Inserted {
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
@@ -1047,7 +1059,9 @@ pub(crate) fn project_with_states(
         incomplete,
         native_incomplete,
         stated_outputs,
-        loaded_records: retain_member_scopes.then_some(merged_records).flatten(),
+        loaded_records: merged_records
+            .filter(|_| retain_member_scopes)
+            .map(Records::without_histories),
     })
 }
 
@@ -1112,7 +1126,8 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 }
 
 /// What gives the stored history tail of each design scope record. The state of
-/// a hole is that of its one adjacent thread of the same bodies, and the state
+/// a hole is that of its one adjacent thread of the same bodies, where that
+/// thread is no timeline item, and the state
 /// of the first scope of a derive operation of several scopes is that of the
 /// last of them (§3.1), where both scopes bind one ASM history.
 pub(crate) struct StateTailsIndex<'a> {
@@ -1165,6 +1180,17 @@ impl<'a> StateTailsIndex<'a> {
                 }
             }
         }
+        // A thread that is a timeline item has its own state in the walk.
+        let items = records
+            .design_feature_timelines
+            .iter()
+            .flat_map(|timeline| {
+                let stream = cadmpeg_f3d_native::ids::native_stream(timeline.id())
+                    .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
+                let items = timeline.frame().items().iter();
+                items.map(move |item| (stream, item.value))
+            });
+        let items = items.collect::<HashSet<_>>();
         let mut thread_results = HashMap::new();
         for &(stream, record_index, scope) in &entries {
             if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole
@@ -1174,7 +1200,8 @@ impl<'a> StateTailsIndex<'a> {
             let Some(Some(thread)) = threads_by_hole.get(&(stream, record_index)) else {
                 continue;
             };
-            if thread::continues(scope, thread) {
+            let listed = items.contains(&(stream, u64::from(thread.record_index)));
+            if !listed && thread::continues(scope, thread) {
                 thread_results.insert((stream, record_index), *thread);
             }
         }

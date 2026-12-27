@@ -18,7 +18,7 @@ fn navigator_profile_is_a_single_owned_sketch_and_checks() {
         design.features[0].definition.operation,
         FeatureOperation::Sketch(design.sketches[0].id.clone())
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let errors: Vec<_> = report
         .findings
         .iter()
@@ -56,7 +56,7 @@ fn navigator_profile_has_one_owner_when_a_function_also_names_it() {
         .unwrap(),
         result.ir().design.sketches[0].id
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(
         !report
             .findings

@@ -975,12 +975,24 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.length-unit-assumed",
+            "kind": "decode_diagnostic",
+            "namespace": "creo"
+          }
+        },
+        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "feature.sweep-incomplete",
             "kind": "feature_history_retained",
             "namespace": "creo"
           }
         },
-        "message": "1 profile sweep history feature(s) retain incomplete required construction operands (extrude=1).",
+        "message": "Profile sweep features retain incomplete required construction operands: creo:model:feature#40",
         "severity": "warning"
       },
       {
@@ -992,19 +1004,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 history feature definition(s) retain only source-native semantics.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "geometry.length-unit-assumed",
-            "kind": "decode_diagnostic",
-            "namespace": "creo"
-          }
-        },
-        "message": "The model length unit is unread; length values are interpreted as millimetres",
+        "message": "Features retain only source-native semantics: creo:depdb:curve_expression_feature#7-269",
         "severity": "warning"
       },
       {
@@ -1029,6 +1029,18 @@
           }
         },
         "message": "Extrusion start relative to the profile is unread; source feature records remain native: creo:model:feature#40",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.extrude-extent-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Extrusion termination is unread; source choices and dimensions remain native: creo:model:feature#40",
         "severity": "warning"
       }
     ],

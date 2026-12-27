@@ -4,12 +4,12 @@ use super::point_direction::{
 };
 use crate::design::decode::meta::DesignPrimaryFrame;
 use crate::design::decode::operands::entity_selections::sole_identity_selection;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::split_face_method_flags as flags;
 use crate::layout::split_face_scope_prefix as prefix;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{take_reference_lossless, Reference};
 use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};

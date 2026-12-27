@@ -7,10 +7,11 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod open_join;
 mod open_side;
 mod sheet_cut;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{
@@ -32,11 +33,14 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::math::planar::segment::counterclockwise_sweep;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::{
@@ -48,7 +52,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
 use crate::slots::{
-    is, named, scalar_value, vec3_at, ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    is, named, scalar_value, unit_axis, vec3_at, ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG,
+    SIDE_BOTH,
 };
 use crate::units::MM_PER_M;
 
@@ -104,23 +109,65 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    pub(crate) fn samples(&self) -> Vec<Vector3> {
-        let mut samples = Vec::new();
+    /// The mean point of the curves by length.
+    pub(crate) fn centre(&self) -> Option<Vector3> {
+        let (mut length, mut moment) = (0.0, [0.0; 2]);
         for curve in &self.curves {
-            match curve.ends() {
-                Some(ends) => samples.extend(ends.map(|end| self.place(end))),
-                None => samples.extend((0..4).filter_map(|quarter| {
-                    curve
-                        .conic_point(f64::from(quarter) * std::f64::consts::FRAC_PI_2)
-                        .map(|point| self.place(point))
-                })),
+            let points = chord_points(curve);
+            for (from, to) in points.iter().zip(points.iter().skip(1)) {
+                let chord = (to.u - from.u).portable_hypot(to.v - from.v);
+                length += chord;
+                moment[0] += chord * from.u.midpoint(to.u);
+                moment[1] += chord * from.v.midpoint(to.v);
             }
         }
-        samples
+        (length > 0.0).then(|| model_point(&self.frame, moment[0] / length, moment[1] / length))
     }
+}
 
-    fn place(&self, point: FinitePoint2) -> Vector3 {
-        model_point(&self.frame, point.u, point.v)
+/// Points along `curve`, the ends included, whose chords follow it.
+fn chord_points(curve: &PlanarCurve) -> Vec<Point2> {
+    const CHORDS: u32 = 64;
+    let between = |[from, to]: [f64; 2]| {
+        (0..=CHORDS).map(move |step| from + (to - from) * f64::from(step) / f64::from(CHORDS))
+    };
+    let turned = |from: Angle, to: Angle| {
+        let from = from.get();
+        [from, from + counterclockwise_sweep(from, to.get())]
+    };
+    let range = match curve {
+        PlanarCurve::Nurbs(spline) => {
+            if let Some(spans) = PlanarSpans::build(spline) {
+                return between(spans.domain())
+                    .map(|parameter| spans.point_at(parameter))
+                    .collect();
+            }
+            None
+        }
+        PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. } => {
+            Some([0.0, std::f64::consts::TAU])
+        }
+        PlanarCurve::Arc { start, end, .. }
+        | PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        } => Some(turned(*start, *end)),
+        PlanarCurve::Parabola { range, .. } | PlanarCurve::Hyperbola { range, .. } => {
+            range.map(|range| range.map(FiniteReal::get))
+        }
+        _ => None,
+    };
+    match range {
+        Some(range) => between(range)
+            .filter_map(|parameter| curve.conic_point(parameter))
+            .map(FinitePoint2::get)
+            .collect(),
+        None => curve
+            .ends()
+            .into_iter()
+            .flatten()
+            .map(FinitePoint2::get)
+            .collect(),
     }
 }
 
@@ -734,9 +781,6 @@ pub(crate) fn axis_at(
         .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
     let direction = vec3_at(found.bytes, ref_axis::DIRECTION)
         .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
-    if (direction.norm() - 1.0).abs() > EPS_AXIS_UNIT {
-        return Err("the axis direction is not a unit vector".to_owned());
-    }
     Ok(AxisValue {
         origin: FinitePoint3::new(Point3::new(
             point.x * MM_PER_M,
@@ -744,7 +788,7 @@ pub(crate) fn axis_at(
             point.z * MM_PER_M,
         ))
         .ok_or_else(|| "the axis point is not finite".to_owned())?,
-        direction: UnitVector3::normalized(direction)
+        direction: unit_axis(direction, EPS_AXIS_UNIT)
             .ok_or_else(|| "the axis direction is not a unit vector".to_owned())?,
     })
 }
@@ -1008,6 +1052,12 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let legacy_storage = types.has_legacy_feature_storage();
+    let active_older = listed
+        .iter()
+        .filter(|entry| legacy_storage && entry.suppressed == Some(false))
+        .map(|entry| entry.object)
+        .collect::<BTreeSet<_>>();
     let sketch_indices = ir
         .design
         .sketches
@@ -1125,8 +1175,12 @@ pub(crate) fn project(
                         crate::sketches::profile_is_closed_complete(cluster, types, *profile)
                     });
                 if let FeatureOperation::Extrude(extrude) = &mut operation {
+                    let ends = open_join::extrusion_ends(extrude.span.as_ref());
                     let target = &mut extrude.native_options;
-                    open_side::state(side, object.id, !cut, target, losses);
+                    let open = open_side::state(side, object.id, !cut, target, losses);
+                    if open && !cut && active_older.contains(&object_id) {
+                        open_join::state(object, &run, ends, target, losses);
+                    }
                 }
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -1240,8 +1294,12 @@ pub(crate) fn project(
                             let profiles = stored.as_slice();
                             let side =
                                 open_side::read(ir, cluster, types, object, end, profiles, &run);
+                            let ends = open_join::revolution_ends(definition.span.as_ref());
                             let target = &mut definition.native_options;
-                            open_side::state(side, object.id, true, target, losses);
+                            let open = open_side::state(side, object.id, true, target, losses);
+                            if open && !cut && active_older.contains(&object_id) {
+                                open_join::state(object, &run, ends, target, losses);
+                            }
                         }
                         (operation, false)
                     },

@@ -57,7 +57,7 @@ fn resolve_selections(
     let placements = [placement()];
     let sketches = [sketch];
     let mut resolution =
-        planar_resolution(&[], &placements, &identities, &sketches, &entities).path_resolution();
+        planar_resolution(&[], &placements, &identities, &sketches, &entities).paths;
     resolution.profile_curves = selections;
     let scope_histories = HashMap::new();
     crate::test_support::with_decode_context(|ctx| {
@@ -73,7 +73,15 @@ fn resolve_selections(
             ctx,
         }
         .scoped(&[]);
-        super::super::resolve_profile_curve_arrangement_regions(&group, &resolution, scoped)
+        super::super::resolve_profile_curve_arrangement_regions(
+            &group,
+            &resolution,
+            scoped,
+            super::super::ArrangementReading {
+                allow_assumptions: true,
+                unions: true,
+            },
+        )
     })
     .unwrap()
 }
@@ -333,7 +341,7 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
     let sketches = [sketch];
     let selections = [holed_selection(10, 0, 1), holed_selection(11, 1, 1)];
     let mut resolution =
-        planar_resolution(&[], &placements, &identities, &sketches, &entities).path_resolution();
+        planar_resolution(&[], &placements, &identities, &sketches, &entities).paths;
     resolution.profile_curves = &selections;
     let scope_histories = HashMap::new();
     for allow_assumptions in [false, true] {
@@ -351,11 +359,14 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
                 ctx,
             }
             .scoped(&[]);
-            super::super::resolve_profile_curve_arrangement_regions_with_policy(
+            super::super::resolve_profile_curve_arrangement_regions(
                 &group,
                 &resolution,
                 scoped,
-                allow_assumptions,
+                super::super::ArrangementReading {
+                    allow_assumptions,
+                    unions: true,
+                },
             )
         })
         .unwrap();

@@ -115,6 +115,11 @@ fn functions_follow_the_unit_rules() {
     assert_eq!(kind("sqrt(4 mm^2)"), LENGTH);
     assert_eq!(kind("sqrt(4 mm)"), Kind::Unknown);
     assert_eq!(kind("mod(7 mm, 2)"), LENGTH);
+    assert_eq!(kind("mod(7 mm; 2 mm)"), REAL);
+    assert_eq!(
+        kind("mod(7; 2 mm)"),
+        Kind::Quantity(Quantity::of(-1, 0, 0, 0))
+    );
     assert_eq!(
         kind("pow(2 mm; 3)"),
         Kind::Quantity(Quantity::of(3, 0, 0, 0))

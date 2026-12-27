@@ -15,7 +15,7 @@ use super::dimension::Dimension;
 use super::names::CodecName;
 use super::parameter::DesignParameter;
 use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
-use super::units::{Quantity, ValueKind};
+use super::units::{Area, Quantity, ValueKind};
 use crate::pmi::{PmiQuantity, PmiValue};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::units::{FinitePoint3, FiniteVector3};
@@ -70,6 +70,8 @@ pub enum NativeOption {
     Length(Dimension<Length>),
     /// An angle.
     Angle(Dimension<Angle>),
+    /// An area.
+    Area(Dimension<Area>),
     /// A text.
     Text(Dimension<NonBlankString>),
     /// A text the source stores with white space only, or empty.
@@ -97,6 +99,7 @@ impl NativeOption {
         Some(match parameter.kind.as_ref()? {
             ValueKind::Quantity(Quantity::LENGTH) => Self::Length(Dimension::Parameter(id)),
             ValueKind::Quantity(Quantity::ANGLE) => Self::Angle(Dimension::Parameter(id)),
+            ValueKind::Quantity(Quantity::AREA) => Self::Area(Dimension::Parameter(id)),
             ValueKind::Quantity(Quantity::REAL) => Self::Real(Dimension::Parameter(id)),
             ValueKind::Integer => Self::Integer(Dimension::Parameter(id)),
             ValueKind::Boolean => Self::Bool(Dimension::Parameter(id)),
@@ -126,7 +129,7 @@ impl NativeOption {
         }
     }
 
-    /// The literal option of a measured value. A ratio and an area are reals.
+    /// The literal option of a measured value. A ratio is a real.
     #[must_use]
     pub fn measured(value: PmiValue) -> Self {
         match value.quantity {
@@ -136,7 +139,10 @@ impl NativeOption {
             PmiQuantity::Angle => {
                 Self::Angle(Dimension::Literal(Angle::from_assigned_real(value.value)))
             }
-            PmiQuantity::Ratio | PmiQuantity::Area => Self::Real(Dimension::Literal(value.value)),
+            PmiQuantity::Area => {
+                Self::Area(Dimension::Literal(Area::from_assigned_real(value.value)))
+            }
+            PmiQuantity::Ratio => Self::Real(Dimension::Literal(value.value)),
         }
     }
 }
@@ -185,10 +191,11 @@ impl JsonSchema for BlankText {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let pattern = format!("^[{}]*$", cadmpeg_core::text::UNICODE_WHITESPACE_CLASS);
         schemars::json_schema!({
             "description": "A text of white space only, the empty text included.",
             "type": "string",
-            "pattern": "^\\s*$"
+            "pattern": pattern
         })
     }
 }
@@ -510,11 +517,7 @@ pub enum Targets {
 impl Targets {
     /// Bodies of the state `at` that the decoder does not read.
     pub const fn unread(at: Anchor) -> Self {
-        Self::Selected(Selection {
-            at,
-            picks: Picks::Unread,
-            native: None,
-        })
+        Self::Selected(Selection::new(at, Picks::Unread))
     }
 }
 
@@ -751,3 +754,50 @@ cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>,
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
 cadmpeg_core::named_optional_field!(deserialize_outside<T>, T, "outside");
 cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn area_option_preserves_area_quantity() {
+        let measured = NativeOption::measured(PmiValue::from_parts(
+            FiniteReal::new(25.0).unwrap(),
+            PmiQuantity::Area,
+        ));
+        assert_eq!(
+            measured,
+            NativeOption::Area(Dimension::Literal(Area::new(25.0).unwrap()))
+        );
+        let parameter = DesignParameter {
+            kind: Some(ValueKind::Quantity(Quantity::AREA)),
+            ..DesignParameter::new(
+                crate::design::ids::ParameterId::mint("test:design:parameter#area").unwrap(),
+                crate::ids::ProductDefinitionId::mint("test:model:product-definition#part")
+                    .unwrap(),
+                crate::design::parameter::ParameterDefinition::Unset,
+            )
+        };
+        assert_eq!(
+            NativeOption::of_parameter(&parameter),
+            Some(NativeOption::Area(Dimension::Parameter(parameter.id)))
+        );
+    }
+
+    #[cfg(feature = "schema")]
+    #[test]
+    fn blank_text_schema_matches_char_is_whitespace_including_next_line() {
+        assert!(BlankText::new("\u{0085}".to_owned()).is_some());
+        let mut generator = schemars::SchemaGenerator::default();
+        let schema = BlankText::json_schema(&mut generator);
+        let pattern = schema
+            .as_object()
+            .and_then(|obj| obj.get("pattern"))
+            .and_then(serde_json::Value::as_str)
+            .expect("BlankText schema has a pattern");
+        assert!(
+            pattern.contains(r"\u0085"),
+            "pattern does not cover U+0085 NEXT LINE: {pattern}"
+        );
+    }
+}

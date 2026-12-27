@@ -43,8 +43,7 @@ pub(in crate::design::ops) fn construction<K: ConstructionKind>(
                 relation: Relation::Coincident,
             }),
             reference: Some(InputReference::Picks(named(picked(input, 90)))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         after: Vec::new(),
         solution: None,
