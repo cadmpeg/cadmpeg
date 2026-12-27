@@ -205,3 +205,122 @@ fn only_the_last_feature_of_a_part_makes_several_bodies_beside_an_external_docum
     assert_eq!(built.frozen_imports, 0);
     assert_eq!(built.document["features"].as_array().unwrap().len(), 4);
 }
+
+fn suppressed(mut ir: CadIr, feature: &str) -> CadIr {
+    design::feature(&mut ir, feature).suppressed = Some(Dimension::Literal(true));
+    ir
+}
+
+/// A suppressed feature makes no body.
+#[test]
+fn a_suppressed_feature_makes_no_body_of_a_part_beside_an_external_document() {
+    let ir = suppressed(state_current(design::cube_with_extrusion()), "Boss");
+    assert_refused(&with_source(&ir));
+}
+
+/// The state after the last feature that changes a body does not hold the body
+/// that no feature makes.
+#[test]
+fn a_stated_last_state_holds_each_body_of_a_part_beside_an_external_document() {
+    let mut ir = with_source(&state_current(extrusion_and_box()));
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    assert_refused(&ir);
+}
+
+/// The writer knows one name for the bodies of the last feature, so a record
+/// after it, also a suppressed one, cannot name one of them.
+#[test]
+fn a_record_after_several_bodies_names_none_of_them_beside_an_external_document() {
+    let mut ir = two_rectangles();
+    design::push_sketch(
+        &mut ir,
+        "Square",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]]),
+    );
+    let of_boss = TopoName::made_body(design::feature_id("Boss"), Some(1));
+    let target =
+        Picks::Named(Members::new(vec![Picked::new(PickTarget::Entity(of_boss))]).unwrap());
+    let cut = Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::Selected(Selection::new(Anchor::Input, target))),
+    };
+    design::push_extrusion(&mut ir, "Cut", "Square", cut, 5.0);
+    let ir = suppressed(state_current(ir), "Cut");
+    let plain = build(&ir).unwrap();
+    assert_eq!(plain.document["features"][3]["targets"], json!(["Body1"]));
+    assert_refused(&with_source(&ir));
+}
+
+/// The state after a feature is that of its container, and the writer counts
+/// the bodies of all of them.
+#[test]
+fn features_of_two_containers_keep_the_body_count_beside_an_external_document() {
+    let mut ir = with_source(&state_current(two_rectangles_and_a_square()));
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    assert!(build(&ir).is_ok());
+    let other = cadmpeg_ir::design::ids::ContainerId::mint("synthetic:test:container#other");
+    let mut container = ir.design.containers[0].clone();
+    let later = design::members(&mut ir).split_off(2);
+    let Container::Ordered { id, members, .. } = &mut container else {
+        panic!("ordered root");
+    };
+    *id = other.unwrap();
+    *members = later;
+    ir.design.scopes[0].roots.push(id.clone());
+    ir.design.containers.push(container);
+    assert_refused(&ir);
+}
+
+/// The look of a body or a face of the last feature is left out, because the
+/// writer does not know which of the bodies has the name.
+#[test]
+fn the_looks_of_several_bodies_are_reported_beside_an_external_document() {
+    use cadmpeg_ir::design::names::{GenerationRole, NameEntry};
+    let mut ir = with_source(&state_current(two_rectangles()));
+    let blue = cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0).unwrap();
+    let boss = design::feature_id("Boss");
+    let named = |name| NameEntry {
+        name: Some(name),
+        ..NameEntry::new()
+    };
+    let mut both = design::cube();
+    append_body(&mut both, second_box());
+    remember_records(&mut ir, "Boss", both.geometry);
+    let body = ir.geometry.bodies[1].id.clone();
+    let state = ir.design.evaluations.last_mut().unwrap();
+    state.content.as_mut().unwrap().delta.names.insert(
+        EntityRef::Body(body),
+        Some(named(TopoName::made_body(boss.clone(), Some(1)))),
+    );
+    ir.geometry.bodies[1].color = Some(blue);
+    let face = ir.geometry.faces.last_mut().unwrap();
+    face.color = Some(blue);
+    let mut names = ir.design.names.entries().clone();
+    names.insert(
+        EntityRef::Face(face.id.clone()),
+        named(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: boss,
+            role: Some(GenerationRole::End),
+            generator: None,
+            index: None,
+        }),
+    );
+    ir.design.names = names.into();
+    let looks = |ir: &CadIr| {
+        let built = build(ir).unwrap();
+        let omitted = SolidcraftLossCode::WriterLookOmitted.kind();
+        let count = built
+            .losses
+            .iter()
+            .filter(|loss| loss.code == omitted)
+            .count();
+        (built.document["appearances"].clone(), count)
+    };
+    assert_eq!(looks(&ir), (json!({"bodies": {}}), 1));
+    ir.model.product_definitions.pop();
+    let (plain, omitted) = looks(&ir);
+    assert!(plain["bodies"].get("Body1").is_some() && plain.get("faces").is_some());
+    assert_eq!(omitted, 0);
+}
