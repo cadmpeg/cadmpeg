@@ -3085,6 +3085,13 @@ fn build_ir(
         &lanes,
         linear,
     )?;
+    crate::resolved_features::bindings::bind_shared_sketch_objects(
+        &histories,
+        &mut supplemental_config_lanes,
+        &lanes,
+        &exact_profiles,
+        linear,
+    )?;
     let native_annotations = if ctx.wants_native("sldprt") {
         &mut annotations
     } else {
@@ -3192,6 +3199,13 @@ fn build_ir(
                 linear,
             )?,
         );
+        crate::resolved_features::bindings::bind_shared_sketch_objects(
+            &histories,
+            &mut supplemental_config_lanes,
+            &lanes,
+            &exact_profiles,
+            linear,
+        )?;
         plane_bindings.extend(
             crate::resolved_features::profiles::project_compact_sketch_profiles_with_cache(
                 ctx,
