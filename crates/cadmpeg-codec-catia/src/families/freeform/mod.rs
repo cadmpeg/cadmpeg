@@ -3021,11 +3021,11 @@ fn append_resolved_consolidated_surface_curves(
 
     let mut surface_ids = HashMap::<ConsolidatedCarrierKey, SurfaceId>::new();
     let standard_carrier_surfaces = standard_carrier_surface_ids(ir);
-    let records = TopologyRecords::new(&ir.geometry);
+    let solved = TopologyRecords::new(&ir.geometry);
     let mut vertex_positions = HashMap::new();
     let mut vertex_tolerances = HashMap::new();
     for vertex in &ir.geometry.vertices {
-        if let Some(point) = records.points(vertex.point.as_str()) {
+        if let Some(point) = solved.points(vertex.point.as_str()) {
             let id = vertex.id.clone();
             vertex_positions.insert(id, point.position().get());
         }
@@ -3040,8 +3040,8 @@ fn append_resolved_consolidated_surface_curves(
     let mut coedge_surfaces = Vec::new();
     let mut coedge_face_tolerances = Vec::new();
     for coedge in &ir.geometry.coedges {
-        let face = (records.loops(coedge.owner_loop.as_str()))
-            .and_then(|loop_| records.faces(loop_.face.as_str()));
+        let face = (solved.loops(coedge.owner_loop.as_str()))
+            .and_then(|loop_| solved.faces(loop_.face.as_str()));
         coedge_surfaces.push(face.map(|face| face.surface.clone()));
         coedge_face_tolerances.push(face.and_then(|face| face.tolerance));
     }

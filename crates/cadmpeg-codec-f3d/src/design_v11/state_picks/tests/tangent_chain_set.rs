@@ -22,7 +22,7 @@ fn chained_shell(heights: &[f64]) -> FeatureOperation {
         .iter()
         .map(|&z| Picked {
             witness: Some(witness(z)),
-            ..picked(PickTarget::Native { within: None })
+            ..Picked::new(PickTarget::Native { within: None })
         })
         .collect();
     FeatureOperation::Shell(Box::new(ShellFeature::new(SetSelection {
