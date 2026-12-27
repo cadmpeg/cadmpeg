@@ -907,7 +907,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save a part with a multi-seed fast mirror and a multi-seed fast pattern, then delete the sole mirrored seed in a copy (leaving an empty fast mirror if retained) and compare the carrier seed list, trailing carrier bytes, and `SolidEdge/MNKR_ATTR_CID` and `MONIKER/MONIKER_DATA_ATTRIB` face attributes.
 
-### DR-TODO. Second protrusion extent and headed hole side
+### DR-5493. Second protrusion extent and headed hole side
 
 **Question.** Do protrusions use the second extent slots of cutouts, and what
 solid does a headed hole with side `3` remove?

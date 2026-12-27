@@ -1439,7 +1439,7 @@ the function name, with the multiple-profile shift of §6.1. The second side
 is opposite to the first. Each finite depth counts from the profile plane.
 The decoder reads a second kind `13`, `14` or `16` as the start limit of the
 span, against the first direction. A protrusion uses this reading with
-`feature.second-extent-assumed` (DR-TODO). A recognized second kind `15` or
+`feature.second-extent-assumed` (DR-5493). A recognized second kind `15` or
 `72`, an invalid opposite side, or an unread finite depth keeps the first
 extent, marks the feature members unstated and charges `feature.extent-unread`. A missing slot or an object other
 than a double with a recognized extent kind supplies no second extent.
@@ -1839,7 +1839,7 @@ reference. Each hole with side `3` retains the native text option `solidedge:hol
 For kind `14` or `16`, or a hole with a counterbore or countersink, the decoder
 keeps the stored extent against the normal, marks the members unstated and
 charges `feature.hole-side-assumed`. The headed side-3 reading remains an
-assumption (DR-TODO).
+assumption (DR-5493).
 
 A hole of kind `15` uses `ReferencePlaneObject` limits (§8.2). A plain hole
 runs from the first plane to the second. The first plane supplies its start
