@@ -415,7 +415,6 @@
               ]
             },
             "asm": {
-              "kind": "context_first",
               "discontinuity_flag": true
             },
             "cache": {

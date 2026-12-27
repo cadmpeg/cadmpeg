@@ -2428,47 +2428,19 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
-  "description": "Fields that an ASM intersection record states after its support context.\n\nAn intersection states them only where the source did. A stated `false`\nstays `false`.",
-  "oneOf": [
-    {
-      "description": "Layout whose support context precedes the solved cache.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "context_first"
-        },
-        "discontinuity_flag": {
-          "description": "Native boolean following the discontinuity arrays.",
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "discontinuity_flag"
-      ]
+  "description": "The field that an ASM intersection record states beside its support context.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
+  "type": "object",
+  "properties": {
+    "discontinuity_flag": {
+      "description": "Native boolean following the discontinuity arrays, in the layout whose\nsupport context precedes the solved cache.",
+      "type": "boolean"
     },
-    {
-      "description": "Layout whose solved cache precedes the support context.",
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "cache_first"
-        },
-        "form": {
-          "description": "Cache-first serializer fields, with the solved-cache tolerance.",
-          "$ref": "#/$defs/CacheFirstCurveForm"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "form"
-      ]
+    "cache_first": {
+      "description": "Serializer fields of the layout whose solved cache precedes the support\ncontext, with the solved-cache tolerance.",
+      "$ref": "#/$defs/CacheFirstCurveForm"
     }
-  ]
+  },
+  "additionalProperties": false
 }
 ```
 
@@ -8567,7 +8539,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "$ref": "#/$defs/CurveId"
     },
     "parameter_range": {
-      "description": "Optional native parameter endpoints.",
+      "description": "Optional endpoints in the parameter of `curve`. On a line, they are\ndistances in millimetres from its origin.",
       "type": "array",
       "items": {
         "type": [
