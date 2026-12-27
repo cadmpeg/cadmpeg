@@ -817,7 +817,12 @@ current levels require those matrices and representative fixtures.
   to its complete consolidated binary64 frame when quantization selects exactly
   one same-family record. One exact carrier may refine repeated face carriers;
   missing and multiply matching records leave the standard carrier unchanged.
-  A cylinder takes its frame from the zero mask of its two radial directions.
+  The comparison takes both signs of zero as one value and rebuilds the third
+  axis component as the standard record does.
+- An edge that takes its curve from a consolidated pcurve on a cylinder, cone,
+  sphere, or torus record keeps that pcurve on each face that has the frame of
+  the record. A face with another frame gets no pcurve from the record.
+- A cylinder takes its frame from the zero mask of its two radial directions.
   A cylinder whose range origin disagrees with the midpoint of its
   circumferential interval and its radius is rejected.
   Object-stream planes retain both active chart intervals and require their

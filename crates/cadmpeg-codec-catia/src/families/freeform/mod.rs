@@ -4193,21 +4193,35 @@ fn rechart_equivalent_surface_pcurve(
     if shift == [0.0; 2] {
         return Ok(Some(pcurve.clone()));
     }
-    let shifted = |point: FinitePoint2| {
-        FinitePoint2::new(Point2::new(point.u + shift[0], point.v + shift[1])).ok_or(RechartFailure)
-    };
-    match pcurve {
-        PcurveGeometry::Line(line) => Ok(Some(PcurveGeometry::Line(LinePcurve::new(
-            shifted(*line.origin())?,
-            *line.direction(),
-        )))),
+    affine_pcurve_image(pcurve, |[u, v]| [u + shift[0], v + shift[1]], |step| step)
+}
+
+/// The image of a line or a NURBS under a map of points and the linear part of
+/// that map. `None` for another curve.
+fn affine_pcurve_image(
+    pcurve: &PcurveGeometry,
+    point: impl Fn([f64; 2]) -> [f64; 2],
+    step: impl Fn([f64; 2]) -> [f64; 2],
+) -> Result<Option<PcurveGeometry>, RechartFailure> {
+    Ok(Some(match pcurve {
+        PcurveGeometry::Line(line) => {
+            let (origin, direction) = (line.origin().get(), *line.direction().as_raw());
+            let image = LinePcurve::try_new(
+                point([origin.u, origin.v]).into(),
+                step([direction.u, direction.v]).into(),
+            );
+            PcurveGeometry::Line(image.map_err(|_| RechartFailure)?)
+        }
         PcurveGeometry::Nurbs { nurbs } => {
             let mut nurbs = nurbs.clone();
-            nurbs.try_map_control_points_in_place(shifted)?;
-            Ok(Some(PcurveGeometry::Nurbs { nurbs }))
+            nurbs.try_map_control_points_in_place(|pole| {
+                let pole = pole.get();
+                FinitePoint2::new(point([pole.u, pole.v]).into()).ok_or(RechartFailure)
+            })?;
+            PcurveGeometry::Nurbs { nurbs }
         }
-        _ => Ok(None),
-    }
+        _ => return Ok(None),
+    }))
 }
 
 fn append_a8_rolling_ball_pools(
