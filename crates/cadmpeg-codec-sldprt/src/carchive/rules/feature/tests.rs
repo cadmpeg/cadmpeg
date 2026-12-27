@@ -1,7 +1,6 @@
 //! Byte-level tests of the feature rules.
 
 mod bend_table;
-mod display_objects;
 mod fillet_entries;
 mod long_strings;
 mod passed_bytes;

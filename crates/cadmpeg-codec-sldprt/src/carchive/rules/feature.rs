@@ -1114,7 +1114,7 @@ fn cut_item_lead(r: &Reader<'_>, end: usize) -> Res<bool> {
     if r.slice(r.p, end - r.p).windows(4).any(|w| w == [0xff; 4]) {
         return Ok(true);
     }
-    let mut at = r.p + r.zero_run(r.p, end - r.p);
+    let at = r.p + r.zero_run(r.p, end - r.p);
     if at >= end {
         return Ok(false);
     }
@@ -8084,6 +8084,29 @@ fn blob_around_next(r: &Reader<'_>, reach: usize) -> Res<Option<usize>> {
                 },
             )
     }))
+}
+
+const MARKED_REFERENCES: &[&str] = &[
+    "moFaceRef_c",
+    "moEdgeRef_c",
+    "moLoopRef_c",
+    "moSilhEdgeRef_c",
+    "moSilhVertexRef_c",
+];
+
+const COMPONENT_BODIES: &[&str] = &[
+    "moCompSketchEntHandle_c",
+    "moCompFace_c",
+    "moCompEdge_c",
+    "moCompVertex_c",
+    "moRefPlane_c",
+    "moAtom_c",
+];
+
+const BEND_VIEW_REACH: usize = 600;
+
+pub(crate) fn next_object_tag(r: &Reader<'_>, from: usize) -> Res<Option<usize>> {
+    next_object_within(r, from, BEND_VIEW_REACH)
 }
 
 const MARKED_REFERENCES: &[&str] = &[
