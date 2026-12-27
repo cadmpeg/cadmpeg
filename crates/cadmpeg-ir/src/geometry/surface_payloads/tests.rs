@@ -1494,3 +1494,29 @@ fn a_loft_closure_states_only_what_its_own_record_holds() {
     assert!(!admits(revision(closed)));
     assert!(!admits(revision(LoftClosure::Periodic {})));
 }
+
+#[test]
+fn an_extrusion_states_a_rising_directrix_interval() {
+    use super::{ExtrusionSurfaceConstruction, ProceduralGeometryError};
+    use crate::ids::CurveId;
+    use crate::math::Vector3;
+
+    let extrusion = |interval| {
+        ExtrusionSurfaceConstruction::try_new(
+            CurveId::mint("test:model:curve#directrix").unwrap(),
+            Some(interval),
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+    };
+    assert!(extrusion([0.0, 1.0]).is_ok());
+    for refused in [[1.0, 0.0], [1.0, 1.0]] {
+        assert_eq!(
+            extrusion(refused).unwrap_err(),
+            ProceduralGeometryError::Payload(
+                "Extrusion.parameter_interval must be finite and strictly increasing"
+            )
+        );
+    }
+}

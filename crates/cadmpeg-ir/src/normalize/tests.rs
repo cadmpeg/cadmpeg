@@ -90,19 +90,15 @@ fn length(value: f64) -> Dimension<Length> {
     Dimension::Literal(Length::new(value).unwrap())
 }
 
-fn pick(target: PickTarget) -> Picked {
-    Picked::new(target)
-}
-
 fn xy_plane() -> Picked {
-    pick(PickTarget::Principal {
+    Picked::new(PickTarget::Principal {
         entity: PrincipalEntity::XyPlane,
         container: None,
     })
 }
 
 fn picks_feature(key: &str) -> Picked {
-    pick(PickTarget::Feature(feature(key)))
+    Picked::new(PickTarget::Feature(feature(key)))
 }
 
 fn term<O: MemberOrder>(
@@ -801,7 +797,7 @@ fn line_edge(ir: &CadIr) -> (EdgeId, InlineCurve) {
 fn a_parameter_ratio_on_a_line_edge_is_a_ratio() {
     let mut ir = document();
     let (edge, line) = line_edge(&ir);
-    let unnamed = || pick(PickTarget::Native { within: None });
+    let unnamed = || Picked::new(PickTarget::Native { within: None });
     let resolved = Picked {
         resolved: Some(vec![EntityRef::Edge(edge)]),
         ..unnamed()
@@ -878,7 +874,7 @@ fn a_parameter_ratio_on_an_edge_that_a_stored_state_holds_as_a_spline_stays() {
         });
     let resolved = Picked {
         resolved: Some(vec![EntityRef::Edge(edge)]),
-        ..pick(PickTarget::Native { within: None })
+        ..Picked::new(PickTarget::Native { within: None })
     };
     ir.design.features.push(datum(
         "edges",

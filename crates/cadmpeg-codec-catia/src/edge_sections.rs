@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, FaceId, PcurveId, ProceduralCurveId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -196,23 +197,13 @@ pub(crate) fn upgrade_sampled(
     let targets = targets(ir, &indices);
     let geometry = &ir.geometry;
     let index = ModelIndex::new_model_only(ir);
-    let surfaces = first_by_id(geometry.surfaces.iter().map(|item| (&item.id, item)));
-    let faces = first_by_id(geometry.faces.iter().map(|item| (&item.id, item)));
-    let curve_constructions = first_by_id(
-        geometry
-            .procedural_curves
-            .iter()
-            .map(|item| (&item.id, item)),
-    );
-    let pcurves = first_by_id(geometry.pcurves.iter().map(|item| (&item.id, item)));
-    let supports = build_supports(&index, &surfaces, &targets);
+    let records = TopologyRecords::new(geometry);
+    let supports = build_supports(&index, &records, &targets);
     let lookup = Lookup {
         ctx,
         ir,
         supports: &supports,
-        faces: &faces,
-        pcurves: &pcurves,
-        curve_constructions: &curve_constructions,
+        records: &records,
     };
     let mut upgraded = Vec::new();
     for target in &targets {
@@ -300,18 +291,11 @@ fn adjust_loss_count(
 
 fn sampled_edges_touching(ir: &CadIr, cached: &HashSet<SurfaceId>) -> Vec<(usize, Vec<Point3>)> {
     let geometry = &ir.geometry;
-    let curves = first_by_id(geometry.curves.iter().map(|curve| (&curve.id, curve)));
-    let loops = first_by_id(geometry.loops.iter().map(|item| (&item.id, &item.face)));
-    let faces = first_by_id(geometry.faces.iter().map(|item| (&item.id, &item.surface)));
+    let records = TopologyRecords::new(geometry);
     let mut touches_cached = HashSet::new();
     for coedge in &geometry.coedges {
-        let Some(surface) = loops
-            .get(&coedge.owner_loop)
-            .and_then(|face| faces.get(*face))
-        else {
-            continue;
-        };
-        if cached.contains(*surface) {
+        let surface = records.coedge_surface(coedge);
+        if surface.is_some_and(|surface| cached.contains(&surface.id)) {
             touches_cached.insert(&coedge.edge);
         }
     }
@@ -325,7 +309,7 @@ fn sampled_edges_touching(ir: &CadIr, cached: &HashSet<SurfaceId>) -> Vec<(usize
             }
             let SolvedCurveGeometry::Polyline(polyline) = edge
                 .curve()
-                .and_then(|id| curves.get(id)?.geometry.solved())?
+                .and_then(|id| records.curves(id.as_str())?.geometry.solved())?
             else {
                 return None;
             };
@@ -352,7 +336,7 @@ const fn is_solved(geometry: &CurveGeometry) -> bool {
 }
 
 fn missing_edges(ir: &CadIr) -> Vec<usize> {
-    let curves = first_by_id(ir.geometry.curves.iter().map(|curve| (&curve.id, curve)));
+    let records = TopologyRecords::new(&ir.geometry);
     ir.geometry
         .edges
         .iter()
@@ -360,7 +344,7 @@ fn missing_edges(ir: &CadIr) -> Vec<usize> {
         .filter(|(_, edge)| {
             !edge
                 .curve()
-                .and_then(|id| curves.get(id))
+                .and_then(|id| records.curves(id.as_str()))
                 .is_some_and(|curve| is_solved(&curve.geometry))
         })
         .map(|(index, _)| index)
@@ -376,22 +360,20 @@ fn targets<'ir>(ir: &'ir CadIr, missing: &[usize]) -> Vec<Target<'ir>> {
             .enumerate()
             .map(|(index, curve)| (&curve.id, index)),
     );
-    let loops = first_by_id(geometry.loops.iter().map(|item| (&item.id, &item.face)));
-    let faces = first_by_id(geometry.faces.iter().map(|item| (&item.id, item)));
-    let vertices = first_by_id(geometry.vertices.iter().map(|item| (&item.id, &item.point)));
-    let points = first_by_id(geometry.points.iter().map(|item| (&item.id, item)));
+    let records = TopologyRecords::new(geometry);
     let mut wanted = first_by_id(
         missing
             .iter()
             .map(|&edge| (&geometry.edges[edge].id, Vec::<Use<'ir>>::new())),
     );
     for (index, coedge) in geometry.coedges.iter().enumerate() {
-        if let (Some(uses), Some(face)) =
-            (wanted.get_mut(&coedge.edge), loops.get(&coedge.owner_loop))
-        {
+        if let (Some(uses), Some(owner)) = (
+            wanted.get_mut(&coedge.edge),
+            records.loops(coedge.owner_loop.as_str()),
+        ) {
             uses.push(Use {
                 coedge: index,
-                face,
+                face: &owner.face,
                 sense: coedge.sense,
             });
         }
@@ -401,14 +383,14 @@ fn targets<'ir>(ir: &'ir CadIr, missing: &[usize]) -> Vec<Target<'ir>> {
         .filter_map(|&index| {
             let edge = &geometry.edges[index];
             let ends = edge.ends.as_ref()?;
-            let position = |vertex| {
-                let point = points.get(*vertices.get(vertex)?)?;
+            let position = |vertex: &cadmpeg_ir::ids::VertexId| {
+                let point = records.points(records.vertices(vertex.as_str())?.point.as_str())?;
                 Some(point.position().get())
             };
             let uses = wanted.remove(&edge.id)?;
             let mut surfaces = Vec::<(&SurfaceId, Option<usize>)>::new();
             for item in &uses {
-                let surface = &faces.get(item.face)?.surface;
+                let surface = &records.faces(item.face.as_str())?.surface;
                 match surfaces.iter_mut().find(|(known, _)| *known == surface) {
                     Some((_, coedge)) => *coedge = None,
                     None => surfaces.push((surface, Some(item.coedge))),
@@ -436,24 +418,14 @@ fn curves(
     let targets = targets(ir, missing);
     let geometry = &ir.geometry;
     let index = ModelIndex::new_model_only(ir);
-    let surfaces = first_by_id(geometry.surfaces.iter().map(|item| (&item.id, item)));
-    let faces = first_by_id(geometry.faces.iter().map(|item| (&item.id, item)));
-    let curve_constructions = first_by_id(
-        geometry
-            .procedural_curves
-            .iter()
-            .map(|item| (&item.id, item)),
-    );
-    let supports = build_supports(&index, &surfaces, &targets);
+    let records = TopologyRecords::new(geometry);
+    let supports = build_supports(&index, &records, &targets);
     let outlines = Outlines::new(ir);
-    let pcurves = first_by_id(geometry.pcurves.iter().map(|item| (&item.id, item)));
     let lookup = Lookup {
         ctx,
         ir,
         supports: &supports,
-        faces: &faces,
-        pcurves: &pcurves,
-        curve_constructions: &curve_constructions,
+        records: &records,
     };
     let mut completed = Vec::new();
     let mut pairs_capped = false;
@@ -471,7 +443,7 @@ fn curves(
 
 fn build_supports<'index, 'ir>(
     index: &'index ModelIndex<'ir>,
-    surfaces: &HashMap<&SurfaceId, &'ir cadmpeg_ir::geometry::Surface>,
+    records: &TopologyRecords<'ir>,
     targets: &[Target<'ir>],
 ) -> BTreeMap<SurfaceId, Option<Support<'index, 'ir>>>
 where
@@ -482,7 +454,7 @@ where
         if supports.contains_key(*id) {
             continue;
         }
-        let support = match surfaces.get(*id) {
+        let support = match records.surfaces(id.as_str()) {
             Some(surface) => Support::new(index, surface),
             None => None,
         };
@@ -495,10 +467,7 @@ struct Lookup<'a, 'ctx, 'index, 'ir> {
     ctx: &'a DecodeContext<'ctx>,
     ir: &'ir CadIr,
     supports: &'a BTreeMap<SurfaceId, Option<Support<'index, 'ir>>>,
-    faces: &'a HashMap<&'a FaceId, &'ir cadmpeg_ir::topology::Face>,
-    pcurves: &'a HashMap<&'a PcurveId, &'ir Pcurve>,
-    curve_constructions:
-        &'a HashMap<&'a ProceduralCurveId, &'ir cadmpeg_ir::geometry::ProceduralCurve>,
+    records: &'a TopologyRecords<'ir>,
 }
 
 impl<'ir> Lookup<'_, '_, '_, 'ir> {
@@ -516,9 +485,9 @@ impl<'ir> Lookup<'_, '_, '_, 'ir> {
         let context = target
             .curve
             .and_then(|curve| geometry.curves[curve].geometry.procedural_construction())
-            .and_then(|id| self.curve_constructions.get(id))
+            .and_then(|id| self.records.procedural_curves(id.as_str()))
             .and_then(|construction| support_context(construction.definition()));
-        let stored = coedge_pcurves(self.ir, target, self.faces, self.pcurves);
+        let stored = coedge_pcurves(self.ir, target, self.records);
         let mut candidates = context.map(context_pcurves).unwrap_or_default();
         let stored_hints = if candidates.is_empty() || trace.is_none() {
             candidates.extend_from_slice(&stored);
@@ -712,16 +681,15 @@ fn context_pcurves(context: &IntcurveSupportContext) -> Vec<PcurveCandidate<'_>>
 fn coedge_pcurves<'a>(
     ir: &'a CadIr,
     target: &Target<'a>,
-    faces: &HashMap<&FaceId, &'a cadmpeg_ir::topology::Face>,
-    pcurves: &HashMap<&PcurveId, &'a Pcurve>,
+    records: &TopologyRecords<'a>,
 ) -> Vec<PcurveCandidate<'a>> {
     let mut candidates = Vec::new();
     for item in &target.uses {
-        let Some(face) = faces.get(item.face) else {
+        let Some(face) = records.faces(item.face.as_str()) else {
             continue;
         };
         for pcurve_use in &ir.geometry.coedges[item.coedge].pcurves {
-            let Some(pcurve) = pcurves.get(&pcurve_use.pcurve) else {
+            let Some(pcurve) = records.pcurves(pcurve_use.pcurve.as_str()) else {
                 continue;
             };
             let Some(range) = pcurve.stated_range_of(pcurve_use) else {

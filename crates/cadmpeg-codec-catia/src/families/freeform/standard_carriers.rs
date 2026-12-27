@@ -456,7 +456,7 @@ pub(in crate::families) fn bind_journal_standard_surfaces(
                 let definition =
                     ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
                         directrix_id,
-                        directrix_range.and_then(FiniteVector::new),
+                        directrix_range.and_then(IncreasingParameterInterval::new),
                         direction.into(),
                         None,
                         cache,

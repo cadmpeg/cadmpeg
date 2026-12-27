@@ -47,6 +47,44 @@ fn sweep_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     )
 }
 
+fn sweep_is_admitted(source: &PmDcFeature, properties: &[PmDcFeatureProperty]) -> bool {
+    sweep_operands(source, |ordinal| {
+        properties
+            .iter()
+            .find(|property| property.identity.record_ordinal == ordinal)
+    })
+    .is_some()
+}
+
+#[test]
+fn the_qualifier_of_an_operand_reference_does_not_change_the_record() {
+    let (mut source, properties) = sweep_fixture();
+    for slot in [0, 1, 2, 15] {
+        let index = source.properties.references()[slot].index();
+        crate::test_support::split::set_slot(
+            &mut source,
+            slot,
+            crate::pmdc::PmDcReference::from_packed(index),
+        );
+    }
+    assert!(sweep_is_admitted(&source, &properties));
+}
+
+#[test]
+fn a_selection_without_an_entity_link_refuses_the_partial_sweep() {
+    for selection in [2, 3] {
+        let (source, mut properties) = sweep_fixture();
+        assert!(sweep_is_admitted(&source, &properties));
+        properties[selection].edit(|property| {
+            property.kind = PmDcFeaturePropertyKind::ProfileSelection {
+                entity_link: crate::pmdc::PmDcReference::from_packed(0),
+                value: 0,
+            };
+        });
+        assert!(!sweep_is_admitted(&source, &properties));
+    }
+}
+
 #[test]
 fn partial_projection_emits_unread_selections_and_losses() {
     use crate::feature::node::{NodeKind, Nodes};

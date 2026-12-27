@@ -2,6 +2,7 @@
 //! The boundary that a stored sweep definition implies, and its comparison
 //! with a kernel body (`ironcad.md` §6.3).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -556,15 +557,18 @@ impl Swept {
 
 /// The position of each vertex of `topology`, in the frame of its body.
 fn vertex_points(topology: &Topology) -> HashMap<&VertexId, Point3> {
-    let points: HashMap<_, _> = topology
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect();
+    let records = TopologyRecords::new(topology);
     topology
         .vertices
         .iter()
-        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
+        .filter_map(|vertex| {
+            Some((
+                &vertex.id,
+                records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?,
+            ))
+        })
         .collect()
 }
 
@@ -584,17 +588,13 @@ fn edge_middles<'a>(
     topology: &'a Topology,
     placement: Transform,
 ) -> Result<HashMap<&'a EdgeId, Point3>, CodecError> {
-    let curves: HashMap<_, _> = topology
-        .curves
-        .iter()
-        .map(|curve| (&curve.id, &curve.geometry))
-        .collect();
+    let records = TopologyRecords::new(topology);
     let mut middles = HashMap::new();
     for edge in &topology.edges {
         let EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
             continue;
         };
-        let Some(geometry) = curves.get(curve) else {
+        let Some(geometry) = records.curves(curve.as_str()).map(|curve| &curve.geometry) else {
             continue;
         };
         let [start, end] = interval.endpoints();
@@ -802,11 +802,7 @@ impl KernelFace<'_> {
 /// The faces of `topology`, each with its body and its carrier.
 fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace<'_>>)> {
     let owners = topology.body_owners();
-    let surfaces: HashMap<_, _> = topology
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
+    let records = TopologyRecords::new(topology);
     let maps: HashMap<_, _> = topology
         .bodies
         .iter()
@@ -814,8 +810,9 @@ fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace
         .collect();
     let faces = topology.faces.iter().filter_map(|face| {
         let body = owners.of_face(face)?;
-        let carrier = surfaces
-            .get(&face.surface)
+        let carrier = records
+            .surfaces(face.surface.as_str())
+            .map(|surface| &surface.geometry)
             .and_then(|geometry| match geometry {
                 SurfaceGeometry::Solved(surface) => Some(surface),
                 SurfaceGeometry::Procedural { cache, .. } => cache.as_ref(),
@@ -837,15 +834,14 @@ fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace
 
 /// The edges of each face of `topology`.
 fn face_edges(topology: &Topology) -> HashMap<&FaceId, Vec<&Edge>> {
-    let edges: HashMap<_, _> = topology.edges.iter().map(|edge| (&edge.id, edge)).collect();
-    let loops: HashMap<_, _> = topology
-        .loops
-        .iter()
-        .map(|ring| (&ring.id, &ring.face))
-        .collect();
+    let records = TopologyRecords::new(topology);
     let mut of: HashMap<_, Vec<_>> = HashMap::new();
     for coedge in &topology.coedges {
-        if let Some((&face, &edge)) = loops.get(&coedge.owner_loop).zip(edges.get(&coedge.edge)) {
+        if let Some((face, edge)) = records
+            .loops(coedge.owner_loop.as_str())
+            .map(|ring| &ring.face)
+            .zip(records.edges(coedge.edge.as_str()))
+        {
             of.entry(face).or_default().push(edge);
         }
     }
