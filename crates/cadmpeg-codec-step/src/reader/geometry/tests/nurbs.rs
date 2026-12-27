@@ -260,16 +260,13 @@ fn unknown_recursive_curve_dependency_is_refused_without_panicking() {
     };
 
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#unknown").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#composite").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("test:model:curve#unknown").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("test:model:curve#composite").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments: cadmpeg_ir::geometry::CompositeCurveSegments::try_from(vec![
                 CompositeCurveSegment {
                     curve: CurveId::mint("test:model:curve#unknown").expect("identity grammar"),
@@ -280,8 +277,7 @@ fn unknown_recursive_curve_dependency_is_refused_without_panicking() {
             .unwrap(),
             self_intersect: Some(false),
         }),
-        source_object: None,
-    });
+    ));
     let output = export(&ir);
     assert!(!output.contains("COMPOSITE_CURVE("));
     let mut builder = Builder::new(

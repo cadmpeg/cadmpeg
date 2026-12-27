@@ -301,17 +301,14 @@ fn transformed_curves_and_surfaces_round_trip_through_step_replicas() {
         .expect("placed surface"),
     );
     let mut source = CadIr::empty();
-    source.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("test:model:curve#transformed-curve").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(curve_geometry.clone()),
-        source_object: None,
-    });
-    source.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("test:model:surface#transformed-surface").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(surface_geometry.clone()),
-        source_object: None,
-    });
+    source.geometry.curves.push(Curve::new(
+        CurveId::mint("test:model:curve#transformed-curve").expect("identity grammar"),
+        CurveGeometry::Solved(curve_geometry.clone()),
+    ));
+    source.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint("test:model:surface#transformed-surface").expect("identity grammar"),
+        SurfaceGeometry::Solved(surface_geometry.clone()),
+    ));
 
     let text = written_step(&source, StepSchema::Ap214).0;
     assert!(text.contains("CURVE_REPLICA"));
