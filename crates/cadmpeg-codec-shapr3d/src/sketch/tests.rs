@@ -3,6 +3,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -12,7 +13,6 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, PlanarCurve, RadialMeasure, SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::validate_neutral;
 
 use crate::loss::Shapr3dLossCode;
 use crate::test_support::{sqlite_db_with_options, zip_archive, Field, TableData};

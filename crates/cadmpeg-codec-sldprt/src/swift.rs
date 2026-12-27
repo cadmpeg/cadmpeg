@@ -17,7 +17,7 @@ use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::parameter::{DeviationPair, Deviations, Tolerance};
-use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId, VertexId};
+use cadmpeg_ir::ids::{FaceId, PmiId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
@@ -30,6 +30,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal, PositiveLength, Po
 use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 use cadmpeg_ir::units::FiniteVector;
 
+use crate::brep::site::{Sequences, StreamSequences};
 use crate::container::ContainerScan;
 use crate::framed_string::{text_at, text_range};
 use crate::records::FeatureHistory;
@@ -135,17 +136,12 @@ pub(crate) struct PrimaryTopology<'a> {
 }
 
 impl TopologyIdentityIndex {
-    pub(crate) fn from_model(
-        topology: PrimaryTopology<'_>,
-        face_bridge_sequences: &[(u32, u32)],
-        edge_use_sequences: &[(u32, u32)],
-        vertex_use_sequences: &[(u32, u32)],
-    ) -> Self {
+    pub(crate) fn from_model(topology: PrimaryTopology<'_>, sequences: &Sequences) -> Self {
         let PrimaryTopology {
             bodies,
-            faces,
             edges,
             vertices,
+            ..
         } = topology;
         let mut index = Self::default();
         for body in bodies {
@@ -172,53 +168,8 @@ impl TopologyIdentityIndex {
                 },
             );
         }
-        let faces = AttributeIds::new(
-            faces.iter().map(|face| &face.id),
-            "sldprt:brep:face#",
-            FaceId::as_str,
-        );
-        for &(sequence, attr) in face_bridge_sequences {
-            let target = faces
-                .get(attr)
-                .cloned()
-                .map(|face| PmiTarget::Face { face });
-            index.insert_sequence_target(sequence, target);
-        }
-        let edges = AttributeIds::new(
-            edges.iter().map(|edge| &edge.id),
-            "sldprt:brep:edge#",
-            EdgeId::as_str,
-        );
-        for &(sequence, attr) in edge_use_sequences {
-            let target = edges
-                .get(attr)
-                .cloned()
-                .map(|edge| PmiTarget::Edge { edge });
-            index.insert_sequence_target(sequence, target);
-        }
-        let vertices = AttributeIds::new(
-            vertices.iter().map(|vertex| &vertex.id),
-            "sldprt:brep:vertex#",
-            VertexId::as_str,
-        );
-        for &(sequence, attr) in vertex_use_sequences {
-            let target = vertices
-                .get(attr)
-                .cloned()
-                .map(|vertex| PmiTarget::Vertex { vertex });
-            index.insert_sequence_target(sequence, target);
-        }
+        index.sequence_targets = sequence_targets(topology, sequences);
         index
-    }
-
-    fn insert_sequence_target(&mut self, sequence: u32, target: Option<PmiTarget>) {
-        if let Some(existing) = self.sequence_targets.get_mut(&u64::from(sequence)) {
-            if existing.as_ref() != target.as_ref() {
-                *existing = None;
-            }
-        } else {
-            self.sequence_targets.insert(u64::from(sequence), target);
-        }
     }
 
     fn insert_primary_id(&mut self, id: &str, target: PmiTarget) {
@@ -234,7 +185,7 @@ impl TopologyIdentityIndex {
         }
     }
 
-    fn resolve(&self, identifier: &str) -> Option<&PmiTarget> {
+    pub(crate) fn resolve(&self, identifier: &str) -> Option<&PmiTarget> {
         let (lane, suffix) = identifier.rsplit_once(':')?;
         if lane.is_empty() || suffix.is_empty() {
             return None;
@@ -247,65 +198,64 @@ impl TopologyIdentityIndex {
     }
 }
 
-struct AttributeIds<'a, T> {
-    by_attr: HashMap<u32, AttributeMatch<'a, T>>,
-}
-
-struct AttributeMatch<'a, T> {
-    exact: Option<&'a T>,
-    alternate: Option<(&'a str, &'a T)>,
-    ambiguous: bool,
-}
-
-impl<'a, T> AttributeIds<'a, T> {
-    fn new(
-        ids: impl IntoIterator<Item = &'a T>,
-        prefix: &str,
-        as_str: impl Fn(&'a T) -> &'a str,
-    ) -> Self {
-        let mut by_attr = HashMap::<u32, AttributeMatch<'a, T>>::new();
-        for id in ids {
-            let name = as_str(id);
-            let Some(key) = name.strip_prefix(prefix) else {
-                continue;
-            };
-            let (digits, site) = key
-                .split_once('@')
-                .map_or((key, false), |(digits, _)| (digits, true));
-            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                continue;
-            }
-            let Ok(attr) = digits.parse::<u32>() else {
-                continue;
-            };
-            if attr.to_string() != digits {
-                continue;
-            }
-            let entry = by_attr.entry(attr).or_insert(AttributeMatch {
-                exact: None,
-                alternate: None,
-                ambiguous: false,
+/// The primary entity that each sequence number names. A number of the active
+/// stream names an entity of that stream or none. The merged streams give only
+/// the numbers that the active stream lacks.
+fn sequence_targets(
+    topology: PrimaryTopology<'_>,
+    sequences: &Sequences,
+) -> BTreeMap<u64, Option<PmiTarget>> {
+    let faces = topology.faces.iter().map(|face| &face.id);
+    let faces = faces.map(|id| (id.as_str(), id)).collect::<HashMap<_, _>>();
+    let edges = topology.edges.iter().map(|edge| &edge.id);
+    let edges = edges.map(|id| (id.as_str(), id)).collect::<HashMap<_, _>>();
+    let vertices = topology.vertices.iter().map(|vertex| &vertex.id);
+    let vertices = vertices.map(|id| (id.as_str(), id));
+    let vertices = vertices.collect::<HashMap<_, _>>();
+    let state = |targets: &mut BTreeMap<_, _>, stream: &StreamSequences| {
+        let tail = &stream.tail;
+        for &(sequence, attr) in &stream.faces {
+            let face = faces.get(format!("sldprt:brep:face#{attr}{tail}").as_str());
+            let target = face.map(|&face| PmiTarget::Face { face: face.clone() });
+            state_target(targets, sequence, target);
+        }
+        for &(sequence, attr) in &stream.edges {
+            let edge = edges.get(format!("sldprt:brep:edge#{attr}{tail}").as_str());
+            let target = edge.map(|&edge| PmiTarget::Edge { edge: edge.clone() });
+            state_target(targets, sequence, target);
+        }
+        for &(sequence, attr) in &stream.vertices {
+            let vertex = vertices.get(format!("sldprt:brep:vertex#{attr}{tail}").as_str());
+            let target = vertex.map(|&vertex| PmiTarget::Vertex {
+                vertex: vertex.clone(),
             });
-            if site {
-                match entry.alternate {
-                    Some((first, _)) if first != name => entry.ambiguous = true,
-                    Some(_) => {}
-                    None => entry.alternate = Some((name, id)),
-                }
-            } else {
-                entry.exact = Some(id);
-            }
+            state_target(targets, sequence, target);
         }
-        Self { by_attr }
+    };
+    let mut targets = BTreeMap::new();
+    for stream in &sequences.merged {
+        state(&mut targets, stream);
     }
+    let mut own = BTreeMap::new();
+    state(&mut own, &sequences.active);
+    targets.extend(own);
+    targets
+}
 
-    fn get(&self, attr: u32) -> Option<&'a T> {
-        let entry = self.by_attr.get(&attr)?;
-        if entry.ambiguous {
-            entry.exact
-        } else {
-            entry.exact.or_else(|| entry.alternate.map(|(_, id)| id))
+/// Two targets of one sequence number leave it without a target.
+fn state_target(
+    targets: &mut BTreeMap<u64, Option<PmiTarget>>,
+    sequence: u32,
+    target: Option<PmiTarget>,
+) {
+    match targets.entry(u64::from(sequence)) {
+        Entry::Vacant(entry) => {
+            entry.insert(target);
         }
+        Entry::Occupied(mut entry) if *entry.get() != target => {
+            entry.insert(None);
+        }
+        Entry::Occupied(_) => {}
     }
 }
 

@@ -74,7 +74,8 @@ fn decode_retains_nurbs_surface_parameter_subranges() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -493,7 +494,8 @@ fn transformed_line_revolution_and_extrusion_keep_placed_nurbs_parameter_bounds(
         "losses={:#?}",
         rev.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(rev.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(rev.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     // Transformed Type 122 with a Line directrix of length 7.75 and Type 144 pcurve on u in [0, 1]
@@ -534,6 +536,7 @@ fn transformed_line_revolution_and_extrusion_keep_placed_nurbs_parameter_bounds(
         "losses={:#?}",
         ext.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(ext.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ext.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }

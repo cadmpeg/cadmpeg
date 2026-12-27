@@ -11,6 +11,8 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector2};
 
+use super::spatial_sketches::EPS_SPATIAL_LINE_LENGTH;
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Sketch {
     pub(crate) id: SketchId,
@@ -401,13 +403,29 @@ impl SketchGeometry {
         Self(SketchGeometryDefinition::Nurbs { curve })
     }
 
+    /// The center and the radius of a circle or an arc.
+    pub(crate) fn circular(&self) -> Option<(Point2, f64)> {
+        match &self.0 {
+            SketchGeometryDefinition::Circle { center, radius }
+            | SketchGeometryDefinition::Arc { center, radius, .. } => {
+                Some((center.get(), radius.get()))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn from_parts(
         definition: SketchGeometryDefinition<FinitePoint2, PositiveLength>,
     ) -> Result<Self, &'static str> {
         use SketchGeometryDefinition as Definition;
         Ok(Self(match definition {
             Definition::Point { position } => Definition::Point { position },
-            Definition::Line { start, end } => Definition::Line { start, end },
+            Definition::Line { start, end } => {
+                if (end.u - start.u).portable_hypot(end.v - start.v) <= EPS_SPATIAL_LINE_LENGTH {
+                    return Err("sketch line endpoints must be distinct");
+                }
+                Definition::Line { start, end }
+            }
             Definition::Circle { center, radius } => Definition::Circle { center, radius },
             Definition::Arc {
                 center,
@@ -560,5 +578,27 @@ impl TryFrom<SketchGeometryDefinition> for SketchGeometry {
             Definition::Nurbs { curve } => Definition::Nurbs { curve },
             Definition::Native { native_kind } => Definition::Native { native_kind },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::math::Point2;
+
+    use super::{SketchGeometry, SketchGeometryDefinition};
+
+    #[test]
+    fn a_line_between_equal_points_is_no_line() {
+        let line = |end| {
+            SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: Point2::new(1.0, 2.0),
+                end,
+            })
+        };
+        assert!(line(Point2::new(1.0, 3.0)).is_ok());
+        assert_eq!(
+            line(Point2::new(1.0, 2.0)),
+            Err("sketch line endpoints must be distinct")
+        );
     }
 }

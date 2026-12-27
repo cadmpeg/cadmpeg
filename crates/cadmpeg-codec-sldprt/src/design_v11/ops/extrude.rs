@@ -551,7 +551,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         outside: cuts_outside.then_some(Dimension::Literal(true)),
         native_options,
         ..Extrude::new(
-            profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
+            profile.unwrap_or_else(|| reader.unread_picks(super::EXTRUDE_PROFILE)),
             output,
         )
     }))
@@ -1204,15 +1204,7 @@ impl Reader<'_> {
             | Termination::Body { condition, .. } => condition,
         };
         if *condition == FaceCondition::OffsetFromFace {
-            let offset = self
-                .depth(side)
-                .or_else(|| sole.then(|| self.sole_depth()).flatten());
-            match offset {
-                Some(offset) => {
-                    native_options.insert(face_offset(side), NativeOption::Length(offset));
-                }
-                None => self.unread("the offset of an extrude from its face"),
-            }
+            self.record_face_offset(side, sole, native_options);
         }
         let target = match termination {
             Termination::Face {
@@ -1257,6 +1249,18 @@ impl Reader<'_> {
         })
     }
 
+    fn record_face_offset(&mut self, side: usize, sole: bool, native_options: &mut NativeOptions) {
+        let offset = self
+            .depth(side)
+            .or_else(|| sole.then(|| self.sole_depth()).flatten());
+        match offset {
+            Some(offset) => {
+                native_options.insert(face_offset(side), NativeOption::Length(offset));
+            }
+            None => self.unread("the offset of an extrude from its face"),
+        }
+    }
+
     fn named_end(
         &mut self,
         condition: &str,
@@ -1271,14 +1275,7 @@ impl Reader<'_> {
             "ToFace" | "OffsetFromFace" => {
                 let reference = named_by("Face");
                 if condition == "OffsetFromFace" {
-                    if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
-                        native_options.insert(
-                            cadmpeg_ir::codec_name!("sldprt:face_offset"),
-                            NativeOption::Length(offset),
-                        );
-                    } else {
-                        self.unread("the offset of an extrude from its face");
-                    }
+                    self.record_face_offset(0, true, native_options);
                 }
                 let picks = named(std::iter::once(text(&reference?, None)))?;
                 Some(Limit::ToGeometry {

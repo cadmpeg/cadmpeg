@@ -134,7 +134,7 @@ fn a_reverse_normal_of_two_revolved_bodies_selects_both_bodies() {
 
 fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
     let result = crate::test_support::native_fixture::decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let inferred = result
         .report()

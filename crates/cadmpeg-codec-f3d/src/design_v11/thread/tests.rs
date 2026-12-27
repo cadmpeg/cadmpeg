@@ -7,6 +7,7 @@ use crate::design_v11::StateTailsIndex;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
+use cadmpeg_ir::Exactness;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
@@ -348,7 +349,7 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
         "modeled": false, "angle": 60.0, "face_group_record_indices": [10]
     }))
     .unwrap();
-    let projected = spec(&construction, None);
+    let projected = spec(&construction, None, None);
     for (actual, expected) in [
         (projected.major_diameter, 12.7),
         (projected.minor_diameter, 11.0),
@@ -518,4 +519,139 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
         assert_eq!(stated.lost(unread), expected.is_none());
         assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
     }
+}
+
+/// A body with one face on a helical surface of the pitch and the radius of [`construction`].
+fn add_helical_body(ir: &mut cadmpeg_ir::CadIr, key: &str, hand: Hand) -> cadmpeg_ir::ids::BodyId {
+    use cadmpeg_ir::geometry::helix::{
+        HelixFrame, HelixLineProfile, HelixPathConstruction, HelixSurfaceConstruction,
+        HelixSurfaceProfile,
+    };
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
+    use cadmpeg_test_support::ids::mint;
+
+    let id = |arena: &str| format!("f3d:test:{arena}#{key}");
+    let rise = match hand {
+        Hand::Right => 1.5,
+        Hand::Left => -1.5,
+    };
+    let path = HelixPathConstruction::try_new(
+        [0.0, 1.0],
+        HelixFrame {
+            center: Point3::new(0.0, 0.0, 0.0),
+            major: Vector3::new(4.2, 0.0, 0.0),
+            minor: Vector3::new(0.0, 4.2, 0.0),
+            pitch: Vector3::new(0.0, 0.0, rise),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        },
+        0.0,
+    )
+    .unwrap();
+    let profile = HelixLineProfile::try_new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
+    let helix = HelixSurfaceConstruction::try_new(
+        [0.0, 1.0],
+        [0.0, 1.0],
+        path,
+        HelixSurfaceProfile::Line(profile),
+    )
+    .unwrap();
+    let construction = mint::<cadmpeg_ir::ids::ProceduralSurfaceId>(&id("procedural-surface"));
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Helix {
+            construction: Box::new(helix),
+        },
+        None,
+    ));
+    let (body, region) = (
+        mint::<cadmpeg_ir::ids::BodyId>(&id("body")),
+        mint(&id("region")),
+    );
+    let (shell, surface) = (
+        mint::<cadmpeg_ir::ids::ShellId>(&id("shell")),
+        mint(&id("surface")),
+    );
+    let geometry = &mut ir.geometry;
+    geometry.surfaces.push(Surface::new(
+        cadmpeg_ir::ids::SurfaceId::clone(&surface),
+        SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        },
+    ));
+    geometry.faces.push(Face::new(
+        mint(&id("face")),
+        shell.clone(),
+        surface,
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
+    geometry.shells.push(Shell::new(
+        shell.clone(),
+        cadmpeg_ir::ids::RegionId::clone(&region),
+    ));
+    geometry
+        .regions
+        .push(Region::new(region, body.clone(), vec![shell]));
+    geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Solid));
+    body
+}
+
+fn unstated_hand() -> DesignThreadConstruction {
+    let mut stored = construction();
+    stored.extended.as_mut().unwrap().right_handed = None;
+    stored
+}
+
+#[test]
+fn a_hand_read_from_the_helical_faces_is_inferred() {
+    let inferred = |stated: &Stated, field: &str| {
+        stated
+            .marks
+            .iter()
+            .any(|mark| mark.exactness == Exactness::Inferred && mark.field.ends_with(field))
+    };
+    let mut alone = document(&unstated_hand());
+    add_helical_body(&mut alone.ir, "only", Hand::Left);
+    let stated = alone.stated();
+    assert_eq!(stated_thread(&stated).spec.hand, Some(Hand::Left));
+    assert!(inferred(&stated, "value.spec.hand"), "{:?}", stated.marks);
+
+    let mut stored = unstated_hand();
+    stored.form =
+        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
+            value: std::num::NonZeroU32::new(10).unwrap(),
+            offset: 0,
+        });
+    let mut tapped = Document::new([
+        scope(DesignFeatureKind::Hole),
+        scope_at(DesignScopePayload::Thread(Some(stored)), 40),
+    ]);
+    add_helical_body(&mut tapped.ir, "only", Hand::Left);
+    let stated = tapped.stated();
+    let FeatureOperation::Hole(hole) = &stated.operation else {
+        panic!("expected a hole")
+    };
+    assert_eq!(hole.thread.as_ref().unwrap().hand, Some(Hand::Left));
+    assert!(inferred(&stated, "value.thread.hand"), "{:?}", stated.marks);
+
+    let told = document(&construction()).stated();
+    assert!(!inferred(&told, "hand"));
+}
+
+#[test]
+fn a_thread_takes_its_hand_from_the_faces_of_its_own_bodies() {
+    let mut document = document(&unstated_hand());
+    let own = add_helical_body(&mut document.ir, "own", Hand::Left);
+    add_helical_body(&mut document.ir, "other", Hand::Right);
+    document.records.design_parameter_scopes[0].output_bodies = vec![own];
+    assert_eq!(
+        stated_thread(&document.stated()).spec.hand,
+        Some(Hand::Left)
+    );
 }
