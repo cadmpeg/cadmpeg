@@ -299,3 +299,39 @@ fn native_validation_rejects_a_bare_parent_identifier_that_names_two_tags() {
     .iter()
     .any(|finding| finding.message.contains("names more than one feature")));
 }
+
+#[test]
+fn native_validation_rejects_mismatched_sketch_input_marker_count() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body_and_resolved_features(
+                &triangle_body(),
+                &[0, 1],
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    update_sldprt_native(&mut decoded.ir_mut(), |native| {
+        let lane = &mut native.feature_input_lanes[0];
+        let mut extra = crate::records::SketchInputEntity::new(
+            format!("{}:extra", lane.id),
+            lane.id.clone(),
+            u32::try_from(lane.sketch_entities.len() + 1).expect("marker ordinal fits u32"),
+            0,
+            lane.sketch_entities[0].kind,
+        );
+        extra.feature_ref = lane.sketch_entities[0].feature_ref.clone();
+        lane.sketch_entities.push(extra);
+    });
+    assert!(crate::validate::validate_native(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+        decoded.ir(),
+    )
+    .unwrap()
+    .iter()
+    .any(|finding| finding
+        .message
+        .contains("outside its native payload marker set")));
+}
