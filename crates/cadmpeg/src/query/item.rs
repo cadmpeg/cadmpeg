@@ -8,7 +8,7 @@
 //! field equals a typed scalar and applies before `--head`.
 
 use cadmpeg_core::serde_erase::json;
-use std::fmt;
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::str::FromStr;
 
@@ -16,12 +16,15 @@ use anyhow::{bail, Context, Result};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::{ArenaHome, ArenaName};
 use clap::Args;
-use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer};
+use serde::de::{Error as _, IgnoredAny, SeqAccess};
+use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::document::{ArenaSelection, RecordSelection};
-use super::field_path::{numbers_equal, reach, FieldPath, PathCheck, Reached, LIST_FIELDS_HINT};
+use super::document::{visit_arenas, ArenaSelection, ArenaSink, CadirDocument, RecordSelection};
+use super::field_path::{
+    collect_parent_keys, finish_missing_paths, missing_path_message, numbers_equal, reach,
+    FieldPath, PathCheck, Reached,
+};
 use super::output::{Output, OutputArgs};
 use super::print_json;
 use crate::selection::resolve_ids;
@@ -356,8 +359,17 @@ pub(super) fn run(
     inputs: &cadmpeg_registry::InputCatalog,
     args: &ItemArgs,
 ) -> Result<(), crate::application::refusal::ApplicationError> {
-    let bytes = super::load::load_cadir_bytes(inputs, &args.file, &args.decode, "item")?;
-    Ok(project(args, &bytes)?)
+    let input = super::load::load_cadir(inputs, &args.file, &args.decode, "item")?;
+    Ok(project(args, input)?)
+}
+
+pub(super) fn finish_emit(emit_result: Result<()>, errors: &[String]) -> Result<()> {
+    match (emit_result, errors.is_empty()) {
+        (Ok(()), true) => Ok(()),
+        (Ok(()), false) => bail!("{}", errors.join("\n")),
+        (Err(err), true) => Err(err),
+        (Err(err), false) => bail!("{err}\n{}", errors.join("\n")),
+    }
 }
 
 struct SelectOutcome {
@@ -367,9 +379,12 @@ struct SelectOutcome {
     skipped: u64,
 }
 
-fn project(args: &ItemArgs, bytes: &[u8]) -> Result<()> {
+fn project(args: &ItemArgs, input: super::load::CadirInput) -> Result<()> {
     let output = args.output.mode();
-    let outcome = select(args, bytes)?;
+    let outcome = match input {
+        super::load::CadirInput::Bytes(bytes) => select(args, &bytes)?,
+        super::load::CadirInput::Value(value) => select_from_value(args, value)?,
+    };
     if !outcome.errors.is_empty() && (output == Output::Json || outcome.values.is_empty()) {
         bail!("{}", outcome.errors.join("\n"));
     }
@@ -388,11 +403,73 @@ fn project(args: &ItemArgs, bytes: &[u8]) -> Result<()> {
             outcome.arena
         );
     }
-    match (emit_result, outcome.errors.is_empty()) {
-        (Ok(()), true) => Ok(()),
-        (Ok(()), false) => bail!("{}", outcome.errors.join("\n")),
-        (Err(err), true) => Err(err),
-        (Err(err), false) => bail!("{err}\n{}", outcome.errors.join("\n")),
+    finish_emit(emit_result, &outcome.errors)
+}
+
+fn select_from_value(args: &ItemArgs, value: serde_json::Value) -> Result<SelectOutcome> {
+    let document = CadirDocument::from_value(value);
+    let target = document.resolve_target(&args.selection.arena.arena)?;
+    let arena = document.require_arena(&target)?;
+    let requested = target.dotted();
+    let default_head = if args.selection.all || !args.where_clauses.is_empty() {
+        usize::MAX
+    } else {
+        1
+    };
+    let mut paths = PathCheck::new(args.where_clauses.iter().map(WhereClause::path));
+    match args.selection.arena.selection(default_head) {
+        RecordSelection::Head(limit) => {
+            let mut values = Vec::new();
+            let mut skipped = 0u64;
+            for record in &arena.records {
+                if values.len() >= limit {
+                    skipped += 1;
+                    continue;
+                }
+                if !args.where_clauses.is_empty() {
+                    paths.observe(record);
+                }
+                if record_matches(record, &args.where_clauses) {
+                    values.push(record.clone());
+                }
+            }
+            paths.finish(&requested)?;
+            Ok(SelectOutcome {
+                values,
+                errors: Vec::new(),
+                arena: requested,
+                skipped,
+            })
+        }
+        RecordSelection::Ids(requests) => {
+            if !args.where_clauses.is_empty() {
+                for record in &arena.records {
+                    paths.observe(record);
+                }
+            }
+            paths.finish(&requested)?;
+            let (refs, mut errors) =
+                document.select_records(&target, RecordSelection::Ids(requests))?;
+            let mut values = Vec::new();
+            for record_ref in refs {
+                let record = document.record(record_ref);
+                if record_matches(record, &args.where_clauses) {
+                    values.push(record.clone());
+                } else {
+                    let id = record
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    errors.push(where_rejected_message(&requested, id));
+                }
+            }
+            Ok(SelectOutcome {
+                values,
+                errors,
+                arena: requested,
+                skipped: 0,
+            })
+        }
     }
 }
 
@@ -430,12 +507,8 @@ fn select(args: &ItemArgs, bytes: &[u8]) -> Result<SelectOutcome> {
             },
         },
     };
-    ArenaMap {
-        level: Level::Document,
-        capture: &mut capture,
-    }
-    .deserialize(&mut serde_json::Deserializer::from_str(text))
-    .with_context(|| format!("parsing the CADIR document {}", args.file.display()))?;
+    visit_arenas(&mut serde_json::Deserializer::from_str(text), &mut capture)
+        .with_context(|| format!("parsing the CADIR document {}", args.file.display()))?;
 
     let requested = match &parsed {
         ParsedArena::Target(target) => target.dotted(),
@@ -537,7 +610,21 @@ pub(super) fn emit_values(
         Output::Tsv(paths) => {
             let empty_paths = project_fields(values, paths)?;
             if !empty_paths.is_empty() {
-                bail!("{}", empty_fields_message(values, &empty_paths));
+                let parts = empty_paths
+                    .iter()
+                    .map(|path| {
+                        let mut keys = BTreeSet::new();
+                        for value in values {
+                            collect_parent_keys(value, path, &mut keys);
+                        }
+                        missing_path_message(
+                            path,
+                            &format!("in any of the {} projected rows", values.len()),
+                            &keys,
+                        )
+                    })
+                    .collect();
+                finish_missing_paths(parts)?;
             }
         }
         Output::Pretty => {
@@ -578,41 +665,6 @@ pub(super) fn unknown_arena(requested: &str, addressable: &[String]) -> String {
     format!("unknown arena {requested};{hint}")
 }
 
-fn empty_fields_message(values: &[serde_json::Value], empty_paths: &[String]) -> String {
-    let mut parts = Vec::new();
-    for path in empty_paths {
-        let keys = first_parent_keys(values, path);
-        let key_note = match keys {
-            Some(keys) if !keys.is_empty() => format!("; observed fields: {}", keys.join(", ")),
-            Some(_) => "; parent object has no fields".to_owned(),
-            None => "; parent path is absent or not an object in every row".to_owned(),
-        };
-        parts.push(format!(
-            "field path {path:?} was empty in every projected row{key_note}"
-        ));
-    }
-    parts.push(LIST_FIELDS_HINT.to_owned());
-    parts.join("\n")
-}
-
-fn first_parent_keys(values: &[serde_json::Value], path: &str) -> Option<Vec<String>> {
-    let parent = match path.rsplit_once('.') {
-        Some((parent, _)) => parent,
-        None => "",
-    };
-    for value in values {
-        let parents = if parent.is_empty() {
-            vec![value]
-        } else {
-            reach(value, parent).values().to_vec()
-        };
-        if let Some(map) = parents.iter().find_map(|node| node.as_object()) {
-            return Some(map.keys().cloned().collect());
-        }
-    }
-    None
-}
-
 fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<String>> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())?;
@@ -620,7 +672,7 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<
         bail!("--fields requires at least one dotted path");
     }
     let mut out = io::BufWriter::new(io::stdout().lock());
-    writeln!(out, "{}", paths.join("\t"))?;
+    super::write_tsv_row(&mut out, paths)?;
     let mut empty_counts = ctx.alloc_filled(paths.len(), 0usize, "cli query field counts")?;
     let row_count = values.len();
     for value in values {
@@ -628,11 +680,11 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<
             if i > 0 {
                 out.write_all(b"\t")?;
             }
-            let cell = path_cell(value, path).unwrap_or_else(|| {
+            let cell = raw_path_cell(value, path).unwrap_or_else(|| {
                 empty_counts[i] += 1;
                 String::new()
             });
-            out.write_all(cell.as_bytes())?;
+            super::write_cell(&mut out, &cell)?;
         }
         out.write_all(b"\n")?;
     }
@@ -651,130 +703,45 @@ fn project_fields(values: &[serde_json::Value], paths: &[String]) -> Result<Vec<
     Ok(empty_paths)
 }
 
-pub(super) fn field_cell(value: &serde_json::Value) -> String {
+pub(super) fn raw_field_cell(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => String::new(),
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => super::cell(s),
+        serde_json::Value::String(s) => s.clone(),
         serde_json::Value::Array(_) | serde_json::Value::Object(_) => {
-            super::cell(&json::to_string(value).unwrap_or_default())
+            json::to_string(value).unwrap_or_default()
         }
     }
 }
 
-fn path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
+fn raw_path_cell(value: &serde_json::Value, path: &str) -> Option<String> {
     match reach(value, path) {
         Reached::One(None | Some(serde_json::Value::Null)) => None,
-        Reached::One(Some(found)) => Some(field_cell(found)),
+        Reached::One(Some(found)) => Some(raw_field_cell(found)),
         Reached::Many(found) if found.is_empty() => None,
-        Reached::Many(found) => Some(super::cell(&json::to_string(&found).unwrap_or_default())),
+        Reached::Many(found) => Some(json::to_string(&found).unwrap_or_default()),
     }
 }
 
-enum Level {
-    Document,
-    Native,
-    Home(ArenaHome),
-    Codec(String),
-}
-
-struct ArenaMap<'a, 'q, 'de> {
-    level: Level,
-    capture: &'a mut Capture<'q, 'de>,
-}
-
-impl<'de> DeserializeSeed<'de> for ArenaMap<'_, '_, 'de> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_map(self)
-    }
-}
-
-impl<'de> Visitor<'de> for ArenaMap<'_, '_, 'de> {
-    type Value = ();
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a CADIR document, namespace or arena map")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        while let Some(key) = map.next_key::<String>()? {
-            let arena = match &self.level {
-                Level::Document => {
-                    let level = match ArenaHome::parse(&key) {
-                        Some(home) => Level::Home(home),
-                        None if key == "native" => Level::Native,
-                        None => {
-                            map.next_value::<IgnoredAny>()?;
-                            continue;
-                        }
-                    };
-                    map.next_value_seed(ArenaMap {
-                        level,
-                        capture: self.capture,
-                    })?;
-                    continue;
-                }
-                Level::Native => {
-                    map.next_value_seed(ArenaMap {
-                        level: Level::Codec(key),
-                        capture: self.capture,
-                    })?;
-                    continue;
-                }
-                Level::Home(home) => ArenaTarget::Neutral {
-                    home: *home,
-                    arena: key,
-                },
-                Level::Codec(codec) => ArenaTarget::Native {
-                    codec: codec.clone(),
-                    arena: key,
-                },
-            };
-            map.next_value_seed(ArenaValue {
-                arena,
-                capture: self.capture,
-            })?;
-        }
-        Ok(())
-    }
-}
-
-struct ArenaValue<'a, 'q, 'de> {
-    arena: ArenaTarget,
-    capture: &'a mut Capture<'q, 'de>,
-}
-
-impl<'de> DeserializeSeed<'de> for ArenaValue<'_, '_, 'de> {
-    type Value = ();
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
-    type Value = ();
-
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("an arena array")
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        if self.capture.target != Some(&self.arena) {
+impl<'de> ArenaSink<'de> for Capture<'_, 'de> {
+    fn visit_arena<A: SeqAccess<'de>>(
+        &mut self,
+        arena: ArenaTarget,
+        mut seq: A,
+    ) -> Result<(), A::Error> {
+        if self.target != Some(&arena) {
             while seq.next_element::<IgnoredAny>()?.is_some() {}
-            self.capture.addressable.push(self.arena.dotted());
+            self.addressable.push(arena.dotted());
             return Ok(());
         }
-        self.capture.found = true;
+        self.found = true;
         let Capture {
             where_clauses,
             paths,
             kept,
             ..
-        } = &mut *self.capture;
+        } = self;
         let where_clauses = *where_clauses;
         match kept {
             Kept::Head {
@@ -823,39 +790,6 @@ impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
                 }
             }
         }
-        Ok(())
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(())
-    }
-
-    fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_none<E: serde::de::Error>(self) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<(), E> {
-        Ok(())
-    }
-
-    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<(), E> {
         Ok(())
     }
 }

@@ -1175,6 +1175,43 @@ fn parse_artifact<'de>(
     }
 }
 
+pub(crate) fn write_cell(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        let escaped = match byte {
+            b'\\' => b"\\\\",
+            b'\t' => b"\\t",
+            b'\n' => b"\\n",
+            b'\r' => b"\\r",
+            _ => continue,
+        };
+        if start < index {
+            out.write_all(&text.as_bytes()[start..index])?;
+        }
+        out.write_all(escaped)?;
+        start = index + 1;
+    }
+    if start < text.len() {
+        out.write_all(&text.as_bytes()[start..])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write_tsv_row<S: AsRef<str>>(
+    out: &mut impl std::io::Write,
+    cells: impl IntoIterator<Item = S>,
+) -> std::io::Result<()> {
+    let mut first = true;
+    for value in cells {
+        if !first {
+            out.write_all(b"\t")?;
+        }
+        first = false;
+        write_cell(out, value.as_ref())?;
+    }
+    out.write_all(b"\n")
+}
+
 pub(crate) fn cell(text: &str) -> String {
     escape_with(
         text,
@@ -1192,10 +1229,6 @@ pub(crate) fn escape_with(text: &str, escapes: &[(char, &str)]) -> String {
         }
     }
     out
-}
-
-fn opt(text: Option<&String>) -> String {
-    text.map(|value| cell(value)).unwrap_or_default()
 }
 
 fn print_json(view: &str, payload: impl Serialize) -> Result<()> {
@@ -1689,10 +1722,13 @@ fn coverage(artifact: &Artifact, json_output: bool) -> Result<()> {
     if json_output {
         print_json("coverage", counts_json(coverage))?;
     } else {
-        println!("measure\tcount");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(&mut out, ["measure", "count"])?;
         for (measure, count) in coverage {
-            println!("{}\t{count}", cell(measure));
+            let count = count.to_string();
+            write_tsv_row(&mut out, [measure.as_str(), count.as_str()])?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     if let Some(note) = note {
         eprintln!("{note}");
@@ -1734,17 +1770,26 @@ fn findings(artifact: &Artifact, json_output: bool) -> Result<()> {
             .collect();
         print_json("findings", serde_json::Value::Array(payload))?;
     } else {
-        println!("index\tseverity\tcheck\trule\tentity\tmessage");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(
+            &mut out,
+            ["index", "severity", "check", "rule", "entity", "message"],
+        )?;
         for (index, finding) in rows.iter().enumerate() {
-            println!(
-                "{index}\t{}\t{}\t{}\t{}\t{}",
-                opt(finding.severity.as_ref()),
-                opt(finding.check.as_ref()),
-                opt(finding.rule.as_ref()),
-                opt(finding.entity.as_ref()),
-                opt(finding.message.as_ref()),
-            );
+            let index = index.to_string();
+            write_tsv_row(
+                &mut out,
+                [
+                    index.as_str(),
+                    finding.severity.as_deref().unwrap_or(""),
+                    finding.check.as_deref().unwrap_or(""),
+                    finding.rule.as_deref().unwrap_or(""),
+                    finding.entity.as_deref().unwrap_or(""),
+                    finding.message.as_deref().unwrap_or(""),
+                ],
+            )?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     if let Some(note) = note {
         eprintln!("{note}");
@@ -1820,20 +1865,22 @@ fn losses(artifact: &Artifact, json_output: bool) -> Result<()> {
             .collect();
         print_json("losses", serde_json::Value::Array(payload))?;
     } else {
-        println!("severity\tcode\tcount\tmessage");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(&mut out, ["severity", "code", "count", "message"])?;
         for loss in rows {
-            println!(
-                "{}\t{}\t{}\t{}",
-                opt(loss.severity.as_ref()),
-                loss.code
-                    .as_ref()
-                    .map(|code| cell(&code.display()))
-                    .unwrap_or_default(),
-                loss.count
-                    .map_or_else(String::new, |count| count.to_string()),
-                opt(loss.message.as_ref()),
-            );
+            let code = loss.code.as_ref().map(LossCodeProbe::display);
+            let count = loss.count.map(|count| count.to_string());
+            write_tsv_row(
+                &mut out,
+                [
+                    loss.severity.as_deref().unwrap_or(""),
+                    code.as_deref().unwrap_or(""),
+                    count.as_deref().unwrap_or(""),
+                    loss.message.as_deref().unwrap_or(""),
+                ],
+            )?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     if let Some(note) = note {
         eprintln!("{note}");
@@ -1875,10 +1922,16 @@ fn print_count_rows(rows: &[(String, String, u64)], json_output: bool) -> Result
         }
         print_json("counts", serde_json::Value::Object(map))?;
     } else {
-        println!("namespace\tarena\tentries");
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        write_tsv_row(&mut out, ["namespace", "arena", "entries"])?;
         for (namespace, arena, entries) in rows {
-            println!("{}\t{}\t{entries}", cell(namespace), cell(arena));
+            let entries = entries.to_string();
+            write_tsv_row(
+                &mut out,
+                [namespace.as_str(), arena.as_str(), entries.as_str()],
+            )?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     Ok(())
 }
@@ -1901,14 +1954,17 @@ fn counts(artifact: &Artifact, json_output: bool) -> Result<()> {
             if json_output {
                 print_json("counts", counts_json(entity_counts))?;
             } else {
-                println!("namespace\tarena\tentries");
+                let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+                write_tsv_row(&mut out, ["namespace", "arena", "entries"])?;
                 for (arena, entries) in entity_counts {
                     let (home, key) = cadmpeg_ir::ArenaName::parse(arena)
                         .map_or(("model", arena.as_str()), |name| {
                             (name.home().as_str(), name.key())
                         });
-                    println!("{home}\t{}\t{entries}", cell(key));
+                    let entries = entries.to_string();
+                    write_tsv_row(&mut out, [home, key, entries.as_str()])?;
                 }
+                std::io::Write::flush(&mut out)?;
             }
             if let Some(note) = note {
                 eprintln!("{note}");

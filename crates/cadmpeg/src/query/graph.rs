@@ -112,12 +112,7 @@ fn project(args: &GraphArgs, doc: &mut CadirDocument) -> Result<()> {
             args.max_paths, args.max_paths
         );
     }
-    match (emit_result, errors.is_empty()) {
-        (Ok(()), true) => Ok(()),
-        (Ok(()), false) => bail!("{}", errors.join("\n")),
-        (Err(err), true) => Err(err),
-        (Err(err), false) => bail!("{err}\n{}", errors.join("\n")),
-    }
+    super::item::finish_emit(emit_result, &errors)
 }
 
 enum Direction<'a> {

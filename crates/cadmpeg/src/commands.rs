@@ -2,6 +2,7 @@
 //! Command execution, artifact writing, and human-readable reports.
 
 use crate::reporting::admit_report_destination;
+use crate::reporting::report_check_failure;
 use crate::reporting::report_destination_refused;
 use crate::reporting::report_failure;
 use crate::reporting::write_refusal;
@@ -10,8 +11,8 @@ use crate::reporting::REPORT_ON_STDOUT_ADVICE;
 use crate::reporting::{
     command_report_json, fidelity_diff, fidelity_differs, listing::FullReport, print_check_report,
     print_decode_report, print_dry_run, print_export_emission, print_fidelity_summary,
-    print_id_delta, print_source_diff, write_command_report, write_json_report, CommandReportBody,
-    Outputs, Payload, WrittenOutput,
+    print_id_delta, print_source_diff, write_check_report, write_command_report, write_json_report,
+    CommandReportBody, Outputs, Payload, WrittenOutput,
 };
 
 use std::fs::File;
@@ -449,7 +450,8 @@ pub(crate) fn check_cmd(
             outputs: Outputs::None,
             edit: None,
         };
-        write_command_report(path, report_path, "check", body)?;
+        let replay = args.replay_options(forced);
+        write_check_report(path, report_path, body, &replay)?;
         if json {
             writeln!(
                 stdout,
@@ -461,7 +463,8 @@ pub(crate) fn check_cmd(
         }
         Ok(())
     })();
-    report_failure(result, path, report_path, "check", json, false)
+    let replay = args.replay_options(forced);
+    report_check_failure(result, path, report_path, json, &replay)
 }
 
 pub(crate) fn convert(

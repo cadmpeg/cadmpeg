@@ -242,7 +242,7 @@ fn repro_rejects_input_modified_after_check_report() {
     .unwrap();
     let crate::Command::Check {
         file,
-        input_format,
+        input_args,
         decode,
         json: json_out,
         report: report_file,
@@ -254,8 +254,8 @@ fn repro_rejects_input_modified_after_check_report() {
     let catalog = InputCatalog::with_builtins();
     let _ = crate::commands::check_cmd(
         &catalog,
-        &file,
-        input_format.input_format,
+        file.path(),
+        input_args.input_format,
         &decode,
         json_out,
         report_file.0.as_ref(),

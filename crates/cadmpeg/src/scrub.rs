@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::io::{Cursor, Write};
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -7,6 +7,10 @@ use cadmpeg_codec_sldprt::SldprtCodec;
 use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use clap::Args;
+
+use crate::application::artifact_store::{
+    check_distinct_output_paths, read_bounded, FileDestination,
+};
 
 #[derive(Debug, Args)]
 pub(crate) struct ScrubArgs {
@@ -22,17 +26,22 @@ pub(crate) struct ScrubArgs {
 }
 
 pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
-    anyhow::ensure!(
-        args.file != args.output && args.file != args.report && args.output != args.report,
-        "input, output and report must be separate files"
-    );
+    let output_dest = FileDestination::new(args.output.clone(), false);
+    let report_dest = FileDestination::new(args.report.clone(), false);
+    output_dest.check(&args.file)?;
+    report_dest.check(&args.file)?;
+    check_distinct_output_paths(&args.output, "output", &args.report, "report")?;
     let limits = DecodeOptions::default().policy.limits;
-    let source = crate::application::artifact_store::read_bounded(&args.file, limits)?;
+    let source = read_bounded(&args.file, limits)?;
     let (output, report) = cadmpeg_codec_sldprt::scrub::scrub(&source)?;
     let before = SldprtCodec.decode(&mut Cursor::new(&source), &DecodeOptions::default())?;
     let after = SldprtCodec.decode(&mut Cursor::new(&output), &DecodeOptions::default())?;
     let geometry_equal = to_value(&before.ir().geometry)? == to_value(&after.ir().geometry)?;
     let history_equal = to_value(&before.ir().design)? == to_value(&after.ir().design)?;
+    anyhow::ensure!(
+        geometry_equal && history_equal,
+        "decoded geometry or design changed; copy refused"
+    );
     let scrub = to_value(&report)?;
     let audit = cadmpeg_core::json!({
         "scrub": scrub,
@@ -42,21 +51,12 @@ pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
             "design_equal": history_equal
         }
     });
-    let mut report_file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&args.report)?;
-    serde_json::to_writer_pretty(&mut report_file, &audit)?;
-    report_file.write_all(b"\n")?;
-    anyhow::ensure!(
-        geometry_equal && history_equal,
-        "decoded geometry or design changed; copy refused"
-    );
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&args.output)?;
-    file.write_all(&output)?;
+    output_dest.write(&args.file, &output)?;
+    report_dest.write_with(&args.file, |writer| {
+        serde_json::to_writer_pretty(&mut *writer, &audit)?;
+        writer.write_all(b"\n")?;
+        Ok(())
+    })?;
     Ok(ExitCode::from(u8::from(!report.clean)))
 }
 

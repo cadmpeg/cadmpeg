@@ -358,7 +358,16 @@ pub(crate) fn write_command_report(
     command: &'static str,
     body: CommandReportBody<'_>,
 ) -> Result<()> {
-    write_payload_report(input, output, command, &body.payload())
+    write_payload_report_with_replay(input, output, command, &body.payload(), None)
+}
+
+pub(crate) fn write_check_report(
+    input: &Path,
+    output: Option<&ReportDestination>,
+    body: CommandReportBody<'_>,
+    replay: &CheckReplay,
+) -> Result<()> {
+    write_payload_report_with_replay(input, output, "check", &body.payload(), Some(replay))
 }
 
 fn generator() -> String {
@@ -515,6 +524,19 @@ impl<P: ReportBody> Serialize for Payload<'_, P> {
     }
 }
 
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub(crate) struct CheckReplay {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) input_format: Option<String>,
+    #[serde(default)]
+    pub(crate) container_only: bool,
+    #[serde(default)]
+    pub(crate) no_salvage: bool,
+    pub(crate) limits: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max_input_bytes: Option<u64>,
+}
+
 #[derive(Serialize)]
 struct CommandReport<'a, P: ReportBody> {
     ir_version: cadmpeg_ir::document::IrVersion,
@@ -524,6 +546,10 @@ struct CommandReport<'a, P: ReportBody> {
     payload: &'a Payload<'a, P>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_path: Option<std::path::PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_sha256: Option<cadmpeg_ir::hash::digest::Sha256Digest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decode_options: Option<&'a CheckReplay>,
 }
 
 impl<'a, P: ReportBody> CommandReport<'a, P> {
@@ -533,6 +559,8 @@ impl<'a, P: ReportBody> CommandReport<'a, P> {
             command,
             generator: generator(),
             input_path: None,
+            input_sha256: None,
+            decode_options: None,
             payload,
         }
     }
@@ -569,6 +597,16 @@ pub(crate) fn write_payload_report<P: ReportBody>(
     command: &'static str,
     payload: &Payload<'_, P>,
 ) -> Result<()> {
+    write_payload_report_with_replay(input, output, command, payload, None)
+}
+
+fn write_payload_report_with_replay<P: ReportBody>(
+    input: &Path,
+    output: Option<&ReportDestination>,
+    command: &'static str,
+    payload: &Payload<'_, P>,
+    replay: Option<&CheckReplay>,
+) -> Result<()> {
     let Some(output) = output else {
         return Ok(());
     };
@@ -582,6 +620,8 @@ pub(crate) fn write_payload_report<P: ReportBody>(
         }
     {
         report.input_path = Some(std::fs::canonicalize(input)?);
+        report.input_sha256 = Some(crate::application::artifact_store::hash_file(input)?);
+        report.decode_options = replay;
     }
     write_report_text(input, output, &report)
 }
@@ -770,6 +810,28 @@ pub(crate) fn report_failure<T>(
     json: bool,
     dry_run: bool,
 ) -> CommandResult<T> {
+    report_failure_with_replay(result, input, output, command, json, dry_run, None)
+}
+
+pub(crate) fn report_check_failure<T>(
+    result: CommandResult<T>,
+    input: &Path,
+    output: Option<&ReportDestination>,
+    json: bool,
+    replay: &CheckReplay,
+) -> CommandResult<T> {
+    report_failure_with_replay(result, input, output, "check", json, false, Some(replay))
+}
+
+fn report_failure_with_replay<T>(
+    result: CommandResult<T>,
+    input: &Path,
+    output: Option<&ReportDestination>,
+    command: &'static str,
+    json: bool,
+    dry_run: bool,
+    replay: Option<&CheckReplay>,
+) -> CommandResult<T> {
     result.inspect_err(|error| {
         let Some(refusal) = error.refusal() else {
             if let ApplicationError::Operational(operational) = error {
@@ -778,12 +840,13 @@ pub(crate) fn report_failure<T>(
                     .is_none()
                 {
                     let message = format!("{operational:#}");
-                    write_refusal(
+                    write_refusal_with_replay(
                         input,
                         output,
                         command,
                         &CommandReportBody::Failed(&message, dry_run).payload(),
                         json,
+                        replay,
                     );
                 }
             }
@@ -814,12 +877,13 @@ pub(crate) fn report_failure<T>(
                 }
             }
         }
-        write_refusal(
+        write_refusal_with_replay(
             input,
             output,
             command,
             &CommandReportBody::Refused(refusal, error.load_reports(), dry_run).payload(),
             json,
+            replay,
         );
     })
 }
@@ -915,7 +979,20 @@ pub(crate) fn write_refusal<P: crate::reporting::ReportBody>(
     payload: &Payload<'_, P>,
     json: bool,
 ) {
-    if let Err(error) = crate::reporting::write_payload_report(input, output, command, payload) {
+    write_refusal_with_replay(input, output, command, payload, json, None);
+}
+
+fn write_refusal_with_replay<P: crate::reporting::ReportBody>(
+    input: &Path,
+    output: Option<&ReportDestination>,
+    command: &'static str,
+    payload: &Payload<'_, P>,
+    json: bool,
+    replay: Option<&CheckReplay>,
+) {
+    if let Err(error) =
+        crate::reporting::write_payload_report_with_replay(input, output, command, payload, replay)
+    {
         eprintln!("warning: could not write {command} refusal report: {error:#}; preserving the original refusal");
     }
     if json {
