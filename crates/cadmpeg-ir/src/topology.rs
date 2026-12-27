@@ -551,20 +551,6 @@ impl crate::document::Topology {
         self.faces.iter().filter(move |face| &face.shell == shell)
     }
 
-    /// The faces of `shell` where it states every face; `None` where the shell
-    /// is marked (§5.6, Unstated children). A face of the list may still be
-    /// partial: its [`FaceLoops::boundary`] says so.
-    pub fn complete_shell_faces<'a, 'b>(
-        &'a self,
-        shell: &'b ShellId,
-    ) -> Option<impl Iterator<Item = &'a Face> + use<'a, 'b>> {
-        let marked = self
-            .shells
-            .iter()
-            .any(|record| &record.id == shell && record.unstated.is_some());
-        (!marked).then(|| self.stated_shell_faces(shell))
-    }
-
     /// Every region of `body` the document states, the regions whose
     /// [`Region::body`] names it, in arena order. For reference walks.
     pub fn stated_body_regions<'a, 'b>(
@@ -574,53 +560,6 @@ impl crate::document::Topology {
         self.regions
             .iter()
             .filter(move |region| &region.body == body)
-    }
-
-    /// The regions of `body` where it states every region; `None` where the
-    /// body is marked (§5.6, Unstated children).
-    pub fn complete_body_regions<'a, 'b>(
-        &'a self,
-        body: &'b BodyId,
-    ) -> Option<impl Iterator<Item = &'a Region> + use<'a, 'b>> {
-        let marked = self
-            .bodies
-            .iter()
-            .any(|record| &record.id == body && record.unstated.is_some());
-        (!marked).then(|| self.stated_body_regions(body))
-    }
-
-    /// The shells of `region`, the exterior first and every later one a void
-    /// of a solid region, where everything the region holds is stated: `None`
-    /// where the region, its body, one of its shells is marked, or a face of
-    /// one is partial (§5.6, Unstated children). For tessellation,
-    /// measurement, orientation checks and writers.
-    #[must_use]
-    pub fn complete_shells<'a>(&self, region: &'a Region) -> Option<&'a [ShellId]> {
-        let members = std::cell::OnceCell::new();
-        let contains = |id: &ShellId| {
-            members
-                .get_or_init(|| {
-                    region
-                        .shells
-                        .iter()
-                        .collect::<std::collections::HashSet<_>>()
-                })
-                .contains(id)
-        };
-        let complete = region.unstated.is_none()
-            && !self
-                .bodies
-                .iter()
-                .any(|body| body.id == region.body && body.unstated.is_some())
-            && !self
-                .shells
-                .iter()
-                .any(|shell| shell.unstated.is_some() && contains(&shell.id))
-            && !self
-                .faces
-                .iter()
-                .any(|face| face.loops.is_partial() && contains(&face.shell));
-        complete.then_some(region.shells.as_slice())
     }
 
     /// Every shell's faces and every body's regions, derived from the parent
@@ -715,7 +654,11 @@ impl<'a> ChildLists<'a> {
         (!self.marked_bodies.contains(body)).then(|| self.stated_body_regions(body))
     }
 
-    /// [`crate::document::Topology::complete_shells`] read from these lists.
+    /// The shells of `region`, the exterior first and every later one a void
+    /// of a solid region, where everything the region holds is stated: `None`
+    /// where the region, its body, one of its shells is marked, or a face of
+    /// one is partial (§5.6, Unstated children). For tessellation,
+    /// measurement, orientation checks and writers.
     #[must_use]
     pub fn complete_shells(&self, region: &'a Region) -> Option<&'a [ShellId]> {
         let complete = region.unstated.is_none()
@@ -1641,7 +1584,7 @@ impl From<IncreasingParameterInterval> for [f64; 2] {
 }
 
 /// An edge carrier and its admitted parameter endpoints.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "EdgeCarrierWire"))]
 #[serde(try_from = "EdgeCarrierWire", into = "EdgeCarrierWire")]
@@ -1745,6 +1688,15 @@ impl EdgeCarrier {
         match self {
             Self::Free | Self::Endpoints(_) => {}
             Self::Curve(curve) | Self::Bounded(curve, _) => *curve = map(curve),
+        }
+    }
+}
+
+impl From<EdgeCarrier> for EdgeCarrierWire {
+    fn from(carrier: EdgeCarrier) -> Self {
+        Self {
+            curve: carrier.curve().cloned(),
+            param_range: carrier.param_range().map(crate::units::FiniteVector::get),
         }
     }
 }
@@ -2639,23 +2591,26 @@ mod tests {
         let region = geometry.regions[0].clone();
         let shell = geometry.shells[0].id.clone();
         let body = geometry.bodies[0].id.clone();
-        assert!(geometry.complete_shells(&region).is_some());
         assert!(geometry.child_lists().complete_shells(&region).is_some());
         let face = &mut geometry.faces[0];
         let stated = face.loops.stated().cloned().collect::<Vec<_>>();
         face.loops = FaceLoops::PartialUnspecified { loops: stated };
-        assert!(geometry.complete_shells(&region).is_none());
         assert!(geometry.child_lists().complete_shells(&region).is_none());
-        assert!(geometry.complete_shell_faces(&shell).is_some());
+        assert!(geometry
+            .child_lists()
+            .complete_shell_faces(&shell)
+            .is_some());
         geometry.shells[0].unstated = Some(Unstated::Members);
-        assert!(geometry.complete_shell_faces(&shell).is_none());
         assert!(geometry
             .child_lists()
             .complete_shell_faces(&shell)
             .is_none());
         assert_eq!(geometry.stated_shell_faces(&shell).count(), 6);
         geometry.bodies[0].unstated = Some(Unstated::Members);
-        assert!(geometry.complete_body_regions(&body).is_none());
+        assert!(geometry
+            .child_lists()
+            .complete_body_regions(&body)
+            .is_none());
         assert_eq!(geometry.stated_body_regions(&body).count(), 1);
     }
 
@@ -2767,5 +2722,3 @@ pub mod reversal;
 pub mod shell_components;
 pub mod shell_volume;
 pub mod wire_body;
-
-mod serialization;
