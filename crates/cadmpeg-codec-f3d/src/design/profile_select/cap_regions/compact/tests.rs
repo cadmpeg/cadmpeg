@@ -484,7 +484,7 @@ fn floor_selection(offset: f64, far: Option<f64>, before: usize) -> Vec<usize> {
         )
         .unwrap()
         .unwrap();
-        let sampled = super::sample_regions(&regions, TOLERANCE, &work).unwrap();
+        let sampled = super::sample_regions(&regions, TOLERANCE, &work);
         let selected = super::floor_regions(&sampled, &planes, far, TOLERANCE);
         selected
             .iter()

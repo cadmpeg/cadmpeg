@@ -35,24 +35,28 @@ pub(super) mod section_face;
 pub(super) mod spatial;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
+use crate::design::profiles::SketchProfileBoundaryUse;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::planar::circle;
-use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
+use cadmpeg_ir::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
 use cadmpeg_ir::math::planar::{encloses, joined_bounds, points_bounds, ray_crosses, same_circle};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
+use super::region_outline::without_shared;
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, boundary_use_carrier, boundary_use_samples,
-    profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
+    profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork, RegionSample,
 };
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{sole_owners, KeyedRows, Several};
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
@@ -114,6 +118,14 @@ impl PlaneFrame {
         })
     }
 
+    /// The frame on the parallel plane at `height`.
+    fn lifted(self, height: f64) -> Self {
+        Self {
+            origin: self.origin.translated(self.normal, height),
+            ..self
+        }
+    }
+
     pub(super) fn normal(&self) -> Vector3 {
         self.normal
     }
@@ -161,10 +173,7 @@ fn push_polyline(piece: &PlanarSegment, ring: &mut Vec<Point2>) {
             for k in 0..ARC_SEGMENTS {
                 let angle = start_angle
                     + (end_angle - start_angle) * f64::from(k) / f64::from(ARC_SEGMENTS);
-                ring.push(Point2::new(
-                    center.u + radius.get() * angle.cos(),
-                    center.v + radius.get() * angle.sin(),
-                ));
+                ring.push(on_circle(center, radius.get(), angle));
             }
         }
     }
@@ -486,47 +495,76 @@ fn carrier_pieces_contain(pieces: &[PlanarSegment], point: Point2, tolerance: f6
     crossings % 2 == 1
 }
 
-fn refine_carrier_samples_indexed(
+/// Moves each inner point that is not clear of the carriers of its region.
+fn refine_carrier_samples(
     sampled: &mut [Sampled<'_>],
     entities: &[crate::design::sketches::SketchEntity],
-    work: Option<&ProfileGeometryWork>,
+    work: &ProfileGeometryWork,
     tolerance: f64,
-) -> Option<()> {
+) {
     for index in 0..sampled.len() {
-        let mut pieces = Vec::new();
-        for ring in std::iter::once(index).chain(sampled[index].nested.iter().copied()) {
-            for usage in &sampled[ring].region.boundary {
-                pieces.push(boundary_use_carrier(usage, entities, work)?);
-            }
-        }
-        let interior = |point| {
-            carrier_pieces_contain(&pieces, point, tolerance)
-                && pieces.iter().all(|piece| piece.distance(point) > tolerance)
-        };
-        if interior(sampled[index].point) {
+        let Some(point) = sampled[index].point else {
             continue;
-        }
-        let mut found = None;
-        'pieces: for piece in &pieces {
-            for factor in [SIDE_OFFSET, 2.0 * SIDE_OFFSET, 10.0 * SIDE_OFFSET] {
-                let Some((left, right)) = sides_of_middle(piece, factor * tolerance) else {
-                    break;
-                };
-                found = [right, left].into_iter().find(|point| interior(*point));
-                if found.is_some() {
-                    break 'pieces;
-                }
-            }
-        }
-        sampled[index].point = found?;
+        };
+        let pieces: Option<Vec<_>> = ring_uses(sampled, index)
+            .map(|(usage, _)| boundary_use_carrier(usage, entities, Some(work)))
+            .collect();
+        sampled[index].point =
+            pieces.and_then(|pieces| carrier_interior_point(&pieces, point, tolerance));
     }
-    Some(())
+}
+
+/// `point` where it is clear of `pieces` and inside them, or a point beside
+/// the middle of a piece that is.
+fn carrier_interior_point(
+    pieces: &[PlanarSegment],
+    point: Point2,
+    tolerance: f64,
+) -> Option<Point2> {
+    let interior = |point: &Point2| {
+        carrier_pieces_contain(pieces, *point, tolerance)
+            && pieces
+                .iter()
+                .all(|piece| piece.distance(*point) > tolerance)
+    };
+    let beside = pieces.iter().flat_map(|piece| {
+        [SIDE_OFFSET, 2.0 * SIDE_OFFSET, 10.0 * SIDE_OFFSET]
+            .into_iter()
+            .filter_map(|factor| sides_of_middle(piece, factor * tolerance))
+            .flat_map(|(left, right)| [right, left])
+    });
+    std::iter::once(point).chain(beside).find(interior)
+}
+
+/// The uses that bound region `index`, with whether each one bounds a hole.
+fn ring_uses<'s>(
+    sampled: &'s [Sampled<'_>],
+    index: usize,
+) -> impl Iterator<Item = (&'s SketchProfileBoundaryUse, bool)> {
+    let of = |ring: usize| sampled[ring].region.boundary.iter();
+    let holes = sampled[index].nested.iter().flat_map(move |ring| of(*ring));
+    of(index)
+        .map(|usage| (usage, false))
+        .chain(holes.map(|usage| (usage, true)))
 }
 
 struct Sampled<'a> {
     region: &'a AtomicSketchRegion,
-    point: Point2,
+    /// `None` for a region with no point clear of its boundary.
+    point: Option<Point2>,
     nested: Vec<usize>,
+}
+
+impl Sampled<'_> {
+    fn lies_where(&self, holds: impl Fn(Point2) -> bool) -> bool {
+        self.point.is_some_and(holds)
+    }
+}
+
+fn regions_where(sampled: &[Sampled<'_>], holds: impl Fn(Point2) -> bool) -> Vec<usize> {
+    (0..sampled.len())
+        .filter(|index| sampled[*index].lies_where(&holds))
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -557,25 +595,21 @@ pub(super) fn cap_profile_selection(
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
         return Ok(None);
     };
-    let Some(sampled) = sample_regions(&regions, tolerance, work) else {
-        return Ok(None);
-    };
+    let sampled = sample_regions(&regions, tolerance, work);
     let mut selected = Vec::new();
     let mut outline_assumed = false;
     for cap in &caps {
-        let mut inside = Vec::new();
-        for (index, region) in sampled.iter().enumerate() {
-            if cap.contains(region.point) {
-                inside.push(index);
-                if !selected.contains(&index) {
-                    selected.push(index);
-                }
-            }
-        }
-        match outlines_agree(cap, &sampled, &inside, entities, tolerance, ctx)? {
+        let inside = regions_where(&sampled, |point| cap.contains(point));
+        let net = NetOutline::of(&sampled, &inside, entities, work, tolerance);
+        match outlines_agree(cap, &net, entities, work, tolerance, ctx)? {
             Agreement::Exact => {}
             Agreement::Sampled => outline_assumed = true,
             Agreement::No => return Ok(None),
+        }
+        for index in inside {
+            if !selected.contains(&index) {
+                selected.push(index);
+            }
         }
     }
     if selected.is_empty() {
@@ -595,14 +629,13 @@ pub(super) fn cap_profile_selection(
         .any(|cap| {
             selected
                 .iter()
-                .any(|index| cap.contains(sampled[*index].point))
+                .any(|index| sampled[*index].lies_where(|point| cap.contains(point)))
         })
     {
         return Ok(None);
     }
     if let Some(current) = current {
-        let points: Vec<Point2> = sampled.iter().map(|region| region.point).collect();
-        if let Some(covered) = covered_regions(sketch, entities, current, &points, tolerance, work)
+        if let Some(covered) = covered_regions(sketch, entities, current, &sampled, tolerance, work)
         {
             if covered == selected {
                 return Ok(None);
@@ -636,103 +669,97 @@ pub(super) fn after_state_cap_offsets(
     }
 }
 
-#[cfg(test)]
+/// The boundary that the union of some regions leaves.
+struct NetOutline<'a> {
+    uses: Vec<&'a SketchProfileBoundaryUse>,
+    /// The line or arc of each use, where it has one.
+    carriers: Vec<Option<PlanarSegment>>,
+}
+
+impl<'a> NetOutline<'a> {
+    fn of(
+        sampled: &'a [Sampled<'_>],
+        chosen: &[usize],
+        entities: &[crate::design::sketches::SketchEntity],
+        work: &ProfileGeometryWork,
+        tolerance: f64,
+    ) -> Self {
+        let mut places: FastMap<_, Vec<(usize, PlanarSegment)>> = FastMap::default();
+        let mut count = 0;
+        let uses = chosen
+            .iter()
+            .flat_map(|index| ring_uses(sampled, *index))
+            .map(|(usage, hole)| {
+                let carrier = boundary_use_carrier(usage, entities, Some(work));
+                let place = carrier.map(|carrier| {
+                    let places = places.entry(&usage.entity).or_default();
+                    let same = |(_, other): &&(usize, PlanarSegment)| {
+                        carrier.same_points(other, |a, b| distance(a, b) <= tolerance)
+                    };
+                    if let Some((place, _)) = places.iter().find(same) {
+                        return *place;
+                    }
+                    count += 1;
+                    places.push((count, carrier));
+                    count
+                });
+                // The interval tells pieces apart only where no carrier does.
+                let interval = place.is_none().then(|| usage.sorted_interval_key());
+                (
+                    (place, interval),
+                    usage.runs_backward() != hole,
+                    (usage, carrier),
+                )
+            });
+        let (uses, carriers) = without_shared(uses).unzip();
+        Self { uses, carriers }
+    }
+
+    fn names(&self, required: &HashSet<SketchEntityId>) -> bool {
+        required
+            .iter()
+            .all(|entity| self.uses.iter().any(|usage| usage.entity == *entity))
+    }
+}
+
+/// Whether sample points of the outline lie on a cap whose edges are assumed,
+/// and the edges of the cap on the outline.
 fn sampled_cap_outline_agrees(
     cap: &Cap,
-    sampled: &[Sampled<'_>],
-    selected: &[usize],
+    net: &NetOutline<'_>,
     entities: &[crate::design::sketches::SketchEntity],
+    work: &ProfileGeometryWork,
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    sampled_cap_outline_agrees_indexed(cap, sampled, selected, entities, None, tolerance, ctx)
-}
-
-fn sampled_cap_outline_agrees_indexed(
-    cap: &Cap,
-    sampled: &[Sampled<'_>],
-    selected: &[usize],
-    entities: &[crate::design::sketches::SketchEntity],
-    work: Option<&ProfileGeometryWork>,
-    tolerance: f64,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    if !cap.assumed() {
+    let Some(outline) = net.carriers.iter().copied().collect::<Option<Vec<_>>>() else {
+        return Ok(false);
+    };
+    if !cap.assumed() || outline.is_empty() {
         return Ok(false);
     }
-    let mut uses = HashMap::new();
-    for ring in selected
-        .iter()
-        .flat_map(|index| std::iter::once(*index).chain(sampled[*index].nested.iter().copied()))
-    {
-        for usage in &sampled[ring].region.boundary {
-            let [a, b] = usage.parameter_range.endpoints();
-            let entry = uses
-                .entry((&usage.entity, a.min(b).to_bits(), a.max(b).to_bits()))
-                .or_insert((usage, 0usize));
-            entry.1 += 1;
-        }
-    }
-    let mut outline = Vec::new();
-    for (usage, count) in uses.values() {
-        if count % 2 == 0 {
-            continue;
-        }
-        let Some(carrier) = boundary_use_carrier(usage, entities, work) else {
+    let near = |pieces: &[PlanarSegment], point: &Point2| {
+        pieces
+            .iter()
+            .any(|piece| piece.distance(*point) <= tolerance)
+    };
+    for usage in &net.uses {
+        let Some(points) = boundary_use_samples(usage, entities, Some(work), CURVE_SAMPLES, ctx)?
+        else {
             return Ok(false);
         };
-        outline.push(carrier);
-        let Some(points) = boundary_use_samples(usage, entities, work, CURVE_SAMPLES, ctx)? else {
-            return Ok(false);
-        };
-        if points.iter().any(|point| {
-            !cap.pieces
-                .iter()
-                .any(|piece| piece.distance(*point) <= tolerance)
-        }) {
+        if !points.iter().all(|point| near(&cap.pieces, point)) {
             return Ok(false);
         }
     }
-    Ok(!outline.is_empty()
-        && cap
-            .pieces
-            .iter()
-            .zip(&cap.measured)
-            .all(|(piece, measured)| match measured {
-                Some(points) => points.iter().all(|point| {
-                    outline
-                        .iter()
-                        .any(|piece| piece.distance(*point) <= tolerance)
-                }),
-                None => piece.covered_by(&outline, tolerance),
-            }))
-}
-
-fn has_required_entities(
-    sampled: &[Sampled<'_>],
-    selected: &[usize],
-    required: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
-) -> bool {
-    if required.is_empty() {
-        return true;
-    }
-    let mut uses = HashMap::new();
-    for ring in selected
+    Ok(cap
+        .pieces
         .iter()
-        .flat_map(|index| std::iter::once(*index).chain(sampled[*index].nested.iter().copied()))
-    {
-        for usage in &sampled[ring].region.boundary {
-            let [a, b] = usage.parameter_range.endpoints();
-            *uses
-                .entry((&usage.entity, a.min(b).to_bits(), a.max(b).to_bits()))
-                .or_insert(0usize) += 1;
-        }
-    }
-    !required.iter().any(|entity| {
-        !uses
-            .iter()
-            .any(|((used, _, _), count)| *used == entity && count % 2 == 1)
-    })
+        .zip(&cap.measured)
+        .all(|(piece, measured)| match measured {
+            Some(points) => points.iter().all(|point| near(&outline, point)),
+            None => piece.covered_by(&outline, tolerance),
+        }))
 }
 
 #[cfg(test)]
@@ -741,7 +768,7 @@ pub(super) fn after_state_selection(
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     offsets: &[f64],
-    required: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    required: &HashSet<SketchEntityId>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     after_state_selection_with_fallback(sketch, resolution, state_id, offsets, required, false)
 }
@@ -750,39 +777,42 @@ fn refined_samples<'a>(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     regions: &'a [AtomicSketchRegion],
-) -> Option<Vec<Sampled<'a>>> {
+) -> Vec<Sampled<'a>> {
     let tolerance = resolution.linear_tolerance;
     let refined = resolution.profile_work.refined_region_samples(
         sketch,
         resolution.entities,
         tolerance,
         || {
-            let mut sampled = sample_regions(regions, tolerance, resolution.profile_work)?;
-            refine_carrier_samples_indexed(
+            let mut sampled = sample_regions(regions, tolerance, resolution.profile_work);
+            refine_carrier_samples(
                 &mut sampled,
                 resolution.entities,
-                Some(resolution.profile_work),
+                resolution.profile_work,
                 tolerance,
-            )?;
-            Some(
-                sampled
-                    .into_iter()
-                    .map(|entry| (entry.point, entry.nested))
-                    .collect(),
-            )
+            );
+            sampled
+                .into_iter()
+                .map(|entry| (entry.point, entry.nested))
+                .collect()
         },
-    )?;
-    Some(
-        regions
-            .iter()
-            .zip(refined.iter())
-            .map(|(region, (point, nested))| Sampled {
-                region,
-                point: *point,
-                nested: nested.clone(),
-            })
-            .collect(),
-    )
+    );
+    with_samples(regions, &refined)
+}
+
+fn with_samples<'a>(
+    regions: &'a [AtomicSketchRegion],
+    samples: &[RegionSample],
+) -> Vec<Sampled<'a>> {
+    regions
+        .iter()
+        .zip(samples)
+        .map(|(region, (point, nested))| Sampled {
+            region,
+            point: *point,
+            nested: nested.clone(),
+        })
+        .collect()
 }
 
 struct CapEval {
@@ -797,10 +827,12 @@ pub(super) fn after_state_selection_with_fallback(
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_id: i64,
     offsets: &[f64],
-    required: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    required: &HashSet<SketchEntityId>,
     fallback_other_parallel: bool,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    let Some((topology, _)) = unique_state(resolution.histories, state_id) else {
+    let Some(topology) = unique_history_state(resolution.histories, state_id)
+        .and_then(|(history, state)| history.topology(state))
+    else {
         return Ok(None);
     };
     let frame = PlaneFrame::of_sketch(sketch);
@@ -835,9 +867,7 @@ pub(super) fn after_state_selection_with_fallback(
     else {
         return Ok(None);
     };
-    let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
-        return Ok(None);
-    };
+    let sampled = refined_samples(sketch, resolution, &regions);
     let mut sketch_bounds = Aabb2::EMPTY;
     let mut bounds_valid = !sampled.is_empty();
     for entry in &sampled {
@@ -848,10 +878,12 @@ pub(super) fn after_state_selection_with_fallback(
                 bounds_valid = false;
             }
         }
-        if entry.point.u.is_finite() && entry.point.v.is_finite() {
-            sketch_bounds = sketch_bounds.union([entry.point; 2].into());
-        } else {
-            bounds_valid = false;
+        if let Some(point) = entry.point {
+            if point.u.is_finite() && point.v.is_finite() {
+                sketch_bounds = sketch_bounds.union([point; 2].into());
+            } else {
+                bounds_valid = false;
+            }
         }
     }
     let sketch_bounds =
@@ -870,13 +902,7 @@ pub(super) fn after_state_selection_with_fallback(
                     continue;
                 }
             }
-            let selected: Vec<_> = sampled
-                .iter()
-                .enumerate()
-                .filter_map(|(i, region)| {
-                    cap.contains_carriers(region.point, tolerance).then_some(i)
-                })
-                .collect();
+            let selected = regions_where(&sampled, |point| cap.contains_carriers(point, tolerance));
             if selected.is_empty()
                 || selected
                     .iter()
@@ -884,29 +910,16 @@ pub(super) fn after_state_selection_with_fallback(
             {
                 continue;
             }
-            if !has_required_entities(&sampled, &selected, required) {
+            let entities = resolution.entities;
+            let work = resolution.profile_work;
+            let ctx = resolution.ctx;
+            let net = NetOutline::of(&sampled, &selected, entities, work, tolerance);
+            if !net.names(required) {
                 continue;
             }
-            let agreement = outlines_agree_indexed(
-                &cap,
-                &sampled,
-                &selected,
-                resolution.entities,
-                Some(resolution.profile_work),
-                tolerance,
-                resolution.ctx,
-            )?;
-            let sampled_agreement = agreement != Agreement::Exact
-                && sampled_cap_outline_agrees_indexed(
-                    &cap,
-                    &sampled,
-                    &selected,
-                    resolution.entities,
-                    Some(resolution.profile_work),
-                    tolerance,
-                    resolution.ctx,
-                )?;
-            if agreement != Agreement::Exact && !sampled_agreement {
+            let exact =
+                outlines_agree(&cap, &net, entities, work, tolerance, ctx)? == Agreement::Exact;
+            if !exact && !sampled_cap_outline_agrees(&cap, &net, entities, work, tolerance, ctx)? {
                 continue;
             }
             if chosen
@@ -921,7 +934,7 @@ pub(super) fn after_state_selection_with_fallback(
                 });
             }
             carrier_assumed |= cap.assumed();
-            outline_assumed |= sampled_agreement;
+            outline_assumed |= !exact;
             chosen = Some(selected);
         }
         Ok(CapEval {
@@ -973,12 +986,30 @@ impl PlaneSides {
     }
 
     fn changed_regions(&self, sampled: &[Sampled<'_>]) -> Vec<usize> {
-        sampled
-            .iter()
-            .enumerate()
-            .filter(|(_, region)| self.changed(region.point))
-            .map(|(index, _)| index)
-            .collect()
+        regions_where(sampled, |point| self.changed(point))
+    }
+}
+
+/// What a step does to the material over one point, on any of its planes.
+#[derive(Default)]
+struct MaterialChange {
+    lost: bool,
+    kept: bool,
+    gained: bool,
+}
+
+impl MaterialChange {
+    fn over(planes: &[PlaneSides], point: Point2) -> Self {
+        let mut change = Self::default();
+        for plane in planes {
+            match (plane.held(point), plane.holds(point)) {
+                (true, false) => change.lost = true,
+                (true, true) => change.kept = true,
+                (false, true) => change.gained = true,
+                (false, false) => {}
+            }
+        }
+        change
     }
 }
 
@@ -1046,22 +1077,13 @@ fn changed_planes_with_gaps(
     Some((planes, incomplete))
 }
 
-pub(super) fn removed_profile_selection(
-    sketch: &crate::design::sketches::Sketch,
-    resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_ids: (i64, i64),
-    current: Option<&ResolvedProfileSelection>,
-) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    removed_regions(sketch, resolution, state_ids, current, false)
-}
-
-pub(super) fn removed_regions_beyond_profile(
-    sketch: &crate::design::sketches::Sketch,
-    resolution: super::ScopedExtrudeProfileResolution<'_>,
-    state_ids: (i64, i64),
-    current: Option<&ResolvedProfileSelection>,
-) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    removed_regions(sketch, resolution, state_ids, current, true)
+/// Which regions a cut may add to the stored profile.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RemovedScope {
+    /// The regions that only the curves of the profile bound.
+    StoredProfile,
+    /// Also regions that other curves bound.
+    BeyondProfile,
 }
 
 fn stored_profile_loops(current: &ResolvedProfileSelection) -> Option<Vec<u32>> {
@@ -1081,13 +1103,14 @@ fn stored_profile_loops(current: &ResolvedProfileSelection) -> Option<Vec<u32>> 
     }
 }
 
-fn removed_regions(
+pub(super) fn removed_regions(
     sketch: &crate::design::sketches::Sketch,
     resolution: super::ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
     current: Option<&ResolvedProfileSelection>,
-    beyond_profile: bool,
+    scope: RemovedScope,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
+    let beyond_profile = scope == RemovedScope::BeyondProfile;
     let Some(current) = current else {
         return Ok(None);
     };
@@ -1123,10 +1146,9 @@ fn removed_regions(
     let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, ctx)? else {
         return Ok(None);
     };
-    let Some(sampled) = sample_regions(&regions, tolerance, work) else {
-        return Ok(None);
-    };
+    let sampled = sample_regions(&regions, tolerance, work);
     let mut selected = Vec::new();
+    let mut unread = HashSet::new();
     let mut used = HashSet::new();
     for (index, region) in sampled.iter().enumerate() {
         if !beyond_profile
@@ -1138,28 +1160,30 @@ fn removed_regions(
         {
             continue;
         }
-        let mut removed = false;
-        let mut kept = false;
-        for plane in &planes {
-            match (plane.held(region.point), plane.holds(region.point)) {
-                (true, true) => kept = true,
-                (true, false) => removed = true,
-                (false, true) => return Ok(None),
-                (false, false) => {}
-            }
-        }
-        if removed == kept {
-            if beyond_profile && !removed {
-                continue;
-            }
+        let Some(point) = region.point else {
+            unread.extend(
+                region
+                    .region
+                    .boundary
+                    .iter()
+                    .map(|use_| use_.interval_key()),
+            );
+            continue;
+        };
+        let MaterialChange { lost, kept, gained } = MaterialChange::over(&planes, point);
+        if gained || (lost == kept && (lost || !beyond_profile)) {
             return Ok(None);
         }
-        if removed {
+        if lost {
             selected.push(index);
             used.extend(region.region.boundary.iter().map(|use_| &use_.entity));
         }
     }
     if selected.is_empty()
+        || selected
+            .iter()
+            .flat_map(|index| &sampled[*index].region.boundary)
+            .any(|use_| unread.contains(&use_.interval_key()))
         || if beyond_profile {
             used.iter().all(|entity| curves.contains(entity))
         } else {
@@ -1168,8 +1192,7 @@ fn removed_regions(
     {
         return Ok(None);
     }
-    let points: Vec<Point2> = sampled.iter().map(|region| region.point).collect();
-    if covered_regions(sketch, entities, current, &points, tolerance, work)
+    if covered_regions(sketch, entities, current, &sampled, tolerance, work)
         .is_some_and(|covered| covered == selected)
     {
         return Ok(None);
@@ -1219,7 +1242,10 @@ fn trimmed_selection(
                 .collect()
         })
         .collect();
-    let points: Vec<_> = selected.iter().map(|index| sampled[*index].point).collect();
+    let points: Vec<_> = selected
+        .iter()
+        .filter_map(|index| sampled[*index].point)
+        .collect();
     if !overlap::interiors_are_disjoint(&rings, &points, tolerance) {
         return None;
     }
@@ -1263,86 +1289,30 @@ enum Agreement {
 
 fn outlines_agree(
     cap: &Cap,
-    sampled: &[Sampled<'_>],
-    chosen: &[usize],
+    net: &NetOutline<'_>,
     entities: &[crate::design::sketches::SketchEntity],
+    work: &ProfileGeometryWork,
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Agreement, CodecError> {
-    outlines_agree_indexed(cap, sampled, chosen, entities, None, tolerance, ctx)
-}
-
-fn outlines_agree_indexed(
-    cap: &Cap,
-    sampled: &[Sampled<'_>],
-    chosen: &[usize],
-    entities: &[crate::design::sketches::SketchEntity],
-    work: Option<&ProfileGeometryWork>,
-    tolerance: f64,
-    ctx: &DecodeContext<'_>,
-) -> Result<Agreement, CodecError> {
-    type Curve<'a> = (
-        &'a cadmpeg_ir::design::ids::SketchEntityId,
-        [f64; 2],
-        Vec<Point2>,
-        usize,
-    );
-    let rings = chosen
-        .iter()
-        .flat_map(|index| std::iter::once(*index).chain(sampled[*index].nested.iter().copied()));
-    let mut counted: Vec<(
-        &cadmpeg_ir::design::ids::SketchEntityId,
-        PlanarSegment,
-        usize,
-    )> = Vec::new();
-    let mut curves: Vec<Curve<'_>> = Vec::new();
-    for ring in rings {
-        for use_ in &sampled[ring].region.boundary {
-            let Some(carrier) = boundary_use_carrier(use_, entities, work) else {
-                let [from, to] = use_.parameter_range.endpoints();
-                let range = [from.min(to), from.max(to)];
-                if let Some((_, _, _, count)) = curves
-                    .iter_mut()
-                    .find(|(entity, other, _, _)| *entity == &use_.entity && *other == range)
-                {
-                    *count += 1;
-                    continue;
-                }
-                let Some(points) = boundary_use_samples(use_, entities, work, CURVE_SAMPLES, ctx)?
-                else {
-                    return Ok(Agreement::No);
-                };
-                curves.push((&use_.entity, range, points, 1));
-                continue;
-            };
-            let same = |other: &PlanarSegment| {
-                carrier.same_points(other, |a, b| distance(a, b) <= tolerance)
-            };
-            match counted
-                .iter_mut()
-                .find(|(entity, other, _)| *entity == &use_.entity && same(other))
-            {
-                Some((_, _, count)) => *count += 1,
-                None => counted.push((&use_.entity, carrier, 1)),
-            }
-        }
-    }
-    let outline: Vec<PlanarSegment> = counted
-        .iter()
-        .filter(|(_, _, count)| count % 2 == 1)
-        .map(|(_, piece, _)| *piece)
-        .collect();
-    let curves: Vec<&[Point2]> = curves
-        .iter()
-        .filter(|(_, _, _, count)| count % 2 == 1)
-        .map(|(_, _, points, _)| points.as_slice())
-        .collect();
-    if outline.is_empty() && curves.is_empty()
+    let outline: Vec<PlanarSegment> = net.carriers.iter().flatten().copied().collect();
+    if net.uses.is_empty()
         || !outline
             .iter()
             .all(|piece| piece.covered_by(&cap.pieces, tolerance))
     {
         return Ok(Agreement::No);
+    }
+    let mut curves = Vec::new();
+    for (usage, carrier) in net.uses.iter().zip(&net.carriers) {
+        if carrier.is_none() {
+            let Some(points) =
+                boundary_use_samples(usage, entities, Some(work), CURVE_SAMPLES, ctx)?
+            else {
+                return Ok(Agreement::No);
+            };
+            curves.push(points);
+        }
     }
     if curves.is_empty() {
         let covered = cap
@@ -1406,21 +1376,6 @@ fn polyline_slack(points: &[Point2]) -> f64 {
         / 8.0
 }
 
-fn unique_state(
-    histories: &[AsmHistory],
-    state_id: i64,
-) -> Option<(std::sync::Arc<AsmHistoricalTopology>, &AsmDeltaState)> {
-    let mut states = histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == state_id);
-    let (history, state) = states.next()?;
-    if states.next().is_some() {
-        return None;
-    }
-    Some((history.topology(state)?, state))
-}
-
 struct Step<'a> {
     histories: &'a [AsmHistory],
     after: std::sync::Arc<AsmHistoricalTopology>,
@@ -1429,7 +1384,8 @@ struct Step<'a> {
 
 impl<'a> Step<'a> {
     fn of(histories: &'a [AsmHistory], (state_id, previous): (i64, i64)) -> Option<Self> {
-        let (after, state) = unique_state(histories, state_id)?;
+        let (history, state) = unique_history_state(histories, state_id)?;
+        let after = history.topology(state)?;
         let transition = state.transition.as_ref()?;
         (transition.previous_state_id == Some(previous)).then_some(Self {
             histories,
@@ -1439,8 +1395,9 @@ impl<'a> Step<'a> {
     }
 
     fn before(&self) -> Option<std::sync::Arc<AsmHistoricalTopology>> {
-        let (before, _) = unique_state(self.histories, self.transition.previous_state_id?)?;
-        Some(before)
+        let (history, state) =
+            unique_history_state(self.histories, self.transition.previous_state_id?)?;
+        history.topology(state)
     }
 
     fn changed_planes(
@@ -1462,20 +1419,9 @@ fn unique_state_pair_with_envelopes(
     std::sync::Arc<AsmHistoricalTopology>,
     std::sync::Arc<AsmHistoricalTopology>,
 )> {
-    let mut before_iter = histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == before_state_id);
-    let (before_history, before_state) = before_iter.next()?;
-    if before_iter.next().is_some() {
-        return None;
-    }
-    let mut after_iter = histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == after_state_id);
-    let (after_history, after_state) = after_iter.next()?;
-    if after_iter.next().is_some() || !std::ptr::eq(before_history, after_history) {
+    let (before_history, before_state) = unique_history_state(histories, before_state_id)?;
+    let (after_history, after_state) = unique_history_state(histories, after_state_id)?;
+    if !std::ptr::eq(before_history, after_history) {
         return None;
     }
     after_history.topology_pair_with_envelopes(before_state, after_state)
@@ -1621,6 +1567,43 @@ impl<'a> HistoricalTopologyIndex<'a> {
             CoedgesByEdge { by_edge }
         })
     }
+}
+
+/// Whether a face has the same boundary on the same plane or cylinder in both
+/// states of a step that changes the records `changed`.
+fn face_is_unchanged(
+    [left, right]: &[HistoricalTopologyIndex<'_>; 2],
+    changed: &FastSet<i64>,
+    face: i64,
+) -> bool {
+    let carrier = |index: &HistoricalTopologyIndex<'_>| {
+        let surface = index.face_surface(face).ok()??;
+        let plane = index.surface_plane(surface).ok()?.cloned();
+        let cylinder = index.surface_cylinders.at_most_one(surface).ok()?.cloned();
+        (plane.is_some() != cylinder.is_some()).then_some((surface, plane, cylinder))
+    };
+    let curves = |index: &HistoricalTopologyIndex<'_>| -> Option<Vec<_>> {
+        oriented_loops(index, face)?
+            .into_iter()
+            .flatten()
+            .map(|step| {
+                let curve = index.edge_curve(step.0).ok()??.carrier?;
+                Some((step, curve, index.curve_axis(curve).ok()?.cloned()))
+            })
+            .collect()
+    };
+    let (Some(surface), Some(steps), Ok(Some(loops))) =
+        (carrier(left), curves(left), left.face_loops(face))
+    else {
+        return false;
+    };
+    let kept = std::iter::once(surface.0)
+        .chain(loops.iter().copied())
+        .chain(steps.iter().flat_map(|(step, curve, _)| [step.0, *curve]));
+    kept.into_iter().all(|record| !changed.contains(&record))
+        && right.face_loops(face) == Ok(Some(loops))
+        && carrier(right) == Some(surface)
+        && curves(right) == Some(steps)
 }
 
 fn far_caps(
@@ -1981,25 +1964,12 @@ fn sample_regions<'a>(
     regions: &'a [AtomicSketchRegion],
     tolerance: f64,
     work: &ProfileGeometryWork,
-) -> Option<Vec<Sampled<'a>>> {
-    let samples = work.region_samples(regions, tolerance, || sample_points(regions, tolerance))?;
-    Some(
-        regions
-            .iter()
-            .zip(samples.iter())
-            .map(|(region, (point, nested))| Sampled {
-                region,
-                point: *point,
-                nested: nested.clone(),
-            })
-            .collect(),
-    )
+) -> Vec<Sampled<'a>> {
+    let samples = work.region_samples(regions, tolerance, || sample_points(regions, tolerance));
+    with_samples(regions, &samples)
 }
 
-fn sample_points(
-    regions: &[AtomicSketchRegion],
-    tolerance: f64,
-) -> Option<Vec<(Point2, Vec<usize>)>> {
+fn sample_points(regions: &[AtomicSketchRegion], tolerance: f64) -> Vec<RegionSample> {
     const SAFE_BOUND: f64 = 1.0e100;
     const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
     const FAST_DIST_SQ_SLACK: f64 = 1.0e-11;
@@ -2059,91 +2029,40 @@ fn sample_points(
         }
         None
     }
-    #[derive(Clone, Copy)]
-    struct SegGeom {
-        a: Point2,
-        b: Point2,
-        dx: f64,
-        dy: f64,
-        len_sq: f64,
-        inv_len_sq: f64,
-    }
-    #[inline]
-    fn point_geom_distance_sq_fast(point: Point2, seg: &SegGeom) -> Option<f64> {
-        if seg.inv_len_sq == 0.0 {
-            return None;
-        }
-        let px = point.u - seg.a.u;
-        let py = point.v - seg.a.v;
-        if px.abs() < SAFE_BOUND && py.abs() < SAFE_BOUND {
-            let t = ((px * seg.dx + py * seg.dy) * seg.inv_len_sq).clamp(0.0, 1.0);
-            let rx = px - t * seg.dx;
-            let ry = py - t * seg.dy;
-            let dist_sq = rx * rx + ry * ry;
-            if dist_sq == 0.0 || (dist_sq > SAFE_MIN_LEN_SQ && dist_sq.is_finite()) {
-                return Some(dist_sq);
-            }
-        }
-        None
-    }
     struct IndexedRingSegs {
         /// Hot 32-byte AABBs (`[min_u, max_u, min_v, max_v]`), stored in `min_v`-sorted
         /// order when `prefix_max_v` is non-empty (`len > 32`).
         aabbs: Vec<[f64; 4]>,
         /// Cold segment geometry, permuted identically to `aabbs`.
-        geoms: Vec<SegGeom>,
+        geoms: Vec<SegAabb>,
         prefix_max_v: Vec<f64>,
     }
-    let build_indexed_segs = |ring: &[Point2]| -> IndexedRingSegs {
+    let build_segs = |ring: &[Point2]| -> Vec<SegAabb> {
         let len = ring.len();
-        let raw: Vec<SegAabb> = (0..len)
+        (0..len)
             .map(|segment| SegAabb::new(ring[segment], ring[(segment + 1) % len]))
-            .collect();
-        if len > 32 {
-            let mut order: Vec<usize> = (0..len).collect();
-            order.sort_by(|&a, &b| raw[a].min_v.total_cmp(&raw[b].min_v));
-            let mut aabbs = Vec::with_capacity(len);
-            let mut geoms = Vec::with_capacity(len);
-            let mut prefix_max_v = Vec::with_capacity(len);
-            let mut cur_max = f64::NEG_INFINITY;
-            for idx in order {
-                let seg = &raw[idx];
-                cur_max = cur_max.max(seg.max_v);
-                aabbs.push([seg.min_u, seg.max_u, seg.min_v, seg.max_v]);
-                geoms.push(SegGeom {
-                    a: seg.a,
-                    b: seg.b,
-                    dx: seg.dx,
-                    dy: seg.dy,
-                    len_sq: seg.len_sq,
-                    inv_len_sq: seg.inv_len_sq,
-                });
-                prefix_max_v.push(cur_max);
-            }
-            IndexedRingSegs {
-                aabbs,
-                geoms,
-                prefix_max_v,
-            }
-        } else {
-            let mut aabbs = Vec::with_capacity(len);
-            let mut geoms = Vec::with_capacity(len);
-            for seg in raw {
-                aabbs.push([seg.min_u, seg.max_u, seg.min_v, seg.max_v]);
-                geoms.push(SegGeom {
-                    a: seg.a,
-                    b: seg.b,
-                    dx: seg.dx,
-                    dy: seg.dy,
-                    len_sq: seg.len_sq,
-                    inv_len_sq: seg.inv_len_sq,
-                });
-            }
-            IndexedRingSegs {
-                aabbs,
-                geoms,
-                prefix_max_v: Vec::new(),
-            }
+            .collect()
+    };
+    let build_indexed_segs = |ring: &[Point2]| -> IndexedRingSegs {
+        let mut geoms = build_segs(ring);
+        let mut prefix_max_v = Vec::new();
+        if geoms.len() > 32 {
+            geoms.sort_by(|a, b| a.min_v.total_cmp(&b.min_v));
+            prefix_max_v = geoms
+                .iter()
+                .scan(f64::NEG_INFINITY, |highest, seg| {
+                    *highest = highest.max(seg.max_v);
+                    Some(*highest)
+                })
+                .collect();
+        }
+        IndexedRingSegs {
+            aabbs: geoms
+                .iter()
+                .map(|seg| [seg.min_u, seg.max_u, seg.min_v, seg.max_v])
+                .collect(),
+            geoms,
+            prefix_max_v,
         }
     };
     let areas: Vec<f64> = regions
@@ -2154,12 +2073,6 @@ fn sample_points(
         .iter()
         .map(|region| ring_bounds(&region.polyline).unwrap_or(Aabb2::EMPTY))
         .collect();
-    let build_segs = |ring: &[Point2]| -> Vec<SegAabb> {
-        let len = ring.len();
-        (0..len)
-            .map(|segment| SegAabb::new(ring[segment], ring[(segment + 1) % len]))
-            .collect()
-    };
     let clearance_le = |point: Point2, segs: &[SegAabb]| {
         if !tolerance.is_finite() || tolerance < 0.0 {
             return clearance(point, &segs.iter().map(|seg| seg.a).collect::<Vec<_>>())
@@ -2302,7 +2215,7 @@ fn sample_points(
                 let mut room_sq = f64::INFINITY;
                 // Returns `(rejected_by_floor, tightened_room)`.
                 let check_seg = |aabb: [f64; 4],
-                                 geom: &SegGeom,
+                                 geom: &SegAabb,
                                  room: &mut f64,
                                  room_sq: &mut f64|
                  -> (bool, bool) {
@@ -2313,7 +2226,7 @@ fn sample_points(
                     {
                         return (false, false);
                     }
-                    if let Some(dist_sq) = point_geom_distance_sq_fast(point, geom) {
+                    if let Some(dist_sq) = point_segment_distance_sq_fast(point, geom) {
                         if let Some(fsq) = floor_sq {
                             if dist_sq + FAST_DIST_SQ_SLACK * (fsq + geom.len_sq) < fsq {
                                 return (true, true);
@@ -2514,13 +2427,12 @@ fn sample_points(
                 consider_interior(&mut best, &mut ring_nearest, point);
             }
         }
-        let (point, room) = best?;
-        if room <= tolerance || area <= tolerance * tolerance {
-            return None;
-        }
+        let point = best
+            .filter(|&(_, room)| room > tolerance && area > tolerance * tolerance)
+            .map(|(point, _)| point);
         out.push((point, nested));
     }
-    Some(out)
+    out
 }
 
 // resource-cap: MAX_SCANLINES = 4
@@ -2565,13 +2477,18 @@ fn covered_regions(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
     current: &ResolvedProfileSelection,
-    points: &[Point2],
+    sampled: &[Sampled<'_>],
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> Option<Vec<usize>> {
+    let (indices, points): (Vec<usize>, Vec<Point2>) = sampled
+        .iter()
+        .enumerate()
+        .filter_map(|(index, region)| Some((index, region.point?)))
+        .unzip();
     let contains = |index: u32| {
         let profile = sketch.profiles.get(usize::try_from(index).ok()?)?;
-        profile_loop_contains_points(profile, entities, points, tolerance, work)
+        profile_loop_contains_points(profile, entities, &points, tolerance, work)
     };
     let mut inside = vec![false; points.len()];
     match current {
@@ -2603,11 +2520,10 @@ fn covered_regions(
         }
     }
     Some(
-        inside
-            .iter()
-            .enumerate()
-            .filter(|(_, hit)| **hit)
-            .map(|(index, _)| index)
+        indices
+            .into_iter()
+            .zip(inside)
+            .filter_map(|(index, hit)| hit.then_some(index))
             .collect(),
     )
 }

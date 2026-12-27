@@ -30,7 +30,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, FacePoints};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
-use cadmpeg_f3d_native::history_records::states::histories_of_scope;
+use cadmpeg_f3d_native::history_records::states::{histories_of_scope, unique_history_state};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::{
@@ -2703,16 +2703,9 @@ fn historical_face_profile_selection(
     let Some(previous_state_id) = previous_state_id else {
         return Ok(None);
     };
-    let mut states = scoped_histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == previous_state_id);
-    let Some((history, state)) = states.next() else {
+    let Some((history, state)) = unique_history_state(scoped_histories, previous_state_id) else {
         return Ok(None);
     };
-    if states.next().is_some() {
-        return Ok(None);
-    }
     let Some(topology) = history.topology(state) else {
         return Ok(None);
     };
@@ -3114,22 +3107,24 @@ pub(super) fn resolved_extrude_profile_selection(
                 .profile_work
                 .set_inferred_counts(inferred_before_transition);
             resolved_profiles = Some(proven);
-        } else if let Some(proven) = cap_regions::removed_profile_selection(
+        } else if let Some(proven) = cap_regions::removed_regions(
             sketch,
             resolution,
             (state_id, previous_state_id),
             resolved_profiles.as_ref(),
+            cap_regions::RemovedScope::StoredProfile,
         )? {
             resolution
                 .profile_work
                 .set_inferred_counts(inferred_before_transition);
             resolved_profiles = Some(proven);
         } else if cut {
-            if let Some(proven) = cap_regions::removed_regions_beyond_profile(
+            if let Some(proven) = cap_regions::removed_regions(
                 sketch,
                 resolution,
                 (state_id, previous_state_id),
                 resolved_profiles.as_ref(),
+                cap_regions::RemovedScope::BeyondProfile,
             )? {
                 resolution
                     .profile_work
@@ -3188,14 +3183,7 @@ fn resolve_historical_faces_to_sketch(
     previous_state_id: i64,
     face_points_cache: Option<&FacePointsCache>,
 ) -> Option<(String, String, Option<f64>, Option<f64>)> {
-    let mut prev_states = histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == previous_state_id);
-    let (prev_history, prev_state) = prev_states.next()?;
-    if prev_states.next().is_some() {
-        return None;
-    }
+    let (prev_history, prev_state) = unique_history_state(histories, previous_state_id)?;
     let prev_topology = prev_history.topology(prev_state)?;
     if face_ids.is_empty() {
         return None;
@@ -3534,14 +3522,7 @@ pub(crate) fn historical_extrude_to_distance(
         normal: sketch_normal,
         ..
     } = sketch.frame;
-    let mut states = histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == state_id);
-    let (history, end_state) = states.next()?;
-    if states.next().is_some() {
-        return None;
-    }
+    let (history, end_state) = unique_history_state(histories, state_id)?;
     let end_topology = history.topology(end_state)?;
     let end_points = cadmpeg_f3d_native::history_records::FamilySlots::new(&end_topology.points);
     let end_curves = cadmpeg_f3d_native::history_records::FamilySlots::new(&end_topology.curves);
@@ -3677,17 +3658,9 @@ pub(in crate::design) fn transition_profile_selection(
     state_id: i64,
     previous_state_id: i64,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
-    let mut states = resolution
-        .histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == state_id);
-    let Some((history, end_state)) = states.next() else {
+    let Some((history, end_state)) = unique_history_state(resolution.histories, state_id) else {
         return Ok(None);
     };
-    if states.next().is_some() {
-        return Ok(None);
-    }
     let mut chain = Vec::new();
     let mut cur = end_state;
     while cur.state_id != previous_state_id && chain.len() < 8 {
@@ -3927,10 +3900,9 @@ fn transition_profile_selection_step(
             )?,
             None => None,
         };
-        if points
-            .as_deref()
-            .is_some_and(|points| points_share_sketch_offset(sketch, points, tolerance))
-        {
+        if points.as_deref().is_some_and(|points| {
+            points_share_sketch_offset(sketch, points.iter().copied(), tolerance)
+        }) {
             cap_selections.push(selection.clone());
         }
         inserted_selections.push(selection);
@@ -3989,37 +3961,29 @@ fn transition_profile_selection_step(
     if !cyl_loops.is_empty() {
         return Ok(Some(ResolvedProfileSelection::Loops(cyl_loops)));
     }
-    let touched_circles = |points: &[Point2], least| {
-        circle_loops_touched(sketch, entities, points, least, tolerance, profile_work)
+    let circles_of = |corners: Vec<FaceCorner>| {
+        circles_bounding(sketch, entities, &corners, tolerance, profile_work)
+            .map(ResolvedProfileSelection::Loops)
     };
-    let mut inserted_plane_pts = Vec::new();
-    for face in inserted_faces {
-        for pt in face_points.stated(*face) {
-            let d = pt.vector_from(*sk_origin).dot(*sk_normal.as_raw()).abs();
-            if d <= tolerance * 10.0 {
-                inserted_plane_pts.push(sketch.frame.project(pt));
-            }
-        }
-    }
-    if !inserted_plane_pts.is_empty() {
-        let circle_loops = touched_circles(&inserted_plane_pts, 1);
-        if circle_loops.len() == 1 {
-            return Ok(Some(ResolvedProfileSelection::Loops(circle_loops)));
-        }
+    let mut near_sketch = face_corners(&face_points, inserted_faces);
+    near_sketch.retain(|corner| {
+        let height = corner
+            .position
+            .vector_from(*sk_origin)
+            .dot(*sk_normal.as_raw());
+        height.abs() <= tolerance * 10.0
+    });
+    if let Some(circles) = circles_of(near_sketch) {
+        return Ok(Some(circles));
     }
     let immediate_previous_state_id = geometric!(state
         .transition
         .as_ref()
         .and_then(|transition| transition.previous_state_id));
-    let mut previous_states = resolution
-        .histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == immediate_previous_state_id);
-    let (previous_history, previous) = geometric!(previous_states.next());
-    if previous_states.next().is_some() {
-        return Ok(None);
-    }
+    let (previous_history, previous) = geometric!(unique_history_state(
+        resolution.histories,
+        immediate_previous_state_id
+    ));
     let previous_topology = geometric!(previous_history.topology(previous));
     let deleted = &geometric!(state.transition.as_ref()).topology.faces.deleted;
     let faces = geometric!(unique_multi_face_deleted_carrier_family(
@@ -4027,18 +3991,32 @@ fn transition_profile_selection_step(
         &previous_topology
     ));
     let prev_points = FacePoints::new(&previous_topology);
-    let mut selections = Vec::new();
-    let mut combined_deleted_points = Vec::new();
-    for face in faces {
-        let pts = prev_points.complete(face);
-        if let Some(ref points) = pts {
-            for &p in points {
-                if !combined_deleted_points.contains(&p) {
-                    combined_deleted_points.push(p);
-                }
-            }
+    let of_cylinder: Vec<_> = faces
+        .iter()
+        .map(|&face| {
+            inserted_cylindrical_profile_selection(
+                sketch,
+                entities,
+                &previous_topology,
+                &prev_points,
+                face,
+                tolerance,
+                resolution.angular_tolerance,
+            )
+        })
+        .collect();
+    if let Some(circles) = ordered_unique_profile_selections(&of_cylinder) {
+        return Ok(Some(circles));
+    }
+    let corners = face_corners(&prev_points, &faces);
+    if points_share_sketch_offset(sketch, corners.iter().map(|c| c.position), tolerance) {
+        if let Some(circles) = circles_of(corners) {
+            return Ok(Some(circles));
         }
-        let selection = match pts {
+    }
+    let mut selections = Vec::new();
+    for face in faces {
+        selections.push(match prev_points.complete(face) {
             Some(points) => selection_containing_points(
                 sketch,
                 entities,
@@ -4048,56 +4026,81 @@ fn transition_profile_selection_step(
                 resolution.ctx,
             )?,
             None => None,
-        };
-        selections.push(selection);
-    }
-    if !combined_deleted_points.is_empty() {
-        let points = combined_deleted_points
-            .iter()
-            .map(|point| sketch.frame.project(*point))
-            .collect::<Vec<_>>();
-        let circle_loops = touched_circles(&points, 2);
-        if !circle_loops.is_empty() {
-            return Ok(Some(ResolvedProfileSelection::Loops(circle_loops)));
-        }
+        });
     }
     Ok(ordered_unique_profile_selections(&selections))
 }
 
-/// The loops of `sketch` that are one circle on which at least `least` of
-/// `points` lie.
-fn circle_loops_touched(
+struct FaceCorner {
+    position: Point3,
+    /// The corner is the only one of a closed edge.
+    closes: bool,
+}
+
+fn face_corners(points: &FacePoints<'_>, faces: &[i64]) -> Vec<FaceCorner> {
+    let mut corners: Vec<FaceCorner> = Vec::new();
+    for &face in faces {
+        points.visit_edges(face, |edge| {
+            let edge = edge.and_then(|edge| points.edge_vertices(edge).ok().flatten());
+            for (vertex, other) in edge.into_iter().flat_map(|edge| {
+                let ends = (edge.start_vertex, edge.end_vertex);
+                [ends, (ends.1, ends.0)]
+            }) {
+                let Some(position) = points.sole_vertex_position(vertex) else {
+                    continue;
+                };
+                let closes = vertex == other;
+                match corners.iter_mut().find(|c| c.position == position) {
+                    Some(corner) => corner.closes |= closes,
+                    None => corners.push(FaceCorner { position, closes }),
+                }
+            }
+            Some(())
+        });
+    }
+    corners
+}
+
+/// The loops of `sketch` that are one circle and bound the faces of `corners`:
+/// two corners lie on the circle, or the only corner of a closed edge. Several
+/// circles need every corner on one of them.
+fn circles_bounding(
     sketch: &crate::design::sketches::Sketch,
     entities: &[SketchEntity],
-    points: &[Point2],
-    least: usize,
+    corners: &[FaceCorner],
     tolerance: f64,
     work: &ProfileGeometryWork,
-) -> Vec<u32> {
-    let is_touched = |profile: &[crate::design::sketches::SketchEntityUse]| {
-        let [use_] = profile else {
-            return false;
+) -> Option<Vec<u32>> {
+    let mut on_circles = vec![false; corners.len()];
+    let mut circles = Vec::new();
+    for (index, profile) in (0..).zip(&sketch.profiles) {
+        let [use_] = profile.as_slice() else {
+            continue;
         };
-        work.find_entity(entities, &use_.entity)
-            .filter(|entity| {
-                matches!(
-                    entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Circle { .. })
-                )
-            })
-            .is_some_and(|entity| {
-                points
-                    .iter()
-                    .filter(|point| point_on_sketch_curve(**point, &entity.geometry, tolerance))
-                    .nth(least - 1)
-                    .is_some()
-            })
-    };
-    (0..)
-        .zip(&sketch.profiles)
-        .filter(|(_, profile)| is_touched(profile))
-        .map(|(index, _)| index)
-        .collect()
+        let Some(circle) = work.find_entity(entities, &use_.entity).filter(|entity| {
+            matches!(
+                entity.geometry,
+                SketchGeometry::Curve(PlanarCurve::Circle { .. })
+            )
+        }) else {
+            continue;
+        };
+        let touching = |corner: &FaceCorner| {
+            let point = sketch.frame.project(corner.position);
+            point_on_sketch_curve(point, &circle.geometry, tolerance)
+        };
+        let on: Vec<bool> = corners.iter().map(touching).collect();
+        let held = || corners.iter().zip(&on).filter(|(_, on)| **on);
+        if held().count() >= 2 || held().any(|(corner, _)| corner.closes) {
+            circles.push(index);
+            on_circles
+                .iter_mut()
+                .zip(on)
+                .for_each(|(any, on)| *any |= on);
+        }
+    }
+    (circles.len() == 1 || !circles.is_empty() && on_circles.into_iter().all(|on| on))
+        .then_some(circles)
 }
 
 fn linked_transition_state(
@@ -4108,22 +4111,17 @@ fn linked_transition_state(
     &cadmpeg_f3d_native::history_records::AsmHistory,
     &cadmpeg_f3d_native::history_records::AsmDeltaState,
 )> {
-    let unique_state = |id: i64| {
-        let mut states = histories
-            .iter()
-            .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-            .filter(move |(_, state)| state.state_id == id);
-        let found = states.next()?;
-        states.next().is_none().then_some(found)
-    };
-    let found = unique_state(state_id)?;
+    let found = unique_history_state(histories, state_id)?;
     let state_count: usize = histories.iter().map(|history| history.states().len()).sum();
     let mut linked = found.1.transition.as_ref()?.previous_state_id?;
     for _ in 0..state_count {
         if linked == previous_state_id {
             return Some(found);
         }
-        let transition = unique_state(linked)?.1.transition.as_ref()?;
+        let transition = unique_history_state(histories, linked)?
+            .1
+            .transition
+            .as_ref()?;
         if transition.rows != cadmpeg_f3d_native::history_records::AsmHistoricalRowsDelta::default()
             || !topology_delta_keeps_entities(&transition.topology)
         {
@@ -4157,21 +4155,17 @@ fn topology_delta_keeps_entities(
 
 fn points_share_sketch_offset(
     sketch: &crate::design::sketches::Sketch,
-    points: &[Point3],
+    points: impl IntoIterator<Item = Point3>,
     tolerance: f64,
 ) -> bool {
     let crate::design::sketches::SketchFrame { origin, normal, .. } = sketch.frame;
-    let offset = |point: &Point3| {
-        (point.x - origin.x) * normal.x
-            + (point.y - origin.y) * normal.y
-            + (point.z - origin.z) * normal.z
-    };
-    let Some(first) = points.first().map(offset) else {
+    let mut offsets = points
+        .into_iter()
+        .map(|point| point.vector_from(*origin).dot(*normal.as_raw()));
+    let Some(first) = offsets.next() else {
         return false;
     };
-    points
-        .iter()
-        .all(|point| (offset(point) - first).abs() <= tolerance)
+    offsets.all(|offset| (offset - first).abs() <= tolerance)
 }
 
 pub(super) fn circle_indices_outside_body(
@@ -4734,16 +4728,11 @@ fn transition_spatial_profile_selection(
     let Some(immediate_previous_state_id) = transition.previous_state_id else {
         return Ok(None);
     };
-    let mut previous_states = histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == immediate_previous_state_id);
-    let Some((previous_history, previous)) = previous_states.next() else {
+    let Some((previous_history, previous)) =
+        unique_history_state(histories, immediate_previous_state_id)
+    else {
         return Ok(None);
     };
-    if previous_states.next().is_some() {
-        return Ok(None);
-    }
     let Some(previous_topology) = previous_history.topology(previous) else {
         return Ok(None);
     };

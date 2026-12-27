@@ -555,7 +555,7 @@ fn probes<'a>(
         .iter()
         .map(|(_, piece)| *piece)
         .collect::<Vec<_>>();
-    let mut inside = vec![region.point];
+    let mut inside = Vec::from_iter(region.point);
     let mut outside = Vec::new();
     for (key, piece) in &outline.pieces {
         let Some((left, right)) = sides_of_middle(piece, SIDE_OFFSET * tolerance) else {
@@ -740,9 +740,7 @@ pub(in crate::design::profile_select) fn changed_regions(
     else {
         return Ok(None);
     };
-    let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
-        return Ok(None);
-    };
+    let sampled = refined_samples(sketch, resolution, &regions);
     let Some(shown) = picked(
         &change,
         travel,
