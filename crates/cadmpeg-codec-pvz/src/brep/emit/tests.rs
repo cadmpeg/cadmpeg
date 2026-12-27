@@ -269,6 +269,35 @@ fn edges_stored_once_per_use_become_shared_edges() {
     }
 }
 
+/// Two cubes meet along one edge line, where four edge uses coincide.
+#[test]
+fn edge_uses_that_coincide_with_further_uses_are_paired_and_charged() {
+    use crate::test_support::solids::{cube, polyhedron_stream, PlanarCarrier};
+
+    let mut cubes = cube(|_| PlanarCarrier::Plane);
+    let second = cubes.clone();
+    let first = cubes.vertices.len();
+    cubes.vertices.extend(
+        second
+            .vertices
+            .iter()
+            .map(|[x, y, z]| [x + CUBE_SIZE, y + CUBE_SIZE, *z]),
+    );
+    cubes.faces.extend(second.faces.into_iter().map(|mut face| {
+        for corner in &mut face.outer {
+            *corner += first;
+        }
+        face
+    }));
+    let (ir, losses, _) = emit_edited(polyhedron_stream(&cubes), None, |model| {
+        crate::test_support::exact::split_shared_edges(model, false);
+    });
+    assert_eq!(ir.geometry.edges.len(), 24);
+    assert!(losses
+        .iter()
+        .any(|note| note.code == PvzLossCode::ExactEdgePartnerAssumed.kind()));
+}
+
 #[test]
 fn polyline_pcurve_carries_its_chord_deviation() {
     let (radius, segments) = (0.01, 8_u32);

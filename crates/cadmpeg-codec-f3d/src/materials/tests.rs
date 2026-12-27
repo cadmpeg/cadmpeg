@@ -42,16 +42,23 @@ use super::{
 };
 
 fn three_record_instance() -> Vec<u8> {
+    instance_of(&[
+        ("KnownSchema", "first-guid", &[]),
+        ("MissingSchema", "rejected-guid", &[]),
+        ("KnownSchema", "third-guid", &[]),
+    ])
+}
+
+/// An instance stream with one page for each record: its schema, its GUID, and
+/// its property values.
+fn instance_of(records: &[(&str, &str, &[u8])]) -> Vec<u8> {
     let mut instance = Vec::new();
-    for (schema, guid) in [
-        ("KnownSchema", "first-guid"),
-        ("MissingSchema", "rejected-guid"),
-        ("KnownSchema", "third-guid"),
-    ] {
+    for (schema, guid, values) in records {
         let mut logical = RECORD_MARKER.to_vec();
         for value in [schema, guid, "base", ""] {
             super::push_lp(&mut logical, value).unwrap();
         }
+        logical.extend_from_slice(values);
         if instance.is_empty() {
             instance.extend_from_slice(
                 &(u32::try_from(super::PAGE_SIZE).expect("fixture value fits u32")).to_le_bytes(),
@@ -485,6 +492,84 @@ fn the_first_of_the_textures_that_share_a_guid_is_used() {
         ["textures/first.png"]
     );
     assert_eq!(catalog.ambiguous_textures, [guid]);
+}
+
+#[test]
+fn a_missing_and_a_contested_texture_are_charged() {
+    let connected_color = |texture: &str| {
+        let mut values = Vec::new();
+        for channel in [0.25_f64, 0.5, 0.75, 1.0] {
+            values.extend_from_slice(&channel.to_le_bytes());
+        }
+        values.extend_from_slice(&[1, 1]);
+        values.extend_from_slice(&1_u32.to_le_bytes());
+        super::push_lp(&mut values, texture).unwrap();
+        values
+    };
+    let bitmap = |path: &str| {
+        let mut values = vec![0];
+        values.extend_from_slice(&1_u32.to_le_bytes());
+        super::push_lp(&mut values, path).unwrap();
+        values
+    };
+    let instance = instance_of(&[
+        ("GenericSchema", "first", &connected_color("shared-texture")),
+        (
+            "GenericSchema",
+            "second",
+            &connected_color("absent-texture"),
+        ),
+        (
+            "UnifiedBitmapSchema",
+            "shared-texture",
+            &bitmap("textures/first.png"),
+        ),
+        (
+            "UnifiedBitmapSchema",
+            "shared-texture",
+            &bitmap("textures/second.png"),
+        ),
+    ]);
+    let generic: &[u8] = br#"<Schema><UID val="GenericSchema"/><Color id="generic_diffuse" allowconnectedassets="single"/></Schema>"#;
+    let texture: &[u8] = br#"<Schema><UID val="UnifiedBitmapSchema"/><TextureURI id="unifiedbitmap_Bitmap"/></Schema>"#;
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in [
+        ("Schemas/GenericSchema.xml", generic),
+        ("Schemas/UnifiedBitmapSchema.xml", texture),
+        ("AssetData/InstanceProperties.bin", instance.as_slice()),
+    ] {
+        protein.start_file(name, stored).unwrap();
+        protein.write_all(content).unwrap();
+    }
+    let protein = protein.finish().unwrap().into_inner();
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut archive, stored);
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
+            stored,
+        )
+        .unwrap();
+    archive.write_all(&protein).unwrap();
+    let decoded =
+        crate::test_support::native_fixture::decode_full(&archive.finish().unwrap().into_inner());
+    let paths: Vec<_> = decoded
+        .ir()
+        .model
+        .appearances
+        .iter()
+        .flat_map(|appearance| &appearance.textures)
+        .flat_map(|texture| &texture.paths)
+        .collect();
+    assert_eq!(paths, ["textures/first.png"]);
+    for code in [
+        F3dLossCode::MaterialTextureUnresolved,
+        F3dLossCode::MaterialTextureAmbiguous,
+    ] {
+        let charges = decoded.report().losses.iter();
+        assert_eq!(charges.filter(|loss| loss.code == code.kind()).count(), 1);
+    }
 }
 
 #[test]
