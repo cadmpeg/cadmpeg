@@ -215,43 +215,34 @@ fn sequence_of(coded: &[u8], out: &mut Vec<u8>) -> Result<(), CodecError> {
     Ok(())
 }
 
-pub(super) fn integers(values: &[i32], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    sequence32(values.iter().copied(), out)
+/// Appends 32-bit integers, signed or unsigned.
+pub(super) fn integers<T: Copy + Into<i64>>(
+    values: &[T],
+    out: &mut Vec<u8>,
+) -> Result<(), CodecError> {
+    deltas(values.iter().copied(), Width::Bits32, out)
 }
 
-pub(super) fn sequence32(
-    values: impl ExactSizeIterator<Item = i32> + Clone,
+pub(super) fn deltas<T: Into<i64>>(
+    values: impl ExactSizeIterator<Item = T> + Clone,
+    width: Width,
     out: &mut Vec<u8>,
 ) -> Result<(), CodecError> {
     if values.len() == 0 {
         return sequence_of(&[], out);
     }
-    let mut previous = 0_i32;
+    let mut previous = 0_i64;
     let differences = values.map(move |value| {
-        // wrapping-exception: integer differences are modulo 2^32 (spec §9.4)
+        let value = value.into();
+        // wrapping-exception: differences are modulo the integer width (spec §9.4)
         let difference = value.wrapping_sub(previous);
         previous = value;
-        i64::from(difference)
+        match width {
+            Width::Bits32 => (difference << 32) >> 32,
+            Width::Bits64 => difference,
+        }
     });
-    sequence_of(&coded(differences, Width::Bits32), out)
-}
-
-pub(super) fn wide_integers(values: &[i64], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    if values.is_empty() {
-        return sequence_of(&[], out);
-    }
-    let mut previous = 0_i64;
-    let differences = values.iter().map(move |value| {
-        // wrapping-exception: integer differences are modulo 2^64 (spec §9.4)
-        let difference = value.wrapping_sub(previous);
-        previous = *value;
-        difference
-    });
-    sequence_of(&coded(differences, Width::Bits64), out)
-}
-
-pub(super) fn indices(values: &[u32], out: &mut Vec<u8>) -> Result<(), CodecError> {
-    sequence32(values.iter().map(|value| value.cast_signed()), out)
+    sequence_of(&coded(differences, width), out)
 }
 
 #[cfg(test)]
