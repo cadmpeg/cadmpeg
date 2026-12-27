@@ -13,9 +13,9 @@
 //! A reader takes points that lie farther apart than Global field 19 as two
 //! points. A curve that meets its edge or vertex only within a wider tolerance
 //! of its face or of its own fit is left out, and the face stays. Where the
-//! faces are written as trimmed surfaces, the whole boundary of the face goes
-//! without curves, because a trimmed boundary states them for all of its edges
-//! or for none.
+//! faces are written as trimmed surfaces, the boundary states curves for all of
+//! its edges or for none. On a plane `exact::state_pcurves` computes the one
+//! that is left out; on another support the whole boundary goes without.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +25,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, PcurveId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Coedge, Edge, Face, PcurveUse};
@@ -273,7 +273,12 @@ pub(super) fn omit_apart_uses<'ir>(
                     }
                 }
             }
-        } else if !apart.is_empty() {
+        } else if !apart.is_empty()
+            && !matches!(
+                surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+            )
+        {
             apart = uses.into_iter().map(|(coedge, _)| coedge).collect();
         }
         omitted.extend(

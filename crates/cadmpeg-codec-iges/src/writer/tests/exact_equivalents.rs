@@ -930,8 +930,8 @@ fn a_wide_face_or_fit_tolerance_leaves_the_resolution_of_the_file() {
                 let read = decoded_with(&bytes, &[]);
                 assert_eq!(read.geometry.faces.len(), 1, "{case}");
                 assert!(read.tolerances.linear.get() <= 0.01, "{case}");
-                // A trimmed plane face gets computed curves for the whole
-                // boundary. A loop of a B-rep face has one curve less.
+                // A boundary on a plane gets a computed curve in its place. A
+                // loop of a B-rep face has one curve less.
                 let omitted = usize::from(omitted && version == IgesVersion::V5_3);
                 assert_eq!(read.geometry.pcurves.len(), 4 - omitted, "{case}");
                 assert_eq!(
