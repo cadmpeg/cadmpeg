@@ -220,6 +220,19 @@ reader!(
         cadmpeg_ir::codec::CodecBackend::decode_impl(&step, ctx, token, view)
     }))
 );
+#[cfg(feature = "brep")]
+writable!(
+    BREP,
+    BREP_OUTPUT,
+    cadmpeg_ir::format_id!("brep"),
+    &["brep", "brp"],
+    || Box::new(cadmpeg_codec_brep::BrepCodec),
+    &["brep", "brp"],
+    OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_brep::BrepEncoder::new(
+        cadmpeg_codec_freecad::plan_brep_file
+    ))
+);
 #[cfg(feature = "usd")]
 writable!(
     USD,
@@ -344,6 +357,8 @@ impl Format {
             Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
             #[cfg(feature = "xt")]
             Self::Xt => (&formats::XT, &formats::XT_OUTPUT),
+            #[cfg(feature = "brep")]
+            Self::Brep => (&BREP, &BREP_OUTPUT),
         }
     }
 }

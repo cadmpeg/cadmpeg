@@ -19,11 +19,11 @@ use cadmpeg_core::serde_erase::json;
 
 fn line_side(origin: Point2, direction: Point2) -> IntcurveSupportSide {
     IntcurveSupportSide {
-        surface: None,
         pcurve: Some(SupportPcurve::new(
             PcurveGeometry::Line(LinePcurve::try_new(origin, direction).expect("line")),
             None,
         )),
+        ..IntcurveSupportSide::new()
     }
 }
 

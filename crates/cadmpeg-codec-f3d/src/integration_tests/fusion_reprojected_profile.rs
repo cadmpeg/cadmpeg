@@ -28,7 +28,7 @@ fn a_reprojected_side_replaces_the_lost_side_of_one_sliver() {
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());
     let extrude2 = feature(&ir, "Extrude2");

@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use super::identity::Located;
+use super::identity::{DesignAffineTransform, Located};
 use super::references::DesignClassTag;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetId;
@@ -1724,10 +1724,7 @@ impl MeshAffineTransform {
                 cells[4 * row + 3],
             ]
         });
-        let affine = Transform::from_matrix(rows).ok_or("transform must be finite and affine")?;
-        if affine.orientation().is_none() {
-            return Err("transform must be invertible".into());
-        }
+        let (_, affine) = DesignAffineTransform::with_map(rows)?;
         Ok(Self {
             affine,
             bottom: rows[3],

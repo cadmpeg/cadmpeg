@@ -5,8 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
+use cadmpeg_core::parallelism::Schedule;
 
-use crate::history::{ArchiveRecordId, ArchivedRecord};
+use crate::history::{
+    ArchiveLease, ArchiveRecordId, ArchiveRecordKey, ArchivedRecord, ExecutionAuthority,
+    MemoryLedger,
+};
 use crate::sab::Record;
 
 /// Canonical emission pass ordinal matching baseline `brep::units::Pass`.
@@ -278,44 +282,6 @@ impl AdditiveTraceTotals {
     }
 }
 
-/// Ordered subphase identifier within one incremental ASM decode step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SubphaseId {
-    /// Subphase 0: live-slot graph update, reachability across faces, saved edges,
-    /// wire shells, forward shell chains, subshell ancestry, and reverse maps.
-    Subphase0Reachability,
-    /// Subphase 1: gated points/vertices, canonical surfaces, and raw pcurves.
-    Subphase1LeavesAndRawCarriers,
-    /// Subphase 2: shared-curve sense, 6-stage `intcurve` recovery, and saved free edges.
-    Subphase2CurvesAndSavedEdges,
-    /// Subphase 3a: edges, coedges, loops, and faces.
-    Subphase3aTopology,
-    /// Subphase 3b: shells, regions, bodies, and sequential `body_native_keys` ordinals.
-    Subphase3bContainers,
-    /// Subphase 4a: tolerant line-pcurve restatement with full reverse dependencies.
-    Subphase4aPcurveRestate,
-    /// Subphase 4b: two-pass attribute first-claim arbitration.
-    Subphase4bAttributes,
-    /// Subphase 4c: collapsed/point-edge predicates, `BodyKind` fold, clamping, unknowns.
-    Subphase4cPostEmitAndKinds,
-}
-
-/// Provenance of an input consumed by a subphase inside a multi-step wave.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InputSource {
-    /// Input was unchanged since the wave's base snapshot.
-    WaveBase,
-    /// Input was produced by an earlier step `step` in the same wave at `subphase`.
-    PriorStepInWave {
-        /// Zero-based index of the producing step within the current wave.
-        step: u32,
-        /// Subphase that produced the forwarded value.
-        subphase: SubphaseId,
-    },
-    /// Input was produced by an earlier subphase of the same step.
-    ThisStep(SubphaseId),
-}
-
 /// Why a step fell back to whole-graph `Purpose::Unit` decoding instead of
 /// running the incremental subphase closure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -431,13 +397,11 @@ impl ArenaDirtyKeys {
     }
 }
 
-/// Manifest of every arena key mutated by one incremental step, plus wave
-/// input-source forwarding records for verification and downstream consumers.
+/// Manifest of every arena key mutated by one incremental step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DirtyEditManifest {
     changed_slots: Vec<i64>,
     arenas: BTreeMap<ArenaKind, ArenaDirtyKeys>,
-    input_sources: BTreeMap<(SubphaseId, i64), InputSource>,
 }
 
 impl DirtyEditManifest {
@@ -458,17 +422,6 @@ impl DirtyEditManifest {
         self.arenas.iter().map(|(&k, v)| (k, v))
     }
 
-    /// Recorded wave [`InputSource`] for `(subphase, slot)` when executed in a wave.
-    #[must_use]
-    pub fn input_source(&self, subphase: SubphaseId, slot: i64) -> Option<InputSource> {
-        self.input_sources.get(&(subphase, slot)).copied()
-    }
-
-    /// All recorded wave [`InputSource`] entries for this step.
-    pub fn input_sources(&self) -> impl Iterator<Item = ((SubphaseId, i64), InputSource)> + '_ {
-        self.input_sources.iter().map(|(&k, &v)| (k, v))
-    }
-
     pub(crate) fn set_changed_slots(&mut self, mut slots: Vec<i64>) {
         slots.sort_unstable();
         slots.dedup();
@@ -481,15 +434,6 @@ impl DirtyEditManifest {
 
     pub(crate) fn mark_removed(&mut self, arena: ArenaKind, key: OrderKey) {
         self.arenas.entry(arena).or_default().mark_removed(key);
-    }
-
-    pub(crate) fn record_input_source(
-        &mut self,
-        subphase: SubphaseId,
-        slot: i64,
-        source: InputSource,
-    ) {
-        self.input_sources.insert((subphase, slot), source);
     }
 }
 
@@ -514,9 +458,18 @@ impl SlotRecord {
     /// Wrap an [`ArchivedRecord`] while preserving its [`ArchiveRecordId`].
     #[must_use]
     pub fn from_archived(archived: ArchivedRecord) -> Self {
-        let archive_id = Some(archived.id());
-        let record = Arc::new(archived.into_untracked_record());
-        Self { record, archive_id }
+        let archive_id = archived.id();
+        Self::from_slab_record(Arc::new(archived.into_untracked_record()), archive_id)
+    }
+
+    /// Wrap a record that [`ArchiveLease::materialize_untracked`] read for
+    /// `archive_id`.
+    #[must_use]
+    pub const fn from_slab_record(record: Arc<Record>, archive_id: ArchiveRecordId) -> Self {
+        Self {
+            record,
+            archive_id: Some(archive_id),
+        }
     }
 
     /// The underlying SAB record.
@@ -570,4 +523,63 @@ impl AsmSlotChange {
             Self::Upsert { slot, .. } | Self::Remove { slot } | Self::Unresolved { slot } => *slot,
         }
     }
+}
+
+/// Fewest pairs that [`materialize_slot_changes`] reads on worker threads.
+const PARALLEL_SLOT_CHANGES: usize = 4_096;
+/// Most pairs whose records share one token slab.
+const SLOT_CHANGE_CHUNK: usize = 4_096;
+
+/// The change that takes each `(slot, revision)` of `pairs` to its revision,
+/// in `pairs` order: `Remove` without a revision, `Upsert` where `lease`
+/// holds the revision for `slot` and materializes it under `authority`, and
+/// `Unresolved` otherwise. Each chunk of pairs reads its records into one
+/// token slab under one ledger reservation. Under `GlobalCoordinator`,
+/// large inputs run chunks on up to `workers` threads; under
+/// `SpeculativeWorker`, chunks run in order so concurrent chunks do not
+/// contend on `ledger` and turn valid records into `Unresolved`.
+#[must_use]
+pub fn materialize_slot_changes(
+    lease: &ArchiveLease<'_>,
+    pairs: &[(i64, Option<i64>)],
+    ledger: &MemoryLedger,
+    authority: ExecutionAuthority,
+    workers: usize,
+) -> Vec<AsmSlotChange> {
+    let chunk_changes = |chunk: &[(i64, Option<i64>)]| {
+        let keys: Vec<Option<ArchiveRecordKey>> = chunk
+            .iter()
+            .map(|&(slot, revision)| lease.archive().key_at_slot(revision?, slot))
+            .collect();
+        let found: Vec<ArchiveRecordKey> = keys.iter().flatten().copied().collect();
+        let mut records = lease
+            .materialize_untracked(&found, ledger, authority)
+            .into_iter();
+        chunk
+            .iter()
+            .zip(keys)
+            .map(|(&(slot, revision), key)| {
+                if revision.is_none() {
+                    return AsmSlotChange::Remove { slot };
+                }
+                match key.and_then(|_| records.next().flatten()) {
+                    Some((archive_id, record)) => AsmSlotChange::Upsert {
+                        slot,
+                        record: SlotRecord::from_slab_record(Arc::new(record), archive_id),
+                    },
+                    None => AsmSlotChange::Unresolved { slot },
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let chunks: Vec<&[(i64, Option<i64>)]> = pairs.chunks(SLOT_CHANGE_CHUNK).collect();
+    Schedule::at_once(workers)
+        .when(
+            pairs.len() >= PARALLEL_SLOT_CHANGES
+                && authority == ExecutionAuthority::GlobalCoordinator,
+        )
+        .map(chunks.len(), |at| chunk_changes(chunks[at]))
+        .into_iter()
+        .flatten()
+        .collect()
 }

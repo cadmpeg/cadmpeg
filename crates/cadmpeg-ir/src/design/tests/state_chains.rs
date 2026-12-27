@@ -6,11 +6,11 @@ use cadmpeg_core::decode::{ResourceDimension, ResourceFailure, ResourceLimits};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 
-use super::fixtures::id;
 use super::root_fixtures as root;
 use crate::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
 use crate::design::read;
 use crate::document::CadIr;
+use crate::test_support::design_root::id;
 
 fn policies() -> [ResourceLimits; 2] {
     let mut desktop = ResourceLimits::desktop();

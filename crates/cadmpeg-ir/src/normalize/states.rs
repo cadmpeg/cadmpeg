@@ -39,7 +39,7 @@ use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::tessellation::Tessellation;
 
 #[derive(Debug, Default)]
-pub(crate) struct States {
+pub struct States {
     rollbacks: BTreeMap<String, Position>,
     scopes: BTreeMap<Member, String>,
     current: BTreeMap<String, (Option<ConfigurationId>, Vec<Position>)>,
@@ -116,7 +116,7 @@ macro_rules! instance_targets {
     }};
 }
 
-pub(crate) fn each_target(
+pub fn each_target(
     model: &Model,
     visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
 ) {
@@ -164,7 +164,7 @@ impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRe
     }
 }
 
-pub(crate) fn each_target_entity(
+pub fn each_target_entity(
     model: &Model,
     visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>),
 ) -> Result<(), serde_json::Error> {
@@ -256,7 +256,7 @@ pub(crate) fn place_in_states<'s>(
         };
         mesh = rename(&ctx, mesh, |id| held(None, id))?;
         mesh.state = Some(state.clone());
-        meshes.insert(mesh.id.as_str().to_owned(), InState { state, id: None });
+        meshes.insert(mesh.id.as_str().to_owned(), InState::new(state));
         Ok(mesh)
     };
     model.tessellations = std::mem::take(&mut model.tessellations)
@@ -353,7 +353,7 @@ fn layer_items_mut(
     layer.each_item_mut(|item| visit(owner.as_str(), item));
 }
 
-pub(crate) struct Reach<'a> {
+pub struct Reach<'a> {
     states: &'a States,
     ir: &'a CadIr,
     resolver: PathResolver<'a>,
@@ -363,7 +363,7 @@ pub(crate) struct Reach<'a> {
 }
 
 impl<'a> Reach<'a> {
-    pub(crate) fn new(states: &'a States, ir: &'a CadIr) -> Self {
+    pub fn new(states: &'a States, ir: &'a CadIr) -> Self {
         Self {
             states,
             ir,
@@ -378,7 +378,7 @@ impl<'a> Reach<'a> {
     /// (where it states none, the scope's active one) is the configuration
     /// that applies there: the scope's active one with no path, else the one
     /// that the path's instance selects (see [`Reach::shown`]).
-    pub(crate) fn reached(&self, path: Option<&OccurrencePath>, state: &StateRef) -> bool {
+    pub fn reached(&self, path: Option<&OccurrencePath>, state: &StateRef) -> bool {
         let Evaluated::State(position) = &state.of else {
             return false;
         };
@@ -438,7 +438,7 @@ impl<'a> Reach<'a> {
 }
 
 impl States {
-    pub(crate) fn new(design: &Design) -> Self {
+    pub fn new(design: &Design) -> Self {
         let containers: BTreeMap<&str, &Container> = design
             .containers
             .iter()
@@ -536,7 +536,7 @@ impl States {
         }
     }
 
-    pub(crate) fn state_ref(&self, state: &mut StateRef) {
+    pub fn state_ref(&self, state: &mut StateRef) {
         if let Evaluated::State(position) = &mut state.of {
             self.position(position);
         }

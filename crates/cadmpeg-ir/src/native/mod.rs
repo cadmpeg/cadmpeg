@@ -26,8 +26,10 @@ mod copy;
 /// Native enum classification for privacy projection.
 #[doc(hidden)]
 pub mod privacy;
-pub(crate) mod replay;
-pub(crate) mod view;
+#[doc(hidden)]
+pub mod replay;
+#[doc(hidden)]
+pub mod view;
 
 /// The `native_ref` that names the native record `id`, or `None` where `id`
 /// does not have the form of an id and so names no record.
@@ -223,7 +225,8 @@ pub enum NativeConvertError {
     NamespaceNotCodecId(String),
 }
 
-pub(crate) fn namespace_codec(format: &str) -> Result<CodecId, NativeConvertError> {
+#[doc(hidden)]
+pub fn namespace_codec(format: &str) -> Result<CodecId, NativeConvertError> {
     CodecId::new(format).ok_or_else(|| NativeConvertError::NamespaceNotCodecId(format.to_owned()))
 }
 
@@ -253,14 +256,12 @@ impl NativeConvertError {
         if let Some(limit) = self.resource_limit() {
             return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
         }
-        Ok(Finding {
-            check: Check::NativeLinks,
+        Ok(Finding::new(
+            Check::NativeLinks,
             rule,
-            severity: Severity::Error,
-            message: format!("{summary}: {self}"),
-            entity: None,
-            related: Vec::new(),
-        })
+            Severity::Error,
+            format!("{summary}: {self}"),
+        ))
     }
 
     fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
@@ -1768,7 +1769,8 @@ impl Native {
         removed
     }
 
-    pub(crate) fn finalize(&mut self) {
+    #[doc(hidden)]
+    pub fn finalize(&mut self) {
         for namespace in self.0.values_mut() {
             for records in namespace.arenas.values_mut() {
                 sort_records(records);

@@ -49,11 +49,11 @@ fn a_given_up_id_no_record_names_releases_its_name_and_its_links() {
     ]))
     .unwrap();
     let stub = NativeUnknownRecord {
-        id: crate::ids::UnknownId::mint("test:source:part#earlier").unwrap(),
         links: vec![
             Identity::new(lost).unwrap(),
             Identity::new(kept.as_str()).unwrap(),
         ],
+        ..NativeUnknownRecord::new(crate::ids::UnknownId::mint("test:source:part#earlier").unwrap())
     };
     let arena = DecodeArena::new();
     let (ctx, _) =

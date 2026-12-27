@@ -514,11 +514,7 @@ fn a_nurbs_surface_whose_point_overflows_reports_the_point_it_reached() {
 
     let id = SurfaceId::mint("test:model:surface#overflow").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry: surface,
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(id.clone(), surface));
     let index = crate::index::ModelIndex::build(&ir);
     assert_eq!(
         model_surface_point_by_id(
@@ -588,19 +584,14 @@ fn procedural_surface_model(
         ProceduralSurfaceId::mint("test:model:procedural#surface").expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: support_id.clone(),
-            geometry: support,
-            source_object: None,
-        },
-        Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        Surface::new(support_id.clone(), support),
+        Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        },
+        ),
     ]);
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
@@ -696,29 +687,25 @@ fn tolerant_intersection_model(pcurve: PcurveGeometry) -> (CadIr, CurveId) {
     let curve = CurveId::mint("test:model:curve#intersection").expect("valid identity");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: supports[0].clone(),
-            geometry: plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)),
-            source_object: None,
-        },
-        Surface {
-            id: supports[1].clone(),
-            geometry: plane(Vector3::new(0.0, -1.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
-            source_object: None,
-        },
+        Surface::new(
+            supports[0].clone(),
+            plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0)),
+        ),
+        Surface::new(
+            supports[1].clone(),
+            plane(Vector3::new(0.0, -1.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
+        ),
     ]);
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("line fixture"),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,
@@ -812,27 +799,23 @@ fn surface_curve_surface_cycle_exhausts_the_shared_budget_depth() {
 fn acyclic_replica_chain_beyond_sixty_four_frames_retains_its_point() {
     let mut ir = CadIr::empty();
     let mut source = CurveId::mint("test:model:curve#base").expect("valid identity");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: source.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        source.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("line fixture"),
         )),
-        source_object: None,
-    });
+    ));
     for ordinal in 0..70 {
         let replica =
             CurveId::mint(format!("test:model:curve#replica-{ordinal}")).expect("valid identity");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: replica.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            replica.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         ir.geometry
             .add_procedural_curve(
                 &replica,
@@ -877,18 +860,16 @@ fn budgeted_ruled_surface_exhausts_when_its_directrix_cycle_has_no_local_budget(
     let curve = CurveId::mint("test:model:curve#replica").expect("valid identity");
     let surface = SurfaceId::mint("test:model:surface#ruled").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("line curve fixture"),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,
@@ -901,11 +882,10 @@ fn budgeted_ruled_surface_exhausts_when_its_directrix_cycle_has_no_local_budget(
             ),
         )
         .expect("procedural curve fixture");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
     ir.geometry
         .add_procedural_surface(
             &surface,
@@ -1014,24 +994,18 @@ fn a_contact_track_evaluates_its_support_where_its_offset_pcurve_point_overflows
     ));
     let id = SurfaceId::mint("test:model:surface#contact").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry: plane,
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(id.clone(), plane));
     let index = crate::index::ModelIndex::build(&ir);
     let side = |pcurve| RollingBallSide {
-        support_kind: VariableBlendSupportKind::Surface,
         surface: Some(RollingBallSupportSurface {
             surface: id.clone(),
             parameter_ranges: [[None, None], [None, None]],
         }),
-        curve: None,
         pcurve: Some(pcurve),
-        location: crate::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-            .expect("finite location"),
-        secondary_pcurve: None,
-        extension: None,
+        ..RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            crate::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite location"),
+        )
     };
     let overflowing = side(PcurveGeometry::Offset(
         OffsetPcurve::try_new(
@@ -1189,11 +1163,7 @@ fn an_analytic_surface_whose_point_overflows_has_no_partials() {
     ));
     let id = SurfaceId::mint("test:model:surface#plane").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry: plane,
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(id.clone(), plane));
     let index = crate::index::ModelIndex::build(&ir);
     assert!(reached(
         crate::eval::model_surface_partials_by_id(

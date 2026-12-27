@@ -41,6 +41,7 @@ pub(crate) fn draft(r: &mut Reader<'_>) -> Res<V> {
                 feature,
                 direction: direction.clone(),
                 members: members.to_vec(),
+                sides: edge_sides(r, spec..first).unwrap_or_default(),
             };
             r.drafts.push(draft);
         }
@@ -48,5 +49,38 @@ pub(crate) fn draft(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
+/// The words of the sole `su_CWordArray` in `span`: a u16 count and that many u16.
+fn edge_sides(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<Vec<u16>> {
+    let mut arrays = r
+        .trace
+        .iter()
+        .filter(|object| span.contains(&object.at) && &*object.class == "su_CWordArray");
+    let array = arrays.next().filter(|_| arrays.next().is_none())?;
+    let count = usize::from(r.pu16(array.body).ok()?);
+    let words = (1..=count).map(|index| r.pu16(array.body + 2 * index).ok());
+    words.collect()
+}
+
 /// The classes of the components of a draft: its direction, its faces and its edges.
 const DRAFT_COMPONENTS: &[&str] = &["moCompRefPlane_c", "moCompFace_c", "moCompEdge_c"];
+
+#[cfg(test)]
+mod tests {
+    use super::edge_sides;
+    use crate::carchive::reader::Trace;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn the_words_before_the_parting_edges_give_one_for_each_edge() {
+        let bytes = [0, 0, 1, 0x80, 2, 0, 1, 0, 0, 0, 7, 7];
+        read_with(&bytes, None, |reader| {
+            reader.trace.push(Trace {
+                class: "su_CWordArray".into(),
+                at: 2,
+                body: 4,
+            });
+            assert_eq!(edge_sides(reader, 0..10), Some(vec![1, 0]));
+            assert_eq!(edge_sides(reader, 3..10), None);
+        });
+    }
+}

@@ -27,10 +27,7 @@ fn unclassified_reports_serialize_empty_dialect_keys() {
     );
 
     let export = ExportReport::cadir(
-        EntityCensus {
-            basis: CensusBasis::TargetRecords,
-            counts: BTreeMap::new(),
-        },
+        EntityCensus::new(CensusBasis::TargetRecords),
         crate::report::export::WritePath::Synthesized {
             fidelity: crate::report::export::SynthesisFidelity::NotProvided {},
         },

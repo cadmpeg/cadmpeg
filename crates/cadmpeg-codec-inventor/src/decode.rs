@@ -3938,6 +3938,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         }
         AsmLoss::CurveUndecoded { .. } => InventorLossCode::GeometryProceduralCurveUndecoded,
         AsmLoss::CurveApproximated(_) => InventorLossCode::GeometryProceduralCurveApproximated,
+        AsmLoss::IntersectionWayAssumed { .. } => InventorLossCode::GeometryIntersectionWayAssumed,
         AsmLoss::PcurveUndecoded { .. } => InventorLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => {
             InventorLossCode::GeometryUseCurveIntervalInvalid

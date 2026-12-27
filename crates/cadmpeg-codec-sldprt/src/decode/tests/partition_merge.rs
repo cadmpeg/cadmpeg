@@ -282,7 +282,7 @@ fn merged_opaque_geometry_retains_its_owning_site() {
             .find(|unknown| unknown.id == record)
             .is_some_and(|unknown| { unknown.links.iter().any(|link| link.as_str() == geometry) }));
     }
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -305,7 +305,7 @@ fn unselected_deltas_bridges_do_not_enter_partition_membership() {
         .iter()
         .all(|point| point.position().get().x != 10_000.0));
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
@@ -398,7 +398,7 @@ fn decode_deduplicates_partition_and_deltas_face_bindings() {
             .count(),
         1
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
