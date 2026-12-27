@@ -1597,17 +1597,24 @@ pub(crate) fn project<'a>(
     }
     crate::sketches::name_untyped_profiles(cluster, types, &listed, ir);
     if targets_at_end {
+        let records = crate::body_records::body_records(cluster, types).unwrap_or_default();
+        part_copy::state_bodies(&listed, &records, &stored.keys, ir, losses);
         let one_design_body = match design_entries {
             DesignEntries::Sole => true,
             DesignEntries::Absent => stored.sole,
             DesignEntries::Unproved => false,
         };
-        if one_design_body {
-            let record = crate::body_records::sole_design_body(cluster, types);
-            crate::body_targets::project(&listed, record.as_ref(), ir, losses);
-            if crate::body_records::older::stores_no_record(cluster, types) {
-                crate::body_targets::unrecorded::project(&listed, ir, losses);
-            }
+        let record = crate::body_records::sole_design_body(cluster, types);
+        crate::body_targets::project(
+            &listed,
+            record.as_ref(),
+            &records,
+            one_design_body,
+            ir,
+            losses,
+        );
+        if one_design_body && crate::body_records::older::stores_no_record(cluster, types) {
+            crate::body_targets::unrecorded::project(&listed, ir, losses);
         }
     }
     let pending = ir
