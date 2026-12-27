@@ -1636,7 +1636,7 @@ pub(super) fn project(
                 }) {
                     if entries.contains_key(&sequence) {
                         super::push_attributed_loss(
-                            losses,
+                            &mut losses,
                             entry,
                             IgesLossCode::DirectoryMetadataNoncanonical,
                             format_args!(
