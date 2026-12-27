@@ -56,7 +56,7 @@ fn offset_relation(constraints: &[Stated<Planar>], key: &str) -> SketchRelation<
 fn offset_of(distance: Dimension<Length>) -> SketchRelation<Planar> {
     SketchRelation::Offset(SketchOffset {
         pairs: vec![[eid("a"), eid("c")], [eid("b"), eid("d")]],
-        distance,
+        ..SketchOffset::new(distance)
     })
 }
 
@@ -105,7 +105,7 @@ fn a_mixed_direction_offset_keeps_each_pair_and_its_parameter_sign() {
                 offset_relation(&constraints, "mixed"),
                 SketchRelation::Offset(SketchOffset {
                     pairs: vec![[eid("a"), eid("c")]],
-                    distance,
+                    ..SketchOffset::new(distance)
                 })
             );
             let other_distance = if reversed[1] == negated {
@@ -117,7 +117,7 @@ fn a_mixed_direction_offset_keeps_each_pair_and_its_parameter_sign() {
                 parts[1].relation,
                 SketchRelation::Offset(SketchOffset {
                     pairs: vec![[eid("b"), eid("d")]],
-                    distance: other_distance,
+                    ..SketchOffset::new(other_distance)
                 })
             );
             assert_ne!(parts[0].id, parts[1].id);
@@ -208,10 +208,8 @@ fn a_polygon_states_the_lines_that_join_its_vertices_as_edges_around_its_center(
     assert_eq!(
         relation("square"),
         &SketchRelation::Polygon(SketchPolygon {
-            center: eid("q"),
             edges: ["e0", "e1", "e2", "e3"].map(eid).to_vec(),
-            circle: None,
-            inscribed: None,
+            ..SketchPolygon::new(eid("q"))
         })
     );
     assert_eq!(relation("led"), relation("square"));

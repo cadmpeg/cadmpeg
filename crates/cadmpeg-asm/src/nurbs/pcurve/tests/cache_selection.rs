@@ -14,8 +14,10 @@ use crate::nurbs::pcurve::tests::push_string;
 use crate::nurbs::pcurve::tests::push_vector;
 use crate::nurbs::pcurve::tests::surface_block;
 use crate::nurbs::pcurve::tests::surface_block_with_x_offset;
-use crate::nurbs::toks::lex_test_span;
+use crate::nurbs::pcurve::{explicit_pcurve_cache, pcurve_fit_tolerance};
+use crate::nurbs::toks::{lex_test_span, subtype_span};
 use crate::test_support::carrier::put_int;
+use crate::test_support::sab::tokens;
 
 #[test]
 fn a_pcurve_layout_reads_at_the_stream_width_only() {
@@ -313,4 +315,28 @@ fn an_unresolvable_subtype_reference_refuses_the_search_behind_it() {
             "the unresolvable reference at width {int_width} must refuse the search"
         );
     }
+}
+
+#[test]
+fn an_explicit_pcurve_reads_more_than_a_thousand_knots() {
+    let knots = (0..1_001).map(|knot| format!("{knot}. L1"));
+    let poles = (0..1_001).map(|pole| format!("{pole}. 0."));
+    let fields: Vec<String> = knots.chain(poles).collect();
+    let scope = tokens(&format!(
+        "{{ exp_par_cur nubs L1 E0 L1001 {} 0.5 }}",
+        fields.join(" ")
+    ));
+    let scope = subtype_span(&scope, 0).expect("a closed scope");
+    let pcurve = explicit_pcurve_cache(scope).expect("a long pcurve");
+    assert_eq!(pcurve.control_points().len(), 1_001);
+    assert_eq!(pcurve_fit_tolerance(scope), Some(0.5));
+}
+
+#[test]
+fn the_fit_tolerance_belongs_to_the_explicit_pcurve() {
+    let line = "nubs L1 E0 L2 0. L1 1. L1 0. 0. 1. 1.";
+    let scope = tokens(&format!("{{ exp_par_cur {line} 0.25 {line} 0.5 }}"));
+    let scope = subtype_span(&scope, 0).expect("a closed scope");
+    assert!(explicit_pcurve_cache(scope).is_some());
+    assert_eq!(pcurve_fit_tolerance(scope), Some(0.25));
 }
