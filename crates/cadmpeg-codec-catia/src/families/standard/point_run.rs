@@ -910,7 +910,7 @@ mod tests {
         let file =
             crate::test_support::test_container::standard_catpart_from_streams(&main, &surfaces);
         let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(ctx, file.clone())
+            crate::families::scan::FamilyScan::read(ctx, file.clone())
         })
         .expect("scan the container");
         assert_eq!(scan.variant, crate::variant::Variant::StandardNested);

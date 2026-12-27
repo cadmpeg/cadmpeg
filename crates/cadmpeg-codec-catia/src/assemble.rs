@@ -34,6 +34,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::container::ContainerScan;
 use crate::loss::CatiaLossCode;
 use crate::resource;
+use crate::variant::Variant;
 
 pub(crate) fn cgm_source(
     kind: &str,
@@ -857,6 +858,7 @@ pub(crate) fn build_geometry_report(
 pub(crate) fn build_metadata_fallback(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
+    variant: Variant,
 ) -> Result<(CadIr, cadmpeg_ir::Annotations, Vec<UnknownRecord>), cadmpeg_core::CodecError> {
     let ir = CadIr::empty();
     let mut annotations = AnnotationBuilder::new();
@@ -876,7 +878,7 @@ pub(crate) fn build_metadata_fallback(
         &cadmpeg_ir::identity_namespace!("catia", "payload", "unknown"),
         key,
     );
-    let payload = retained_payload(ctx, &mut annotations, scan, id)?;
+    let payload = retained_payload(ctx, &mut annotations, scan, variant, id)?;
     let unknowns = vec![payload.with_untyped(untyped.iter().copied())];
     Ok((ir, annotations.build(), unknowns))
 }
@@ -887,6 +889,7 @@ fn retained_payload(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     scan: &ContainerScan,
+    variant: Variant,
     id: UnknownId,
 ) -> Result<UnknownRecord, cadmpeg_core::CodecError> {
     let (bytes, stream) = match scan.brep.as_ref() {
@@ -900,7 +903,7 @@ fn retained_payload(
         &id,
         stream,
         0,
-        scan.variant.id(),
+        variant.id(),
         Exactness::Unknown,
     )?;
     Ok(UnknownRecord::retained(id, 0, bytes, Vec::new()))
@@ -911,9 +914,10 @@ pub(crate) fn preserve_raw_payload(
     unknowns: &mut Vec<UnknownRecord>,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     scan: &ContainerScan,
+    variant: Variant,
     id: UnknownId,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    unknowns.push(retained_payload(ctx, annotations, scan, id)?);
+    unknowns.push(retained_payload(ctx, annotations, scan, variant, id)?);
     Ok(unknowns.len() - 1)
 }
 
@@ -954,16 +958,20 @@ pub(crate) fn absent_boundary_note(
     })
 }
 
-pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
+pub(crate) fn build_container_report(
+    scan: &ContainerScan,
+    variant: Variant,
+    stores_no_boundary_representation: bool,
+) -> DecodeBody {
     let mut losses = Vec::new();
-    if crate::container::stores_no_boundary_representation(scan) {
+    if stores_no_boundary_representation {
         losses.extend(absent_boundary_note(scan));
     } else {
         losses.push(CatiaLossCode::GeometryBrepNotTransferred.note(format!(
             "No B-rep geometry was transferred. This file's storage variant is `{}` ({}); the \
              applicable decoded record families transfer geometry in this codec.",
-            scan.variant.id(),
-            scan.variant.description()
+            variant.id(),
+            variant.description()
         )));
 
         losses.push(
@@ -1513,15 +1521,19 @@ mod route_tests {
         use crate::test_support::test_e5::{append_e5_record, e5_two_plane_bodies_stream};
         let codes = |stream: &[u8]| {
             let scan = crate::test_support::with_service_context(|ctx| {
-                crate::container::scan_bytes(ctx, object_main_catpart(stream))
+                crate::families::scan::FamilyScan::read(ctx, object_main_catpart(stream))
             })
             .expect("scan the container");
             assert_eq!(scan.variant, crate::variant::Variant::E5Stream);
-            super::build_container_report(&scan)
-                .losses
-                .iter()
-                .map(|loss| loss.code.clone())
-                .collect::<Vec<_>>()
+            super::build_container_report(
+                &scan,
+                scan.variant,
+                crate::families::scan::stores_no_boundary_representation(&scan),
+            )
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>()
         };
         let mut template = Vec::new();
         for id in 0..12 {
@@ -1543,13 +1555,17 @@ mod route_tests {
     #[test]
     fn unknown_part_without_brep_records_reports_absent_boundary() {
         let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(
+            crate::families::scan::FamilyScan::read(
                 ctx,
                 crate::test_support::test_container::outer_directory_catpart(),
             )
         })
         .expect("scan the container");
-        let report = super::build_container_report(&scan);
+        let report = super::build_container_report(
+            &scan,
+            scan.variant,
+            crate::families::scan::stores_no_boundary_representation(&scan),
+        );
         assert_eq!(report.losses.len(), 1);
         assert_eq!(
             report.losses[0].code,
@@ -1564,7 +1580,7 @@ mod route_tests {
     #[test]
     fn unknown_part_with_e5_markers_keeps_brep_not_transferred() {
         let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(
+            crate::families::scan::FamilyScan::read(
                 ctx,
                 crate::test_support::test_container::outer_body_catpart(&[
                     0xe5, 0x0d, 0x03, 0x00, 0x96,
@@ -1572,7 +1588,11 @@ mod route_tests {
             )
         })
         .expect("scan the container");
-        let report = super::build_container_report(&scan);
+        let report = super::build_container_report(
+            &scan,
+            scan.variant,
+            crate::families::scan::stores_no_boundary_representation(&scan),
+        );
         assert_eq!(
             report.losses[0].code,
             crate::loss::CatiaLossCode::GeometryBrepNotTransferred.kind()
@@ -1612,13 +1632,13 @@ mod route_tests {
     #[test]
     fn source_metadata_holds_no_source_layout() {
         let scan = crate::test_support::with_service_context(|ctx| {
-            crate::container::scan_bytes(
+            crate::families::scan::FamilyScan::read(
                 ctx,
                 crate::test_support::test_container::standard_catpart(),
             )
         })
         .expect("scan the container");
-        let matched = crate::dialect::classify(&scan).expect("classify the dialect");
+        let matched = crate::dialect::classify(&scan, scan.variant).expect("classify the dialect");
         let source =
             source_meta(&scan, &matched, &mut Vec::new()).expect("build the source metadata");
         for key in [

@@ -1757,3 +1757,187 @@ fn annotations_take_the_length_unit_of_the_stream() {
         );
     }
 }
+
+fn side_line_and_circle(out: &mut Stream, id: u32, line: [[f32; 3]; 2], circle: [[f32; 3]; 3]) {
+    out.raw(b"s");
+    out.raw(&id.to_le_bytes());
+    out.raw(b"l");
+    push_f32s(out, &line[0]);
+    push_f32s(out, &line[1]);
+    out.raw(b"C");
+    for pt in circle {
+        push_f32s(out, &pt);
+    }
+    out.raw(&[0]);
+    out.close();
+}
+
+#[test]
+fn dim_annot_circle_stroke_transfers_circle_and_line_in_stream_units() {
+    let mut s = Stream::new();
+    s.header(0)
+        .user_option("model_units=25.4")
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 1 0")
+        .open("layer-1")
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    // Circle centered at (1, 0.5, 2) with radius 0.25 in stream units (inches)
+    // in the plane y = 0.5.
+    side_line_and_circle(
+        &mut s,
+        0,
+        [[0.0, 0.5, 2.0], [1.0, 0.5, 2.0]],
+        [[1.25, 0.5, 2.0], [1.0, 0.5, 2.25], [0.75, 0.5, 2.0]],
+    );
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    ir.finalize();
+
+    assert_eq!(tree.annotation_object_count(&claimed.objects), 0);
+    assert_eq!(ir.geometry.curves.len(), 2);
+    assert!(matches!(
+        ir.geometry.curves[0].geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_))
+    ));
+    let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+        &ir.geometry.curves[1].geometry
+    else {
+        panic!(
+            "expected circle curve: {:?}",
+            ir.geometry.curves[1].geometry
+        );
+    };
+    let center = circle.center().get();
+    for (got, want) in [center.x, center.y, center.z]
+        .into_iter()
+        .zip([25.4, 12.7, 50.8])
+    {
+        assert!((got - want).abs() < 1e-4, "center={center:?}, want={want}");
+    }
+    assert!(
+        (circle.radius().get() - 6.35).abs() < 1e-4,
+        "radius={}",
+        circle.radius().get()
+    );
+    let axis = *circle.frame().axis().as_raw();
+    assert!(axis.y.abs() > 0.999, "axis={axis:?}");
+    assert_eq!(ir.model.presentation_layers.len(), 1);
+    assert_eq!(ir.model.presentation_layers[0].items.len(), 2);
+    let pres = ir
+        .model
+        .pmi
+        .iter()
+        .find_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(p) => Some(p),
+            _ => None,
+        })
+        .expect("presentation");
+    assert_eq!(pres.curves.len(), 2);
+    let report = validate_neutral(&ir).unwrap();
+    assert!(report.is_ok(), "unexpected findings: {report:?}");
+}
+
+#[test]
+fn dim_annot_collinear_circle_stays_unclaimed() {
+    let mut s = Stream::new();
+    s.header(0)
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 0 1")
+        .open("layer-1")
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_line_and_circle(
+        &mut s,
+        0,
+        [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]],
+        [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.02, 0.0, 0.0]],
+    );
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    ir.finalize();
+
+    assert!(ir.geometry.curves.is_empty());
+    assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
+}
+
+#[test]
+fn dim_annot_non_uniform_circle_stays_unclaimed() {
+    let mut s = Stream::new();
+    s.header(0)
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 0 1")
+        .open("layer-1")
+        .modelling_matrix(&[2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_line_and_circle(
+        &mut s,
+        0,
+        [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]],
+        [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [-0.01, 0.0, 0.0]],
+    );
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    ir.finalize();
+
+    assert!(ir.geometry.curves.is_empty());
+    assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
+}

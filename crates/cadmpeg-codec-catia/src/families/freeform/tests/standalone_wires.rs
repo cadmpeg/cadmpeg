@@ -55,7 +55,8 @@ fn a_free_spline_becomes_a_wire_between_its_stored_limits() {
             &splines.concat(),
         );
         crate::test_support::with_service_context(|ctx| {
-            let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+            let scan =
+                crate::families::scan::FamilyScan::read(ctx, bytes).expect("complete container");
             let mut refusal = crate::nurbs::LaneRefusals::new();
             let output =
                 crate::families::freeform::try_decode_freeform_surfaces(ctx, &scan, &mut refusal)
