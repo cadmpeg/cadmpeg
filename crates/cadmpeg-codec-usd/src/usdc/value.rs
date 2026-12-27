@@ -38,6 +38,46 @@ const COMPRESSED_REALS: Version = [0, 6, 0];
 const WIDE_ARRAY_SIZE: Version = [0, 7, 0];
 const PAYLOAD_OFFSET: Version = [0, 8, 0];
 
+/// The type numbers of the value representations (spec §9.6) that
+/// [`ValueType::numbered`] does not give, and of the three that the writer
+/// names.
+pub(in crate::usdc) mod ty {
+    use crate::text::value::ValueType;
+
+    pub(in crate::usdc) const BOOL: u8 = ValueType::BOOL.number;
+    pub(in crate::usdc) const STRING: u8 = ValueType::STRING.number;
+    pub(in crate::usdc) const TOKEN: u8 = ValueType::TOKEN.number;
+    pub(in crate::usdc) const DICTIONARY: u8 = 31;
+    pub(in crate::usdc) const TOKEN_LIST_OP: u8 = 32;
+    pub(in crate::usdc) const STRING_LIST_OP: u8 = 33;
+    pub(in crate::usdc) const PATH_LIST_OP: u8 = 34;
+    pub(in crate::usdc) const REFERENCE_LIST_OP: u8 = 35;
+    pub(in crate::usdc) const INT_LIST_OP: u8 = 36;
+    pub(in crate::usdc) const INT64_LIST_OP: u8 = 37;
+    pub(in crate::usdc) const UINT_LIST_OP: u8 = 38;
+    pub(in crate::usdc) const UINT64_LIST_OP: u8 = 39;
+    pub(in crate::usdc) const PATH_VECTOR: u8 = 40;
+    pub(in crate::usdc) const TOKEN_VECTOR: u8 = 41;
+    pub(in crate::usdc) const SPECIFIER: u8 = 42;
+    pub(in crate::usdc) const PERMISSION: u8 = 43;
+    pub(in crate::usdc) const VARIABILITY: u8 = 44;
+    pub(in crate::usdc) const VARIANT_SELECTIONS: u8 = 45;
+    pub(in crate::usdc) const TIME_SAMPLES: u8 = 46;
+    pub(in crate::usdc) const PAYLOAD: u8 = 47;
+    pub(in crate::usdc) const DOUBLE_VECTOR: u8 = 48;
+    pub(in crate::usdc) const LAYER_OFFSET_VECTOR: u8 = 49;
+    pub(in crate::usdc) const STRING_VECTOR: u8 = 50;
+    pub(in crate::usdc) const VALUE_BLOCK: u8 = 51;
+    pub(in crate::usdc) const BOXED_VALUE: u8 = 52;
+    pub(in crate::usdc) const UNREGISTERED_VALUE: u8 = 53;
+    pub(in crate::usdc) const UNREGISTERED_LIST_OP: u8 = 54;
+    pub(in crate::usdc) const PAYLOAD_LIST_OP: u8 = 55;
+    pub(in crate::usdc) const RELOCATES: u8 = 58;
+    pub(in crate::usdc) const SPLINE: u8 = 59;
+    pub(in crate::usdc) const ANIMATION_BLOCK: u8 = 60;
+    pub(in crate::usdc) const DURATION: u8 = 61;
+}
+
 /// The list-operation header bit that makes the list explicit (spec §9.7).
 pub(in crate::usdc) const LIST_EXPLICIT: u8 = 1;
 /// The header bit of each item vector, in stored order (spec §9.7).
@@ -403,7 +443,15 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 _ => {}
             }
         }
-        Ok(Packed { numbers, width })
+        let rows = match kind.shape {
+            Shape::Matrix(rows) => Some(rows),
+            _ => None,
+        };
+        Ok(Packed {
+            numbers,
+            width,
+            rows,
+        })
     }
 
     fn compressed_integers(
@@ -465,7 +513,13 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                     .is_none_or(|reach| *count / 4 <= reach)
             })
             .ok_or_else(|| malformed("a compressed array exceeds the layer"))?;
-        let packed = |numbers: Numbers| Value::Packed(Packed { numbers, width: 1 });
+        let packed = |numbers: Numbers| {
+            Value::Packed(Packed {
+                numbers,
+                width: 1,
+                rows: None,
+            })
+        };
         if compressed_integers {
             return Ok(packed(Numbers::Integers(self.compressed_integers(
                 &mut view,
@@ -587,14 +641,18 @@ impl<'s, 'a> Unpacker<'s, 'a> {
 
     fn list_item(&mut self, view: &mut View<'a>, ty: u8) -> Result<Item, CodecError> {
         Ok(match ty {
-            32 => Item::Value(Value::String(self.token(u64::from(view.req_u32_le()?))?)),
-            33 => Item::Value(Value::String(self.string(u64::from(view.req_u32_le()?))?)),
-            34 => Item::Path(self.path(u64::from(view.req_u32_le()?))?),
-            35 => Item::Reference(self.reference(view, false)?),
-            55 => Item::Reference(self.reference(view, true)?),
-            36 => Item::Value(integer(i128::from(view.req_i32_le()?))),
-            37 => Item::Value(integer(i128::from(view.req_i64_le()?))),
-            38 => Item::Value(integer(i128::from(view.req_u32_le()?))),
+            ty::TOKEN_LIST_OP => {
+                Item::Value(Value::String(self.token(u64::from(view.req_u32_le()?))?))
+            }
+            ty::STRING_LIST_OP => {
+                Item::Value(Value::String(self.string(u64::from(view.req_u32_le()?))?))
+            }
+            ty::PATH_LIST_OP => Item::Path(self.path(u64::from(view.req_u32_le()?))?),
+            ty::REFERENCE_LIST_OP => Item::Reference(self.reference(view, false)?),
+            ty::PAYLOAD_LIST_OP => Item::Reference(self.reference(view, true)?),
+            ty::INT_LIST_OP => Item::Value(integer(i128::from(view.req_i32_le()?))),
+            ty::INT64_LIST_OP => Item::Value(integer(i128::from(view.req_i64_le()?))),
+            ty::UINT_LIST_OP => Item::Value(integer(i128::from(view.req_u32_le()?))),
             _ => Item::Value(integer(i128::from(view.req_u64_le()?))),
         })
     }
@@ -671,16 +729,18 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         }
         let inlined = rep & INLINED_BIT != 0;
         Ok(match ty {
-            31 if inlined => Datum::Dictionary(Dictionary::default()),
-            31 => Datum::Dictionary(self.dictionary(&mut self.at(payload)?)?),
-            32..=39 | 55 => Datum::ListOp(self.list_op(&mut self.at(payload)?, ty)?),
-            40 => Datum::Paths(self.indexed(&mut self.at(payload)?, Self::path)?),
-            41 => Datum::Tokens(self.indexed(&mut self.at(payload)?, Self::token)?),
-            42 => Datum::Specifier(low),
-            43 => Datum::Permission(low),
-            44 if low == LEGACY_CONFIG_VARIABILITY => Datum::Variability(1),
-            44 => Datum::Variability(low),
-            45 => {
+            ty::DICTIONARY if inlined => Datum::Dictionary(Dictionary::default()),
+            ty::DICTIONARY => Datum::Dictionary(self.dictionary(&mut self.at(payload)?)?),
+            ty::TOKEN_LIST_OP..=ty::UINT64_LIST_OP | ty::PAYLOAD_LIST_OP => {
+                Datum::ListOp(self.list_op(&mut self.at(payload)?, ty)?)
+            }
+            ty::PATH_VECTOR => Datum::Paths(self.indexed(&mut self.at(payload)?, Self::path)?),
+            ty::TOKEN_VECTOR => Datum::Tokens(self.indexed(&mut self.at(payload)?, Self::token)?),
+            ty::SPECIFIER => Datum::Specifier(low),
+            ty::PERMISSION => Datum::Permission(low),
+            ty::VARIABILITY if low == LEGACY_CONFIG_VARIABILITY => Datum::Variability(1),
+            ty::VARIABILITY => Datum::Variability(low),
+            ty::VARIANT_SELECTIONS => {
                 let mut view = self.at(payload)?;
                 let count = self.count(&mut view, 8)?;
                 let mut pairs = Vec::new();
@@ -691,9 +751,9 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::Selections(pairs)
             }
-            46 => self.time_samples(&mut self.at(payload)?)?,
-            47 => Datum::Payload(self.reference(&mut self.at(payload)?, true)?),
-            48 => {
+            ty::TIME_SAMPLES => self.time_samples(&mut self.at(payload)?)?,
+            ty::PAYLOAD => Datum::Payload(self.reference(&mut self.at(payload)?, true)?),
+            ty::DOUBLE_VECTOR => {
                 let mut view = self.at(payload)?;
                 let count = self.count(&mut view, 8)?;
                 let mut out = self.ctx.alloc_filled(count, 0.0, "usdc_vector")?;
@@ -702,7 +762,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::Doubles(out)
             }
-            49 => {
+            ty::LAYER_OFFSET_VECTOR => {
                 let mut view = self.at(payload)?;
                 let count = self.count(&mut view, 16)?;
                 let mut out = self.ctx.alloc_filled(count, (0.0, 1.0), "usdc_vector")?;
@@ -711,10 +771,12 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::LayerOffsets(out)
             }
-            50 => Datum::Strings(self.indexed(&mut self.at(payload)?, Self::string)?),
-            51 => Datum::Block,
-            52 | 53 => self.boxed_value(&mut self.at(payload)?)?,
-            58 => {
+            ty::STRING_VECTOR => {
+                Datum::Strings(self.indexed(&mut self.at(payload)?, Self::string)?)
+            }
+            ty::VALUE_BLOCK => Datum::Block,
+            ty::BOXED_VALUE | ty::UNREGISTERED_VALUE => self.boxed_value(&mut self.at(payload)?)?,
+            ty::RELOCATES => {
                 let mut view = self.at(payload)?;
                 let count = self.count(&mut view, 8)?;
                 let mut pairs = Vec::new();
@@ -725,10 +787,10 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::Relocates(pairs)
             }
-            60 => Datum::AnimationBlock,
-            54 => Datum::Unread("unregistered list operation"),
-            59 => Datum::Unread("spline"),
-            61 => Datum::Unread("duration"),
+            ty::ANIMATION_BLOCK => Datum::AnimationBlock,
+            ty::UNREGISTERED_LIST_OP => Datum::Unread("unregistered list operation"),
+            ty::SPLINE => Datum::Unread("spline"),
+            ty::DURATION => Datum::Unread("duration"),
             _ => Datum::Unread("unknown value type"),
         })
     }

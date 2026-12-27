@@ -76,3 +76,15 @@ fn a_property_of_another_applied_schema_in_the_namespace_is_carried() {
         },
     );
 }
+
+#[test]
+fn an_array_is_no_single_value() {
+    with_layer(
+        &prim_layer("float[] physxLimit:transX:stiffness = [5, 6]"),
+        |stage, issues| {
+            let prim = &stage.prims[0];
+            assert_eq!(read(stage, prim, "PhysxLimitAPI:transX", None, issues), []);
+            assert_eq!(issues.malformed.len(), 1);
+        },
+    );
+}

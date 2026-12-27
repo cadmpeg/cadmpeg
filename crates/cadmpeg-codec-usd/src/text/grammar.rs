@@ -1710,6 +1710,13 @@ impl ItemShape {
             Self::Matrix(rows, columns) => rows * columns,
         }
     }
+
+    const fn rows(self) -> Option<usize> {
+        match self {
+            Self::Matrix(rows, _) => Some(rows),
+            _ => None,
+        }
+    }
 }
 
 fn packable(value: &Value) -> Option<(ItemShape, Vec<Number>)> {
@@ -1804,6 +1811,6 @@ impl Packer {
         let Some(shape) = self.shape else {
             return Value::List(Vec::new());
         };
-        Value::Packed(self.numbers.finish(shape.width()))
+        Value::Packed(self.numbers.finish(shape.width(), shape.rows()))
     }
 }

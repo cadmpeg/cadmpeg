@@ -198,6 +198,24 @@ fn a_primvar_with_a_wrong_element_size_or_count_is_dropped() {
 }
 
 #[test]
+fn face_varying_values_follow_the_stored_indices_of_a_mesh_whose_last_face_is_cut_off() {
+    let normals = "normal3f[] primvars:normals = [(0, 0, 1), (1, 0, 0), (0, 1, 0), (0, 0, 1)] (\ninterpolation = \"faceVarying\"\n)";
+    with_mesh(
+        &format!(
+            "int[] faceVertexCounts = [3, 3]\nint[] faceVertexIndices = [0, 1, 2, 0]\n{normals}"
+        ),
+        |mesh| {
+            assert_eq!(mesh.rejected_faces, 1);
+            assert!(!mesh.dropped_normals);
+            assert_eq!(
+                mesh.normals,
+                Normals::Corner(vec![[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+            );
+        },
+    );
+}
+
+#[test]
 fn the_display_color_of_a_prim_that_is_no_mesh_follows_its_indices() {
     let colors = "color3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0)]";
     let green = Some([0.0, 1.0, 0.0, 1.0]);
@@ -207,6 +225,10 @@ fn the_display_color_of_a_prim_that_is_no_mesh_follows_its_indices() {
             (green, false),
         ),
         (colors.to_owned(), (None, true)),
+        (
+            "color3f[] primvars:displayColor = []".to_owned(),
+            (None, false),
+        ),
         (format!("{colors} (\nelementSize = 2\n)"), (None, true)),
         (
             "color3f[] primvars:displayColor = [(0, 1, 0)] (\ninterpolation = \"vertex\"\n)"

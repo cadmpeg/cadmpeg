@@ -326,7 +326,7 @@ fn a_connection_that_a_stronger_site_deletes_or_puts_first_changes_the_source() 
 }
 
 #[test]
-fn a_selection_that_does_not_settle_is_tallied() {
+fn a_chain_of_selections_settles() {
     let mut text = String::from("#usda 1.0\ndef \"A\" (\n    variants = {\n        string s0 = \"on\"\n    }\n    variantSets = [");
     text.push_str("\"s0\", \"s1\", \"s2\", \"s3\", \"s4\", \"s5\", \"s6\"]\n)\n{\n");
     for set in 0..6 {
@@ -339,7 +339,8 @@ fn a_selection_that_does_not_settle_is_tallied() {
     }
     text.push_str("    variantSet \"s6\" = {\n        \"on\" {\n            def \"Last\" {\n            }\n        }\n    }\n}\n");
     with_stage(&text, |stage| {
-        assert!(stage.find("/A/Last").is_some() || stage.tally.unselected_variants > 0);
+        assert!(stage.find("/A/Last").is_some());
+        assert_eq!(stage.tally.unselected_variants, 0);
     });
 }
 
@@ -351,4 +352,18 @@ fn an_instance_key_holds_the_strongest_choice_of_each_variant_set() {
         assert!(key("/I1").is_some());
         assert_ne!(key("/I1"), key("/I2"));
     });
+}
+
+#[test]
+fn selections_that_swing_are_tallied() {
+    let class = "class \"R\" (\n    variants = {\n        string T = \"a\"\n    }\n    variantSets = \"T\"\n)\n{\n    variantSet \"T\" = {\n        \"a\" (\n            variants = {\n                string S = \"x\"\n            }\n        ) {\n        }\n        \"b\" {\n        }\n    }\n}\n";
+    // The choice of `S` goes away with the variant `a` that makes it.
+    let swings = "def \"A\" (\n    references = </R>\n    variantSets = \"S\"\n)\n{\n    variantSet \"S\" = {\n        \"x\" (\n            variants = {\n                string T = \"b\"\n            }\n        ) {\n        }\n    }\n}\n";
+    let [alone, both] = ["", swings].map(|prim| {
+        with_stage(&format!("#usda 1.0\n{class}{prim}"), |stage| {
+            stage.tally.unselected_variants
+        })
+    });
+    assert_eq!(alone, 1);
+    assert!(both > alone, "{both}");
 }

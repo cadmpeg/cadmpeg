@@ -77,7 +77,14 @@ fn read_attribute<T>(
     taken
 }
 
-/// The one value of attribute `name`, which is no array.
+/// The one value of `value`, which is no array.
+pub(crate) fn one<T: Clone>(value: &Typed, components: fn(&Typed) -> Option<&[T]>) -> Option<T> {
+    match components(value) {
+        Some([one]) if !value.array => Some(one.clone()),
+        _ => None,
+    }
+}
+
 fn scalar<T: Clone>(
     prim: &Prim<'_>,
     name: &str,
@@ -85,12 +92,7 @@ fn scalar<T: Clone>(
     expected: &str,
     components: fn(&Typed) -> Option<&[T]>,
 ) -> Option<T> {
-    read_attribute(prim, name, issues, expected, |value| {
-        match components(value) {
-            Some([one]) if !value.array => Some(one.clone()),
-            _ => None,
-        }
-    })
+    read_attribute(prim, name, issues, expected, |value| one(value, components))
 }
 
 pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
@@ -133,6 +135,10 @@ pub(crate) fn integer_tuples(
 
 pub(crate) fn boolean(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<bool> {
     scalar(prim, name, issues, "expected one bool", Typed::bools)
+}
+
+pub(crate) fn real(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
+    scalar(prim, name, issues, "expected one real", Typed::reals)
 }
 
 pub(crate) fn reals(

@@ -69,16 +69,15 @@ enum Interpolation {
 struct Elements {
     points: usize,
     faces: usize,
-    /// `None` when the count is above the address space.
-    corners: Option<usize>,
+    corners: usize,
 }
 
 impl Elements {
-    const fn count(&self, interpolation: Interpolation) -> Option<usize> {
+    const fn count(&self, interpolation: Interpolation) -> usize {
         match interpolation {
-            Interpolation::Constant => Some(1),
-            Interpolation::Uniform => Some(self.faces),
-            Interpolation::Vertex => Some(self.points),
+            Interpolation::Constant => 1,
+            Interpolation::Uniform => self.faces,
+            Interpolation::Vertex => self.points,
             Interpolation::FaceVarying => self.corners,
         }
     }
@@ -99,14 +98,15 @@ struct Primvar<const N: usize> {
 }
 
 impl<const N: usize> Primvar<N> {
-    /// The primvar `name`, or `None` when it has no value. A primvar whose
+    /// The primvar `name`, or `None` when it has no value, as an empty array
+    /// with no indices has. A primvar whose
     /// values are not one finite tuple for each of the `expected` elements
     /// is an error.
     fn read(
         prim: &Prim<'_>,
         name: &str,
         unauthored: Interpolation,
-        expected: impl FnOnce(Interpolation) -> Option<usize>,
+        expected: impl FnOnce(Interpolation) -> usize,
         issues: &mut Issues,
     ) -> Result<Option<Self>, ()> {
         let stated = |name: &str| !matches!(prim.resolve(name), None | Some(Resolved::Blocked));
@@ -126,7 +126,11 @@ impl<const N: usize> Primvar<N> {
             return Err(());
         }
         let indices = format!("{name}:indices");
-        if stated(&indices) {
+        if !stated(&indices) {
+            if values.is_empty() {
+                return Ok(None);
+            }
+        } else {
             values = integers(prim, &indices, issues)
                 .ok_or(())?
                 .iter()
@@ -146,7 +150,7 @@ impl<const N: usize> Primvar<N> {
             }
         };
         let finite = values.iter().flatten().all(|value| value.is_finite());
-        (finite && Some(values.len()) == expected(interpolation))
+        (finite && values.len() == expected(interpolation))
             .then_some(Some(Self {
                 interpolation,
                 values,
@@ -278,10 +282,7 @@ pub(crate) fn read(
     let elements = Elements {
         points: points.len(),
         faces: counts.len(),
-        corners: counts
-            .iter()
-            .filter_map(|count| index(*count))
-            .try_fold(0, usize::checked_add),
+        corners: indices.len(),
     };
     let (normals, dropped_normals) = match normals(prim, &elements, issues) {
         Ok(None) => (Normals::None, false),
@@ -426,13 +427,13 @@ struct DisplayColor {
 impl DisplayColor {
     fn read(
         prim: &Prim<'_>,
-        expected: impl Fn(Interpolation) -> Option<usize>,
+        expected: impl Fn(Interpolation) -> usize,
         issues: &mut Issues,
     ) -> Self {
         fn primvar<const N: usize>(
             prim: &Prim<'_>,
             name: &str,
-            expected: impl Fn(Interpolation) -> Option<usize>,
+            expected: impl Fn(Interpolation) -> usize,
             issues: &mut Issues,
             dropped: &mut Vec<String>,
         ) -> Option<Primvar<N>> {
@@ -523,7 +524,7 @@ fn mesh_colors(
 /// The display color of a prim that is no mesh, which holds one color, and
 /// whether a stated color or opacity was dropped.
 pub(crate) fn display_color(prim: &Prim<'_>, issues: &mut Issues) -> (Option<[f64; 4]>, bool) {
-    let display = DisplayColor::read(prim, |_| Some(1), issues);
+    let display = DisplayColor::read(prim, |_| 1, issues);
     (display.constant(), !display.dropped.is_empty())
 }
 

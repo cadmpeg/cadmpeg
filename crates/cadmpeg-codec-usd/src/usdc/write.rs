@@ -15,7 +15,10 @@ type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::
 use cadmpeg_core::CodecError;
 
 use super::join_path;
-use super::sections::{ATTRIBUTE, PRIM, PSEUDO_ROOT, RELATIONSHIP, VARIANT, VARIANT_SET};
+use super::sections::{
+    ATTRIBUTE, FIELD_RUN_END, PRIM, PSEUDO_ROOT, RELATIONSHIP, VARIANT, VARIANT_SET,
+};
+use super::value::ty;
 use crate::text::grammar::DOCUMENTATION_KEY;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryValue, Layer, ListOp,
@@ -23,14 +26,13 @@ use crate::text::syntax::{
     RelationshipField, RelationshipSpec, Specifier, Value, Variability,
 };
 use crate::text::value::ValueType;
-use values::{rep, ty, ListItem};
+use values::{rep, ListItem};
 
 pub(crate) const VERSION: [u8; 3] = [0, 8, 0];
 const IDENTIFIER: &[u8; 8] = b"PXR-USDC";
 const HEADER_LEN: usize = 88;
 const TOC_OFFSET: usize = 16;
 const EMPTY_PATH: u32 = 1;
-const RUN_END: u32 = u32::MAX;
 
 pub(super) fn unsupported(what: &str) -> CodecError {
     CodecError::NotImplemented(format!("{what} has no USDC 0.8.0 form in this writer"))
@@ -211,7 +213,7 @@ impl Crate {
         }
         let set = table_index(self.field_sets.len())?;
         self.field_sets.extend_from_slice(&run);
-        self.field_sets.push(RUN_END);
+        self.field_sets.push(FIELD_RUN_END);
         self.field_set_index.insert(run, set);
         Ok(set)
     }
@@ -817,14 +819,17 @@ fn array_type(packed: &Packed) -> Option<&'static str> {
         _ => None,
     };
     let scalar = integers.map_or(Some("double"), |integers| integer_type(integers))?;
-    Some(match (packed.width, scalar) {
-        (1, scalar) => scalar,
-        (2, "int") => "int2",
-        (3, "int") => "int3",
-        (4, "int") => "int4",
-        (2, "double") => "double2",
-        (3, "double") => "double3",
-        (4, "double") => "double4",
+    Some(match (packed.rows, packed.width, scalar) {
+        (Some(2), 4, _) => "matrix2d",
+        (Some(3), 9, _) => "matrix3d",
+        (Some(4), 16, _) => "matrix4d",
+        (None, 1, scalar) => scalar,
+        (None, 2, "int") => "int2",
+        (None, 3, "int") => "int3",
+        (None, 4, "int") => "int4",
+        (None, 2, "double") => "double2",
+        (None, 3, "double") => "double3",
+        (None, 4, "double") => "double4",
         _ => return None,
     })
 }
@@ -873,7 +878,10 @@ pub(crate) fn write(layer: &Layer) -> Result<(Vec<u8>, Vec<String>), CodecError>
 pub(crate) fn compress_indices(stored: &mut [crate::text::syntax::Value]) {
     use crate::text::syntax::{Numbers, Packed, Value};
     for value in stored {
-        let Value::Packed(Packed { width: 1, numbers }) = value else {
+        let Value::Packed(Packed {
+            width: 1, numbers, ..
+        }) = value
+        else {
             continue;
         };
         let Numbers::DirectU32(values) = numbers else {

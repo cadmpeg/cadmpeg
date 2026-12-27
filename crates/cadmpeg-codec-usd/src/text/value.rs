@@ -90,7 +90,7 @@ const VALUE_TYPES: [ValueType; 32] = {
     use Component as C;
     use Shape::{Matrix, Quaternion, Scalar, Vector};
     [
-        value_type(1, "bool", C::Bool, Scalar),
+        ValueType::BOOL,
         value_type(2, "uchar", C::U8, Scalar),
         value_type(3, "int", C::I32, Scalar),
         value_type(4, "uint", C::U32, Scalar),
@@ -99,8 +99,8 @@ const VALUE_TYPES: [ValueType; 32] = {
         value_type(7, "half", C::F16, Scalar),
         value_type(8, "float", C::F32, Scalar),
         value_type(9, "double", C::F64, Scalar),
-        value_type(10, "string", C::String, Scalar),
-        value_type(11, "token", C::Token, Scalar),
+        ValueType::STRING,
+        ValueType::TOKEN,
         value_type(12, "asset", C::Asset, Scalar),
         value_type(13, "matrix2d", C::F64, Matrix(2)),
         value_type(14, "matrix3d", C::F64, Matrix(3)),
@@ -138,6 +138,10 @@ const ROLES: [(&str, usize); 7] = [
 ];
 
 impl ValueType {
+    pub(crate) const BOOL: Self = value_type(1, "bool", Component::Bool, Shape::Scalar);
+    pub(crate) const STRING: Self = value_type(10, "string", Component::String, Shape::Scalar);
+    pub(crate) const TOKEN: Self = value_type(11, "token", Component::Token, Shape::Scalar);
+
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let name = if name == "frame4d" { "matrix4d" } else { name };
         if let Some(found) = VALUE_TYPES.iter().find(|ty| ty.name == name) {
@@ -318,12 +322,12 @@ impl Builder {
                     let float = i64::try_from(*value)
                         .ok()
                         .and_then(cadmpeg_core::convert::f64_from_i64);
-                    match (float, self.component) {
+                    match (float, &self.components) {
                         (Some(float), _) => self.push(&number(float, Some(*value)))?,
-                        (None, component) if component.is_real() => {
-                            return Err(TypeError::Range);
+                        (None, Components::Integers(_)) => {
+                            self.push(&number(0.0, Some(*value)))?;
                         }
-                        (None, _) => self.push(&number(0.0, Some(*value)))?,
+                        (None, _) => return Err(TypeError::Range),
                     }
                 }
             }

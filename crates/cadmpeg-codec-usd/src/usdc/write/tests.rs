@@ -187,13 +187,15 @@ fn written(text: &str) -> (Vec<u8>, Vec<String>) {
 
 #[test]
 fn numeric_list_metadata_is_written_with_its_values() {
-    use crate::text::syntax::MetaValue;
+    use crate::text::syntax::{MetaValue, Value};
     use crate::text::value::typed;
     for (list, type_name) in [
         ("[1, -2, 3]", "int"),
         ("[1, 3000000000]", "int64"),
         ("[0.5, 2]", "double"),
         ("[(1, 2), (3, 4.5)]", "double2"),
+        ("[(1, 2, 3, 4)]", "int4"),
+        ("[((1, 2), (3, 4.5))]", "matrix2d"),
     ] {
         let text = format!("#usda 1.0\ndef Xform \"A\" (\n    sizes = {list}\n)\n{{\n}}\n");
         let (bytes, left_out) = written(&text);
@@ -209,7 +211,10 @@ fn numeric_list_metadata_is_written_with_its_values() {
             let MetaValue::Value(value) = &layer.prims[0].metadata[0].value else {
                 panic!("{:?}", layer.prims[0].metadata);
             };
-            typed(value, type_name, true).expect("typed")
+            let Value::Packed(packed) = value else {
+                panic!("{value:?}");
+            };
+            (packed.rows, typed(value, type_name, true).expect("typed"))
         });
         assert_eq!(expected, read, "{list}");
     }
@@ -224,7 +229,8 @@ fn a_metadata_list_with_no_written_form_is_left_out() {
 
 #[test]
 fn sample_times_in_a_double_array_read_as_a_double_vector_does() {
-    use super::values::{rep, ty};
+    use super::values::rep;
+    use crate::usdc::value::ty;
     const DOUBLE: u8 = 9;
     let text = "#usda 1.0\ndef Xform \"A\"\n{\n    double size.timeSamples = {\n        1: 2,\n        3: 5,\n    }\n}\n";
     let (mut bytes, _) = written(text);

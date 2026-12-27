@@ -12,36 +12,13 @@ use crate::text::value::{
 };
 use crate::usdc::integers::Width;
 use crate::usdc::value::{
-    ARRAY_BIT, COMPRESSED_BIT, INLINED_BIT, LIST_EXPLICIT, LIST_VECTORS, MIN_COMPRESSED_ARRAY,
+    ty, ARRAY_BIT, COMPRESSED_BIT, INLINED_BIT, LIST_EXPLICIT, LIST_VECTORS, MIN_COMPRESSED_ARRAY,
     TYPE_SHIFT,
 };
 
 // resource-cap: MAX_REAL_TABLE = N
 const MAX_REAL_TABLE: usize = 1024;
 const REAL_TABLE_RATIO: usize = 4;
-
-/// Value types of the representations this writer builds (spec §9.6).
-pub(super) mod ty {
-    pub(in crate::usdc) const BOOL: u8 = 1;
-    pub(in crate::usdc) const STRING: u8 = 10;
-    pub(in crate::usdc) const TOKEN: u8 = 11;
-    pub(in crate::usdc) const DICTIONARY: u8 = 31;
-    pub(in crate::usdc) const TOKEN_LIST_OP: u8 = 32;
-    pub(in crate::usdc) const STRING_LIST_OP: u8 = 33;
-    pub(in crate::usdc) const PATH_LIST_OP: u8 = 34;
-    pub(in crate::usdc) const REFERENCE_LIST_OP: u8 = 35;
-    pub(in crate::usdc) const TOKEN_VECTOR: u8 = 41;
-    pub(in crate::usdc) const SPECIFIER: u8 = 42;
-    pub(in crate::usdc) const PERMISSION: u8 = 43;
-    pub(in crate::usdc) const VARIABILITY: u8 = 44;
-    pub(in crate::usdc) const VARIANT_SELECTIONS: u8 = 45;
-    pub(in crate::usdc) const TIME_SAMPLES: u8 = 46;
-    pub(in crate::usdc) const DOUBLE_VECTOR: u8 = 48;
-    pub(in crate::usdc) const LAYER_OFFSET_VECTOR: u8 = 49;
-    pub(in crate::usdc) const STRING_VECTOR: u8 = 50;
-    pub(in crate::usdc) const VALUE_BLOCK: u8 = 51;
-    pub(in crate::usdc) const PAYLOAD_LIST_OP: u8 = 55;
-}
 
 pub(in crate::usdc) fn rep(ty: u8, payload: u64, array: bool, inlined: bool) -> u64 {
     let mut out = (u64::from(ty) << TYPE_SHIFT) | payload;

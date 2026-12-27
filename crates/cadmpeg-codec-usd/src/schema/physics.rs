@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::schema::physx::Freedom;
-use crate::schema::{boolean, token, vector, Issues};
+use crate::schema::{boolean, real, token, vector, Issues};
 use crate::stage::Prim;
 
 /// The joint prim types (spec §16.4).
@@ -80,7 +80,7 @@ impl Limit {
         unread: &mut Vec<String>,
     ) -> Self {
         let mut end = |name: &str| {
-            let value = number(prim, name, issues)?;
+            let value = real(prim, name, issues)?;
             if value.is_nan() {
                 unread.push(format!("{name} (NaN)"));
                 return None;
@@ -150,10 +150,6 @@ const COUPLING_PROPERTIES: &[&str] = &[
     "physics:hinge",
     "physics:prismatic",
 ];
-
-fn number(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
-    vector(prim, name, 1, issues)?.first().copied()
-}
 
 /// Reads a tuple that must be `valid`, and reports one that is not.
 fn checked<const N: usize>(
@@ -242,11 +238,11 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
                 &mut unread,
             )
             .unwrap_or(false),
-            target_position: number(prim, &name("targetPosition"), issues),
-            target_velocity: number(prim, &name("targetVelocity"), issues),
-            stiffness: number(prim, &name("stiffness"), issues),
-            damping: number(prim, &name("damping"), issues),
-            max_force: number(prim, &name("maxForce"), issues)
+            target_position: real(prim, &name("targetPosition"), issues),
+            target_velocity: real(prim, &name("targetVelocity"), issues),
+            stiffness: real(prim, &name("stiffness"), issues),
+            damping: real(prim, &name("damping"), issues),
+            max_force: real(prim, &name("maxForce"), issues)
                 .filter(|value| *value != f64::INFINITY),
         });
     }
@@ -338,7 +334,7 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         ]
         .into_iter()
         .filter(|name| prim.property_names().contains(name))
-        .filter_map(|name| number(prim, name, issues).map(|value| (name.to_owned(), value)))
+        .filter_map(|name| real(prim, name, issues).map(|value| (name.to_owned(), value)))
         .filter(|(_, value)| value.is_finite())
         .collect(),
         bool_options: [

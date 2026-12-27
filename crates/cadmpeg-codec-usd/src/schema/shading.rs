@@ -243,11 +243,11 @@ pub(crate) fn material(stage: &Stage<'_>, path: &str, issues: &mut Issues) -> Bo
     };
     let mut found: Vec<(&Prim<'_>, Identified)> = Vec::new();
     for output in SURFACE_OUTPUTS {
-        let Some(source) = material.connections(output).into_iter().next() else {
-            continue;
-        };
-        let Some((shader, _)) = stage.find_property(&source) else {
-            continue;
+        let shader = match source(stage, material, output) {
+            Source::Output { shader, .. } => shader,
+            // A shader prim that states no type.
+            Source::Property(owner, _) if owner.path != material.path => owner,
+            _ => continue,
         };
         if let Some(identified) = shader_id(shader, issues) {
             if !found.iter().any(|(_, known)| known.id == identified.id) {

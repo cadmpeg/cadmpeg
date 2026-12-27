@@ -14,8 +14,9 @@ mod table;
 use std::collections::BTreeSet;
 
 use crate::schema::physics::JointType;
-use crate::schema::{attribute, Issues};
+use crate::schema::{attribute, one, Issues};
 use crate::stage::{Prim, Stage};
+use crate::text::value::Typed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holder {
@@ -357,26 +358,19 @@ pub(crate) fn read(
             Some(Dim::NONE)
         };
         let read = match spec.value {
-            Value::Bool => value
-                .bools()
-                .and_then(|values| values.first().copied())
-                .map(Read::Bool),
-            Value::Integer => value
-                .integers()
-                .and_then(|values| values.first().copied())
+            Value::Bool => one(&value, Typed::bools).map(Read::Bool),
+            Value::Integer => one(&value, Typed::integers)
                 .and_then(|value| i64::try_from(value).ok())
                 .map(Read::Integer),
             Value::Real => value
                 .numbers()
+                .filter(|values| !value.array && values.len() == 1)
                 .and_then(|values| values.first().copied())
                 .and_then(|number| unit.map(|dim| Read::Real(number, dim))),
             Value::Reals => value
                 .numbers()
                 .and_then(|values| unit.map(|dim| Read::Reals(values, dim))),
-            Value::Token => value
-                .texts()
-                .and_then(|values| values.first().cloned())
-                .map(Read::Token),
+            Value::Token => one(&value, Typed::texts).map(Read::Token),
             Value::Tokens => value.texts().map(|values| Read::Tokens(values.to_vec())),
             Value::Targets => None,
         };

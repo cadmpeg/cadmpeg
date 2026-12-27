@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `UsdGeom` intrinsic primitives (spec §11.5), in scene units.
 
-use crate::schema::{token, vector, Issues};
+use crate::schema::{real, token, Issues};
 use crate::stage::Prim;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,19 +50,16 @@ fn axis(prim: &Prim<'_>, issues: &mut Issues) -> Result<Axis, String> {
 
 pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Primitive, String> {
     let type_name = prim.type_name().unwrap_or_default();
-    let mut size = |name: &str, unauthored: f64| {
-        vector(prim, name, 1, issues)
-            .and_then(|values| values.first().copied())
-            .unwrap_or(unauthored)
-    };
-    let (primitive, dimensions) = match type_name {
+    let mut size = |name: &str, unauthored: f64| real(prim, name, issues).unwrap_or(unauthored);
+    let positive = |value: f64| value.is_finite() && value > 0.0;
+    let (primitive, valid) = match type_name {
         "Cube" => {
             let size = size("size", 2.0);
-            (Primitive::Cube { size }, vec![size])
+            (Primitive::Cube { size }, positive(size))
         }
         "Sphere" => {
             let radius = size("radius", 1.0);
-            (Primitive::Sphere { radius }, vec![radius])
+            (Primitive::Sphere { radius }, positive(radius))
         }
         "Plane" => {
             let (width, length) = (size("width", 2.0), size("length", 2.0));
@@ -72,7 +69,7 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Primitive, St
                 length,
                 axis,
             };
-            (plane, vec![width, length])
+            (plane, positive(width) && positive(length))
         }
         "Cylinder" | "Cone" | "Cylinder_1" => {
             let (bottom, top) = match type_name {
@@ -88,9 +85,9 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Primitive, St
                 height,
                 axis,
             };
-            let least = bottom.min(top);
-            let least = if least == 0.0 { 1.0 } else { least };
-            (frustum, vec![least, bottom + top, height])
+            // One radius can be zero, which is an apex.
+            let radii = bottom >= 0.0 && top >= 0.0 && positive(bottom + top);
+            (frustum, radii && positive(height))
         }
         "Capsule" | "Capsule_1" => {
             let (bottom, top) = if type_name == "Capsule" {
@@ -106,14 +103,14 @@ pub(crate) fn read(prim: &Prim<'_>, issues: &mut Issues) -> Result<Primitive, St
                 height,
                 axis,
             };
-            (capsule, vec![bottom, top, height])
+            (
+                capsule,
+                positive(bottom) && positive(top) && positive(height),
+            )
         }
         _ => return Err(format!("{type_name} is not an intrinsic primitive")),
     };
-    if dimensions
-        .iter()
-        .all(|value| value.is_finite() && *value > 0.0)
-    {
+    if valid {
         Ok(primitive)
     } else {
         Err(format!("a {type_name} dimension is not a positive number"))
