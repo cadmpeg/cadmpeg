@@ -31,15 +31,14 @@ fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
         source_carriers.admit_surface(
             ctx,
             &mut ir,
-            Surface {
-                id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
-                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            Surface::new(
+                SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
+                SurfaceGeometry::Solved(crate::test_support::plane_geometry(
                     [1.0, 0.0, 0.0],
                     [1.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0],
                 )),
-                source_object: None,
-            },
+            ),
         )
     })
     .expect("surface admission");
@@ -255,10 +254,9 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         }],
     ));
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#11".to_string()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("creo:visibgeom:curve#11".to_string()).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(2.0, 3.0, 4.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -267,8 +265,7 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             )
             .expect("valid CircleCurve fixture"),
         )),
-        source_object: None,
-    });
+    ));
 
     let transferred = crate::decode::with_service_context(|ctx| {
         transfer_topology_bound_planes(
@@ -308,15 +305,14 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         carriers.admit_surface(
             ctx,
             &mut ir,
-            Surface {
-                id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 5),
-                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            Surface::new(
+                SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 5),
+                SurfaceGeometry::Solved(crate::test_support::plane_geometry(
                     [0.0, 0.0, 9.0],
                     [0.0, 0.0, 1.0],
                     [1.0, 0.0, 0.0],
                 )),
-                source_object: None,
-            },
+            ),
         )?;
         transfer_topology_bound_planes(
             ctx,
@@ -353,6 +349,18 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         .expect("valid source object identity"),
         0
     );
+}
+
+#[test]
+fn a_stored_plane_stays_beside_a_vertex_within_the_stored_sample_precision() {
+    use crate::decode::analytic::carriers::stored_plane_contradicts_boundary as contradicts;
+    let stored = PlaneEquation {
+        origin: [0.0, 0.0, 2.0],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let triangle = |height| [[0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 1.0, height]];
+    assert!(!contradicts(stored, &triangle(2.0 + 5.0e-6), &[], &[]));
+    assert!(contradicts(stored, &triangle(2.0 + 5.0e-5), &[], &[]));
 }
 
 #[test]
@@ -395,10 +403,9 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
         (11, Point3::new(0.0, 0.0, 4.0), Vector3::new(1.0, 0.0, 0.0)),
         (12, Point3::new(0.0, 2.0, 4.0), Vector3::new(0.0, 1.0, 0.0)),
     ] {
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: nurbs_curve(
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+            nurbs_curve(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![
@@ -411,8 +418,7 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
                 ],
                 None,
             ),
-            source_object: None,
-        });
+        ));
     }
 
     assert_eq!(

@@ -6,12 +6,14 @@ use super::names::configuration;
 use super::sketch_edges::{
     nurbs_edge_trim_range, project_edge, project_endpoint_constraints, EndpointConstraintSource,
 };
+use crate::brep::xt_host::{is_kernel_transmit_header, kernel_snapshot_kind};
 use crate::container::ContainerScan;
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
 };
 use crate::loss::SldprtLossCode;
+use crate::sole::sole;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -286,40 +288,6 @@ pub(crate) fn sketches(
         }
     }
     Ok(projected)
-}
-
-fn is_kernel_transmit_header(description: &str) -> bool {
-    description.starts_with(": TRANSMIT FILE")
-}
-
-fn is_numeric_kernel_schema(schema: &str) -> bool {
-    schema
-        .strip_prefix("SCH_")
-        .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
-}
-
-pub(crate) fn kernel_snapshot_kind(
-    header: &crate::parasolid::StreamHeader,
-    bodies: &[cadmpeg_ir::topology::Body],
-    synthetic_body_grouping: bool,
-) -> Option<cadmpeg_ir::topology::BodyKind> {
-    if !is_kernel_transmit_header(&header.description) || synthetic_body_grouping {
-        return None;
-    }
-    if bodies
-        .iter()
-        .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
-    {
-        Some(cadmpeg_ir::topology::BodyKind::Solid)
-    } else if is_numeric_kernel_schema(header.schema.value())
-        && bodies
-            .iter()
-            .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
-    {
-        Some(cadmpeg_ir::topology::BodyKind::Sheet)
-    } else {
-        None
-    }
 }
 
 fn profile_stream_sketch_id(
@@ -763,16 +731,14 @@ fn orient_closed_profile_by_topology(profile: &mut [SketchEntityUse], entities: 
         let [start, end] = current.endpoint_refs.as_slice() else {
             return;
         };
-        let mut shared = current
-            .endpoint_refs
-            .iter()
-            .filter(|endpoint| next.endpoint_refs.contains(endpoint));
-        let Some(first) = shared.next() else {
+        let Some(first) = sole(
+            current
+                .endpoint_refs
+                .iter()
+                .filter(|endpoint| next.endpoint_refs.contains(endpoint)),
+        ) else {
             return;
         };
-        if shared.next().is_some() {
-            return;
-        }
         orientations.push(if first == end {
             false
         } else if first == start {
@@ -868,9 +834,9 @@ mod projected_brep_output_tests {
         let surface_id = mint::<SurfaceId>("test:model:surface#plane");
         let point_id = mint::<PointId>("test:model:point#free");
         crate::brep::site::Brep {
-            surfaces: vec![Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            surfaces: vec![Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -878,23 +844,18 @@ mod projected_brep_output_tests {
                     )
                     .expect("plane frame"),
                 )),
-                source_object: None,
-            }],
-            faces: vec![Face {
-                id: mint::<FaceId>("test:model:face#plane"),
-                shell: mint::<ShellId>("test:model:shell#one"),
-                surface: surface_id,
-                sense: Sense::Forward,
-                loops: FaceLoops::unspecified(Vec::new()),
-                name: None,
-                color: None,
-                tolerance: None,
-            }],
-            vertices: vec![Vertex {
-                id: mint::<VertexId>("test:model:vertex#free"),
-                point: point_id.clone(),
-                tolerance: None,
-            }],
+            )],
+            faces: vec![Face::new(
+                mint::<FaceId>("test:model:face#plane"),
+                mint::<ShellId>("test:model:shell#one"),
+                surface_id,
+                Sense::Forward,
+                FaceLoops::unspecified(Vec::new()),
+            )],
+            vertices: vec![Vertex::new(
+                mint::<VertexId>("test:model:vertex#free"),
+                point_id.clone(),
+            )],
             points: vec![Point::new(
                 point_id,
                 cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
@@ -914,19 +875,17 @@ mod projected_brep_output_tests {
 
         let mut brep = point_brep();
         for ordinal in 1..32 {
-            brep.vertices.push(Vertex {
-                id: VertexId::mint(format!("test:model:vertex#{ordinal}")).unwrap(),
-                point: brep.points[0].id.clone(),
-                tolerance: None,
-            });
+            brep.vertices.push(Vertex::new(
+                VertexId::mint(format!("test:model:vertex#{ordinal}")).unwrap(),
+                brep.points[0].id.clone(),
+            ));
         }
         brep.vertices.insert(
             1,
-            Vertex {
-                id: mint::<VertexId>("test:model:vertex#missing"),
-                point: mint::<PointId>("test:model:point#missing"),
-                tolerance: None,
-            },
+            Vertex::new(
+                mint::<VertexId>("test:model:vertex#missing"),
+                mint::<PointId>("test:model:point#missing"),
+            ),
         );
         let mut second_face = brep.faces[0].clone();
         second_face.id = mint::<FaceId>("test:model:face#second");

@@ -11,8 +11,7 @@ use cadmpeg_ir::design::ops::swept::{
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SolidOutput, Targets, Thickness,
-    ThinWall, WallSide,
+    BodyForm, Boolean, BooleanOp, ProfileRef, SolidOutput, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
@@ -27,11 +26,14 @@ use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{sketch_chain, Out, Reader};
 use crate::carchive::reader::WalkedSweepCurve;
-use crate::classification::{classify, makes_curve, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::records::{classify, makes_curve};
 use crate::resolved_features::lofts::MIN_SECTIONS;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 pub(super) enum SourceBoolean {
     NewBody,
@@ -160,8 +162,9 @@ impl Reader<'_> {
             boolean: if sheet {
                 Some(Boolean::NewBody)
             } else {
-                self.boolean(op, adds)
+                self.boolean(op, adds, BOOLEAN_FIELD)
             },
+            ..SolidOutput::new()
         }
     }
 
@@ -188,14 +191,20 @@ impl Reader<'_> {
         }
     }
 
-    fn boolean(&mut self, op: Option<&BooleanOp>, adds: bool) -> Option<Boolean> {
+    /// The boolean of the operation, whose field for it is `field`.
+    fn boolean(
+        &mut self,
+        op: Option<&BooleanOp>,
+        adds: bool,
+        field: &'static str,
+    ) -> Option<Boolean> {
         match op {
-            Some(BooleanOp::Join) if !self.body => Some(self.first_body()),
+            Some(BooleanOp::Join) if !self.body => Some(self.first_body(field)),
             Some(op) => Some(Boolean::Apply {
                 op: op.clone(),
                 targets: Some(Targets::unread(Anchor::Input)),
             }),
-            None if adds && !self.body => Some(self.first_body()),
+            None if adds && !self.body => Some(self.first_body(field)),
             None => {
                 self.unread(UNREAD_BOOLEAN);
                 None
@@ -203,8 +212,8 @@ impl Reader<'_> {
         }
     }
 
-    fn first_body(&mut self) -> Boolean {
-        self.inferred(BOOLEAN_FIELD);
+    fn first_body(&mut self, field: &'static str) -> Boolean {
+        self.inferred(field);
         Boolean::NewBody
     }
 
@@ -230,6 +239,7 @@ impl Reader<'_> {
 }
 
 pub(in crate::design_v11) const BOOLEAN_FIELD: &str = "definition.operation.value.output.boolean";
+const RIB_BOOLEAN_FIELD: &str = "definition.operation.value.boolean";
 
 pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines with the bodies";
 
@@ -357,7 +367,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let diameter = stored
         .and_then(|stored| stored.radius)
         .map(|radius| 2.0 * radius.get())
-        .or_else(|| Some(walked?.options?.diameter_m? * 1000.0));
+        .or_else(|| Some(walked?.options?.diameter_m? * NATIVE_TO_IR));
     let section = match diameter {
         Some(diameter) => SweepSection::Generated {
             shape: SectionShape::Circle {
@@ -392,12 +402,13 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             };
             let profile = from_node.or_else(|| {
                 let owned = context.read.children(reader.record);
-                let mut profiles = owned
-                    .iter()
-                    .filter(|child| Some(child.id.as_str()) != path)
-                    .filter(|_| path.is_some());
-                match (profiles.next(), profiles.next()) {
-                    (Some(profile), None) => reader.sketch(&profile.id),
+                match sole(
+                    owned
+                        .iter()
+                        .filter(|child| Some(child.id.as_str()) != path)
+                        .filter(|_| path.is_some()),
+                ) {
+                    Some(profile) => reader.sketch(&profile.id),
                     _ => None,
                 }
             });
@@ -534,26 +545,17 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         .as_ref()
         .and_then(|_| Angle::new(0.0))
         .map(|angle| Twist::Angle(Dimension::Literal(angle)));
-    FeatureOperation::Sweep(Box::new(Sweep {
+    FeatureOperation::Sweep(Box::new(Sweep::new(
         section,
         path,
-        controls: SweepControls {
+        SweepControls {
             orientation,
             twist,
-            scaling: None,
+            ..SweepControls::new()
         },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output: reader.swept(joined || generated),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+        SpineLimits::new(),
+        reader.swept(joined || generated),
+    )))
 }
 
 pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
@@ -561,26 +563,13 @@ pub(super) fn member(mut reader: Reader<'_>) -> FeatureOperation {
     let path = reader.unread_picks("the path segments of a structural member");
     reader
         .unread("the profile placement, the trims and the merged segments of a structural member");
-    FeatureOperation::Sweep(Box::new(Sweep {
+    FeatureOperation::Sweep(Box::new(Sweep::new(
         section,
         path,
-        controls: SweepControls {
-            orientation: None,
-            twist: None,
-            scaling: None,
-        },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output: reader.swept(false),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+        SweepControls::new(),
+        SpineLimits::new(),
+        reader.swept(false),
+    )))
 }
 
 #[derive(Default)]
@@ -626,14 +615,7 @@ impl LoftLosses {
 }
 
 fn section(profile: ProfileRef) -> Section {
-    Section {
-        form: SectionForm::Profile(profile),
-        flip: None,
-        seam: None,
-        condition: None,
-        trim_support: None,
-        spine_point: None,
-    }
+    Section::new(SectionForm::Profile(profile))
 }
 
 fn names_a_sketch<O: MemberOrder>(path: &Selection<O>) -> bool {
@@ -717,11 +699,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
                             .and_then(|(sketch, curves)| reader.curves_of(sketch, curves))
                             .unwrap_or_else(|| reader.unread_picks("the guide curves of a loft")),
                     };
-                    Guide {
-                        path,
-                        tangency: None,
-                        influence: None,
-                    }
+                    Guide::new(path)
                 })
                 .collect();
             if named_profile {
@@ -750,27 +728,9 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the second-direction curves of a boundary feature");
     }
     FeatureOperation::Loft(Box::new(Loft {
-        start: None,
         sections,
-        end: None,
-        cross: Vec::new(),
-        spine: None,
         guides,
-        correspondence: None,
-        shape: LoftShape {
-            style: None,
-            max_degree: None,
-            rebuild: None,
-            ruled: None,
-            closed: None,
-            relimit: None,
-            merge_tangent_faces: None,
-            smoothing: None,
-            section_law: None,
-        },
-        output: reader.lofted(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Loft::new(LoftShape::new(), reader.lofted())
     }))
 }
 
@@ -781,34 +741,19 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side, the direction and the extent of a rib");
     let boolean = match source_boolean(reader.record) {
         Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
-        Some(SourceBoolean::Apply(op)) => Some(Boolean::Apply {
-            op,
-            targets: Some(Targets::unread(Anchor::Input)),
-        }),
+        Some(SourceBoolean::Apply(op)) => reader.boolean(Some(&op), true, RIB_BOOLEAN_FIELD),
         None if reader.record.properties.contains_key("Operation") => {
             reader.unread("the operation of a rib");
             None
         }
-        None => Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: Some(Targets::unread(Anchor::Input)),
-        }),
+        None => reader.boolean(Some(&BooleanOp::Join), true, RIB_BOOLEAN_FIELD),
     };
     FeatureOperation::Rib(Box::new(Rib {
-        profile: profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")),
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a rib"),
             side: None,
         }),
-        growth: None,
-        flipped: None,
-        extent: None,
-        draft: None,
-        thickness_at: None,
-        root_fillet: None,
-        extend_profile: None,
         boolean,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Rib::new(profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")))
     }))
 }

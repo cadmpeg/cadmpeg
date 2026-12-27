@@ -92,7 +92,7 @@ fn generated_source_less_writes_unassigned_protein_appearance() {
             .expect("validate the native namespace")
     })
     .is_empty());
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),

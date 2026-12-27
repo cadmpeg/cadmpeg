@@ -2,22 +2,23 @@
 //! Unit tests for stream annotation, hole marker, mass property, property,
 //! sketch picture, and unsupported-construct projection.
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::declared_measures::{DeclaredQuantity, MeasureBasis};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
     PresentationForm,
 };
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
-use cadmpeg_ir::validate::validate_neutral;
 
 use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
 use crate::hsf::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
-use crate::test_support::hsf::{Stream, IDENTITY};
+use crate::test_support::hsf::{translation, Stream, IDENTITY};
 
 fn push_pstr(out: &mut Stream, text: &str) {
     let bytes = text.as_bytes();
@@ -932,7 +933,7 @@ fn skips_inactive_config_hole_markers_and_sketch_bitmaps_and_counts_empty_annota
 }
 
 #[test]
-fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
+fn does_not_guess_ambiguous_axis_to_node_link_and_uses_the_first_of_duplicate_images() {
     let mut s = Stream::new();
     s.header(2)
         .open("config0")
@@ -1013,7 +1014,15 @@ fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
         .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
     assert!(losses
         .iter()
-        .any(|l| l.code == EdrawingsLossCode::SketchBitmapNotTransferred.kind()));
+        .all(|l| l.code != EdrawingsLossCode::SketchBitmapNotTransferred.kind()));
+    let [picture] = ir.model.assets.as_slice() else {
+        panic!("one picture: {:?}", ir.model.assets);
+    };
+    assert!(matches!(
+        &picture.content,
+        cadmpeg_ir::assets::AssetContent::Embedded { data }
+            if data.as_bytes() == b"\xff\xd8\xff\xe0aaa"
+    ));
 }
 
 #[test]
@@ -1654,4 +1663,281 @@ fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
     ir.finalize();
     assert!(ir.geometry.curves.is_empty());
     assert_eq!(tree.annotation_object_count(&claimed.objects), 2);
+}
+
+#[test]
+fn annotations_take_the_length_unit_of_the_stream() {
+    let mut s = Stream::new();
+    s.header(2)
+        .user_option("model_units=25.4")
+        .open("dim_annot")
+        .open("annot1")
+        .open("textseg0")
+        .modelling_matrix(&translation([1.0, 0.0, 0.0]));
+    font_record(&mut s, "Sans", 0.125);
+    s.v_text()
+        .close()
+        .slot()
+        .open("layer-1")
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .open("hole markers")
+        .open("axis3")
+        .open("star")
+        .close()
+        .slot()
+        .user_option("diameter=0.5")
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [1.0, 0.0, 0.0], "NOTE");
+    side_line(&mut s, 1, [1.0, 0.0, 0.0], [1.0, 4.0, 0.0]);
+    side_marker(&mut s, 2, [0.0, 3.0, 0.0]);
+    s.separator().trailer_and_end();
+
+    let (ir, _) = run_annotations(s, true);
+    let origins: Vec<[f64; 3]> = ir
+        .model
+        .pmi
+        .iter()
+        .filter_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(presentation) => presentation.placement.as_ref(),
+            _ => None,
+        })
+        .map(|placement| match placement {
+            Placement::Point(point) => {
+                let p = point.get();
+                [p.x, p.y, p.z]
+            }
+            Placement::Plane { plane, .. } => plane.affine_rows().map(|row| row[3]),
+            other => panic!("placement in model space: {other:?}"),
+        })
+        .collect();
+    assert_eq!(origins.len(), 2);
+    for want in [[50.8, 0.0, 0.0], [0.0, 76.2, 0.0]] {
+        assert!(
+            origins
+                .iter()
+                .any(|got| got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4)),
+            "{want:?} in {origins:?}"
+        );
+    }
+    let height = ir.model.pmi.iter().find_map(|ann| match &ann.definition {
+        PmiDefinition::Presentation(p) => p.text_style.as_ref()?.height,
+        _ => None,
+    });
+    assert!((height.unwrap().get() - 3.175).abs() < 1e-9, "{height:?}");
+    let diameter = ir.model.pmi.iter().find_map(|ann| match &ann.definition {
+        PmiDefinition::Dimension(d) => d.literal_nominal().map(|v| v.value.get()),
+        _ => None,
+    });
+    assert!((diameter.unwrap() - 12.7).abs() < 1e-6, "{diameter:?}");
+    let [curve] = ir.geometry.curves.as_slice() else {
+        panic!("one stroke: {:?}", ir.geometry.curves);
+    };
+    let CurveGeometry::Solved(SolvedCurveGeometry::Polyline(stroke)) = &curve.geometry else {
+        panic!("a polyline: {:?}", curve.geometry);
+    };
+    let ends: Vec<[f64; 3]> = stroke
+        .points()
+        .map(|point| {
+            let p = point.get();
+            [p.x, p.y, p.z]
+        })
+        .collect();
+    assert_eq!(ends.len(), 2);
+    for (got, want) in ends.iter().zip([[25.4, 0.0, 0.0], [25.4, 101.6, 0.0]]) {
+        assert!(
+            got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4),
+            "{ends:?}"
+        );
+    }
+}
+
+fn side_line_and_circle(out: &mut Stream, id: u32, line: [[f32; 3]; 2], circle: [[f32; 3]; 3]) {
+    out.raw(b"s");
+    out.raw(&id.to_le_bytes());
+    out.raw(b"l");
+    push_f32s(out, &line[0]);
+    push_f32s(out, &line[1]);
+    out.raw(b"C");
+    for pt in circle {
+        push_f32s(out, &pt);
+    }
+    out.raw(&[0]);
+    out.close();
+}
+
+#[test]
+fn dim_annot_circle_stroke_transfers_circle_and_line_in_stream_units() {
+    let mut s = Stream::new();
+    s.header(0)
+        .user_option("model_units=25.4")
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 1 0")
+        .open("layer-1")
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    // Circle centered at (1, 0.5, 2) with radius 0.25 in stream units (inches)
+    // in the plane y = 0.5.
+    side_line_and_circle(
+        &mut s,
+        0,
+        [[0.0, 0.5, 2.0], [1.0, 0.5, 2.0]],
+        [[1.25, 0.5, 2.0], [1.0, 0.5, 2.25], [0.75, 0.5, 2.0]],
+    );
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    ir.finalize();
+
+    assert_eq!(tree.annotation_object_count(&claimed.objects), 0);
+    assert_eq!(ir.geometry.curves.len(), 2);
+    assert!(matches!(
+        ir.geometry.curves[0].geometry,
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_))
+    ));
+    let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+        &ir.geometry.curves[1].geometry
+    else {
+        panic!(
+            "expected circle curve: {:?}",
+            ir.geometry.curves[1].geometry
+        );
+    };
+    let center = circle.center().get();
+    for (got, want) in [center.x, center.y, center.z]
+        .into_iter()
+        .zip([25.4, 12.7, 50.8])
+    {
+        assert!((got - want).abs() < 1e-4, "center={center:?}, want={want}");
+    }
+    assert!(
+        (circle.radius().get() - 6.35).abs() < 1e-4,
+        "radius={}",
+        circle.radius().get()
+    );
+    let axis = *circle.frame().axis().as_raw();
+    assert!(axis.y.abs() > 0.999, "axis={axis:?}");
+    assert_eq!(ir.model.presentation_layers.len(), 1);
+    assert_eq!(ir.model.presentation_layers[0].items.len(), 2);
+    let pres = ir
+        .model
+        .pmi
+        .iter()
+        .find_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(p) => Some(p),
+            _ => None,
+        })
+        .expect("presentation");
+    assert_eq!(pres.curves.len(), 2);
+    let report = validate_neutral(&ir).unwrap();
+    assert!(report.is_ok(), "unexpected findings: {report:?}");
+}
+
+#[test]
+fn dim_annot_collinear_circle_stays_unclaimed() {
+    let mut s = Stream::new();
+    s.header(0)
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 0 1")
+        .open("layer-1")
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_line_and_circle(
+        &mut s,
+        0,
+        [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]],
+        [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.02, 0.0, 0.0]],
+    );
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    ir.finalize();
+
+    assert!(ir.geometry.curves.is_empty());
+    assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
+}
+
+#[test]
+fn dim_annot_non_uniform_circle_stays_unclaimed() {
+    let mut s = Stream::new();
+    s.header(0)
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 0 1")
+        .open("layer-1")
+        .modelling_matrix(&[2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_line_and_circle(
+        &mut s,
+        0,
+        [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]],
+        [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [-0.01, 0.0, 0.0]],
+    );
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    ir.finalize();
+
+    assert!(ir.geometry.curves.is_empty());
+    assert_eq!(tree.annotation_object_count(&claimed.objects), 1);
 }

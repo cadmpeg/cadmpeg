@@ -28,12 +28,13 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
         let surfaces = unknowns
             .iter()
             .enumerate()
-            .map(|(index, unknown)| Surface {
-                id: SurfaceId::mint(format!("f3d:brep:entity#s{index}")).expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                    record: Some(unknown.id().clone()),
-                }),
-                source_object: None,
+            .map(|(index, unknown)| {
+                Surface::new(
+                    SurfaceId::mint(format!("f3d:brep:entity#s{index}")).expect("identity grammar"),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        record: Some(unknown.id().clone()),
+                    }),
+                )
             })
             .collect();
         StateRecords {
@@ -133,14 +134,12 @@ fn spline_states(bytes3: u8, bytes2: u8) -> (Design, Vec<Result<HistoryRead, Str
     let state = |surface: &str, unknown: UnknownRecord| StateRecords {
         projected_ends: 0,
         records: Topology {
-            surfaces: vec![Surface {
-                id: SurfaceId::mint(format!("f3d:brep:entity#{surface}"))
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            surfaces: vec![Surface::new(
+                SurfaceId::mint(format!("f3d:brep:entity#{surface}")).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: Some(spline.clone()),
                 }),
-                source_object: None,
-            }],
+            )],
             ..Topology::default()
         },
         unknowns: vec![unknown],
@@ -300,14 +299,12 @@ fn differing_inline_historical_native_records_are_content_qualified_and_deduplic
     let state = |surface: &str, byte| StateRecords {
         projected_ends: 0,
         records: Topology {
-            surfaces: vec![Surface {
-                id: SurfaceId::mint(format!("f3d:brep:entity#{surface}"))
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            surfaces: vec![Surface::new(
+                SurfaceId::mint(format!("f3d:brep:entity#{surface}")).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: Some(spline.clone()),
                 }),
-                source_object: None,
-            }],
+            )],
             ..Topology::default()
         },
         unknowns: vec![UnknownRecord::retained(
@@ -401,13 +398,12 @@ fn carry_spline_surface(
             Ok(StateRecords {
                 projected_ends: 0,
                 records: Topology {
-                    surfaces: vec![Surface {
-                        id: SurfaceId::mint("f3d:brep:entity#s1").expect("identity grammar"),
-                        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    surfaces: vec![Surface::new(
+                        SurfaceId::mint("f3d:brep:entity#s1").expect("identity grammar"),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                             record: Some(spline.clone()),
                         }),
-                        source_object: None,
-                    }],
+                    )],
                     ..Topology::default()
                 },
                 unknowns: vec![UnknownRecord::retained(spline, 0, vec![7], links)],
@@ -503,16 +499,15 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
 
     let topo = Topology {
         surfaces: vec![
-            Surface {
-                id: SurfaceId::mint("f3d:model:surface#1").unwrap(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            Surface::new(
+                SurfaceId::mint("f3d:model:surface#1").unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                     record: Some(old_a.clone()),
                 }),
-                source_object: None,
-            },
-            Surface {
-                id: SurfaceId::mint("f3d:model:surface#2").unwrap(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            ),
+            Surface::new(
+                SurfaceId::mint("f3d:model:surface#2").unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
                     PlacedSurface::try_new(
                         Box::new(SolvedSurfaceGeometry::Unknown {
                             record: Some(old_b.clone()),
@@ -521,31 +516,27 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: SurfaceId::mint("f3d:model:surface#3").unwrap(),
-                geometry: SurfaceGeometry::Procedural {
+            ),
+            Surface::new(
+                SurfaceId::mint("f3d:model:surface#3").unwrap(),
+                SurfaceGeometry::Procedural {
                     construction: ProceduralSurfaceId::mint("f3d:model:psurface#1").unwrap(),
                     cache: Some(SolvedSurfaceGeometry::Unknown {
                         record: Some(old_a.clone()),
                     }),
                 },
-                source_object: None,
-            },
+            ),
         ],
         curves: vec![
-            Curve {
-                id: CurveId::mint("f3d:model:curve#1").unwrap(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+            Curve::new(
+                CurveId::mint("f3d:model:curve#1").unwrap(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
                     record: Some(old_b.clone()),
                 }),
-                parameter_range: None,
-                source_object: None,
-            },
-            Curve {
-                id: CurveId::mint("f3d:model:curve#2").unwrap(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+            ),
+            Curve::new(
+                CurveId::mint("f3d:model:curve#2").unwrap(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
                     PlacedCurve::try_new(
                         Box::new(SolvedCurveGeometry::Unknown {
                             record: Some(old_a.clone()),
@@ -554,20 +545,16 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
                     )
                     .unwrap(),
                 )),
-                parameter_range: None,
-                source_object: None,
-            },
-            Curve {
-                id: CurveId::mint("f3d:model:curve#3").unwrap(),
-                geometry: CurveGeometry::Procedural {
+            ),
+            Curve::new(
+                CurveId::mint("f3d:model:curve#3").unwrap(),
+                CurveGeometry::Procedural {
                     construction: ProceduralCurveId::mint("f3d:model:pcurve#1").unwrap(),
                     cache: Some(SolvedCurveGeometry::Unknown {
                         record: Some(old_b.clone()),
                     }),
                 },
-                parameter_range: None,
-                source_object: None,
-            },
+            ),
         ],
         procedural_surfaces: vec![ProceduralSurface::new(
             ProceduralSurfaceId::mint("f3d:model:psurface#1").unwrap(),

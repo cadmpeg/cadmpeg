@@ -28,7 +28,7 @@ fn line_entity(id: &SketchId, name: &str, start: Point2, end: Point2) -> ReadEnt
             start: FinitePoint2::new(start).expect("start"),
             end: FinitePoint2::new(end).expect("end"),
         }),
-        construction: false,
+        construction: Some(false),
         native_ref: None,
         endpoint_refs: Vec::new(),
     }
@@ -211,7 +211,7 @@ mod whole_curve {
         let twin = line(&id, "twin", (30.0, 0.0), (0.0, 0.0));
         assert!(run(&[long.clone(), twin], &edge).is_none());
         let mut construction = long.clone();
-        construction.construction = true;
+        construction.construction = Some(true);
         assert!(run(&[construction], &edge).is_none());
         assert!(run(
             std::slice::from_ref(&long),
@@ -463,7 +463,7 @@ mod selected_path {
                 center: FinitePoint2::new(Point2::new(10.0, 5.0)).expect("center"),
                 radius: cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("radius"),
             }),
-            construction: false,
+            construction: Some(false),
             native_ref: None,
             endpoint_refs: Vec::new(),
         };

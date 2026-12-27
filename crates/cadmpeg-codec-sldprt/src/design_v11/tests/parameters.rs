@@ -1016,10 +1016,7 @@ fn neutral_definition(
 
     let references = targets
         .iter()
-        .map(|target| ParameterRef {
-            target: RefTarget::Parameter((*target).clone()),
-            through: None,
-        })
+        .map(|target| ParameterRef::new(RefTarget::Parameter((*target).clone())))
         .collect::<Vec<_>>();
     cadmpeg_ir::design::parameter::ParameterDefinition::Expression(Expression::Neutral(Neutral(
         parse(text, &references, &[]).unwrap(),
@@ -1115,10 +1112,9 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: vec![ExpressionToken::Text(text.to_owned())],
-            unplaced: vec![ParameterRef {
-                target: RefTarget::Parameter(listed(&parameters, names).id.clone()),
-                through: None,
-            }],
+            unplaced: vec![ParameterRef::new(RefTarget::Parameter(
+                listed(&parameters, names).id.clone(),
+            ))],
         })
     };
     let wall = listed(&parameters, "wall").id.clone();
@@ -1329,3 +1325,31 @@ mod text;
 mod textless;
 mod unclassed;
 mod unread;
+
+#[test]
+fn a_global_variable_that_two_records_state_apart_is_reported() {
+    let note = |second: &str| {
+        let keywords = format!(
+            r#"<Keywords Name="Part">
+                <Feature Name="Equations" Type="EquationDriven" id="16"><Dimension Name="wall">5</Dimension></Feature>
+                <Feature Name="More" Type="EquationDriven" id="17"><Dimension Name="wall">{second}</Dimension></Feature>
+                <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+            </Keywords>"#
+        );
+        let decoded = super::decoded_history(keywords.as_bytes(), &[]);
+        let walls = decoded
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.name.as_ref().is_some_and(|name| name == "wall"));
+        assert_eq!(walls.count(), 1);
+        super::noted(
+            decoded.report().losses.as_slice(),
+            SldprtLossCode::ParameterAmbiguousIdentity,
+        )
+        .is_some()
+    };
+    assert!(note("7"));
+    assert!(!note("5"));
+}

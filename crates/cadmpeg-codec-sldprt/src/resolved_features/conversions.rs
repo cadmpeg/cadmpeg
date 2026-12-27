@@ -4,6 +4,8 @@
 //! follows its bend features, the fixed face, and the bends
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+use crate::sheet_classes::BEND_CLASS;
+use crate::sole::{sole, unanimous};
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
@@ -11,11 +13,9 @@ use cadmpeg_core::decode::View;
 use super::component_paths::is_profile_feature_object;
 use super::is_class_token;
 use super::lane_objects;
-use super::sheet_classes::BEND_CLASS;
 use super::terminations::declared_single_face_path;
 use crate::layout::sheet_metal_convert_parameters_head as head;
 use crate::records::{Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane};
-use crate::sole::unanimous;
 
 pub(crate) const CONVERT_CLASS: &str = "moSolidToSheetMetal_c";
 const PARAMETERS_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x16\x00moCompSheetmetalFeat_c";
@@ -132,7 +132,8 @@ pub(crate) fn fixed_face(
 
 fn stated(payload: &[u8], (start, end): (usize, usize)) -> Option<(Stated, usize)> {
     let window = payload.get(start..end)?;
-    let parameters = only(window, PARAMETERS_DECLARATION).map(|at| start + at)?;
+    let declarations = memchr::memmem::find_iter(window, PARAMETERS_DECLARATION);
+    let parameters = sole(declarations).map(|at| start + at)?;
     let parameters = parameters + PARAMETERS_DECLARATION.len();
     let thickness_at = parameters + head::THICKNESS;
     let thickness = View::f64_le_at(payload, thickness_at).filter(|value| length(*value))?;
@@ -232,8 +233,34 @@ fn length(value: f64) -> bool {
     value.is_finite() && value > 0.0 && value <= LENGTH_CEILING
 }
 
-fn only(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    let mut found = memchr::memmem::find_iter(haystack, needle);
-    let at = found.next()?;
-    found.next().is_none().then_some(at)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::records::ObjectId;
+    use crate::test_support::history::{bare_lane, classed_feature, history};
+    use crate::test_support::records::input_name;
+
+    #[test]
+    fn an_object_without_a_feature_stays_in_the_window_of_a_conversion() {
+        let history = history(vec![
+            classed_feature("convert", 1, Some(CONVERT_CLASS)),
+            classed_feature("bend", 2, Some(BEND_CLASS)),
+            classed_feature("next", 4, Some("moExtrusion_c")),
+        ]);
+        let objects = [(1, 10), (2, 20), (3, 30), (4, 40)];
+        let lane = FeatureInputLane {
+            native_payload: vec![0; 50].into(),
+            names: objects
+                .map(|(source, offset)| crate::records::FeatureInputName {
+                    object_id: ObjectId::from_value(source),
+                    ..input_name(&format!("name-{source}"), "lane", offset, "object")
+                })
+                .to_vec(),
+            ..bare_lane("lane")
+        };
+        assert_eq!(
+            window(&lane, 1, &history.features_by_source()),
+            Some((10, 40))
+        );
+    }
 }

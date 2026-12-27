@@ -15,7 +15,7 @@ use crate::native::element_map::{
 use crate::native::{
     EntryRecord, PropertyRecord, StringTableEntry, StringTableRecord, StringTables,
 };
-use crate::topology_transfer::TopologyOccurrence;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 fn recover_metadata<T>(
     result: Result<T, CodecError>,

@@ -33,22 +33,10 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
     let scope_def = crate::tree::file_root_id();
     let container_id = cadmpeg_ir::design::ids::ContainerId::mint("f3d:design:timeline#1").unwrap();
     let sk_id = SketchId::mint("f3d:model:sketch#1").unwrap();
-    ir.design.features.push(Feature {
-        unstated: None,
-        id: feat_id.clone(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: stated_doc.operation.clone(),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
+    ir.design.features.push(Feature::new(
+        feat_id.clone(),
+        FeatureDefinition::new(stated_doc.operation.clone()),
+    ));
     ir.design.scopes.push(DesignScope {
         definition: scope_def.clone(),
         roots: vec![container_id.clone()],
@@ -74,11 +62,10 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
         y_axis: UnitVector3::Y_AXIS,
         z_axis: UnitVector3::Z_AXIS,
     };
-    ir.design.sketches.push(Sketch {
-        id: sk_id.clone(),
-        owner: feat_id.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(cadmpeg_ir::design::construction::Construction {
+    ir.design.sketches.push(Sketch::new(
+        sk_id.clone(),
+        feat_id.clone(),
+        SketchPlane::Placed(Box::new(cadmpeg_ir::design::construction::Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
@@ -86,16 +73,11 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
             resolved: Some(frame),
             resolved_in: BTreeMap::new(),
         })),
-        origin: None,
-        solve: SketchSolve {
+        SketchSolve {
             state: Some(SolveState::Full),
-            status: EvaluationStatus::Current,
+            ..SketchSolve::new(EvaluationStatus::Current)
         },
-        loops: Vec::new(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
     let literal_ten = Dimension::Literal(cadmpeg_ir::scalar::Length::new(10.0).unwrap());
     if let FeatureOperation::Extrude(ext) = &mut ir.design.features[0].definition.operation {
         ext.span = Some(Span::Symmetric {
@@ -105,15 +87,7 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
         });
         ext.profile.picks = Picks::Named(
             cadmpeg_ir::design::selection::Members::try_from(vec![
-                cadmpeg_ir::design::selection::Picked {
-                    target: PickTarget::Sketch(sk_id),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                },
+                cadmpeg_ir::design::selection::Picked::new(PickTarget::Sketch(sk_id)),
             ])
             .unwrap(),
         );
@@ -123,15 +97,9 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
     let b_id = BodyId::mint("f3d:brep:body#1").unwrap();
     let r_id = RegionId::mint("f3d:brep:region#1").unwrap();
     let s_id = ShellId::mint("f3d:brep:shell#1").unwrap();
-    topo_after.bodies.push(Body {
-        id: b_id.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    topo_after
+        .bodies
+        .push(Body::new(b_id.clone(), BodyKind::Solid));
     topo_after
         .regions
         .push(Region::new(r_id.clone(), b_id, vec![s_id.clone()]));
@@ -139,9 +107,9 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
     for (idx, z) in [(1, -10.0), (2, 10.0)] {
         let surf_id = SurfaceId::mint(format!("f3d:brep:surface#{idx}")).unwrap();
         let fc_id = FaceId::mint(format!("f3d:brep:face#{idx}")).unwrap();
-        topo_after.surfaces.push(Surface {
-            id: surf_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        topo_after.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, z),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -149,38 +117,29 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        topo_after.faces.push(Face {
-            id: fc_id,
-            shell: s_id.clone(),
-            surface: surf_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
+        topo_after.faces.push(Face::new(
+            fc_id,
+            s_id.clone(),
+            surf_id,
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
     }
     ir.design.evaluations = vec![
         Evaluation {
-            id: cadmpeg_ir::design::ids::EvaluationId::mint("f3d:design:evaluation#start").unwrap(),
-            scope: scope_def.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::Start(container_id)),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta::default(),
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                cadmpeg_ir::design::ids::EvaluationId::mint("f3d:design:evaluation#start").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::Start(container_id)),
+                EvaluationStatus::Current,
+            )
         },
         Evaluation {
-            id: cadmpeg_ir::design::ids::EvaluationId::mint("f3d:design:evaluation#after").unwrap(),
-            scope: scope_def.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(feat_id.clone()))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -188,14 +147,26 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                cadmpeg_ir::design::ids::EvaluationId::mint("f3d:design:evaluation#after").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::After(Member::Feature(feat_id.clone()))),
+                EvaluationStatus::Current,
+            )
         },
     ];
 
     let records = crate::design_v11::Records::default();
     let mut marks = Vec::new();
     let mut losses = stated_doc.losses.clone();
-    super::resolve_symmetric_measures(&mut ir, &records, Some(&scope_def), &mut marks, &mut losses);
+    super::resolve_symmetric_measures(
+        &mut ir,
+        &records,
+        Some(&scope_def),
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &mut marks,
+        &mut losses,
+    );
 
     let FeatureOperation::Extrude(resolved_ext) = &ir.design.features[0].definition.operation
     else {

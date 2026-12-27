@@ -4,10 +4,12 @@
 //! result owners that list sketches.
 
 use crate::design::decode::scopes::shared_frames::zero_run_end;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
@@ -103,6 +105,14 @@ impl<'a> Fields<'a> {
             types,
             inline_type: false,
         }
+    }
+
+    pub(super) fn empty_prologue(&mut self) -> Option<()> {
+        let mut view = View::over_retained(self.bytes);
+        view.seek(self.at)?;
+        skip_empty_prologue(&mut view)?;
+        self.at = view.position();
+        Some(())
     }
 
     pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
@@ -245,10 +255,7 @@ fn result_sketches(
     if !(1..=3).contains(&version) {
         return None;
     }
-    fields.zeros(ZERO_RUN - 1)?;
-    if fields.flag()? {
-        fields.zeros(4)?;
-    }
+    fields.empty_prologue()?;
     fields.zeros(4 * usize::try_from(version).ok()?)?;
     let scope = fields.scope()?;
     let mut sketches = Vec::new();
@@ -318,10 +325,8 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
     if rows.is_empty() {
         return Ok(out);
     }
-    let index = match crate::metastream::RecordIndex::new(bytes, meta) {
-        Ok(index) => index,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(out),
+    let Some(index) = readable(crate::metastream::RecordIndex::new(bytes, meta))? else {
+        return Ok(out);
     };
     let types = RegisteredTypes::new(meta);
     let member_byte = stores_member_byte(meta);
@@ -376,14 +381,7 @@ pub(crate) fn attach(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
-        let Some(bulk) = scan
-            .entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-        else {
+        let Some(bulk) = scan.paired_bulk(&entry.name) else {
             continue;
         };
         let meta = scan.parsed_metastream(&entry.name)?;

@@ -184,18 +184,31 @@ pub fn decimal_number<T: std::str::FromStr>(text: &str) -> Option<T> {
 /// escape is malformed or the result is not UTF-8.
 pub fn percent_decoded(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&byte, tail)) = rest.split_first() {
-        if byte == b'%' {
-            let (&[high, low], after) = tail.split_first_chunk()?;
-            bytes.push((hex_value(high)? << 4) | hex_value(low)?);
-            rest = after;
-        } else {
-            bytes.push(byte);
-            rest = tail;
-        }
+    for byte in percent_decoded_bytes(text) {
+        bytes.push(byte?);
     }
     String::from_utf8(bytes).ok()
+}
+
+/// Whether [`percent_decoded`] of `text` is `decoded`, whichever characters
+/// `text` escapes.
+pub fn percent_decodes_to(text: &str, decoded: &str) -> bool {
+    percent_decoded_bytes(text).eq(decoded.bytes().map(Some))
+}
+
+fn percent_decoded_bytes(text: &str) -> impl Iterator<Item = Option<u8>> + '_ {
+    let mut rest = text.as_bytes();
+    std::iter::from_fn(move || {
+        let (&byte, tail) = rest.split_first()?;
+        rest = tail;
+        if byte != b'%' {
+            return Some(Some(byte));
+        }
+        Some(tail.split_first_chunk().and_then(|(&[high, low], after)| {
+            rest = after;
+            Some((hex_value(high)? << 4) | hex_value(low)?)
+        }))
+    })
 }
 
 /// Appends two lowercase hexadecimal digits for each byte.
@@ -305,6 +318,11 @@ impl std::fmt::Display for NonWhitespaceChar {
 #[serde(transparent)]
 pub struct NonBlankString(String);
 
+/// Unicode `White_Space` characters matching `char::is_whitespace` (unlike ECMAScript `\s`).
+#[cfg(feature = "schema")]
+pub const UNICODE_WHITESPACE_CLASS: &str =
+    r"\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
+
 #[cfg(feature = "schema")]
 impl JsonSchema for NonBlankString {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -312,11 +330,11 @@ impl JsonSchema for NonBlankString {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        // Unicode White_Space matches char::is_whitespace; ECMAScript \s does not.
+        let pattern = format!("[^{UNICODE_WHITESPACE_CLASS}]");
         schemars::json_schema!({
             "description": "A source string that holds at least one non-whitespace character.",
             "type": "string",
-            "pattern": r"[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+            "pattern": pattern
         })
     }
 }
@@ -790,8 +808,8 @@ mod tests {
 
     use super::{
         attribute_text_checked, guid_bytes, guid_text, is_guid_hyphenated, named_entries,
-        named_entries_reporting, number_length, percent_decoded, stored_guid_text, NamedCount,
-        NamedEntryError, NonBlankString, NonWhitespaceChar,
+        named_entries_reporting, number_length, percent_decoded, percent_decodes_to,
+        stored_guid_text, NamedCount, NamedEntryError, NonBlankString, NonWhitespaceChar,
     };
 
     #[test]
@@ -1000,8 +1018,12 @@ mod tests {
     fn percent_escapes_are_two_hexadecimal_digits() {
         assert_eq!(percent_decoded("a%20b%2Fc").as_deref(), Some("a b/c"));
         assert_eq!(percent_decoded("%c3%A9").as_deref(), Some("\u{e9}"));
+        assert!(percent_decodes_to("a%20b%2Fc", "a b/c"));
+        assert!(!percent_decodes_to("a%20b", "a%20b"));
+        assert!(!percent_decodes_to("a%20b", "a b/c"));
         for malformed in ["%+f", "a%+5b", "%2", "%", "%g0", "%ff"] {
             assert_eq!(percent_decoded(malformed), None, "{malformed}");
+            assert!(!percent_decodes_to(malformed, malformed), "{malformed}");
         }
     }
 }

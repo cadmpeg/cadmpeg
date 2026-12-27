@@ -716,24 +716,20 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
     let edge_id = crate::ids::edge(&generatrix_stem);
 
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: axis_id,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        axis_id,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: generatrix_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(generatrix)),
-        source_object: None,
-    });
+    ));
+    ir.geometry.curves.push(Curve::new(
+        generatrix_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(generatrix)),
+    ));
     ir.geometry.points.extend([
         Point::new(
             start_point.clone(),
@@ -747,26 +743,18 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
-            tolerance: None,
-        },
-        Vertex {
-            id: end_vertex.clone(),
-            point: end_point,
-            tolerance: None,
-        },
+        Vertex::new(start_vertex.clone(), start_point),
+        Vertex::new(end_vertex.clone(), end_point),
     ]);
     ir.geometry.edges.push(Edge {
-        id: edge_id,
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(generatrix_id), Some(interval))
-            .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             start_vertex,
             end_vertex,
         )),
-        tolerance: None,
+        ..Edge::new(
+            edge_id,
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(generatrix_id), Some(interval)).unwrap(),
+        )
     });
 
     let arena = DecodeArena::new();
@@ -831,7 +819,7 @@ fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
         midpoint.distance(Point3::new(1.5, 0.5, 0.0)) <= EPS_LINEAR_BEZIER_RULED,
         "{midpoint:?}"
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -885,7 +873,7 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
             "{actual:?} vs {expected:?}"
         );
     }
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1028,7 +1016,7 @@ fn decode_projects_rational_circular_arc_length_ruled_surface() {
         loss.code == IgesLossCode::GeometryNotProjected.kind()
             && loss.message.contains("entity type 118")
     }));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1042,7 +1030,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::RuledDevelopabilityNotTransferred.kind()));
-    assert!(cadmpeg_ir::validate_neutral(ruled.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(ruled.ir())
         .expect("validate the neutral model")
         .is_ok());
 
@@ -1053,7 +1041,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         "{:#?}",
         tabulated.report().losses
     );
-    assert!(cadmpeg_ir::validate_neutral(tabulated.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(tabulated.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1144,7 +1132,8 @@ fn decode_solves_a_surface_of_revolution_from_a_line_with_roundoff_endpoints() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1298,7 +1287,8 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
         ),
         "a boundary with no closed parameter-space image keeps its source traversal with one loss"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1413,7 +1403,7 @@ fn a_nonfinite_placed_carrier_gives_up_undecoded_and_a_pinned_decode_accepts_it(
 }
 
 #[test]
-fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
+fn a_reversed_ruled_rail_keeps_knots_whose_sum_is_not_finite() {
     let bytes = owned_test_file(&[
         OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
         OwnedTestEntity::new(
@@ -1426,16 +1416,11 @@ fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
         OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,1,1;"),
     ]);
     let result = decode(bytes);
-    assert!(
-        result.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-                && loss
-                    .message
-                    .contains("reversed second rail knots are non-finite")
-        }),
-        "{:#?}",
-        result.report().losses
-    );
+    let surface = first_nurbs_surface(&result);
+    let corner = |u, v| nurbs_surface_at(surface, u, v).expect("evaluate a corner");
+    assert_eq!(corner(0.0, 1.0), Point3::new(1.0, 1.0, 0.0));
+    assert_eq!(corner(1.0, 1.0), Point3::new(0.0, 1.0, 0.0));
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -1547,6 +1532,37 @@ fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
 }
 
 #[test]
+fn the_rails_of_a_reversed_ruled_surface_run_along_its_carrier() {
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "RAIL2", "00010000", "110,1,1,0,0,1,0;"),
+        OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,1,1;"),
+    ]));
+    let geometry = &result.ir().geometry;
+    let ProceduralSurfaceDefinition::Ruled { second, .. } =
+        geometry.procedural_surfaces[0].definition()
+    else {
+        panic!("a ruled construction")
+    };
+    let rail = geometry
+        .curves
+        .iter()
+        .find(|curve| &curve.id == second)
+        .expect("the second rail");
+    let Some(SolvedCurveGeometry::Nurbs(rail)) = rail.geometry.solved() else {
+        panic!("a NURBS second rail")
+    };
+    let surface = first_nurbs_surface(&result);
+    for parameter in [0.0, 0.25, 1.0] {
+        assert_eq!(
+            nurbs_curve_at(rail, parameter),
+            nurbs_surface_at(surface, parameter, 1.0)
+        );
+    }
+    assert_valid_model(result.ir());
+}
+
+#[test]
 fn closed_c1_type128_promotes_periodicity_while_c0_crease_does_not() {
     // 5-control-point closed quartic Bézier loop in u (degree 4, knots [0..0, 1..1]):
     //   C(0) = P0 = (1,0), C(1) = P4 = (1,0), C(0.5) = (-0.5, 0)
@@ -1624,5 +1640,44 @@ fn closed_c1_type128_promotes_periodicity_while_c0_crease_does_not() {
     assert!(
         !crease_surface.u_periodic(),
         "C0-only crease must not promote to periodic"
+    );
+}
+
+#[test]
+fn type_120_full_revolution_with_angle_roundoff_promotes_periodic_v_seam() {
+    let build = |end_angle: &str| {
+        owned_test_file(&[
+            // D1: Revolution axis along Z through origin
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+            // D3: Generatrix line at radius 1 from z=0 to z=2
+            OwnedTestEntity::new(110, 0, "GEN", "00010000", "110,1,0,0,1,0,2;"),
+            // D5: Type 120 revolution with serialized end angle
+            OwnedTestEntity::new(
+                120,
+                0,
+                "REV",
+                "00000000",
+                format!("120,1,3,0.0,{end_angle};"),
+            ),
+        ])
+    };
+
+    // 6.283185307 is 2*pi rounded to 10 digits (~1.8e-10 rad short of TAU,
+    // beyond ANGULAR_TOLERANCE but C1-closed within minimum resolution).
+    let full = decode(build("6.283185307"));
+    let full_surface = first_nurbs_surface(&full);
+    assert!(
+        full_surface.v_periodic(),
+        "rounded full revolution should promote v_periodic"
+    );
+    assert!(!full_surface.u_periodic());
+    assert_valid_model(full.ir());
+
+    // Negative case: genuinely open arc short of 2*pi stays non-periodic.
+    let partial = decode(build("6.28"));
+    let partial_surface = first_nurbs_surface(&partial);
+    assert!(
+        !partial_surface.v_periodic(),
+        "open revolution must not promote v_periodic"
     );
 }

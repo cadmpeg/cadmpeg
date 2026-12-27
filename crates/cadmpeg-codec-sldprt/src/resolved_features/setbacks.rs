@@ -2,7 +2,8 @@
 //! The points of the length dimensions of a feature (`docs/formats/sldprt.md` §2): the parameter
 //! objects of a `ResolvedFeatures` stream and of its `Config-N` stream write them after the value.
 
-use cadmpeg_core::decode::View;
+use crate::sole::unanimous_by;
+use cadmpeg_core::decode::{utf16le, View};
 
 use super::terminations::dimension_points;
 
@@ -55,11 +56,7 @@ fn name_before(payload: &[u8], end: usize) -> Option<String> {
         if !counted {
             return None;
         }
-        let units = (0..units).map(|unit| View::u16_le_at(payload, text + 2 * unit));
-        let units = units.collect::<Option<Vec<_>>>()?;
-        char::decode_utf16(units)
-            .collect::<Result<String, _>>()
-            .ok()
+        utf16le(payload.get(text..end)?)
     })
 }
 
@@ -69,13 +66,12 @@ pub(crate) fn of_feature<'a>(
     before: u32,
     feature: u32,
 ) -> Option<&'a MeasuredLength> {
-    let mut owned = lengths
+    let owned = lengths
         .iter()
         .filter(|length| length.name == name && before < length.object && length.object < feature);
-    let first = owned.next()?;
-    owned
-        .all(|other| (other.start, other.end) == (first.start, first.end))
-        .then_some(first)
+    unanimous_by(owned, |other, first| {
+        (other.start, other.end) == (first.start, first.end)
+    })
 }
 
 #[cfg(test)]

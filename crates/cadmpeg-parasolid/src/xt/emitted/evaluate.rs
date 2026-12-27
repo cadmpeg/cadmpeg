@@ -7,7 +7,9 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet};
+use cadmpeg_ir::eval::foot::{
+    definitely_farther, surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet,
+};
 use cadmpeg_ir::eval::NurbsSurfaceSpanPatch;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -365,7 +367,10 @@ pub(super) fn local_nurbs_surface_foot(
                 jet = local_foot_jet(ctx, nurbs, [u, v], span_hint, &mut patch)?;
             }
         }
-        settling = last.is_some_and(|(known, _)| at.distance(known) < LOCAL_FOOT_SETTLED_MOVE_MM);
+        settling = last.is_some_and(|(known, _)| {
+            !definitely_farther(at, known, LOCAL_FOOT_SETTLED_MOVE_MM)
+                && at.distance(known) < LOCAL_FOOT_SETTLED_MOVE_MM
+        });
         last = Some((at, slope));
         Ok::<_, CodecError>(jet)
     })?;

@@ -10,7 +10,7 @@
 
 use proc_macro::{Delimiter, TokenStream, TokenTree};
 
-use super::attrs::{outer_serde_attrs, split, unwrapped};
+use super::attrs::{outer_attrs, outer_serde_attrs, split, unwrapped};
 use super::tagged::{closing_angle, default_at};
 
 const TRAIT: &str = "::cadmpeg_ir::structural_order::StructuralOrd";
@@ -50,7 +50,7 @@ pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
         .collect();
     for path in associated_types(input.clone(), &parameters)
         .into_iter()
-        .chain(explicit_zero_bounds(input))
+        .chain(explicit_zero_bounds(input)?)
     {
         item.clause.push_str(&path);
         item.clause.push_str(": ");
@@ -60,29 +60,18 @@ pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
     Ok(expand_one_zero(&item, ZERO))
 }
 
-fn explicit_zero_bounds(input: TokenStream) -> Vec<String> {
+fn explicit_zero_bounds(input: TokenStream) -> Result<Vec<String>, String> {
     let tokens: Vec<_> = input.into_iter().collect();
     let mut bounds = Vec::new();
-    for pair in tokens.windows(2) {
-        let [TokenTree::Punct(hash), TokenTree::Group(attribute)] = pair else {
-            continue;
-        };
-        if hash.as_char() != '#' || attribute.delimiter() != Delimiter::Bracket {
-            continue;
-        }
-        let meta: Vec<_> = attribute.stream().into_iter().collect();
-        if let [TokenTree::Ident(name), TokenTree::Group(args)] = meta.as_slice() {
-            if name.to_string() == "one_zero" && args.delimiter() == Delimiter::Parenthesis {
-                let args: Vec<_> = args.stream().into_iter().collect();
-                bounds.extend(
-                    split(&args, true)
-                        .into_iter()
-                        .map(|part| part.iter().cloned().collect::<TokenStream>().to_string()),
-                );
-            }
-        }
+    for (_, arguments) in outer_attrs(&tokens, &mut 0, "one_zero", "OneZero")? {
+        let arguments: Vec<_> = arguments.into_iter().collect();
+        bounds.extend(
+            split(&arguments, true)
+                .into_iter()
+                .map(|part| part.iter().cloned().collect::<TokenStream>().to_string()),
+        );
     }
-    bounds
+    Ok(bounds)
 }
 
 fn associated_types(input: TokenStream, parameters: &[&str]) -> std::collections::BTreeSet<String> {
@@ -124,24 +113,25 @@ fn parse(
             if ["enum", "struct", "union"].contains(&&*ident.to_string()))
     });
     let Some(offset) = keyword else {
-        return Err("StructuralOrd derives the order of a struct or an enum".to_owned());
+        return Err(format!("{macro_name} derives a struct or an enum"));
     };
     at += offset;
     let keyword = tokens[at].to_string();
     if keyword == "union" {
-        return Err("StructuralOrd derives the order of a struct or an enum".to_owned());
+        return Err(format!("{macro_name} derives a struct or an enum"));
     }
     at += 1;
     let name = match tokens.get(at).map(unwrapped) {
         Some(TokenTree::Ident(ident)) => ident.to_string(),
-        _ => return Err("StructuralOrd cannot read the type's name".to_owned()),
+        _ => return Err(format!("{macro_name} cannot read the type's name")),
     };
     at += 1;
     let (mut declared, mut arguments) = (String::new(), String::new());
     if matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == '<') {
         let end = closing_angle(&tokens, at)
-            .map_err(|_| format!("StructuralOrd cannot read the generic parameters of {name}"))?;
-        (declared, arguments) = generics(&name, &tokens[at + 1..end], Some(trait_name))?;
+            .map_err(|_| format!("{macro_name} cannot read the generic parameters of {name}"))?;
+        (declared, arguments) =
+            generics(&name, &tokens[at + 1..end], Some(trait_name), macro_name)?;
         at = end + 1;
     }
     let rest = &tokens[at..];
@@ -219,6 +209,7 @@ pub(super) fn generics(
     owner: &str,
     tokens: &[TokenTree],
     trait_name: Option<&str>,
+    macro_name: &str,
 ) -> Result<(String, String), String> {
     let mut declared = Vec::new();
     let mut arguments = Vec::new();
@@ -229,7 +220,7 @@ pub(super) fn generics(
         match part.first().map(unwrapped) {
             Some(TokenTree::Punct(punct)) if punct.as_char() == '\'' => {
                 let Some(TokenTree::Ident(lifetime)) = part.get(1).map(unwrapped) else {
-                    return Err(format!("StructuralOrd cannot read a lifetime of {owner}"));
+                    return Err(format!("{macro_name} cannot read a lifetime of {owner}"));
                 };
                 arguments.push(format!("'{lifetime}"));
                 declared.push(text);
@@ -237,7 +228,7 @@ pub(super) fn generics(
             Some(TokenTree::Ident(keyword)) if keyword.to_string() == "const" => {
                 let Some(TokenTree::Ident(constant)) = part.get(1).map(unwrapped) else {
                     return Err(format!(
-                        "StructuralOrd cannot read a const parameter of {owner}"
+                        "{macro_name} cannot read a const parameter of {owner}"
                     ));
                 };
                 arguments.push(constant.to_string());
@@ -253,7 +244,7 @@ pub(super) fn generics(
             }
             _ => {
                 return Err(format!(
-                    "StructuralOrd cannot read a generic parameter of {owner}"
+                    "{macro_name} cannot read a generic parameter of {owner}"
                 ))
             }
         }
@@ -302,10 +293,10 @@ fn named(
         skip_visibility(part, &mut at);
         let name = match part.get(at).map(unwrapped) {
             Some(TokenTree::Ident(ident)) => ident.to_string(),
-            _ => return Err(format!("StructuralOrd cannot read a field of {owner}")),
+            _ => return Err(format!("{macro_name} cannot read a field of {owner}")),
         };
         if !matches!(part.get(at + 1), Some(TokenTree::Punct(punct)) if punct.as_char() == ':') {
-            return Err(format!("StructuralOrd cannot read {owner}::{name}"));
+            return Err(format!("{macro_name} cannot read {owner}::{name}"));
         }
         found.push((include_skipped || !skipped).then_some(name));
     }
@@ -325,7 +316,7 @@ fn tuple(
         let skipped = skip_attributes(part, &mut at, macro_name)?;
         skip_visibility(part, &mut at);
         if at >= part.len() {
-            return Err(format!("StructuralOrd cannot read a field of {owner}"));
+            return Err(format!("{macro_name} cannot read a field of {owner}"));
         }
         found.push(include_skipped || !skipped);
     }
@@ -345,7 +336,7 @@ fn variants(
         skip_attributes(part, &mut at, macro_name)?;
         let name = match part.get(at).map(unwrapped) {
             Some(TokenTree::Ident(ident)) => ident.to_string(),
-            _ => return Err(format!("StructuralOrd cannot read a variant of {owner}")),
+            _ => return Err(format!("{macro_name} cannot read a variant of {owner}")),
         };
         let fields = match part.get(at + 1) {
             Some(TokenTree::Group(group)) if group.delimiter() == Delimiter::Brace => {

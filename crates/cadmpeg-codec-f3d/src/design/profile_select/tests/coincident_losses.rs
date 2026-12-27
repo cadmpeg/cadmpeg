@@ -3,12 +3,13 @@
 //! an edge of coincident curves.
 
 use super::super::{
-    bind_loft_and_revolve_sketch_selections, bind_sweep_sketch_profiles, BoundSketchSelections,
-    ProfileGeometryWork, SketchProfileResolution,
+    bind_loft_and_revolve_sketch_selections, bind_scope_sketch_profiles, BoundSketchSelections,
+    EntitySelectionPathResolution, ProfileGeometryWork, ScopeProfile, SketchProfileResolution,
 };
 use super::{group, loop_selection};
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::geometry::profile_notes::ProfileNotes;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
@@ -120,7 +121,10 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
         .unwrap()
     });
     let resolution = SketchProfileResolution {
-        profile_curves: &selections,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &selections,
+            ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &entities)
     };
     let work = ProfileGeometryWork::new();
@@ -155,7 +159,7 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
         .each_ref()
         .map(|scope| neutral_feature_id(scope).to_string());
     assert_eq!(named, features);
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 }
 
 #[test]
@@ -216,7 +220,7 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
     });
     assert!(matches!(
         revolutions[0].profile,
-        Some(PlanarProfileRef::SketchRegions { .. })
+        Some(ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. }))
     ));
     assert!(revolutions[0].inferred);
     let [bridge, direction] = losses.as_slice() else {
@@ -265,10 +269,10 @@ fn assert_direction_losses(
     let work = ProfileGeometryWork::new();
     let bound = bind(&work);
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 
     let work = ProfileGeometryWork::new();
-    work.note_coincident_direction_assumed();
+    work.note(ProfileNotes::COINCIDENT);
     let bound = bind(&work);
     let [loss] = bound.losses.as_slice() else {
         panic!("expected one loss, got {:?}", bound.losses);
@@ -284,7 +288,7 @@ fn assert_direction_losses(
         "{}",
         loss.message
     );
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 }
 
 /// Bind the profile group 9 of the Revolve scope 8, whose Sketch has
@@ -315,7 +319,10 @@ fn assert_revolve_losses(
     .unwrap();
     let resolution = SketchProfileResolution {
         entities: &entities,
-        profile_curves: &selections,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &selections,
+            ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
     };
     assert_direction_losses(&scope, |work| {
@@ -344,7 +351,7 @@ fn assert_revolve_losses(
         });
         assert!(matches!(
             revolutions[0].profile,
-            Some(PlanarProfileRef::SketchRegions { .. })
+            Some(ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. }))
         ));
         bound
     });
@@ -427,12 +434,12 @@ fn a_sweep_of_a_ring_reports_the_coincident_direction_that_it_assumes() {
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
     };
     assert_direction_losses(&scope, |work| {
-        let bound = bind_sweep_sketch_profiles(
+        let bound = bind_scope_sketch_profiles(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             work,
-            std::slice::from_ref(&scope),
-            &groups,
+            (std::slice::from_ref(&scope), &groups),
             &resolution,
+            ScopeProfile::Sweep,
         )
         .unwrap();
         assert_eq!(bound.profiles.len(), 1);

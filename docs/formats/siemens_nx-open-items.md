@@ -306,24 +306,13 @@ direction. Several FACR instances can belong to one FACE, and second integers
 repeat across instance scopes. Missing current values or unmatched faces do not
 prove absence from an earlier construction state.
 
-### OM-10. Operation suppression fields
+### OM-10. Suppression expression and arrangement state
 
-**Question.** How do the embedded operation state lanes encode suppression?
+**Question.** Which field names the expression that suppresses a feature, and does an arrangement change the state of a feature?
 
-**Known.** `siemens_nx.md` §2 states that no field with an assigned role states the suppression of a feature operation. `siemens_nx.md` §7.1 defines the feature-history journal, status rows, diagnostic messages, `m_rollForwardStates` groups, and object state-counter map. An audit-trail section has a distinct role-gated complete-row grammar and the native decoder retains its ordinal, optional selector, timestamp, tagged value, exact row bytes, and source offsets. The native decoder retains exact status codes and payloads, message values and count/severity words, group rows, and counter-map rows. The retained group tables and counter maps support a counter-row ordinal endpoint domain: every endpoint value is in the row-ordinal range of the following counter map; list positions and the counter rows' object-index values belong to separate lanes. Status code `41` with plain payload is the built, normal state. The first three common-frame state bytes remain an untyped operation-state prefix; bytes 3 through 7 are legacy module inactivity, Parasolid-data mutation, split tracking, and group count. The saved-toggle stream carries independent toggle identities and states. The Parasolid `UGS/ObjectState` class is a one-field code-3 character attribute whose value is an ordinary type-84 string; its owner, when resolved, is a topology attribute-list relation. The OM registry classes `UGS::OM::ObjectStateCollection` and `UGS::OM::ObjectState` are distinct declarations. The `m_objectStateCollection` member has declaration code `78` in both UG_PART and RMFastLoad. That code is not a section-local class ordinal: the UG_PART class ordinals differ, and RMFastLoad does not declare the collection class. The product-anchored control form retains an aligned u32 value lane whose in-range values address same-store data blocks; it does not declare class references. An object record retains its object identifier and bounded bytes, but no class binding or typed field value.
+**Known.** `siemens_nx.md` §7.1 defines the state byte of an operation and its values. `03` states that an expression suppresses the feature, and not which one.
 
-**Need.** We must know the serialized suppression fields to construct operation state for all configurations.
-
-**Conflict.** Neither the common-frame state lane nor the saved-toggle stream identifies a feature suppression value. A status row identifies an object and retains a code, but the code has no suppression meaning by itself. A roll-forward relation row retains two counter-row ordinal endpoints, but a counter-row ordinal does not identify an operation or a typed suppression value. The operation identity, state-object identity, and typed state value require separate unique joins. The `78` member code does not supply the missing class reference. The OM declarations and product-anchored value lane do not provide a relation from a class declaration to an object record or from an object record to a typed state value. The Parasolid `UGS/ObjectState` lane provides a character value and, when present, a topology owner, but no operation owner or suppression domain.
-
-**Note.** Independent raw replay of a group table and its counter map
-establishes their group and counter-row counts; tables of 17 and 38 groups
-with 1,073 to 1,447 counter rows occur. Every endpoint use addresses the
-adjacent counter map. A part can contain a complete raw group and counter table
-even when those arenas emit no rows. An emitted zero therefore does not
-establish raw absence or group-census completeness. The group and counter
-tables provide no independently identified suppressed operation or complete
-operation-to-state-object join.
+**Need.** We must know the reference from the operation to the expression, and whether the state byte holds for each arrangement or for the active one only.
 
 ### OM-11. `DELETE` construction-payload fields
 
@@ -844,21 +833,11 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 ### OM-4065D. Incomplete operand binding for core solid and dress-up features
 
-**Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as face or edge selections, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
+**Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as the faces or edges that operations other than `BLEND` and `CHAMFER` select, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
 
-**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius, `CHAMFER` size expressions, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as edge, face, or seed picks, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius and picked edges, `CHAMFER` size expressions and picked edges, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as face or seed picks, edge picks of operations other than `BLEND` and `CHAMFER`, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
 
-**Need.** For each family, save a minimal single-feature part twice, changing one authored control (edge or face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
-
-### OM-4065E. Operation label order and main-line mark order
-
-**Question.** Which stored field gives the construction order of body-writing operations whose `GROUP`s the main line creates in another order than their labels?
-
-**Known.** `siemens_nx.md` §7.1 orders the operations of a record area by descending label offset. `parasolid.md` §4.2 "**Feature join.**" places each body-writing operation at the mark whose change creates its `GROUP`.
-
-**Need.** Save a part with three body-writing features. Reorder two of them, update, and save again. Compare the label offsets, the main-line marks of the `GROUP`s, and the order in the Part Navigator.
-
-**Conflict.** The two orders disagree: an operation with a later label place can have a `GROUP` at an earlier mark. One possible cause is an edit of an early feature that creates its `GROUP` again; no record states it. The decoder orders the timeline by label place, and orders the names of one entity by mark.
+**Need.** For each family, save a minimal single-feature part twice, changing one authored control (face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
 
 ## 3. Assembly and material data
 

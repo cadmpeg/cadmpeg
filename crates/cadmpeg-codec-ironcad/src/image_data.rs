@@ -5,10 +5,11 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use crate::{container, frame};
+use crate::container::{self, Spare};
+use crate::frame;
+use crate::units::printable_ascii;
 
 pub(crate) const IMAGE_DATA: &str = "Image Data";
 
@@ -83,14 +84,14 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
+    spare: &mut Spare,
 ) -> Result<(), CodecError> {
-    container::spare_stream(ctx, snapshot, IMAGE_DATA, losses, |stream| {
+    container::spare_stream(ctx, snapshot, IMAGE_DATA, spare, |stream| {
         let payload = if frame::is_framed(stream.window()) {
-            match ctx.run_part(|| frame::payload(ctx, stream))? {
+            match container::unframed(ctx, stream)? {
                 Ok(decoded) if decoded.trailing == 0 => decoded.payload,
                 Ok(_) => return Ok(Err("the framed stream holds trailing bytes".to_owned())),
-                Err(error) => return Ok(Err(format!("the frame does not read ({error})"))),
+                Err(reason) => return Ok(Err(reason)),
             }
         } else {
             stream
@@ -160,13 +161,7 @@ pub(crate) fn parse(payload: View<'_>) -> Result<Vec<RawImage<'_>>, ImageDataErr
         let Ok(name_raw) = cursor.req_take(usize::from(name_len)) else {
             return Err(ImageDataError::TruncatedEntry("path"));
         };
-        if !name_raw
-            .iter()
-            .all(|byte| byte.is_ascii() && !byte.is_ascii_control())
-        {
-            return Err(ImageDataError::NonPrintableAsciiPath);
-        }
-        let Ok(path) = std::str::from_utf8(name_raw) else {
+        let Some(path) = printable_ascii(name_raw) else {
             return Err(ImageDataError::NonPrintableAsciiPath);
         };
         let Ok(width) = cursor.req_u32_le() else {

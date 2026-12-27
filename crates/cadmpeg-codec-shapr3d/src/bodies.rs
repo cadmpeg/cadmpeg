@@ -29,6 +29,8 @@ use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::deltas::DeltasEnd;
 use cadmpeg_parasolid::records::node_type::{ATTRIB_DEF, ATT_DEF_ID};
 use cadmpeg_parasolid::records::{DeltasRecords, PrimaryRecords};
+use cadmpeg_parasolid::stream;
+use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
@@ -44,9 +46,6 @@ use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
     XtProjectionSite,
-};
-use cadmpeg_parasolid::xt::stream::{
-    self, description_kind, holds_no_node, DescriptionKind, TransmitForm,
 };
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
@@ -126,12 +125,7 @@ pub(crate) fn decode_bodies(
         source_fidelity.attach_native_unknown_records(ir, "shapr3d", sink.unknowns, ctx)?;
     }
     if !sink.given_up.is_empty() {
-        losses.extend(GivenUpPart::commit_all(
-            sink.given_up,
-            ctx,
-            ir,
-            source_fidelity,
-        )?);
+        GivenUpPart::commit_all(sink.given_up, ctx, ir, source_fidelity, losses)?;
     }
 
     let transferred = !ir.geometry.bodies.is_empty()
@@ -916,45 +910,37 @@ fn decode_one_body(
             return Ok(());
         }
     };
-    let stripped = match cadmpeg_parasolid::records::primary::strip_user_fields(payload) {
-        Ok(Some(stripped)) => {
-            if stripped.any_nonzero {
-                losses.push(Shapr3dLossCode::BodyPartial.note(format!(
-                    "{label}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not yet transferred",
-                    stripped.user_field_words
-                )));
-            }
-            Some(stripped.bytes)
-        }
-        Ok(None) => None,
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-            return Err(error);
-        }
-        Err(error) => {
-            losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
-                "{label}: Parasolid user-field framing failed: {error}"
-            )));
-            return Ok(());
-        }
+    let Some(stripped) = Shapr3dLossCode::BodyUnreadable.optional(
+        cadmpeg_parasolid::records::primary::strip_user_fields(payload),
+        format_args!("{label}: Parasolid user-field framing failed"),
+        losses,
+    )?
+    else {
+        return Ok(());
     };
+    let stripped = stripped.map(|stripped| {
+        if stripped.any_nonzero {
+            losses.push(Shapr3dLossCode::BodyPartial.note(format!(
+                "{label}: Parasolid user-field trailer ({} word(s) per node) contains nonzero bytes not yet transferred",
+                stripped.user_field_words
+            )));
+        }
+        stripped.bytes
+    });
     let payload = stripped.as_deref().unwrap_or(payload);
-    let records = match PrimaryRecords::read(payload) {
-        Ok(Some(records)) if records.is_terminated() => records,
-        Ok(Some(_) | None) => {
-            losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
-                "{label}: Parasolid node sequence does not frame to its terminator"
-            )));
-            return Ok(());
-        }
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-            return Err(error);
-        }
-        Err(error) => {
-            losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
-                "{label}: Parasolid node sequence failed to frame: {error}"
-            )));
-            return Ok(());
-        }
+    let Some(records) = Shapr3dLossCode::BodyUnreadable.optional(
+        PrimaryRecords::read(payload),
+        format_args!("{label}: Parasolid node sequence failed to frame"),
+        losses,
+    )?
+    else {
+        return Ok(());
+    };
+    let Some(records) = records.filter(PrimaryRecords::is_terminated) else {
+        losses.push(Shapr3dLossCode::BodyUnreadable.note(format!(
+            "{label}: Parasolid node sequence does not frame to its terminator"
+        )));
+        return Ok(());
     };
     if holds_no_node(payload) || has_only_metadata_nodes(&records) {
         return Ok(());
@@ -1003,24 +989,22 @@ fn decode_one_body(
         hooks: &mut host,
     };
 
-    let mut decoded = match cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host) {
-        Ok(Ok(decoded)) => decoded,
-        Ok(Err(refused)) => {
+    let Some(decoded) = Shapr3dLossCode::BodyUnreadable.optional(
+        cadmpeg_parasolid::xt::driver::decode(ctx, &streams, &mut xt_host),
+        format_args!("{label}: Parasolid decode failed"),
+        losses,
+    )?
+    else {
+        return Ok(());
+    };
+    let mut decoded = match decoded {
+        Ok(decoded) => decoded,
+        Err(refused) => {
             losses.push(
                 Shapr3dLossCode::BodyUnreadable
                     .note(format!("{label}: Parasolid decode refused the stream")),
             );
             given_up.extend(refused.given_up);
-            return Ok(());
-        }
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-            return Err(error);
-        }
-        Err(error) => {
-            losses.push(
-                Shapr3dLossCode::BodyUnreadable
-                    .note(format!("{label}: Parasolid decode failed: {error}")),
-            );
             return Ok(());
         }
     };

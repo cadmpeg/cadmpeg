@@ -12,9 +12,10 @@ use super::model::{
 };
 use crate::layout::token::{
     EXACT_COEDGE, EXACT_EDGE_CURVE, EXACT_LOOP, EXACT_PCURVE, EXACT_SINGULAR_USE, EXACT_SURFACE,
-    STREAM_EDGE_TESSELLATION as TAG_STREAM_INDEX, STREAM_EXACT_F32, STREAM_EXACT_F64,
+    STREAM_EXACT_F32, STREAM_EXACT_F64,
 };
 use crate::layout::{coedge_record, loop_record};
+use crate::tlv;
 
 /// Loop and singular-use terminator (§8.14).
 const TAG_TERMINATOR: u32 = 0;
@@ -22,7 +23,6 @@ const TAG_TERMINATOR: u32 = 0;
 /// Loop marker of an outer loop (§8.11).
 const LOOP_OUTER: i32 = -2;
 const NO_INDEX: u32 = u32::MAX;
-const STREAM_INDEX_LEN: usize = 4;
 // resource-cap: MAX_BSPLINE_DEGREE = 1
 pub(crate) const MAX_BSPLINE_DEGREE: usize = 20;
 
@@ -75,31 +75,11 @@ pub(super) fn read_stream(
     };
     let mut cursor = payload;
     let mut builder = StreamBuilder::new(precision);
-    let (tag, mut body) = next_record(&mut cursor)?;
-    if tag != TAG_STREAM_INDEX || body.remaining() != STREAM_INDEX_LEN {
-        return Err(CodecError::malformed(format_args!(
-            "exact stream {stream_id:#010x} does not open with its stream index record"
-        )));
-    }
-    let version = body.req_u32_le()?;
-    if version != precision.version() {
-        return Err(CodecError::malformed(format_args!(
-            "exact stream {stream_id:#010x} stores exact version {version}, not {}",
-            precision.version()
-        )));
-    }
-    while !cursor.is_empty() {
-        let (tag, body) = next_record(&mut cursor)?;
-        builder.record(ctx, tag, body)?;
+    tlv::stream_index(&mut cursor, stream_id)?;
+    while let Some(record) = tlv::next(&mut cursor)? {
+        builder.record(ctx, record.tag, record.payload)?;
     }
     builder.finish()
-}
-
-fn next_record<'a>(cursor: &mut View<'a>) -> Result<(u32, View<'a>), ParseError> {
-    let tag = cursor.req_u32_le()?;
-    let length = index_from_u32(cursor.req_u32_le()?);
-    let body = cursor.req_take_child(length)?;
-    Ok((tag, body))
 }
 
 /// Record scope that the next terminator closes (§8.14).
@@ -154,7 +134,7 @@ impl StreamBuilder {
         }
         match tag {
             tag if tag == u32::from(EXACT_SURFACE) => {
-                self.require_face_section(tag, offset)?;
+                self.enter(Section::Faces, tag, offset)?;
                 let (precision, index) = (self.precision(), self.model.faces.len());
                 let mut unknown = Vec::new();
                 let read = read_surface(ctx, precision, index, body, &mut unknown);
@@ -252,16 +232,6 @@ impl StreamBuilder {
         Ok(Err(record_type))
     }
 
-    fn require_face_section(&self, tag: u32, offset: usize) -> Result<(), CodecError> {
-        if self.section != Section::Faces || self.open.is_some() {
-            return Err(CodecError::malformed(format_args!(
-                "exact-stream record {tag:#x} at offset {offset} is outside the face section \
-                 or inside an open loop"
-            )));
-        }
-        Ok(())
-    }
-
     fn enter(&mut self, section: Section, tag: u32, offset: usize) -> Result<(), CodecError> {
         if section < self.section || self.open.is_some() {
             return Err(CodecError::malformed(format_args!(
@@ -282,7 +252,7 @@ impl StreamBuilder {
 
     fn open_loop(&mut self, ctx: &DecodeContext<'_>, mut body: View<'_>) -> Result<(), CodecError> {
         let offset = body.start();
-        self.require_face_section(EXACT_LOOP, offset)?;
+        self.enter(Section::Faces, EXACT_LOOP, offset)?;
         let face = self.current_face(EXACT_LOOP, offset)?;
         if body.remaining() != loop_record::LEN {
             return Err(record_length(EXACT_LOOP, offset));
@@ -350,7 +320,7 @@ impl StreamBuilder {
 
     fn singular_use(&mut self, ctx: &DecodeContext<'_>, body: View<'_>) -> Result<(), CodecError> {
         let offset = body.start();
-        self.require_face_section(EXACT_SINGULAR_USE, offset)?;
+        self.enter(Section::Faces, EXACT_SINGULAR_USE, offset)?;
         let face = self.current_face(EXACT_SINGULAR_USE, offset)?;
         let mut fields = Fields::new(body, self.precision());
         let edge = index_from_u32(fields.view.req_u32_le()?);

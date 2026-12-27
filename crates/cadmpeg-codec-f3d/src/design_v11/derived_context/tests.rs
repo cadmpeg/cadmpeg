@@ -123,7 +123,7 @@ fn link(
         &Context::new(context).scopes(led.iter().copied()).unwrap(),
     );
     let form = if context.external_derived {
-        "the derive record is read in the layout that version 3 of its type is assumed to select (DR-4548)"
+        "the derive record is read in the layout that its `history.external-derive-layout-assumed` loss states"
     } else {
         "the derive record is read in the form that the version of its base type is assumed to select"
     };
@@ -155,22 +155,10 @@ fn stored(origin: StoredOrigin) -> FeatureOperation {
 }
 
 fn feature(record: u32, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: FeatureId::mint(format!("f3d:model:feature#{record}")).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    Feature::new(
+        FeatureId::mint(format!("f3d:model:feature#{record}")).unwrap(),
+        FeatureDefinition::new(operation),
+    )
 }
 
 fn native() -> FeatureOperation {

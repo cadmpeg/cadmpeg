@@ -49,14 +49,14 @@ pub(super) fn read(
 ) -> Result<Option<ReadHelicalSweep>, CodecError> {
     let scalar = |name: &str| super::scalar_named(ctx, properties, name);
     let flag = |name: &str| super::bool_selector(ctx, properties, name, false);
-    let mode = match required!(super::enumeration_selector(ctx, properties, "Mode", 0)?) {
+    let mode = match required!(super::enumeration_selector(properties, "Mode", 0)) {
         0 => ReadHelixMode::PitchHeightAngle,
         1 => ReadHelixMode::PitchTurnsAngle,
         2 => ReadHelixMode::HeightTurnsAngle,
         3 => ReadHelixMode::HeightTurnsGrowth,
         _ => return Ok(None),
     };
-    let linked = super::property(properties, "ReferenceAxis").filter(|property| {
+    let linked = crate::native::property(properties, "ReferenceAxis").filter(|property| {
         property
             .links()
             .iter()
@@ -108,7 +108,7 @@ pub(super) fn read(
     if height.get() == 0.0 && growth.get() == 0.0 {
         return Ok(None);
     }
-    let tolerance = match super::property(properties, "Tolerance") {
+    let tolerance = match crate::native::property(properties, "Tolerance") {
         Some(_) => Some(required!(PositiveReal::from_finite(required!(
             super::finite_float_selector(
                 ctx,

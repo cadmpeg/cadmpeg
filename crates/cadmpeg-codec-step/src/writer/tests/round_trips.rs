@@ -941,18 +941,14 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
     ));
     let mut source = CadIr::empty();
     source.geometry.curves.extend([
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:curve#parabola").expect("identity grammar"),
-            geometry: parabola.clone(),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:curve#hyperbola").expect("identity grammar"),
-            geometry: hyperbola.clone(),
-            source_object: None,
-        },
+        Curve::new(
+            CurveId::mint("test:model:curve#parabola").expect("identity grammar"),
+            parabola.clone(),
+        ),
+        Curve::new(
+            CurveId::mint("test:model:curve#hyperbola").expect("identity grammar"),
+            hyperbola.clone(),
+        ),
     ]);
 
     let output = written_step(&source, StepSchema::Ap214).0;
@@ -1172,13 +1168,13 @@ fn writer_round_trips_presentation_layer_visibility() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#hidden").expect("identity grammar"),
-        name: "hidden layer".into(),
-        parent: None,
         description: Some("layer visibility".into()),
         visible: Some(false),
         items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#hidden").expect("identity grammar"),
+            "hidden layer".into(),
+        )
     });
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
@@ -1206,13 +1202,13 @@ fn writer_round_trips_empty_presentation_layer_label() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#unnamed").expect("identity grammar"),
-        name: String::new(),
-        parent: None,
         description: Some("unnamed layer".into()),
         visible: Some(false),
         items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#unnamed").expect("identity grammar"),
+            String::new(),
+        )
     });
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
@@ -1357,7 +1353,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     ir.geometry.shells[0].add_wire_edge(second.id.clone());
     ir.geometry.edges.push(second);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    assert!(cadmpeg_ir::validate_neutral(&ir)
+    assert!(cadmpeg_check::validate::validate_neutral(&ir)
         .expect("neutral validation")
         .is_ok());
     let output = written_step(&ir, StepSchema::Ap242Edition3).0;
@@ -1367,7 +1363,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     assert_eq!(exchange.entities("CONNECTED_EDGE_SET").count(), 2);
     let decoded = decode_source(output);
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validation")
         .is_ok());
 }

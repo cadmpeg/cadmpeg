@@ -26,6 +26,7 @@ use super::names::{Names, Persistent};
 use super::parameters::Entries;
 use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
+use super::sketch::points::AmbiguousText;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{break_corner, ops, sheet_metal, sketch, swept};
@@ -227,6 +228,13 @@ pub(super) fn project<'a>(
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
     operations.bound.extend(walls);
     let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
+    let rows = ops::outside::rows(
+        &timeline.features,
+        &context,
+        (&sketches.rows, &stated.row_relations),
+        &sketches.constraints,
+        &mut operations,
+    );
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -322,6 +330,7 @@ pub(super) fn project<'a>(
     for (parameter, kind) in configured_kinds {
         bound.entry(parameter).or_insert(Some(kind));
     }
+    sketches.state_rows(rows);
     let loss = loss(&sketches.unprojected);
     let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
@@ -478,15 +487,16 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
             let EntityForm::Native(kind) = form.as_ref() else {
                 return None;
             };
-            Some(format!(
-                "{} ({kind}: stored geometry has no resolved planar curve)",
-                entity.id
+            Some((
+                entity.id.as_str().to_owned(),
+                format!("{kind}: stored geometry has no resolved planar curve"),
             ))
         })
         .chain(sketches.spatial.iter().flat_map(|restated| {
             restated.native_entities.iter().map(|entity| {
-                format!(
-                    "{entity} (line: stored endpoints have no finite nonzero spatial direction)"
+                (
+                    entity.as_str().to_owned(),
+                    "line: stored endpoints have no finite nonzero spatial direction".to_owned(),
                 )
             })
         }))
@@ -515,6 +525,16 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .collect::<Vec<_>>();
     let single_point = sketches
         .single_point
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let not_applied = sketches
+        .not_applied
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
+    let unnamed_references = sketches
+        .unnamed_references
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
@@ -588,6 +608,8 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         unplaced,
         native_relations,
         single_point,
+        not_applied,
+        unnamed_references,
         ambiguous: sketches.ambiguous.clone(),
         rest: notes,
     }
@@ -595,12 +617,15 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
 
 #[derive(Debug, Clone)]
 pub(super) struct SketchNotes {
-    native_entities: Vec<String>,
+    /// Each entity, and why it states its native kind.
+    native_entities: Vec<(String, String)>,
     unbound: Vec<String>,
     unplaced: Vec<String>,
     native_relations: Vec<String>,
     single_point: Vec<String>,
-    ambiguous: Vec<String>,
+    not_applied: Vec<String>,
+    unnamed_references: Vec<String>,
+    ambiguous: Vec<AmbiguousText>,
     rest: Vec<LossNote>,
 }
 
@@ -613,15 +638,27 @@ impl SketchNotes {
     pub(super) fn finish(self, gone: &HashSet<&str>) -> Vec<LossNote> {
         let present = |list: Vec<String>| {
             list.into_iter()
-                .filter(|text| !names_any(text, gone))
+                .filter(|id| !gone.contains(id.as_str()))
                 .collect::<Vec<_>>()
         };
-        let native_entities = present(self.native_entities);
+        let native_entities = self
+            .native_entities
+            .into_iter()
+            .filter(|(entity, _)| !gone.contains(entity.as_str()))
+            .map(|(entity, why)| format!("{entity} ({why})"))
+            .collect::<Vec<_>>();
         let unbound = present(self.unbound);
         let unplaced = present(self.unplaced);
         let native_relations = present(self.native_relations);
         let single_point = present(self.single_point);
-        let ambiguous = present(self.ambiguous);
+        let not_applied = present(self.not_applied);
+        let unnamed_references = present(self.unnamed_references);
+        let ambiguous = self
+            .ambiguous
+            .into_iter()
+            .filter(|point| !point.names.iter().any(|id| gone.contains(id.as_str())))
+            .map(|point| point.text)
+            .collect::<Vec<_>>();
         let mut notes = Vec::new();
         if !native_entities.is_empty() {
             notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
@@ -666,6 +703,23 @@ impl SketchNotes {
                 )),
             );
         }
+        if !not_applied.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchRelationNotApplied.note(format!(
+                "{} rows of sketch relation tables have row flag 1, which the decoder takes for \
+                 a relation that the sketch does not apply; the design holds no relation for \
+                 them: {}",
+                not_applied.len(),
+                NamedCount::of(not_applied),
+            )));
+        }
+        if !unnamed_references.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchReferenceUnnamed.note(format!(
+                "{} rows of sketch relation tables relate an entity to one outside the sketch \
+                 that the design does not name, and state it by its native record: {}",
+                unnamed_references.len(),
+                NamedCount::of(unnamed_references),
+            )));
+        }
         if !ambiguous.is_empty() {
             notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
                 "{} points of sketch curves hold two or more point entities that the curve \
@@ -679,11 +733,6 @@ impl SketchNotes {
         notes.extend(self.rest);
         notes
     }
-}
-
-pub(super) fn names_any(text: &str, gone: &HashSet<&str>) -> bool {
-    text.split([' ', '(', ')', ','])
-        .any(|word| gone.contains(word.trim_end_matches(':')))
 }
 
 pub(super) fn counted_note<T>(
@@ -979,11 +1028,7 @@ mod tests {
 
         let square = ir.design.sketch_entities[..4]
             .iter()
-            .map(|entity| BoundaryUse {
-                entity: entity.id.clone(),
-                fragment: None,
-                reversed: None,
-            })
+            .map(|entity| BoundaryUse::new(entity.id.clone()))
             .collect();
         let boss = ir
             .design
@@ -998,7 +1043,7 @@ mod tests {
             sketch: sketch_id("Profile"),
             region: SketchRegion {
                 outer: square,
-                holes: Vec::new(),
+                ..SketchRegion::new()
             },
         })])
         .expect("one pick");

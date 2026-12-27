@@ -13,7 +13,8 @@ use std::collections::HashSet;
 
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::math::planar::{
-    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
+    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
+    line_crossing, same_circle,
 };
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -83,7 +84,7 @@ impl ProfileIndex<'_> {
         let affects = |curve| affects_loops(curve, &curves, &involved, selected, nested);
         let outside = self.by_id.values().any(|entity| {
             entity.sketch == sketch.id
-                && !entity.construction
+                && !entity.is_construction()
                 && !entity.is_point()
                 && !self.non_curves.contains(entity.id.as_str())
                 && !used.contains(&entity.id)
@@ -203,13 +204,11 @@ fn circle_circle(left: LoopCurve, right: LoopCurve) -> Vec<Point2> {
     else {
         return Vec::new();
     };
-    let between = distance(a, b);
-    if between <= EPS_PROFILE_WIRE_POINT_MM {
-        return if (ra.get() - rb.get()).abs() <= EPS_PROFILE_WIRE_POINT_MM {
-            vec![polar(a, ra, 0.0), left.middle(), right.middle()]
-        } else {
-            Vec::new()
-        };
+    if same_circle((a, ra.get()), (b, rb.get()), EPS_PROFILE_WIRE_POINT_MM) {
+        return vec![polar(a, ra, 0.0), left.middle(), right.middle()];
+    }
+    if distance(a, b) <= EPS_PROFILE_WIRE_POINT_MM {
+        return Vec::new();
     }
     let [ra, rb] = [ra, rb].map(PositiveLength::get);
     circle_intersections(a, ra, b, rb)

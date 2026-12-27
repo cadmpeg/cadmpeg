@@ -886,7 +886,7 @@ fn topology_binds_each_map_to_its_own_property_occurrences_in_order() {
     use crate::native::element_map::{
         ElementMapGroup, ElementMapNode, ElementMapNodes, ElementMapRecord, ElementMappedName,
     };
-    use crate::topology_transfer::TopologyOccurrence;
+    use cadmpeg_brep::topology_transfer::TopologyOccurrence;
     let map = |property: &str| ElementMapRecord {
         id: format!("map-{property}"),
         property: property.into(),

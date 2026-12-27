@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
@@ -19,7 +20,6 @@ use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face};
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::Exactness;
 
 use self::marked_fields::{resolve, resolve_with_head_consumed};
@@ -122,11 +122,6 @@ fn base_ir(
     ir.design.features = features;
     if let Some((after_feature, records)) = eval_after {
         ir.design.evaluations.push(Evaluation {
-            id: EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap(),
-            scope: scope_def.clone(),
-            of: Evaluated::State(Position::After(Member::Feature(after_feature.clone()))),
-            configuration: None,
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -134,7 +129,12 @@ fn base_ir(
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::After(Member::Feature(after_feature.clone()))),
+                EvaluationStatus::Current,
+            )
         });
     }
     (ir, scope_def)
@@ -1589,11 +1589,6 @@ mod extrude_extents {
             edge.id = EdgeId::mint("f3d:brep:entity#17").unwrap();
             eval_topo.edges.push(edge);
             ir.design.evaluations.push(Evaluation {
-                id: EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
-                scope: scope_def.clone(),
-                of: Evaluated::State(Position::After(Member::Feature(base_id))),
-                configuration: None,
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base: StateBase::Empty,
                     delta: StateDelta {
@@ -1601,7 +1596,12 @@ mod extrude_extents {
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
+                    scope_def.clone(),
+                    Evaluated::State(Position::After(Member::Feature(base_id))),
+                    EvaluationStatus::Current,
+                )
             });
             records.design_parameter_scopes.push(scope);
             let f_slot = face_id
@@ -1654,7 +1654,14 @@ mod extrude_extents {
                 head_consumed: &head_consumed,
             })
             .collect();
-        for picks in super::super::resolve_scopes(&mut shared_ir, &records, &requests).unwrap() {
+        for picks in super::super::resolve_scopes(
+            &mut shared_ir,
+            &records,
+            &requests,
+            &cadmpeg_core::decode::ResourceLimits::default(),
+        )
+        .unwrap()
+        {
             picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
@@ -1720,11 +1727,6 @@ mod extrude_extents {
 
         let make_eval =
             |id: EvaluationId, of: Evaluated, base: StateBase, face: FaceId| Evaluation {
-                id,
-                scope: scope_def.clone(),
-                of,
-                configuration: None,
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base,
                     delta: StateDelta {
@@ -1735,7 +1737,7 @@ mod extrude_extents {
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(id, scope_def.clone(), of, EvaluationStatus::Current)
             };
 
         let target_pos = Position::After(Member::Feature(f1.clone()));
@@ -1774,6 +1776,7 @@ mod extrude_extents {
             &ir.design.evaluations,
             &empty_scope_def,
             meta_empty,
+            &cadmpeg_core::decode::ResourceLimits::default(),
         )
         .is_none());
 
@@ -1784,6 +1787,7 @@ mod extrude_extents {
             &ir.design.evaluations,
             &scope_def,
             meta,
+            &cadmpeg_core::decode::ResourceLimits::default(),
         )
         .unwrap();
         assert_eq!(states.evaluations.len(), 1);
@@ -1887,6 +1891,7 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 }
 
 mod body_tail_resolution;
+mod component_tool_node;
 mod consumed_face_slots;
 mod copied_bodies;
 mod datum_elements;

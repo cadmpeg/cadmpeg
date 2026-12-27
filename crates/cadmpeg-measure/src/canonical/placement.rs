@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Composed placements and their classification.
 
+use crate::cached_values::Placement;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::{Similarity, Transform};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -10,16 +11,6 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::report::PlacementClass;
 use crate::tolerance::{RIGID_SCALE_DEVIATION, SIMILARITY_GRAM_RELATIVE_DEVIATION};
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Placement {
-    transform: Transform,
-    inverse: Option<Transform>,
-    pub(crate) class: PlacementClass,
-    pub(crate) scale: f64,
-    pub(crate) deviation: f64,
-    pub(crate) reflection: bool,
-}
 
 const IDENTITY_ROWS: [[f64; 4]; 3] = [
     [1.0, 0.0, 0.0, 0.0],
@@ -109,28 +100,32 @@ impl Placement {
     }
 
     #[inline]
-    pub(crate) fn point(&self, point: Point3) -> Point3 {
-        if self.class == PlacementClass::Identity && point.is_finite() {
-            return Point3::new(point.x + 0.0, point.y + 0.0, point.z + 0.0);
+    fn apply<const TRANSLATE: bool>(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        if self.class == PlacementClass::Identity && x.is_finite() && y.is_finite() && z.is_finite()
+        {
+            return [x + 0.0, y + 0.0, z + 0.0];
         }
         let rows = self.transform.affine_rows();
-        let [x, y, z] = std::array::from_fn(|row| {
+        std::array::from_fn(|row| {
             let r = rows[row];
-            r[0] * point.x + r[1] * point.y + r[2] * point.z + r[3]
-        });
+            let linear = r[0] * x + r[1] * y + r[2] * z;
+            if TRANSLATE {
+                linear + r[3]
+            } else {
+                linear
+            }
+        })
+    }
+
+    #[inline]
+    pub(crate) fn point(&self, point: Point3) -> Point3 {
+        let [x, y, z] = self.apply::<true>([point.x, point.y, point.z]);
         Point3::new(x, y, z)
     }
 
     #[inline]
     pub(crate) fn vector(&self, vector: Vector3) -> Vector3 {
-        if self.class == PlacementClass::Identity && vector.is_finite() {
-            return Vector3::new(vector.x + 0.0, vector.y + 0.0, vector.z + 0.0);
-        }
-        let rows = self.transform.affine_rows();
-        let [x, y, z] = std::array::from_fn(|row| {
-            let r = rows[row];
-            r[0] * vector.x + r[1] * vector.y + r[2] * vector.z
-        });
+        let [x, y, z] = self.apply::<false>([vector.x, vector.y, vector.z]);
         Vector3::new(x, y, z)
     }
 
@@ -162,7 +157,8 @@ fn non_finite() -> MeasureFailure {
 
 #[cfg(test)]
 mod tests {
-    use super::{Placement, PlacementClass};
+    use super::PlacementClass;
+    use crate::cached_values::Placement;
     use cadmpeg_ir::transform::Transform;
 
     fn transform(rows: [[f64; 4]; 3]) -> Placement {

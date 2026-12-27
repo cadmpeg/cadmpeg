@@ -29,8 +29,11 @@ use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{
     ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity, WalkedFaceHop, WalkedLine,
 };
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::records;
+use crate::records::classify;
+use crate::sole::{same_ends, sole};
+use crate::stored::millimetres;
 
 impl<'a> Reader<'a> {
     pub(super) fn edges<'e, O: MemberOrder>(
@@ -64,9 +67,8 @@ impl<'a> Reader<'a> {
             Some(picked)
         });
         Some(Selection {
-            at: Anchor::Input,
-            picks: named(picks)?,
             native: vec![text.to_owned()].try_into().ok(),
+            ..Selection::new(Anchor::Input, named(picks)?)
         })
     }
 
@@ -126,6 +128,7 @@ impl<'a> Reader<'a> {
             }
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
+            WalkedEntity::SketchCurve { .. } => return None,
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
@@ -358,20 +361,19 @@ impl<'a> Reader<'a> {
             y + length * along[1],
             z + length * along[2],
         ])?;
-        let mut lines = self.context.entities.iter().filter(|entity| {
+        let line = sole(self.context.entities.iter().filter(|entity| {
             &entity.sketch == placed.sketch
                 && matches!(
                     &entity.definition,
                     EntityDefinition::Free(PlanarCurve::Line { start: one, end: other })
-                        if same_ends([start, end], [one.get(), other.get()])
+                        if same_ends([start, end], [one.get(), other.get()], near)
                 )
-        });
-        let line = lines.next().filter(|_| lines.next().is_none())?;
+        }))?;
         Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
     }
 
     /// The pick of the point of the origin feature, where `source` is its number.
-    /// The feature is a datum of the design where the design holds it.
+    /// The feature is a datum of the design where the design holds it before this feature.
     fn origin_point(&self, source: u32) -> Option<Picked> {
         let record = self.context.read.record_of_source(source)?;
         if record.input_class.as_deref() != Some("moOriginProfileFeature_c") {
@@ -382,6 +384,7 @@ impl<'a> Reader<'a> {
             part: None,
         };
         let feature = self.context.features.get(&record.id);
+        let feature = feature.filter(|feature| self.context.precedes(feature, &self.feature.id));
         Some(Picked::new(feature.map_or(
             PickTarget::Principal {
                 entity: PrincipalEntity::Origin,
@@ -451,11 +454,7 @@ impl<'a> Reader<'a> {
 
     pub(super) fn selection<O: MemberOrder>(&mut self, picks: Picks<O>) -> Selection<O> {
         self.native_picks(&picks);
-        Selection {
-            at: Anchor::Input,
-            picks,
-            native: None,
-        }
+        Selection::new(Anchor::Input, picks)
     }
 
     pub(super) fn foreign(&mut self, list: &[u32], foreign: &ForeignEntity) -> Option<Picked> {
@@ -480,13 +479,10 @@ impl<'a> Reader<'a> {
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
         let path = |place: &ComponentPath| {
             let steps = place.instances.iter().map(|instance| {
-                Some(PathStep {
-                    occurrence: StepRef::Native(NativeName {
-                        codec: cadmpeg_ir::codec_id!("sldprt"),
-                        value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
-                    }),
-                    configuration: None,
-                })
+                Some(PathStep::new(StepRef::Native(NativeName {
+                    codec: cadmpeg_ir::codec_id!("sldprt"),
+                    value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
+                })))
             });
             steps.collect::<Option<Vec<_>>>().map(OccurrencePath)
         };
@@ -504,8 +500,8 @@ impl<'a> Reader<'a> {
         picked.native = Some(name);
         picked.context = Some(PickContext::InContext {
             assembly: DefinitionRef {
-                definition: assembly.id.clone(),
                 configuration: configuration.clone(),
+                ..DefinitionRef::new(assembly.id.clone())
             },
             own,
             target: Some(path(target)?),
@@ -543,11 +539,10 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
-        Selection {
-            at: Anchor::Input,
-            picks: Members::new(vec![Picked::new(target)]).map_or(Picks::Unread, Picks::Named),
-            native: None,
-        }
+        Selection::new(
+            Anchor::Input,
+            Members::new(vec![Picked::new(target)]).map_or(Picks::Unread, Picks::Named),
+        )
     }
 
     pub(super) fn sketch_of(&self, record: &str) -> Option<SketchId> {
@@ -623,11 +618,7 @@ impl<'a> Reader<'a> {
 
     pub(super) fn unread_picks<O: MemberOrder>(&mut self, operand: &'static str) -> Selection<O> {
         self.unread(operand);
-        Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        }
+        Selection::new(Anchor::Input, Picks::Unread)
     }
 
     fn name(&self, list: &[u32]) -> Option<TopoName> {
@@ -705,23 +696,21 @@ fn identity_text(hop: &WalkedFaceHop) -> String {
     parts.join(":")
 }
 
-fn through<K: ConstructionKind>(
+pub(super) fn through<K: ConstructionKind>(
     role: Option<InputRole>,
     reference: OrderedSelection,
 ) -> Construction<K> {
     let input = ConstructionInput {
         role,
         reference: Some(InputReference::Picks(reference)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     Construction::new(vec![input], None)
 }
 
 /// The class of a reference to the axis that a feature turns about.
-const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
+pub(super) const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
 
-pub(super) const NATIVE_TO_IR: f64 = 1000.0;
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 
 const VERTEX_FACES: usize = 3;
@@ -729,44 +718,20 @@ const VERTEX_FACES: usize = 3;
 /// The faces that an edge lies between. The other faces of its list stand at its ends.
 const EDGE_SIDES: usize = 2;
 
-pub(super) fn axis_through(
+/// The construction that stands in `relation` to the whole of `reference`.
+pub(super) fn whole_through<K: ConstructionKind>(
+    relation: Relation,
     reference: OrderedSelection,
-    face: bool,
-) -> Construction<cadmpeg_ir::design::construction::kinds::Axis> {
+) -> Construction<K> {
     let role = InputRole {
         subject: Subject::Whole,
-        relation: if face {
-            Relation::AxisOf
-        } else {
-            Relation::Coincident
-        },
+        relation,
     };
     through(Some(role), reference)
 }
 
 pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
     Construction::new(vec![ConstructionInput::coincident(reference)], None)
-}
-
-/// The direction perpendicular to the plane of `reference`.
-pub(super) fn normal_to(
-    reference: OrderedSelection,
-) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
-    let role = InputRole {
-        subject: Subject::Whole,
-        relation: Relation::Perpendicular,
-    };
-    through(Some(role), reference)
-}
-
-pub(super) fn along(
-    reference: OrderedSelection,
-) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
-    let role = InputRole {
-        subject: Subject::Whole,
-        relation: Relation::Parallel,
-    };
-    through(Some(role), reference)
 }
 
 pub(super) fn construction<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
@@ -795,7 +760,7 @@ fn in_slot(places: impl Iterator<Item = Option<usize>>, slot: u16) -> Option<usi
         let place = place.as_ref();
         place.is_some_and(|place| *place <= usize::from(slot))
     });
-    crate::sole::sole(allowed).map(|(index, _)| index)
+    sole(allowed).map(|(index, _)| index)
 }
 
 fn distinct_edges<'e, 's>(edges: &'e [Stored<'s>]) -> Vec<&'e Stored<'s>> {
@@ -843,8 +808,7 @@ struct PlacedSketch<'a> {
 
 impl PlacedSketch<'_> {
     fn at(&self, point_m: [f64; 3]) -> Option<[f64; 2]> {
-        let [x, y, z] = point_m.map(|value| value * NATIVE_TO_IR);
-        let from = Point3::new(x, y, z).vector_from(self.origin);
+        let from = millimetres(point_m)?.get().vector_from(self.origin);
         (from.dot(self.normal).abs() <= EPS_SKETCH_POINT).then(|| {
             [
                 from.dot(self.x_axis),
@@ -854,13 +818,8 @@ impl PlacedSketch<'_> {
     }
 }
 
-fn same_ends(held: [[f64; 2]; 2], stated: [Point2; 2]) -> bool {
-    let near = |one: [f64; 2], other: Point2| {
-        (one[0] - other.u).hypot(one[1] - other.v) <= EPS_SKETCH_POINT
-    };
-    let [start, end] = held;
-    let [one, other] = stated;
-    near(start, one) && near(end, other) || near(end, one) && near(start, other)
+fn near(held: [f64; 2], stated: Point2) -> bool {
+    (held[0] - stated.u).hypot(held[1] - stated.v) <= EPS_SKETCH_POINT
 }
 
 #[cfg(test)]

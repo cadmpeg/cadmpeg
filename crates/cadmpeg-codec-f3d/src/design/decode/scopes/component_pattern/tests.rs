@@ -96,6 +96,10 @@ impl Prologue<'_> {
                 self.typed.then_some(OCCURRENCE_PLACEMENT_TYPE_GUID),
             );
             bytes.extend_from_slice(&[1, 0, 0]);
+            optional_reference(&mut bytes, u64::from(step) + 200, None);
+            bytes.push(0);
+            optional_reference(&mut bytes, u64::from(SCOPE), None);
+            indexed_header(&mut bytes, *b"304", step);
         }
         indexed_header(&mut bytes, *b"303", 999);
         (bytes, scope)

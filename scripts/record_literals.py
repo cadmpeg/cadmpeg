@@ -7,6 +7,10 @@ that lists all of its fields breaks when the record gains another one. It is
 written as `Record { tolerance: Some(t), ..Record::new(id, carrier) }`, or as
 `Record::new(id, carrier)` where it states no optional field.
 
+A literal that carries each field over from the same field of one other value,
+such as `Record { id: self.id, tolerance: self.tolerance }`, stays: there a new
+field has to break it, or its value is lost.
+
     python3 scripts/record_literals.py [PATH ...]         list full literals
     python3 scripts/record_literals.py --fix [PATH ...]   rewrite them
 """
@@ -14,6 +18,7 @@ written as `Record { tolerance: Some(t), ..Record::new(id, carrier) }`, or as
 import re
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,6 +99,7 @@ def parts(text, start, end, angles=False):
     return found
 
 
+@lru_cache
 def records(root=ROOT):
     """The records that derive `New` or write it by hand, by name."""
     found = {}
@@ -146,6 +152,15 @@ def is_arm(text, end):
     )
 
 
+def carries(text, fields):
+    """Whether each of `fields` takes its value from the same field of one value."""
+    sources = [
+        set(re.findall(rf"\b(\w+)\s*\.\s*{name}\b", text[value:stop]))
+        for name, value, stop, _ in fields
+    ]
+    return bool(sources and set.intersection(*sources))
+
+
 def literals(text, known):
     """The full literals of the records `known` in blanked `text`."""
     taken = patterns(text)
@@ -173,7 +188,9 @@ def literals(text, known):
             if (
                 record
                 and len(names) == len(set(names))
+                and not carries(text, fields)
                 and not is_arm(text, end + 1)
+                and not (before.endswith("|") and text[end + 1:].lstrip().startswith("|"))
                 and not any(start <= begin < stop for start, stop in taken)
             ):
                 path = text[begin:match.end() - 1].rstrip()
@@ -199,10 +216,21 @@ def rewritten(source, text, literal):
     tail = source[literal.parts[-1][2]:literal.end]
     if comments or "//" in tail:
         return None
-    arguments = ", ".join(
+    arguments = [
         source[fields[name][0]:fields[name][1]].strip() for name in literal.record.arguments
-    )
-    built = f"{literal.path}::new({arguments})"
+    ]
+    # The arguments follow the optional fields and each other. A value that is
+    # moved before it is cloned is cloned first and moved last instead.
+    values = [held.split(":", 1)[-1].strip() for held in kept] + arguments
+    for at, value in enumerate(values):
+        clones = [later for later in range(at + 1, len(values)) if values[later] == f"{value}.clone()"]
+        if re.fullmatch(r"[a-z_]\w*", value) and clones:
+            values[at], values[clones[-1]] = f"{value}.clone()", value
+    for at, field in enumerate(kept):
+        name = field.split(":", 1)[0]
+        if values[at] != field.split(":", 1)[-1].strip():
+            kept[at] = f"{name}: {values[at]}"
+    built = f"{literal.path}::new({', '.join(values[len(kept):])})"
     return f"{literal.path} {{ {', '.join(kept)}, ..{built} }}" if kept else built
 
 
@@ -226,6 +254,20 @@ def fix(source, known):
                 changed = True
         if not changed:
             return source, found
+
+
+def scan(source):
+    """The line and the message of each full literal in a file."""
+    known = records()
+    if not any(match[1] in known for match in OPENED.finditer(source)):
+        return []
+    text = code(source)
+    return [
+        (source.count("\n", 0, literal.start) + 1,
+         f"The literal names every field of {literal.record.name}, so a new optional field "
+         "breaks it. Run python3 scripts/record_literals.py --fix on this file.")
+        for literal in literals(text, known)
+    ]
 
 
 def files(root, paths):

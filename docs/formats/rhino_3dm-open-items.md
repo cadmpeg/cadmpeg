@@ -156,192 +156,6 @@ before typed admission.
 settle future suffix field semantics. Opaque retention and refusal are settled
 CADIR decisions, not evidence that a future suffix has been characterized.
 
-### QA-02. Nested anonymous CRC admission
-
-**Question.** Which owner validates each CRC-bearing nested anonymous chunk
-before transferring its fields?
-
-**Known.** Section 4.1 gives nested CRC-bearing chunks independent boundaries.
-The generic userdata reader checks its header and wrapper ranges at
-`class_wrapper.rs:249`, excluding the anonymous payload child. The individual
-owners now validate the nested anonymous chunks for `ON_UserStringList`
-(entries and list excluding entries), `ON_PerObjectMeshParameters` (inner
-mesh chunk and outer chunk excluding inner), `ON__LayerExtensions`
-(per-viewport entries and outer chunk excluding entries), the shared settings
-helper `anonymous_payload` (plugin references, earth anchor, IO settings,
-SubD display parameters, and settings-attributes page units), `detail.rs` and
-`views.rs::read_detail` (boundary, outer excluding view state and boundary,
-and view state excluding its parsed child chunks), and the SubD mesh proxy
-reader (two SHA-1 chunks and outer excluding embedded SubD and SHA-1 chunks).
-The rendering-attributes reader also validates each mapping channel and the
-parent mapping chunk excluding its channels.
-By contrast, the shared presentation helper (`anonymous`) at
-`presentation.rs:1438` (material, texture, linetype, dimension-style, and
-other class-data children) and the clipping-plane surface reader at
-`surfaces.rs:283-395` still omit anonymous-chunk CRC checks.
-
-**Need.** The remaining nested anonymous-chunk readers (`presentation.rs` and
-`surfaces.rs`) must validate the CRC-bearing anonymous chunks they admit and
-route a mismatch through that owner's warning, drop, or opaque-retention rule.
-
-**Note.** A stale material-texture or clipping-plane CRC can still produce its
-typed child without an integrity finding. The generic userdata and parent
-record checks do not replace the nested checks because their CRC ranges exclude
-complete children.
-
-### QA-05. Archive OpenNURBS version gates that owners do not apply
-
-**Question.** Which record owners must read the archive OpenNURBS version
-before they frame or default their fields, and what does each gate change?
-
-**Known.** The scan decodes the archive OpenNURBS version as the writer
-version. Four owners apply it: `objects.rs:28`, `settings.rs:2177`,
-`brep.rs:1570`, and `mesh.rs:346`. Three owners do not apply a source gate that
-uses the same value. `presentation.rs:3327-3334` reads three arrow-block UUIDs
-after the arrow types for every dimension-style minor, and `rhino_3dm.md` §20.3
-"3 × UUID arrow block IDs" states the same field. The source reader stops
-before those UUIDs when the minor is 0, the archive is 60, and the archive
-OpenNURBS version is at most 2348833437, at
-`opennurbs_dimensionstyle.cpp:2880-2913`. `settings.rs:1607-1632` admits the
-earth latitude, longitude, and elevation as decoded; the source reader replaces
-all three with the unset values when the minor is below 2, the three values are
-zero, and the archive OpenNURBS version is at most 2348834428, at
-`opennurbs_3dm_settings.cpp:4194-4206`. `dimensions.rs:616-620` and
-`annotations.rs:244-247` select the direct packed legacy annotation form from
-the archive version alone, and `rhino_3dm.md` §18.1 "For archive versions 2
-through 4, the linear, radial, and angular class data" states the same rule;
-the source reader also requires an archive OpenNURBS version of at least
-200710180, at `opennurbs_internal_V2_annotation.cpp:1062`.
-
-**Need.** Each owner must state whether its source gate applies to the archive
-bands the codec decodes, and the specification must carry the same rule. An
-owner that does not apply a gate needs the source citation that supports that
-result.
-
-**Note.** Without the dimension-style gate, an archive-60 record that has no
-arrow-block UUIDs exhausts its bounded body, becomes an opaque record with a
-presentation loss, and each dimension that names the style loses it. Without
-the earth-anchor gate, an unset anchor enters native data as latitude 0,
-longitude 0, and elevation 0, which is a valid position. The legacy annotation
-gate has no effect now because `container.rs:1190-1194` refuses raw archive
-value 5.
-
-### QA-06. Material class-data form discriminator
-
-**Question.** Which value selects the packed-`2.0` wrapper form or the direct
-anonymous form of a material class-data payload, and for which archive
-versions does each form occur?
-
-**Known.** `rhino_3dm.md` §20.2 "For archive versions 4, 5, and 50, the
-class-data payload begins with packed" gives the archive version as the
-discriminator and names archives 4, 5, and 50. The OpenNURBS writer agrees with
-that band, because it emits the packed form when the archive version is above 3
-and below 60 (`opennurbs_material.cpp:130-133,321-337`). The OpenNURBS reader
-is wider: it also reads the packed form for archives 60 and later when the
-archive OpenNURBS version is below 2348833910
-(`opennurbs_material.cpp:222-232`). `presentation.rs:2471-2485` does not use the
-archive version. It selects the anonymous form when the first class-data byte
-is zero and the packed form for any other first byte, and rejects a first byte
-other than `0x20` in the packed branch.
-
-**Need.** The specification and the owner must state the same discriminator. If
-the first class-data byte is the intended discriminator, the specification must
-state that rule and the byte values that select each form, together with the
-archive bands in which each form occurs.
-
-**Note.** A material record in an archive-60, archive-70, or archive-80 file
-whose archive OpenNURBS version is below 2348833910 has the packed form. The
-specification does not admit that record, while the owner accepts it through
-the first-byte test. The obsolete transparent-color substitution is bound to
-the same branch, so the two rules must select the same records.
-
-### QA-07. Declared archive OpenNURBS version in written archives
-
-**Question.** Which archive OpenNURBS version value must a written 3DM archive
-declare, and how is that value obtained?
-
-**Known.** `rhino_3dm.md` §6.3 "| writer version" gives `0xa0000026` as the
-typecode of the writer-version record, and `settings.rs:36`,
-`container.rs:77`, and `writer.rs:76` all hold that same value as a typecode.
-`writer.rs:77` holds `0xa000_0026` again as `OPENNURBS_WRITER_VERSION`, and
-writes it as the declared archive OpenNURBS version. A
-reader therefore obtains 2684354598. Decoded under the source version-number
-rule at `opennurbs_version_number.cpp:81-113`, that value is major 16, dated
-9 January 2000. No OpenNURBS release has that number. `settings.rs:2674-2676`
-stores the value as the writer version, and the owners at `objects.rs:28`,
-`settings.rs:2177`, `brep.rs:1570`, `mesh.rs:346`, `chunks.rs:31`, and
-`presentation.rs:1924-1929` compare it against source thresholds.
-
-**Need.** The writer must declare a version it can support, and the
-specification must state which value a written archive carries and why. The
-same change must confirm the record layouts that the value selects.
-
-**Note.** The written records are read back with the current-generation rules
-only because the declared value is above every threshold the owners compare
-against. Two of those selections change the record layout, not a repair: the
-object-attributes reader selects the item-coded form only at or above
-200712190 (`opennurbs_3dm_attributes.cpp:925-929`), and the mesh reader
-expects the mapping tag only at or above 200606010
-(`opennurbs_mesh.cpp:2692`). A corrected value must stay above both.
-
-### QA-08. Legacy major-2 Brep vertices for an edge with no trim
-
-**Question.** What vertex identity does a legacy major-2 Brep edge with no
-trim receive, and what does the transfer record for it?
-
-**Known.** `rhino_3dm.md` §15.0 "Major-2 has no serialized vertex table."
-states that an edge with no trim uses its C3 endpoints as independent vertex
-positions. `brep.rs:1056-1076` does not keep them independent: `legacy_vertex`
-at `brep.rs:1762` (`legacy_vertex`) returns an existing vertex when its stored point is
-exactly equal to the new point, so two such edges share a vertex and
-`brep.rs:1078-1097` then averages their endpoints. The source reader creates
-one edge for each C3 curve at `opennurbs_brep_io.cpp:1239-1244`, but builds
-vertices only from loop rings at `opennurbs_brep.cpp:5994-6006`; an edge with
-no trim keeps the `ON_BrepEdge` initial vertex indices of `-1`
-(`opennurbs_brep.cpp:158-171`). The transfer emits no loss for the added
-vertices.
-
-**Need.** The owner must state the vertex identity rule for a trimless legacy
-edge, the specification must state the same rule, and the added vertices need
-a named loss or finding because the source admits none.
-
-**Note.** Exact floating-point equality is the current identity test. Two
-trimless edges whose endpoints differ by one unit in the last place receive
-separate vertices, and a trimless edge whose two C3 endpoints are exactly
-equal collapses to one vertex used twice. Each result changes the vertex
-count, the averaged vertex position, and the vertex tolerance that §15.0
-derives from that position.
-
-### QA-09. Brep solid-cache reset threshold
-
-**Question.** Which archive OpenNURBS version values make the serialized Brep
-`m_is_solid` cache unusable, and does any source reader discard it?
-
-**Known.** `rhino_3dm.md` §15.5 "For minor at least 2, the writer copies the
-Brep" states that the source reader resets the value to 0 when the archive
-OpenNURBS writer version is before 2 October 2002.
-`brep.rs:850,874` puts that rule in code: `SOLID_FLAG_WRITER_VERSION` is
-`200_210_020`, and `serialized_body_kind` keeps the stored value when the
-writer version is absent or at least `200_210_020`. The source literal is not
-that value. `opennurbs_brep_io.cpp:1134-1137` reads
-`ArchiveOpenNURBSVersion() < 20021002`, which is eight digits, while every
-archive value in the year-month-day form has nine digits and starts at
-200012210 (`opennurbs_version_number.cpp:167-174`). The source condition is
-therefore false for every such archive, and the source reader keeps the stored
-value in each of them.
-
-**Need.** The owner and the specification must state the reset rule that the
-source applies, or state that the codec deliberately departs from the source
-literal and name the evidence for the departure.
-
-**Note.** A Brep in an archive whose writer version is between 200012210 and
-200210019 has a minor at least 2 record whose `m_is_solid` the source keeps and
-the codec discards. When that stored value is 1 or 2 and the topology does not
-close, the neutral `BodyKind` becomes a sheet where the source is solid. The
-codec emits `topology.body-kind-gauge-substituted` when the writer stamp is
-absent (`brep.rs:837-845`), but has no diagnostic when the stamp is below
-`200_210_020`.
-
 ### QA-10. Marked CADIR decisions have no decision records
 
 **Question.** Where does each marked CADIR decision record its Question,
@@ -370,65 +184,24 @@ deliberate transfer boundary from an unsupported promoted rule when the
 silence, ground, and reopening condition exist only implicitly in prose and
 code.
 
-### QA-11. Gradient userdata duplicate arbitration
+### QA-12. Earth-anchor unset-zero witness
 
-**Question.** Does the first serialized matching gradient userdata item own
-the hatch gradient when that item is malformed, or may a later duplicate
-supply the typed value?
+**Question.** Which test fails when the earth-anchor unset-zero cutoff
+(`2348834428`, `opennurbs_3dm_settings.cpp:4535-4546`) chooses the wrong branch?
 
-**Known.** Section 7.2 "An object accepts one userdata item" states that
-attachment rejects a duplicate item UUID, the first serialized item owns
-object state, and attached built-in extension readers use the first serialized
-matching item. The gradient rule in section 18.2 "If a registered gradient
-userdata item" states that a malformed registered gradient omits the typed
-parameter and retains the object record. `hatch.rs:306-333` instead parses
-every matching class UUID and stores the first gradient that parses. The
-integration tests cover one valid item and one malformed item separately; they
-do not cover a malformed first item followed by a valid duplicate.
+**Known.** Synthetic boundary tests now cover the archive-60 minor-0
+dimension-style arrow-block UUID cutoff (`2348833437`), the archive-60
+packed-`2.0` material form and cutoff (`2348833910`), valid OpenNURBS writer
+versions across written archive versions 50/60/70/80, trimless legacy major-2
+Brep edges, the Brep solid-cache cutoff (`200210020` vs `200210019`), and
+malformed-first duplicate gradient userdata. No test covers a zero-valued
+earth anchor at or below `2348834428` because `settings.rs`
+(`parse_earth_anchor`) does not admit earth-anchor coordinates into neutral or
+native data.
 
-**Need.** An OpenNURBS attachment or read witness containing duplicate
-`ON_GradientColorData` item UUIDs, including the result when the first payload
-is malformed. The owner, specification, and a duplicate-order test must then
-state the same arbitration and diagnostic rule.
-
-**Conflict.** If a file contains a malformed matching gradient followed by a
-valid duplicate, the specification withholds the gradient because the first
-item owns the state, while the codec admits the later duplicate as typed
-native data. Reversing the two records admits the same valid gradient, so the
-current gate does not enforce serialized ownership.
-
-**Note.** The obsolete V5 hatch extension is not a counterexample. It is
-consumed after reading and section 18.2 "The obsolete hatch extension is
-consumed after reading" explicitly gives that class a last-valid-record
-side-effect rule.
-
-### QA-12. Shipped-guess paths lack discriminating witnesses
-
-**Question.** Which tests fail when the shipped selection and version-gate
-rules named by QA-05 through QA-09 and QA-11 choose the wrong branch?
-
-**Known.** The current tests exercise archive-2 framing, packed instance
-definitions, individual valid and malformed gradient carriers, current earth
-anchors, and current material forms. No test contains an archive-60 dimension
-style below the arrow-block writer threshold, a zero-valued old-writer earth anchor, an
-archive-60-or-later old-writer packed material, a trimless legacy major-2 Brep
-edge, a Brep solid cache on either side of the disputed threshold, or a
-malformed-first duplicate gradient sequence. The source tree contains no test
-literal for thresholds `2348833437`, `2348834428`, or `2348833910`.
-`brep.rs:3478-3530` (`serialized_solid_state_uses_valid_values_and_topology_fallback`)
-now exercises `200_210_020` and `200_210_019` on `serialized_body_kind`, but
-uses synthetic enum values rather than an independent archive witness. Writer
-round-trip tests accept the writer-version value emitted by
-the same implementation and therefore do not independently establish QA-07.
-
-**Need.** One independent or source-derived witness per branch boundary named
-above, plus a test that asserts the specification-owned result. The writer
-version needs a value obtained independently of the codec constant. Each test
-must fail under the current disputed rule before that rule is changed.
-
-**Note.** The existing tests establish local framing and ordinary transfers;
-they do not close the selection questions because none supplies the competing
-candidate or boundary value that makes the arbitration observable.
+**Need.** When earth-anchor coordinates enter typed admission, add a witness
+at `2348834428` and `2348834429` asserting that the unset-zero reset applies
+only at or below `2348834428`.
 
 ### PC-01. Polycurve endpoints moved to an invented midpoint
 
@@ -451,106 +224,6 @@ source geometries and admits the result as the neutral carrier.
 without claiming one continuous curve, or defines an explicit repaired
 geometry whose invented join and displacement remain queryable on that curve.
 The ordinary neutral carrier must not present the midpoint as source geometry.
-
-### BR-01. Region topology replaced by incidence-derived shells
-
-**Question.** What neutral region and shell structure can transfer when a
-minor-3 Brep's serialized region topology does not assign exactly one bounded
-region to each face?
-
-**Known.** The Brep stores explicit face-side and region records.
-`crates/cadmpeg-codec-rhino/src/decode.rs:4632-4636` commits the staged
-grouping and reports incidence-derived shells when the explicit topology is
-unusable, falling back through `region_shell_groups_without_records` at
-`crates/cadmpeg-codec-rhino/src/decode.rs:5573-5599`, which groups faces by
-edge-incidence component and assigns generated numeric region labels.
-The decoder commits those inferred shells and reports that incidence-derived
-shells were used. The source region records remain in native data; the neutral ownership graph follows the inferred shells.
-
-**Need.** Edge incidence can identify connected face components, but it does
-not define the source's bounded-region membership. The answer withholds the
-region and shell projection when the explicit relationship is unusable, or
-represents the incidence grouping as inferred topology that cannot be mistaken
-for the serialized Brep regions.
-
-### WR-01. Unspecified loop role selected from neutral list order
-
-**Question.** Which Rhino loop type can the writer emit for a neutral loop whose
-`boundary_role` is `Unspecified`?
-
-**Known.** Rhino Brep loop types distinguish outer, inner, slit,
-curve-on-surface, and point-on-surface loops. `rhino_3dm.md` §15 states that an
-unspecified neutral role makes the first loop of a face outer and all remaining
-loops inner. `crates/cadmpeg-codec-rhino/src/writer.rs:2776-2783` implements
-that rule in `brep_loop_type`, called with `first_on_face` at
-`crates/cadmpeg-codec-rhino/src/writer.rs:2679`. List position alone establishes the distinction.
-
-**Need.** Neutral loop order is traversal order, not an outer-boundary
-declaration. The writer therefore creates Rhino topology semantics from list
-position. The answer requires explicit representable boundary roles, or derives
-the roles through a stated geometric containment result with an explicit
-inference status. It must not silently classify the first loop as outer.
-
-### LY-01. Duplicate layer identity rewritten during decode
-
-**Question.** What neutral identity and archive index can a later layer retain
-when its UUID or integer layer index duplicates an earlier layer record?
-
-**Known.** `crates/cadmpeg-codec-rhino/src/settings.rs:2716-2720` keeps every
-typed layer but assigns archive-identity ownership of a duplicate UUID to the
-first serialized record. `crates/cadmpeg-codec-rhino/src/settings.rs:2789-2795`
-keeps each duplicate integer index as serialized and reports
-`duplicate layer index {index} occurs {count} times; raw indexes preserved
-and object bindings withheld`. `LayerRecord` at
-`crates/cadmpeg-codec-rhino/src/settings.rs:773-778` documents that the
-serialized archive layer index passes through duplicate handling unsynthesized
-and source identity uses the record range instead. An object whose layer index
-is ambiguous remains layer-unbound at
-`crates/cadmpeg-codec-rhino/src/objects.rs:1629-1637`. A
-duplicate-resolution loss reports the collision.
-
-**Need.** Preserved duplicates do not give the later record a distinct source
-identity: first-record UUID ownership leaves the later record without archive
-identity, and a duplicated integer index withholds each ambiguous object
-binding. The answer preserves each
-serialized identity and represents the collision explicitly, or withholds the
-ambiguous archive-reference binding without manufacturing a replacement index.
-
-### QA-13. Instance-definition record CRC coverage
-
-**Question.** Which direct byte ranges does a
-`TCODE_INSTANCE_DEFINITION_RECORD` CRC cover?
-
-**Known.** The record is a CRC-bearing table record whose body contains a
-complete nested OpenNURBS class chunk. OpenNURBS writes that child between
-`BeginWrite3dmChunk(TCODE_INSTANCE_DEFINITION_RECORD, 0)` and
-`EndWrite3dmChunk()` at
-`opennurbs_archive.cpp:11778-11791`. Section 4.1
-excludes complete nested chunks from a container CRC. The class-owning
-table-record branch in `container.rs:474-495` supplies an empty direct range,
-and it includes `TCODE_INSTANCE_DEFINITION_RECORD` at `container.rs:486`, so
-the record CRC covers only the empty direct range and excludes the nested
-class chunk.
-
-**Need.** A witness whose nested class chunk is nonempty and whose record CRC
-is the CRC of its empty direct range.
-
-### QA-14. Failed candidate admission leaves native-record links behind
-
-**Question.** What state can a failed Rhino candidate admission change?
-
-**Known.** `decode.rs:620-669` stages each candidate in a separate `CadIr`
-with a sparse annotation transaction and commits it through
-`try_admit_append`, appending source links (`append_link` at `decode.rs:561`)
-after admission. During instance expansion, `drop_expansion_links`
-(`decode.rs:1652`, called at `decode.rs:2087`) removes links to omitted
-procedural carriers. The open half is whether any other rejected candidate or
-history projection can leave an object record linked to a rolled-back entity
-and surface as a `native_links` error at final validation.
-
-**Need.** Candidate admission must be atomic across the model, annotations,
-and native unknown records. A failure witness must assert that both the staged
-entity and every link to it are absent after rollback.
 
 ### QA-15. Error-severity decode losses do not fail `cadmpeg check`
 
@@ -603,23 +276,6 @@ so it is not confined to V1 framing.
 pcurve/surface consistency before commit. A failing candidate must remain
 opaque or retain only independently valid carriers; a successful decode must
 pass the same geometric checks used by `cadmpeg check`.
-
-### TP-02. Legacy Breps emit equal senses in two-member radial rings
-
-**Question.** Which orientation relation must the two coedges of a shared V1
-edge have in neutral topology?
-
-**Known.** `LegacyBrepReader` in `legacy.rs` reads the V1 trims, and
-`decode::stage_brep` builds their coedges and radial rings.
-Final validation at `validate/topology/graphs.rs:174` reports
-`two-member radial ring has equal coedge senses` when both incident coedges
-carry the same sense. The condition occurs across many decoded V1 Breps and
-produces thousands of warnings, rather than an isolated degenerate edge.
-
-**Need.** Establish whether the V1 trim-reversal mapping or the neutral
-validator's sense invariant is wrong, then make the decoder and invariant
-agree. Add a two-face shared-edge witness that checks face reversal, trim
-reversal, coedge sense, and radial order together.
 
 ### OF-01. V1 settings records with no typed reading
 
@@ -674,7 +330,8 @@ that measures its sheet along neither sheet axis, and an annotation of an
 instance definition?
 
 **Known.** `along` names a sheet axis or a model direction. An annotation that
-is a member of an instance definition is retained.
+is a member of an instance definition is retained and charges
+`reference.annotation-not-placed`; the expansion holds the other members.
 
 **Need.** A home for each, or a reason for its absence.
 
@@ -764,7 +421,7 @@ relationship.
 model grows?
 
 **Known.** `decode.rs:637` calls `try_admit_append`, which uses
-`AdmittedState` (`crates/cadmpeg-ir/src/validate/admit/incremental.rs`) with
+`AdmittedState` (`crates/cadmpeg-check/src/validate/admit/incremental.rs`) with
 hashed identity lookup (`FastBuildHasher`) to validate independent appended
 graphs without re-validating the accumulated document. History records also
 bypass full-model re-validation by writing directly into the document.
@@ -779,62 +436,3 @@ these incremental-admission changes.
 full-model fallback on shared-reference candidates or batch candidates before
 commit, and add a scaling benchmark that varies accumulated entity count and
 object count with a regression ceiling.
-
-### BR-4065A. Brep faces whose first serialized loop is not `Outer`
-
-**Question.** What neutral loop topology applies when a serialized `ON_BrepFace`
-lists a loop of a type other than `Outer` at index `0`?
-
-**Known.** `brep.rs:745-754` checks `raw.loops[*outer].loop_type != RawLoopKind::Outer`
-and rejects the complete Brep topology with `topology.brep-fallback`
-(`face first loop is not outer`), retaining only decoded child carriers.
-Saved Breps can list an
-inner, slit, curve-on-surface, or unknown loop first.
-
-**Need.** Save a valid trimmed Brep with multiple loops where the outer loop is
-not at index `0`, or isolate a Brep whose first loop is `Inner`/`Slit`/
-`Unknown`, and determine whether loop-array order is non-authoritative or
-whether the face is invalid in OpenNURBS.
-
-### DR-4065A. Post-2006 `ON_Mesh` and `ON_Layer` fields omitted without a writer-version stamp
-
-**Question.** How can a decoder distinguish the presence of post-2006
-`ON_Mesh` tail fields (mapping tag, n-gons, double vertices) and `ON_Layer`
-parent-link/expanded fields when an archive omits the writer-version stamp?
-
-**Known.** When `writer_version` is absent (`None`), `mesh.rs:452` drops
-trailing post-2006 bytes and `settings.rs:2427` skips reading the layer parent
-link and expanded state, each charging `source.writer-stamp-unverified`. The
-archive minor version alone does not gate those fields.
-
-**Need.** Compare stamped and unstamped archives across the same minor versions
-to verify whether minor-gated framing alone safely distinguishes the present
-fields from older layouts without relying on the writer-version stamp.
-
-### DR-4065B. Unresolved material and parent color sources
-
-**Question.** Which color value applies when the `ColorSource` of an object is
-`Material`, or `Parent` for a definition member?
-
-**Known.** `objects.rs` leaves the object color unresolved and emits
-`container.scan-diagnostic` when the color selector is `ColorSource::Material`,
-or when `ColorSource::Parent` appears on a definition member.
-
-**Need.** Confirm the precedence chain for `ColorSource::Material` (material
-diffuse or display color) and for `ColorSource::Parent` on definition members.
-
-### AN-4065. Dimension style overrides retained without application
-
-**Question.** How are per-dimension style overrides framed and applied to
-neutral dimension values and formatting?
-
-**Known.** `decode/annotations.rs:353-360` checks `dimension.override_present`
-and emits `dimension.override-dropped` without applying the override fields to
-the projected dimension. Distinct from `AN-01` (resolving the base style
-reference), the dimension resolves to its base style or no style while its
-per-object overrides stay unapplied.
-
-**Need.** Save a linear and angular dimension referencing the same dimension
-style, override one formatting field (for example text height, tolerance, or
-unit rounding) on one dimension only, and compare the override payload and its
-neutral projection mapping.

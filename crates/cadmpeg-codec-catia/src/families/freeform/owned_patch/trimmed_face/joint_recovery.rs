@@ -3,7 +3,6 @@
 
 use std::convert::Infallible;
 
-use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::Point3;
 
@@ -65,7 +64,12 @@ pub(super) fn anchored(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<
 
 const CROSSING_STEPS: usize = 12;
 const DERIVATIVE_FRACTION: f64 = 1.0e-5;
-const PARAMETER_MERGE: f64 = 1.0e-5;
+
+/// Whether two parameters of `side` are one solution.
+fn same_parameter(side: &Trim, a: f64, b: f64) -> bool {
+    const PARAMETER_MERGE: f64 = 1.0e-5;
+    (a - b).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
+}
 
 pub(super) fn crossing(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<[f64; 2]> {
     let [a, b] = sides;
@@ -93,9 +97,7 @@ pub(super) fn crossing(sides: [&Trim; 2], stations: [Option<f64>; 2]) -> Option<
                 .into_iter()
                 .zip(prior)
                 .zip(sides)
-                .all(|((x, y), side)| {
-                    (x - y).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
-                })
+                .all(|((x, y), side)| same_parameter(side, x, y))
             {
                 return None;
             }
@@ -179,7 +181,7 @@ pub(super) fn extended_join(
 ) -> Option<[f64; 2]> {
     let mut solution: Option<[f64; 2]> = None;
     for (i, side) in sides.into_iter().enumerate() {
-        if !matches!(*side.pcurve, PcurveGeometry::Line(_)) {
+        if !side.pcurve.is_line() {
             continue;
         }
         let [a, b] = ends[i];
@@ -204,9 +206,7 @@ pub(super) fn extended_join(
                 continue;
             }
             if let Some(prior) = solution {
-                if !sides.iter().enumerate().all(|(i, side)| {
-                    (pair[i] - prior[i]).abs() <= PARAMETER_MERGE * (side.range[1] - side.range[0])
-                }) {
+                if !(0..2).all(|i| same_parameter(sides[i], pair[i], prior[i])) {
                     return None;
                 }
             } else {
@@ -217,9 +217,7 @@ pub(super) fn extended_join(
     if solution.is_some() {
         return solution;
     }
-    if matches!(*sides[0].pcurve, PcurveGeometry::Line(_))
-        && matches!(*sides[1].pcurve, PcurveGeometry::Line(_))
-    {
+    if sides[0].pcurve.is_line() && sides[1].pcurve.is_line() {
         let da = delta(ends[0][0], ends[0][1]);
         let db = delta(ends[1][0], ends[1][1]);
         if let Some([s, t]) = line_intersection(delta(ends[0][0], ends[1][0]), da, db) {
@@ -290,7 +288,7 @@ pub(super) fn planar_station_join(
     vertex: Point3,
     world: impl Fn([f64; 2]) -> Option<Point3>,
 ) -> Option<[f64; 2]> {
-    let line = match sides.map(|side| matches!(*side.pcurve, PcurveGeometry::Line(_))) {
+    let line = match sides.map(|side| side.pcurve.is_line()) {
         [true, false] => 0,
         [false, true] => 1,
         _ => return None,
@@ -320,9 +318,9 @@ pub(super) fn mapped_endpoint_join(
     world: impl Fn([f64; 2]) -> Option<Point3>,
 ) -> Option<[f64; 2]> {
     let [a, b] = sides;
-    let line = match (&*a.pcurve, &*b.pcurve) {
-        (PcurveGeometry::Line(_), PcurveGeometry::Nurbs { .. }) => 0,
-        (PcurveGeometry::Nurbs { .. }, PcurveGeometry::Line(_)) => 1,
+    let line = match sides.map(|side| side.pcurve.is_line()) {
+        [true, false] => 0,
+        [false, true] => 1,
         _ => return None,
     };
     let pair = [a.stations[endpoints[0]]?, b.stations[endpoints[1]]?];
@@ -361,10 +359,7 @@ pub(super) fn primary_spline_join(
     endpoints: [usize; 2],
     world: impl Fn([f64; 2]) -> Option<Point3>,
 ) -> Option<[f64; 2]> {
-    if !sides
-        .iter()
-        .all(|side| matches!(*side.pcurve, PcurveGeometry::Nurbs { .. }))
-    {
+    if !sides.iter().all(|side| !side.pcurve.is_line()) {
         return None;
     }
     let primary = match sides.map(|side| side.primary_stations) {
@@ -493,8 +488,7 @@ fn world_join_with_tolerance(
                     }
                     if let Some(prior) = candidate {
                         if !sides.iter().enumerate().all(|(i, side)| {
-                            (pair[i] - prior[i]).abs()
-                                <= PARAMETER_MERGE * (side.range[1] - side.range[0])
+                            same_parameter(side, pair[i], prior[i])
                                 || (bounded_ranges
                                     && sides
                                         .iter()

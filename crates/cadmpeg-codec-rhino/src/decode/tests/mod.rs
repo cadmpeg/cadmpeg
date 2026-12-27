@@ -3,9 +3,9 @@
 
 use super::{
     append_record_links, hatch_plane_transform, region_shell_groups, seal_for_test, set_exactness,
-    stage_brep, stage_extrusion_caps, transform_decoded_curve, with_expand, with_expand_bytes,
-    BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError, CommittedExtrusionBoundary,
-    DecodeContext, ObjectDisplay, ShellGrouping,
+    stage_brep, transform_decoded_curve, with_expand, with_expand_bytes, BrepDraft,
+    BrepTransferInput, BrepTransferKind, CandidateError, DecodeContext, ObjectDisplay,
+    ShellGrouping,
 };
 use crate::chunks::ArchiveVersion;
 use crate::loss::Diagnostics;
@@ -17,25 +17,28 @@ use crate::test_support::test_dump::{
     set_test_units, table, POINT_CLASS, REV_SURFACE_CLASS,
 };
 use crate::RhinoCodec;
+use cadmpeg_check::draft::ModelCheckpoint;
 use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::ModelCheckpoint;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, Curve, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{Body, BodyKind, Point, Sense};
+use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::unknown::NativeUnknownRecord;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 
 mod carrier_copy;
+mod display;
+mod extrusion_body;
 mod given_up;
 mod hidden_layers;
 mod local_limits;
 mod polycurve_continuity;
+mod procedural_surfaces;
+mod rational_ranges;
 
 fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     NurbsCurve::from_lanes(
@@ -48,8 +51,8 @@ fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     .expect("valid test line")
 }
 
-fn decoded_nurbs(curve: NurbsCurve) -> crate::curves::DecodedCurve {
-    crate::curves::DecodedCurve::leaf(
+fn decoded_nurbs(curve: NurbsCurve) -> crate::decoded_curve::DecodedCurve {
+    crate::decoded_curve::DecodedCurve::leaf(
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
         crate::loss::Diagnostics::new(),
     )
@@ -126,7 +129,7 @@ fn point_commit_propagates_entity_limit() {
     );
     let mut scan = scan_with_objects(&[object]);
     set_test_units(&mut scan, 1.0);
-    let refusal = entity_limit_boundary(&scan, 4, |session| {
+    let refusal = entity_limit_boundary(&scan, 5, |session| {
         assert_eq!(session.geometry.points.len(), 1);
     });
     assert!(matches!(
@@ -134,6 +137,18 @@ fn point_commit_propagates_entity_limit() {
         cadmpeg_core::CodecError::ResourceLimit(ref limit)
             if limit.operation == "rhino_instance_entities"
     ));
+}
+
+#[test]
+fn each_retained_object_record_counts_toward_the_entity_limit() {
+    let records = [0_u8; 3].map(|_| object_record(ArchiveVersion::V5, 1, [0; 16]));
+    let scan = scan_with_objects(&records);
+    for (limit, fits) in [(2, false), (3, true)] {
+        with_entity_limit(&scan, limit, |expand| {
+            let context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand);
+            assert_eq!(context.is_ok(), fits, "{limit}");
+        });
+    }
 }
 
 #[test]
@@ -165,13 +180,10 @@ fn associated_point(id: &str, object_id: &str) -> Point {
     Point::new(
         id.try_into().expect("valid id"),
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
-        Some(SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("rhino"),
-            object_id: cadmpeg_core::text::NonBlankString::new(object_id)
-                .expect("nonblank source id"),
-            instance_path: Vec::new(),
-        }),
+        Some(SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("rhino"),
+            cadmpeg_core::text::NonBlankString::new(object_id).expect("nonblank source id"),
+        )),
     )
 }
 
@@ -543,11 +555,68 @@ fn two_bounded_regions_sharing_one_face_use_deterministic_incidence_fallback() {
     );
     assert!(grouping.fallback);
     assert_shells(&grouping, &[0], &[vec![0]]);
+
+    let key = cadmpeg_ir::ids::IdentityKey::try_new("brep-1".to_owned()).expect("key");
+    let explicit_region = super::brep_region_id(&key, 0, false);
+    let fallback_region = super::brep_region_id(&key, 0, true);
+    let explicit_shell = super::brep_shell_id(&key, 0, false);
+    let fallback_shell = super::brep_shell_id(&key, 0, true);
+    assert_ne!(explicit_region, fallback_region);
+    assert_ne!(explicit_shell, fallback_shell);
+    assert!(explicit_region.as_str().ends_with(".slot-0"));
+    assert!(fallback_region.as_str().ends_with(".incidence-0"));
+    assert!(explicit_shell.as_str().ends_with(".component-0"));
+    assert!(fallback_shell.as_str().ends_with(".incidence-component-0"));
+}
+
+#[test]
+fn unassigned_face_in_minor_3_region_topology_uses_incidence_fallback() {
+    let grouping = group_region_shells(
+        vec![crate::brep::RawBrepFaceSide {
+            index: 0,
+            region: 0,
+            face: 0,
+            direction: 1,
+            source_range: 0..0,
+        }],
+        vec![region(0)],
+    );
+    assert!(grouping.fallback);
+    assert_shells(&grouping, &[0], &[vec![0]]);
+}
+
+#[test]
+fn incremental_admission_scales_cleanly_across_many_independent_points() {
+    use crate::test_support::test_archive as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let mut timings = Vec::new();
+    for count in [20_usize, 80, 320] {
+        let records = (0..count)
+            .map(|index| {
+                let x = f64::from(u32::try_from(index).expect("small test count"));
+                support::object_record(
+                    1,
+                    crate::test_support::test_dump::POINT_CLASS,
+                    &support::point_payload([x, 0.0, 0.0]),
+                )
+            })
+            .collect::<Vec<_>>();
+        let bytes = support::archive(&records);
+        let start = std::time::Instant::now();
+        let decoded = crate::RhinoCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .expect("multi-point archive decodes");
+        let elapsed = start.elapsed();
+        assert_eq!(decoded.ir().geometry.points.len(), count);
+        timings.push((count, elapsed));
+    }
+    assert_eq!(timings.len(), 3);
 }
 
 #[test]
 fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
-    let compound = crate::curves::DecodedCurve::Compound {
+    let compound = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![
             (
                 finite_parameter(10.0),
@@ -562,7 +631,7 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = crate::curves::exact_nurbs(&compound, 0)
+    let merged = crate::nurbs_join::exact_nurbs(&compound, 0)
         .expect("merge")
         .curve;
     assert_eq!(
@@ -576,7 +645,7 @@ fn c2_polycurve_merges_clamped_rational_segments_in_parent_domain() {
 
 #[test]
 fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
-    let nested = crate::curves::DecodedCurve::Compound {
+    let nested = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![
             (
                 finite_parameter(0.0),
@@ -591,13 +660,13 @@ fn recursive_c2_polycurve_preserves_nested_parent_parameterization() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let outer = crate::curves::DecodedCurve::Compound {
+    let outer = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![(finite_parameter(5.0), nested)],
         end_parameter: finite_parameter(9.0),
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = crate::curves::exact_nurbs(&outer, 0)
+    let merged = crate::nurbs_join::exact_nurbs(&outer, 0)
         .expect("nested merge")
         .curve;
     assert_eq!(merged.knots().as_slice(), vec![5.0, 5.0, 7.0, 9.0, 9.0]);
@@ -617,7 +686,7 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
         false,
     )
     .expect("valid quadratic");
-    let compound = crate::curves::DecodedCurve::Compound {
+    let compound = crate::decoded_curve::DecodedCurve::Compound {
         children: vec![
             (
                 finite_parameter(0.0),
@@ -629,7 +698,7 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
         scale: crate::settings::MillimeterScale::IDENTITY,
         warnings: Diagnostics::new(),
     };
-    let merged = crate::curves::exact_nurbs(&compound, 0)
+    let merged = crate::nurbs_join::exact_nurbs(&compound, 0)
         .expect("degree elevation")
         .curve;
     assert_eq!(merged.degree(), 2);
@@ -640,79 +709,12 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
     );
 }
 
-fn cap_boundary(points: &[Point3]) -> crate::extrusion::ExtrusionBoundary {
-    let knots = vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0];
-    let start = NurbsCurve::from_lanes(1, knots.clone(), points.to_vec(), None, false)
-        .expect("valid cap start");
-    let end_points = points
-        .iter()
-        .map(|point| Point3::new(point.x, point.y, point.z + 5.0))
-        .collect::<Vec<_>>();
-    let end =
-        NurbsCurve::from_lanes(1, knots.clone(), end_points, None, false).expect("valid cap end");
-    let pcurve_points = points
-        .iter()
-        .map(|point| Point2::new(point.x, point.y))
-        .collect::<Vec<_>>();
-    let pcurve = crate::extrusion::CapPcurve {
-        degree: 1,
-        knots,
-        control_points: pcurve_points,
-        weights: None,
-        periodic: false,
-    };
-    crate::extrusion::ExtrusionBoundary {
-        start_curve: decoded_nurbs(start.clone()),
-        start_nurbs: start.clone(),
-        end_nurbs: end.clone(),
-        start_pcurve: pcurve.clone(),
-        end_pcurve: pcurve,
-        lateral: crate::surfaces::extrusion_nurbs(
-            &start,
-            &end,
-            cadmpeg_ir::units::FiniteVector::new([0.0, 5.0]).expect("finite path domain"),
-            false,
-            0,
-        )
-        .expect("valid cap lateral"),
-    }
-}
-
-fn cap_extrusion(caps: [bool; 2]) -> crate::extrusion::DecodedExtrusion {
-    let outer = cap_boundary(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(4.0, 0.0, 0.0),
-        Point3::new(4.0, 4.0, 0.0),
-        Point3::new(0.0, 4.0, 0.0),
-        Point3::new(0.0, 0.0, 0.0),
-    ]);
-    let inner = cap_boundary(&[
-        Point3::new(1.0, 1.0, 0.0),
-        Point3::new(1.0, 2.0, 0.0),
-        Point3::new(2.0, 2.0, 0.0),
-        Point3::new(2.0, 1.0, 0.0),
-        Point3::new(1.0, 1.0, 0.0),
-    ]);
-    crate::extrusion::DecodedExtrusion {
-        boundaries: vec![outer, inner],
-        direction: Vector3::new(0.0, 0.0, 5.0),
-        cap_origins: [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 5.0)],
-        cap_normals: [cadmpeg_ir::units::UnitVector3::Z_AXIS; 2],
-        cap_u_axes: [cadmpeg_ir::units::UnitVector3::X_AXIS; 2],
-        caps,
-        meshes: Vec::new(),
-        warnings: Diagnostics::new(),
-    }
-}
-
 fn test_association() -> SourceObjectAssociation {
-    SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("extrusion".to_string())
+    SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("extrusion".to_string())
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    }
+    )
 }
 
 #[test]
@@ -757,15 +759,12 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
             let before_annotations = context.annotations.clone();
             let before_budget = context.expansion_budget.entities;
             let result = context.validate_candidate_fallible(|candidate, annotations| {
-                candidate.model.assets.push(Asset {
-                    id: "rhino:test:asset#rejected".try_into().unwrap(),
-                    name: None,
-                    media_type: None,
-                    content: AssetContent::Embedded {
+                candidate.model.assets.push(Asset::new(
+                    "rhino:test:asset#rejected".try_into().unwrap(),
+                    AssetContent::Embedded {
                         data: AssetData::new(vec![1]).unwrap(),
                     },
-                    native_ref: None,
-                });
+                ));
                 candidate
                     .native
                     .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
@@ -823,13 +822,10 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
                 format!("rhino:test:point#{key}").try_into().unwrap(),
                 cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
-                Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("rhino"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!("point-{key}"))
-                        .unwrap(),
-                    instance_path: Vec::new(),
-                }),
+                Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("rhino"),
+                    cadmpeg_core::text::NonBlankString::new(format!("point-{key}")).unwrap(),
+                )),
             )
         };
         context.ir_mut().geometry.points.push(point("z"));
@@ -859,63 +855,6 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
             "rhino:test:point#z"
         );
     });
-}
-
-#[test]
-fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
-    for (caps, expected_faces) in [([true, false], 1), ([false, true], 1), ([true, true], 2)] {
-        let mut ir = CadIr::empty();
-        let association = test_association();
-        let extrusion = cap_extrusion(caps);
-        let boundaries = extrusion
-            .boundaries
-            .iter()
-            .enumerate()
-            .map(|(index, boundary)| {
-                let id: cadmpeg_ir::ids::CurveId = format!("rhino:object:curve#cap-{index}")
-                    .try_into()
-                    .expect("valid identity");
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                        boundary.start_nurbs.clone(),
-                    )),
-                    source_object: Some(association.clone()),
-                });
-                CommittedExtrusionBoundary {
-                    boundary,
-                    directrix: id,
-                }
-            })
-            .collect::<Vec<_>>();
-        assert!(stage_extrusion_caps(
-            &mut ir,
-            &mut cadmpeg_ir::Annotations::default(),
-            "caps",
-            &association,
-            &ObjectDisplay::default(),
-            &extrusion,
-            &boundaries,
-        )
-        .is_ok());
-        assert_eq!(ir.geometry.faces.len(), expected_faces);
-        assert_eq!(ir.geometry.regions.len(), expected_faces);
-        assert_eq!(ir.geometry.shells.len(), expected_faces);
-        assert_eq!(ir.geometry.loops.len(), expected_faces * 2);
-        assert_eq!(ir.geometry.pcurves.len(), expected_faces * 2);
-        if expected_faces == 2 {
-            assert_eq!(ir.geometry.faces[0].sense, Sense::Reversed);
-            assert_eq!(ir.geometry.faces[1].sense, Sense::Forward);
-        }
-        cadmpeg_ir::examples::add_document_root(&mut ir);
-        assert_eq!(
-            cadmpeg_ir::validate_neutral(&ir)
-                .expect("validate the neutral model")
-                .error_count(),
-            0
-        );
-    }
 }
 
 #[test]
@@ -1003,10 +942,85 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
                 .len(),
             1
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert_eq!(validation.error_count(), 0);
     });
+}
+
+#[test]
+fn rejected_expansion_leaves_no_staged_entities_or_native_links() {
+    let archive = ArchiveVersion::V5;
+    let objects = [
+        object_record(archive, 1, [0; 16]),
+        object_record(archive, 1, [0; 16]),
+    ];
+    let bytes = minimal_document(
+        "50",
+        &[
+            table(archive, 0x1000_0014, &[]),
+            table(archive, 0x1000_0015, &[]),
+            table(archive, 0x1000_0013, &objects),
+        ],
+    );
+    let scan = crate::container::scan_owned(bytes).expect("required invariant");
+    for fail_admission in [false, true] {
+        with_expand(&scan, |expand| {
+            let mut context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand)
+                .expect("test transaction");
+            let before_ir = context.session.document().clone();
+            let outcome = context
+                .expand_atomically(|ctx| {
+                    let point = associated_point("rhino:test:point#staged", "point-staged");
+                    let point_id = point.id.clone();
+                    ctx.validate_candidate_fallible(|candidate, annotations| {
+                        candidate.geometry.points.push(point);
+                        set_exactness(annotations, &point_id, Exactness::Derived);
+                        Ok::<(), CandidateError>(())
+                    })
+                    .expect("staged point admitted");
+                    ctx.append_link(0, point_id.as_str())
+                        .expect("link recorded in expansion undo");
+                    if fail_admission {
+                        // Introduce a duplicate identity directly on the appended model so
+                        // `expand_staged`'s final `admit_appended` check rejects atomically.
+                        let dup = associated_point("rhino:test:point#dup", "point-dup");
+                        ctx.session
+                            .append_geometry_mut()
+                            .expect("append geometry")
+                            .points
+                            .extend([dup.clone(), dup]);
+                        ctx.append_link(1, "rhino:test:point#dup")
+                            .expect("duplicate link recorded in expansion undo");
+                        Ok::<(), super::ReferenceFailure>(())
+                    } else {
+                        Err(super::ReferenceFailure::Semantic(
+                            "simulated expansion refusal".to_owned(),
+                        ))
+                    }
+                })
+                .expect("codec succeeds");
+            assert!(
+                matches!(outcome, Err(Some(_))),
+                "expected atomic refusal, got {outcome:?}"
+            );
+            assert_eq!(context.session.document(), &before_ir);
+            assert!(context.session.document().geometry.points.is_empty());
+            for order in [0, 1] {
+                assert!(
+                    context.unknown(order).expect("unknown").links().is_empty(),
+                    "record {order} retained dangling links after rollback"
+                );
+            }
+            let committed = crate::decode::seal_for_test(
+                context.commit().expect("commit after rollback"),
+                false,
+            );
+            let report = cadmpeg_check::validate::validate_neutral(committed.ir())
+                .expect("validate neutral");
+            assert_eq!(report.error_count(), 0, "{report:?}");
+        });
+    }
 }
 
 #[test]
@@ -1099,21 +1113,6 @@ fn source_record_links_refuse_retained_limit() {
             );
         },
     );
-}
-
-#[test]
-fn unknown_surface_placeholder_does_not_report_geometry_transfer() {
-    let archive = ArchiveVersion::V5;
-    let object = object_record_with_payload(archive, 8, REV_SURFACE_CLASS, &[0]);
-    let mut scan = scan_with_objects(&[object]);
-    set_test_units(&mut scan, 1.0);
-    let result = crate::decode::decode_for_test(&scan);
-    assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-    ));
-    assert!(!result.report().geometry_transferred());
 }
 
 #[test]

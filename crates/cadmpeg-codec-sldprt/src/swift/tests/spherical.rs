@@ -96,6 +96,8 @@ fn fixture() -> (Entity, TopologyIdentityIndex, FeatureHistory) {
     root.annotations.references = vec![reference("A1", "GdtDiameter")];
     root.annotations.entities = vec![diameter()];
     let faces = vec![face(11), face(12)];
+    let mut sequences = crate::brep::site::Sequences::default();
+    sequences.active.faces = vec![(1, 11), (2, 12)];
     let topology = TopologyIdentityIndex::from_model(
         PrimaryTopology {
             bodies: &[],
@@ -103,24 +105,19 @@ fn fixture() -> (Entity, TopologyIdentityIndex, FeatureHistory) {
             edges: &[],
             vertices: &[],
         },
-        &[(1, 11), (2, 12)],
-        &[],
-        &[],
+        &sequences,
     );
     (root, topology, history_with_display("2X <MOD-SPHDIA>1.250"))
 }
 
 fn face(attribute: u32) -> Face {
-    Face {
-        id: FaceId::mint(format!("sldprt:brep:face#{attribute}")).unwrap(),
-        shell: ShellId::mint(format!("sldprt:brep:shell#{attribute}")).unwrap(),
-        surface: SurfaceId::mint(format!("sldprt:brep:surface#{attribute}")).unwrap(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    }
+    Face::new(
+        FaceId::mint(format!("sldprt:brep:face#{attribute}")).unwrap(),
+        ShellId::mint(format!("sldprt:brep:shell#{attribute}")).unwrap(),
+        SurfaceId::mint(format!("sldprt:brep:surface#{attribute}")).unwrap(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    )
 }
 
 fn raw_counted_display() -> SphericalDiameterDisplay {

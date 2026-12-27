@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
@@ -28,14 +28,13 @@ use cadmpeg_ir::topology::{
     LoopBoundary, LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 
 use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 
 use super::brep::FaceMeshes;
 
-use crate::brep::convert::MAX_ARC_SPANS;
+use crate::brep::convert::{walk_periodic_step, MAX_ARC_SPANS};
 use crate::brep::nurbs::Nurbs;
 use crate::brep::patch::nesting;
 use crate::brep::{
@@ -45,6 +44,7 @@ use crate::brep::{
 };
 
 const SIMILARITY_TOLERANCE: f64 = 1e-9;
+const DOMAIN_ROUNDING: f64 = 1e-9;
 const DEVIATION_MARGIN: f64 = 2.0;
 const POLE_TOLERANCE: f64 = 1e-7;
 const APEX_OFFSET: f64 = 1.0;
@@ -118,10 +118,6 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn reference(axis: UnitVector3) -> [f64; 3] {
-    raw(ReferenceRule::USD_BREP.direction(axis).as_raw())
-}
-
 fn similarity(transform: &Transform) -> Option<f64> {
     transform
         .similarity(SIMILARITY_TOLERANCE)
@@ -158,24 +154,25 @@ enum SurfaceRecord {
     Nurbs(NurbsSurfaceRecord),
 }
 
-fn nurbs_curve_record(nurbs: &NurbsCurve) -> Option<NurbsCurveRecord<3>> {
+pub(super) fn positive_weight(weight: cadmpeg_ir::scalar::NonZeroReal) -> Option<f64> {
+    let value = weight.get();
+    (value > 0.0).then_some(value)
+}
+
+pub(super) fn positive_weights(weights: &[cadmpeg_ir::scalar::NonZeroReal]) -> Option<Vec<f64>> {
+    weights.iter().copied().map(positive_weight).collect()
+}
+
+pub(super) fn nurbs_curve_record(nurbs: &NurbsCurve) -> Option<NurbsCurveRecord<3>> {
     let points: Vec<[f64; 3]> = nurbs
         .control_points()
         .into_iter()
         .map(|point_value| point(point_value.get()))
         .collect();
-    let weights = nurbs.weights().map_or_else(
-        || std::iter::repeat_n(1.0, points.len()).collect(),
-        |weights| {
-            weights
-                .iter()
-                .map(|weight| weight.get())
-                .collect::<Vec<_>>()
-        },
-    );
-    if weights.iter().any(|weight| *weight <= 0.0) {
-        return None;
-    }
+    let weights = match nurbs.weights() {
+        Some(weights) => positive_weights(&weights)?,
+        None => vec![1.0; points.len()],
+    };
     Some(NurbsCurveRecord {
         order: usize::try_from(nurbs.degree()).ok()? + 1,
         points,
@@ -202,11 +199,9 @@ fn nurbs_surface_record(nurbs: &NurbsSurface) -> Option<NurbsSurfaceRecord> {
             let mut points = Vec::with_capacity(u_count * v_count);
             let mut weights = Vec::with_capacity(u_count * v_count);
             for pole in rows.iter().flatten() {
-                if pole.weight.get() <= 0.0 {
-                    return None;
-                }
+                let weight = positive_weight(pole.weight)?;
                 points.push(point(pole.point.get()));
-                weights.push(pole.weight.get());
+                weights.push(weight);
             }
             (points, weights)
         }
@@ -593,11 +588,26 @@ struct Exporter<'t, 'ir> {
 pub(super) struct Unwritten {
     pub(super) faces: usize,
     pub(super) edges: usize,
-    pub(super) pcurves: usize,
     pub(super) pole_uses: usize,
+    pub(super) outside_pcurve_ranges: usize,
     pub(super) unmeshed: Vec<String>,
     /// Faces that do not tell which of their loops is the outer one.
     pub(super) outer_loops: usize,
+}
+
+impl Unwritten {
+    /// The range of a use. `None`, for the whole pcurve, where none is stated
+    /// or the stated one lies outside the domain, which is counted.
+    fn range(&mut self, range: UseRange) -> Option<[f64; 2]> {
+        match range {
+            UseRange::Range(range) => Some(range),
+            UseRange::OutsideDomain => {
+                self.outside_pcurve_ranges += 1;
+                None
+            }
+            UseRange::Missing => None,
+        }
+    }
 }
 
 pub(super) struct Exported {
@@ -722,7 +732,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         frame: Frame {
                             position: point(revolution.axis_origin().get()),
                             axis: raw(axis.as_raw()),
-                            ref_direction: reference(axis),
+                            ref_direction: raw(axis.derived_reference().as_raw()),
                         },
                         params: Vec::new(),
                         profile: Some(profile),
@@ -753,7 +763,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 frame: Frame {
                     position: [0.0; 3],
                     axis: raw(axis.as_raw()),
-                    ref_direction: reference(axis),
+                    ref_direction: raw(axis.derived_reference().as_raw()),
                 },
                 params: Vec::new(),
                 profile: Some(profile),
@@ -964,7 +974,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.placed_skipped = true;
             return None;
         }
-        let range = use_range(use_, pcurve, Sense::Forward, None);
+        let range = self
+            .unwritten
+            .range(use_range(use_, pcurve, Sense::Forward, None));
         let curve = pcurve_nurbs(&pcurve.geometry, range)?.map(|point| chart.apply(point));
         let vertex = self.vertex(&pole.vertex)?;
         let position = *self.brep.vertices.get(vertex)?;
@@ -1004,7 +1016,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
         let edge_range = self.edge_ranges.get(&coedge.edge).copied();
-        let range = use_range(use_, pcurve, coedge.sense, edge_range);
+        let range = self
+            .unwritten
+            .range(use_range(use_, pcurve, coedge.sense, edge_range));
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
             self.placed_skipped |= !planar;
             return None;
@@ -1162,9 +1176,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                             .then(|| self.pcurve(coedge, chart, planar))
                             .flatten()
                             .or_else(|| self.derived_pcurve(trace?, chart));
-                        if pcurve.is_none() && !planar {
-                            self.unwritten.pcurves += 1;
-                        }
                         self.brep.oriented_edges.push(OrientedEdgeRecord {
                             edge,
                             orientation: coedge.sense == Sense::Forward,
@@ -1322,15 +1333,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 walk.break_off();
                 continue;
             };
-            let shift = walk.step([first, last]).shift;
-            if shift != [0.0; 2] {
-                for point in &mut record.points {
-                    *point = [point[0] + shift[0], point[1] + shift[1]];
-                }
-            }
-            if self.at_pole(surface, last) {
-                walk.break_off();
-            }
+            let at_pole = self.at_pole(surface, last);
+            let record = &mut self.brep.nurbs_pcurves[index];
+            walk_periodic_step(&mut walk, [first, last], at_pole, &mut record.points);
         }
     }
 
@@ -1424,20 +1429,13 @@ fn complete_faces<'a, 'ir>(
     body: &Body,
 ) -> Option<Vec<Vec<&'a [&'ir cadmpeg_ir::topology::Face]>>> {
     let lists = index.child_lists();
-    let regions = lists.complete_body_regions(&body.id)?;
-    regions
-        .iter()
-        .map(|region| {
-            lists.complete_shells(region).map(|shells| {
-                shells
-                    .iter()
-                    .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
-                    .map(|shell| lists.stated_shell_faces(&shell.id))
-                    .filter(|faces| !faces.is_empty())
-                    .collect()
-            })
-        })
-        .collect()
+    let faces = |shells: &[ShellId]| {
+        (shells.iter().map(|shell| lists.stated_shell_faces(shell)))
+            .filter(|faces| !faces.is_empty())
+            .collect()
+    };
+    let regions = lists.complete_body_shells(&body.id)?;
+    Some(regions.into_iter().map(faces).collect())
 }
 
 /// Whether the order of the loops of `face` does not state its outer loop.
@@ -1575,24 +1573,45 @@ fn export_from<'ir>(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum UseRange {
+    Range([f64; 2]),
+    OutsideDomain,
+    Missing,
+}
+
 pub(super) fn use_range(
     use_: &PcurveUse,
     pcurve: &Pcurve,
     sense: Sense,
     edge: Option<[f64; 2]>,
-) -> Option<[f64; 2]> {
+) -> UseRange {
     let stated = pcurve.stated_range_of(use_);
     if use_.parameter_range.is_some() {
-        return stated;
+        return stated.map_or(UseRange::Missing, UseRange::Range);
     }
-    let [start, end] = stated.or_else(|| {
-        edge.filter(|[start, end]| {
-            bounded_domain(&pcurve.geometry).is_none_or(|[first, last]| {
-                first.min(last) <= start.min(*end) && start.max(*end) <= first.max(last)
-            })
-        })
-    })?;
-    Some(match sense {
+    let [start, end] = if let Some(range) = stated {
+        range
+    } else {
+        let Some([start, end]) = edge else {
+            return UseRange::Missing;
+        };
+        if let Some([first, last]) = bounded_domain(&pcurve.geometry) {
+            let (low, high) = (first.min(last), first.max(last));
+            let tol = DOMAIN_ROUNDING * (high - low);
+            if start.min(end) < low - tol || start.max(end) > high + tol {
+                return UseRange::OutsideDomain;
+            }
+            let clamped = [start.clamp(low, high), end.clamp(low, high)];
+            if start != end && clamped[0] == clamped[1] {
+                return UseRange::OutsideDomain;
+            }
+            clamped
+        } else {
+            [start, end]
+        }
+    };
+    UseRange::Range(match sense {
         Sense::Forward => [start, end],
         Sense::Reversed => [end, start],
     })
@@ -1649,13 +1668,14 @@ pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -
         }
     }
     let points = nurbs.control_points();
+    let weights = match nurbs.weights() {
+        Some(weights) => positive_weights(&weights)?,
+        None => vec![1.0; points.len()],
+    };
     let curve = Nurbs::<2> {
         degree: usize::try_from(nurbs.degree()).ok()?,
         knots,
-        weights: nurbs.weights().map_or_else(
-            || std::iter::repeat_n(1.0, points.len()).collect(),
-            |weights| weights.iter().map(|weight| weight.get()).collect(),
-        ),
+        weights,
         points: points.iter().map(|point| [point.u, point.v]).collect(),
     };
     if start <= end {

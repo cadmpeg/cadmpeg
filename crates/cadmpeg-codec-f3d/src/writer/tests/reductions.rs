@@ -85,12 +85,9 @@ fn wire_with_vertex_free_edge(curve: SolvedCurveGeometry) -> (CadIr, String) {
     let mut ir = source_less(&synthetic_wire_body_smbh());
     ir.native = cadmpeg_ir::native::Native::default();
     let curve_id = CurveId::mint("generated:test:vertex-free-curve#0").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(curve),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = EdgeCarrier::new(Some(curve_id), None).expect("a curve without a range");
     edge.ends = None;
@@ -274,29 +271,33 @@ fn a_document_asset_is_dropped_by_name() {
 
 #[test]
 fn a_pole_loop_is_dropped_and_its_face_written() {
-    use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, Point, Vertex};
+    use cadmpeg_ir::topology::{FaceLoops, Loop, LoopBoundary, PcurveUse, Point, Vertex};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let face = ir.geometry.faces[0].id.clone();
     let point = cadmpeg_ir::ids::PointId::mint("generated:test:pole-point#0").expect("identity");
     let vertex = cadmpeg_ir::ids::VertexId::mint("generated:test:pole#0").expect("identity");
     let pole = cadmpeg_ir::ids::LoopId::mint("generated:test:pole-loop#0").expect("identity");
+    let pcurve = source_less(&synthetic_geometry_with_pcurve_smbh())
+        .geometry
+        .pcurves
+        .remove(0);
+    let pcurve_use = PcurveUse::new(pcurve.id.clone());
+    ir.geometry.pcurves.push(pcurve);
     ir.geometry.points.push(Point::new(
         point.clone(),
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.loops.push(Loop {
         id: pole.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Vertex {
             vertex,
-            pcurves: Vec::new(),
+            pcurves: vec![pcurve_use],
         },
     });
     match &mut ir.geometry.faces[0].loops {
@@ -323,7 +324,29 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
         "{:#?}",
         report.losses
     );
+    assert!(
+        !charges(
+            &report,
+            &F3dLossCode::WriterPcurveOmitted.kind().to_string()
+        ),
+        "{:#?}",
+        report.losses
+    );
     assert_eq!(decoded.geometry.faces.len(), faces);
+}
+
+#[test]
+fn a_wire_body_is_written_whatever_the_order_of_its_edge_table() {
+    let mut ir = source_less(&synthetic_wire_body_smbh());
+    ir.native = cadmpeg_ir::native::Native::default();
+    let mut second = ir.geometry.edges[0].clone();
+    second.id = cadmpeg_ir::ids::EdgeId::mint("generated:test:edge#1").expect("identity");
+    ir.geometry.shells[0].add_wire_edge(second.id.clone());
+    ir.geometry.edges.insert(0, second);
+    let (report, decoded) = write(&ir);
+    assert!(report.losses.is_empty(), "{:#?}", report.losses);
+    assert_eq!(decoded.geometry.bodies.len(), 1);
+    assert_eq!(decoded.geometry.shells[0].wire_edges().count(), 2);
 }
 
 #[test]
@@ -441,12 +464,10 @@ fn geometry_of_a_design_with_no_body_is_named_as_not_written() {
         Vector3::new(1.0, 0.0, 0.0),
     )
     .expect("line");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("generated:test:loose-line#0").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("generated:test:loose-line#0").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+    ));
     let report = assert_written_with_loss(
         &ir,
         None,
@@ -557,7 +578,7 @@ fn cube_with_cacheless_blend(face: usize) -> CadIr {
 
 fn assert_valid(ir: &CadIr) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:#?}",
@@ -668,7 +689,7 @@ fn faces_left_apart_are_written_in_separate_shells() {
         );
     }
     let validation =
-        cadmpeg_ir::validate::validate_neutral(&decoded).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(
         !validation.findings.iter().any(|finding| finding.check
             == cadmpeg_ir::report::check::Check::ShellTopology

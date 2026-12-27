@@ -6,9 +6,11 @@
 use cadmpeg_core::container::ContainerRole;
 
 use super::{
-    identify_variant, outer_container_declarations, parse_directory_region, scan_bytes, Census,
-    ContainerScan, Descriptor, Extent, InnerDir, PointRunSolid, OUTER_MAGIC,
+    outer_container_declarations, parse_directory_region, scan_bytes, Census, Descriptor, Extent,
+    InnerDir, OUTER_MAGIC,
 };
+use crate::families::scan::{identify_variant, FamilyScan};
+use crate::families::standard::point_run::PointRunSolid;
 use crate::summary::summarize;
 use std::io::Cursor;
 
@@ -28,7 +30,7 @@ mod directories;
 mod fbb_variant;
 mod record_sources;
 
-fn summarize_service(scan: &ContainerScan<'_>) -> cadmpeg_ir::ContainerSummary {
+fn summarize_service(scan: &FamilyScan<'_>) -> cadmpeg_ir::ContainerSummary {
     crate::test_support::with_service_context(|ctx| summarize(ctx, scan))
         .expect("summarize the inspection")
 }
@@ -199,7 +201,7 @@ fn scan_selects_a_coherent_e5_walk_over_a_zero_entity_record() {
         append_e5_test_record(&mut body, id);
     }
     let scan = crate::test_support::with_service_context(|ctx| {
-        scan_bytes(ctx, outer_with_preamble(&body))
+        FamilyScan::read(ctx, outer_with_preamble(&body))
     })
     .expect("scan the container");
     assert_eq!(scan.census.a9_records, 1);
@@ -875,6 +877,7 @@ fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_c
     let scan = crate::test_support::scan_service(mixed);
     let summary = scan
         .summary
+        .as_ref()
         .expect("document summary wins over larger container set");
     assert_eq!(
         summary
@@ -1264,7 +1267,7 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
     let nested_shape =
         synthetic_outer_v5(&[("Data", &shape_data), ("Body", &nested_non_brep_inner)]);
     let nested_shape_scan =
-        crate::test_support::with_service_context(|ctx| super::scan_bytes(ctx, &nested_shape))
+        crate::test_support::with_service_context(|ctx| FamilyScan::read(ctx, &nested_shape))
             .expect("scan nested CATShape");
     assert_eq!(
         nested_shape_scan.document_kind,
@@ -1286,7 +1289,7 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
     let nested_cgr =
         synthetic_outer_v5(&[("Header", b"hdr"), ("SceneGraph", &nested_non_brep_inner)]);
     let nested_cgr_scan =
-        crate::test_support::with_service_context(|ctx| super::scan_bytes(ctx, &nested_cgr))
+        crate::test_support::with_service_context(|ctx| FamilyScan::read(ctx, &nested_cgr))
             .expect("scan nested CGR");
     assert_eq!(nested_cgr_scan.document_kind, crate::V5DocumentKind::Cgr);
     assert_eq!(nested_cgr_scan.variant, Variant::InnerNoDirectory);

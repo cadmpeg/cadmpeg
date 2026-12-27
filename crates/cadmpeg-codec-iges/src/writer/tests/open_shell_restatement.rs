@@ -2,15 +2,19 @@
 //! An open shell written for an IGES version that defines none, and an
 //! analytic face written outside a B-rep.
 
+use super::body_placement::{shared_cubes, TOPOLOGY_KINDS};
 use super::face_coedges;
 use super::pcurve_samples;
 use super::written;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::LoopId;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::{LoopId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse};
+use cadmpeg_ir::topology::{
+    BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, ParameterInterval, PcurveUse,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
@@ -87,9 +91,8 @@ fn open_cylinder(side_curves: [(&str, [f64; 2], [f64; 2], f64); 4]) -> CadIr {
             .find(|coedge| keyed(coedge.id.as_str(), key))
             .expect("the side coedge")
             .pcurves = vec![PcurveUse {
-            pcurve: id.as_str().try_into().expect("valid identity"),
             isoparametric: Some(true),
-            parameter_range: None,
+            ..PcurveUse::new(id.as_str().try_into().expect("valid identity"))
         }];
     }
     ir.finalize();
@@ -748,4 +751,117 @@ fn inline_pcurves_with_use_intervals_preserve_a_seamed_cylinder() {
             .all(|message| !message.contains("iges:writer:pcurve#")),
         "{metadata:#?}"
     );
+}
+
+fn side_surface(ir: &mut CadIr) -> &mut Surface {
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| {
+            matches!(
+                surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
+            )
+        })
+        .expect("the side support")
+}
+
+#[test]
+fn two_analytic_supports_keep_the_parameter_curves_they_share() {
+    let mut ir = shared_cubes(
+        open_cylinder(isoparametric_side()),
+        None,
+        None,
+        &TOPOLOGY_KINDS,
+    );
+    let mut second = side_surface(&mut ir).clone();
+    let first = second.id.clone();
+    second.id = "test:model:surface#second-side"
+        .try_into()
+        .expect("valid identity");
+    ir.geometry
+        .faces
+        .iter_mut()
+        .rfind(|face| face.surface == first)
+        .expect("the side face of the second body")
+        .surface = second.id.clone();
+    ir.geometry.surfaces.push(second);
+    let (losses, bytes) = written(&ir, IgesVersion::V5_1);
+    for code in [
+        IgesLossCode::WriterFaceOmitted,
+        IgesLossCode::WriterPcurveOmitted,
+    ] {
+        assert!(
+            charged_kind(&losses, &code.kind()).is_empty(),
+            "{losses:#?}"
+        );
+    }
+    let read = decoded_with(&bytes, &[]);
+    assert_eq!(read.geometry.faces.len(), 4);
+    assert_on_side(&curved_boundary_points(&read), 1.0);
+}
+
+#[test]
+fn a_parameter_curve_that_bounds_a_surface_outlives_the_uses_of_its_face() {
+    test_ctx!(ctx);
+    let mut curves = isoparametric_side();
+    curves[0].2 = [FRAC_1_SQRT_2, FRAC_1_SQRT_2];
+    let mut ir = open_cylinder(curves);
+    for edge in ir
+        .geometry
+        .edges
+        .iter_mut()
+        .filter(|edge| edge.param_range().is_none())
+    {
+        edge.set_param_range(Some(
+            ParameterInterval::new([0.0, TAU]).expect("one turn of the circle"),
+        ));
+    }
+    let used = ir.geometry.pcurves[0].id.clone();
+    let mut bounded = side_surface(&mut ir).clone();
+    let support = std::mem::replace(
+        &mut bounded.id,
+        "test:model:surface#bounded"
+            .try_into()
+            .expect("valid identity"),
+    );
+    let owner = bounded.id.clone();
+    let construction =
+        ProceduralSurfaceId::mint("test:model:procedural_surface#bounded").expect("valid identity");
+    bounded.geometry = SurfaceGeometry::Procedural {
+        construction: construction.clone(),
+        cache: None,
+    };
+    ir.geometry.surfaces.push(bounded);
+    ir.geometry
+        .add_procedural_surface(
+            &owner,
+            ProceduralSurface::new(
+                construction,
+                ProceduralSurfaceDefinition::CurveBounded {
+                    support,
+                    boundaries: Vec::new(),
+                    boundary_pcurves: vec![used.clone()],
+                    implicit_outer: false,
+                },
+                None,
+            ),
+        )
+        .expect("the construction defines the surface");
+    let (restated, losses, _) =
+        crate::writer::rational_support::rational_analytic_supports(&ctx, &ir, |_| true)
+            .map_err(|_| ())
+            .expect("the support is restated");
+    assert_eq!(
+        charged_kind(&losses, &IgesLossCode::WriterPcurveOmitted.kind()).len(),
+        3,
+        "{losses:#?}"
+    );
+    let kept = restated
+        .geometry
+        .pcurves
+        .iter()
+        .map(|pcurve| &pcurve.id)
+        .collect::<Vec<_>>();
+    assert_eq!(kept, [&used]);
 }

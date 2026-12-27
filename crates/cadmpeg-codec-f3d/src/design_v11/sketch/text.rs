@@ -111,19 +111,16 @@ impl<'a> Layouts<'a> {
                 return native("has an occupied anchor identity", losses);
             }
             out.entities.push(SketchEntity {
-                id: anchor,
-                sketch: entity.sketch.clone(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
                 roles: vec![EntityRole {
                     of: id.clone(),
                     role: DefiningRole::Anchor,
                 }],
                 construction: Some(true),
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
+                ..SketchEntity::new(
+                    anchor,
+                    entity.sketch.clone(),
+                    EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
+                )
             });
         }
         if let Some(Some(constraint)) = relation {
@@ -157,7 +154,10 @@ impl<'a> Layouts<'a> {
             )));
         }
         (
-            EntityForm::Text(Box::new(SketchText { text, layout })),
+            EntityForm::Text(Box::new(SketchText {
+                layout,
+                ..SketchText::new(text)
+            })),
             options,
         )
     }
@@ -205,7 +205,6 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         }
     };
     Ok(TextContent {
-        content: NonBlankString::new(stored.text.clone()).ok_or("has blank content")?,
         font: Some(
             NonBlankString::new(stored.font_family.clone()).ok_or("has a blank font family")?,
         ),
@@ -218,10 +217,6 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         angle: stored.placement().map(|p| Dimension::Literal(p.rotation)),
         horizontal,
         vertical,
-        horizontal_box: None,
-        vertical_box: None,
-        tracking: None,
-        oblique: None,
-        filled: None,
+        ..TextContent::new(NonBlankString::new(stored.text.clone()).ok_or("has blank content")?)
     })
 }

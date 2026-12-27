@@ -8,9 +8,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{parallel, Curve, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -20,7 +20,7 @@ use super::{DesignReferenceGraph, PropertyRecord};
 use crate::brep::ShapePayloadMeta;
 use crate::native::ObjectRecord;
 use crate::product::ParentMap;
-use crate::topology_transfer::TopologyOccurrence;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const LINE_CARRIERS: [&str; 7] = [
     "Axis",
@@ -84,8 +84,7 @@ pub(super) struct Shapes<'a> {
     parents: &'a ParentMap<'a>,
     edges: HashMap<(&'a str, usize), Option<&'a str>>,
     placements: HashMap<&'a str, Option<Transform>>,
-    edge_records: HashMap<&'a str, &'a Edge>,
-    curve_records: HashMap<&'a str, &'a Curve>,
+    records: TopologyRecords<'a>,
 }
 
 impl<'a> Shapes<'a> {
@@ -103,8 +102,7 @@ impl<'a> Shapes<'a> {
             parents,
             edges: HashMap::new(),
             placements: HashMap::new(),
-            edge_records: HashMap::new(),
-            curve_records: HashMap::new(),
+            records: TopologyRecords::new(&ir.geometry),
         };
         let used = properties.iter().any(|property| {
             LINE_CARRIERS.contains(&property.name.as_str()) && selects_line(property)
@@ -142,9 +140,6 @@ impl<'a> Shapes<'a> {
             let placement = body.transform.unwrap_or_else(Transform::identity);
             insert_consistent(&mut shapes.placements, *property, placement);
         }
-        let geometry = &ir.geometry;
-        shapes.edge_records = by_id(&geometry.edges, |edge| edge.id.as_str());
-        shapes.curve_records = by_id(&geometry.curves, |curve| curve.id.as_str());
         shapes
     }
 
@@ -165,9 +160,9 @@ impl<'a> Shapes<'a> {
 
     fn edge(&self, property: &str, number: usize, edges: Edges) -> Option<EdgeLine> {
         let edge = self
-            .edge_records
-            .get((*self.edges.get(&(property, number))?)?)?;
-        let curve = self.curve_records.get(edge.curve()?.as_str())?;
+            .records
+            .edges((*self.edges.get(&(property, number))?)?)?;
+        let curve = self.records.curves(edge.curve()?.as_str())?;
         let (origin, direction, circle) = match curve.geometry.solved()?.flattened()?.as_ref() {
             SolvedCurveGeometry::Line(line) => {
                 (line.origin().get(), *line.direction().as_raw(), false)
@@ -190,10 +185,6 @@ struct EdgeLine {
     origin: Point3,
     direction: UnitVector3,
     circle: bool,
-}
-
-fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> HashMap<&'a str, &'a T> {
-    records.iter().map(|record| (id(record), record)).collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,7 +266,7 @@ fn selected(
             }
         }
         Selector::Edge(number) => {
-            let shape = required!(super::property(owned, "Shape"));
+            let shape = required!(crate::native::property(owned, "Shape"));
             let edges = if sketch.is_some() {
                 Edges::Lines
             } else {
@@ -374,7 +365,7 @@ fn sketch_lines(
     let frame = required!(super::sketch_frame(owned));
     let normal = required!(UnitVector3::normalized(frame.normal));
     let v_axis = frame.normal.cross(frame.u_axis);
-    let geometry = required!(super::property(owned, "Geometry"));
+    let geometry = required!(crate::native::property(owned, "Geometry"));
     let xml = ctx.parse_xml(geometry.xml.text(), "FreeCAD XML tree")?;
     let records =
         super::direct_counted_records(xml.tree(), "GeometryList", "Geometry", &geometry.id)?;

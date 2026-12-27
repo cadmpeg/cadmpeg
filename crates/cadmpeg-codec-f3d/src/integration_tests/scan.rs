@@ -243,3 +243,29 @@ fn scan_f3d_parser_input_is_admitted_before_payload_validation() {
     assert_eq!(scan.stop_reason, Some(StopReason::SourceBytes));
     assert!(scan.census.is_none());
 }
+
+#[test]
+fn scan_f3d_refuses_duplicate_member_names() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+    let meta = design_metastream_with_records(
+        &[
+            (
+                crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID,
+                crate::design::decode::meta::FEATURE_TIMELINE_BASE_TYPE_GUID,
+                2,
+                "Fusion",
+                &[35],
+            ),
+            (FIRST, "", 1, "Fusion", &[101]),
+        ],
+        &[(35, 0)],
+    );
+    let source = archive(&[
+        RawEntry::stored("Design1/MetaStream.dat", &meta),
+        RawEntry::stored("Design1/MetaStream.dat", &meta),
+        RawEntry::stored("Design1/BulkStream.dat", b"unused"),
+    ]);
+    let scan = scan_bytes(&source, ScanLimits::default());
+    assert!(matches!(scan.stop_reason, Some(StopReason::Malformed(_))));
+    assert!(scan.census.is_none());
+}

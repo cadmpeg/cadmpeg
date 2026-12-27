@@ -16,8 +16,8 @@ use crate::decode::analytic::pcurves::unique_oriented_native_pcurve;
 use crate::uniqueness::exactly_one;
 
 use super::{
-    bounded_planar_circle_loop_parameters, parameter_points_agree, vectors_are_parallel,
-    FaceBoundary, NativeCurveEvidence, ProjectedRing,
+    parameter_points_agree, proved_circle_loop_parameters, vectors_are_parallel, FaceBoundary,
+    NativeCurveEvidence, ProjectedRing,
 };
 use crate::decode::analytic::carriers::{
     polygon_strictly_contains, polygon_strictly_contains_polygon,
@@ -463,9 +463,9 @@ pub(super) fn planar_regions<'a>(
                 return Ok(None);
             };
             let samples = boundary
-                .two_chart_pcurves
+                .chart_paths
+                .of(edge.curve_id)
                 .iter()
-                .filter(|record| record.curve_id == edge.curve_id)
                 .filter_map(|record| {
                     let slot = record
                         .faces
@@ -567,18 +567,12 @@ fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Ve
 }
 
 fn uniform_side(points: &[[f64; 2]], polygon: &[[f64; 2]]) -> Option<PointSide> {
-    let mut side = None;
-    for point in points {
-        let current = polygon_point_side(polygon, *point);
-        if current == PointSide::Boundary {
-            return None;
-        }
-        if side.is_some_and(|previous| previous != current) {
-            return None;
-        }
-        side = Some(current);
-    }
-    side
+    crate::uniqueness::all_equal(
+        points
+            .iter()
+            .map(|point| polygon_point_side(polygon, *point)),
+    )
+    .filter(|side| *side != PointSide::Boundary)
 }
 
 enum TouchingRelation {
@@ -815,9 +809,13 @@ fn partition_circle_regions<'a>(
     Some(groups)
 }
 
-/// Whether two boxes `[lower, upper]` have a gap on `v`, or on `u` with the second
-/// box moved by each of `turns`.
-pub(super) fn boxes_apart(first: &[[f64; 2]; 2], second: &[[f64; 2]; 2], turns: &[f64]) -> bool {
+/// Whether two boxes `[lower, upper]` have a gap on an axis, with the second box
+/// moved by each of `turns`.
+pub(super) fn boxes_apart(
+    first: &[[f64; 2]; 2],
+    second: &[[f64; 2]; 2],
+    turns: &[[f64; 2]],
+) -> bool {
     let margin = EPS_REGION
         * first
             .iter()
@@ -828,7 +826,9 @@ pub(super) fn boxes_apart(first: &[[f64; 2]; 2], second: &[[f64; 2]; 2], turns: 
         first[1][axis] + margin < second[0][axis] + turn
             || second[1][axis] + turn + margin < first[0][axis]
     };
-    apart(1, 0.0) || turns.iter().all(|turn| apart(0, *turn))
+    turns
+        .iter()
+        .all(|turn| (0..2).any(|axis| apart(axis, turn[axis])))
 }
 
 pub(super) fn partition<'a>(
@@ -867,9 +867,7 @@ pub(super) fn partition<'a>(
             oriented_segments.push(selection.endpoints);
         }
         if polygon.len() == 2 {
-            if let Some(circle) =
-                bounded_planar_circle_loop_parameters(lp, &polygon, surface, evidence)
-            {
+            if let Some(circle) = proved_circle_loop_parameters(lp, &polygon, surface, evidence) {
                 holes.push((*lp, circle));
                 continue;
             }
@@ -902,7 +900,7 @@ pub(super) fn partition<'a>(
     }
     for (index, (_, first)) in outer.iter().enumerate() {
         for (_, second) in outer.iter().skip(index + 1) {
-            if !boxes_apart(&first.bounds, &second.bounds, &[0.0]) {
+            if !boxes_apart(&first.bounds, &second.bounds, &[[0.0; 2]]) {
                 return Ok(None);
             }
         }

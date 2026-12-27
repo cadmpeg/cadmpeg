@@ -22,6 +22,8 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
+mod carrier_symmetry;
+
 fn weighted_segment(poles: [Point2; 2]) -> SketchGeometry {
     SketchGeometry::Curve(PlanarCurve::Nurbs(
         PcurveNurbs::from_lanes(
@@ -927,25 +929,27 @@ fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
     let mut relation = relation;
     let mut overflow = glyph;
     overflow[0][3] = f64::MAX;
-    let mut non_affine = glyph;
-    non_affine[3][3] = 2.0;
-    for rows in [overflow, non_affine] {
-        relation.definition = cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
+    relation.definition =
+        cadmpeg_f3d_native::records::sketch_relations::SketchRelationDefinition::new(
             0x200_0000_0000,
             Some(SketchPatternDefinition::TextPath {
                 text_reference: 2,
                 glyph_transforms: vec![
-                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(glyph)
-                        .unwrap(),
-                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(rows).unwrap(),
+                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(
+                        glyph,
+                    )
+                    .unwrap(),
+                    cadmpeg_f3d_native::records::sketch_relations::SketchGlyphTransform::try_from(
+                        overflow,
+                    )
+                    .unwrap(),
                 ],
             }),
         )
         .unwrap();
-        assert!(exact_text_relation(&relation, "scope", &projected)
-            .unwrap()
-            .is_none());
-    }
+    assert!(exact_text_relation(&relation, "scope", &projected)
+        .unwrap()
+        .is_none());
 }
 
 #[test]

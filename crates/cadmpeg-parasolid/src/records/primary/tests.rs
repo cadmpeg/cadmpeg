@@ -694,7 +694,7 @@ fn strip_user_fields_removes_per_node_trailer_and_flags_nonzero_words() {
     assert!(super::strip_user_fields(&plain).unwrap().is_none());
 
     let parsed = PrimaryRecords::read(&plain).unwrap().unwrap();
-    let header_end = crate::xt::stream::read(&plain, crate::xt::stream::TransmitForm::Transmit)
+    let header_end = crate::stream::read(&plain, crate::stream::TransmitForm::Transmit)
         .unwrap()
         .body_offset();
     let uf_words = 2u32;

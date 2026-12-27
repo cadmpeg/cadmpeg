@@ -25,7 +25,7 @@ fn close(actual: f64, expected: f64) {
     );
 }
 
-fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
+pub(super) fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
     FeatureOperation::Stored {
         bodies: Some(bodies),
         tessellations: Vec::new(),
@@ -35,17 +35,12 @@ fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
     }
 }
 
-fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document::Topology) {
+pub(super) fn remember_records(
+    ir: &mut CadIr,
+    feature: &str,
+    records: cadmpeg_ir::document::Topology,
+) {
     ir.design.evaluations.push(Evaluation {
-        id: format!("synthetic:test:evaluation#{feature}")
-            .try_into()
-            .unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            feature,
-        )))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -53,7 +48,16 @@ fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document
                 ..Default::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            format!("synthetic:test:evaluation#{feature}")
+                .try_into()
+                .unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                feature,
+            )))),
+            EvaluationStatus::Current,
+        )
     });
 }
 
@@ -61,7 +65,7 @@ fn remember_after(ir: &mut CadIr, feature: &str) {
     remember_records(ir, feature, ir.geometry.clone());
 }
 
-fn box_geometry(size: [f64; 3], origin: [f64; 3]) -> cadmpeg_ir::document::Topology {
+pub(super) fn box_geometry(size: [f64; 3], origin: [f64; 3]) -> cadmpeg_ir::document::Topology {
     let [sx, sy, sz] = size;
     let [ox, oy, oz] = origin;
     let corners = [
@@ -81,7 +85,10 @@ fn box_geometry(size: [f64; 3], origin: [f64; 3]) -> cadmpeg_ir::document::Topol
         .geometry
 }
 
-fn retarget(geometry: &mut cadmpeg_ir::document::Topology, body: &cadmpeg_ir::ids::BodyId) {
+pub(super) fn retarget(
+    geometry: &mut cadmpeg_ir::document::Topology,
+    body: &cadmpeg_ir::ids::BodyId,
+) {
     let old = geometry.bodies[0].id.clone();
     geometry.bodies[0].id = body.clone();
     for region in &mut geometry.regions {
@@ -91,7 +98,7 @@ fn retarget(geometry: &mut cadmpeg_ir::document::Topology, body: &cadmpeg_ir::id
     }
 }
 
-fn append_body(
+pub(super) fn append_body(
     ir: &mut CadIr,
     mut geometry: cadmpeg_ir::document::Topology,
 ) -> cadmpeg_ir::ids::BodyId {
@@ -114,22 +121,16 @@ fn append_body(
 fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
     Boolean::Apply {
         op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+        targets: Some(Targets::Selected(Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
-                    resolution: None,
+                    ..Picked::new(PickTarget::Native { within: None })
                 }])
                 .unwrap(),
             ),
-            native: None,
-        })),
+        ))),
     }
 }
 
@@ -153,7 +154,7 @@ fn volumes(report: &Value) -> Vec<f64> {
 
 fn strip_cache(bytes: &[u8]) -> Vec<u8> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
-    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..archive.len() {
         let mut file = archive.by_index(index).unwrap();
         let name = file.name().unwrap().into_owned();
@@ -851,11 +852,11 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
     stale.design.scopes[0]
         .current
         .push(cadmpeg_ir::design::evaluation::CurrentState {
-            at: Position::After(Member::Feature(design::feature_id("Base"))),
-            status: EvaluationStatus::Stale,
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::CurrentState::new(
+                Position::After(Member::Feature(design::feature_id("Base"))),
+                EvaluationStatus::Stale,
+            )
         });
     assert!(matches!(
         document(&stale, Encoding::Json, Some(exporter())),

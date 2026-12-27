@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly presentation records.
 
-use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::{json, CodecError};
@@ -17,9 +16,9 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, StepRef, Witness};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::Surface;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SurfaceId};
-use cadmpeg_ir::products::{NestedOverride, Presence, ProductDefinition};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::products::{NestedOverride, Presence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::string_values::string_values;
@@ -231,11 +230,8 @@ impl AssemblyPlan {
             let only_hides = |nested: &NestedOverride| {
                 *nested
                     == NestedOverride {
-                        path: nested.path.clone(),
-                        transform: None,
-                        suppressed: None,
                         visible: Some(false),
-                        representation: None,
+                        ..NestedOverride::new(nested.path.clone())
                     }
             };
             if occurrence.suppressed == Some(true) || !occurrence.overrides.iter().all(only_hides) {
@@ -315,6 +311,24 @@ impl AssemblyPlan {
             omitted_occurrences,
             omitted_components,
         })
+    }
+
+    /// Whether the design is one part: each definition but the root is an
+    /// external document that no occurrence places and that holds no body and
+    /// no feature.
+    pub(super) fn is_part(&self, ir: &CadIr) -> bool {
+        let is_root = |id| self.components.get(id) == Some(&0);
+        ir.model.occurrences.is_empty()
+            && ir.model.product_definitions.iter().all(|product| {
+                is_root(&product.id)
+                    || (matches!(product.storage, Storage::External(_))
+                        && product.bodies.is_empty())
+            })
+            && ir
+                .design
+                .features
+                .iter()
+                .all(|feature| feature.component.as_ref().is_none_or(is_root))
     }
 
     pub(super) fn has_omissions(&self) -> bool {
@@ -489,6 +503,7 @@ pub(super) fn joint_record(
     let flip = joint.opposed(&placement) != Some(true);
     let mut record = json!({"id": id, "name": name, "a": a?, "b": b?, "flip": flip});
     let mut unwritten = joint.native_options.clone();
+    let mut unwritten_limits = 0_usize;
     match &joint.kind {
         JointKind::Parallel => record["kind"] = json!("parallel"),
         JointKind::Perpendicular => record["kind"] = json!("perpendicular"),
@@ -542,22 +557,19 @@ pub(super) fn joint_record(
                 Some(Dimension::Literal(v)) => v.get(),
                 _ => return Err(bound()),
             };
-            let mut ranges = limits
-                .iter()
-                .map(|limit| limit_record(limit, along, angle))
-                .collect::<Option<BTreeMap<_, _>>>()
-                .ok_or_else(|| {
-                    refuse("has a limit without two literal ends, which has no record")
-                })?;
+            let mut ranges = BTreeMap::new();
+            for limit in limits {
+                match limit_record(limit, along, angle) {
+                    Some((freedom, range)) if freedoms.contains(&freedom) => {
+                        ranges.insert(freedom, range);
+                    }
+                    _ => unwritten_limits += 1,
+                }
+            }
             let limits: Vec<_> = freedoms
                 .iter()
                 .map(|freedom| ranges.remove(freedom).unwrap_or(Value::Null))
                 .collect();
-            if !ranges.is_empty() {
-                return Err(refuse(
-                    "limits a motion that it does not leave, which has no record",
-                ));
-            }
             record["kind"] = json!(kind);
             record["offset_xy"] = json!([length(&offset.x)?, length(&offset.y)?]);
             record["offset"] = json!(along);
@@ -574,11 +586,14 @@ pub(super) fn joint_record(
         }
         _ => return Err(refuse("is of a kind that has no record")),
     }
-    let loss = (!unwritten.is_empty()).then(|| {
-        let options: Vec<_> = unwritten.keys().map(CodecName::as_str).collect();
+    let loss = (!unwritten.is_empty() || unwritten_limits > 0).then(|| {
+        let mut omitted: Vec<_> = unwritten.keys().map(CodecName::to_string).collect();
+        if unwritten_limits > 0 {
+            omitted.push(format!("{unwritten_limits} limits"));
+        }
         SolidcraftLossCode::WriterJointOptionOmitted.note(format!(
-            "The writer omits the options {} of joint {name}. No joint record states them.",
-            options.join(", ")
+            "The writer omits {} of joint {name}. No joint record states them.",
+            omitted.join(", ")
         ))
     });
     Ok((record, loss))
@@ -628,10 +643,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
             None => omitted.push(body.id.as_str()),
         }
     }
-    let surfaces = LazyCell::new(|| -> BTreeMap<_, _> {
-        let surfaces = ir.geometry.surfaces.iter();
-        surfaces.map(|surface| (&surface.id, surface)).collect()
-    });
+    let records = TopologyRecords::new(&ir.geometry);
     let mut faces = Vec::new();
     for face in &ir.geometry.faces {
         let bound = display.bindings(&face.id);
@@ -640,7 +652,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
         let Some(look) = display.stated(&face.id).and_then(|look| look_record(&look)) else {
             continue;
         };
-        match named_face(ir, lineage, &surfaces, face) {
+        match named_face(ir, lineage, &records, face) {
             Some(named) => faces.push(
                 json!({"body": named.body, "point": named.point, "name": named.name, "look": look}),
             ),
@@ -682,7 +694,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
 fn named_face(
     ir: &CadIr,
     lineage: &Lineage,
-    surfaces: &BTreeMap<&SurfaceId, &Surface>,
+    records: &TopologyRecords<'_>,
     face: &Face,
 ) -> Option<ResolvedFace> {
     let entry = ir
@@ -691,7 +703,7 @@ fn named_face(
         .entries()
         .get(&EntityRef::Face(face.id.clone()))?;
     let mut pick = Picked::new(PickTarget::Entity(entry.name.clone()?));
-    let surface = surfaces.get(&face.surface)?;
+    let surface = records.surfaces(face.surface.as_str())?;
     pick.witness = Some(Witness::of_face(face, &surface.geometry));
     super::references::resolve_face(ir, lineage, &pick, None).ok()
 }
@@ -700,7 +712,7 @@ fn named_face(
 mod tests {
     use super::*;
     use cadmpeg_ir::design::ops::shared::JointKind;
-    use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence};
 
     fn assembly_ir() -> CadIr {
         displaced_ir(false, [0.0, 0.0], 0.0, 0.0)
@@ -817,6 +829,61 @@ mod tests {
         let plan = AssemblyPlan::build(&ir).unwrap();
         assert_eq!(plan.components[&root], 0);
         assert_ne!(plan.components[&component], 0);
+    }
+
+    /// Only external documents that no occurrence places and that hold no body
+    /// leave a part one part.
+    #[test]
+    fn a_placed_or_an_embedded_definition_makes_a_part_an_assembly() {
+        let is_part = |ir: &CadIr| AssemblyPlan::build(ir).unwrap().is_part(ir);
+        let definition = |storage| {
+            ProductDefinition::new("test:model:definition#other".try_into().unwrap(), storage)
+        };
+        let assembly = assembly_ir();
+        assert!(!is_part(&assembly));
+        let mut part = assembly.clone();
+        part.model.occurrences.clear();
+        part.model
+            .product_definitions
+            .retain(ProductDefinition::is_root);
+        part.model.product_definitions[0].occurrences.clear();
+        assert!(is_part(&part));
+        let mut embedded = part.clone();
+        let mut external = part;
+        embedded
+            .model
+            .product_definitions
+            .push(definition(Storage::Embedded));
+        assert!(!is_part(&embedded));
+        let source = definition(Storage::External(ExternalDocument::default()));
+        let placed = Occurrence::new(
+            "test:model:occurrence#other".try_into().unwrap(),
+            source.id.clone(),
+            Some(cadmpeg_ir::transform::Transform::default()),
+        );
+        external.model.product_definitions.push(source);
+        assert!(is_part(&external));
+        let mut with_body = external.clone();
+        let source = with_body.model.product_definitions.last_mut().unwrap();
+        source
+            .bodies
+            .push("test:model:body#other".try_into().unwrap());
+        assert!(!is_part(&with_body));
+        let mut with_feature = external.clone();
+        let mut features = cadmpeg_test_support::design::cube_with_extrusion()
+            .design
+            .features;
+        assert!(features.iter().all(|feature| feature.component.is_none()));
+        with_feature.design.features.clone_from(&features);
+        assert!(is_part(&with_feature));
+        features[0].component = Some("test:model:definition#other".try_into().unwrap());
+        with_feature.design.features = features;
+        assert!(!is_part(&with_feature));
+        external.model.product_definitions[0]
+            .occurrences
+            .push(placed.id.clone());
+        external.model.occurrences.push(placed);
+        assert!(!is_part(&external));
     }
 
     #[test]

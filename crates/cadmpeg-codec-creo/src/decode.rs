@@ -104,12 +104,7 @@ pub(crate) fn decode(
             .framing
             .principal_unit
             .and_then(crate::legacy::PrincipalUnitSystem::length_unit)
-            .map(|length| cadmpeg_ir::design::units::UnitSystem {
-                length,
-                angle: None,
-                mass: None,
-                time: None,
-            });
+            .map(cadmpeg_ir::design::units::UnitSystem::new);
         if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
             definition
                 .kind
@@ -139,12 +134,13 @@ pub(crate) fn decode(
     for expansion in &scan.framing.expansion_losses {
         given_up.push(give_up_unexpanded_section(ctx, &scan, expansion)?);
     }
-    body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,

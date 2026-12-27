@@ -15,7 +15,7 @@ use cadmpeg_test_support::polyhedron::polyhedron;
 use super::*;
 use crate::design::operand::{ReadLinePick, ReadLink};
 use crate::native::{PropertyBody, PropertyFamily, RetainedXml};
-use crate::topology_transfer::TopologyOccurrence;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const WIDTH: f64 = 12.0;
 const K_FACTOR: f64 = 0.44;
@@ -181,11 +181,7 @@ fn settle(strip: &Strip, planar: &[usize], length: f64) -> Result<(), &'static s
             FinitePoint3::new(position).expect("point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex,
-            point,
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(vertex, point));
     }
     let flat = ReadFlat {
         face: ReadSelection {

@@ -21,13 +21,10 @@ use crate::design::scope::DesignScope;
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{ArenaHome, ArenaName};
-use crate::validate::design::fixture::{id, parameter, unresolved};
+use crate::test_support::design::{id, parameter, unresolved};
 use crate::CadIr;
 
-const SOLVE: SketchSolve = SketchSolve {
-    state: None,
-    status: EvaluationStatus::Current,
-};
+const SOLVE: SketchSolve = SketchSolve::new(EvaluationStatus::Current);
 
 pub(super) fn add_scope(ir: &mut CadIr, key: &str, members: Vec<Member>) {
     ir.design.scopes.push(DesignScope {
@@ -62,18 +59,12 @@ pub(super) fn feature(key: &str) -> Member {
 }
 
 fn sketch(key: &str, owner: &str) -> Sketch {
-    Sketch {
-        loops: Vec::new(),
-        id: id("sketch", key),
-        owner: id("feature", owner),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SOLVE,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }
+    Sketch::new(
+        id("sketch", key),
+        id("feature", owner),
+        SketchPlane::Block,
+        SOLVE,
+    )
 }
 
 fn add_features(ir: &mut CadIr, key: &str) {
@@ -118,71 +109,43 @@ fn add_features(ir: &mut CadIr, key: &str) {
         .unwrap(),
     );
     design.sketches.push(sketch(key, &planar));
-    design.spatial_sketches.push(SpatialSketch {
-        id: id("spatial-sketch", key),
-        owner: id("feature", &spatial),
-        name: None,
-        solve: SOLVE,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
-    design.sketch_entities.push(SketchEntity::<Planar> {
-        id: id("sketch-entity", key),
-        sketch: id("sketch", key),
-        definition: EntityDefinition::Free(PlanarCurve::Point(
+    design.spatial_sketches.push(SpatialSketch::new(
+        id("spatial-sketch", key),
+        id("feature", &spatial),
+        SOLVE,
+    ));
+    design.sketch_entities.push(SketchEntity::<Planar>::new(
+        id("sketch-entity", key),
+        id("sketch", key),
+        EntityDefinition::Free(PlanarCurve::Point(
             crate::units::FinitePoint2::new(crate::math::Point2::new(1.0, 2.0)).unwrap(),
         )),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
     design
         .spatial_sketch_entities
-        .push(SketchEntity::<Spatial> {
-            id: id("spatial-sketch-entity", key),
-            sketch: id("spatial-sketch", key),
-            definition: EntityDefinition::Free(SpatialCurve::Point(
-                crate::units::FinitePoint3::ZERO,
-            )),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
-    design.sketch_constraints.push(SketchConstraint::<Planar> {
-        id: id("sketch-constraint", key),
-        sketch: id("sketch", key),
-        relation: SketchRelation::Fixed {
-            of: Operand::Entity(id("sketch-entity", key)),
-        },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+        .push(SketchEntity::<Spatial>::new(
+            id("spatial-sketch-entity", key),
+            id("spatial-sketch", key),
+            EntityDefinition::Free(SpatialCurve::Point(crate::units::FinitePoint3::ZERO)),
+        ));
+    design
+        .sketch_constraints
+        .push(SketchConstraint::<Planar>::new(
+            id("sketch-constraint", key),
+            id("sketch", key),
+            SketchRelation::Fixed {
+                of: Operand::Entity(id("sketch-entity", key)),
+            },
+        ));
     design
         .spatial_sketch_constraints
-        .push(SketchConstraint::<Spatial> {
-            id: id("spatial-sketch-constraint", key),
-            sketch: id("spatial-sketch", key),
-            relation: SketchRelation::Fixed {
+        .push(SketchConstraint::<Spatial>::new(
+            id("spatial-sketch-constraint", key),
+            id("spatial-sketch", key),
+            SketchRelation::Fixed {
                 of: Operand::Entity(id("spatial-sketch-entity", key)),
             },
-            name: None,
-            active: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
+        ));
 }
 
 fn add_scoped(ir: &mut CadIr, key: &str) {
@@ -195,70 +158,37 @@ fn add_scoped(ir: &mut CadIr, key: &str) {
         ))),
         ..parameter(key, ValueKind::Quantity(Quantity::LENGTH))
     });
-    design.sheet_metal_rules.push(SheetMetalRule {
-        id: id("sheet-metal-rule", key),
-        scope: definition_id(key),
-        name: None,
-        thickness: None,
-        bend: BendSpec {
-            radius: None,
-            radius_side: None,
-            relief: None,
-        },
-        allowance: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
-    design.programs.push(ParameterProgram {
-        id: id("program", key),
-        scope: definition_id(key),
-        owner: None,
-        stage: None,
-        name: None,
-        body: ProgramBody::Neutral(Vec::new()),
-    });
-    design.configurations.push(DesignConfiguration {
-        id: id("configuration", key),
-        scope: definition_id(key),
-        name: None,
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
-    });
-    design.arrangements.push(Arrangement {
-        id: id("arrangement", key),
-        scope: definition_id(key),
-        name: None,
-        kind: None,
-        configuration: None,
-        overrides: Overrides::default(),
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
-    });
-    design.publications.push(Publication {
-        id: id("publication", key),
-        scope: definition_id(key),
-        name: cadmpeg_core::nonblank_literal!("Entry"),
-        target: None,
-    });
-    design.evaluations.push(Evaluation {
-        id: id("evaluation", key),
-        scope: definition_id(key),
-        configuration: None,
-        of: Evaluated::State(Position::Start(id("container", key))),
-        status: EvaluationStatus::Stale,
-        content: None,
-        native_ref: None,
-    });
+    design.sheet_metal_rules.push(SheetMetalRule::new(
+        id("sheet-metal-rule", key),
+        definition_id(key),
+        BendSpec::new(),
+    ));
+    design.programs.push(ParameterProgram::new(
+        id("program", key),
+        definition_id(key),
+        ProgramBody::Neutral(Vec::new()),
+    ));
+    design.configurations.push(DesignConfiguration::new(
+        id("configuration", key),
+        definition_id(key),
+        Overrides::default(),
+    ));
+    design.arrangements.push(Arrangement::new(
+        id("arrangement", key),
+        definition_id(key),
+        Overrides::default(),
+    ));
+    design.publications.push(Publication::new(
+        id("publication", key),
+        definition_id(key),
+        cadmpeg_core::nonblank_literal!("Entry"),
+    ));
+    design.evaluations.push(Evaluation::new(
+        id("evaluation", key),
+        definition_id(key),
+        Evaluated::State(Position::Start(id("container", key))),
+        EvaluationStatus::Stale,
+    ));
 }
 
 fn outputs(ir: &CadIr) -> (Vec<CadIr>, Vec<String>) {
@@ -340,15 +270,12 @@ fn a_history_that_spans_two_files_is_held_whole_by_the_output_of_its_scope() {
 }
 
 pub(super) fn state_after(key: &str, scope: &str, after: &str) -> Evaluation {
-    Evaluation {
-        id: id("evaluation", key),
-        scope: definition_id(scope),
-        configuration: None,
-        of: Evaluated::State(Position::After(feature(after))),
-        status: EvaluationStatus::Stale,
-        content: None,
-        native_ref: None,
-    }
+    Evaluation::new(
+        id("evaluation", key),
+        definition_id(scope),
+        Evaluated::State(Position::After(feature(after))),
+        EvaluationStatus::Stale,
+    )
 }
 
 fn add_unplaced_sketch(ir: &mut CadIr, key: &str) {

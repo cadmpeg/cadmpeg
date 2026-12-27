@@ -57,6 +57,12 @@ pub(crate) enum TrimSide {
     Reverse,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum PatchRead {
+    Profile(ProfileRead),
+    Loop(Vec<SketchEntityId>),
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum PlaneSource {
     WorkPlane,
@@ -273,7 +279,7 @@ pub(crate) enum Operation {
         gap: Option<PositiveLength>,
     },
     Patch {
-        profile: ProfileRead,
+        bounds: PatchRead,
     },
     Extrude {
         profile_normal: Option<bool>,
@@ -349,6 +355,9 @@ pub(crate) enum Operation {
         unread_controls: bool,
         faces: FaceRead,
         distance: Length,
+    },
+    DeleteFaces {
+        faces: FaceRead,
     },
     MoveFaces {
         faces: FaceRead,
@@ -468,6 +477,7 @@ impl Operation {
             Self::Shell { removed: faces, .. }
             | Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
+            | Self::DeleteFaces { faces }
             | Self::MoveFaces { faces, .. }
             | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => Some(faces),
@@ -506,6 +516,7 @@ impl Operation {
                 .collect(),
             Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
+            | Self::DeleteFaces { faces }
             | Self::MoveFaces { faces, .. }
             | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => vec![faces],
@@ -595,6 +606,7 @@ impl Operation {
             | Self::Shell { .. }
             | Self::Thicken { .. }
             | Self::OffsetFaces { .. }
+            | Self::DeleteFaces { .. }
             | Self::MoveFaces { .. }
             | Self::Hole(_)
             | Self::Thread { .. }
@@ -636,6 +648,7 @@ impl Operation {
             Self::Shell { .. } => OperationFamily::Shell,
             Self::Thicken { .. } => OperationFamily::Thicken,
             Self::OffsetFaces { .. } => OperationFamily::Offset,
+            Self::DeleteFaces { .. } => OperationFamily::DeleteFaces,
             Self::MoveFaces { .. } => OperationFamily::MoveFaces,
             Self::Hole(_) => OperationFamily::Hole,
             Self::Thread { .. } => OperationFamily::Thread,
@@ -664,6 +677,7 @@ impl Operation {
                 | Self::WallWithUnreadAttachment { .. }
                 | Self::BendWithUnreadLine { .. }
                 | Self::Shell { .. }
+                | Self::DeleteFaces { .. }
                 | Self::Thicken { .. }
                 | Self::OffsetFaces {
                     unread_controls: true,
@@ -689,7 +703,13 @@ impl Operation {
     pub(crate) fn has_native_section(&self) -> bool {
         let native = |profile: &ProfileRead| matches!(profile, ProfileRead::Native(_));
         match self {
-            Self::Extrude { profile, .. } | Self::Patch { profile } => native(profile),
+            Self::Extrude { profile, .. } => native(profile),
+            Self::Patch {
+                bounds: PatchRead::Profile(profile),
+            } => native(profile),
+            Self::Patch {
+                bounds: PatchRead::Loop(_),
+            } => false,
             Self::Loft {
                 sections,
                 solid: false,
@@ -741,6 +761,7 @@ impl Operation {
             Self::SplitFace { .. } => "split_face",
             Self::MoveBody { .. } => "move_body",
             Self::MoveFaces { .. } => "move_face",
+            Self::DeleteFaces { .. } => "delete_face",
             Self::Pattern {
                 law: PatternLaw::Linear { .. },
                 ..

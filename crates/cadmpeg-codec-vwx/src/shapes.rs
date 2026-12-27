@@ -23,9 +23,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
-use cadmpeg_ir::design::names::{
-    CodecName, GenerationRole, NameEntry, NameKind, NameTable, NativeName, TopoName,
-};
+use cadmpeg_ir::design::names::{CodecName, NameEntry, NameTable, NativeName, TopoName};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
@@ -542,13 +540,8 @@ impl ShapesDecoder<'_, '_, '_> {
         self.count_shape_diagnostics(&shape);
 
         let key_stem = solids::object_scope(rec);
-        let assoc =
-            NonBlankString::new(key_stem.clone()).map(|object_id| SourceObjectAssociation {
-                format: cadmpeg_ir::codec_id!("vwx"),
-                geometry_role: None,
-                object_id,
-                instance_path: Vec::new(),
-            });
+        let assoc = NonBlankString::new(key_stem.clone())
+            .map(|object_id| SourceObjectAssociation::new(cadmpeg_ir::codec_id!("vwx"), object_id));
         let base_key =
             IdentityKey::try_new(&key_stem).unwrap_or_else(|_| cadmpeg_ir::identity_key!("o0"));
 
@@ -571,11 +564,9 @@ impl ShapesDecoder<'_, '_, '_> {
             ir.geometry
                 .points
                 .push(Point::new(point_id.clone(), pos, assoc));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex_id.clone(),
-                point: point_id,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex_id.clone(), point_id));
             let ids = wire_ids(&base_key);
             let body_id = ids.body.clone();
             if ir
@@ -616,10 +607,9 @@ impl ShapesDecoder<'_, '_, '_> {
                     continue;
                 };
                 ir.geometry.curves.push(Curve {
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(solved),
                     parameter_range: range,
                     source_object: assoc.clone(),
+                    ..Curve::new(curve_id.clone(), CurveGeometry::Solved(solved))
                 });
                 let (carrier, edge_ends) = if seg.curve.is_closed() {
                     (EdgeCarrier::Curve(curve_id), None)
@@ -659,10 +649,8 @@ impl ShapesDecoder<'_, '_, '_> {
                     seg_key,
                 );
                 ir.geometry.edges.push(Edge {
-                    id: edge_id.clone(),
-                    carrier,
                     ends: edge_ends,
-                    tolerance: None,
+                    ..Edge::new(edge_id.clone(), carrier)
                 });
                 edges.push(edge_id);
             }
@@ -731,24 +719,18 @@ impl ShapesDecoder<'_, '_, '_> {
         let feat_id = self.push_feature(
             &stem,
             FeatureOperation::Extrude(Box::new(Extrude {
-                profile: OrderedSelection::one(
-                    Anchor::Input,
-                    picked(PickTarget::Sketch(sketch_id)),
-                ),
-                loops: None,
                 direction: Some(ExtrudeDirection::ProfileNormal { reversed: None }),
-                origin: None,
                 span: Some(Span::Between {
                     start: Box::new(start_limit),
                     end: Box::new(end_limit),
                 }),
-                draft: None,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output: new_solid_output(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Extrude::new(
+                    OrderedSelection::one(
+                        Anchor::Input,
+                        Picked::new(PickTarget::Sketch(sketch_id)),
+                    ),
+                    new_solid_output(),
+                )
             })),
         );
         self.record_body_names(&feat_id, rec.index());
@@ -835,17 +817,10 @@ impl ShapesDecoder<'_, '_, '_> {
                 section_frame,
                 std::slice::from_ref(shape),
             )?;
-            sections.push(Section {
-                form: SectionForm::Profile(OrderedSelection::one(
-                    Anchor::Input,
-                    picked(PickTarget::Sketch(s_id)),
-                )),
-                flip: None,
-                seam: None,
-                condition: None,
-                trim_support: None,
-                spine_point: None,
-            });
+            sections.push(Section::new(SectionForm::Profile(OrderedSelection::one(
+                Anchor::Input,
+                Picked::new(PickTarget::Sketch(s_id)),
+            ))));
         }
         let has_body = self.bodies_by_rec.contains_key(&rec.index())
             || self.has_parasolid_body_child(rec.index());
@@ -855,27 +830,14 @@ impl ShapesDecoder<'_, '_, '_> {
         let feat_id = self.push_feature(
             &stem,
             FeatureOperation::Loft(Box::new(Loft {
-                start: None,
                 sections,
-                end: None,
-                cross: Vec::new(),
-                spine: None,
-                guides: Vec::new(),
-                correspondence: None,
-                shape: LoftShape {
-                    style: None,
-                    max_degree: None,
-                    rebuild: None,
-                    ruled: Some(Dimension::Literal(true)),
-                    closed: None,
-                    relimit: None,
-                    merge_tangent_faces: None,
-                    smoothing: None,
-                    section_law: None,
-                },
-                output: new_solid_output(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Loft::new(
+                    LoftShape {
+                        ruled: Some(Dimension::Literal(true)),
+                        ..LoftShape::new()
+                    },
+                    new_solid_output(),
+                )
             })),
         );
         self.record_body_names(&feat_id, rec.index());
@@ -950,11 +912,6 @@ impl ShapesDecoder<'_, '_, '_> {
                 (raw_start, raw_end)
             };
             FeatureOperation::Revolve(Box::new(Revolve {
-                profile: OrderedSelection::one(
-                    Anchor::Input,
-                    picked(PickTarget::Sketch(sketch_id)),
-                ),
-                loops: None,
                 axis: Some(Construction::<kinds::Axis>::new(
                     Vec::new(),
                     Some(AxisValue {
@@ -968,10 +925,13 @@ impl ShapesDecoder<'_, '_, '_> {
                         start: Box::new(Limit::Amount(Dimension::Literal(s))),
                         end: Box::new(Limit::Amount(Dimension::Literal(e))),
                     }),
-                fit: None,
-                output: new_solid_output(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Revolve::new(
+                    OrderedSelection::one(
+                        Anchor::Input,
+                        Picked::new(PickTarget::Sketch(sketch_id)),
+                    ),
+                    new_solid_output(),
+                )
             }))
         } else {
             *self
@@ -1010,19 +970,21 @@ impl ShapesDecoder<'_, '_, '_> {
                 NativeOption::text(arc_deg.to_string()),
             );
             FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-                section: HelicalSection::Profile(OrderedSelection::one(
-                    Anchor::Input,
-                    picked(PickTarget::Sketch(sketch_id)),
-                )),
-                helix: Helix {
-                    placement: Construction::<kinds::Frame>::new(Vec::new(), Some(helix_frame)),
-                    start: None,
-                    shape: HelixShape::Helix { law, taper: None },
-                    hand: Some(Dimension::Literal(hand)),
-                },
-                output: new_solid_output(),
                 native_options,
-                source_settings: NativeOptions::new(),
+                ..HelicalSweep::new(
+                    HelicalSection::Profile(OrderedSelection::one(
+                        Anchor::Input,
+                        Picked::new(PickTarget::Sketch(sketch_id)),
+                    )),
+                    Helix {
+                        hand: Some(Dimension::Literal(hand)),
+                        ..Helix::new(
+                            Construction::<kinds::Frame>::new(Vec::new(), Some(helix_frame)),
+                            HelixShape::Helix { law, taper: None },
+                        )
+                    },
+                    new_solid_output(),
+                )
             }))
         };
         let feat_id = self.push_feature(&stem, op);
@@ -1062,7 +1024,7 @@ impl ShapesDecoder<'_, '_, '_> {
             match child.rec_type() {
                 kind::EXTRUDE => {
                     if let Some(fid) = self.emit_extrude(child, parent_has_body)? {
-                        operand_picks.push(picked(PickTarget::FeatureResult(fid)));
+                        operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
                         self.stats.partial_csg_operands += 1;
                         operand_picks.push(picked_native(&format!(
@@ -1073,7 +1035,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
                 kind::SWEEP => {
                     if let Some(fid) = self.emit_sweep(child, parent_has_body)? {
-                        operand_picks.push(picked(PickTarget::FeatureResult(fid)));
+                        operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
                         self.stats.partial_csg_operands += 1;
                         operand_picks.push(picked_native(&format!(
@@ -1084,7 +1046,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
                 kind::MULTIPLE_EXTRUDE => {
                     if let Some(fid) = self.emit_multiple_extrude(child, parent_has_body)? {
-                        operand_picks.push(picked(PickTarget::FeatureResult(fid)));
+                        operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
                         self.stats.partial_csg_operands += 1;
                         operand_picks.push(picked_native(&format!(
@@ -1095,7 +1057,7 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
                 kind::CSG_SOLID => {
                     if let Some(fid) = self.emit_csg_solid(child, depth + 1)? {
-                        operand_picks.push(picked(PickTarget::FeatureResult(fid)));
+                        operand_picks.push(Picked::new(PickTarget::FeatureResult(fid)));
                     } else {
                         self.stats.partial_csg_operands += 1;
                         operand_picks
@@ -1159,12 +1121,8 @@ impl ShapesDecoder<'_, '_, '_> {
                     };
                     FeatureOperation::Combine(Box::new(Combine {
                         target,
-                        tools: tool_sel,
                         op: Some(bool_op),
-                        tools_after: None,
-                        new_component: None,
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
+                        ..Combine::new(tool_sel)
                     }))
                 }
             }
@@ -1186,24 +1144,12 @@ impl ShapesDecoder<'_, '_, '_> {
                             edges,
                             section: FilletSection {
                                 size,
-                                profile: None,
-                                weight: None,
+                                ..FilletSection::new()
                             },
                             spine: None,
                             hold: [None, None],
                         }],
-                        controls: BlendControls {
-                            corner_style: None,
-                            corners: Vec::new(),
-                            limits: Vec::new(),
-                            keep: None,
-                            transitions: Vec::new(),
-                            overflow: None,
-                            keep_features: None,
-                            round_corners: None,
-                        },
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
+                        ..Fillet::new(BlendControls::new())
                     }))
                 } else {
                     self.stats.damaged_steps += 1;
@@ -1230,16 +1176,14 @@ impl ShapesDecoder<'_, '_, '_> {
                         .map(|p| SetSelection::one(Anchor::Input, p));
                     FeatureOperation::Shell(Box::new(ShellFeature {
                         bodies,
-                        removed: SetSelection::one(Anchor::Input, picked_native("removed-faces")),
                         thickness: thick.map(|v| Thickness::OneSide {
                             value: Some(Dimension::Literal(v)),
                             side: None,
                         }),
-                        faces: Vec::new(),
-                        join: None,
-                        face_meeting: None,
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
+                        ..ShellFeature::new(SetSelection::one(
+                            Anchor::Input,
+                            picked_native("removed-faces"),
+                        ))
                     }))
                 } else {
                     self.stats.damaged_steps += 1;
@@ -1334,24 +1278,15 @@ impl ShapesDecoder<'_, '_, '_> {
                 }
             }
         }
-        self.sketches.push(Sketch {
-            id: sketch_id.clone(),
-            owner: feat_id.clone(),
-            name: None,
-            plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame>::new(
+        self.sketches.push(Sketch::new(
+            sketch_id.clone(),
+            feat_id.clone(),
+            SketchPlane::Placed(Box::new(Construction::<kinds::Frame>::new(
                 Vec::new(),
                 Some(frame),
             ))),
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            loops: Vec::new(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+            SketchSolve::new(EvaluationStatus::Current),
+        ));
         self.features.push(make_feature(
             feat_id.clone(),
             FeatureOperation::Sketch(sketch_id.clone()),
@@ -1376,18 +1311,11 @@ impl ShapesDecoder<'_, '_, '_> {
             &cadmpeg_ir::identity_namespace!("vwx", "design", "sketch_entity"),
             key,
         );
-        self.sketch_entities.push(SketchEntity {
+        self.sketch_entities.push(SketchEntity::new(
             id,
-            sketch: sketch_id.clone(),
-            definition: EntityDefinition::<Planar>::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+            sketch_id.clone(),
+            EntityDefinition::<Planar>::Free(curve),
+        ));
         Ok(())
     }
 
@@ -1412,14 +1340,8 @@ impl ShapesDecoder<'_, '_, '_> {
             self.body_names
                 .entry(EntityRef::Body(id.clone()))
                 .or_insert_with(|| NameEntry {
-                    name: Some(TopoName::Generated {
-                        kind: NameKind::Body,
-                        feature: feat_id.clone(),
-                        role: Some(GenerationRole::Body),
-                        generator: None,
-                        index,
-                    }),
-                    native: None,
+                    name: Some(TopoName::made_body(feat_id.clone(), index)),
+                    ..NameEntry::new()
                 });
         }
     }
@@ -1465,11 +1387,11 @@ impl ShapesDecoder<'_, '_, '_> {
                 placement: None,
             });
             current.push(CurrentState {
-                at: Position::After(Member::Container(container_id.clone())),
                 bodies: bodies.into_iter().collect(),
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(
+                    Position::After(Member::Container(container_id.clone())),
+                    EvaluationStatus::Current,
+                )
             });
             roots.push(container_id);
         }
@@ -1846,11 +1768,9 @@ fn intern_wire_vertex(
     ir.geometry
         .points
         .push(Point::new(point_id.clone(), pos, assoc.cloned()));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex_id.clone(),
-        point: point_id,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex_id.clone(), point_id));
     exact_vertices.insert(bit_key, vertex_id.clone());
     vertex_id
 }
@@ -1918,6 +1838,7 @@ fn new_solid_output() -> SolidOutput {
     SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
     }
 }
 
@@ -1925,45 +1846,13 @@ fn picked_native(label: &str) -> Picked {
     let native =
         NonBlankString::new(label).map(|name| NativeName::text(cadmpeg_ir::codec_id!("vwx"), name));
     Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
-fn picked(target: PickTarget) -> Picked {
-    Picked {
-        target,
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 
 fn make_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
-    Feature {
-        id,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    }
+    Feature::new(id, FeatureDefinition::new(operation))
 }
 
 #[cfg(test)]

@@ -18,7 +18,8 @@ use super::bend_wall::{self, holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_
 use super::body::ReadBody;
 use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection, ReadTarget};
-use super::{property, ObjectRecord, PropertyRecord};
+use super::{ObjectRecord, PropertyRecord};
+use crate::native::property;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadUnfold {
@@ -81,7 +82,7 @@ fn read_flat(
     }) {
         return Ok(Err("a material sheet gives its K-factor"));
     }
-    match super::enumeration_label(ctx, owned, "KFactorStandard")?.as_deref() {
+    match super::enumeration_label(owned, "KFactorStandard") {
         Some("ansi") => {}
         Some("din") => return Ok(Err("its K-factor is of the DIN standard")),
         _ => return Ok(Err("the standard of its K-factor is not known")),

@@ -159,13 +159,48 @@ fn a_curve_turns_round_the_points_inside_it_only() {
 #[test]
 fn a_curve_leaves_either_end_along_its_tangent() {
     let round = round();
-    let (angle, curvature) = round.departure([1.0, 2.0], true).expect("departure");
+    let (angle, bend) = round.departure([1.0, 2.0], true).expect("departure");
     assert_near(angle.abs(), PI);
-    assert_near(curvature.expect("curvature"), 1.0);
-    let (angle, curvature) = round.departure([0.0, 1.0], false).expect("departure");
+    assert!(matches!(bend, Bend::Curvature(curvature) if (curvature - 1.0).abs() < 1.0e-9));
+    let (angle, bend) = round.departure([0.0, 1.0], false).expect("departure");
     assert_near(angle, 0.0);
-    assert_near(curvature.expect("curvature"), -1.0);
+    assert!(matches!(bend, Bend::Curvature(curvature) if (curvature + 1.0).abs() < 1.0e-9));
     assert_eq!(round.departure([1.0, 1.0], true), None);
+}
+
+#[test]
+fn a_curve_without_speed_at_an_end_leaves_it_along_its_first_control_leg() {
+    let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let poles = [(0.0, 0.0), (0.0, 0.0), (5.0, 0.0), (10.0, 5.0)];
+    for weights in [None, Some(&[1.0, 2.0, 3.0, 0.5][..])] {
+        let cusp = curve(3, &knots, &poles, weights);
+        assert_eq!(
+            cusp.departure([0.0, 1.0], true),
+            Some((0.0, Bend::Side(1.0)))
+        );
+        let (angle, bend) = cusp.departure([0.0, 1.0], false).expect("departure");
+        assert_near(angle, (-5.0_f64).atan2(-5.0));
+        assert!(matches!(bend, Bend::Curvature(curvature) if curvature < 0.0));
+    }
+}
+
+#[test]
+fn chords_follow_a_curve_within_the_error_and_stop_at_the_limit() {
+    let parabola = parabola();
+    let chords = parabola.chords(None, 0.01, 8).expect("chords");
+    assert_eq!(chords.len(), 8);
+    for (at, ((start, end), error)) in chords.iter().enumerate() {
+        assert_near(start.u, f64_from_index(at).unwrap() / 8.0);
+        assert_near(start.v, start.u * start.u);
+        assert_near(end.v, end.u * end.u);
+        let middle = 0.5 * (start.u + end.u);
+        assert!(0.5 * (start.v + end.v) - middle * middle <= *error);
+        assert!(*error <= 0.01);
+    }
+    assert_eq!(parabola.chords(None, 0.01, 7), None);
+    for error in [0.0, -1.0] {
+        assert_eq!(parabola.chords(None, error, usize::MAX), None);
+    }
 }
 
 #[test]

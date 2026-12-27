@@ -8,6 +8,7 @@
 //! allocation and stays in the native name (§5.7).
 
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{unique_entries, DecodeContext};
@@ -85,17 +86,15 @@ impl Names {
                 );
             }
         }
-        let surfaces: HashMap<_, _> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, &surface.geometry))
-            .collect();
+        let records = TopologyRecords::new(&ir.geometry);
         for face in &ir.geometry.faces {
             let Some(id) = crate::identity::numbered_identity(face.id.as_str(), FACE) else {
                 continue;
             };
-            let Some(surface) = surfaces.get(&face.surface) else {
+            let Some(surface) = records
+                .surfaces(face.surface.as_str())
+                .map(|surface| &surface.geometry)
+            else {
                 continue;
             };
             // The stored carrier does not establish a point of the face.
@@ -147,6 +146,7 @@ impl Names {
                 .producer(kind, id)
                 .map(|feature| Self::name(kind, feature)),
             native: Some(native(id)),
+            ..NameEntry::new()
         }
     }
 

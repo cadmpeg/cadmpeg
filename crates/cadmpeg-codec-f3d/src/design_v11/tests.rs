@@ -76,7 +76,18 @@ fn documents(
         &mut Vec::new(),
     );
     let documents = crate::test_support::with_decode_context(|ctx| {
-        super::timeline::project(ctx, &stored, scopes, timelines, types, &[], &mut losses)
+        super::timeline::project(
+            ctx,
+            &stored,
+            scopes,
+            timelines,
+            super::timeline::ItemRecords {
+                types,
+                ..Default::default()
+            },
+            &[],
+            &mut losses,
+        )
     })
     .unwrap();
     (documents, losses)
@@ -220,23 +231,15 @@ fn component_document(
         let owner = ProductDefinitionId::mint(*owner).unwrap();
         members.push(Member::Feature(id.clone()));
         ir.design.features.push(Feature {
-            id: id.clone(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
             component: Some(owner.clone()),
-            driven_by: None,
             native_ref: Some(
                 cadmpeg_ir::ids::Identity::new(format!("{STREAM}:design-parameter-scope#{key}"))
                     .unwrap(),
             ),
-            unstated: None,
+            ..Feature::new(
+                id.clone(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         });
         ids.insert(id.clone());
         owners.insert(id, owner);
@@ -867,10 +870,9 @@ fn parameters_state_literals_and_source_text_in_their_scope() {
         Expression::Neutral(Neutral(
             cadmpeg_ir::design::expr::parse(
                 "$0 * 2",
-                &[ParameterRef {
-                    target: RefTarget::Parameter(by_name["d1"].id.clone()),
-                    through: None,
-                }],
+                &[ParameterRef::new(RefTarget::Parameter(
+                    by_name["d1"].id.clone()
+                ))],
                 &[],
             )
             .unwrap()
@@ -878,10 +880,9 @@ fn parameters_state_literals_and_source_text_in_their_scope() {
     );
     assert_eq!(
         definition("alias"),
-        Expression::Neutral(Neutral(Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(by_name["d1"].id.clone()),
-            through: None,
-        })))
+        Expression::Neutral(Neutral(Node::Reference(ParameterRef::new(
+            RefTarget::Parameter(by_name["d1"].id.clone())
+        ))))
     );
     assert_eq!(by_name["turn"].owner, None);
     assert_eq!(definition("turn"), number(45.0, Some(UnitSymbol::Deg)));

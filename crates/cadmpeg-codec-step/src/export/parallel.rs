@@ -12,7 +12,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::approximation::{
     AheadKind, ApproximatorView, BatchCommitOutcome, ExactCurvePeek, SampledCurvePeek, SurfacePeek,
 };
-use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -20,12 +19,12 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::ShellId;
-use cadmpeg_ir::topology::{BodyKind, Region};
+use cadmpeg_ir::topology::{BodyKind, Face, Region};
 
 use super::closed_surfaces::ClosedBound;
 use super::face_emit::{self, EmitStore, ModelTables, WrittenShells};
 use super::implicit_outer::OuterBound;
-use super::{Builder, FastMap, Helices, RegionItem, WrittenAnalyticSurface, WrittenSurface};
+use super::{Builder, FastMap, Helices, RegionItem, Side, WrittenAnalyticSurface, WrittenSurface};
 use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
@@ -50,7 +49,7 @@ impl<'a> Builder<'a> {
         } else {
             regions
                 .iter()
-                .map(|item| RegionPlan::of(&self.tables, *item))
+                .map(|item| RegionPlan::of(&self.tables, *item).with_set_faces(self))
                 .collect()
         };
         let eligible_count = plan.iter().filter(|m| m.eligible).count();
@@ -227,8 +226,10 @@ impl<'a> Builder<'a> {
             self.emit_region_fallback_geometry(region, shells, context, wire_written, items);
             return;
         }
-        if plan.may_be_surface_set() && self.emit_region_set(region, shells, context, items) {
-            return;
+        if let Some(faces) = &plan.set_faces {
+            if self.emit_region_set(region, faces, context, items) {
+                return;
+            }
         }
         let Some((outer_id, void_ids)) = shells.split_first() else {
             self.empty_regions.insert(region.id.as_str().to_owned());
@@ -454,9 +455,6 @@ impl<'a> Builder<'a> {
         for id in chunk.fitted_surface_pcurves {
             self.fitted_surface_pcurves.insert(id.to_owned());
         }
-        for id in chunk.elliptical_cone_net_surfaces {
-            self.elliptical_cone_net_surfaces.insert(id.to_owned());
-        }
         for id in chunk.elliptical_cone_net_pcurves {
             self.elliptical_cone_net_pcurves.insert(id.to_owned());
         }
@@ -504,6 +502,8 @@ pub(super) struct RegionPlan<'a> {
     stated: Vec<ShellId>,
     face_count: usize,
     eligible: bool,
+    /// The faces of a sheet that can be written as one geometric set.
+    set_faces: Option<Vec<&'a Face>>,
 }
 
 impl<'a> RegionPlan<'a> {
@@ -516,6 +516,7 @@ impl<'a> RegionPlan<'a> {
                 stated: Vec::new(),
                 face_count: 0,
                 eligible: false,
+                set_faces: None,
             };
         }
         // §3.4: a region that is marked, or that holds a marked shell or
@@ -556,7 +557,15 @@ impl<'a> RegionPlan<'a> {
             stated,
             face_count,
             eligible,
+            set_faces: None,
         }
+    }
+
+    fn with_set_faces(mut self, builder: &Builder<'a>) -> Self {
+        if matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: false }) {
+            self.set_faces = builder.qualifying_surface_set_faces(self.shells());
+        }
+        self
     }
 
     pub(super) fn shells(&self) -> &[ShellId] {
@@ -569,10 +578,6 @@ impl<'a> RegionPlan<'a> {
 
     fn is_wire(&self) -> bool {
         matches!(self.flavor, RegionFlavor::Wire)
-    }
-
-    fn may_be_surface_set(&self) -> bool {
-        matches!(self.flavor, RegionFlavor::Sheet { mixed_wire: false })
     }
 
     pub(super) fn is_closed(&self) -> bool {
@@ -982,15 +987,10 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &[RegionItem<'a>]) -> Ve
     let mut self_contained = vec![true; regions.len()];
     let mut plans = Vec::with_capacity(regions.len());
 
-    for (reg_idx, (mut plan, touches)) in entries.into_iter().enumerate() {
+    for (reg_idx, (plan, touches)) in entries.into_iter().enumerate() {
         let reg_u32 = u32::try_from(reg_idx).unwrap_or(u32::MAX - 2);
-        if plan.may_be_surface_set()
-            && builder
-                .qualifying_surface_set_faces(plan.shells())
-                .is_some()
-        {
-            plan.eligible = false;
-        }
+        let mut plan = plan.with_set_faces(builder);
+        plan.eligible &= plan.set_faces.is_none();
         plans.push(plan);
         for idx in touches.shells {
             mark_dense_owner(&mut shell_owners, idx, reg_u32, &mut self_contained);
@@ -1338,7 +1338,6 @@ struct RegionChunk<'a> {
     unknown_surface_faces: BTreeSet<&'a str>,
     unsplit_open_edges: BTreeSet<&'a str>,
     fitted_surface_pcurves: BTreeSet<&'a str>,
-    elliptical_cone_net_surfaces: BTreeSet<&'a str>,
     elliptical_cone_net_pcurves: BTreeSet<&'a str>,
     unwritten_pcurve_carriers: BTreeSet<&'a str>,
     losses: Vec<ChunkLoss>,
@@ -1407,7 +1406,6 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 unknown_surface_faces: BTreeSet::new(),
                 unsplit_open_edges: BTreeSet::new(),
                 fitted_surface_pcurves: BTreeSet::new(),
-                elliptical_cone_net_surfaces: BTreeSet::new(),
                 elliptical_cone_net_pcurves: BTreeSet::new(),
                 unwritten_pcurve_carriers: BTreeSet::new(),
                 losses: Vec::new(),
@@ -1452,33 +1450,11 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         self.chunk.surface_refs.insert(id, written);
     }
 
-    fn surface_chart(&self, surface_id: &str) -> Option<UnsignedChart> {
+    fn surface_side(&self, surface_id: &str) -> Side {
         self.chunk
             .surface_refs
             .get(surface_id)
-            .and_then(|surface| surface.chart)
-    }
-
-    fn surface_normal_reversed(&self, surface_id: &str) -> bool {
-        self.chunk
-            .surface_refs
-            .get(surface_id)
-            .is_some_and(|surface| surface.reversed_normal)
-    }
-
-    fn surface_is_fitted_helix(&self, surface_id: &str) -> bool {
-        self.tables
-            .procedural_surfaces
-            .get(surface_id)
-            .is_some_and(|procedural| {
-                self.chunk
-                    .fitted_helix_surfaces
-                    .contains(procedural.id.as_str())
-            })
-    }
-
-    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool {
-        self.chunk.elliptical_cone_net_surfaces.contains(surface_id)
+            .map_or_else(Side::default, |surface| surface.side)
     }
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
@@ -1751,10 +1727,6 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
 
     fn record_fitted_surface_pcurve(&mut self, id: &'a str) {
         self.chunk.fitted_surface_pcurves.insert(id);
-    }
-
-    fn record_elliptical_cone_net_surface(&mut self, id: &'a str) {
-        self.chunk.elliptical_cone_net_surfaces.insert(id);
     }
 
     fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str) {

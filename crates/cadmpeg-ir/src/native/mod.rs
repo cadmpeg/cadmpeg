@@ -26,8 +26,10 @@ mod copy;
 /// Native enum classification for privacy projection.
 #[doc(hidden)]
 pub mod privacy;
-pub(crate) mod replay;
-pub(crate) mod view;
+#[doc(hidden)]
+pub mod replay;
+#[doc(hidden)]
+pub mod view;
 
 /// The `native_ref` that names the native record `id`, or `None` where `id`
 /// does not have the form of an id and so names no record.
@@ -223,7 +225,8 @@ pub enum NativeConvertError {
     NamespaceNotCodecId(String),
 }
 
-pub(crate) fn namespace_codec(format: &str) -> Result<CodecId, NativeConvertError> {
+#[doc(hidden)]
+pub fn namespace_codec(format: &str) -> Result<CodecId, NativeConvertError> {
     CodecId::new(format).ok_or_else(|| NativeConvertError::NamespaceNotCodecId(format.to_owned()))
 }
 
@@ -253,14 +256,12 @@ impl NativeConvertError {
         if let Some(limit) = self.resource_limit() {
             return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
         }
-        Ok(Finding {
-            check: Check::NativeLinks,
+        Ok(Finding::new(
+            Check::NativeLinks,
             rule,
-            severity: Severity::Error,
-            message: format!("{summary}: {self}"),
-            entity: None,
-            related: Vec::new(),
-        })
+            Severity::Error,
+            format!("{summary}: {self}"),
+        ))
     }
 
     fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
@@ -788,7 +789,7 @@ impl NativeRecord {
         Ok(Self::stored(id, json.into_boxed_str(), depth, nesting))
     }
 
-    fn to_typed<T: DeserializeOwned>(
+    pub(crate) fn to_typed<T: DeserializeOwned>(
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<T, NativeConvertError> {
@@ -1347,19 +1348,11 @@ impl NativeNamespace {
             return self.arena_as_for_decode(ctx, name);
         }
 
-        let mut chunks = Vec::new();
-        let mut start = 0;
-        let mut bytes = 0;
-        for (at, record) in records.iter().enumerate() {
-            let size = record.text_len();
-            if at > start && (at - start == ROWS || bytes + size > BYTES) {
-                chunks.push((&records[start..at], bytes));
-                start = at;
-                bytes = 0;
-            }
-            bytes += size;
-        }
-        chunks.push((&records[start..], bytes));
+        let chunks = cadmpeg_core::parallelism::weighted_runs(
+            records.iter().map(NativeRecord::text_len),
+            ROWS,
+            BYTES,
+        );
         let checkpoint = ctx.checkpoint();
         let workers = workers.min(chunks.len());
         let mut typed = Vec::new();
@@ -1371,7 +1364,8 @@ impl NativeNamespace {
                 weight: 32 << 20,
             },
             |at| {
-                let (rows, bytes) = chunks[at];
+                let rows = &records[chunks[at].clone()];
+                let bytes = rows.iter().map(NativeRecord::text_len).sum::<usize>();
                 let arena = cadmpeg_core::decode::DecodeArena::new();
                 let local = checkpoint.resume(&arena);
                 let values = rows
@@ -1775,7 +1769,8 @@ impl Native {
         removed
     }
 
-    pub(crate) fn finalize(&mut self) {
+    #[doc(hidden)]
+    pub fn finalize(&mut self) {
         for namespace in self.0.values_mut() {
             for records in namespace.arenas.values_mut() {
                 sort_records(records);

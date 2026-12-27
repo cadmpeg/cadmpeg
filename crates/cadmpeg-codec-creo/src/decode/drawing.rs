@@ -45,7 +45,7 @@ pub(super) fn transfer_drawing(
 
     let mut used_keys = std::collections::BTreeSet::new();
     let mut set_sheets = Vec::new();
-    let mut unresolved_sizes = 0_usize;
+    let mut unresolved_sizes = Vec::new();
     for (index, sheet) in drawing.sheets.iter().enumerate() {
         let base_key = sheet
             .page_number
@@ -59,7 +59,7 @@ pub(super) fn transfer_drawing(
         let sheet_id = crate::identity::compose_checked::<DrawingId>(&DRAWING_SHEET, &key)?;
         let size = sheet_size(sheet);
         if size.is_none() {
-            unresolved_sizes += 1;
+            unresolved_sizes.push(sheet_id.to_string());
         }
         let template = match sheet.format_name.as_deref().filter(|name| !name.is_empty()) {
             Some(name) => {
@@ -112,11 +112,11 @@ pub(super) fn transfer_drawing(
         )?;
         ir.model.drawings.push(sheet_record);
         set_sheets.push(SetSheet {
-            sheet: sheet_id,
             number: sheet
                 .page_number
                 .filter(|&page| page > 0)
                 .and_then(|page| NonBlankString::new(page.to_string())),
+            ..SetSheet::new(sheet_id)
         });
     }
 
@@ -139,34 +139,29 @@ pub(super) fn transfer_drawing(
         ir.model.drawings.push(set);
     }
 
-    if unresolved_sizes > 0 {
-        losses.push(CreoLossCode::DrawingSheetSizeUnresolved.note(format!(
-            "{unresolved_sizes} drawing sheet(s) carry no resolved unit or screen scale; \
-             sheet size omitted"
-        )));
-    }
-    if !drawing.referenced_models.is_empty() {
-        let names = drawing
-            .referenced_models
-            .iter()
-            .map(|model| model.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        losses.push(CreoLossCode::DrawingReferencedModelsExternal.note(format!(
-            "drawing references {} external model file(s) (not opened): {names}",
-            drawing.referenced_models.len()
-        )));
-    }
-    let declared_views = drawing
-        .total_declared_views()
-        .ok_or_else(|| CodecError::malformed("drawing declared view count overflow"))?;
-    if declared_views > 0 {
-        losses.push(CreoLossCode::DrawingViewsNotTransferred.note(format!(
-            "{declared_views} drawing view record(s) across {} view_ptrs array(s) are not \
-             transferred to CADIR views",
-            drawing.view_arrays.len()
-        )));
-    }
+    losses.extend(CreoLossCode::DrawingSheetSizeUnresolved.notes_naming(
+        "Drawing sheets carry no resolved unit or screen scale, so their size is omitted",
+        &unresolved_sizes,
+    ));
+    let models = drawing
+        .referenced_models
+        .iter()
+        .map(|model| model.name.clone())
+        .collect::<Vec<_>>();
+    losses.extend(CreoLossCode::DrawingReferencedModelsExternal.notes_naming(
+        "The drawing references external model files, which are not opened",
+        &models,
+    ));
+    let view_arrays = drawing
+        .view_arrays
+        .iter()
+        .filter(|array| array.declared != 0)
+        .map(|array| format!("{} at byte {}", array.declared, array.offset))
+        .collect::<Vec<_>>();
+    losses.extend(CreoLossCode::DrawingViewsNotTransferred.notes_naming(
+        "The view records that these view_ptrs arrays declare are not transferred to CADIR views",
+        &view_arrays,
+    ));
     if is_drawing && drawing.sheets.is_empty() {
         losses.push(CreoLossCode::DrawingContentNotTransferred.note(
             "the drawing decoded no sheet format_info records; 2D entities, annotations, and \

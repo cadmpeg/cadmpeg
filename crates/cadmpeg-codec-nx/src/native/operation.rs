@@ -22,6 +22,7 @@ use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimits, ResolvedHole, ResolvedPattern,
     ResolvedThicken,
 };
+use crate::om::operation_state::OperationState;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Operation {
@@ -29,6 +30,8 @@ pub(crate) struct Operation {
     pub(crate) label: String,
     pub(crate) native_ref: String,
     pub(crate) definition: Definition,
+    /// `None` where the operation has no single state frame.
+    pub(crate) state: Option<OperationState>,
     pub(crate) outputs: Vec<BodyId>,
     pub(crate) parents: Vec<FeatureId>,
     pub(crate) uses: Vec<ParameterUse>,
@@ -228,11 +231,22 @@ pub(crate) struct TubeSection {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct EdgeBlend {
     pub(crate) radius_expression: Option<String>,
+    pub(crate) edges: Option<Vec<PickedEdge>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct ChamferRecord {
     pub(crate) size: Option<ResolvedChamfer>,
+    pub(crate) edges: Option<Vec<PickedEdge>>,
+}
+
+/// An edge that an operation picks, by the two faces beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickedEdge {
+    /// The feature that made each face, and the label of the face in it.
+    pub(crate) faces: [(FeatureId, u32); 2],
+    /// The number of the edge among the edges of the same two faces.
+    pub(crate) number: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

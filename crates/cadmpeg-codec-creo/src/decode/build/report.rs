@@ -14,10 +14,11 @@ use crate::loss::CreoLossCode;
 
 use super::super::section::{Section, SectionGeometry};
 use super::super::surfaces::brep::BrepTransferDiagnostics;
-use super::report_coverage::push_coverage_drop_losses;
+use super::report_coverage::{push_configuration_driver_loss, push_undecoded_row_losses};
 use super::report_losses::{
-    push_brep_transfer_note, push_carrier_transfer_notes, push_legacy_value_losses,
-    push_report_loss, push_structural_layer_notes, push_unread_legacy_rows,
+    push_brep_transfer_note, push_carrier_transfer_notes, push_partial_record_losses,
+    push_report_loss, push_structural_layer_notes, push_unevaluated_expression_losses,
+    push_unread_legacy_rows,
 };
 use cadmpeg_ir::codec::DecodeBody;
 
@@ -102,7 +103,6 @@ pub(in super::super) fn build_report(
             ),
         );
     }
-    losses.extend(crate::decode::analytic::pcurves::unresolved_pcurve_chart_losses(scan));
 
     if let Some(loss) = classification.loss() {
         losses.push(loss);
@@ -124,7 +124,7 @@ pub(in super::super) fn build_report(
          class-911 counterbore and bore patches, and compact simple-hole cylinders with \
          complete positional carriers, complementary split-outline cylinders \
          bound to an axis-normal plane, complete positional cylinder bodies, \
-         complete support-apex and planar-envelope positional cones, and complete \
+         complete local-system and planar-envelope positional cones, and complete \
          local-system positional tori transfer as carriers; \
          other parameter bodies remain structural records.",
         scan.framing.sections.len(),
@@ -162,58 +162,36 @@ pub(in super::super) fn build_report(
         }
     }
 
-    let unresolved_string_array_rows = match scan.framing.layout.legacy_ascii() {
-        Some(legacy) => legacy
-            .persistence
-            .unresolved_string_value_count
-            .checked_sub(legacy.persistence.unread_string_scalars.len())
-            .ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed(
-                    "the unread legacy type-10 scalar rows outnumber the unresolved type-10 rows",
-                )
-            })?,
-        None => 0,
-    };
-    push_legacy_value_losses(&mut losses, &coverage, unresolved_string_array_rows);
+    push_partial_record_losses(&mut losses, scan);
     push_unread_legacy_rows(&mut losses, scan)?;
 
     push_brep_transfer_note(&mut losses, brep_diagnostics, &ir.geometry, geom_sections)?;
 
     push_carrier_transfer_notes(&mut losses, scan, &coverage, container_only);
     push_structural_layer_notes(&mut losses, scan);
-    let mut solve_work_caps = Vec::new();
-    for bound in scan
-        .curves
-        .expressions
-        .iter()
-        .flat_map(|record| &record.solve_blocks)
-        .flat_map(|block| block.work_caps.iter().copied())
-    {
-        if !solve_work_caps.contains(&bound) {
-            solve_work_caps.push(bound);
+    push_undecoded_row_losses(&mut losses, scan)?;
+    push_configuration_driver_loss(&mut losses, scan.framing.family_table);
+    if !container_only {
+        push_unevaluated_expression_losses(&mut losses, scan);
+    }
+    let mut text_work_caps =
+        std::collections::BTreeMap::<&str, std::collections::BTreeSet<u32>>::new();
+    for record in &scan.curves.expressions {
+        for bound in record.text_work_caps.keys() {
+            text_work_caps
+                .entry(bound)
+                .or_default()
+                .insert(record.entity_id);
         }
     }
-    push_coverage_drop_losses(&mut losses, &coverage, &solve_work_caps)?;
-    let mut text_work_caps = std::collections::BTreeMap::<&str, usize>::new();
-    for (bound, count) in scan
-        .curves
-        .expressions
-        .iter()
-        .flat_map(|record| &record.text_work_caps)
-    {
-        *text_work_caps.entry(bound).or_default() += count;
-    }
-    for (bound, count) in text_work_caps {
-        push_report_loss(
-            &mut losses,
-            CreoLossCode::CurveExpressionTextCapped,
-            format_args!(
-                "{count} curve-equation relation condition(s) or assignment(s) have no value: \
-                 their string text exceeded {bound}."
-            ),
+    for (bound, ids) in text_work_caps {
+        let names = ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let text = format!(
+            "Relation conditions or assignments of these curve equations have no value because \
+             their string text exceeded {bound}"
         );
+        losses.extend(CreoLossCode::CurveExpressionTextCapped.notes_naming(&text, &names));
     }
-
     Ok({
         let mut body = DecodeBody::new(if container_only {
             cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}

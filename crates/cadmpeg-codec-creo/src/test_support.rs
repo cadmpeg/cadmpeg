@@ -57,11 +57,9 @@ use cadmpeg_ir::Exactness;
 use std::num::NonZeroU32;
 
 pub(crate) fn circle_curve(id: u32, center: [f64; 3], radius: f64, reference: [f64; 3]) -> Curve {
-    Curve {
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    Curve::new(
+        CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(center[0], center[1], center[2]),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -70,7 +68,7 @@ pub(crate) fn circle_curve(id: u32, center: [f64; 3], radius: f64, reference: [f
             )
             .expect("valid CircleCurve fixture"),
         )),
-    }
+    )
 }
 
 /// Assemble a minimal PSB file: the `#UGC:2` header, a TOC, then the given
@@ -673,11 +671,10 @@ pub(crate) fn resolved_surface_parameters(
 }
 
 pub(crate) fn model_surface(id: u32, geometry: SolvedSurfaceGeometry) -> Surface {
-    Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(geometry),
-        source_object: None,
-    }
+    Surface::new(
+        SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+        SurfaceGeometry::Solved(geometry),
+    )
 }
 
 pub(crate) fn xy_plane_surface(id: u32) -> Surface {
@@ -778,6 +775,26 @@ pub(crate) fn allfeatur_row(
     row.push(0xe1);
     row.extend_from_slice(body);
     row
+}
+
+/// A counted frame with datum plane 4 of feature 1 on `y = 0`, with its stored
+/// frame.
+pub(crate) fn complete_datum_plane_payload() -> Vec<u8> {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend([4, 0x22, 1, 1, 1, 0]);
+    for values in [
+        [-2.0, -3.0, 2.0, 3.0, 2.0, 0.0, 3.0, -2.0, 0.0, -3.0].as_slice(),
+        &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
+    ] {
+        for value in values {
+            payload.push(0xed);
+            payload.extend(f64::to_be_bytes(*value));
+        }
+        payload.push(0xe3);
+    }
+    payload.pop();
+    payload.extend([0xe1, 0xe3]);
+    payload
 }
 
 pub(crate) fn push_generated_scalar(bytes: &mut Vec<u8>, value: f64) {

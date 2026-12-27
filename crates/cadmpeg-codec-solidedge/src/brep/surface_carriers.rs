@@ -55,7 +55,7 @@ pub(super) fn admit_procedural_surface(
             cache: None,
         },
     ));
-    let admitted = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
+    let admitted = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry)
         .add_surface(
             &mut ir.geometry,
             owner,

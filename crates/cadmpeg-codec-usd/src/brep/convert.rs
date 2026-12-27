@@ -392,9 +392,8 @@ fn exact_points(
                 pole = true;
                 walk.break_off();
             }
-            let shift = walk.step(ends).shift;
+            let shift = walk_periodic_step(&mut walk, ends, false, &mut samples);
             if shift != [0.0; 2] {
-                samples = shifted(&samples, shift);
                 turns.push((*index, shift));
             }
             end = samples.last().copied();
@@ -594,11 +593,32 @@ fn periodic_axes(surface: &AnalyticSurface) -> usize {
     }
 }
 
+pub(crate) fn shift_points(points: &mut [[f64; 2]], shift: [f64; 2]) {
+    if shift != [0.0; 2] {
+        for point in points {
+            *point = [point[0] + shift[0], point[1] + shift[1]];
+        }
+    }
+}
+
+pub(crate) fn walk_periodic_step(
+    walk: &mut LoopWalk,
+    ends: [[f64; 2]; 2],
+    break_after: bool,
+    points: &mut [[f64; 2]],
+) -> [f64; 2] {
+    let shift = walk.step(ends).shift;
+    shift_points(points, shift);
+    if break_after {
+        walk.break_off();
+    }
+    shift
+}
+
 fn shifted(points: &[[f64; 2]], shift: [f64; 2]) -> Vec<[f64; 2]> {
-    points
-        .iter()
-        .map(|point| [point[0] + shift[0], point[1] + shift[1]])
-        .collect()
+    let mut out = points.to_vec();
+    shift_points(&mut out, shift);
+    out
 }
 
 fn edge_points(brep: &Brep, face: usize, edges: &[NurbsCurveRecord<3>]) -> Vec<V3> {
@@ -1145,12 +1165,11 @@ fn traced(
         let (a, b) = (image_at(low)?, image_at(high)?);
         let [u, v] = image_at(t)?;
         Ok(TraceNode {
-            t,
-            uv: Point2::new(u, v),
             tangent: Some(Point2::new(
                 (b[0] - a[0]) / (high - low),
                 (b[1] - a[1]) / (high - low),
             )),
+            ..TraceNode::new(t, Point2::new(u, v))
         })
     };
     let count = cadmpeg_core::convert::f64_from_index(FIRST_SPANS)?;
@@ -1627,11 +1646,11 @@ fn project(surface: &NurbsSurfaceRecord, point: V3, start: [f64; 2]) -> Option<[
             Ok::<_, Infallible>(
                 jet(parameters.map(FiniteReal::get)).and_then(|(at, [du, dv])| {
                     Some(FootJet {
-                        point: FinitePoint3::new(at.into())?,
                         partials: Some([
                             FiniteVector3::new(du.into())?,
                             FiniteVector3::new(dv.into())?,
                         ]),
+                        ..FootJet::new(FinitePoint3::new(at.into())?)
                     })
                 }),
             )

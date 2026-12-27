@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
@@ -24,6 +24,7 @@ use cadmpeg_ir::document::Design;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::report::strictness::Strictness;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -31,7 +32,10 @@ use serde_json::Value;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
-use crate::test_support::history::{resolved_feature_classes_with_ids, resolved_feature_objects};
+use crate::test_support::history::{
+    resolved_feature_classes_with_ids, resolved_feature_objects,
+    resolved_features_payload_with_names_relation_and_scalar,
+};
 use crate::test_support::nist::{ftc_06, ftc_08};
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::{is_edit_dropped, set_parameter};
@@ -378,13 +382,35 @@ fn a_rename_of_a_sketch_feature_is_written() {
 }
 
 #[test]
-fn an_edit_of_a_parameter_without_a_bound_scalar_is_written() {
+fn an_edit_of_a_start_offset_reaches_the_scalar_that_holds_it() {
     let source = specimen("corpus/sldprt/Pair2/extrude_start_offset_flip.SLDPRT");
     let mut ir = source.ir().clone();
     let offset = owned_parameter(&ir, "Boss-Extrude1", "D19").clone();
-    assert_eq!(offset.native_ref, None);
-    set_parameter(&mut ir, &offset.id, number(&offset) + 1.0, UnitSymbol::Mm);
-    carried(&ir, &source);
+    let stored_mm = |ir: &CadIr| {
+        let offset = owned_parameter(ir, "Boss-Extrude1", "D19");
+        let scalar = offset.native_ref.as_ref().unwrap().to_string();
+        let lanes = lanes_of(ir);
+        let mut scalars = lanes.iter().flat_map(|lane| &lane.scalars);
+        let scalar = scalars.find(|stored| stored.id == scalar).unwrap();
+        scalar.value.unwrap().get() * 1000.0
+    };
+    let edited = number(&offset) + 1.0;
+    assert!((stored_mm(&ir) - number(&offset)).abs() < 1.0e-9);
+    set_parameter(&mut ir, &offset.id, edited, UnitSymbol::Mm);
+    let (_, written) = carried(&ir, &source);
+    assert!((stored_mm(written.ir()) - edited).abs() < 1.0e-9);
+
+    let parameters = &mut ir.design.parameters;
+    let unbound = parameters.iter_mut().find(|stated| stated.id == offset.id);
+    unbound.unwrap().native_ref = None;
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    let messages = dropped(&report);
+    let reference = format!("design.parameters[{}].native_ref", offset.id);
+    assert!(
+        matches!(messages.as_slice(), [message] if message.ends_with(&reference)),
+        "{messages:?}"
+    );
+    assert!((stored_mm(decode(bytes).ir()) - edited).abs() < 1.0e-9);
 }
 
 #[test]
@@ -447,10 +473,7 @@ fn an_unread_expression_is_not_written() {
         (Vec::new(), Vec::new()),
         (
             vec![ExpressionToken::Text("2 * ".to_owned())],
-            vec![ParameterRef {
-                through: None,
-                target: RefTarget::Parameter(depth.clone()),
-            }],
+            vec![ParameterRef::new(RefTarget::Parameter(depth.clone()))],
         ),
     ] {
         let mut ir = source.ir().clone();
@@ -702,7 +725,7 @@ fn a_configuration_rename_and_a_new_active_configuration_are_written() {
         .id
         .clone();
     let scope = ir.design.scopes[0].definition.clone();
-    ir.edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default())
         .unwrap()
         .set_active_configuration(&scope, &large)
         .unwrap();
@@ -721,4 +744,262 @@ fn a_configuration_rename_and_a_new_active_configuration_are_written() {
         .find(|configuration| configuration.id == *active)
         .unwrap();
     assert_eq!(active.name, Some(nonblank_literal!("Large")));
+}
+
+fn dimension_lane(names: &[&str], metres: f64) -> Vec<u8> {
+    resolved_features_payload_with_names_relation_and_scalar(
+        &[0, 1, 1, 1],
+        names,
+        "sgPntPntDist",
+        metres,
+    )
+}
+
+/// A stream of the dimension D1 and of a second one, each with a distance.
+fn dimension_pair(name: &str, [first, second]: [f64; 2]) -> Vec<u8> {
+    let mut payload = dimension_lane(&["Sketch1", "D1", "D1"], first);
+    let mut put = |old: &[u8], new: &[u8]| {
+        let at = memchr::memmem::rfind(&payload, old).unwrap();
+        payload[at..at + old.len()].copy_from_slice(new);
+    };
+    let utf16 =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    put(&first.to_le_bytes(), &second.to_le_bytes());
+    put(&utf16("D1"), &utf16(name));
+    payload
+}
+
+fn with_dimension_lanes(display: &str, lanes: &[(&[&str], f64)]) -> DecodeResult {
+    let lanes = lanes
+        .iter()
+        .map(|(names, metres)| dimension_lane(names, *metres));
+    with_dimension_payloads(&[display], &lanes.collect::<Vec<_>>())
+}
+
+fn with_dimension_payloads(display: &[&str], lanes: &[Vec<u8>]) -> DecodeResult {
+    let mut source = sldprt_with_body(&triangle_body());
+    let configurations = (0..lanes.len())
+        .map(|at| format!(r#"<Configuration Name="Size {at}" SourceIndex="{at}"/>"#))
+        .collect::<Vec<_>>()
+        .concat();
+    let dimensions = (1..)
+        .zip(display)
+        .map(|(at, display)| format!(r#"<Dimension Name="D{at}">{display}</Dimension>"#))
+        .collect::<Vec<_>>()
+        .concat();
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        format!(
+            r#"<Keywords>{configurations}<Feature Name="Sketch1" Type="Sketch" id="7">{dimensions}</Feature></Keywords>"#
+        )
+        .as_bytes(),
+    ));
+    for (at, lane) in lanes.iter().enumerate() {
+        let section = format!("Contents/Config-{at}-ResolvedFeatures");
+        source.extend(make_block(0x45, &section, lane));
+    }
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Size 0"/></swSolidWorks>"#,
+    ));
+    decode(native_envelope_fixture(&source))
+}
+
+fn scalar_values(ir: &CadIr) -> Vec<Vec<f64>> {
+    lanes_of(ir)
+        .iter()
+        .map(|lane| {
+            let values = lane.scalars.iter().filter_map(|scalar| scalar.value);
+            values.map(FiniteReal::get).collect()
+        })
+        .collect()
+}
+
+/// Sets the dimension `D1` of the sketch to 30 mm.
+fn with_d1_at_30_mm(source: &DecodeResult) -> (ExportReport, CadIr) {
+    let mut ir = source.ir().clone();
+    let id = owned_parameter(&ir, "Sketch1", "D1").id.clone();
+    set_parameter(&mut ir, &id, 30.0, UnitSymbol::Mm);
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert!(
+        matches!(report.write_path(), WritePath::Patched { .. }),
+        "{:?}",
+        report.write_path()
+    );
+    let written = decode(bytes).ir().clone();
+    let value = owned_parameter(&written, "Sketch1", "D1").value.clone();
+    assert_eq!(
+        value,
+        Some(ParameterValue::Number(FiniteReal::new(30.0).unwrap()))
+    );
+    (report, written)
+}
+
+fn unwritable(report: &ExportReport) -> Vec<&str> {
+    let losses = report.losses.iter();
+    losses
+        .filter(|loss| loss.code.local_code() == "value.unwritable")
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
+fn a_dimension_that_every_configuration_shares_is_written_in_each_stream() {
+    let source = with_dimension_lanes("25mm", &[(&["Sketch1", "D1"][..], 0.025); 2]);
+    let (report, written) = with_d1_at_30_mm(&source);
+    assert_eq!(scalar_values(&written), [[0.03], [0.03]]);
+    assert_eq!(unwritable(&report), Vec::<&str>::new());
+    assert_eq!(dropped(&report), Vec::<&str>::new());
+}
+
+#[test]
+fn a_dimension_with_two_stored_numbers_is_reported_as_kept() {
+    let source = with_dimension_lanes("25mm", &[(&["Sketch1", "D1", "D1"], 0.025)]);
+    let (report, written) = with_d1_at_30_mm(&source);
+    assert_eq!(scalar_values(&written), [[0.025, 0.025]]);
+    let id = owned_parameter(source.ir(), "Sketch1", "D1").id.as_str();
+    assert!(matches!(unwritable(&report)[..], [text] if text.contains(id)));
+}
+
+/// The number of another configuration is not the one of the active
+/// configuration, also where it alone has the value of the parameter.
+#[test]
+fn a_dimension_that_only_another_configuration_stores_is_reported_as_kept() {
+    let lanes = [
+        dimension_pair("D1", [0.040, 0.050]),
+        dimension_lane(&["Sketch1", "D1"], 0.025),
+    ];
+    let source = with_dimension_payloads(&["25mm"], &lanes);
+    let (report, written) = with_d1_at_30_mm(&source);
+    assert_eq!(scalar_values(&written), [vec![0.040, 0.050], vec![0.03]]);
+    let id = owned_parameter(source.ir(), "Sketch1", "D1").id.as_str();
+    assert!(matches!(unwritable(&report)[..], [text] if text.contains(id)));
+}
+
+#[test]
+fn a_configuration_with_two_stored_numbers_is_reported_as_kept() {
+    let lanes: [(&[&str], f64); 2] = [
+        (&["Sketch1", "D1"], 0.025),
+        (&["Sketch1", "D1", "D1"], 0.025),
+    ];
+    let source = with_dimension_lanes("25mm", &lanes);
+    let (report, written) = with_d1_at_30_mm(&source);
+    assert_eq!(scalar_values(&written), [vec![0.03], vec![0.025, 0.025]]);
+    let other = source.ir().design.configurations[1].id.as_str();
+    assert!(matches!(dropped(&report)[..], [text] if text.contains(other)));
+}
+
+/// The configuration changes the parameter that the new formula of the base
+/// uses, so its own stored number is not the one of the base.
+#[test]
+fn a_configuration_that_keeps_its_number_under_a_new_formula_is_reported() {
+    let lanes = [[0.025, 0.025], [0.010, 0.025]];
+    let lanes = lanes.map(|metres| dimension_pair("D2", metres));
+    let source = with_dimension_payloads(&["25mm", "25mm"], &lanes);
+    let mut ir = source.ir().clone();
+    let own = &ir.design.configurations[1].overrides.parameters;
+    assert!(own.contains_key(&owned_parameter(&ir, "Sketch1", "D1").id));
+    let used = ParameterRef::new(RefTarget::Parameter(
+        owned_parameter(&ir, "Sketch1", "D1").id.clone(),
+    ));
+    let formula = Expression::Neutral(Neutral(Node::Reference(used)));
+    let id = owned_parameter(&ir, "Sketch1", "D2").id.clone();
+    let mut parameters = ir.design.parameters.iter_mut();
+    parameters.find(|row| row.id == id).unwrap().definition =
+        ParameterDefinition::Expression(formula);
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert_eq!(report.synthesis_cause(), None);
+    assert!(matches!(report.write_path(), WritePath::Patched { .. }));
+    let other = ir.design.configurations[1].id.as_str();
+    assert!(
+        matches!(dropped(&report)[..], [text] if text.contains(other) && text.contains(id.as_str())),
+        "{:?}",
+        dropped(&report)
+    );
+    let written = decode(bytes);
+    assert_eq!(
+        scalar_values(written.ir()),
+        [[0.025, 0.025], [0.010, 0.025]]
+    );
+}
+
+/// Of two stored numbers of one name, the one that differs from zero by
+/// rounding is the number of a dimension of zero.
+#[test]
+fn a_zero_dimension_takes_the_stored_number_that_is_zero_but_for_rounding() {
+    const NOISE: f64 = 1.0e-17;
+    let payload = dimension_pair("D1", [NOISE, 0.025]);
+    let source = with_dimension_payloads(&["0mm"], &[payload]);
+    let (report, written) = with_d1_at_30_mm(&source);
+    assert_eq!(scalar_values(&written), [[0.03, 0.025]]);
+    assert_eq!(unwritable(&report), Vec::<&str>::new());
+}
+
+#[test]
+fn a_rename_reaches_the_object_name_of_every_configuration() {
+    let source = with_lane_suppression([0, 0, 0]);
+    let mut ir = source.ir().clone();
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap()
+        .name = Some("Case".to_owned());
+    let (report, bytes) = write(&ir, source.source_fidelity());
+    assert_eq!(dropped(&report), Vec::<&str>::new());
+    for lane in lanes_of(decode(bytes).ir()) {
+        let names = lane.names.iter().map(|name| name.value.as_str());
+        assert_eq!(
+            names.collect::<Vec<_>>(),
+            ["Case"],
+            "{:?}",
+            lane.configuration
+        );
+    }
+}
+
+#[test]
+fn a_parameter_edit_excuses_the_relations_of_its_own_sketch_only() {
+    use super::difference::{json, Expected};
+    use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
+
+    let stored = cadmpeg_test_support::design::cube_with_constrained_sketches();
+    let turn = cadmpeg_test_support::design::parameter_named(&stored, "Turn")
+        .id
+        .clone();
+    let mut replayed = stored.clone();
+    set_parameter(&mut replayed, &turn, 2.0, UnitSymbol::Mm);
+    let expected = Expected::new(
+        &json(&stored.design).unwrap(),
+        &json(&replayed.design).unwrap(),
+        &[super::Edit::Parameter(turn)],
+        true,
+    );
+    let unmet = |key: &str, change: &dyn Fn(&mut SketchRelation<_>)| {
+        let mut read = replayed.design.clone();
+        let constraint = read
+            .sketch_constraints
+            .iter_mut()
+            .find(|constraint| constraint.id.as_str().ends_with(key))
+            .unwrap();
+        change(&mut constraint.relation);
+        expected.unmet(&read).unwrap().len()
+    };
+    assert_eq!(unmet("#turn", &|_| ()), 0);
+    let measured = |relation: &mut SketchRelation<_>| {
+        let SketchRelation::Radial { measure, .. } = relation else {
+            panic!("a radial relation: {relation:?}");
+        };
+        *measure = RadialMeasure::Diameter;
+    };
+    assert_eq!(unmet("#turn", &measured), 0);
+    let turned = |relation: &mut SketchRelation<_>| {
+        let SketchRelation::Horizontal { a, .. } = relation.clone() else {
+            panic!("a horizontal relation: {relation:?}");
+        };
+        *relation = SketchRelation::Vertical { a, b: None };
+    };
+    assert_ne!(unmet("#horizontal", &turned), 0);
 }

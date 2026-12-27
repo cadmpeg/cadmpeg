@@ -3,7 +3,9 @@
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
 
-use super::{legacy, legacy_part, modern, modern_part, work, FeatureObject, RecordKey, Shape};
+use super::{
+    legacy, legacy_part, modern, modern_part, work, FeatureObject, RecordKey, Shape, SpecialSweep,
+};
 use crate::legacy::AccessNode;
 use crate::shape_fixtures::{
     circle_item, curve_item, frame_item, rectangle_item, streams, table, words, Dialect, Object,
@@ -462,7 +464,6 @@ fn a_sweep_end_through_the_part_has_no_length() {
         for (kinds, [ahead, behind]) in [
             ([1, 0], [End::ThroughAll, End::At(2.0)]),
             ([0, 1], [End::At(3.0), End::ThroughAll]),
-            ([2, 0], [End::At(3.0), End::At(2.0)]),
         ] {
             let curve = vec![circle_item(dialect, [0.0, 0.0], 0.006)];
             let mut shape = shape(dialect, &DEPTHS);
@@ -475,6 +476,19 @@ fn a_sweep_end_through_the_part_has_no_length() {
                 "{kinds:?}"
             );
         }
+        let curve = vec![circle_item(dialect, [0.0, 0.0], 0.006)];
+        let mut shape = shape(dialect, &DEPTHS);
+        shape.lead[1].1 = sweep_item(dialect, &DEPTHS, [2, 0]);
+        let objects = [profile(dialect, 0.0, curve), shape, part(7, 1000)];
+        let feature = read(dialect, &objects).remove(0);
+        assert_eq!(
+            feature.shape,
+            Shape::Sweep {
+                revolved: false,
+                swept: None,
+                special: Some(SpecialSweep::UpToFace { removes: true }),
+            }
+        );
     }
 }
 
@@ -877,6 +891,127 @@ fn shell_item_parses_record_and_wall_thickness() {
             shapes[0].shape,
             Shape::Shell {
                 thickness: expected,
+            }
+        );
+    }
+}
+
+#[test]
+fn up_to_face_and_hollow_sweeps_parse_special_metadata() {
+    // Extrude with end kind 2 (up-to-face) ahead and distance behind.
+    let mut up_to_face = legacy_shape_with_item(
+        2,
+        14,
+        sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.01]))], [2, 0]),
+    );
+    up_to_face.name = "Cut";
+    let objects = [up_to_face, part(7, 1000)];
+    let shapes = read(Dialect::Legacy, &objects);
+    assert_eq!(
+        shapes[0].shape,
+        Shape::Sweep {
+            revolved: false,
+            swept: None,
+            special: Some(SpecialSweep::UpToFace { removes: false }),
+        }
+    );
+
+    // Cut with end kind 2 on both ends.
+    let both = legacy_shape_with_item(
+        3,
+        14,
+        sweep_item(
+            Dialect::Legacy,
+            &[(1, Slot::Integer(1)), (55, Slot::Lengths(&[0.02]))],
+            [2, 2],
+        ),
+    );
+    let shapes = read(Dialect::Legacy, &[both, part(7, 1000)]);
+    assert_eq!(
+        shapes[0].shape,
+        Shape::Sweep {
+            revolved: false,
+            swept: None,
+            special: Some(SpecialSweep::UpToFace { removes: true }),
+        }
+    );
+
+    // Unknown end kind (> 2) leaves special unset.
+    let unknown_end = legacy_shape_with_item(
+        4,
+        14,
+        sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.01]))], [3, 0]),
+    );
+    let shapes = read(Dialect::Legacy, &[unknown_end, part(7, 1000)]);
+    assert_eq!(
+        shapes[0].shape,
+        Shape::Sweep {
+            revolved: false,
+            swept: None,
+            special: None,
+        }
+    );
+
+    // Hollow revolved sweep with slot 13 in 1..=3 and positive slot 14 (metres -> mm).
+    let hollow = legacy_shape_with_item(
+        5,
+        14,
+        sweep_item(
+            Dialect::Legacy,
+            &[
+                (13, Slot::Integer(1)),
+                (14, Slot::Lengths(&[0.004])),
+                (37, Slot::Angle(std::f64::consts::TAU)),
+                (38, Slot::Integer(1)),
+            ],
+            [0, 0],
+        ),
+    );
+    let shapes = read(Dialect::Legacy, &[hollow, part(7, 1000)]);
+    assert_eq!(
+        shapes[0].shape,
+        Shape::Sweep {
+            revolved: true,
+            swept: None,
+            special: Some(SpecialSweep::Hollow {
+                removes: false,
+                thickness: 4.0,
+            }),
+        }
+    );
+
+    // Hollow sweep with invalid mode (4) or non-positive thickness (0.0) stays unrecognized.
+    for slots in [
+        &[
+            (13, Slot::Integer(4)),
+            (14, Slot::Lengths(&[0.004])),
+            (55, Slot::Lengths(&[0.01])),
+        ][..],
+        &[
+            (13, Slot::Integer(2)),
+            (14, Slot::Lengths(&[0.0])),
+            (55, Slot::Lengths(&[0.01])),
+        ][..],
+        &[
+            (13, Slot::Integer(2)),
+            (14, Slot::Unset),
+            (55, Slot::Lengths(&[0.01])),
+        ][..],
+        &[
+            (1, Slot::Integer(2)),
+            (13, Slot::Integer(1)),
+            (14, Slot::Lengths(&[0.004])),
+            (55, Slot::Lengths(&[0.01])),
+        ][..],
+    ] {
+        let bad = legacy_shape_with_item(6, 14, sweep_item(Dialect::Legacy, slots, [0, 0]));
+        let shapes = read(Dialect::Legacy, &[bad, part(7, 1000)]);
+        assert_eq!(
+            shapes[0].shape,
+            Shape::Sweep {
+                revolved: false,
+                swept: None,
+                special: None,
             }
         );
     }

@@ -20,6 +20,79 @@ pub(super) fn push_report_loss(
     losses.push(code.note(message));
 }
 
+/// Names the active curve equations that keep their source without values.
+pub(super) fn push_unevaluated_expression_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
+    let [mut prohibited, mut constructs, mut unsolved, mut controls, mut replaced] =
+        [const { Vec::new() }; 5];
+    for record in scan
+        .curves
+        .expressions
+        .iter()
+        .filter(|record| !record.backup)
+    {
+        let id = record.entity_id;
+        if !record.prohibited_constructs.is_empty() {
+            prohibited.push(id.to_string());
+        }
+        for construct in &record.prohibited_constructs {
+            constructs.push(format!("{id} ({construct})"));
+        }
+        for block in &record.solve_blocks {
+            if block
+                .unknowns
+                .iter()
+                .any(|unknown| unknown.solution.is_none())
+            {
+                let caps = block.work_caps.iter().map(|cap| format!(", {cap}"));
+                let caps = caps.collect::<String>();
+                unsolved.push(format!("{id} (byte {}{caps})", block.offset));
+            }
+        }
+        if record.unresolved_solve_control {
+            controls.push(id.to_string());
+        }
+        if record
+            .lines
+            .iter()
+            .any(|line| line.text.contains(char::REPLACEMENT_CHARACTER))
+        {
+            replaced.push(id.to_string());
+        }
+    }
+    for (code, text, names) in [
+        (
+            CreoLossCode::CurveExpressionProhibited,
+            "Curve equations with prohibited datum-curve constructs keep their source and \
+             dependencies without values or derived curves",
+            prohibited,
+        ),
+        (
+            CreoLossCode::CurveExpressionSolveUnresolved,
+            "Simultaneous-solve blocks of these curve equations keep their equations and unknowns \
+             without solved values or derived curves",
+            unsolved,
+        ),
+        (
+            CreoLossCode::CurveExpressionSolveControlUnresolved,
+            "Simultaneous-solve control of these curve equations is malformed or incomplete; its \
+             bounded source lines are not interpreted sequentially",
+            controls,
+        ),
+        (
+            CreoLossCode::CurveExpressionKindProhibited,
+            "Prohibited datum-curve constructs of these curve equations are not evaluated",
+            constructs,
+        ),
+        (
+            CreoLossCode::CurveExpressionTextNotUnicode,
+            "U+FFFD replaces the bytes that are not UTF-8 in the lines of these curve equations",
+            replaced,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
+    }
+}
+
 struct BrepRejectionDetails<'a>(&'a BrepTransferDiagnostics);
 
 impl std::fmt::Display for BrepRejectionDetails<'_> {
@@ -277,125 +350,93 @@ impl std::fmt::Display for CarrierRejectionEvidence<'_> {
     }
 }
 
-pub(super) fn coverage_count(coverage: &cadmpeg_ir::report::decode::Coverage, key: &str) -> usize {
+fn coverage_count(coverage: &cadmpeg_ir::report::decode::Coverage, key: &str) -> usize {
     coverage.get(key).copied().unwrap_or(0)
 }
 
-fn legacy_type_count(
-    coverage: &cadmpeg_ir::report::decode::Coverage,
-    prefix: &str,
-    type_code: u8,
-    suffix: &str,
-) -> usize {
-    coverage
-        .iter()
-        .find_map(|(key, count)| {
-            let stored_type = key
-                .strip_prefix(prefix)?
-                .strip_suffix(suffix)?
-                .parse::<u8>()
-                .ok()?;
-            (stored_type == type_code).then_some(*count)
-        })
-        .unwrap_or(0)
-}
-
-pub(super) fn push_legacy_value_losses(
-    losses: &mut Vec<LossNote>,
-    coverage: &cadmpeg_ir::report::decode::Coverage,
-    unresolved_string_array_rows: usize,
-) {
-    for type_code in [3u8, 4] {
-        let undecoded = legacy_type_count(
-            coverage,
-            "undecoded_legacy_type_",
-            type_code,
-            "_encoding_count",
-        );
-        if undecoded != 0 {
-            push_report_loss(
-                losses,
+/// Names the legacy records and the triangle strips that keep their bytes without a full reading.
+pub(super) fn push_partial_record_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
+    use crate::legacy::{serialized_object_node_id, LegacyCode, ObjectRecord, ValueRecord};
+    fn ids<'a, K: LegacyCode + 'a>(
+        records: impl Iterator<Item = &'a ValueRecord<K>>,
+    ) -> Vec<String> {
+        records.map(|record| record.id().to_string()).collect()
+    }
+    fn object_ids<'a>(records: impl Iterator<Item = &'a ObjectRecord>) -> Vec<String> {
+        records
+            .map(|record| serialized_object_node_id(record.offset).to_string())
+            .collect()
+    }
+    if let Some(legacy) = scan.framing.layout.legacy_ascii() {
+        let values = &legacy.persistence;
+        let mut byte_strings = ids(values
+            .type_3_values
+            .rows
+            .iter()
+            .filter(|record| record.payload.undecoded_encoding_count() != 0));
+        byte_strings.extend(ids(values
+            .type_4_values
+            .rows
+            .iter()
+            .filter(|record| record.payload.undecoded_encoding_count() != 0)));
+        for (code, text, names) in [
+            (
                 CreoLossCode::LegacyByteStringEncodingRetained,
-                format_args!(
-                    "{undecoded} legacy type-{type_code} byte-string value(s) retain exact \
-                 source bytes because their character encoding is not UTF-8."
-                ),
-            );
+                "Legacy byte-string values retain exact source bytes because their character \
+                 encoding is not UTF-8",
+                byte_strings,
+            ),
+            (
+                CreoLossCode::LegacyObjectArrayIncomplete,
+                "Legacy object arrays have a direct element count that differs from their \
+                 declared extents",
+                object_ids(values.incomplete_object_arrays()),
+            ),
+            (
+                CreoLossCode::LegacyObjectPayloadUndefined,
+                "Legacy object rows use an undefined payload form",
+                object_ids(values.unresolved_objects()),
+            ),
+            (
+                CreoLossCode::LegacyStringArrayIncomplete,
+                "Legacy string arrays have a direct element count that differs from their first \
+                 extent",
+                ids(values.incomplete_string_arrays()),
+            ),
+            (
+                CreoLossCode::LegacyStringContinuationUndefined,
+                "Rows of these legacy string arrays use an undefined continuation form",
+                ids(values
+                    .string_values
+                    .iter()
+                    .filter(|record| record.payload.unread_continuation_count() != 0)),
+            ),
+            (
+                CreoLossCode::LegacyStringEncodingRetained,
+                "Elements of these legacy string values retain exact source bytes because their \
+                 character encoding is not UTF-8",
+                ids(values
+                    .string_values
+                    .iter()
+                    .filter(|record| record.payload.undecoded_encoding_count() != 0)),
+            ),
+        ] {
+            losses.extend(code.notes_naming(text, &names));
         }
     }
-    let incomplete_legacy_object_arrays =
-        coverage_count(coverage, "incomplete_legacy_object_array_count");
-    if incomplete_legacy_object_arrays != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyObjectArrayIncomplete,
-            format_args!(
-                "{incomplete_legacy_object_arrays} legacy type-0 object array(s) have a direct \
-             element count that differs from their declared extents."
-            ),
-        );
-    }
-    let unresolved_legacy_objects =
-        coverage_count(coverage, "unresolved_legacy_object_value_count");
-    if unresolved_legacy_objects != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyObjectPayloadUndefined,
-            format_args!(
-                "{unresolved_legacy_objects} legacy type-0 value row(s) use an undefined object \
-             payload form."
-            ),
-        );
-    }
-    let incomplete_legacy_string_arrays =
-        coverage_count(coverage, "incomplete_legacy_string_array_count");
-    if incomplete_legacy_string_arrays != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringArrayIncomplete,
-            format_args!(
-                "{incomplete_legacy_string_arrays} legacy type-10 string array(s) have a direct \
-             element count that differs from their first extent."
-            ),
-        );
-    }
-    if unresolved_string_array_rows != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringContinuationUndefined,
-            format_args!(
-                "{unresolved_string_array_rows} legacy type-10 array row(s) use an undefined \
-             continuation form."
-            ),
-        );
-    }
-    let undecoded_legacy_string_encodings =
-        coverage_count(coverage, "undecoded_legacy_string_encoding_count");
-    if undecoded_legacy_string_encodings != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringEncodingRetained,
-            format_args!(
-                "{undecoded_legacy_string_encodings} legacy type-10 string element(s) retain \
-             exact source bytes because their character encoding is not UTF-8."
-            ),
-        );
-    }
-
-    let conflicting_triangle_strip_representations = coverage_count(
-        coverage,
-        "conflicting_primitive_triangle_strip_representation_count",
+    let strips = scan
+        .primitives
+        .conflicting_triangle_strips
+        .iter()
+        .map(|offset| format!("SolidPrimdata byte {offset}"))
+        .collect::<Vec<_>>();
+    losses.extend(
+        CreoLossCode::TriangleStripRepresentationConflict.notes_naming(
+            "Primitive triangle-strip records contain complete position representations that \
+             disagree",
+            &strips,
+        ),
     );
-    if conflicting_triangle_strip_representations != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::TriangleStripRepresentationConflict,
-            format_args!(
-                "{conflicting_triangle_strip_representations} primitive triangle-strip record(s) \
-             contain complete position representations that disagree."
-            ),
-        );
-    }
 }
 
 /// One give-up per legacy value row that forms no record. Rows kept with a
@@ -533,13 +574,15 @@ pub(super) fn push_brep_transfer_note(
     geometry: &cadmpeg_ir::document::Topology,
     geometry_section_count: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    for (body_id, reason) in &diagnostics.rejected_extrusion_bodies {
-        push_report_loss(
-            losses,
-            CreoLossCode::ExtrusionBodyRejected,
-            format_args!("Extrusion body {body_id} was not transferred: {reason}"),
-        );
-    }
+    let rejected = diagnostics
+        .rejected_extrusion_bodies
+        .iter()
+        .map(|(body, reason)| format!("{body} ({reason})"))
+        .collect::<Vec<_>>();
+    losses.extend(
+        CreoLossCode::ExtrusionBodyRejected
+            .notes_naming("Extrusion bodies were not transferred", &rejected),
+    );
     let rejected_face_count = diagnostics.face_rejection_diagnostics.len();
     let rejection_details = BrepRejectionDetails(diagnostics);
     let component_gate = ComponentGate(diagnostics);
@@ -787,7 +830,7 @@ pub(super) fn push_carrier_transfer_notes(
             CreoLossCode::CarrierPositionalCones,
             format_args!(
                 "Transferred {positional_cone_count} exact positional cone carrier(s) from \
-             complete support-apex or planar-envelope bodies."
+             complete local-system or planar-envelope bodies."
             ),
         );
     }
@@ -973,19 +1016,6 @@ pub(super) fn push_carrier_transfer_notes(
     }
 }
 
-fn unstatable_vertex_orbit_note(orbits: &[crate::topology::HalfEdgeId]) -> Option<LossNote> {
-    let first = orbits.first()?;
-    let count = orbits.len();
-    Some(
-        CreoLossCode::TopologyVertexIdentifierUnstatable.note(format!(
-            "{count} half-edge orbit(s) lie past the one-based topological vertex identifier \
-                 width, so they state no vertex and their half-edges carry no incidence. The first \
-                 is the orbit at half-edge curve {} side {}.",
-            first.curve_id, first.side,
-        )),
-    )
-}
-
 pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
     struct CurveExpressionTransfer(usize);
     impl std::fmt::Display for CurveExpressionTransfer {
@@ -1009,9 +1039,20 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         }
     }
 
-    if let Some(note) = unstatable_vertex_orbit_note(&scan.topology.unstatable_vertex_orbits) {
-        losses.push(note);
-    }
+    let orbits = scan
+        .topology
+        .unstatable_vertex_orbits
+        .iter()
+        .map(|orbit| format!("curve {} side {}", orbit.curve_id, orbit.side))
+        .collect::<Vec<_>>();
+    losses.extend(
+        CreoLossCode::TopologyVertexIdentifierUnstatable.notes_naming(
+            "The vertex orbits that start at these half-edges lie past the one-based topological \
+             vertex identifier width, so they state no vertex and their half-edges carry no \
+             incidence",
+            &orbits,
+        ),
+    );
     for refusal in scan
         .surfaces
         .prototype_field_refusals
@@ -1113,12 +1154,10 @@ mod tests {
             ],
         );
         let mut geometry = cadmpeg_ir::document::Topology::default();
-        geometry.curves.push(Curve {
-            id: retained,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            parameter_range: None,
-            source_object: None,
-        });
+        geometry.curves.push(Curve::new(
+            retained,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         let mut losses = Vec::new();
         push_brep_transfer_note(&mut losses, &diagnostics, &geometry, 0)
             .expect("the withheld face id composes");

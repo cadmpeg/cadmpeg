@@ -209,7 +209,11 @@ fn a_circular_pattern_takes_its_axis_from_a_cylindrical_face_only() {
 
 #[test]
 fn pattern_requires_stored_defaults() {
-    for key in ["patternType", "operationType", "equalSpace"] {
+    for (key, reason) in [
+        ("patternType", "patternType is absent"),
+        ("operationType", "operationType is absent"),
+        ("equalSpace", "parameter equalSpace is missing"),
+    ] {
         let mut parameters = pattern();
         parameters
             .as_array_mut()
@@ -220,7 +224,10 @@ fn pattern_requires_stored_defaults() {
             .report()
             .losses
             .iter()
-            .any(|loss| loss.message.contains(&format!("{key} is absent"))));
+            .any(
+                |loss| loss.code.to_string() == "onshape/pattern.default-missing"
+                    && loss.message.contains(reason)
+            ));
     }
 }
 

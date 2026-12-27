@@ -325,3 +325,43 @@ fn rollback_ids_bind_multiple_parts_after_names_change() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_body_whose_composite_state_is_not_readable_gives_up_its_snapshot() {
+    for (stated, parts) in [
+        (json!(false), Some(1)),
+        (json!(true), Some(0)),
+        (Value::Null, None),
+        (json!("false"), None),
+    ] {
+        let bytes = crate::test_support::review::edit(
+            &with_parts(&[(1, &[("first", "Part")])]),
+            |path, value| {
+                if path.ends_with("bodydetails/1.json") {
+                    value["bodies"][0]["consumedByComposite"] = stated.clone();
+                }
+            },
+        );
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, view) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .unwrap();
+        let bundle = archive::Bundle::open(&ctx, view).unwrap();
+        let inputs = topology::Inputs::new(
+            &bundle,
+            "partstudios/studio",
+            "synthetic-microversion",
+            &[],
+            &mut super::Report::default(),
+        );
+        assert_eq!(
+            inputs.parts(1).ok().map(|parts| parts.len()),
+            parts,
+            "{stated}"
+        );
+        assert_eq!(inputs.solid_parts(1).is_ok(), parts == Some(1), "{stated}");
+    }
+}

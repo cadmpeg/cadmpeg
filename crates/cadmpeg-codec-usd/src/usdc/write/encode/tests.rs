@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compress, integers, wide_integers};
+use super::{compress, deltas, integers};
 use crate::test_support::with_root;
 use crate::usdc::compression::{expand, Size};
 use crate::usdc::integers::{read, Width};
@@ -63,7 +63,7 @@ fn a_wide_integer_sequence_reads_back() {
         (0..100).map(|at| at * 70_000).collect::<Vec<i64>>(),
     ] {
         let mut out = Vec::new();
-        wide_integers(&values, &mut out).expect("encode");
+        deltas(values.iter().copied(), Width::Bits64, &mut out).expect("encode");
         with_root(&out, |ctx, root| {
             let mut view = root;
             let read = read(ctx, &mut view, values.len(), Width::Bits64).expect("read");

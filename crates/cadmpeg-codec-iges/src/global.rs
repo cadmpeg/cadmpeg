@@ -148,7 +148,7 @@ pub(crate) enum GlobalTable {
 }
 
 impl GlobalTable {
-    const fn global_field_count(self) -> usize {
+    pub(crate) const fn global_field_count(self) -> usize {
         match self {
             Self::Legacy | Self::V5Later => 26,
             Self::V4_0 => 24,
