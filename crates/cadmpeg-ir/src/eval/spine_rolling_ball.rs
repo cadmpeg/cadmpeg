@@ -897,7 +897,8 @@ fn contact_tangent(
     feet: [Point3; 2],
     normal: Vector3,
 ) -> Result<Option<Vector3>, EvaluationFailure<Point3>> {
-    let (Some(first), Some(second)) = (supports[0].bend_at(feet[0])?, supports[1].bends(feet[1])?)
+    let (Some(first), Some(second)) =
+        (supports[0].bend_at(feet[0])?, supports[1].bend_at(feet[1])?)
     else {
         return Ok(None);
     };
