@@ -5265,15 +5265,6 @@ pub(crate) fn list(values: Vec<V>) -> V {
     V::List(values)
 }
 
-/// `f` bytes `ff` followed by `t` zero bytes.
-fn zff_zero(f: usize, t: usize) -> Vec<u8> {
-    let mut out = vec![0; 0];
-    out.extend(std::iter::repeat_n(0xff, f));
-    out.extend(std::iter::repeat_n(0, t));
-    out
-}
-
-/// `bytes`.
 /// The bytes of a two-handle run before its version: two i32 `-12345` and
 /// u32 `0`.
 pub(crate) const TWO_HANDLE_RUN: usize = 12;
