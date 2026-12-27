@@ -159,6 +159,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 11. **Measurement as oracle.** Decoders and encoders never branch on `cadmpeg-measure`. Source policy permits production `cadmpeg-measure` dependencies only in `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (exclusively under [`crates/cadmpeg-codec-f3d/src/writer/`](../crates/cadmpeg-codec-f3d/src/writer/mod.rs) for body boxes). `cadmpeg-registry` measures the shells of each solid region that states more than one, and passes the outer, void, and separate-solid roles to the STEP writer as an option.
 12. **Two separate registries.** [`dialects.toml`](../crates/cadmpeg-registry/docs/dialects.toml) describes vendor formats; [`dialect-support.toml`](../crates/cadmpeg-registry/docs/dialect-support.toml) describes cadmpeg's implementation.
 13. **Single-authored dialect constants.** `scripts/check-dialects.py --write-generated` generates private Rust dialect-ID modules from [`dialects.toml`](../crates/cadmpeg-registry/docs/dialects.toml); codecs never duplicate dialect ID literals.
+14. **One manifest per format.** `crates/cadmpeg-codec-*/format.toml` states a format's id, name, codec type and extensions. [`scripts/format_manifests.py`](../scripts/format_manifests.py) writes the registry's descriptor rows and the format features of both Cargo manifests from it, and the CI, release and dialect scripts read it. A new format adds a manifest and runs the script; no list names every format by hand.
 
 ## Crate map
 

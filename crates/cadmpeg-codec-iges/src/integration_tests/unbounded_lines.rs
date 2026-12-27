@@ -22,15 +22,13 @@ const ROUND_TRIP: f64 = 1.0e-12;
 
 fn free_line_at(origin: Point3, direction: Vector3) -> CadIr {
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: CurveId::try_from("test:model:curve#line").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::try_from("test:model:curve#line").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(origin).expect("a finite origin"),
             UnitVector3::normalized(direction).expect("a direction"),
         ))),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir
 }
 

@@ -537,6 +537,38 @@ fn healthy_protein_members() -> [cadmpeg_test_support::zip_fixture::RawEntry; 2]
 }
 
 #[test]
+fn a_connection_to_an_absent_protein_texture_is_charged() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let schema = br#"<Schema><UID val="SimpleSchema"/><Color id="surface_albedo" allowconnectedassets="single"/><String id="z_comment"/></Schema>"#;
+    let mut record = Vec::new();
+    for value in ["SimpleSchema", "asset", "Example", ""] {
+        push_lp(&mut record, value);
+    }
+    for channel in [0.25_f64, 0.5, 0.75, 1.0] {
+        record.extend_from_slice(&channel.to_le_bytes());
+    }
+    record.extend_from_slice(&[1, 1]);
+    record.extend_from_slice(&1_u32.to_le_bytes());
+    push_lp(&mut record, "absent-texture");
+    push_lp(&mut record, "k".repeat(160));
+    let bytes = protein_fixture(
+        archive(&[
+            RawEntry::stored("Schemas/SimpleSchema.xml", schema),
+            RawEntry::stored("Small/InstanceProperties.bin", &paged_instance(&record)),
+        ]),
+        true,
+    );
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("the connection does not cost the appearance");
+    assert_eq!(decoded.ir().model.appearances.len(), 1);
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::InventorLossCode::MaterialTextureUnresolved.kind()
+    }));
+}
+
+#[test]
 fn an_unsafe_protein_name_leaves_its_readable_siblings() {
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 

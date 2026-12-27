@@ -2,9 +2,8 @@
 //! External ids and saved-section entity identity.
 
 use super::super::sketch::geometry::saved_section_entity_geometry;
-use super::super::sketch_ids::{sketch_entity_id, sketch_identity_scope, sketch_native_ref};
+use super::super::sketch_ids::{sketch_entity_id, sketch_identity_scope};
 use super::super::sweep::nurbs::saved_spline_sketch_geometry;
-use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -98,8 +97,8 @@ pub(in super::super) fn ambiguous_section_segment_external_ids(
     ids
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SavedSectionEntityKind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SavedSectionEntityKind {
     Line,
     Arc,
     Circle,
@@ -109,7 +108,7 @@ enum SavedSectionEntityKind {
 }
 
 impl SavedSectionEntityKind {
-    const fn name(self) -> &'static str {
+    pub(super) const fn name(self) -> &'static str {
         match self {
             Self::Line => "line",
             Self::Arc => "arc",
@@ -154,75 +153,68 @@ fn saved_section_entity_identity(
     }
 }
 
-pub(in super::super) fn unresolved_saved_section_entity(
+/// How a sketch names a saved section entity.
+#[derive(Debug)]
+pub(super) struct SavedSectionEntityName {
+    pub(super) id: SketchEntityId,
+    /// The part of `id` after its sketch.
+    pub(super) suffix: String,
+    /// The one `segtab` identifier that the order table joins to the entity.
+    pub(super) external_id: Option<u32>,
+    pub(super) kind: SavedSectionEntityKind,
+    pub(super) offset: usize,
+}
+
+pub(super) fn saved_section_entity_name(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     saved: &crate::feature::definitions::FeatureSavedEntity,
     unique_saved_ids: &BTreeSet<u32>,
     ambiguous_segment_ids: &BTreeSet<u32>,
-) -> Result<Option<(SectionEntity, usize)>, cadmpeg_core::CodecError> {
+) -> Option<SavedSectionEntityName> {
     let (internal_id, offset, kind) = saved_section_entity_identity(saved);
-    let unique_internal_id = internal_id.filter(|id| unique_saved_ids.contains(id));
-    let external_id = if let Some(internal_id) = unique_internal_id {
-        definition.order_table.as_ref().and_then(|order| {
-            saved_section_external_id(order, unique_saved_ids, ambiguous_segment_ids, internal_id)
-        })
-    } else {
-        None
+    let internal_id = internal_id.filter(|id| unique_saved_ids.contains(id));
+    let external_id =
+        internal_id
+            .zip(definition.order_table.as_ref())
+            .and_then(|(internal_id, order)| {
+                saved_section_external_id(
+                    order,
+                    unique_saved_ids,
+                    ambiguous_segment_ids,
+                    internal_id,
+                )
+            });
+    let namespace = match kind {
+        _ if external_id.is_some() => None,
+        SavedSectionEntityKind::Spline => Some(&crate::identity::FEATDEFS_SAVED_SPLINE),
+        SavedSectionEntityKind::Dummy => Some(&crate::identity::FEATDEFS_SAVED_DUMMY),
+        _ => None,
     };
-    let suffix = if let Some(internal_id) = unique_internal_id {
-        match external_id {
-            Some(external_id) => format!("{external_id}"),
-            None => match kind {
-                SavedSectionEntityKind::Spline | SavedSectionEntityKind::Dummy => {
-                    format!("{internal_id}")
-                }
-                _ => format!("saved{internal_id}"),
-            },
-        }
-    } else {
-        format!("saved:offset:{offset}")
+    let suffix = match (external_id, internal_id) {
+        (Some(external_id), _) => external_id.to_string(),
+        (None, Some(internal_id)) if namespace.is_some() => internal_id.to_string(),
+        (None, Some(internal_id)) => format!("saved{internal_id}"),
+        (None, None) => format!("saved:offset:{offset}"),
     };
-    let id = if external_id.is_some() {
-        sketch_entity_id(sketch, &suffix)
-    } else {
-        match kind {
-            SavedSectionEntityKind::Spline | SavedSectionEntityKind::Dummy => {
-                let namespace = if matches!(kind, SavedSectionEntityKind::Spline) {
-                    &crate::identity::FEATDEFS_SAVED_SPLINE
-                } else {
-                    &crate::identity::FEATDEFS_SAVED_DUMMY
-                };
-                let text = format!(
-                    "{}:{}:{}#{}:{suffix}",
-                    namespace.format(),
-                    namespace.scope(),
-                    namespace.kind(),
-                    sketch_identity_scope(sketch)
-                );
-                SketchEntityId::try_from(text).ok()
-            }
-            _ => sketch_entity_id(sketch, &suffix),
-        }
+    let id = match namespace {
+        Some(namespace) => SketchEntityId::try_from(format!(
+            "{}:{}:{}#{}:{suffix}",
+            namespace.format(),
+            namespace.scope(),
+            namespace.kind(),
+            sketch_identity_scope(sketch)
+        ))
+        .ok()?,
+        None => sketch_entity_id(sketch, &suffix)?,
     };
-    let Some(id) = id else {
-        return Ok(None);
-    };
-    let native_kind = format!("saved_{}", kind.name());
-    Ok(Some((
-        SectionEntity {
-            id,
-            geometry: SectionGeometry::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).ok_or_else(
-                    || cadmpeg_core::CodecError::malformed("saved native kind must not be empty"),
-                )?,
-            },
-            construction: true,
-            endpoint_refs: Vec::new(),
-            native_ref: Some(sketch_native_ref(sketch)),
-        },
+    Some(SavedSectionEntityName {
+        id,
+        suffix,
+        external_id,
+        kind,
         offset,
-    )))
+    })
 }
 
 pub(in super::super) fn unique_saved_section_internal_ids(
@@ -291,7 +283,6 @@ pub(in super::super) fn semantic_saved_section_entities(
 pub(in super::super) fn materialized_saved_section_external_ids(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
-    refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Result<BTreeSet<u32>, cadmpeg_core::CodecError> {
     let unique_saved_ids = unique_saved_section_internal_ids(definition);
     let ambiguous_segment_ids = ambiguous_section_segment_external_ids(definition);
@@ -299,7 +290,7 @@ pub(in super::super) fn materialized_saved_section_external_ids(
     for entity in semantic_saved_section_entities(definition) {
         let materializes = match entity {
             crate::feature::definitions::FeatureSavedEntity::Spline(spline) => {
-                saved_spline_sketch_geometry(ctx, spline, refusal)?.is_some()
+                saved_spline_sketch_geometry(ctx, spline)?.is_ok()
             }
             _ => saved_section_entity_geometry(entity).is_some(),
         };
@@ -380,18 +371,17 @@ mod tests {
             },
         );
         let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("creo:model:sketch#5");
-        let (entity, offset) = super::unresolved_saved_section_entity(
+        let name = super::saved_section_entity_name(
             &definition,
             &sketch,
             &saved,
             &std::collections::BTreeSet::new(),
             &std::collections::BTreeSet::new(),
         )
-        .expect("build the unresolved saved section entity")
         .expect("saved dummy entity");
-        assert_eq!(offset, 9);
+        assert_eq!(name.offset, 9);
         assert_eq!(
-            entity.id.as_str(),
+            name.id.as_str(),
             "creo:featdefs:saved_dummy#5:saved:offset:9"
         );
     }
@@ -498,11 +488,7 @@ mod tests {
     fn materialized_saved_section_external_ids_follow_the_order_table() {
         let definition = saved_line_definition();
         let ids = crate::decode::with_service_context(|ctx| {
-            super::materialized_saved_section_external_ids(
-                ctx,
-                &definition,
-                &mut crate::lane_refusal::LaneRefusals::new(),
-            )
+            super::materialized_saved_section_external_ids(ctx, &definition)
         })
         .expect("one ID fits service policy");
         assert_eq!(ids, std::collections::BTreeSet::from([42]));

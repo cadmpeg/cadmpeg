@@ -18,9 +18,8 @@ use super::{selections, unresolved, Projected};
 
 fn curve(definition: CurveDefinition, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Curve(Box::new(CurveFeature {
-        definition,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..CurveFeature::new(definition)
     }))
 }
 
@@ -93,19 +92,21 @@ pub(super) fn helix(value: &operation::Helix, options: NativeOptions) -> Project
         Hand::Left
     };
     let helix = Helix {
-        placement: selections::unread_construction(frame(&value.axis)),
         start: Some(HelixStart::Radius {
             radius: Some(RadialDimension::Radius(Dimension::Literal(radius))),
             angle: angle.map(Dimension::Literal),
         }),
-        shape: HelixShape::Helix {
-            law: Some(HelixLaw::HeightTurns {
-                height: height.map(Dimension::Literal),
-                turns: Some(Dimension::Literal(value.revolutions)),
-            }),
-            taper: None,
-        },
         hand: Some(Dimension::Literal(hand)),
+        ..Helix::new(
+            selections::unread_construction(frame(&value.axis)),
+            HelixShape::Helix {
+                law: Some(HelixLaw::HeightTurns {
+                    height: height.map(Dimension::Literal),
+                    turns: Some(Dimension::Literal(value.revolutions)),
+                }),
+                taper: None,
+            },
+        )
     };
     Projected {
         operation: curve(CurveDefinition::Helix(helix), options),

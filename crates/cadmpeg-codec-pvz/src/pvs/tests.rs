@@ -7,8 +7,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_test_support::bytes::uleb;
 
 use super::{
-    declared, read, ChildOccurrence, Declared, DefinitionRole, Form, Generation, Placement,
-    Structure,
+    declared, read, ChildOccurrence, Declared, DefinitionRole, Form, Generation, PaletteEntry,
+    Placement, Structure,
 };
 use crate::loss::PvzLossCode;
 use crate::test_support::pvs::{
@@ -341,6 +341,30 @@ fn the_xml_form_maps_to_the_same_model() {
 }
 
 #[test]
+fn a_failed_xml_property_section_leaves_the_structure_and_is_given_up() {
+    let section = r#"<section_properties><property_component_ref><property name="A" value="B"/></property_component_ref><property_component_ref index_offset="999"/></section_properties>"#;
+    let xml = format!(
+        r#"<PV_FILE type="PVS" version="0302"><section_structure><component name="TOP"><component_instance index="1"/></component><component name="PART"/></section_structure>{section}</PV_FILE>"#
+    );
+    let structure = decode(xml.as_bytes()).unwrap();
+    assert_eq!(structure.definitions.len(), 2);
+    assert_eq!(structure.definitions[0].occurrences.len(), 1);
+    assert!(structure.definitions[0].properties.is_empty());
+    let [given_up] = structure.given_up.as_slice() else {
+        panic!("the property section is given up");
+    };
+    let loss = given_up.loss();
+    assert_eq!(
+        loss.code,
+        cadmpeg_ir::unknown::part::record_unreadable_kind()
+    );
+    let offset = xml.find(section).unwrap();
+    assert!(loss.message.starts_with(&format!(
+        "part pvs-stream stream=\"pvz:structure.pvs\" offset={offset}"
+    )));
+}
+
+#[test]
 fn deeply_nested_xml_is_refused_without_recursion() {
     let ceiling = cadmpeg_core::decode::DecodePolicy::service()
         .limits
@@ -356,4 +380,84 @@ fn deeply_nested_xml_is_refused_without_recursion() {
         decode(xml.as_bytes()),
         Err(CodecError::ResourceLimit(_))
     ));
+}
+
+fn f32_bytes(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+#[test]
+fn root_appearance_palette_entries_decode_and_stay_reported() {
+    let rgb = [0.7_f32, 0.7, 0.7];
+    let six = [0.1_f32, 0.2, 0.3, 0.4, 0.5, 0.6];
+    let ten = [0.1_f32, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 32.0];
+    let stream = Node::list(
+        0x02,
+        vec![
+            Node::list(
+                0x2e,
+                vec![
+                    Node::typed(0x2f, 0x04, f32_bytes(&rgb)),
+                    Node::typed(0x2f, 0x05, f32_bytes(&six)),
+                    Node::typed(0x2f, 0x15, f32_bytes(&ten)),
+                ],
+            ),
+            definition("PART.PRT", vec![]),
+        ],
+    )
+    .encode();
+    let structure = decode(&member("PV-PVS0303", &[(2, "", stream)])).unwrap();
+    assert_eq!(
+        structure.residue.palette,
+        [
+            PaletteEntry::Rgb(rgb),
+            PaletteEntry::Six(six),
+            PaletteEntry::Ten(ten),
+        ]
+    );
+    assert_eq!(
+        loss_codes(&structure),
+        [PvzLossCode::StructureElementUndecoded.kind()]
+    );
+    let note = structure.residue.losses().into_iter().next().unwrap();
+    assert!(
+        note.message.contains("0x2e x1")
+            && note
+                .message
+                .contains("3 typed 0x2f entries decoded (0x04 x1, 0x05 x1, 0x15 x1)"),
+        "{}",
+        note.message
+    );
+}
+
+#[test]
+fn malformed_or_unknown_palette_entries_stay_in_residue() {
+    let stream = Node::list(
+        0x02,
+        vec![
+            Node::list(
+                0x2e,
+                vec![
+                    Node::typed(0x2f, 0x04, f32_bytes(&[0.5, 0.5])),
+                    Node::typed(0x2f, 0x04, f32_bytes(&[f32::NAN, 0.0, 0.0])),
+                    Node::typed(0x2f, 0x99, f32_bytes(&[0.0, 0.0, 0.0])),
+                ],
+            ),
+            Node::leaf(0x2e, vec![1, 2]),
+            definition("PART.PRT", vec![]),
+        ],
+    )
+    .encode();
+    let structure = decode(&member("PV-PVS0303", &[(2, "", stream)])).unwrap();
+    assert!(structure.residue.palette.is_empty());
+    assert_eq!(
+        loss_codes(&structure),
+        [PvzLossCode::StructureElementUndecoded.kind()]
+    );
+    let note = structure.residue.losses().into_iter().next().unwrap();
+    assert!(
+        note.message.contains("0x2e x2") && note.message.contains("0x2f x3"),
+        "{}",
+        note.message
+    );
 }

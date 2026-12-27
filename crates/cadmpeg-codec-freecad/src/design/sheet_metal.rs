@@ -13,7 +13,8 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength};
 use super::operand::{Links, ReadTarget};
 use super::operation::ReadOperation;
 use super::PropertyRecord;
-use super::{bool_property, native_parameters, nonempty_link, property, scalar_named};
+use super::{bool_property, native_parameters, nonempty_link, scalar_named};
+use crate::native::property;
 
 const BASE_WALL: (&str, &str) = ("SheetMetalBaseCmd", "SMBaseBend");
 const FOLD: (&str, &str) = ("SheetMetalFoldCmd", "SMFoldWall");

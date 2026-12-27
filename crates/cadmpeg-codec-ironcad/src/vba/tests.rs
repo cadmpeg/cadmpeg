@@ -7,9 +7,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use super::{
-    decompress, decrypt, directory, document_path, project_id, switches, Directory, DIRECTORY,
-    HOST_CLASS, HOST_DATA, MODULE, MODULE_NAMES, MODULE_SOURCE, PRESENCE, PROJECT, SWITCHES,
-    VERSION_HEADER,
+    decompress, decrypt, directory, document_path, host_items, project_id, switches, Directory,
+    DIRECTORY, DOCUMENT_BASE_CLASS, HOST_CLASS, HOST_DATA, HOST_ITEMS, MODULE, MODULE_NAMES,
+    MODULE_SOURCE, PRESENCE, PROJECT, SWITCHES, VERSION_HEADER,
 };
 use crate::loss::IronCadLossCode;
 use crate::test_support::{framed, scene_cfb};
@@ -164,6 +164,32 @@ fn name_map() -> Vec<u8> {
     [&b"ThisDocument\0"[..], &utf16("ThisDocument"), &[0; 4]].concat()
 }
 
+fn host_items_stream(cookie_base: u32) -> Vec<u8> {
+    let prefix = |tag: u16, step: u32| {
+        [
+            &tag.to_le_bytes()[..],
+            &1_u32.to_le_bytes(),
+            &(cookie_base + step * 16).to_le_bytes(),
+        ]
+        .concat()
+    };
+    let entries: [(u16, u16, Vec<u8>); 7] = [
+        (0x7b16, 0x0208, utf16("ThisDocument")),
+        (0x7b2a, 0x021c, 1_u32.to_le_bytes().to_vec()),
+        (0x7b35, 0x021e, utf16(DOCUMENT_BASE_CLASS)),
+        (0x7b37, 0x0220, utf16(HOST_CLASS)),
+        (0x7b39, 0x0222, 3_u16.to_le_bytes().to_vec()),
+        (0x7b3b, 0x0224, 0_u16.to_le_bytes().to_vec()),
+        (0x7b3d, 0x0226, 0_u32.to_le_bytes().to_vec()),
+    ];
+    let mut out = record(0x01f4, &1_u32.to_le_bytes());
+    for (i, (tag, id, value)) in entries.into_iter().enumerate() {
+        out.extend(prefix(tag, u32::try_from(i).unwrap()));
+        out.extend(record(id, &value));
+    }
+    out
+}
+
 fn scene_streams() -> Vec<(&'static str, Vec<u8>)> {
     let mut streams = vec![
         (crate::container::SHAPE_DATA, framed(&[0; 16])),
@@ -176,6 +202,7 @@ fn scene_streams() -> Vec<(&'static str, Vec<u8>)> {
         (PROJECT, open_project().into_bytes()),
         (MODULE_NAMES, name_map()),
         (HOST_DATA, host_data(HOST_CLASS, "C:\\part.ics", 11)),
+        (HOST_ITEMS, host_items_stream(0x01e4_1000)),
     ];
     streams.extend(SWITCHES.map(|(name, values)| (name, switch_stream(values))));
     streams
@@ -483,4 +510,29 @@ fn streams_that_need_an_undecoded_directory_stay_undecoded() {
     assert_eq!(pending(&result), [DIRECTORY, MODULE, PROJECT]);
     assert_eq!(attribute(&result, "vba_project_name"), None);
     assert_eq!(attribute(&result, "vba_project_id"), None);
+}
+
+#[test]
+fn host_project_items_accepts_document_module_and_refuses_variants() {
+    let valid = host_items_stream(0x01e5_2000);
+    assert_eq!(host_items(view(&valid)), Ok(()));
+
+    let mut bad_tag = valid.clone();
+    bad_tag[10] ^= 1;
+    assert!(host_items(view(&bad_tag)).is_err());
+
+    let mut bad_count = valid.clone();
+    bad_count[12] = 2;
+    assert!(host_items(view(&bad_count)).is_err());
+
+    let mut unaligned_cookie = valid.clone();
+    unaligned_cookie[16] = 4;
+    assert!(host_items(view(&unaligned_cookie)).is_err());
+
+    let mut bad_record_value = valid.clone();
+    *bad_record_value.last_mut().unwrap() = 1;
+    assert!(host_items(view(&bad_record_value)).is_err());
+
+    let trailing = [valid, vec![0]].concat();
+    assert!(host_items(view(&trailing)).is_err());
 }

@@ -4,13 +4,12 @@
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{Combine, DeleteBodies, Retention};
 use cadmpeg_ir::design::ops::shared::{
     InstanceOrientation, LinearRun, PatternLayout, PatternRun, RunSides, Spacing, ToolDisposition,
 };
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, PathRef, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BooleanOp, PathRef, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -392,28 +391,12 @@ pub(super) fn pattern(
         _ => return Err(refuse("has an unsupported pattern layout")),
     };
     if !suppressed {
-        note_pattern_effect(ir, lineage, feature, &bodies, &seed_features, join);
+        note_pattern_effect(lineage, feature, &bodies, &seed_features, join);
     }
     Ok(record)
 }
 
-fn allocates_body(operation: &FeatureOperation) -> bool {
-    match operation {
-        FeatureOperation::Extrude(extrude) => {
-            matches!(extrude.output.boolean, Some(Boolean::NewBody))
-        }
-        FeatureOperation::Revolve(revolve) => {
-            matches!(revolve.output.boolean, Some(Boolean::NewBody))
-        }
-        FeatureOperation::Primitive(primitive) => {
-            matches!(primitive.output.boolean, Some(Boolean::NewBody))
-        }
-        _ => false,
-    }
-}
-
 fn note_pattern_effect(
-    ir: &CadIr,
     lineage: &mut Lineage,
     feature: &FeatureId,
     bodies: &[String],
@@ -422,15 +405,10 @@ fn note_pattern_effect(
 ) {
     lineage.unavailable_features.insert(feature.clone());
     for seed in seed_features {
-        let operation = ir
-            .design
-            .features
-            .iter()
-            .find(|item| &item.id == seed)
-            .map(|item| &item.definition.operation);
-        if operation.is_some_and(allocates_body) {
-            mark_bodies_untracked(lineage);
-        } else if let Some(targets) = lineage.feature_targets.get(seed).cloned() {
+        if lineage.body_counter.is_maker(seed) {
+            continue;
+        }
+        if let Some(targets) = lineage.feature_targets.get(seed).cloned() {
             for body in targets {
                 lineage.seal_body(&body);
             }
@@ -441,19 +419,14 @@ fn note_pattern_effect(
             }
         }
     }
-    if !bodies.is_empty() {
-        if join {
-            for body in bodies {
-                lineage.seal_body(body);
-            }
+    if !bodies.is_empty() && join {
+        for body in bodies {
+            lineage.seal_body(body);
         }
-        mark_bodies_untracked(lineage);
     }
-}
-
-fn mark_bodies_untracked(lineage: &mut Lineage) {
-    lineage.body_counter_unavailable = true;
-    lineage.has_untracked_bodies = true;
+    lineage
+        .body_counter
+        .step_pattern(!bodies.is_empty(), seed_features);
 }
 
 /// Records that `feature` puts the faces of `bodies` elsewhere.
@@ -662,9 +635,7 @@ pub(super) fn motion(
     };
     if !suppressed {
         moved(lineage, feature, &selected);
-        if copy {
-            mark_bodies_untracked(lineage);
-        }
+        lineage.body_counter.step_untracked(copy);
     }
     Ok(output)
 }
@@ -683,16 +654,13 @@ mod tests {
 
     fn deletion() -> DeleteBodies {
         DeleteBodies {
-            bodies: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
+            retain: Some(Retention::DeleteSelected),
+            ..DeleteBodies::new(Selection::new(
+                Anchor::Input,
+                Picks::Named(
                     Members::new(vec![Picked::new(PickTarget::Native { within: None })]).unwrap(),
                 ),
-                native: None,
-            },
-            retain: Some(Retention::DeleteSelected),
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
+            ))
         }
     }
 
@@ -790,36 +758,30 @@ mod tests {
         };
         let feature = design::feature_id("Pattern");
         let mut write = |second| {
-            let value = Pattern {
-                seeds: PatternSeeds::Bodies {
+            let value = Pattern::new(
+                PatternSeeds::Bodies {
                     bodies: design::picked(PickTarget::FeatureResult(seed.clone())),
                     join: Some(false),
                 },
-                layout: PatternLayout::Linear(LinearLayout {
-                    first: axis(
+                PatternLayout::Linear(LinearLayout {
+                    second: Some(second),
+                    ..LinearLayout::new(axis(
                         Some(UnitVector3::X_AXIS),
                         2,
                         Dimension::Literal(Length::new(5.0).unwrap()),
-                    ),
-                    second: Some(second),
-                    seed_only: None,
+                    ))
                 }),
-                instances: PatternInstances::Implicit(vec![]),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            };
+                PatternInstances::Implicit(vec![]),
+            );
             pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true)
         };
         let mut placeholder = axis(None, 1, Dimension::Literal(Length::ZERO));
         placeholder.direction.inputs.push(ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Unread,
+            ))),
+            ..ConstructionInput::new()
         });
         assert!(write(placeholder).unwrap()["pattern"].get("dir2").is_none());
         assert!(write(axis(None, 1, pitch.clone())).is_err());
@@ -853,27 +815,26 @@ mod tests {
         };
         let feature = design::feature_id("Pattern");
         let mut write = |spacing, orientation| {
-            let value = Pattern {
-                seeds: PatternSeeds::Bodies {
+            let value = Pattern::new(
+                PatternSeeds::Bodies {
                     bodies: design::picked(PickTarget::FeatureResult(seed.clone())),
                     join: Some(false),
                 },
-                layout: PatternLayout::Circular(CircularLayout {
-                    axis: Construction::new(
-                        Vec::new(),
-                        Some(AxisValue {
-                            origin: FinitePoint3::ZERO,
-                            direction: UnitVector3::Z_AXIS,
-                        }),
-                    ),
-                    angular: PatternRun::new(spacing, None),
-                    radial: None,
+                PatternLayout::Circular(CircularLayout {
                     orientation,
+                    ..CircularLayout::new(
+                        Construction::new(
+                            Vec::new(),
+                            Some(AxisValue {
+                                origin: FinitePoint3::ZERO,
+                                direction: UnitVector3::Z_AXIS,
+                            }),
+                        ),
+                        PatternRun::new(spacing, None),
+                    )
                 }),
-                instances: PatternInstances::Implicit(vec![]),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            };
+                PatternInstances::Implicit(vec![]),
+            );
             pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true)
                 .map(|record| record["pattern"]["angle"].clone())
         };
@@ -908,5 +869,54 @@ mod tests {
             assert!(write(step(5, pitch), None).is_err());
         }
         assert!(write(step(4, FRAC_PI_2), Some(InstanceOrientation::Fixed)).is_err());
+    }
+
+    #[test]
+    fn unsuppressed_copy_move_invalidates_body_tracking() {
+        use cadmpeg_ir::design::ops::body::{
+            TransformBodies, TransformMode, TransformStep, Transformation,
+        };
+        let box_id = design::feature_id("Box1");
+        let move_id = design::feature_id("CopyMove");
+        let transform = TransformBodies {
+            mode: Some(TransformMode::Copy {
+                count: Some(Dimension::Literal(1)),
+                divisions: None,
+            }),
+            ..TransformBodies::new(
+                design::picked(PickTarget::FeatureResult(box_id.clone())),
+                Transformation {
+                    steps: vec![TransformStep::Components {
+                        frame: None,
+                        delta: [
+                            Some(Dimension::Literal(Length::new(10.0).unwrap())),
+                            Some(Dimension::Literal(Length::ZERO)),
+                            Some(Dimension::Literal(Length::ZERO)),
+                        ],
+                    }],
+                    ..Transformation::new()
+                },
+            )
+        };
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into(), "Body2".into()],
+            feature_bodies: [(box_id, "Body1".into())].into(),
+            ..Default::default()
+        };
+        motion(&mut lineage, &transform, 2, &move_id, "CopyMove", true).unwrap();
+        lineage.active_bodies.retain(|body| body != "Body1");
+        assert_eq!(
+            lineage.sole_active_body().unwrap().map(String::as_str),
+            Some("Body2"),
+            "suppressed copy move must not invalidate body tracking"
+        );
+
+        lineage.active_bodies.insert(0, "Body1".into());
+        motion(&mut lineage, &transform, 2, &move_id, "CopyMove", false).unwrap();
+        lineage.active_bodies.retain(|body| body != "Body1");
+        assert!(
+            lineage.sole_active_body().is_err(),
+            "unsuppressed copy move must mark bodies untracked"
+        );
     }
 }

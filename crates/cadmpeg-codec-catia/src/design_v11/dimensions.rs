@@ -525,22 +525,19 @@ impl OwnedScalar {
         let name = NonBlankString::new(name)
             .ok_or(CodecError::malformed("a feature parameter name is blank"))?;
         Ok(DesignParameter {
-            id: self.id.clone(),
-            scope: scope.clone(),
             owner: Some(ParameterOwner::Feature(feature.clone())),
             position: u32::try_from(position).ok(),
             name: Some(name),
             value: Some(value),
-            definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(expression))),
             kind: Some(self.kind.value()),
-            unit: None,
-            display: None,
             tolerance: self.tolerance.clone(),
-            decimals: None,
-            comment: None,
             native_options: self.options.clone(),
-            source_settings: BTreeMap::new(),
             native_ref: native_record_id(self.native_ref.clone()),
+            ..DesignParameter::new(
+                self.id.clone(),
+                scope.clone(),
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(expression))),
+            )
         })
     }
 }

@@ -10,11 +10,10 @@
 mod encode;
 mod values;
 
-type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::CodecError;
 
-use crate::stage::resolve_relative;
 use crate::text::grammar::DOCUMENTATION_KEY;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryValue, Layer, ListOp,
@@ -73,30 +72,28 @@ fn index(value: usize) -> Result<u32, CodecError> {
     u32::try_from(value).map_err(|_| unsupported("a table above 2^32 entries"))
 }
 
+/// The elements of an absolute path, each with whether it is a property. A
+/// variant selection `{set=variant}` is one element, and its names can hold
+/// a dot.
 fn elements(path: &str) -> Result<Vec<(String, bool)>, CodecError> {
     let malformed = || CodecError::malformed(format_args!("the path <{path}> is not absolute"));
-    let body = path.strip_prefix('/').ok_or_else(malformed)?;
-    let (prims, property) = match body.find('.') {
-        Some(at) => (&body[..at], Some(&body[at + 1..])),
-        None => (body, None),
-    };
+    let mut rest = path.strip_prefix('/').ok_or_else(malformed)?;
     let mut out = Vec::new();
-    for segment in prims.split('/').filter(|segment| !segment.is_empty()) {
-        let mut rest = segment;
-        while !rest.is_empty() {
-            if rest.starts_with('{') {
-                let end = rest.find('}').ok_or_else(malformed)? + 1;
-                out.push((rest[..end].to_owned(), false));
-                rest = &rest[end..];
-            } else {
-                let end = rest.find('{').unwrap_or(rest.len());
-                out.push((rest[..end].to_owned(), false));
-                rest = &rest[end..];
+    while let Some(first) = rest.chars().next() {
+        let end = match first {
+            '/' => {
+                rest = &rest[1..];
+                continue;
             }
-        }
-    }
-    if let Some(property) = property {
-        out.push((property.to_owned(), true));
+            '.' => {
+                out.push((rest[1..].to_owned(), true));
+                break;
+            }
+            '{' => rest.find('}').ok_or_else(malformed)? + 1,
+            _ => rest.find(['/', '{', '.']).unwrap_or(rest.len()),
+        };
+        out.push((rest[..end].to_owned(), false));
+        rest = &rest[end..];
     }
     Ok(out)
 }
@@ -271,7 +268,7 @@ impl Crate {
         let mut out = Vec::new();
         for key in keys {
             let group = groups.remove(key).unwrap_or_default();
-            let fields = self.metadata_field(key, &group, anchor);
+            let fields = self.metadata_field(key, &group);
             if let Some(fields) = self.or_left_out(fields, || format!("{anchor} metadata {key}"))? {
                 out.extend(fields);
             }
@@ -279,12 +276,7 @@ impl Crate {
         Ok(out)
     }
 
-    fn metadata_field(
-        &mut self,
-        key: &str,
-        group: &[&MetaItem],
-        anchor: &str,
-    ) -> Result<Fields, CodecError> {
+    fn metadata_field(&mut self, key: &str, group: &[&MetaItem]) -> Result<Fields, CodecError> {
         let last = &group[group.len() - 1].value;
         let field = |name: &str, value: u64| Ok(vec![(name.to_owned(), value)]);
         match (key, last) {
@@ -301,33 +293,15 @@ impl Crate {
             }
             ("references" | "payload", _) => {
                 let payload = key == "payload";
-                let mut parts = Vec::new();
-                for item in group {
-                    let (MetaValue::References(list) | MetaValue::Payloads(list)) = &item.value
-                    else {
-                        continue;
-                    };
-                    let mut absolute_items = Vec::new();
-                    for reference in list {
-                        let mut reference = reference.clone();
-                        if reference.asset.is_none() {
-                            reference.prim_path = reference
-                                .prim_path
-                                .map(|path| resolve_relative(anchor, &path));
-                        }
-                        absolute_items.push(reference);
-                    }
-                    parts.push((item.list_op, absolute_items));
-                }
-                let borrowed: Vec<(Option<ListOp>, Vec<ListItem<'_>>)> = parts
+                let parts: Vec<(Option<ListOp>, Vec<ListItem<'_>>)> = group
                     .iter()
-                    .map(|(op, list)| {
-                        (
-                            *op,
-                            list.iter()
-                                .map(|reference| ListItem::Reference(reference, payload))
-                                .collect(),
-                        )
+                    .filter_map(|item| match &item.value {
+                        MetaValue::References(list) | MetaValue::Payloads(list) => {
+                            let list = list.iter();
+                            let items = list.map(|item| ListItem::Reference(item, payload));
+                            Some((item.list_op, items.collect()))
+                        }
+                        _ => None,
                     })
                     .collect();
                 let list_type = if payload {
@@ -335,17 +309,14 @@ impl Crate {
                 } else {
                     ty::REFERENCE_LIST_OP
                 };
-                field(key, self.list_op(list_type, &borrowed)?)
+                field(key, self.list_op(list_type, &parts)?)
             }
             ("inherits" | "specializes", _) => {
                 let parts: Vec<(Option<ListOp>, Vec<String>)> = group
                     .iter()
                     .map(|item| {
                         let paths = match &item.value {
-                            MetaValue::Paths(paths) => paths
-                                .iter()
-                                .map(|path| resolve_relative(anchor, path))
-                                .collect(),
+                            MetaValue::Paths(paths) => paths.clone(),
                             _ => Vec::new(),
                         };
                         (item.list_op, paths)
@@ -660,10 +631,7 @@ impl Crate {
                 AttributeField::Connect(list) => {
                     let paths = match list {
                         PathList::None => Vec::new(),
-                        PathList::Paths(paths) => paths
-                            .iter()
-                            .map(|target| resolve_relative(prim, target))
-                            .collect(),
+                        PathList::Paths(paths) => paths.clone(),
                     };
                     connections.push((statement.list_op, paths));
                 }
@@ -705,16 +673,13 @@ impl Crate {
                 RelationshipField::Targets(list) => {
                     let paths = match list {
                         PathList::None => Vec::new(),
-                        PathList::Paths(paths) => paths
-                            .iter()
-                            .map(|target| resolve_relative(prim, target))
-                            .collect(),
+                        PathList::Paths(paths) => paths.clone(),
                     };
                     targets.push((statement.list_op, paths));
                 }
                 RelationshipField::BracketTarget(target)
                 | RelationshipField::DefaultTarget(target) => {
-                    targets.push((statement.list_op, vec![resolve_relative(prim, target)]));
+                    targets.push((statement.list_op, vec![target.clone()]));
                 }
             }
         }

@@ -4,7 +4,7 @@
 use super::as_built_joint_code::flag;
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::rip::{closes, slot, word, REFERENCE_LEN};
-use super::shared_frames::zeros;
+use super::shared_frames::{bind_typed_scope, zeros};
 use super::sheet_metal_rule::{local, typed};
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
@@ -101,13 +101,14 @@ pub(super) fn bind(
     types: &StreamTypes<'_>,
     scopes: &mut [DesignParameterScope],
 ) {
-    for scope in scopes.iter_mut().filter(|scope| {
-        scope.kind() == DesignFeatureKind::CornerClosure
-            && typed(types, scope.record_index, CORNER_CLOSURE_GUID, 1)
-    }) {
-        let value = operation(bytes, records, scope, types);
-        if let DesignScopePayloadMut::CornerClosure(slot) = scope.payload_mut() {
-            *slot = value;
-        }
-    }
+    bind_typed_scope(
+        scopes,
+        types,
+        (DesignFeatureKind::CornerClosure, CORNER_CLOSURE_GUID),
+        |scope| operation(bytes, records, scope, types),
+        |payload| match payload {
+            DesignScopePayloadMut::CornerClosure(slot) => Some(slot),
+            _ => None,
+        },
+    );
 }

@@ -77,7 +77,7 @@ fn section() -> Section {
 }
 
 fn section_points() -> Points {
-    Points::new(&section()).expect("points")
+    Points::new(&section(), Anchor::Current).expect("points")
 }
 
 fn kinds() -> BTreeMap<ParameterId, ValueKind> {
@@ -165,6 +165,23 @@ fn dimensions_bind_parameters_of_their_quantity() {
 }
 
 #[test]
+fn a_native_relation_keeps_an_operand_whose_entity_is_not_emitted() {
+    let SketchRelation::Native { operands, .. } = relation_of(&SectionRelationKind::Native {
+        native_kind: NonBlankString::new("creo:relation:99".to_owned()).expect("kind"),
+        entities: vec![id("line"), id("refused")],
+        parameter: None,
+        indexed: false,
+    }) else {
+        panic!("a native relation");
+    };
+    let [first, second] = operands.as_slice() else {
+        panic!("two operands: {operands:?}");
+    };
+    assert_eq!(*first, Operand::Entity(id("line")));
+    assert!(matches!(second, Operand::Model(_)));
+}
+
+#[test]
 fn a_horizontal_distance_runs_from_the_lesser_coordinate() {
     let SketchRelation::Distance { a, b, along, .. } =
         relation_of(&SectionRelationKind::HorizontalDistance {
@@ -182,18 +199,21 @@ fn a_horizontal_distance_runs_from_the_lesser_coordinate() {
 
 #[test]
 fn a_relation_on_the_start_of_a_line_without_endpoint_records_names_a_point_there() {
-    let mut points = Points::new(&section_of(vec![
-        curve(
-            "saved",
-            SectionGeometry::line(Point2::new(2.0, 3.0), Point2::new(9.0, 3.0)).expect("line"),
-            &[],
-        ),
-        curve(
-            "point",
-            SectionGeometry::point(Point2::new(2.0, 7.0)).expect("point"),
-            &[2],
-        ),
-    ]))
+    let mut points = Points::new(
+        &section_of(vec![
+            curve(
+                "saved",
+                SectionGeometry::line(Point2::new(2.0, 3.0), Point2::new(9.0, 3.0)).expect("line"),
+                &[],
+            ),
+            curve(
+                "point",
+                SectionGeometry::point(Point2::new(2.0, 7.0)).expect("point"),
+                &[2],
+            ),
+        ]),
+        Anchor::Current,
+    )
     .expect("points");
     let row = relation(
         &SectionRelationKind::SameCoordinate {

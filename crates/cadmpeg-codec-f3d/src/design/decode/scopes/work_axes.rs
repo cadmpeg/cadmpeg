@@ -1,4 +1,5 @@
-use super::point_data::{PointDataVersion, POINT_DATA_TYPE_GUID};
+use super::point_data::{PointDataMember, PointDataVersion, POINT_DATA_TYPE_GUID};
+use super::point_direction::{point_direction_members, PointDirectionMember};
 use crate::design::decode::meta::ORIGIN_AXIS_TYPE_GUID;
 use crate::layout::{work_axis_scope_body as scope_body, work_axis_scope_prefix as scope_prefix};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
@@ -457,21 +458,26 @@ fn point_direction(
     )? {
         return Ok(());
     }
-    let bounding_box_index = reader.read(View::req_u32_le);
-    candidate.origin = reader.reals();
-    candidate.displacement = reader.reals();
-    let point_parameters = reader.reals();
-    let reference_type = reader.read(View::req_u32_le);
-    let tangent_prefix = if version.tangent_prefix {
-        reader.read(View::req_u8)
-    } else {
-        ReadField::Absent
-    };
-    let tangent = if version.tangent {
-        reader.reals()
-    } else {
-        [ReadField::Absent; 3]
-    };
+    let mut bounding_box_index = ReadField::Absent;
+    let mut point_parameters = [ReadField::Absent; 2];
+    let mut reference_type = ReadField::Absent;
+    let mut tangent_prefix = ReadField::Absent;
+    let mut tangent = [ReadField::Absent; 3];
+    for member in point_direction_members(version) {
+        match member {
+            PointDirectionMember::BoundingBoxIndex => {
+                bounding_box_index = reader.read(View::req_u32_le);
+            }
+            PointDirectionMember::Position => candidate.origin = reader.reals(),
+            PointDirectionMember::Direction => candidate.displacement = reader.reals(),
+            PointDirectionMember::Parameters => point_parameters = reader.reals(),
+            PointDirectionMember::ReferenceType => {
+                reference_type = reader.read(View::req_u32_le);
+            }
+            PointDirectionMember::TangentPrefix => tangent_prefix = reader.read(View::req_u8),
+            PointDirectionMember::Tangent => tangent = reader.reals(),
+        }
+    }
     candidate.source = Some(DesignWorkAxisSource::PointDirection {
         bounding_box_index,
         point_parameters,
@@ -498,45 +504,41 @@ fn point_data(
     if !reader.prefix(ctx, &mut reading.prefix, record_index)? {
         return Ok(());
     }
-    reading.bounding_box_index = if version.has_bounding_box_index() {
-        reader.read(View::req_u32_le)
-    } else {
-        ReadField::Absent
-    };
-    reading.parameters = reader.reals();
-    reading.pick_point_parameter = if version.has_pick_point_parameter() {
-        let start = reader.view.position();
-        let end = reader.view.end() - reader.source.start();
-        let read = read_reference_fields(
-            &reader.source.window()[..end],
-            start - reader.source.start(),
-        );
-        let complete = read.fields.complete;
-        let field = ReadField::Value(read.fields.into_owned());
-        if !complete {
-            reading.pick_point_parameter = field;
-            reader.tail(
-                start,
-                Cause::Undecoded,
-                "unreadable WorkAxis endpoint pick parameter",
-            );
-            return Ok(());
+    for member in version.members() {
+        match member {
+            PointDataMember::BoundingBoxIndex => {
+                reading.bounding_box_index = reader.read(View::req_u32_le);
+            }
+            PointDataMember::Parameters => reading.parameters = reader.reals(),
+            PointDataMember::PickPointParameter => {
+                let start = reader.view.position();
+                let end = reader.view.end() - reader.source.start();
+                let read = read_reference_fields(
+                    &reader.source.window()[..end],
+                    start - reader.source.start(),
+                );
+                let complete = read.fields.complete;
+                reading.pick_point_parameter = ReadField::Value(read.fields.into_owned());
+                if !complete {
+                    reader.tail(
+                        start,
+                        Cause::Undecoded,
+                        "unreadable WorkAxis endpoint pick parameter",
+                    );
+                    return Ok(());
+                }
+                reader
+                    .view
+                    .seek(reader.source.start() + read.end)
+                    .ok_or_else(|| CodecError::malformed("endpoint reference escaped its frame"))?;
+            }
+            PointDataMember::Position => reading.position = reader.reals(),
+            PointDataMember::ReferenceType => {
+                reading.reference_type = reader.read(View::req_u32_le);
+            }
+            PointDataMember::Tangent => reading.tangent = reader.reals(),
         }
-        reader
-            .view
-            .seek(reader.source.start() + read.end)
-            .ok_or_else(|| CodecError::malformed("endpoint reference escaped its frame"))?;
-        field
-    } else {
-        ReadField::Absent
-    };
-    reading.position = reader.reals();
-    reading.reference_type = reader.read(View::req_u32_le);
-    reading.tangent = if version.has_tangent() {
-        reader.reals()
-    } else {
-        [ReadField::Absent; 3]
-    };
+    }
     reading.inputs = reader.references(ctx)?;
     reading.complete = reading.inputs.complete() && reader.failures.is_empty();
     Ok(())

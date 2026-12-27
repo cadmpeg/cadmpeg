@@ -16,13 +16,7 @@ use std::collections::HashMap;
 
 fn typed(frame: &DesignPrimaryFrame<'_>, guid: &str, base: &str, version: u32) -> bool {
     let kind = frame.design_type;
-    kind.module == "EntityTracking"
-        && kind.version == version
-        && kind.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && kind
-            .base_type_guid
-            .value()
-            .is_some_and(|value| value.as_str().eq_ignore_ascii_case(base))
+    kind.is_registered_as((guid, version, "EntityTracking")) && kind.has_base(base)
 }
 
 fn suffix(
@@ -131,6 +125,7 @@ mod tests {
         f3d_with_smbh_and_instance_properties_and_design_with_metastream, with_scan,
     };
     use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_f3d_native::records::topology::construction::{
         DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
         DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
@@ -148,7 +143,7 @@ mod tests {
     );
 
     #[test]
-    fn a_wrapper_chain_that_ends_at_an_owner_selects_the_blob_of_its_body() {
+    fn a_wrapper_chain_that_ends_at_an_owner_binds_the_scope_to_the_history_of_its_body() {
         const GROUP: u32 = 7000;
         const SUFFIX: u64 = 1234;
         let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Base);
@@ -265,6 +260,60 @@ mod tests {
                     group.id.clone(),
                     vec!["owner.smbh".to_owned()]
                 )])
+            );
+
+            let mut scope = DesignParameterScope::try_empty(
+                &format!("{stream}:design-parameter-scope#80"),
+                DesignFeatureKind::Fillet,
+                80,
+            )
+            .unwrap();
+            scope
+                .try_edit(|draft| {
+                    draft.previous_history_state_id = Some(7);
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            let operand = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": format!("{stream}:edge-identity#100"),
+                "scope_record_index": 80,
+                "group_record_index": GROUP,
+                "group_member_ordinal": 0,
+                "record_index": 100,
+                "byte_offset": 0,
+                "class_tag": "277",
+                "compact_layout": true,
+                "local_id": 1,
+                "local_id_offset": 23,
+                "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                "asset_id_offset": 41,
+                "context_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+                "context_id_offset": 117,
+            }))
+            .unwrap();
+            let histories = ["owner", "other"].map(|blob| {
+                crate::test_support::history::state_pair(
+                    &format!("f3d:Breps.BlobParts/BREP.{blob}.smbh:asm-history#0"),
+                    8,
+                    7,
+                )
+            });
+            let mut bindings = std::collections::HashMap::new();
+            crate::history::compact_lineage::bind(
+                crate::history::compact_lineage::Inputs {
+                    scopes: std::slice::from_ref(&scope),
+                    groups: std::slice::from_ref(&group),
+                    identities: &[],
+                    operands: &[operand],
+                    recipes: &[],
+                    owners: &selected,
+                    histories: &histories,
+                },
+                &mut bindings,
+            );
+            assert_eq!(
+                bindings,
+                std::collections::HashMap::from([(scope.id.clone(), histories[0].id.clone())])
             );
         });
     }

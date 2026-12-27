@@ -28,7 +28,7 @@ use crate::design::selection::{OrderedSelection, PickContext, PickDomain, PickTa
 use crate::report::check::Finding;
 
 use super::super::names::{layout_coordinates, literal_count, stated_count, LayoutCoordinates};
-use super::super::records::{DesignRecords, MemberKey};
+use crate::queries::design::{DesignRecords, MemberKey};
 
 #[derive(Clone, Copy)]
 pub(super) struct RunKind {

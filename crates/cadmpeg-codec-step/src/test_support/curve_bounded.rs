@@ -91,6 +91,15 @@ pub(crate) fn ruled_patch(low: [[f64; 2]; 4], high: [[f64; 2]; 4]) -> SolvedSurf
     polyhedral_patch(&[(low, 0.0), (high, 1.0)])
 }
 
+/// A patch whose first and last corner are one point, so that its natural
+/// boundary is no loop.
+pub(crate) fn patch_with_touching_corners() -> SolvedSurfaceGeometry {
+    polyhedral_patch(&[
+        ([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]], 0.0),
+        ([[0.0, 3.0], [0.0, 2.0], [0.0, 1.0], [0.0, 0.0]], 0.0),
+    ])
+}
+
 pub(crate) fn spindle_patch(middle: [[f64; 2]; 4], tip: [f64; 2]) -> SolvedSurfaceGeometry {
     polyhedral_patch(&[([tip; 4], 0.0), (middle, 1.0), ([tip; 4], 2.0)])
 }
@@ -136,17 +145,17 @@ pub(crate) fn implicit_outer_sheet(support: SolvedSurfaceGeometry, sense: Sense)
             Sense::Reversed => (Sense::Reversed, [HOLE_SIDE, 0.0]),
         };
         coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", &key),
-            owner_loop: id(LoopId::mint, "loop", "hole"),
-            edge: id(EdgeId::mint, "edge", &key),
-            radial_next: id(CoedgeId::mint, "coedge", &key),
-            sense: coedge_sense,
             pcurves: vec![PcurveUse {
-                pcurve: id(PcurveId::mint, "pcurve", &key),
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new(range).expect("range")),
+                ..PcurveUse::new(id(PcurveId::mint, "pcurve", &key))
             }],
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, "coedge", &key),
+                id(LoopId::mint, "loop", "hole"),
+                id(EdgeId::mint, "edge", &key),
+                id(CoedgeId::mint, "coedge", &key),
+                coedge_sense,
+            )
         });
     }
     if sense == Sense::Reversed {
@@ -154,19 +163,17 @@ pub(crate) fn implicit_outer_sheet(support: SolvedSurfaceGeometry, sense: Sense)
     }
     let ring = coedges.iter().map(|coedge| coedge.id.clone()).collect();
     ir.geometry.coedges.extend(coedges);
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface", "support"),
-        geometry: SurfaceGeometry::Solved(support.clone()),
-        source_object: None,
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface", "face"),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface", "support"),
+        SurfaceGeometry::Solved(support.clone()),
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface", "face"),
+        SurfaceGeometry::Procedural {
             construction: id(ProceduralSurfaceId::mint, "procedural-surface", "face"),
             cache: Some(support),
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         id(ProceduralSurfaceId::mint, "procedural-surface", "face"),
         ProceduralSurfaceDefinition::CurveBounded {
@@ -186,16 +193,13 @@ pub(crate) fn implicit_outer_sheet(support: SolvedSurfaceGeometry, sense: Sense)
         face: id(FaceId::mint, "face", "sheet"),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("non-empty ring")),
     });
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face", "sheet"),
-        shell: id(ShellId::mint, "shell", "sheet"),
-        surface: id(SurfaceId::mint, "surface", "face"),
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face", "sheet"),
+        id(ShellId::mint, "shell", "sheet"),
+        id(SurfaceId::mint, "surface", "face"),
         sense,
-        loops: FaceLoops::unspecified(vec![id(LoopId::mint, "loop", "hole")]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        FaceLoops::unspecified(vec![id(LoopId::mint, "loop", "hole")]),
+    ));
     ir.geometry.shells.push(Shell::new(
         id(ShellId::mint, "shell", "sheet"),
         id(RegionId::mint, "region", "sheet"),
@@ -205,15 +209,10 @@ pub(crate) fn implicit_outer_sheet(support: SolvedSurfaceGeometry, sense: Sense)
         id(BodyId::mint, "body", "sheet"),
         vec![id(ShellId::mint, "shell", "sheet")],
     ));
-    ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "body", "sheet"),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(
+        id(BodyId::mint, "body", "sheet"),
+        BodyKind::Sheet,
+    ));
     ir.finalize();
     ir
 }

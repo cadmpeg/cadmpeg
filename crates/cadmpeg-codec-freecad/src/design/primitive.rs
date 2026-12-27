@@ -213,7 +213,7 @@ pub(super) fn read(
     if kind.ends_with("Cylinder") || kind.ends_with("Prism") {
         let mut angles = [Some(Angle::ZERO); 2];
         for (read, name) in angles.iter_mut().zip(["FirstAngle", "SecondAngle"]) {
-            if super::property(properties, name).is_some() {
+            if crate::native::property(properties, name).is_some() {
                 *read = angle(name)?;
             }
         }

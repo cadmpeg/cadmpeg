@@ -7,6 +7,10 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::foot::{
+    definitely_farther, surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet,
+};
+use cadmpeg_ir::eval::NurbsSurfaceSpanPatch;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::units::FinitePoint3;
@@ -288,7 +292,7 @@ fn nurbs_surface_normal(
 
 // resource-cap: MAX_LOCAL_FOOT_STEPS = 4
 const MAX_LOCAL_FOOT_STEPS: usize = 16;
-const LOCAL_FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-13;
+const LOCAL_FOOT_TRIALS: usize = 8;
 /// Squared residual-to-tangent-scale ratio above which seeded NURBS surface
 /// foot projection switches to Hessian steps.
 const LOCAL_FOOT_OFF_SURFACE_RATIO_SQ: f64 = 1.0e-8;
@@ -310,237 +314,117 @@ pub(super) fn local_nurbs_surface_foot(
     )>,
     CodecError,
 > {
-    let Some(u_degree) = usize::try_from(nurbs.u_degree()).ok() else {
-        return Ok(None);
-    };
-    let Some(v_degree) = usize::try_from(nurbs.v_degree()).ok() else {
-        return Ok(None);
-    };
-    let (Some(&u_start), Some(&u_end)) = (
-        nurbs.u_knots().get(u_degree),
-        nurbs.u_knots().get(nurbs.u_count()),
+    let (Some(axes), Some(seed)) = (
+        FootAxis::over_nurbs(nurbs),
+        cadmpeg_ir::units::FinitePoint2::new(seed),
     ) else {
         return Ok(None);
     };
-    let (Some(&v_start), Some(&v_end)) = (
-        nurbs.v_knots().get(v_degree),
-        nurbs.v_knots().get(nurbs.v_count()),
-    ) else {
-        return Ok(None);
+    let search = FootSearch {
+        axes,
+        steps: MAX_LOCAL_FOOT_STEPS,
+        trials: LOCAL_FOOT_TRIALS,
+        reach: 0.0,
     };
-    if !(u_start < u_end
-        && v_start < v_end
-        && u_start.is_finite()
-        && u_end.is_finite()
-        && v_start.is_finite()
-        && v_end.is_finite())
-    {
-        return Ok(None);
-    }
-    let u_periodic = nurbs.u_periodic();
-    let v_periodic = nurbs.v_periodic();
-    let project_axis = |periodic: bool, start: f64, end: f64, value: f64| {
-        if periodic {
-            cadmpeg_ir::math::wrap_parameter(value, start, end).map_or_else(
-                || value.clamp(start, end),
-                cadmpeg_ir::scalar::FiniteReal::get,
-            )
+    let mut patch = NurbsSurfaceSpanPatch::new(nurbs);
+    let mut second_order = start_with_hessian;
+    let mut settling = false;
+    let mut last: Option<(cadmpeg_ir::math::Point3, f64)> = None;
+    let foot = surface_foot(&search, point, seed.coordinates(), |[u, v], _| {
+        let mut jet = if second_order && !settling {
+            local_foot_jet(ctx, nurbs, [u, v], span_hint, &mut patch)?
         } else {
-            value.clamp(start, end)
-        }
-    };
-    let project_uv = |u: f64, v: f64| {
-        (
-            project_axis(u_periodic, u_start, u_end, u),
-            project_axis(v_periodic, v_start, v_end, v),
-        )
-    };
-    let mut patch = cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new(nurbs);
-    let fetch_jet = |uv: (f64, f64),
-                     span_hint: &mut Option<[usize; 2]>,
-                     patch: &mut cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'_>| {
-        let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_foot_jet_with_patch(ctx, patch, uv.0, uv.1, span_hint),
-        )?
-        else {
-            return Ok::<_, CodecError>(None);
-        };
-        if let Some(second) = jet.second {
-            return Ok(Some((
-                jet.point.get(),
-                jet.du.get(),
-                jet.dv.get(),
-                Some(second.map(cadmpeg_ir::units::FiniteVector3::get)),
-            )));
-        }
-        let Some(exact) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
-                ctx, nurbs, uv.0, uv.1, span_hint,
-            ),
-        )?
-        else {
-            return Ok(Some((jet.point.get(), jet.du.get(), jet.dv.get(), None)));
-        };
-        Ok(Some((
-            exact.point.get(),
-            exact.du.get(),
-            exact.dv.get(),
-            Some([exact.duu.get(), exact.duv.get(), exact.dvv.get()]),
-        )))
-    };
-    let mut uv = project_uv(seed.u, seed.v);
-    let mut prev_dist_sq = f64::INFINITY;
-    let mut prev_grad_sq = f64::INFINITY;
-    let mut use_second = start_with_hessian;
-    let mut force_second = false;
-    let mut prev_move_norm = f64::INFINITY;
-    let mut prev_uv: Option<(f64, f64)> = None;
-    let mut prev_step = (0.0_f64, 0.0_f64);
-    let mut backtracks = 0_u8;
-    for iter in 0..MAX_LOCAL_FOOT_STEPS {
-        let near_settled = prev_move_norm < LOCAL_FOOT_SETTLED_MOVE_MM;
-        let want_second = use_second && (!near_settled || force_second);
-        force_second = false;
-        let (mut p, mut du, mut dv, mut second) = if want_second {
-            let Some(jet) = fetch_jet(uv, span_hint, &mut patch)? else {
-                return Ok(None);
-            };
-            jet
-        } else {
-            let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::finite_or_refusal(
                 cadmpeg_ir::eval::nurbs_surface_partials_with_patch(
-                    ctx, &mut patch, uv.0, uv.1, span_hint,
+                    ctx,
+                    &mut patch,
+                    u.get(),
+                    v.get(),
+                    span_hint,
                 ),
             )?
-            else {
-                return Ok(None);
-            };
-            (
-                partials.point.get(),
-                partials.du.get(),
-                partials.dv.get(),
-                None,
-            )
+            .map(|partials| FootJet::from(partials).into())
         };
-        let mut r = p.vector_from(point);
-        let mut dist_sq = r.dot(r);
-        let mut gu = du.dot(r);
-        let mut gv = dv.dot(r);
-        let mut grad_sq = gu * gu + gv * gv;
-        if iter > 0 && dist_sq > prev_dist_sq * 1.01 + 1.0e-18 && grad_sq > prev_grad_sq * 16.0 {
-            if let Some(base_uv) = prev_uv {
-                if backtracks < 2 {
-                    backtracks += 1;
-                    let factor = if backtracks == 1 { 0.5 } else { 0.25 };
-                    uv = project_uv(
-                        base_uv.0 + prev_step.0 * factor,
-                        base_uv.1 + prev_step.1 * factor,
-                    );
-                    continue;
-                }
-            }
-            return Ok(None);
-        }
-        backtracks = 0;
-        let mut juu = du.dot(du);
-        let mut juv = du.dot(dv);
-        let mut jvv = dv.dot(dv);
-        let off_surface = dist_sq > LOCAL_FOOT_OFF_SURFACE_RATIO_SQ * (juu + jvv);
-        let gn_stalled = iter > 0 && !want_second && grad_sq > 0.25 * prev_grad_sq;
-        if !want_second && (off_surface || gn_stalled) {
-            use_second = true;
-            if iter == 0 || gn_stalled {
-                let Some((jp, jdu, jdv, jsecond)) = fetch_jet(uv, span_hint, &mut patch)? else {
-                    return Ok(None);
-                };
-                p = jp;
-                du = jdu;
-                dv = jdv;
-                second = jsecond;
-                r = p.vector_from(point);
-                dist_sq = r.dot(r);
-                gu = du.dot(r);
-                gv = dv.dot(r);
-                grad_sq = gu * gu + gv * gv;
-                juu = du.dot(du);
-                juv = du.dot(dv);
-                jvv = dv.dot(dv);
-                force_second = gn_stalled;
+        let Some(SecondOrderJet {
+            point: at,
+            partials: Some(partials),
+            second,
+            ..
+        }) = jet
+        else {
+            return Ok(jet);
+        };
+        let at = at.get();
+        let arm = at.vector_from(point);
+        let [du, dv] = partials.map(cadmpeg_ir::units::FiniteVector3::get);
+        let slope = du.dot(arm).powi(2) + dv.dot(arm).powi(2);
+        if second.is_none() {
+            let off_surface =
+                arm.dot(arm) > LOCAL_FOOT_OFF_SURFACE_RATIO_SQ * (du.dot(du) + dv.dot(dv));
+            let stalled = last.is_some_and(|(_, known)| slope > 0.25 * known);
+            second_order |= off_surface || stalled;
+            if stalled || (off_surface && last.is_none()) {
+                jet = local_foot_jet(ctx, nurbs, [u, v], span_hint, &mut patch)?;
             }
         }
-        prev_dist_sq = prev_dist_sq.min(dist_sq);
-        prev_grad_sq = grad_sq;
-        let (huu, huv, hvv) = match second {
-            Some([duu, duv, dvv]) => (juu + r.dot(duu), juv + r.dot(duv), jvv + r.dot(dvv)),
-            None => (juu, juv, jvv),
-        };
-        let h_det = huu * hvv - huv * huv;
-        let (mut step_u, mut step_v) = if second.is_some()
-            && huu > 0.0
-            && hvv > 0.0
-            && h_det.is_finite()
-            && h_det > 1.0e-24 * (huu * hvv)
-        {
-            (
-                -(hvv * gu - huv * gv) / h_det,
-                -(huu * gv - huv * gu) / h_det,
-            )
-        } else {
-            let j_det = juu * jvv - juv * juv;
-            if !(j_det > 0.0 && j_det.is_finite()) {
-                return Ok(None);
-            }
-            (
-                -(jvv * gu - juv * gv) / j_det,
-                -(juu * gv - juv * gu) / j_det,
-            )
-        };
-        if !(step_u.is_finite() && step_v.is_finite()) {
-            return Ok(None);
-        }
-        let clamped_u = !nurbs.u_periodic()
-            && ((uv.0 <= u_start && step_u < 0.0) || (uv.0 >= u_end && step_u > 0.0));
-        let clamped_v = !nurbs.v_periodic()
-            && ((uv.1 <= v_start && step_v < 0.0) || (uv.1 >= v_end && step_v > 0.0));
-        if clamped_u && clamped_v {
-            step_u = 0.0;
-            step_v = 0.0;
-        } else if clamped_u {
-            step_u = 0.0;
-            let denom = if hvv > 0.0 { hvv } else { jvv };
-            step_v = if denom > 0.0 && denom.is_finite() {
-                -gv / denom
-            } else {
-                0.0
-            };
-        } else if clamped_v {
-            step_v = 0.0;
-            let denom = if huu > 0.0 { huu } else { juu };
-            step_u = if denom > 0.0 && denom.is_finite() {
-                -gu / denom
-            } else {
-                0.0
-            };
-        }
-        if !(step_u.is_finite() && step_v.is_finite()) {
-            return Ok(None);
-        }
-        let move_x = du.x * step_u + dv.x * step_v;
-        let move_y = du.y * step_u + dv.y * step_v;
-        let move_z = du.z * step_u + dv.z * step_v;
-        let move_norm = (move_x * move_x + move_y * move_y + move_z * move_z).sqrt();
-        let next = project_uv(uv.0 + step_u, uv.1 + step_v);
-        if move_norm <= LOCAL_FOOT_STEP_TOLERANCE_MM || (next.0 == uv.0 && next.1 == uv.1) {
-            let uv_point = cadmpeg_ir::math::Point2::new(uv.0, uv.1);
-            return Ok(nurbs_surface_normal(ctx, nurbs, uv, du, dv, collapse)?
-                .map(|normal| (p, normal, uv_point)));
-        }
-        prev_move_norm = move_norm;
-        prev_uv = Some(uv);
-        prev_step = (step_u, step_v);
-        uv = next;
+        settling = last.is_some_and(|(known, _)| {
+            !definitely_farther(at, known, LOCAL_FOOT_SETTLED_MOVE_MM)
+                && at.distance(known) < LOCAL_FOOT_SETTLED_MOVE_MM
+        });
+        last = Some((at, slope));
+        Ok::<_, CodecError>(jet)
+    })?;
+    let Some(foot) = foot.filter(|foot| foot.settled) else {
+        return Ok(None);
+    };
+    let Some([du, dv]) = foot.partials else {
+        return Ok(None);
+    };
+    let [u, v] = foot.parameters.map(cadmpeg_ir::scalar::FiniteReal::get);
+    let normal = nurbs_surface_normal(ctx, nurbs, (u, v), du.get(), dv.get(), collapse)?;
+    Ok(normal.map(|normal| {
+        (
+            foot.point.get(),
+            normal,
+            cadmpeg_ir::math::Point2::new(u, v),
+        )
+    }))
+}
+
+/// The point and partials of `nurbs`, with the fast second partials where they
+/// are sound and the exact ones elsewhere.
+fn local_foot_jet(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    [u, v]: [cadmpeg_ir::scalar::FiniteReal; 2],
+    span_hint: &mut Option<[usize; 2]>,
+    patch: &mut NurbsSurfaceSpanPatch<'_>,
+) -> Result<Option<SecondOrderJet>, CodecError> {
+    let (u, v) = (u.get(), v.get());
+    let Some(fast) = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::nurbs_surface_foot_jet_with_patch(ctx, patch, u, v, span_hint),
+    )?
+    else {
+        return Ok(None);
+    };
+    let jet = SecondOrderJet {
+        point: fast.point,
+        partials: Some([fast.du, fast.dv]),
+        second: fast.second,
+        noise: 0.0,
+    };
+    if jet.second.is_some() {
+        return Ok(Some(jet));
     }
-    Ok(None)
+    let exact = cadmpeg_ir::eval::finite_or_refusal(
+        cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(ctx, nurbs, u, v, span_hint),
+    )?;
+    Ok(Some(exact.map_or(jet, |exact| SecondOrderJet {
+        point: exact.point,
+        partials: Some([exact.du, exact.dv]),
+        second: Some([exact.duu, exact.duv, exact.dvv]),
+        noise: 0.0,
+    })))
 }
 
 pub(crate) fn nurbs_surface_foot_seeded_hinted(
