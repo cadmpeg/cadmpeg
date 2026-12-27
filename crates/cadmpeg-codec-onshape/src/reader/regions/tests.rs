@@ -892,7 +892,7 @@ fn a_stored_tangent_ellipse_and_conic_meet_at_one_point() {
 #[test]
 fn a_stored_ellipse_tangency_without_one_proved_contact_meets_where_its_carriers_do() {
     let mut oval = ellipse("oval", 2.0, 1.0, 0.0);
-    oval.tangent_peers.insert("round".into());
+    oval.tangent_peers.insert(circle("round", [0.0; 2], 1.0).id);
     let at = 1.1_f64;
     let touch = [2.0 * at.cos(), at.sin()];
     let normal = [at.cos(), 2.0 * at.sin()];
