@@ -86,3 +86,51 @@ fn a_transparency_outside_the_unit_interval_is_named_and_not_applied() {
         assert_eq!(refused.invalid_transparencies, ["appearance"]);
     }
 }
+
+fn connected(schema: &str, slot: &str, targets: &[&str]) -> DecodedRecord {
+    let targets = targets.iter().map(|guid| (*guid).to_owned()).collect();
+    let reference = DecodedProperty {
+        value_offset: 0,
+        content: PropertyContent::Reference(targets),
+    };
+    record(schema, BTreeMap::from([(slot.to_owned(), reference)]))
+}
+
+#[test]
+fn only_a_connection_that_should_give_a_texture_is_unresolved() {
+    let asset = |schema: &str, guid: &str| DecodedRecord {
+        guid: guid.to_owned(),
+        ..record(schema, BTreeMap::new())
+    };
+    let records = [
+        connected(
+            "PrismOpaqueSchema",
+            "surface_normal",
+            &["bitmap", "absent", "noise"],
+        ),
+        connected(
+            "PhysMatSchema",
+            "physmat_aspects",
+            &["appearance", "structure", "absent-aspect"],
+        ),
+        asset("StructuralMetalSchema", "structure"),
+        asset("UnifiedBitmapSchema", "bitmap"),
+        asset("NoiseSchema", "noise"),
+    ];
+    let listed = appearance_catalog(records.iter().enumerate(), |ordinal, _| {
+        Ok(
+            AppearanceId::mint(format!("test:protein:appearance#{ordinal}"))
+                .expect("valid identity"),
+        )
+    })
+    .expect("the records have named properties");
+    let textures = &listed.appearances[0].textures;
+    assert_eq!(textures.len(), 1);
+    assert_eq!(textures[0].slot, "surface_normal");
+    assert!(listed.appearances[1].textures.is_empty());
+    assert_eq!(
+        listed.unresolved_textures,
+        BTreeMap::from([(None, 1), (Some("NoiseSchema".to_owned()), 1)])
+    );
+    assert_eq!(listed.unresolved_texture_messages().count(), 2);
+}

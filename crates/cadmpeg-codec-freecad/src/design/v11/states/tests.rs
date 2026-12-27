@@ -652,11 +652,11 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
         definition: cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:definition#Document")
             .unwrap(),
         current: vec![CurrentState {
-            at: at.clone(),
             bodies: vec![ir.geometry.bodies[0].id.clone()],
-            poses: std::collections::BTreeMap::default(),
-            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(
+                at.clone(),
+                cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            )
         }],
         roots: Vec::default(),
         active_configuration: None,
@@ -765,4 +765,132 @@ fn parallel_restate_matches_serial_restate_and_its_refusals() {
     let parallel = restate(4, rows, &base, &colliding).unwrap_err();
     assert_eq!(format!("{parallel:?}"), format!("{serial:?}"));
     assert!(format!("{serial:?}").contains("collides"));
+}
+
+#[test]
+fn matching_uniform_tip_bindings_are_not_counted_outside_current_geometry() {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::design::evaluation::CurrentState;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::refs::{Member, Position};
+    use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId};
+    use cadmpeg_ir::topology::Color;
+
+    let body_key = "Body:Shape:Body.brp";
+    let tip_key = "Tip:Shape:Tip.brp";
+    let red = Color::from_rgba8(0xcc, 0x00, 0x00, 0xff);
+    let blue = Color::from_rgba8(0x00, 0x00, 0xcc, 0xff);
+    let body_id = BodyId::mint(format!("fcstd:model:body#{body_key}:1")).unwrap();
+    let tip_id = BodyId::mint(format!("fcstd:model:body#{tip_key}:1")).unwrap();
+    let body_face1 = FaceId::mint(format!("fcstd:model:face#{body_key}:1")).unwrap();
+    let body_face2 = FaceId::mint(format!("fcstd:model:face#{body_key}:2")).unwrap();
+    let tip_face = FaceId::mint(format!("fcstd:model:face#{tip_key}:1")).unwrap();
+    let tip_feature = FeatureId::mint("fcstd:design:feature#Tip").unwrap();
+    let red_app = AppearanceId::mint("fcstd:appearance:object#red").unwrap();
+    let tip_red_app = AppearanceId::mint("fcstd:appearance:object#tip-red").unwrap();
+    let blue_app = AppearanceId::mint("fcstd:appearance:object#blue").unwrap();
+
+    let scope_id =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:product_definition#doc").unwrap();
+    let payload_meta = crate::brep::ShapePayloadMeta {
+        id: "fcstd:native:shape-payload#Tip:Shape:Tip.brp".to_owned(),
+        property: "fcstd:native:property#Tip:Shape".to_owned(),
+        entry: "Tip.brp".to_owned(),
+        root_count: Some(1),
+    };
+    let run = |tip_face_color: &AppearanceId, second_body_face_color: &AppearanceId| {
+        let mut ir = CadIr::empty();
+        ir.model.appearances = vec![
+            Appearance::of_color(red_app.clone(), "FCStd ShapeColor", red),
+            Appearance::of_color(tip_red_app.clone(), "FCStd ShapeColor", red),
+            Appearance::of_color(blue_app.clone(), "FCStd ShapeColor", blue),
+        ];
+        ir.model.appearance_bindings = vec![
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#b-body").unwrap(),
+                AppearanceTarget::Body(body_id.clone()),
+                red_app.clone(),
+            ),
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#b-f1").unwrap(),
+                AppearanceTarget::Face(body_face1.clone()),
+                red_app.clone(),
+            ),
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#b-f2").unwrap(),
+                AppearanceTarget::Face(body_face2.clone()),
+                second_body_face_color.clone(),
+            ),
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#t-body").unwrap(),
+                AppearanceTarget::Body(tip_id.clone()),
+                tip_red_app.clone(),
+            ),
+            AppearanceBinding::new(
+                AppearanceBindingId::mint("fcstd:appearance:binding#t-face").unwrap(),
+                AppearanceTarget::Face(tip_face.clone()),
+                tip_face_color.clone(),
+            ),
+        ];
+        ir.design
+            .scopes
+            .push(cadmpeg_ir::design::scope::DesignScope::new(
+                scope_id.clone(),
+            ));
+        ir.design.scopes[0].current.push(CurrentState {
+            bodies: vec![body_id.clone()],
+            ..CurrentState::new(
+                Position::After(Member::Feature(tip_feature.clone())),
+                cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            )
+        });
+        let design = super::Design {
+            scope: scope_id.clone(),
+            bodies: vec![super::BodyStates {
+                members: vec![tip_feature.clone()],
+                current: Some(0),
+                tip: Some(0),
+            }],
+            member_of: [(tip_feature.clone(), (0, 0))].into_iter().collect(),
+            no_tool_body: super::HashSet::default(),
+            feature_of: [("fcstd:native:object#Tip".to_owned(), tip_feature.clone())]
+                .into_iter()
+                .collect(),
+        };
+        let payload = super::IntermediatePayload {
+            payload: &payload_meta,
+            owner: "fcstd:native:object#Tip",
+            property: "Shape",
+        };
+        let homes = [(tip_key.to_owned(), (super::Home::Native, &payload))]
+            .into_iter()
+            .collect();
+        let native = [tip_key.to_owned()].into_iter().collect();
+        let mut losses = Vec::new();
+        super::restate_references(
+            &mut ir,
+            &super::HashMap::default(),
+            &super::HashSet::default(),
+            &native,
+            Some(&design),
+            &homes,
+            &mut losses,
+        )
+        .unwrap();
+        assert_eq!(ir.model.appearance_bindings.len(), 3);
+        losses
+    };
+
+    // Matching uniform Body + Tip bindings produce no outside-geometry loss.
+    assert!(run(&tip_red_app, &red_app).is_empty());
+
+    // Differing Tip face color is still reported.
+    let differing = run(&blue_app, &red_app);
+    assert_eq!(differing.len(), 1);
+    assert!(differing[0].message.starts_with("1 appearance binding(s)"));
+
+    // Non-uniform Body face colors keep the Tip face binding reported.
+    let nonuniform = run(&tip_red_app, &blue_app);
+    assert_eq!(nonuniform.len(), 1);
+    assert!(nonuniform[0].message.starts_with("1 appearance binding(s)"));
 }

@@ -33,10 +33,13 @@
 #   site.
 #
 #   Each `[format.<id>]` block declares the published level and the `scored`
-#   rows that level covers. A fixture-backed read level or a recorded
-#   evaluation is a floor for its row, not a ceiling for the format: a value
-#   below the declared level does not contradict it. The renderer prints the
-#   declared level and prints each row's read cell verbatim.
+#   rows that level covers. Optional `inapplicable` (ascending ladder digits
+#   exempt under scoring rule 3) and `extras` (per-domain capabilities above
+#   what the cumulative level and synthesis rows establish) feed the root
+#   README summary tables. A fixture-backed read level or a recorded evaluation
+#   is a floor for its row, not a ceiling for the format: a value below the
+#   declared level does not contradict it. The renderer prints the declared
+#   level and prints each row's read cell verbatim.
 #
 # How the write cell is chosen. There are two write capabilities, and the
 # column never conflates them.
@@ -75,6 +78,7 @@
 
 [format.iges]
 level = 9
+inapplicable = [4, 6]
 scored = [
   "iges:4.0-fixed-ascii",
   "iges:5.0-fixed-ascii",
@@ -85,6 +89,8 @@ scored = [
 
 [format.step]
 level = 8
+inapplicable = [4, 6]
+extras = { write_geometry = "full" }
 scored = [
   "step:ap203-e1",
   "step:ap203-e2",
@@ -97,6 +103,7 @@ scored = [
 
 [format.rhino]
 level = 3
+extras = { read_design = "partial" }
 scored = [
   "rhino:archive-2",
   "rhino:archive-3",
@@ -109,14 +116,17 @@ scored = [
 
 [format.fcstd]
 level = 5
+extras = { write_design = "partial" }
 scored = ["fcstd:schema-4"]
 
 [format.f3d]
 level = 5
+extras = { write_design = "partial" }
 scored = ["f3d:manifest-3-2-0-0", "f3d:f3z-multi-document"]
 
 [format.catia]
 level = 3
+extras = { read_design = "partial" }
 scored = [
   "catia:standard-nested",
   "catia:fbb-only",
@@ -128,18 +138,22 @@ scored = [
 
 [format.creo]
 level = 1
+extras = { read_geometry = "partial", read_design = "partial" }
 scored = ["creo:depdb", "creo:nd", "creo:legacy-ascii"]
 
 [format.sldprt]
 level = 4
+extras = { write_design = "partial" }
 scored = ["sldprt:sw-version-pre-12000", "sldprt:sw-version-12000-plus"]
 
 [format.inventor]
 level = 3
+extras = { read_design = "partial" }
 scored = ["inventor:cfb3-rse31-meta8"]
 
 [format.nx]
 level = 3
+extras = { read_design = "partial" }
 scored = ["nx:splmsstr", "nx:legacy-cfb"]
 
 [format.alibre]
@@ -148,22 +162,27 @@ scored = ["alibre:cfb-acis-binary", "alibre:cfb-assembly"]
 
 [format.sat]
 level = 3
+inapplicable = [4, 6, 7]
 scored = ["sat:text"]
 
 [format.edrawings]
 level = 2
+inapplicable = [4, 6]
 scored = ["edrawings:hsf-19-10", "edrawings:hsf-18-00", "edrawings:hsf-19-00"]
 
 [format.pvz]
 level = 3
+inapplicable = [4, 6]
 scored = ["pvz:pvs-0301", "pvz:pvs-0302", "pvz:pvs-0303", "pvz:pvs-0304", "pvz:pvs-0305"]
 
 [format.usd]
 level = 2
+inapplicable = [4, 6]
 scored = ["usd:usda-1.0"]
 
 [format.solidcraft]
 level = 5
+extras = { write_geometry = "full", write_design = "partial" }
 scored = ["solidcraft:container-1-v57", "solidcraft:json-v57"]
 
 
@@ -532,15 +551,30 @@ in one artifact"""
 
 [[support]]
 dialect = "step:ap242-e3"
-read = "detected"
+read = "L3"
 write = "verified"
 reason = """
-no fixture declares this schema, so the read cell stays `detected`. The
-write cell is separate evidence: all four encode goldens freeze an
-`explicit_ap242_e3` arm writing
-`FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF
+`tests/fixtures/ap242_e3_solid.p21` declares
+`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }`
+with a closed manifold tetrahedral solid, units, and product definition;
+`tests/golden/decode/ap242_e3_solid.json` pins its decode at L3 with no
+`source.dialect-unverified` loss. No external evaluation is recorded in
+`docs/evaluations.toml` yet, so the read cell stays at L3. The write cell
+is separate evidence: all four encode goldens freeze an `explicit_ap242_e3`
+arm writing `FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF
 { 1 0 10303 442 4 1 4 }'))` with `ExportReport.target = step:ap242-e3`,
 from four different source rows"""
+
+[[support]]
+dialect = "step:ap242-e4"
+read = "detected"
+write = "none"
+reason = """
+a read-only row: `FILE_SCHEMA` object identifier `{ 1 0 10303 442 7 1 4 }`
+is recognized and decoded with the shared Part 21 reader grammar and AP242
+entity vocabulary (no `source.dialect-unverified` loss), while Edition
+4-specific entities remain named opaque records. No committed golden
+fixture, evaluation, or write target exists yet"""
 
 [[support]]
 dialect = "step:part28-xml"
@@ -554,23 +588,21 @@ returns UnsupportedDialect with that classified row"""
 
 [[support]]
 dialect = "step:ap242-bo-model-xml"
-read = "refused"
+read = "detected"
 write = "none"
-refusal = "alternate-encoding-no-grammar"
 reason = """
-`step:ap242-bo-model-xml` is recognized from its BO-Model namespace and root,
-but the codec implements no BO-Model graph grammar; `refuse_alternate_encoding`
-returns UnsupportedDialect with that classified row"""
+`step:ap242-bo-model-xml` decodes header metadata, product definitions,
+assembly occurrences, placements, and external part references (no golden
+snapshot yet)"""
 
 [[support]]
 dialect = "step:ap242-domain-model-xml"
-read = "refused"
+read = "detected"
 write = "none"
-refusal = "alternate-encoding-no-grammar"
 reason = """
-`step:ap242-domain-model-xml` is recognized from its Domain Model namespace and
-root, but the codec implements no Domain Model graph grammar;
-`refuse_alternate_encoding` returns UnsupportedDialect with that classified row"""
+`step:ap242-domain-model-xml` decodes header metadata, product definitions,
+assembly occurrences, placements, and external part references (no golden
+snapshot yet)"""
 
 [[support]]
 dialect = "step:part26-hdf5"
@@ -1338,6 +1370,7 @@ returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.ironcad]
 level = 3
+extras = { read_design = "partial" }
 scored = ["ironcad:cfb"]
 
 [[support]]
@@ -1496,6 +1529,8 @@ residual path; each charges solidcraft/source.dialect-unverified"""
 
 [format.xt]
 level = 0
+inapplicable = [4, 6, 7]
+extras = { read_geometry = "partial" }
 scored = ["xt:transmit-binary"]
 
 [[support]]
@@ -1553,6 +1588,7 @@ returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.vwx]
 level = 2
+extras = { read_design = "partial" }
 scored = ["vwx:document"]
 
 [[support]]
@@ -1703,6 +1739,8 @@ returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.jt]
 level = 1
+inapplicable = [4, 6]
+extras = { read_geometry = "partial" }
 scored = ["jt:v9"]
 
 [[support]]
@@ -1926,4 +1964,425 @@ write = "none"
 refusal = "no-framing-grammar"
 reason = """
 `dgn:unknown` means no Bentley MicroStation DGN V7 or V8 identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# catiav4
+# --------------------------------------------------------------------------
+
+[format.catiav4]
+level = 0
+scored = ["catiav4:model"]
+
+[[support]]
+dialect = "catiav4:model"
+read = "detected"
+write = "none"
+reason = "Content detection, 80-byte-framed chunk validation, EBCDIC CP037 header metadata, control-header word counts and summary counts, bounded data-stream element inventory, *BASIC release metadata, DATAMARK capability tags, trailer tags, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "catiav4:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`catiav4:unknown` means no CATIA V4 80-byte-framed model header matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# wire
+# --------------------------------------------------------------------------
+
+[format.wire]
+level = 0
+scored = [
+  "wire:poweranimator-7",
+  "wire:studio-8.5",
+  "wire:poweranimator-9.0",
+  "wire:studio-9.0",
+]
+
+[[support]]
+dialect = "wire:poweranimator-7"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1916 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:studio-8.5"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1170 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:poweranimator-9.0"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1171 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:studio-9.0"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1175 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = """
+`wire:unknown` matches an `Alias PowerAnimator` or `Alias Studio` banner at
+offset 0x0C with `0x00`/`0x20` padding through 0x24 and an ASCII digit/dot
+version prefix outside the four published PRONOM signatures; decode charges
+`wire/source.dialect-unverified`"""
+
+# --------------------------------------------------------------------------
+# scdoc
+# --------------------------------------------------------------------------
+
+[format.scdoc]
+level = 0
+scored = [
+  "scdoc:acis",
+  "scdoc:parasolid",
+  "scdoc:dsco",
+  "scdoc:generic",
+]
+
+[[support]]
+dialect = "scdoc:acis"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata and entity-count extraction, ACIS .sab and facets.bin header probes, thumbnail probe, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:parasolid"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata and entity-count extraction, Parasolid .x_b header and SCH_* token probing, thumbnail probe, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:dsco"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, Discovery metadata extraction, Parasolid .x_b and facets.bin header probes, thumbnail probe, and explicit pending losses including simulation payloads. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:generic"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata extraction, and explicit pending losses for SpaceClaim packages without recognized geometry kernel streams. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`scdoc:unknown` means no SpaceClaim/Discovery OPC package carrying
+`SpaceClaim/document.xml` matched. Detection returns Confidence::No and the
+forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# dxf
+# --------------------------------------------------------------------------
+
+[format.dxf]
+level = 0
+scored = [
+  "dxf:ac1006",
+  "dxf:ac1009",
+  "dxf:ac1012",
+  "dxf:ac1014",
+  "dxf:ac1015",
+  "dxf:ac1018",
+  "dxf:ac1021",
+  "dxf:ac1024",
+  "dxf:ac1027",
+  "dxf:ac1032",
+  "dxf:unversioned",
+]
+
+[[support]]
+dialect = "dxf:ac1006"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1009"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 1-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1012"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1014"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1015"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1018"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1021"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1024"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1027"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, ACDSDATA binary SAB inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1032"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, ACDSDATA binary SAB inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:unversioned"
+read = "detected"
+write = "none"
+reason = "Content detection for structurally valid headerless or unrecognized-version ASCII and binary DXF drawings, section and entity inventory, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dxf:unknown` means no ASCII or binary AutoCAD DXF framing matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# pln
+# --------------------------------------------------------------------------
+
+[format.pln]
+level = 0
+scored = [
+  "pln:rof-fdb-v2",
+  "pln:legacy",
+]
+
+[[support]]
+dialect = "pln:rof-fdb-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, 32-byte ROF FDB header parsing, 16-byte-aligned BL block and multi-chunk QuickLZ 1.5.0 level-1 ZBLK container traversal, embedded PNG and preview-cache JPEG inventory, and explicit pending database losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "pln:legacy"
+read = "detected"
+write = "none"
+reason = "Content detection for legacy MM/mm/WW ArchiCAD headers with explicit pending decode losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "pln:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`pln:unknown` means no Graphisoft ArchiCAD PLN/PLA header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# slvs
+# --------------------------------------------------------------------------
+
+[format.slvs]
+level = 0
+scored = ["slvs:rev-a"]
+
+[[support]]
+dialect = "slvs:rev-a"
+read = "detected"
+write = "none"
+reason = "Content detection for SolveSpaceREVa, bounded Group/Param/Request/Entity/Constraint/Style/Surface/Curve record framing, metadata and external link asset extraction, analytic line/circle/arc entity curve validation in millimeters, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "slvs:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`slvs:unknown` means no SolveSpaceREVa header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+[format.ifc]
+level = 0
+scored = [
+  "ifc:ifc2x3",
+  "ifc:ifc4",
+  "ifc:ifc4x1",
+  "ifc:ifc4x2",
+  "ifc:ifc4x3",
+]
+
+[[support]]
+dialect = "ifc:ifc2x3"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC2X3. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x1"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X1. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x2"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X2. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x3"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X3. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifcxml"
+read = "refused"
+write = "none"
+refusal = "alternate-encoding-no-grammar"
+reason = "`ifc:ifcxml` is refused before decoding in `cadmpeg-codec-ifc` (`dialect::refuse_ifcxml`) because XML serialization has no reader grammar."
+
+[[support]]
+dialect = "ifc:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`ifc:unknown` admits IFC Part 21 exchanges with an unrecognized or missing `FILE_SCHEMA` using the `ifc:ifc4x3` Part 21 grammar and reports `ifc/schema.unknown`."
+# cgr
+# --------------------------------------------------------------------------
+
+[format.cgr]
+level = 0
+scored = [
+  "cgr:v5-cfv2",
+  "cgr:v5-cfv2-nested",
+  "cgr:v5-cfv2-bagrep",
+]
+
+[[support]]
+dialect = "cgr:v5-cfv2"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, CATPropertySets and CATPreview metadata extraction, FINJPL storage properties, opaque SceneGraph signature/zlib inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:v5-cfv2-nested"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, nested V5_CFV2 SceneGraph store inventory, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:v5-cfv2-bagrep"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, bounded A3 FF BagRep/3DRep scene-tree walk, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "A V5_CFV2 input whose outer directory is truncated, unreadable, or lacks a standalone CGR layout is recovered under cgr:unknown with explicit directory and noncanonical losses when opened with forced codec selection."
+
+# --------------------------------------------------------------------------
+# brep
+# --------------------------------------------------------------------------
+
+[format.brep]
+level = 3
+inapplicable = [4, 6, 7]
+scored = [
+  "brep:text-v1",
+  "brep:text-v2",
+  "brep:text-v3",
+  "brep:binary-v1",
+  "brep:binary-v2",
+  "brep:binary-v3",
+  "brep:binary-v4",
+]
+
+[[support]]
+dialect = "brep:text-v1"
+read = "detected"
+write = "none"
+reason = "Content detection, text V1 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:text-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, text V2 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:text-v3"
+read = "detected"
+write = "emitted"
+reason = "Content detection, text V3 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the read column remains detected. Text V3 files are written with every shown placed body through the FCStd shape writer."
+
+[[support]]
+dialect = "brep:binary-v1"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V1 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V2 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v3"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V3 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v4"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V4 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`brep:unknown` means no Open CASCADE BRep text V1..V3 or binary V1..V4 header matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""

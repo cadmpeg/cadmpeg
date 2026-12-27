@@ -47,11 +47,6 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
 
     let make_eval =
         |id: EvaluationId, of: Evaluated, base: StateBase, face: Option<FaceId>| Evaluation {
-            id,
-            scope: scope_def.clone(),
-            of,
-            configuration: None,
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base,
                 delta: StateDelta {
@@ -62,7 +57,7 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(id, scope_def.clone(), of, EvaluationStatus::Current)
         };
 
     ir.design.evaluations.push(make_eval(
@@ -112,6 +107,7 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
         &ir.design.evaluations,
         &scope_def,
         meta,
+        &cadmpeg_core::decode::ResourceLimits::default(),
     )
     .unwrap();
 
@@ -135,4 +131,22 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
             .contains_key(&(PosKey::of(&deep_pos), None)),
         "chain deeper than max_state_chain_depth must not resolve"
     );
+
+    let meta = ScopeMeta::collect(&ir, &scope_def).unwrap();
+    let raised = cadmpeg_core::decode::ResourceLimits {
+        max_state_chain_depth: limit + 1,
+        ..cadmpeg_core::decode::ResourceLimits::default()
+    };
+    let states = ScopeStates::build(
+        &base,
+        &ir.design.scopes,
+        &ir.design.evaluations,
+        &scope_def,
+        meta,
+        &raised,
+    )
+    .unwrap();
+    assert!(states
+        .evaluations
+        .contains_key(&(PosKey::of(&deep_pos), None)));
 }

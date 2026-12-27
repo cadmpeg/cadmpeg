@@ -48,11 +48,9 @@ fn reverse_normal_body_case(
             source_settings: BTreeMap::new(),
         }
     } else {
-        FeatureOperation::ReverseBodies(Box::new(cadmpeg_ir::design::ops::body::ReverseBodies {
-            bodies,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::ReverseBodies(Box::new(
+            cadmpeg_ir::design::ops::body::ReverseBodies::new(bodies),
+        ))
     };
     let reverse = feature("f3d:model:feature#reverse", Some(&scope.id), operation);
     let mut topology = Topology::default();

@@ -10,13 +10,13 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
 use crate::wire::bytes::{allocation_reference, compact_int, AllocationReference};
-use crate::wire::records::ConsolidatedFamily;
 
 use super::super::rolling_ball_patch::fit_edge_with_error;
 use super::near;
 
 const DIRECTRIX_FIT_MM: f64 = 0.00015;
 const TANGENT_STEP: f64 = 0.001;
+const TANGENT_DOMAIN_PART: f64 = 0.001;
 const BOUND_AGREEMENT: f64 = 1.0e-9;
 
 pub(super) struct Extrusion {
@@ -126,12 +126,13 @@ impl Extrusion {
             return None;
         }
         let axis = *self.direction.as_raw();
+        let step = TANGENT_STEP.min((domain[1] - domain[0]) * TANGENT_DOMAIN_PART);
         let curve = fit_edge_with_error(
             self.bounds[0],
             |t| {
                 let t = offset.source_parameter(t).clamp(domain[0], domain[1]);
-                let a = point((t - TANGENT_STEP).max(domain[0]))?;
-                let b = point((t + TANGENT_STEP).min(domain[1]))?;
+                let a = point((t - step).max(domain[0]))?;
+                let b = point((t + step).min(domain[1]))?;
                 let unit =
                     UnitVector3::normalized_by_largest_component(b.vector_from(a).cross(axis))?;
                 let p = point(t)?.translated(*unit.as_raw(), offset.distance);
@@ -199,19 +200,11 @@ pub(super) fn identity_source(bytes: &[u8], from: [f64; 2]) -> Option<[Allocatio
     else {
         return None;
     };
-    if scale.get() != 1.0
-        || offset.get() != 0.0
-        || range.lower() > from[0]
-        || range.upper() < from[1]
-    {
-        return None;
-    }
-    Some(
-        [map.target_operand, map.source_operand].map(|operand| AllocationReference {
-            value: operand.value,
-            encoding: operand.encoding,
-        }),
-    )
+    (scale.get() == 1.0
+        && offset.get() == 0.0
+        && range.lower() <= from[0]
+        && range.upper() >= from[1])
+        .then_some([map.target_operand, map.source_operand])
 }
 
 fn direction(view: &mut View<'_>) -> Option<UnitVector3> {
@@ -287,7 +280,6 @@ impl DirectExtrusion {
     }
 
     pub(super) fn wrapper_curve_ref(
-        family: ConsolidatedFamily,
         bytes: &[u8],
     ) -> Option<(AllocationReference, Option<[f64; 2]>)> {
         if let Some((pcurve, range)) = Self::wrapper_curve(bytes) {
@@ -315,19 +307,12 @@ impl DirectExtrusion {
                 }
             }
             0x82 => {
-                let map = match family {
-                    ConsolidatedFamily::A => class25::parse_a(bytes)?,
-                    ConsolidatedFamily::B => class25::parse(bytes)?,
-                };
-                let target = AllocationReference {
-                    value: map.target_operand.value,
-                    encoding: map.target_operand.encoding,
-                };
+                let map = class25::parse(bytes)?;
                 let range = match map.source {
                     Class25SourceRelation::Affine { .. } => Some(map.target_range.endpoints()),
                     Class25SourceRelation::Sampled { .. } | Class25SourceRelation::Absent => None,
                 };
-                Some((target, range))
+                Some((map.target_operand, range))
             }
             _ => None,
         }

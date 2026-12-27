@@ -189,57 +189,38 @@ impl KernelHeader {
     }
 }
 
-pub(crate) struct HeaderRegion {
-    pub(crate) strings: [Option<String>; 3],
+pub(crate) struct HeaderRegion<'a> {
+    pub(crate) strings: [Option<&'a [u8]>; 3],
     pub(crate) doubles: [Option<f64>; 3],
+    pub(crate) end: usize,
 }
 
-pub(crate) fn read_string_region(bytes: &[u8], start: usize) -> HeaderRegion {
-    let mut cur = start;
-    let mut strings = [None, None, None];
-    for slot in &mut strings {
-        match read_u8_string_span(bytes, cur) {
-            Some((value, next)) => {
-                if let Ok(value) = std::str::from_utf8(value) {
-                    *slot = Some(value.to_owned());
-                }
-                cur = next;
-            }
-            None => break,
-        }
+impl HeaderRegion<'_> {
+    /// The product strings that are UTF-8.
+    pub(crate) fn text(&self) -> [Option<String>; 3] {
+        self.strings
+            .map(|value| Some(std::str::from_utf8(value?).ok()?.to_owned()))
     }
-    let mut doubles = [None, None, None];
-    for slot in &mut doubles {
-        match read_tagged_f64(bytes, cur) {
-            Some((value, next)) => {
-                *slot = Some(value);
-                cur = next;
-            }
-            None => break,
-        }
-    }
-    HeaderRegion { strings, doubles }
 }
 
-pub(crate) fn scan_string_region(bytes: &[u8], start: usize) -> (usize, usize, usize) {
-    let mut cur = start;
-    let mut strings = 0;
-    while strings < 3 {
-        let Some((_, next)) = read_u8_string_span(bytes, cur) else {
-            break;
-        };
-        strings += 1;
-        cur = next;
+/// Walk the three tagged strings and the three tagged doubles from `start`.
+pub(crate) fn read_string_region(bytes: &[u8], start: usize) -> HeaderRegion<'_> {
+    let mut end = start;
+    let strings = tagged_run(&mut end, |at| read_u8_string_span(bytes, at));
+    let doubles = tagged_run(&mut end, |at| read_tagged_f64(bytes, at));
+    HeaderRegion {
+        strings,
+        doubles,
+        end,
     }
-    let mut doubles = 0;
-    while doubles < 3 {
-        let Some((_, next)) = read_tagged_f64(bytes, cur) else {
-            break;
-        };
-        doubles += 1;
-        cur = next;
-    }
-    (strings, doubles, cur)
+}
+
+fn tagged_run<T>(at: &mut usize, read: impl Fn(usize) -> Option<(T, usize)>) -> [Option<T>; 3] {
+    [(); 3].map(|()| {
+        let (value, next) = read(*at)?;
+        *at = next;
+        Some(value)
+    })
 }
 
 fn read_u8_string_span(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {

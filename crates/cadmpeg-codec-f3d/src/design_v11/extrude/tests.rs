@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure};
-use cadmpeg_ir::design::selection::{PickTarget, Picks, Selection, SetSelection, Witness};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, Selection, SetSelection, Witness};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
@@ -232,38 +232,22 @@ fn over_face_at(z: f64, form: Form, normal: Vector3, reversed: bool) -> Document
 pub(in crate::design_v11) fn add_sketch(document: &mut Document) -> SketchId {
     let placement = &document.records.design_sketch_placements[0];
     let sketch = crate::record_ids::neutral_sketch_id(placement);
-    document.sketches.records = vec![Sketch {
-        loops: Vec::new(),
-        id: sketch.clone(),
-        owner: document.id(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
-    document.sketches.entities = vec![SketchEntity {
-        id: SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
-        sketch: sketch.clone(),
-        definition: EntityDefinition::Defined {
+    document.sketches.records = vec![Sketch::new(
+        sketch.clone(),
+        document.id(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    )];
+    document.sketches.entities = vec![SketchEntity::new(
+        SketchEntityId::mint("f3d:model:sketch-entity#rim").unwrap(),
+        sketch.clone(),
+        EntityDefinition::Defined {
             form: Box::new(EntityForm::Native(cadmpeg_core::nonblank_literal!(
                 "f3d:rim"
             ))),
             solved: None,
         },
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }];
+    )];
     sketch
 }
 
@@ -716,9 +700,9 @@ fn the_taper_of_added_material_is_its_negated_angle() {
     assert!(stated.complete());
     let draft = ExtrudeDraft {
         end: Some(negated(1)),
-        start: None,
         neutral: Some(DraftNeutral::Origin),
         holes: Some(HoleDraft::WithRegion),
+        ..ExtrudeDraft::new()
     };
     assert_eq!(extrude(&stated).draft, Some(draft.clone()));
     let stated = one(to(DesignExtrudeExtent::SymmetricDistance));
@@ -1569,30 +1553,16 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
     let FeatureOperation::Extrude(extrude) = &mut operation else {
         panic!("extrude")
     };
-    extrude.profile =
-        crate::design_v11::selections::selection(vec![crate::design_v11::selections::picked(
-            PickTarget::Sketch(sketch_id.clone()),
-        )])
-        .unwrap();
+    extrude.profile = crate::design_v11::selections::selection(vec![Picked::new(
+        PickTarget::Sketch(sketch_id.clone()),
+    )])
+    .unwrap();
     let id = FeatureId::mint("f3d:member.f3d@model:feature#extrude").unwrap();
     let container = ContainerId::mint("f3d:member.f3d@design:container#timeline").unwrap();
     let mut projected = timeline::Projected::default();
-    projected.features.push(Feature {
-        id: id.clone(),
-        name: None,
-        suppressed: None,
-        unstated: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
+    projected
+        .features
+        .push(Feature::new(id.clone(), FeatureDefinition::new(operation)));
     projected.containers.push(Container::Ordered {
         id: container.clone(),
         name: None,
@@ -1630,21 +1600,12 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         }))
         .unwrap(),
     );
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: sketch_id,
-        owner: owners[0].id.clone(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+    ir.design.sketches.push(Sketch::new(
+        sketch_id,
+        owners[0].id.clone(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     ir.design.features = projected.features;
     ir.design.containers = projected.containers;
     let mut detached = ir.clone();
@@ -1660,7 +1621,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         members: BTreeSet::from([owner]),
     });
     detached.design.scopes[0].roots.push(group);
-    let report = cadmpeg_ir::validate::validate_neutral(&detached).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&detached).unwrap();
     assert!(
         report.findings.iter().any(|finding| finding
             .message
@@ -1668,7 +1629,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         "{:?}",
         report.findings
     );
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report.findings.iter().any(|finding| finding
             .message

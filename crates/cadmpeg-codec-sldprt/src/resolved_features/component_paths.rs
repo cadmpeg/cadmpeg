@@ -5,9 +5,10 @@ use super::scalars::FeatureObjects;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Role};
 use crate::layout::component_edge_type_signature as signature;
+use crate::records::is_dissected_profile_feature;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane};
+use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{HashMap, HashSet};
 
 fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
@@ -27,7 +28,7 @@ pub(super) fn same_component_path_semantics(
         })
 }
 
-pub(super) fn component_path_features(
+pub(crate) fn component_path_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
 ) -> Vec<String> {
@@ -71,7 +72,7 @@ pub(super) fn component_feature_precedes(
     }
 }
 
-pub(super) fn component_path_input_features(
+pub(crate) fn component_path_input_features(
     components: &[FeatureInputComponentPathEntry],
     features: &FeatureIndex<'_>,
     consumer_ref: &str,
@@ -96,16 +97,11 @@ pub(super) fn component_path_input_features(
     producers
 }
 
-pub(crate) fn surface_selection_producer_features(
-    components: &[FeatureInputComponentPathEntry],
-    terminal_feature_ref: Option<&str>,
-    features: &FeatureIndex<'_>,
-) -> Vec<String> {
-    let mut producers = component_path_features(components, features);
-    if let Some(terminal) = terminal_feature_ref {
-        if !producers.iter().any(|producer| producer == terminal) {
-            producers.push(terminal.to_owned());
-        }
+/// `producers` with the feature `named` that the selection names besides its
+/// path.
+pub(crate) fn with_named_producer(mut producers: Vec<String>, named: Option<&str>) -> Vec<String> {
+    if let Some(named) = named.filter(|named| producers.iter().all(|producer| producer != named)) {
+        producers.push(named.to_owned());
     }
     producers
 }
@@ -379,7 +375,7 @@ pub(crate) fn sketch_block_hosts<'a>(
                 if !listed
                     && objects
                         .get(end)
-                        .and_then(|(_, feature)| crate::classification::classify(feature))
+                        .and_then(|(_, feature)| crate::records::classify(feature))
                         != Some(crate::classification::FeatureClass::Extrude)
                     || objects
                         .get(index + 1)
@@ -440,15 +436,6 @@ pub(crate) fn sketch_block_hosts<'a>(
         .collect()
 }
 
-pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
-    feature.properties.get("Description") == Some(&feature.name)
-        && feature
-            .name
-            .rsplit_once('<')
-            .and_then(|(_, suffix)| suffix.strip_suffix('>'))
-            .is_some_and(is_decimal_digits)
-}
-
 pub(crate) fn project_dissected_sketches(
     nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
@@ -467,14 +454,11 @@ pub(crate) fn project_dissected_sketches(
         {
             continue;
         }
-        let mut owners = node
+        let owners = node
             .references
             .iter()
             .filter(|reference| planar.contains(*reference));
-        let Some(owner) = owners.next() else {
-            continue;
-        };
-        if owners.all(|other| other == owner) {
+        if let Some(owner) = unanimous(owners) {
             node.role = Role::Dissected(owner.clone());
         }
     }

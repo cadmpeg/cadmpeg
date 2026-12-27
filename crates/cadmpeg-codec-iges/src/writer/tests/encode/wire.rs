@@ -43,22 +43,18 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
             ir.geometry
                 .points
                 .push(Point::new(point.clone(), position, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vertices[index].clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertices[index].clone(), point));
         }
         let edge = EdgeId::mint("test:model:edge#child").unwrap();
         ir.geometry.shells[0].add_wire_edge(edge.clone());
         ir.geometry.edges.push(Edge {
-            id: edge,
-            carrier: EdgeCarrier::new(Some(curve_id), Some(range)).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertices[0].clone(),
                 vertices[1].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(edge, EdgeCarrier::new(Some(curve_id), Some(range)).unwrap())
         });
     }
     let second_start = decoded
@@ -109,8 +105,8 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
 #[test]
 fn encode_drops_a_reversed_composite_with_shared_wire_vertex() {
     let decoded = reversed_composite_with_shared_vertex();
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None).unwrap();
     assert_charged(&plan, "iges/writer.body-omitted");
@@ -180,8 +176,8 @@ fn encode_reverses_a_composite_constituent_as_a_directed_type_102_child() {
             same_float(origin.x, 2.0) && same_float(direction.x, -1.0)
         })
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -196,7 +192,8 @@ fn synthesized_wire_refuses_shared_vertex_identity() {
     ir.geometry
         .edges
         .sort_by(|left, right| left.id.cmp(&right.id));
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     assert_eq!(
         ir.geometry.edges[0].ends.as_ref().unwrap().start,
@@ -221,7 +218,8 @@ fn a_named_wire_body_is_written_as_its_curves() {
     let decoded = decode(line_file(0));
     let mut ir = decoded.ir().clone();
     ir.geometry.bodies[0].name = Some("Owned wire".into());
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
@@ -510,7 +508,7 @@ fn a_constructed_curve_of_a_wire_body_is_written_in_its_solved_form_with_a_loss(
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
     assert!(generated.losses.iter().any(|loss| {
         loss.code == IgesLossCode::ProceduralReduced.kind()
-            && loss.message.starts_with("1 procedural curve definition(s)")
+            && loss.message.contains("test:model:construction#wire")
     }));
     assert_eq!(
         loose_segments(decode(generated.bytes).ir()),
@@ -539,11 +537,10 @@ fn a_curve_that_a_construction_names_is_written_only_as_its_trimmed_copy() {
     let plane = PlaneSurface::try_new(Point3::new(1.0, 2.0, 3.0), Vector3::new(0.8, -0.6, 0.0), up)
         .expect("a plane");
     let surface = SurfaceId::mint("test:model:surface#swept").expect("valid identity");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+    ));
     let extrusion = ExtrusionSurfaceConstruction::try_new(directrix, None, up, None, None)
         .expect("an extrusion");
     ir.geometry
@@ -689,11 +686,9 @@ fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
             ir.geometry
                 .points
                 .push(Point::new(point.clone(), position, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
             vertex
         })
         .collect::<Vec<_>>();
@@ -708,13 +703,14 @@ fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
     {
         let id = EdgeId::mint(format!("test:model:edge#wire-{ordinal}")).expect("an id");
         ir.geometry.edges.push(Edge {
-            id: id.clone(),
-            carrier: EdgeCarrier::new(carrier.map(|_| curve.clone()), carrier).expect("a carrier"),
             ends: Some(EdgeEnds::new(
                 vertices[start].clone(),
                 vertices[end].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id.clone(),
+                EdgeCarrier::new(carrier.map(|_| curve.clone()), carrier).expect("a carrier"),
+            )
         });
         edges.push(id);
     }

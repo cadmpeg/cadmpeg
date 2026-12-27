@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::limit_vertices;
 use super::{read, DatumInputName, DatumInputPick, DatumInputRecords, DatumLocus};
-use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
+use crate::container::ContainerScan;
+use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::test_support::indexed_header;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_f3d_native::bytes::reference_fields::{read_reference_fields, ReadField};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
+use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -14,9 +18,11 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisReferenceRun, DesignWorkAxisCandidate, DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::identity::{Located, RecordedValue, ReferenceRun};
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
@@ -25,6 +31,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use std::collections::HashMap;
 use std::io::{Cursor, Write};
 
 const FOLDER: &str = "FusionAssetName[Active]/FusionDesignSegmentType1";
@@ -130,9 +137,21 @@ fn read_scope(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
     sketch_points: &[SketchPoint],
-    (bytes, record_at, name_at): (&[u8], usize, usize),
+    selected: (&[u8], usize, usize),
     kind: ConstructionRecipeKind,
 ) -> Vec<DatumInputPick> {
+    let held = (groups, sketch_points);
+    with_records(held, selected, kind, |ctx, scan, records| {
+        read(ctx, scan, std::slice::from_ref(scope), records).unwrap()
+    })
+}
+
+fn with_records<T>(
+    (groups, sketch_points): (&[DesignConstructionOperandGroup], &[SketchPoint]),
+    (bytes, record_at, name_at): (&[u8], usize, usize),
+    kind: ConstructionRecipeKind,
+    read: impl FnOnce(&DecodeContext<'_>, &ContainerScan<'_>, DatumInputRecords<'_>) -> T,
+) -> T {
     let bulk = format!("{FOLDER}/BulkStream.dat");
     let stream = cadmpeg_f3d_native::ids::native_scope(&bulk);
     let meta = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/MetaStream.dat"));
@@ -173,7 +192,6 @@ fn read_scope(
         read(
             &ctx,
             scan,
-            std::slice::from_ref(scope),
             DatumInputRecords {
                 headers: std::slice::from_ref(&header),
                 groups,
@@ -182,7 +200,6 @@ fn read_scope(
                 types: &types,
             },
         )
-        .unwrap()
     })
 }
 
@@ -328,4 +345,66 @@ fn a_sketch_point_limits_an_extrude() {
         pick.name,
         DatumInputName::SketchPoint(format!("{stream}:{ID}"))
     );
+}
+
+#[test]
+fn a_vertex_recipe_of_a_placed_group_gives_its_names() {
+    let stream = cadmpeg_f3d_native::ids::native_scope(&format!("{FOLDER}/BulkStream.dat"));
+    let id = format!("{stream}:operand-group#43");
+    let group: DesignConstructionOperandGroup = cadmpeg_core::serde_erase::json::from_value(
+        crate::test_support::history::operand_group_wire(&id, 1, &[SELECTION]),
+    )
+    .unwrap();
+    let place = || LimitPlace {
+        context: "11111111-1111-1111-1111-111111111111"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        place: DesignOccurrencePlace {
+            keys: Vec::new(),
+            placement: SketchPlacementMatrix::IDENTITY,
+        },
+    };
+    let places = LimitPlaces {
+        own: place(),
+        target: place(),
+    };
+    let placed = HashMap::from([(id.clone(), places)]);
+    for (name, program, kind, limits, names) in [
+        (
+            &b"vertex_recipe_data"[..],
+            &[-1, 1, 0, -1][..],
+            ConstructionRecipeKind::Vertex,
+            &placed,
+            &[("2", 301)][..],
+        ),
+        (
+            b"vertex_recipe_data",
+            &[-1, 1, 0, -1],
+            ConstructionRecipeKind::Vertex,
+            &HashMap::new(),
+            &[],
+        ),
+        (
+            b"bounded_face_recipe_data",
+            &[0, -1],
+            ConstructionRecipeKind::BoundedFace,
+            &placed,
+            &[],
+        ),
+    ] {
+        let (bytes, record_at, name_at) = selection(name, program);
+        let held = (std::slice::from_ref(&group), &[][..]);
+        let selected = (bytes.as_slice(), record_at, name_at);
+        let found = with_records(held, selected, kind, |ctx, scan, records| {
+            limit_vertices(ctx, scan, limits, records).unwrap()
+        });
+        let read = found
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|name| (name.token.as_str(), name.design_reference))
+            .collect::<Vec<_>>();
+        assert_eq!(read, names);
+    }
 }

@@ -132,7 +132,7 @@ fn a_route_that_refuses_and_falls_through_states_both_notes_in_the_report() {
     const ROUTES: &[crate::families::Route] = &[crate::families::Route {
         name: "the test route",
         applicable: |_| true,
-        decode: |_ctx, _scan, refusal| {
+        decode: |_ctx, _scan, _, refusal| {
             let lanes = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -266,7 +266,7 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
         &crate::test_support::test_b2::b2_line_profile_stream(),
     );
     crate::test_support::with_service_context(|ctx| {
-        let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+        let scan = crate::families::scan::FamilyScan::read(ctx, bytes).expect("complete container");
         let fallback = crate::families::try_decode_wire_fallback(
             ctx,
             &scan,
@@ -338,7 +338,7 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
         let mut merged = output.ir;
         cadmpeg_ir::examples::add_document_root(&mut merged);
         merged.finalize();
-        let validation = cadmpeg_ir::validate_neutral(&merged).expect("validate");
+        let validation = cadmpeg_check::validate::validate_neutral(&merged).expect("validate");
         assert!(validation.is_ok(), "{:?}", validation.findings);
     });
 }

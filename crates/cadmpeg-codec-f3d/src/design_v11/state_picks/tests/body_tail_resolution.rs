@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::body::ReverseBodies;
-use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{Boolean, SolidOutput, Targets};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::document::CadIr;
@@ -174,26 +174,16 @@ fn history_only_head_consumed_rejects_wrong_blob_and_disagreement() {
 
 /// A join `Extrude` that takes its targets from the operand record 21.
 fn join_of_record_21() -> FeatureOperation {
-    FeatureOperation::Extrude(Box::new(cadmpeg_ir::design::ops::swept::Extrude {
-        profile: crate::design_v11::selections::unread(),
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
+    FeatureOperation::Extrude(Box::new(cadmpeg_ir::design::ops::swept::Extrude::new(
+        crate::design_v11::selections::unread(),
+        SolidOutput {
             boolean: Some(Boolean::Apply {
                 op: cadmpeg_ir::design::options::BooleanOp::Join,
                 targets: Some(Targets::Selected(crate::design_v11::read::record(21))),
             }),
+            ..SolidOutput::new()
         },
-        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-    }))
+    )))
 }
 
 /// The bodies of the target pick of the last feature, a join `Extrude`.
@@ -380,6 +370,7 @@ fn the_recipe_of_an_operand_with_several_browser_nodes_names_no_sole_body() {
         operand.component_body = other_component.then(|| DesignComponentBody {
             brep_source: "a.smbh".to_owned(),
             slot: 5,
+            named_by_node: false,
         });
         records.design_body_recipe_operands.push(operand);
         let scope_histories = scopes
@@ -464,11 +455,9 @@ fn a_browser_node_confirms_one_of_two_disputed_bodies() {
             feature(
                 crate::record_ids::neutral_feature_id(&consumer).as_str(),
                 Some(&consumer.id),
-                FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
-                    bodies: crate::design_v11::read::record(21),
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                })),
+                FeatureOperation::ReverseBodies(Box::new(ReverseBodies::new(
+                    crate::design_v11::read::record(21),
+                ))),
             ),
         ];
         let (mut ir, scope_def) = base_ir(
@@ -572,12 +561,9 @@ fn standard_combine_falls_back_to_body_reference_tails() {
     ];
     let operation = FeatureOperation::Combine(Box::new(cadmpeg_ir::design::ops::body::Combine {
         target: Some(crate::design_v11::read::record(41)),
-        tools: crate::design_v11::read::record(42),
         op: Some(cadmpeg_ir::design::options::BooleanOp::Join),
         tools_after: Some(cadmpeg_ir::design::ops::shared::ToolDisposition::Consumed),
-        new_component: None,
-        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+        ..cadmpeg_ir::design::ops::body::Combine::new(crate::design_v11::read::record(42))
     }));
     let creator_id = crate::record_ids::neutral_feature_id(&creator);
     let features = vec![

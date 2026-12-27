@@ -893,3 +893,84 @@ fn a_dimension_with_an_angle_is_an_angular_size() {
     assert_eq!(exchange.entities("ANGULAR_SIZE").count(), 1);
     assert_eq!(exchange.entities("DIMENSIONAL_SIZE").count(), 0);
 }
+
+#[test]
+fn geometry_known_by_name_only_is_charged_wherever_it_is_named() {
+    let projection = |boundary: Value, end: Value| {
+        let projection =
+            cadmpeg_core::json!({"boundaries": [boundary], "end": [end], "length": 2.0});
+        let form = cadmpeg_core::json!({"kind": "cylindrical_or_circular"});
+        let zones = cadmpeg_core::json!([{"form": form, "projections": [projection]}]);
+        let members = cadmpeg_core::json!({"zones": zones});
+        super::semantics::tolerance("subject", &["top"], "position", &members)
+    };
+    let path = cadmpeg_core::json!({
+        "dimension": {"kind": "curve_length", "path": [named("Edge7")]},
+    });
+    let region = |basis: Value| {
+        let members = cadmpeg_core::json!({"form": {"kind": "area"}, "basis": basis});
+        datum_target("subject", &faces(&["top"]), &members)
+    };
+    let name = "only its name states";
+    for (row, what) in [
+        (projection(face("left"), face("bottom")), None),
+        (projection(named("Face7"), face("bottom")), Some(name)),
+        (projection(face("left"), named("Face7")), Some(name)),
+        (dimension("subject", &["top"], "size", &path), Some(name)),
+        (region(cadmpeg_core::json!([face("left")])), None),
+        (
+            region(cadmpeg_core::json!([face("left"), named("Face7")])),
+            Some("gives its region"),
+        ),
+    ] {
+        let (_, charged) = written(&cube(vec![row]));
+        let reduced = charged.iter().filter(|(code, message)| {
+            *code == StepLossCode::PmiAnnotationReduced
+                && what.is_none_or(|what| message.contains(what))
+        });
+        assert_eq!(reduced.count(), usize::from(what.is_some()), "{charged:#?}");
+    }
+}
+
+#[test]
+fn the_format_of_an_angle_in_degrees_is_not_that_of_its_radians() {
+    let members = cadmpeg_core::json!({
+        "nominal": {"kind": "literal", "value": {"value": 0.5, "quantity": "angle"}},
+        "angle_selection": "small",
+    });
+    let row = dimension("angle", &["top"], "angular_size", &members);
+    let form = cadmpeg_core::json!({
+        "kind": "dimension", "anchors": [],
+        "number_format": {"decimals": 2, "trim_zeros": false},
+    });
+    let members = cadmpeg_core::json!({
+        "form": form, "text": "t", "placement": placed(None), "semantics": [id("angle")]
+    });
+    let shown = presentation("shown", &faces(&[]), &members);
+    let (exchange, charged) = written(&cube(vec![row, shown]));
+    assert_eq!(exchange.entities("VALUE_FORMAT_TYPE_QUALIFIER").count(), 0);
+    assert!(
+        charged.iter().any(|(code, message)| {
+            *code == StepLossCode::PmiAnnotationReduced && message.contains(&id("angle"))
+        }),
+        "{charged:#?}"
+    );
+}
+
+#[test]
+fn a_tolerance_of_another_state_of_a_product_is_not_on_the_written_one() {
+    let mut row = flatness("subject", &faces(&["top"]));
+    row.targets = json::from_value(cadmpeg_core::json!([{
+        "entity": {"kind": "product", "product": OTHER},
+        "state": {"of": {"kind": "tool", "value": "test:model:feature#tool"}},
+    }]))
+    .expect("targets");
+    let (exchange, charged) = written(&two_parts(vec![row]));
+    assert_eq!(exchange.entities("FLATNESS_TOLERANCE").count(), 0);
+    assert!(
+        charged
+            .iter()
+            .any(|(code, _)| *code == StepLossCode::PmiAnnotationNotWritten),
+        "{charged:#?}"
+    );
+}

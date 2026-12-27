@@ -7,11 +7,14 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+mod brep;
 mod parametric;
 mod raw_member;
 mod synthesis;
 pub(crate) mod target;
 mod topology;
+
+pub use brep::plan_brep_file;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};
@@ -30,6 +33,7 @@ use crate::native::{
     PropertyBody, PropertyRecord, ValueRecord,
 };
 use crate::persistence::{Graph, Vocabulary};
+use parametric::edits::ParameterEdits;
 use target::Resolution;
 
 trait WriteSeek: Write + Seek {}
@@ -39,8 +43,9 @@ fn write(
     ctx: &DecodeContext<'_>,
     output: &mut Vec<u8>,
     resolution: &Resolution<'_>,
+    edits: Option<&ParameterEdits<'_>>,
 ) -> Result<WriteOutcome, CodecError> {
-    write_seekable(ctx, &mut std::io::Cursor::new(output), resolution)
+    write_seekable(ctx, &mut std::io::Cursor::new(output), resolution, edits)
 }
 
 const UNREADABLE_ENTRY: &str = "whose archive entry record does not read";
@@ -114,6 +119,7 @@ fn write_seekable(
     ctx: &DecodeContext<'_>,
     output: &mut dyn WriteSeek,
     resolution: &Resolution<'_>,
+    edits: Option<&ParameterEdits<'_>>,
 ) -> Result<WriteOutcome, CodecError> {
     let namespace = resolution.namespace();
     let entries = resolution.entries();
@@ -126,8 +132,11 @@ fn write_seekable(
     let (objects, unreadable_objects) = read_arena::<ObjectRecord>(ctx, namespace, "objects")?;
     let (extensions, unreadable_extensions) =
         read_arena::<ExtensionRecord>(ctx, namespace, "extensions")?;
-    let (properties, unreadable_properties) =
+    let (mut properties, unreadable_properties) =
         read_arena::<PropertyRecord>(ctx, namespace, "properties")?;
+    if let Some(edits) = edits {
+        edits.apply(&mut properties);
+    }
     let written = written_document(ctx, resolution, &objects, &extensions, &properties)?;
     for id in written.unheld {
         omitted.push(UNHELD_PAYLOAD, id);
@@ -157,42 +166,13 @@ fn write_seekable(
     dropped.extend(unreadable_extensions);
     dropped.extend(unreadable_properties);
 
-    {
-        let mut archive = zip::ZipWriter::new(&mut *output);
-        let file_options = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
-        let write =
-            |archive: &mut zip::ZipWriter<_>, name: &str, data: &[u8]| -> Result<(), CodecError> {
-                archive.start_file(name, file_options).map_err(|error| {
-                    std::io::Error::other(format!("cannot write {name}: {error}"))
-                })?;
-                archive.write_all(data)?;
-                Ok(())
-            };
-        write(&mut archive, "Document.xml", written.xml.as_bytes())?;
-        for entry in entry_order(entries, &physical_ledger) {
-            let name = entry.name();
-            let copied = entry.encoding() == EntryEncoding::Deflate
-                && raw_member::copy(
-                    &mut archive,
-                    name,
-                    entry.data(),
-                    entry.crc32(),
-                    entry.byte_len(),
-                )?;
-            if !copied {
-                write(&mut archive, name, &entry.expanded(ctx)?)?;
-            }
-        }
-        archive.finish().map_err(|error| {
-            std::io::Error::other(format!("cannot finish FCStd archive: {error}"))
-        })?;
-    }
+    write_archive(ctx, output, &written.xml, entries, &physical_ledger)?;
     let mut losses = edit_dropped(
         EntityKind::DesignFeature,
         "FCStd",
         "holds these records of the retained Document.xml as the source stores them, without \
          their edits",
-        dropped,
+        dropped.iter().cloned(),
     )
     .into_iter()
     .collect::<Vec<_>>();
@@ -213,18 +193,62 @@ fn write_seekable(
     ];
     Ok(WriteOutcome {
         census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
             counts: resolution.ir().census(),
+            ..cadmpeg_ir::report::export::EntityCensus::new(
+                cadmpeg_ir::report::export::CensusBasis::IrArenas,
+            )
         },
         losses,
+        kept: dropped,
         omitted,
         notes,
     })
 }
 
+/// Writes `xml` as `Document.xml` before the other archive entries.
+fn write_archive(
+    ctx: &DecodeContext<'_>,
+    output: &mut dyn WriteSeek,
+    xml: &str,
+    entries: &[target::Retained],
+    physical_ledger: &[ArchiveSpan],
+) -> Result<(), CodecError> {
+    let mut archive = zip::ZipWriter::new(output);
+    let file_options = cadmpeg_container::member_options(zip::CompressionMethod::Deflated);
+    let write =
+        |archive: &mut zip::ZipWriter<_>, name: &str, data: &[u8]| -> Result<(), CodecError> {
+            archive
+                .start_file(name, file_options)
+                .map_err(|error| std::io::Error::other(format!("cannot write {name}: {error}")))?;
+            archive.write_all(data)?;
+            Ok(())
+        };
+    write(&mut archive, "Document.xml", xml.as_bytes())?;
+    for entry in entry_order(entries, physical_ledger) {
+        let name = entry.name();
+        let copied = entry.encoding() == EntryEncoding::Deflate
+            && raw_member::copy(
+                &mut archive,
+                name,
+                entry.data(),
+                entry.crc32(),
+                entry.byte_len(),
+            )?;
+        if !copied {
+            write(&mut archive, name, &entry.expanded(ctx)?)?;
+        }
+    }
+    archive
+        .finish()
+        .map_err(|error| std::io::Error::other(format!("cannot finish FCStd archive: {error}")))?;
+    Ok(())
+}
+
 struct WriteOutcome {
     census: cadmpeg_ir::report::export::EntityCensus,
     losses: Vec<LossNote>,
+    /// The records of the retained document whose edits the file does not hold.
+    kept: BTreeSet<String>,
     omitted: Omissions,
     notes: Vec<String>,
 }
@@ -801,43 +825,34 @@ fn differing_properties(
     edited: &BTreeSet<String>,
     held: &HashSet<&str>,
 ) -> BTreeSet<String> {
-    let mut differing = BTreeSet::new();
-    let mut expected_by_id = HashMap::with_capacity(expected.len());
-    for property in expected
-        .iter()
-        .filter(|property| !kept.contains(&property.id))
-    {
-        if expected_by_id
-            .insert(property.id.as_str(), property)
-            .is_some()
-        {
-            differing.insert(property.id.clone());
-        }
-    }
-    let mut written_by_id = HashMap::with_capacity(written.properties.len());
-    for property in &written.properties {
-        if written_by_id
-            .insert(property.id.as_str(), property)
-            .is_some()
-            && expected_by_id.contains_key(property.id.as_str())
-        {
-            differing.insert(property.id.clone());
-        }
-    }
-    for (id, property) in expected_by_id {
-        let holds = written_by_id.get(id).is_some_and(|candidate| {
-            same_property_semantics(property, candidate)
-                && (!edited.contains(id)
-                    || candidate
-                        .side_entries()
-                        .iter()
-                        .all(|entry| held.contains(entry.as_str())))
-        });
-        if !holds {
-            differing.insert(property.id.clone());
-        }
-    }
-    differing
+    let expected = cadmpeg_core::decode::unique_index(
+        expected
+            .iter()
+            .filter(|property| !kept.contains(&property.id))
+            .map(|property| (property.id.as_str(), property)),
+    );
+    let written = cadmpeg_core::decode::unique_index(
+        written
+            .properties
+            .iter()
+            .map(|property| (property.id.as_str(), property)),
+    );
+    let holds = |id: &str, property: &PropertyRecord| {
+        let Some(Some(candidate)) = written.get(id) else {
+            return false;
+        };
+        same_property_semantics(property, candidate)
+            && (!edited.contains(id)
+                || candidate
+                    .side_entries()
+                    .iter()
+                    .all(|entry| held.contains(entry.as_str())))
+    };
+    expected
+        .into_iter()
+        .filter(|(id, property)| !property.is_some_and(|property| holds(id, property)))
+        .map(|(id, _)| id.to_owned())
+        .collect()
 }
 
 fn absent_properties(expected: &[PropertyRecord], written: &Graph) -> Vec<String> {

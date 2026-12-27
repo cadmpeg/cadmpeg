@@ -562,6 +562,156 @@ fn repeated_measure_members(
     }
 }
 
+/// The parameter and the circles of a radius or a diameter, also a repeated
+/// one.
+fn radial_members(
+    definition: &SketchConstraintDefinition,
+) -> Option<(&ParameterId, &[SketchEntityId])> {
+    use SketchConstraintDefinition as Definition;
+
+    match definition {
+        Definition::Radius { entity, parameter } | Definition::Diameter { entity, parameter } => {
+            Some((parameter, std::slice::from_ref(entity)))
+        }
+        Definition::RepeatedRadius {
+            entities,
+            parameter,
+        }
+        | Definition::RepeatedDiameter {
+            entities,
+            parameter,
+        } => Some((parameter, entities.as_slice())),
+        _ => None,
+    }
+}
+
+/// The parameters with a repeated radius or diameter in `constraints` that the
+/// constraints of typed frames, `stated`, can replace, each with the parameters
+/// that size its circles in the sketch: these are two or more, and each has one
+/// circle that no other of them has (DR-1285).
+fn own_circle_groups(
+    constraints: &[crate::design::sketches::SketchConstraint],
+    stated: &[&crate::design::sketches::SketchConstraint],
+) -> HashMap<ParameterId, HashSet<ParameterId>> {
+    let radial = constraints
+        .iter()
+        .chain(stated.iter().copied())
+        .filter_map(|constraint| {
+            radial_members(&constraint.definition)
+                .map(|(parameter, circles)| (&constraint.sketch, parameter, circles))
+        })
+        .collect::<Vec<_>>();
+    let mut named = HashMap::<_, HashSet<_>>::new();
+    for (sketch, parameter, circles) in &radial {
+        if let [circle] = circles {
+            named
+                .entry((*sketch, *parameter))
+                .or_default()
+                .insert(circle);
+        }
+    }
+    let mut groups = HashMap::<_, HashSet<_>>::new();
+    let mut shared = HashSet::new();
+    for repeated in constraints {
+        let Some((parameter, circles)) = radial_members(&repeated.definition) else {
+            continue;
+        };
+        if circles.len() < 2 {
+            continue;
+        }
+        let peers = radial
+            .iter()
+            .filter(|(sketch, _, members)| {
+                **sketch == repeated.sketch && members.iter().any(|member| circles.contains(member))
+            })
+            .map(|(_, peer, _)| *peer)
+            .collect::<HashSet<_>>();
+        if !each_names_its_own(peers.iter().map(|peer| {
+            named
+                .get(&(&repeated.sketch, *peer))
+                .and_then(|members| sole(members.iter()))
+        })) {
+            shared.insert(parameter);
+        }
+        groups
+            .entry(parameter.clone())
+            .or_default()
+            .extend(peers.into_iter().cloned());
+    }
+    groups.retain(|parameter, _| !shared.contains(parameter));
+    groups
+}
+
+/// Whether the constraint of a typed frame replaces `constraint`.
+fn yields_to_typed_frame(
+    constraint: &crate::design::sketches::SketchConstraint,
+    groups: &HashMap<ParameterId, HashSet<ParameterId>>,
+) -> bool {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
+
+    matches!(constraint.definition, Definition::Native { .. })
+        || repeated_measure_members(&constraint.definition).is_some()
+        || radial_members(&constraint.definition)
+            .is_some_and(|(parameter, circles)| circles.len() > 1 && groups.contains_key(parameter))
+}
+
+/// Drops each group of `groups` of which a parameter has no circle of its own in
+/// `added` or `constraints`, with the constraints of its typed frames. Returns
+/// those of `frames` that state a dropped parameter.
+fn withhold_incomplete_groups(
+    constraints: &[crate::design::sketches::SketchConstraint],
+    frames: &HashMap<ParameterId, Vec<String>>,
+    added: &mut Vec<crate::design::sketches::SketchConstraint>,
+    groups: &mut HashMap<ParameterId, HashSet<ParameterId>>,
+) -> BTreeSet<String> {
+    let mut single = HashSet::new();
+    let mut repeated = HashSet::new();
+    for (parameter, circles) in constraints
+        .iter()
+        .filter_map(|constraint| radial_members(&constraint.definition))
+    {
+        if circles.len() == 1 {
+            single.insert(parameter);
+        } else {
+            repeated.insert(parameter);
+        }
+    }
+    let mut withheld = BTreeSet::new();
+    loop {
+        let stated = added
+            .iter()
+            .filter_map(|constraint| radial_members(&constraint.definition))
+            .map(|(parameter, _)| parameter)
+            .collect::<HashSet<_>>();
+        let incomplete = groups
+            .iter()
+            .filter(|(parameter, peers)| {
+                !stated.contains(parameter)
+                    || peers.iter().any(|peer| {
+                        !stated.contains(peer)
+                            && (repeated.contains(peer) || !single.contains(peer))
+                    })
+            })
+            .map(|(parameter, _)| parameter.clone())
+            .collect::<HashSet<_>>();
+        if incomplete.is_empty() {
+            return withheld;
+        }
+        groups.retain(|parameter, _| !incomplete.contains(parameter));
+        added.retain(|constraint| {
+            radial_members(&constraint.definition)
+                .is_none_or(|(parameter, _)| !incomplete.contains(parameter))
+        });
+        withheld.extend(
+            incomplete
+                .iter()
+                .filter_map(|parameter| frames.get(parameter))
+                .flatten()
+                .cloned(),
+        );
+    }
+}
+
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
@@ -573,10 +723,21 @@ fn merge_typed_frame_constraints(
 ) {
     use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
 
-    let yields = |constraint: &SketchConstraint| {
-        matches!(constraint.definition, Definition::Native { .. })
-            || repeated_measure_members(&constraint.definition).is_some()
+    let is_of = |constraint: &SketchConstraint, frames: &HashSet<&str>| {
+        constraint
+            .native_ref
+            .as_deref()
+            .is_some_and(|frame| frames.contains(frame))
     };
+    let radial = read
+        .iter()
+        .filter(|constraint| {
+            is_of(constraint, &typed.ids)
+                && !is_of(constraint, &typed.foreign)
+                && !spatial.contains(&constraint.sketch)
+        })
+        .collect::<Vec<_>>();
+    let mut groups = own_circle_groups(&constraints, &radial);
     let mut repeated = HashMap::<_, Vec<_>>::new();
     let mut repeated_sketches = HashMap::<_, HashSet<_>>::new();
     for constraint in &constraints {
@@ -609,7 +770,10 @@ fn merge_typed_frame_constraints(
         .map(|(parameter, measures)| (parameter, Rc::<[RepeatedMeasure]>::from(measures)))
         .collect::<HashMap<_, _>>();
     let mut related = HashMap::<_, Vec<_>>::new();
-    for constraint in constraints.iter().filter(|constraint| !yields(constraint)) {
+    for constraint in constraints
+        .iter()
+        .filter(|constraint| !yields_to_typed_frame(constraint, &groups))
+    {
         for parameter in constraint_parameters(&constraint.definition) {
             related
                 .entry(parameter.clone())
@@ -660,12 +824,6 @@ fn merge_typed_frame_constraints(
             .find_map(|parameter| repeated.get(parameter))
             .cloned()
     };
-    let is_of = |constraint: &SketchConstraint, frames: &HashSet<&str>| {
-        constraint
-            .native_ref
-            .as_deref()
-            .is_some_and(|frame| frames.contains(frame))
-    };
     let is_searched_offset = |constraint: &SketchConstraint| {
         matches!(constraint.definition, Definition::Offset { .. })
             && is_of(constraint, &typed.searched)
@@ -693,6 +851,18 @@ fn merge_typed_frame_constraints(
             .or_default()
             .push(constraint.definition.clone());
     }
+    let mut radial_frames = HashMap::<_, Vec<_>>::new();
+    for constraint in &added {
+        if let (Some((parameter, _)), Some(frame)) = (
+            radial_members(&constraint.definition),
+            &constraint.native_ref,
+        ) {
+            radial_frames
+                .entry(parameter.clone())
+                .or_default()
+                .push(frame.clone());
+        }
+    }
     let mut replaced = BTreeMap::new();
     let mut seen = HashSet::new();
     added.retain(|constraint| {
@@ -711,13 +881,17 @@ fn merge_typed_frame_constraints(
         }
         holds && replaces(constraint) && seen.insert(constraint.id.clone())
     });
+    let withheld =
+        withhold_incomplete_groups(&constraints, &radial_frames, &mut added, &mut groups);
+    replaced.retain(|frame, _| !withheld.contains(frame));
+    kept.extend(withheld);
     let stated = added
         .iter()
         .flat_map(|constraint| constraint_parameters(&constraint.definition))
         .cloned()
         .collect::<HashSet<_>>();
     constraints.retain(|constraint| {
-        !yields(constraint)
+        !yields_to_typed_frame(constraint, &groups)
             || constraint_parameters(&constraint.definition)
                 .all(|parameter| !stated.contains(parameter))
     });
@@ -3049,15 +3223,9 @@ pub(crate) fn bind_offset_dimension_parameters(
             bindings.push((dimension_index, offset_index, parameter, parameter_value));
         }
     }
-    let mut offset_counts = HashMap::new();
-    for binding in &bindings {
-        if let Some(count) = offset_counts.get_mut(&binding.1) {
-            *count += 1;
-        } else {
-            offset_counts.insert(binding.1, 1usize);
-        }
-    }
-    bindings.retain(|binding| offset_counts.get(&binding.1) == Some(&1));
+    let unique_offsets =
+        cadmpeg_core::decode::unique_keys(bindings.iter().map(|binding| binding.1));
+    bindings.retain(|binding| unique_offsets.contains(&binding.1));
     let mut removed = HashSet::new();
     for (dimension_index, offset_index, parameter, parameter_value) in bindings {
         if let Definition::Offset {
@@ -3077,6 +3245,69 @@ pub(crate) fn bind_offset_dimension_parameters(
         index += 1;
         keep
     });
+}
+
+fn spatial_constraint_parameter(
+    definition: &SpatialSketchConstraintDefinition,
+) -> Option<&ParameterId> {
+    match definition {
+        SpatialSketchConstraintDefinition::Native {
+            parameter: Some(parameter),
+            ..
+        }
+        | SpatialSketchConstraintDefinition::PointDistance { parameter, .. }
+        | SpatialSketchConstraintDefinition::PointLineDistance { parameter, .. }
+        | SpatialSketchConstraintDefinition::LineLength { parameter, .. }
+        | SpatialSketchConstraintDefinition::Radial { parameter, .. }
+        | SpatialSketchConstraintDefinition::RepeatedLineLength { parameter, .. }
+        | SpatialSketchConstraintDefinition::ParallelLineDistance { parameter, .. }
+        | SpatialSketchConstraintDefinition::RepeatedParallelLineDistance { parameter, .. }
+        | SpatialSketchConstraintDefinition::ParallelLineSetDistance { parameter, .. } => {
+            Some(parameter)
+        }
+        SpatialSketchConstraintDefinition::Offset {
+            parameter: Some(parameter),
+            ..
+        } => Some(&parameter.id),
+        _ => None,
+    }
+}
+
+/// The owner records of the `parameters` that a constraint other than a native
+/// one states, with their stream.
+pub(crate) fn owners_of_stated_parameters<'a>(
+    owners: &'a [DesignParameterOwner],
+    parameters: &[DesignParameter],
+    planar: &[crate::design::sketches::SketchConstraint],
+    spatial: &[SpatialSketchConstraint],
+) -> HashSet<(&'a str, u32)> {
+    let planar = planar
+        .iter()
+        .map(|constraint| &constraint.definition)
+        .filter(|definition| !matches!(definition, SketchConstraintDefinition::Native { .. }))
+        .flat_map(constraint_parameters);
+    let spatial = spatial
+        .iter()
+        .map(|constraint| &constraint.definition)
+        .filter(|definition| {
+            !matches!(definition, SpatialSketchConstraintDefinition::Native { .. })
+        })
+        .filter_map(spatial_constraint_parameter);
+    let stated = planar.chain(spatial).collect::<HashSet<_>>();
+    let records = parameters
+        .iter()
+        .filter(|parameter| stated.contains(&crate::record_ids::neutral_parameter_id(parameter)))
+        .filter_map(|parameter| Some((native_stream(&parameter.id)?, parameter.record_index)))
+        .collect::<HashSet<_>>();
+    owners
+        .iter()
+        .filter_map(|owner| {
+            let stream = native_stream(owner.id())?;
+            records
+                .contains(&(stream, owner.parameter_record_index()))
+                .then(|| (stream, owner.record_index()))
+        })
+        .collect()
 }
 
 pub(crate) fn project_spatial_dimension_constraints(
@@ -3165,18 +3396,12 @@ pub(crate) fn project_spatial_dimension_constraints(
         &planar_ids_of_spatial_sketches(placements, spatial_sketches),
         linear_tolerance,
     );
-    let mut parameter_constraint_counts = HashMap::new();
-    for parameter in source_constraints
-        .iter()
-        .flat_map(|constraint| constraint_parameters(&constraint.definition))
-    {
-        if let Some(count) = parameter_constraint_counts.get_mut(parameter) {
-            *count += 1;
-        } else {
-            let id = parameter.clone();
-            parameter_constraint_counts.insert(id, 1usize);
-        }
-    }
+    let once_constrained = cadmpeg_core::decode::unique_keys(
+        source_constraints
+            .iter()
+            .flat_map(|constraint| constraint_parameters(&constraint.definition))
+            .cloned(),
+    );
     let mut source_parameters = HashSet::new();
     let mut projected = Vec::new();
     for constraint in source_constraints {
@@ -3308,7 +3533,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                             return None;
                         }
                         let parameter_id = parameter.as_ref()?;
-                        if parameter_constraint_counts.get(parameter_id) != Some(&1) {
+                        if !once_constrained.contains(parameter_id) {
                             return None;
                         }
                         let parameter = parameters_by_id.get(parameter_id)?;
@@ -3414,33 +3639,9 @@ pub(crate) fn project_spatial_dimension_constraints(
         }
     }
 
-    let retained_parameter_ids =
-        projected
-            .iter()
-            .filter_map(|constraint| match &constraint.definition {
-                SpatialSketchConstraintDefinition::Native {
-                    parameter: Some(parameter),
-                    ..
-                }
-                | SpatialSketchConstraintDefinition::PointDistance { parameter, .. }
-                | SpatialSketchConstraintDefinition::PointLineDistance { parameter, .. }
-                | SpatialSketchConstraintDefinition::LineLength { parameter, .. }
-                | SpatialSketchConstraintDefinition::Radial { parameter, .. }
-                | SpatialSketchConstraintDefinition::RepeatedLineLength { parameter, .. }
-                | SpatialSketchConstraintDefinition::ParallelLineDistance { parameter, .. }
-                | SpatialSketchConstraintDefinition::RepeatedParallelLineDistance {
-                    parameter,
-                    ..
-                }
-                | SpatialSketchConstraintDefinition::ParallelLineSetDistance {
-                    parameter, ..
-                } => Some(parameter),
-                SpatialSketchConstraintDefinition::Offset {
-                    parameter: Some(parameter),
-                    ..
-                } => Some(&parameter.id),
-                _ => None,
-            });
+    let retained_parameter_ids = projected
+        .iter()
+        .filter_map(|constraint| spatial_constraint_parameter(&constraint.definition));
     let mut retained_parameters = HashSet::new();
     for parameter in retained_parameter_ids {
         let id = parameter.clone();
@@ -3920,29 +4121,75 @@ fn radial_measure(
         .then_some(measure)
 }
 
-/// Whether two or more circles or arcs of the sketch entity `owner_reference`
-/// have the size that a radial `parameter` states. The companion reading then
-/// relates all of them (DR-1285).
+/// The largest difference of two sizes that one dimension can state, in
+/// millimetres.
+const SAME_SIZE: f64 = 1e-3;
+
+/// Whether a radial `parameter` states `size`, in millimetres, for `circle`.
+fn sizes_circle(
+    parameter: &DesignParameter,
+    circle: &SketchCurveIdentity,
+    size: f64,
+    linear_tolerance: f64,
+) -> bool {
+    let Some(SketchCurveGeometry::Arc { radius, .. }) = &circle.geometry else {
+        return false;
+    };
+    radial_measure(
+        parameter.source_kind_str(),
+        radius.get(),
+        size,
+        linear_tolerance,
+    )
+    .is_some()
+}
+
+/// Whether the value of a radial `parameter` is the size of `circle`.
+pub(crate) fn states_size_of_circle(
+    parameter: &DesignParameter,
+    circle: &SketchCurveIdentity,
+) -> bool {
+    let size = parameter.evaluated_value().get() * MM_PER_CM;
+    sizes_circle(parameter, circle, size, SAME_SIZE)
+}
+
+/// Whether the radius that `frame` stores and the value of its `parameter`
+/// are both the size of `circle`. The value takes no tolerance, so the
+/// projection states the dimension at each linear tolerance.
+pub(crate) fn frame_measures_circle(
+    frame: &DesignDimensionAnnotationFrame,
+    parameter: &DesignParameter,
+    circle: &SketchCurveIdentity,
+) -> bool {
+    let size = parameter.evaluated_value().get() * MM_PER_CM;
+    design_dimension_unit(parameter)
+        && sizes_circle(parameter, circle, size, 0.0)
+        && measured_value(frame.annotation_bytes(), parameter)
+            .is_some_and(|measured| sizes_circle(parameter, circle, measured, SAME_SIZE))
+}
+
+/// Whether two or more members are `named`, none is absent, and none occurs
+/// twice.
+pub(crate) fn each_names_its_own<T: Eq + std::hash::Hash>(
+    named: impl IntoIterator<Item = Option<T>>,
+) -> bool {
+    let mut members = HashSet::new();
+    named
+        .into_iter()
+        .all(|member| member.is_some_and(|member| members.insert(member)))
+        && members.len() >= 2
+}
+
+/// Whether two or more circles or arcs of `curves`, those of one sketch, have
+/// the size that a radial `parameter` states. The companion reading then
+/// relates all of them, unless each parameter of that size has a frame that
+/// names a circle of its own (DR-1285).
 pub(crate) fn repeats_a_radial_size<'a>(
     parameter: &DesignParameter,
     curves: impl Iterator<Item = &'a SketchCurveIdentity>,
 ) -> bool {
-    /// The largest difference of two sizes that one dimension can state, in
-    /// millimetres.
-    const SAME_SIZE: f64 = 1e-3;
     curves
-        .filter(|curve| {
-            let Some(SketchCurveGeometry::Arc { radius, .. }) = &curve.geometry else {
-                return false;
-            };
-            radial_measure(
-                parameter.source_kind_str(),
-                radius.get(),
-                parameter.evaluated_value().get() * MM_PER_CM,
-                SAME_SIZE,
-            )
-            .is_some()
-        })
+        .filter(|curve| states_size_of_circle(parameter, curve))
         .nth(1)
         .is_some()
 }
@@ -6141,6 +6388,106 @@ fn grouped_offset_pairs<'a>(
             .map(|((_, source), (_, result))| [*source, *result])
             .collect()
     })
+}
+
+pub(super) fn exact_carrier_symmetry(
+    entities: &[&crate::design::sketches::SketchEntity],
+) -> Option<SketchConstraintDefinition> {
+    let [first, second, third] = entities else {
+        return None;
+    };
+    if !dimension_entity_ids_distinct(entities) {
+        return None;
+    }
+    let mut candidate = None;
+    for (axis, [first_member, second_member]) in [
+        (*first, [*second, *third]),
+        (*second, [*first, *third]),
+        (*third, [*first, *second]),
+    ] {
+        if reflected_carriers_match(
+            &first_member.geometry,
+            &second_member.geometry,
+            &axis.geometry,
+        ) && candidate.replace(axis).is_some()
+        {
+            return None;
+        }
+    }
+    (candidate?.id() == third.id()).then(|| SketchConstraintDefinition::Symmetric {
+        first: SketchLocus::Entity(first.id().clone()),
+        second: SketchLocus::Entity(second.id().clone()),
+        axis: third.id().clone(),
+    })
+}
+
+fn reflected_carriers_match(
+    first: &SketchGeometry,
+    second: &SketchGeometry,
+    axis: &SketchGeometry,
+) -> bool {
+    let SketchGeometry::Curve(PlanarCurve::Line {
+        start: axis_start,
+        end: axis_end,
+    }) = axis
+    else {
+        return false;
+    };
+    match (first, second) {
+        (
+            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
+            SketchGeometry::Curve(PlanarCurve::Line { .. }),
+        ) => {
+            let (Some(start), Some(end), Some(target)) = (
+                reflect_point(start.get(), axis_start.get(), axis_end.get()),
+                reflect_point(end.get(), axis_start.get(), axis_end.get()),
+                second.straight(),
+            ) else {
+                return false;
+            };
+            let reflected_ends = [start, end].map(|point| Vector3::new(point.u, point.v, 0.0));
+            let [start, end] = reflected_ends;
+            let Some(reflected) = Straight::segment(start, end) else {
+                return false;
+            };
+            angle_matches(reflected, target, 0.0, 0.0)
+                && reflected_ends.into_iter().all(|point| {
+                    let projected = target.through + target.direction.scale(target.along(point));
+                    let projected = Point2::new(projected.x, projected.y);
+                    projected.is_finite()
+                        && points_close(Point2::new(point.x, point.y), projected, 0.0)
+                })
+        }
+        (
+            SketchGeometry::Curve(
+                PlanarCurve::Circle {
+                    center: first_center,
+                    radius: first_radius,
+                }
+                | PlanarCurve::Arc {
+                    center: first_center,
+                    radius: first_radius,
+                    ..
+                },
+            ),
+            SketchGeometry::Curve(
+                PlanarCurve::Circle {
+                    center: second_center,
+                    radius: second_radius,
+                }
+                | PlanarCurve::Arc {
+                    center: second_center,
+                    radius: second_radius,
+                    ..
+                },
+            ),
+        ) => {
+            linear_measurement_matches(first_radius.get(), second_radius.get(), 0.0)
+                && reflect_point(first_center.get(), axis_start.get(), axis_end.get())
+                    .is_some_and(|reflected| points_close(reflected, second_center.get(), 0.0))
+        }
+        _ => false,
+    }
 }
 
 fn reflected_symmetry<'a>(

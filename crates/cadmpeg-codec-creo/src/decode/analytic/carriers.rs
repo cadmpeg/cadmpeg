@@ -34,9 +34,11 @@ use super::equations::{
 use super::pcurves::{ModelSurfaceIndex, NamedSurfaces};
 use super::planes::{
     agreed_plane, agreed_topology_bound_plane, analytic_boundary_line, analytic_curve_plane,
-    placed_planes, topology_bound_plane,
+    placed_planes, topology_bound_plane, BoundaryLine,
 };
+use super::stored_samples::EPS_STORED_SAMPLE;
 use super::vertices::{solved_topological_vertices, VisibleModelCurves};
+use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
 use crate::uniqueness::{exactly_one, UniqueById};
 
@@ -44,17 +46,38 @@ const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_TWIN_CONSTANT: f64 = 1.0e-9;
 
-fn existing_plane_agrees_with_topology(
-    geometry: &SurfaceGeometry,
-    topology: PlaneEquation,
-) -> Option<bool> {
-    match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            Some(agreed_plane(&[PlaneEquation::of(plane_surface), topology]).is_some())
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
-        _ => Some(false),
-    }
+/// Whether the boundary of a face denies its stored plane. A boundary point can come from the
+/// stored samples of a neighbor face, so it has their precision.
+pub(super) fn stored_plane_contradicts_boundary(
+    stored: PlaneEquation,
+    points: &[[f64; 3]],
+    curve_planes: &[PlaneEquation],
+    lines: &[BoundaryLine],
+) -> bool {
+    let Some(normal) = normalize(stored.normal) else {
+        return true;
+    };
+    let off_plane = |point: [f64; 3], tolerance: f64| {
+        let scale = point
+            .into_iter()
+            .chain(stored.origin)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        let height = dot(
+            normal,
+            std::array::from_fn(|axis| point[axis] - stored.origin[axis]),
+        );
+        height.is_nan() || height.abs() > tolerance * scale
+    };
+    points
+        .iter()
+        .any(|point| off_plane(*point, EPS_STORED_SAMPLE))
+        || curve_planes
+            .iter()
+            .any(|plane| agreed_plane(&[stored, *plane]).is_none())
+        || lines.iter().any(|line| {
+            off_plane(line.origin, EPS_AGREE) || dot(line.direction, normal).abs() > EPS_AGREE
+        })
 }
 
 pub(in crate::decode) fn transfer_topology_bound_planes(
@@ -118,26 +141,37 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                 }
             }
         }
-        let mut curve_planes = Vec::new();
-        for geometry in &boundary_curves {
-            if let Some(plane) = analytic_curve_plane(geometry) {
-                curve_planes.push(plane);
-            }
-        }
+        let curve_planes = boundary_curves
+            .iter()
+            .filter_map(|geometry| analytic_curve_plane(geometry))
+            .collect::<Vec<_>>();
         let lines = boundary_curves
             .iter()
-            .filter_map(|geometry| analytic_boundary_line(geometry));
-        let Some(plane) = agreed_topology_bound_plane(points, curve_planes, lines) else {
+            .filter_map(|geometry| analytic_boundary_line(geometry))
+            .collect::<Vec<_>>();
+        let Some(plane) = agreed_topology_bound_plane(
+            points.iter().copied(),
+            curve_planes.iter().copied(),
+            lines.iter().copied(),
+        ) else {
             continue;
         };
         let existing = visible_surfaces.get(&row.id).map_or(&[][..], Vec::as_slice);
         let existing_count = existing.len();
         if existing_count != 0 {
             let conflict = existing_count != 1
-                || existing_plane_agrees_with_topology(
-                    source_carriers.surface_geometry(&ir.geometry.surfaces[existing[0]]),
-                    plane,
-                ) == Some(false);
+                || match source_carriers.surface_geometry(&ir.geometry.surfaces[existing[0]]) {
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(stored)) => {
+                        stored_plane_contradicts_boundary(
+                            PlaneEquation::of(stored),
+                            &points,
+                            &curve_planes,
+                            &lines,
+                        )
+                    }
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => false,
+                    _ => true,
+                };
             if !conflict {
                 continue;
             }
@@ -239,6 +273,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
         .collect();
     let edge_vertices =
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
+    let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     let mut transferred = 0;
     for (face_id, loops) in face_loops {
         let existing_indices = existing_visible
@@ -317,7 +352,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 face_id,
                 &loops,
                 &geometry,
-                scan,
+                &chart_paths,
                 &boundary,
                 &solved_vertices,
                 &incidence,
@@ -328,11 +363,10 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 ctx,
                 ir,
                 Surface {
-                    id: id.clone(),
-                    geometry,
                     source_object: Some(crate::identity::source_object(format_args!(
                         "VisibGeom:{face_id}"
                     ))?),
+                    ..Surface::new(id.clone(), geometry)
                 },
             )?;
             reversed
@@ -545,7 +579,7 @@ fn topology_bound_cylinder_reversed(
     face_id: u32,
     loops: &[&crate::topology::Loop],
     geometry: &SurfaceGeometry,
-    scan: &ContainerScan,
+    chart_paths: &ChartPaths<'_>,
     boundary: &BTreeMap<u32, &CurveGeometry>,
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
@@ -558,13 +592,13 @@ fn topology_bound_cylinder_reversed(
             let [start, end] = incidence.get(half_edge)?.ends(solved_vertices)?;
             let start_uv = surface_uv(geometry, start)?;
             let end_uv = surface_uv(geometry, end)?;
-            let paths: Vec<_> = scan
-                .curves
-                .two_chart_pcurves
-                .iter()
-                .filter(|path| path.curve_id == half_edge.curve_id && path.faces.contains(&face_id))
-                .collect();
-            let points = if let [path] = paths.as_slice() {
+            let path = exactly_one(
+                chart_paths
+                    .of(half_edge.curve_id)
+                    .iter()
+                    .filter(|path| path.faces.contains(&face_id)),
+            );
+            let points = if let Some(path) = path {
                 let side = path.faces.iter().position(|face| *face == face_id)?;
                 let samples: Vec<[f64; 2]> =
                     path.samples.iter().map(|sample| sample[side]).collect();
@@ -647,7 +681,7 @@ pub(in crate::decode) fn report_non_visible_carriers(
     if count > 0 {
         transfer_losses.push(
             crate::loss::CreoLossCode::NonVisibleCarrierVisibilityNotStated.note(format!(
-                "{count} surface carrier(s) of the non-visible geometry namespace state their visibility only in their source object id"
+                "{count} surface carrier(s) of the non-visible geometry namespace state their visibility only in their source object id, which starts with {prefix}"
             )),
         );
     }
@@ -772,17 +806,7 @@ pub(in crate::decode) fn placed_carriers(
         .rows
         .iter()
         .chain(&scan.surfaces.nonvisible_rows);
-    let mut row_ids = BTreeSet::new();
-    let mut row_counts = BTreeMap::<u32, usize>::new();
-    for row in rows {
-        row_ids.insert(row.id);
-        match row_counts.entry(row.id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
+    let row_ids = cadmpeg_core::decode::unique_btree_index(rows.map(|row| (row.id, ())));
     let schema_classes = FeatureSchemaClasses::new(scan);
     for (namespace_rows, parameters) in [
         (&scan.surfaces.rows, &scan.surfaces.parameters),
@@ -794,7 +818,7 @@ pub(in crate::decode) fn placed_carriers(
         let parameters = UniqueById::new(parameters, |record| record.surface_id);
         for row in namespace_rows
             .iter()
-            .filter(|row| row_counts.get(&row.id) == Some(&1))
+            .filter(|row| row_ids.get(&row.id) == Some(&Some(())))
         {
             let model_surface = model_surfaces.named(namespaces.prefix(row.id), row.id);
             if let Some(carrier) = positional_cylinder_carrier(
@@ -880,7 +904,7 @@ pub(in crate::decode) fn placed_carriers(
         surfaces.push(surface);
     }
     for (id, model_surfaces) in model_surfaces_by_id {
-        if row_ids.contains(&id) {
+        if row_ids.contains_key(&id) {
             continue;
         }
         let Some(surface) = exactly_one(model_surfaces.into_iter()) else {
@@ -1136,14 +1160,61 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
+/// The loop that contains all others, where no other loop contains one: the
+/// boundary of one region.
 pub(in crate::decode) fn enclosing_loop(
     count: usize,
     contains: impl Fn(usize, usize) -> bool,
 ) -> Option<usize> {
-    exactly_one(
-        (0..count)
-            .filter(|outer| (0..count).all(|inner| inner == *outer || contains(*outer, inner))),
-    )
+    let holds_all = |outer: usize| (0..count).all(|inner| inner == outer || contains(outer, inner));
+    let outer = exactly_one((0..count).filter(|outer| holds_all(*outer)))?;
+    let hole = |index: &usize| *index != outer;
+    (0..count)
+        .filter(hole)
+        .all(|first| {
+            (0..count)
+                .filter(hole)
+                .all(|second| first == second || !contains(first, second))
+        })
+        .then_some(outer)
+}
+
+/// Moves each polygon by the whole periods that place it in another one, if it
+/// lies in one: a loop beside the seam and the loop around it can state their
+/// parameters on different turns.
+pub(in crate::decode) fn place_on_containing_turn(
+    polygons: &mut [Vec<[f64; 2]>],
+    periods: [Option<f64>; 2],
+) {
+    use cadmpeg_ir::math::planar::bounds;
+    if periods == [None; 2] || polygons.len() < 2 || polygons.iter().any(Vec::is_empty) {
+        return;
+    }
+    let extent = |polygon: &[[f64; 2]]| {
+        let [lower, upper] = bounds(polygon);
+        (upper[0] - lower[0]) * (upper[1] - lower[1])
+    };
+    let mut order: Vec<_> = (0..polygons.len()).collect();
+    order.sort_by(|first, second| extent(&polygons[*second]).total_cmp(&extent(&polygons[*first])));
+    for (rank, &index) in order.iter().enumerate().skip(1) {
+        let [lower, _] = bounds(&polygons[index]);
+        let moved = order[..rank].iter().find_map(|&outer| {
+            let [outer_lower, _] = bounds(&polygons[outer]);
+            let shift: [f64; 2] = std::array::from_fn(|axis| {
+                periods[axis].map_or(0.0, |period| {
+                    ((outer_lower[axis] - lower[axis]) / period).ceil() * period
+                })
+            });
+            let moved: Vec<_> = polygons[index]
+                .iter()
+                .map(|point| [point[0] + shift[0], point[1] + shift[1]])
+                .collect();
+            polygon_strictly_contains_polygon(&polygons[outer], &moved).then_some(moved)
+        });
+        if let Some(moved) = moved {
+            polygons[index] = moved;
+        }
+    }
 }
 
 fn ordered_contained_face_loops<'a>(
@@ -1301,14 +1372,9 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
     if missing.is_empty() {
         return BTreeMap::new();
     }
+    let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     let constant_first = |curve_id: u32, face_id: u32| -> Option<bool> {
-        let charts: Vec<_> = scan
-            .curves
-            .two_chart_pcurves
-            .iter()
-            .filter(|path| path.curve_id == curve_id)
-            .collect();
-        if let [path] = charts.as_slice() {
+        if let [path] = chart_paths.of(curve_id) {
             let side = path.faces.iter().position(|face| *face == face_id)?;
             let values = path.samples.iter().map(|sample| sample[side][0]);
             let mut low = f64::INFINITY;

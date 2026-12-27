@@ -43,6 +43,7 @@ hidden = [
     "FcstdDocumentBuilder",
     "FcstdPropertyValue",
     "FcstdPropertyOwner",
+    "plan_brep_file",
 ]
 fuzz = "absent"
 fuzz_reason = "focused targets call FcstdCodec::decode"
@@ -106,6 +107,10 @@ names = [
     "StepSchema",
     "RegionShells",
     "ShellRoles",
+    "ArchiveRoots",
+    "ArchiveRootSource",
+    "ArchiveRootChoice",
+    "ArchiveRootKind",
 ]
 fuzz = "required"
 
@@ -202,3 +207,57 @@ id = "dgn"
 names = ["DgnCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls DgnCodec directly"
+
+[[crate]]
+id = "catiav4"
+names = ["CatiaV4Codec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CatiaV4Codec directly"
+
+[[crate]]
+id = "wire"
+names = ["WireCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls WireCodec directly"
+
+[[crate]]
+id = "scdoc"
+names = ["ScdocCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls ScdocCodec directly"
+
+[[crate]]
+id = "dxf"
+names = ["DxfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls DxfCodec directly"
+
+[[crate]]
+id = "pln"
+names = ["PlnCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls PlnCodec directly"
+
+[[crate]]
+id = "slvs"
+names = ["SlvsCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls SlvsCodec directly"
+
+[[crate]]
+id = "ifc"
+names = ["IfcCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls IfcCodec directly"
+
+[[crate]]
+id = "cgr"
+names = ["CgrCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CgrCodec directly"
+
+[[crate]]
+id = "brep"
+names = ["BrepCodec", "BrepEncoder"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls BrepCodec directly"

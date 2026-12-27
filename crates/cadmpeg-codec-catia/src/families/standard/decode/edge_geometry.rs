@@ -2,7 +2,7 @@
 //! Standard carrier curves, pcurves, and analytic geometry.
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::document::procedural::ProceduralAdmission;
+use cadmpeg_ir::document::procedural::ProceduralIndex;
 use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
@@ -41,6 +41,7 @@ use super::{
 const CIRCLE_TOLERANCE: f64 = 2e-3;
 const EPS_PARALLEL_PLANES_SINE: f64 = 1.0e-9;
 const EPS_PARALLEL_AXES_SINE: f64 = 1.0e-5;
+const SAME_AXIS_COSINE: f64 = 0.9999;
 
 pub(super) const EDGE_TOLERANCE_LIMIT_MM: f64 = 0.1;
 
@@ -310,7 +311,7 @@ pub(super) fn standard_pcurve_geometry(
             direction.cross(offset).norm() <= STANDARD_FACE_BOUNDS_TOLERANCE
         }
         crate::families::standard::records::StandardCurveGeometry::Circle { center, radius } => {
-            (midpoint.distance_squared(center.get()).sqrt() - radius.get()).abs() <= 2e-3
+            (midpoint.distance(center.get()) - radius.get()).abs() <= CIRCLE_TOLERANCE
         }
         crate::families::standard::records::StandardCurveGeometry::Bspline => match edge_curve {
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve))) => {
@@ -848,7 +849,7 @@ pub(super) fn build_standard_edge_curve(
         impl cadmpeg_ir::annotations::AnnotationStorage,
     >,
 ) -> Result<(Option<CurveId>, Option<[f64; 2]>), cadmpeg_core::CodecError> {
-    let mut procedures = ProceduralAdmission::new(&inputs.ir.geometry);
+    let mut procedures = ProceduralIndex::new(&inputs.ir.geometry);
     build_standard_edge_curve_with_deferred(ctx, inputs, &mut procedures, None, None)
         .map(|built| (built.curve, built.param_range))
 }
@@ -861,7 +862,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
         '_,
         impl cadmpeg_ir::annotations::AnnotationStorage,
     >,
-    procedures: &mut ProceduralAdmission,
+    procedures: &mut ProceduralIndex,
     samples: Option<&[Point3]>,
     deferred_conic: Option<&mut Option<DeferredConicFallback>>,
 ) -> Result<StandardEdgeCurve, cadmpeg_core::CodecError> {
@@ -939,13 +940,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                     axes.push(axis);
                 }
             }
-            let axis = axes.first().copied();
-            let conflicting_axes = axis.is_some_and(|axis| {
-                axes.iter()
-                    .skip(1)
-                    .any(|other| axis.as_raw().dot(*other.as_raw()).abs() < 0.9999)
-            });
-            match axis.filter(|_| !conflicting_axes) {
+            match agreed_circle_axis(&axes) {
                 Some(axis) if points[0] == points[1] => {
                     match full_circle_frame(center, radius, axis, start) {
                         Some(frame) => (
@@ -958,15 +953,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                             )),
                             Some([0.0, std::f64::consts::TAU]),
                         ),
-                        None => (
-                            CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                                record: Some(
-                                    UnknownId::mint("catia:payload:unknown#brep-stream".to_owned())
-                                        .map_err(cadmpeg_core::CodecError::malformed)?,
-                                ),
-                            }),
-                            None,
-                        ),
+                        None => (unread_edge_curve()?, None),
                     }
                 }
                 Some(axis) => {
@@ -1029,25 +1016,13 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                             }
                         }
                     }
-                    let (axis, ref_direction, param_range) = if ambiguous {
-                        (
+                    let (axis, ref_direction, param_range) = match selected.filter(|_| !ambiguous) {
+                        Some((axis, reference, range)) => (axis, reference, Some(range)),
+                        None => (
                             axis,
                             cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
                             None,
-                        )
-                    } else {
-                        selected.map_or_else(
-                            || {
-                                (
-                                    axis,
-                                    cadmpeg_ir::geometry::derive_reference_direction(
-                                        *axis.as_raw(),
-                                    ),
-                                    None,
-                                )
-                            },
-                            |(axis, reference, range)| (axis, reference, Some(range)),
-                        )
+                        ),
                     };
                     let Some(ref_direction) = UnitVector3::new(ref_direction) else {
                         return Ok(StandardEdgeCurve::ABSENT);
@@ -1089,15 +1064,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                                 Some([0.0, std::f64::consts::PI]),
                             )
                         }
-                        None => (
-                            CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                                record: Some(
-                                    UnknownId::mint("catia:payload:unknown#brep-stream".to_owned())
-                                        .map_err(cadmpeg_core::CodecError::malformed)?,
-                                ),
-                            }),
-                            None,
-                        ),
+                        None => (unread_edge_curve()?, None),
                     }
                 }
             }
@@ -1112,15 +1079,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                 match standard_support_section(ctx, ir, bindings, surface_indices, support, points)?
                 {
                     Some(section) => section,
-                    None => (
-                        CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                            record: Some(
-                                UnknownId::mint("catia:payload:unknown#brep-stream".to_owned())
-                                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                            ),
-                        }),
-                        None,
-                    ),
+                    None => (unread_edge_curve()?, None),
                 }
             }
         }
@@ -1298,10 +1257,8 @@ pub(super) fn build_standard_edge_curve_with_deferred(
     admission.charge()?;
     let curve_index = ir.geometry.curves.len();
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry,
         source_object: Some(cgm_source("edge-support", support.tag)?),
+        ..Curve::new(id.clone(), geometry)
     });
     if matches!(
         &support.geometry,
@@ -1342,6 +1299,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         first_pcurve,
                         DirectedParameterRange::new(native.parameter_range).ok(),
                     )),
+                    ..IntcurveSupportSide::new()
                 },
                 IntcurveSupportSide {
                     surface: Some(second_surface),
@@ -1349,6 +1307,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         second_pcurve,
                         DirectedParameterRange::new(native.parameter_range).ok(),
                     )),
+                    ..IntcurveSupportSide::new()
                 },
             ]
         } else {
@@ -1359,7 +1318,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                 };
                 Ok(IntcurveSupportSide {
                     surface,
-                    pcurve: None,
+                    ..IntcurveSupportSide::new()
                 })
             };
             [side(support.faces[0])?, side(support.faces[1])?]
@@ -1463,46 +1422,35 @@ pub(super) fn ensure_native_edge_support_surface(
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<SurfaceId, cadmpeg_core::CodecError> {
     let source = cgm_source("surface", surface_object_id)?;
-    let mut source_match = None::<&SurfaceId>;
-    let mut source_ambiguous = false;
-    for surface in &ir.geometry.surfaces {
-        if surface.source_object.as_ref() == Some(&source) {
-            if source_match.is_some_and(|id| id != &surface.id) {
-                source_ambiguous = true;
-            } else {
-                source_match = Some(&surface.id);
-            }
-        }
-    }
-    let source_matches_empty = source_match.is_none();
-    if !source_ambiguous {
-        if let Some(surface_id) = source_match {
-            return Ok(surface_id.clone());
-        }
-    }
-    if let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry) = carrier {
-        let mut geometry_match = None::<&SurfaceId>;
-        let mut geometry_ambiguous = false;
-        for surface in &ir.geometry.surfaces {
-            if surface.geometry == *geometry {
-                if geometry_match.is_some_and(|id| id != &surface.id) {
-                    geometry_ambiguous = true;
-                } else {
-                    geometry_match = Some(&surface.id);
-                }
-            }
-        }
-        if source_matches_empty && !geometry_ambiguous {
-            if let Some(surface_id) = geometry_match {
-                return Ok(surface_id.clone());
-            }
-        }
-    }
     let id = crate::resource::compose_u32_id(
         &cadmpeg_ir::identity_namespace!("catia", "standard", "edge-support-surface"),
         surface_object_id,
         SurfaceId::mint,
     )?;
+    let ids = |matches: &dyn Fn(&Surface) -> bool| {
+        let mut ids = ir
+            .geometry
+            .surfaces
+            .iter()
+            .filter(|surface| matches(surface))
+            .map(|surface| &surface.id);
+        [ids.next().cloned(), ids.next().cloned()]
+    };
+    match ids(&|surface| surface.source_object.as_ref() == Some(&source)) {
+        [Some(only), None] => return Ok(only),
+        [None, _] => {
+            if let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry) =
+                carrier
+            {
+                if let [Some(only), None] = ids(&|surface| surface.geometry == *geometry) {
+                    return Ok(only);
+                }
+            }
+        }
+        // An earlier edge can have emitted this carrier beside the others.
+        _ if ir.geometry.surfaces.iter().any(|surface| surface.id == id) => return Ok(id),
+        _ => {}
+    }
     admission.charge()?;
     let (geometry, procedural_id) = match carrier {
         crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry) => {
@@ -1533,9 +1481,8 @@ pub(super) fn ensure_native_edge_support_surface(
         Exactness::ByteExact,
     )?;
     ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry,
         source_object: Some(source),
+        ..Surface::new(id.clone(), geometry)
     });
     if let (
         Some(procedural_id),
@@ -1558,7 +1505,7 @@ pub(super) fn ensure_native_edge_support_surface(
         admission.charge()?;
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             procedural_id,
-            crate::families::b5::transfer::surfaces::copy_rolling_ball_definition(definition)?,
+            definition.as_ref().clone(),
             None,
         ));
     }
@@ -1680,7 +1627,7 @@ pub(super) fn native_support_circle_param_range(
                 return None;
             };
             let carrier_axis = standard_circle_axis_from_carrier(center, radius, surface)?;
-            (carrier_axis.as_raw().dot(axis) >= 0.9999).then_some(())?;
+            (carrier_axis.as_raw().dot(axis) >= SAME_AXIS_COSINE).then_some(())?;
             support.lifted(ctx, side, parameters).transpose()
         };
         let [first_start, first_middle, first_end] = match lift(0)? {
@@ -1755,16 +1702,9 @@ pub(super) fn attach_standard_circles(
                 standard_circle_axis_from_carrier(center, radius, &surface.geometry)
             })
             .collect::<Vec<_>>();
-        let Some(axis) = axes.first().copied() else {
+        let Some(axis) = agreed_circle_axis(&axes) else {
             continue;
         };
-        if axes
-            .iter()
-            .skip(1)
-            .any(|other| axis.as_raw().dot(*other.as_raw()).abs() < 0.9999)
-        {
-            continue;
-        }
         let index = ir.geometry.curves.len();
         let id = standard_id("circle", format_args!("{index}"), CurveId::mint)?;
         let Some(ref_direction) = UnitVector3::new(
@@ -1791,13 +1731,31 @@ pub(super) fn attach_standard_circles(
         annotations.derived(&id, "geometry.value.axis")?;
         admission.charge()?;
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(payload)),
             source_object: Some(cgm_source("edge-support", support.tag)?),
+            ..Curve::new(
+                id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(payload)),
+            )
         });
     }
     Ok(())
+}
+
+/// The first of `axes`, where each other one is parallel or opposite to it.
+fn agreed_circle_axis(axes: &[UnitVector3]) -> Option<UnitVector3> {
+    let (&axis, others) = axes.split_first()?;
+    others
+        .iter()
+        .all(|other| axis.as_raw().dot(*other.as_raw()).abs() >= SAME_AXIS_COSINE)
+        .then_some(axis)
+}
+
+fn unread_edge_curve() -> Result<CurveGeometry, CodecError> {
+    let record = UnknownId::mint("catia:payload:unknown#brep-stream".to_owned())
+        .map_err(CodecError::malformed)?;
+    Ok(CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+        record: Some(record),
+    }))
 }
 
 pub(super) fn circle_axis_from_endpoints(
@@ -2012,10 +1970,8 @@ pub(super) fn attach_standard_lines(
         annotations.derived(&id, "geometry.value.direction")?;
         admission.charge()?;
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
             source_object: Some(cgm_source("edge-support", support.tag)?),
+            ..Curve::new(id, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
         });
     }
     Ok(())
@@ -2048,7 +2004,7 @@ fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point
         let height = -cone.radius().get() / cone.half_angle().get().tan();
         let axis = *cone.frame().axis().as_raw();
         let apex = cone.origin().get().translated(axis, height);
-        (end.distance_squared(apex) <= EPS_STANDARD_DECODE_COARSE_GEOMETRY).then_some(height)
+        (end.distance(apex) <= STANDARD_SURFACE_POINT_TOLERANCE).then_some(height)
     };
     let beside = |own: Option<Point2>, height: f64, other: Point2| {
         Point2::new(other.u, own.map_or(height, |own| own.v))
@@ -2092,6 +2048,40 @@ mod incidence_tests {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::OrthonormalFrame3;
+
+    #[test]
+    fn two_edges_on_one_ambiguous_support_share_its_surface() {
+        use cadmpeg_ir::document::CadIr;
+        use cadmpeg_ir::geometry::Surface;
+        use cadmpeg_ir::ids::SurfaceId;
+
+        let plane =
+            |height| crate::test_support::test_geometry::xy_plane(Point3::new(0.0, 0.0, height));
+        let mut ir = CadIr::empty();
+        for (key, height) in [("a", 0.0), ("b", 1.0)] {
+            let id = SurfaceId::mint(format!("catia:test:surface#{key}")).expect("surface id");
+            ir.geometry.surfaces.push(Surface {
+                source_object: Some(super::cgm_source("surface", 7).expect("source")),
+                ..Surface::new(id, plane(height))
+            });
+        }
+        let carrier = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(plane(2.0));
+        let ids = crate::test_support::with_service_context(|ctx| {
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
+            [(); 2].map(|()| {
+                super::ensure_native_edge_support_surface(
+                    &mut ir,
+                    &mut cadmpeg_ir::AnnotationBuilder::new(),
+                    7,
+                    &carrier,
+                    &mut admission,
+                )
+                .expect("support surface")
+            })
+        });
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(ir.geometry.surfaces.len(), 3);
+    }
 
     #[test]
     fn circle_axis_admits_binary32_coordinate_roundoff_far_from_origin() {
@@ -2168,27 +2158,22 @@ mod edge_curve_miss_tests {
             FinitePoint3::new(end).expect("end"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
-            tolerance: None,
-        });
-        ir.geometry.vertices.push(Vertex {
-            id: end_vertex.clone(),
-            point: end_point,
-            tolerance: None,
-        });
-        ir.geometry.curves.push(Curve {
-            id: curve.clone(),
-            parameter_range: None,
-            geometry: line_curve(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
-            source_object: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(start_vertex.clone(), start_point));
+        ir.geometry
+            .vertices
+            .push(Vertex::new(end_vertex.clone(), end_point));
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            line_curve(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge,
             ends: Some(EdgeEnds::new(start_vertex, end_vertex)),
-            carrier: EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).expect("range"),
-            tolerance: None,
+            ..Edge::new(
+                edge,
+                EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).expect("range"),
+            )
         });
         ir
     }

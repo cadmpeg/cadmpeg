@@ -807,9 +807,7 @@ fn build_appearance(
 ) -> (Option<Appearance>, Vec<String>) {
     let mut unread = Vec::new();
     let transparency = style.transparency();
-    let base_color = style
-        .diffuse()
-        .and_then(|[r, g, b]| Color::new(r, g, b, 1.0 - transparency.unwrap_or(0.0)));
+    let base_color = style.diffuse();
     if base_color.is_none() {
         unread.push("diffuse colour".to_owned());
     }
@@ -1082,7 +1080,7 @@ mod tests {
             l.code == SolidEdgeLossCode::DisplayStreamUnread.note("").code
                 && l.message.contains("omits texture coordinates")
         }));
-        let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
         assert!(report.is_ok(), "{:?}", report.findings);
     }
 

@@ -17,12 +17,11 @@ use crate::design::ids::{SketchEntityId, SketchId};
 use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
-use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::period::whole_periods;
 use crate::math::planar::segment::counterclockwise_sweep;
 use crate::math::planar::{
-    circle_intersections, circle_touch, ellipse, line_circle_intersections, line_circle_touch,
-    line_crossing,
+    boxes_overlap, circle_intersections, circle_touch, ellipse, line_circle_intersections,
+    line_circle_touch, line_crossing,
 };
 use crate::math::portable::Portable;
 use crate::math::Point2;
@@ -143,56 +142,11 @@ enum Curve {
     Spline(Arc<PlanarSpans>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Bounds {
-    low: Point2,
-    high: Point2,
-}
-
-impl Bounds {
-    fn of_points(points: impl IntoIterator<Item = Point2>) -> Option<Self> {
-        points.into_iter().fold(None, |found, point| {
-            Some(match found {
-                None => Self {
-                    low: point,
-                    high: point,
-                },
-                Some(Self { low, high }) => Self {
-                    low: Point2::new(low.u.min(point.u), low.v.min(point.v)),
-                    high: Point2::new(high.u.max(point.u), high.v.max(point.v)),
-                },
-            })
-        })
-    }
-
-    fn about(center: Point2, along_u: f64, along_v: f64) -> Self {
-        Self {
-            low: Point2::new(center.u - along_u, center.v - along_v),
-            high: Point2::new(center.u + along_u, center.v + along_v),
-        }
-    }
-
-    fn meets(self, other: Self, grow: f64) -> bool {
-        self.low.u - grow <= other.high.u + grow
-            && other.low.u - grow <= self.high.u + grow
-            && self.low.v - grow <= other.high.v + grow
-            && other.low.v - grow <= self.high.v + grow
-    }
-}
-
 enum Kind {
-    Curve(Curve),
+    Curve(Curve, [Point2; 2]),
     Point,
     Short([Point2; 2]),
-    Unread(Option<Bounds>),
-}
-
-fn spline_bounds(curve: &PcurveNurbs) -> Option<Bounds> {
-    let weights = curve.pole_rows();
-    (0..weights.count())
-        .all(|index| weights.weight_at(index).unwrap_or(1.0) > 0.0)
-        .then(|| Bounds::of_points(curve.control_points().iter().map(|pole| pole.get())))
-        .flatten()
+    Unread(Option<[Point2; 2]>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -240,111 +194,93 @@ struct Nodes {
 
 impl Curve {
     fn of(curve: Option<&PlanarCurve>, near: Nearness) -> Kind {
-        match curve {
-            Some(PlanarCurve::Point(_)) => Kind::Point,
-            Some(PlanarCurve::Line { start, end }) => {
+        let Some(source) = curve else {
+            return Kind::Unread(None);
+        };
+        match source {
+            PlanarCurve::Point(_) => Kind::Point,
+            PlanarCurve::Line { start, end } => {
                 let (start, end) = (start.get(), end.get());
                 if distance(start, end) > near.cut {
-                    Kind::Curve(Self::Line { start, end })
+                    Self::Line { start, end }.boxed(source)
                 } else {
                     Kind::Short([start, end])
                 }
             }
-            Some(PlanarCurve::Circle { center, radius }) => Kind::Curve(Self::Circle {
+            PlanarCurve::Circle { center, radius } => Self::Circle {
                 center: center.get(),
                 radius: radius.get(),
-            }),
-            Some(PlanarCurve::Arc {
+            }
+            .boxed(source),
+            PlanarCurve::Arc {
                 center,
                 radius,
                 start,
                 end,
-            }) => {
+            } => {
                 let sweep = counterclockwise_sweep(start.get(), end.get());
                 if sweep > 0.0 {
-                    Kind::Curve(Self::Arc {
+                    Self::Arc {
                         center: center.get(),
                         radius: radius.get(),
                         start: start.get(),
                         sweep,
-                    })
+                    }
+                    .boxed(source)
                 } else {
                     Kind::Unread(None)
                 }
             }
-            Some(PlanarCurve::Ellipse {
+            PlanarCurve::Ellipse {
                 center,
                 major,
                 radii,
                 range,
-            }) => {
+            } => {
                 let radii = radii.map(PositiveLength::get);
                 let major = major.get();
                 match range {
-                    None => Kind::Curve(Self::Ellipse {
+                    None => Self::Ellipse {
                         center: center.get(),
                         major,
                         radii,
-                    }),
+                    }
+                    .boxed(source),
                     Some([start, end]) => {
                         let sweep = counterclockwise_sweep(start.get(), end.get());
                         if sweep > 0.0 {
-                            Kind::Curve(Self::EllipticalArc {
+                            Self::EllipticalArc {
                                 center: center.get(),
                                 major,
                                 radii,
                                 start: start.get(),
                                 sweep,
-                            })
+                            }
+                            .boxed(source)
                         } else {
                             Kind::Unread(None)
                         }
                     }
                 }
             }
-            Some(PlanarCurve::Nurbs(curve)) => match PlanarSpans::build(curve) {
-                Some(spans) => Kind::Curve(Self::Spline(Arc::new(spans))),
-                None => Kind::Unread(spline_bounds(curve)),
+            PlanarCurve::Nurbs(curve) => match PlanarSpans::build(curve) {
+                Some(spans) => Self::Spline(Arc::new(spans)).boxed(source),
+                None => Kind::Unread(source.bounds()),
             },
-            Some(
-                PlanarCurve::InfiniteLine { .. }
-                | PlanarCurve::Parabola { .. }
-                | PlanarCurve::Hyperbola { .. }
-                | PlanarCurve::Spatial(_),
-            )
-            | None => Kind::Unread(None),
+            PlanarCurve::InfiniteLine { .. }
+            | PlanarCurve::Parabola { .. }
+            | PlanarCurve::Hyperbola { .. }
+            | PlanarCurve::Spatial(_) => Kind::Unread(None),
         }
     }
 
-    fn bounds(&self) -> Bounds {
-        match *self {
-            Self::Line { start, end } => Bounds {
-                low: Point2::new(start.u.min(end.u), start.v.min(end.v)),
-                high: Point2::new(start.u.max(end.u), start.v.max(end.v)),
-            },
-            Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
-                Bounds::about(center, radius, radius)
-            }
-            Self::EllipticalArc {
-                center,
-                major: [cos, sin],
-                radii: [along, across],
-                ..
-            }
-            | Self::Ellipse {
-                center,
-                major: [cos, sin],
-                radii: [along, across],
-            } => Bounds::about(
-                center,
-                (along * cos).portable_hypot(across * sin),
-                (along * sin).portable_hypot(across * cos),
-            ),
-            Self::Spline(ref spans) => {
-                let [low, high] = spans.bounds();
-                Bounds { low, high }
-            }
-        }
+    /// The curve as it reads `source`, with a box that holds it.
+    fn boxed(self, source: &PlanarCurve) -> Kind {
+        let bounds = match &self {
+            Self::Spline(spans) => Some(spans.bounds()),
+            _ => source.bounds(),
+        };
+        bounds.map_or(Kind::Unread(None), |bounds| Kind::Curve(self, bounds))
     }
 
     fn closed(&self) -> bool {
@@ -854,12 +790,16 @@ pub struct Arrangement {
     sketch: SketchId,
     near: Nearness,
     curves: Vec<Curve>,
-    unread: Vec<Option<Bounds>>,
+    /// A box that holds each curve.
+    boxes: Vec<[Point2; 2]>,
+    unread: Vec<Option<[Point2; 2]>>,
     short: Vec<[Point2; 2]>,
     entities: Vec<SketchEntityId>,
     slots: BTreeMap<SketchEntityId, Slot>,
     cuts: Vec<OnceLock<Cuts>>,
-    intervals: Vec<(usize, Bounds, f64)>,
+    /// The curves by the low end of their boxes along the first axis, each
+    /// with the highest end up to it.
+    intervals: Vec<(usize, f64)>,
     faces: OnceLock<Projected<Faces>>,
 }
 
@@ -975,6 +915,7 @@ impl Arrangement {
     {
         let near = Nearness::new(tolerance);
         let mut curves = Vec::new();
+        let mut boxes = Vec::new();
         let mut named = Vec::new();
         let mut unread = Vec::new();
         let mut short = Vec::new();
@@ -987,9 +928,10 @@ impl Arrangement {
             let slot = match Curve::of(entity.curve.as_deref(), near) {
                 _ if entity.construction => Slot::Construction,
                 Kind::Point => Slot::Point,
-                Kind::Curve(curve) => {
+                Kind::Curve(curve, bounds) => {
                     admit(curves.len() + unread.len() + short.len())?;
                     curves.push(curve);
+                    boxes.push(bounds);
                     named.push(entity.id.clone());
                     Slot::Curve(curves.len() - 1)
                 }
@@ -1006,22 +948,21 @@ impl Arrangement {
             };
             slots.insert(entity.id.clone(), slot);
         }
-        let mut intervals: Vec<_> = curves
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (i, c.bounds(), 0.0))
+        let mut order: Vec<usize> = (0..boxes.len()).collect();
+        order.sort_unstable_by(|&a, &b| boxes[a][0].u.total_cmp(&boxes[b][0].u));
+        let intervals = order
+            .into_iter()
+            .scan(f64::NEG_INFINITY, |high, at| {
+                *high = high.max(boxes[at][1].u);
+                Some((at, *high))
+            })
             .collect();
-        intervals.sort_unstable_by(|a, b| a.1.low.u.total_cmp(&b.1.low.u));
-        let mut high = f64::NEG_INFINITY;
-        for (_, bounds, prefix) in &mut intervals {
-            high = high.max(bounds.high.u);
-            *prefix = high;
-        }
         let cuts = curves.iter().map(|_| OnceLock::new()).collect();
         Ok(Self {
             sketch: sketch.clone(),
             near,
             curves,
+            boxes,
             unread,
             short,
             entities: named,
@@ -1047,17 +988,17 @@ impl Arrangement {
     fn find_cuts(&self, index: usize) -> Cuts {
         let Nearness { end, .. } = self.near;
         let curve = &self.curves[index];
-        let around = curve.bounds();
+        let around = self.boxes[index];
         let mut nodes = Nodes::default();
         let mut lost = false;
         let mut left = MAX_CROSSING_WORK / self.curves.len();
         let last = self
             .intervals
-            .partition_point(|(_, bounds, _)| bounds.low.u - end <= around.high.u + end);
+            .partition_point(|(at, _)| self.boxes[*at][0].u - end <= around[1].u + end);
         let first =
-            self.intervals[..last].partition_point(|(_, _, high)| *high + end < around.low.u - end);
-        for &(at, bounds, _) in &self.intervals[first..last] {
-            if at == index || !around.meets(bounds, end) {
+            self.intervals[..last].partition_point(|(_, high)| *high + end < around[0].u - end);
+        for &(at, _) in &self.intervals[first..last] {
+            if at == index || !boxes_overlap(around, self.boxes[at], 2.0 * end) {
                 continue;
             }
             let other = &self.curves[at];
@@ -1100,7 +1041,7 @@ impl Arrangement {
             near_unread: self
                 .unread
                 .iter()
-                .any(|unread| unread.is_none_or(|bounds| bounds.meets(around, end))),
+                .any(|unread| unread.is_none_or(|bounds| boxes_overlap(bounds, around, 2.0 * end))),
             lost,
             touches,
         }
@@ -1335,9 +1276,9 @@ impl Arrangement {
                     .zip(FinitePoint2::try_from(curve.point_at(high)).ok())
                     .map(|(start, end)| [start, end]);
                 BoundaryUse {
-                    entity: self.entities[step.curve].clone(),
                     fragment: step.fragment.map(|fragment| Fragment { ends, ..fragment }),
                     reversed: Some(step.to < step.from),
+                    ..BoundaryUse::new(self.entities[step.curve].clone())
                 }
             })
             .collect())
@@ -1361,6 +1302,7 @@ impl Arrangement {
                 .iter()
                 .map(|hole| self.ring(hole, true))
                 .collect::<Projected<_>>()?,
+            ..SketchRegion::new()
         })
     }
 }

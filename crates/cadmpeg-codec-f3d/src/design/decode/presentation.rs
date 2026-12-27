@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse typed Design body-presentation and browser-node records.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use std::collections::HashMap;
 
@@ -149,7 +149,7 @@ pub(super) fn browser_nodes(
         primary_frames,
         (BROWSER_NODE_TYPE_GUID, "browser-node"),
         losses,
-        |frame| browser_node(bytes, frame),
+        |frame| browser_node(bytes, frame).map(Some),
     )
 }
 
@@ -218,7 +218,7 @@ pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePay
 fn browser_node(
     bytes: &[u8],
     frame: &TypedPrimaryFrame<'_>,
-) -> Result<Option<BrowserNodeRecord>, CodecError> {
+) -> Result<BrowserNodeRecord, CodecError> {
     let version = frame.design_type.version;
     if version != BROWSER_NODE_TYPE_VERSION {
         return Err(CodecError::NotImplemented(format!(
@@ -237,31 +237,26 @@ fn browser_node(
             frame.entity_id
         ))
     })?;
-    if u64::from(record_index) != frame.entity_id || record.get(11..21) != Some(&[0; 10]) {
+    if u64::from(record_index) != frame.entity_id {
         return Err(crate::design::text::malformed_design(format_args!(
             "F3D Design browser-node entity {} has an invalid header",
             frame.entity_id
         )));
     }
-    let Some(payload) = parse_browser_node_payload(record) else {
-        if browser_node_guid(record).is_some_and(|(guid, after_guid)| {
-            is_guid_prefix(&guid) && record.get(after_guid).is_some_and(|&flag| flag > 1)
-        }) {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design browser-node entity {} has an invalid hidden flag",
-                frame.entity_id
-            )));
-        }
-        return Ok(None);
-    };
+    let payload = parse_browser_node_payload(record).ok_or_else(|| {
+        crate::design::text::malformed_design(format_args!(
+            "F3D Design browser-node entity {} has an invalid payload",
+            frame.entity_id
+        ))
+    })?;
 
-    Ok(Some(BrowserNodeRecord {
+    Ok(BrowserNodeRecord {
         record_index,
         guid: payload.guid,
         entity_suffix: payload.entity_suffix,
         hidden_offset: u64_from_index(frame.start + payload.hidden_offset),
         hidden: payload.hidden,
-    }))
+    })
 }
 
 /// The LP-UTF16 GUID that a browser-node record stores after its ten zero
@@ -382,19 +377,19 @@ pub(super) fn browser_node_suffixes(
     meta: &crate::metastream::MetaStream,
     primary_frames: &[DesignPrimaryFrame<'_>],
 ) -> Result<HashMap<String, Option<u64>>, CodecError> {
-    let mut frames = HashMap::<String, usize>::new();
+    let mut frames = HashMap::<String, Option<()>>::new();
     for (_, frame) in registered_frames(meta, primary_frames, BROWSER_NODE_TYPE_GUID) {
         let guid = frame.and_then(|frame| browser_node_guid(&bytes[frame.start..frame.end]));
         let Some((guid, _)) = guid else {
             return Ok(HashMap::new());
         };
-        *frames.entry(guid.to_ascii_lowercase()).or_default() += 1;
+        cadmpeg_core::decode::insert_unique(&mut frames, guid.to_ascii_lowercase(), ());
     }
     Ok(browser_nodes(bytes, meta, primary_frames, &mut Vec::new())?
         .into_iter()
         .map(|node| {
             let guid = node.guid.to_ascii_lowercase();
-            let suffix = (frames.get(&guid) == Some(&1)).then_some(node.entity_suffix);
+            let suffix = (frames.get(&guid) == Some(&Some(()))).then_some(node.entity_suffix);
             (guid, suffix)
         })
         .collect())
@@ -591,6 +586,84 @@ fn entity_types(meta: &crate::metastream::MetaStream) -> HashMap<u64, (&str, u32
     }))
 }
 
+/// The marker strings of the material libraries that an envelope names.
+struct LibraryMarkers {
+    physical: Vec<u8>,
+    legacy: Vec<u8>,
+    modern: Vec<u8>,
+    modern_trailer: Vec<u8>,
+}
+
+enum AppearanceLibrary {
+    Legacy,
+    Modern,
+}
+
+impl LibraryMarkers {
+    fn new() -> Result<Self, CodecError> {
+        Ok(Self {
+            physical: lp_utf16_bytes(PHYSICAL_MATERIAL_LIBRARY_ID)?,
+            legacy: lp_utf16_bytes(APPEARANCE_LIBRARY_ID)?,
+            modern: lp_utf16_bytes(MODERN_APPEARANCE_LIBRARY_IDS[0])?,
+            modern_trailer: lp_utf16_bytes(MODERN_APPEARANCE_LIBRARY_IDS[1])?,
+        })
+    }
+
+    /// The appearance library that the first nonzero byte from `at` names, and
+    /// the end of its markers.
+    fn appearance(&self, bytes: &[u8], at: usize) -> Option<(AppearanceLibrary, usize)> {
+        let marker_at = skip_zeros(bytes, at, bytes.len())?;
+        let end_of = |marker: &[u8], at: usize| {
+            bytes
+                .get(at..)?
+                .starts_with(marker)
+                .then_some(at + marker.len())
+        };
+        if let Some(end) =
+            end_of(&self.legacy, marker_at).or_else(|| end_of(&self.physical, marker_at))
+        {
+            return Some((AppearanceLibrary::Legacy, end));
+        }
+        let trailer_at = skip_zeros(bytes, end_of(&self.modern, marker_at)?, bytes.len())?;
+        Some((
+            AppearanceLibrary::Modern,
+            end_of(&self.modern_trailer, trailer_at)?,
+        ))
+    }
+}
+
+/// The physical-material token after the library marker that ends at
+/// `marker_end`: its text, its string offset, and its end.
+fn physical_token(bytes: &[u8], marker_end: usize) -> Option<(String, usize, usize)> {
+    let at = skip_zeros(bytes, marker_end, bytes.len())?;
+    let (token, end) = lp_utf16_bounded(bytes, at, 1..=256)?;
+    is_physical_material_token(&token).then_some((token, at, end))
+}
+
+fn visual_token(
+    bytes: &[u8],
+    at: usize,
+) -> Option<(
+    cadmpeg_f3d_native::records::references::DesignVisualToken,
+    usize,
+)> {
+    let (token, end) = lp_visual_token(bytes, at)?;
+    Some((token.try_into().ok()?, end))
+}
+
+fn sole_material(
+    entity_suffix: u64,
+    mut materials: impl Iterator<Item = PresentationMaterial>,
+) -> Result<Option<PresentationMaterial>, CodecError> {
+    let material = materials.next();
+    if materials.next().is_some() {
+        return Err(crate::design::text::malformed_design(format_args!(
+            "F3D Design body-presentation entity {entity_suffix} has two materials"
+        )));
+    }
+    Ok(material)
+}
+
 fn presentation_material(
     bytes: &[u8],
     start: usize,
@@ -602,97 +675,45 @@ fn presentation_material(
     let Some(bytes) = bytes.get(..end) else {
         return Ok(None);
     };
-    let physical_marker = lp_utf16_bytes(PHYSICAL_MATERIAL_LIBRARY_ID)?;
-    let legacy_marker = lp_utf16_bytes(APPEARANCE_LIBRARY_ID)?;
-    let modern_marker = lp_utf16_bytes(MODERN_APPEARANCE_LIBRARY_IDS[0])?;
-    let modern_trailer = lp_utf16_bytes(MODERN_APPEARANCE_LIBRARY_IDS[1])?;
-    let mut candidate = None;
-    for physical_at in find_all(bytes, start, end, &physical_marker) {
-        let Some(prefix) = material_envelope_prefix(bytes, start, physical_at) else {
-            continue;
-        };
-        let Some(token_at) = skip_zeros(bytes, physical_at + physical_marker.len(), end) else {
-            continue;
-        };
-        let Some((physical_token, after_token)) = lp_utf16_bounded(bytes, token_at, 1..=256) else {
-            continue;
-        };
-        if !is_physical_material_token(&physical_token) || after_token > end {
-            continue;
-        }
-        let Some(StoredBodyName {
+    let markers = LibraryMarkers::new()?;
+    let material = |physical_at: usize| {
+        let prefix = material_envelope_prefix(bytes, start, physical_at)?;
+        let (physical_token, token_at, after_token) =
+            physical_token(bytes, physical_at + markers.physical.len())?;
+        let StoredBodyName {
             scene_node,
             name: body_name,
             end: after_name,
             slot_read: true,
-        }) = stored_body_name(bytes, after_token, entity_types)
+        } = stored_body_name(bytes, after_token, entity_types)?
         else {
-            continue;
+            return None;
         };
         if !may_be_asset_manager(entity_types, prefix.asset_manager)
             || (entity_suffix.checked_add(1) != Some(scene_node)
                 && matching_browser_node(nodes, entity_suffix, prefix.node_guid.as_deref())
                     .is_none())
         {
-            continue;
+            return None;
         }
-        let Some(visual_at) = record_tail_visual_offset(bytes, after_name, end, |at| {
+        let visual_at = record_tail_visual_offset(bytes, after_name, end, |at| {
             repeated_reference_len(bytes, at, prefix.asset_manager)
-        }) else {
-            continue;
+        })?;
+        let (visual_guid, after_visual) = visual_token(bytes, visual_at)?;
+        let visual_preset = match markers.appearance(bytes, after_visual)? {
+            (AppearanceLibrary::Legacy, after_markers) => skip_zeros(bytes, after_markers, end)
+                .and_then(|at| {
+                    let (value, _) = lp_utf16_bounded(bytes, at, 1..=256)?;
+                    value.starts_with("Prism").then(|| {
+                        cadmpeg_f3d_native::records::identity::Located {
+                            value,
+                            offset: u64_from_index(at + 4),
+                        }
+                    })
+                }),
+            (AppearanceLibrary::Modern, _) => None,
         };
-        let Some((visual_guid, after_visual)) = lp_visual_token(bytes, visual_at) else {
-            continue;
-        };
-        let Ok(visual_guid) =
-            cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(visual_guid)
-        else {
-            continue;
-        };
-        let Some(visual_marker_at) = skip_zeros(bytes, after_visual, end) else {
-            continue;
-        };
-        let (after_visual_marker, legacy) = if bytes
-            .get(visual_marker_at..visual_marker_at + legacy_marker.len())
-            == Some(legacy_marker.as_slice())
-        {
-            (visual_marker_at + legacy_marker.len(), true)
-        } else if bytes.get(visual_marker_at..visual_marker_at + physical_marker.len())
-            == Some(physical_marker.as_slice())
-        {
-            (visual_marker_at + physical_marker.len(), true)
-        } else if bytes.get(visual_marker_at..visual_marker_at + modern_marker.len())
-            == Some(modern_marker.as_slice())
-        {
-            let Some(trailer_at) = skip_zeros(bytes, visual_marker_at + modern_marker.len(), end)
-            else {
-                continue;
-            };
-            if bytes.get(trailer_at..trailer_at + modern_trailer.len())
-                != Some(modern_trailer.as_slice())
-            {
-                continue;
-            }
-            (trailer_at + modern_trailer.len(), false)
-        } else {
-            continue;
-        };
-        let visual_preset = if legacy {
-            if let Some(at) = skip_zeros(bytes, after_visual_marker, end) {
-                lp_utf16_bounded(bytes, at, 1..=256)
-                    .and_then(|(value, _)| value.starts_with("Prism").then_some((at, value)))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        if candidate.is_some() {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design body-presentation entity {entity_suffix} has two materials"
-            )));
-        }
-        candidate = Some(PresentationMaterial {
+        Some(PresentationMaterial {
             node_guid: prefix.node_guid,
             rgba: prefix.rgba,
             physical_guid: Some(prefix.physical_guid),
@@ -701,15 +722,13 @@ fn presentation_material(
             physical_token_offset: u64_from_index(token_at + 4),
             visual_guid,
             visual_guid_offset: u64_from_index(visual_at + 4),
-            visual_preset: visual_preset.map(|(at, value)| {
-                cadmpeg_f3d_native::records::identity::Located {
-                    value,
-                    offset: u64_from_index(at + 4),
-                }
-            }),
-        });
-    }
-    Ok(candidate)
+            visual_preset,
+        })
+    };
+    sole_material(
+        entity_suffix,
+        find_all(bytes, start, end, &markers.physical).filter_map(material),
+    )
 }
 
 fn bare_presentation_material(
@@ -723,55 +742,26 @@ fn bare_presentation_material(
     let Some(bytes) = bytes.get(..end) else {
         return Ok(None);
     };
-    let marker = lp_utf16_bytes(BODY_PRESENTATION_MATERIAL_ENVELOPE_ID)?
-        .into_iter()
-        .chain(lp_utf16_bytes(PHYSICAL_MATERIAL_LIBRARY_ID)?)
-        .collect::<Vec<_>>();
-    let modern_marker = lp_utf16_bytes(MODERN_APPEARANCE_LIBRARY_IDS[0])?;
-    let modern_trailer = lp_utf16_bytes(MODERN_APPEARANCE_LIBRARY_IDS[1])?;
-    let mut candidate = None;
-    for marker_at in find_all(bytes, start, end, &marker) {
-        let Some(token_at) = skip_zeros(bytes, marker_at + marker.len(), end) else {
-            continue;
-        };
-        let Some((physical_token, after_token)) = lp_utf16_bounded(bytes, token_at, 1..=256) else {
-            continue;
-        };
-        if !is_physical_material_token(&physical_token) {
-            continue;
-        }
-
-        let mut physical_reference_at = after_token;
-        if local_reference(bytes, &mut physical_reference_at).is_none() {
-            continue;
-        }
-        let Some(node_guid_at) = skip_zeros(bytes, physical_reference_at, end) else {
-            continue;
-        };
-        let Some((node_guid, after_node_guid)) =
-            lp_utf16_bounded(bytes, node_guid_at, GUID_LEN..=GUID_LEN)
-        else {
-            continue;
-        };
+    let markers = LibraryMarkers::new()?;
+    let mut envelope = lp_utf16_bytes(BODY_PRESENTATION_MATERIAL_ENVELOPE_ID)?;
+    envelope.extend_from_slice(&markers.physical);
+    let material = |envelope_at: usize| {
+        let (physical_token, token_at, mut cursor) =
+            physical_token(bytes, envelope_at + envelope.len())?;
+        local_reference(bytes, &mut cursor)?;
+        let node_guid_at = skip_zeros(bytes, cursor, end)?;
+        let (node_guid, mut node_reference_at) =
+            lp_utf16_bounded(bytes, node_guid_at, GUID_LEN..=GUID_LEN)?;
         if !is_guid_prefix(&node_guid) {
-            continue;
+            return None;
         }
-        let mut node_reference_at = after_node_guid;
-        let Some(node_entity) = local_reference(bytes, &mut node_reference_at) else {
-            continue;
-        };
+        let node_entity = local_reference(bytes, &mut node_reference_at)?;
         if !valid_body_scene_node(entity_suffix, Some(&node_guid), node_entity, nodes) {
-            continue;
+            return None;
         }
-
-        let mut body_name = None;
-        let mut after_name = None;
-        if let Some(name_at) = skip_zeros(bytes, node_reference_at, end) {
-            if let Some((name, end)) = lp_utf16_bounded(bytes, name_at, 1..=256) {
-                body_name = Some(name);
-                after_name = Some(end);
-            }
-        }
+        let (body_name, after_name) = skip_zeros(bytes, node_reference_at, end)
+            .and_then(|at| lp_utf16_bounded(bytes, at, 1..=256))
+            .unzip();
         let mut visual_offsets = [Some(node_reference_at), after_name]
             .into_iter()
             .flatten()
@@ -782,40 +772,15 @@ fn bare_presentation_material(
                         .map(|_| LOCAL_REFERENCE_LEN)
                 })
             });
-        let Some(visual_at) = visual_offsets.next() else {
-            continue;
-        };
+        let visual_at = visual_offsets.next()?;
         if visual_offsets.any(|offset| offset != visual_at) {
-            continue;
+            return None;
         }
-        let Some((visual_guid, after_visual)) = lp_visual_token(bytes, visual_at) else {
-            continue;
+        let (visual_guid, after_visual) = visual_token(bytes, visual_at)?;
+        let (AppearanceLibrary::Modern, _) = markers.appearance(bytes, after_visual)? else {
+            return None;
         };
-        let Ok(visual_guid) =
-            cadmpeg_f3d_native::records::references::DesignVisualToken::try_from(visual_guid)
-        else {
-            continue;
-        };
-        let Some(marker_at) = skip_zeros(bytes, after_visual, end) else {
-            continue;
-        };
-        if bytes.get(marker_at..marker_at + modern_marker.len()) != Some(modern_marker.as_slice()) {
-            continue;
-        }
-        let Some(trailer_at) = skip_zeros(bytes, marker_at + modern_marker.len(), end) else {
-            continue;
-        };
-        if bytes.get(trailer_at..trailer_at + modern_trailer.len())
-            != Some(modern_trailer.as_slice())
-        {
-            continue;
-        }
-        if candidate.is_some() {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design body-presentation entity {entity_suffix} has two materials"
-            )));
-        }
-        candidate = Some(PresentationMaterial {
+        Some(PresentationMaterial {
             node_guid: Some(node_guid),
             rgba: None,
             physical_guid: None,
@@ -825,9 +790,12 @@ fn bare_presentation_material(
             visual_guid,
             visual_guid_offset: u64_from_index(visual_at + 4),
             visual_preset: None,
-        });
-    }
-    Ok(candidate)
+        })
+    };
+    sole_material(
+        entity_suffix,
+        find_all(bytes, start, end, &envelope).filter_map(material),
+    )
 }
 
 struct StoredBodyName {
@@ -967,13 +935,8 @@ fn record_tail_visual_offset(
             continue;
         };
         let gap = bytes.get(name_end..marker_at)?;
-        let zeros_only = gap.iter().all(|byte| *byte == 0);
-        let opacity_tail = gap.len() >= OPACITY_ONE.len()
-            && gap[gap.len() - OPACITY_ONE.len()..] == OPACITY_ONE
-            && gap[..gap.len() - OPACITY_ONE.len()]
-                .iter()
-                .all(|byte| *byte == 0);
-        if zeros_only || opacity_tail {
+        let gap = gap.strip_suffix(&OPACITY_ONE).unwrap_or(gap);
+        if zeros_in(gap, 0..gap.len()) {
             return skip_zeros_capped(bytes, marker_at + len, end, 12);
         }
     }
@@ -1059,8 +1022,25 @@ fn preceding_lp_utf16(bytes: &[u8], start: usize, marker_at: usize) -> Option<(u
     candidate
 }
 
+/// The word that the application gives an unnamed body in each language of its
+/// interface: English, German, French, Spanish, Italian, Chinese, Japanese,
+/// and Korean.
+const DEFAULT_BODY_WORDS: [&str; 8] = [
+    "Body",
+    "Körper",
+    "Corps",
+    "Cuerpo",
+    "Corpo",
+    "实体",
+    "ボディ",
+    "본체",
+];
+
 pub(crate) fn is_default_body_name(name: &str) -> bool {
-    name == "Body" || name.strip_prefix("Body").is_some_and(is_decimal_digits)
+    DEFAULT_BODY_WORDS.iter().any(|word| {
+        name.strip_prefix(word)
+            .is_some_and(|number| number.is_empty() || is_decimal_digits(number))
+    })
 }
 
 fn is_custom_body_name(name: &str) -> bool {
@@ -1269,14 +1249,15 @@ mod tests {
     #[test]
     fn an_unread_browser_node_is_one_loss_and_keeps_the_other_node() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
-        for (hidden, version) in [
-            (2, BROWSER_NODE_TYPE_VERSION),
-            (0, BROWSER_NODE_TYPE_VERSION + 1),
+        for (flags, version) in [
+            ([2, 1], BROWSER_NODE_TYPE_VERSION),
+            ([0, 2], BROWSER_NODE_TYPE_VERSION),
+            ([0, 1], BROWSER_NODE_TYPE_VERSION + 1),
         ] {
             let mut bytes = Vec::new();
             push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1], 42);
             let second = bytes.len();
-            push_browser_node(&mut bytes, "257", 44, GUID, [hidden, 1, 1], 45);
+            push_browser_node(&mut bytes, "257", 44, GUID, [flags[0], flags[1], 1], 45);
             let meta = meta_of(
                 vec![
                     browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43]),
@@ -1651,5 +1632,26 @@ mod tests {
         assert_eq!(nodes.len(), 1);
         assert!(nodes[0].hidden);
         assert_eq!(nodes[0].entity_suffix, 42);
+    }
+
+    #[test]
+    fn a_default_body_name_is_no_user_name_in_any_interface_language() {
+        let named = |name: &str| BodyPresentation {
+            byte_offset: 0,
+            entity_suffix: 42,
+            name: Some(name.to_owned()),
+            owner: BodyPresentationOwner::Bare,
+            browser_node: None,
+            material: None,
+        };
+        let names = |name: &str| {
+            let mut names = std::collections::BTreeMap::new();
+            super::collect_body_presentation_names("stream", &[named(name)], &mut names);
+            names.into_values().flatten().collect::<Vec<_>>()
+        };
+        for name in ["Body1", "K\u{f6}rper1", "Corps1", "\u{5b9e}\u{4f53}1"] {
+            assert_eq!(names(name), Vec::<String>::new(), "{name}");
+        }
+        assert_eq!(names("Bracket"), ["Bracket"]);
     }
 }

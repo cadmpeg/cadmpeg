@@ -132,10 +132,8 @@ pub(crate) fn decode(
                             ExternalDocument::default(),
                         );
                         root_def.units = Some(UnitSystem {
-                            length,
                             angle: doc_header.angle_unit.to_unit_symbol(),
-                            mass: None,
-                            time: None,
+                            ..UnitSystem::new(length)
                         });
                         ir.model.product_definitions.push(root_def);
                     }

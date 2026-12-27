@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
@@ -56,7 +57,7 @@ fn resolve_selections(
     let placements = [placement()];
     let sketches = [sketch];
     let mut resolution =
-        planar_resolution(&[], &placements, &identities, &sketches, &entities).path_resolution();
+        planar_resolution(&[], &placements, &identities, &sketches, &entities).paths;
     resolution.profile_curves = selections;
     let scope_histories = HashMap::new();
     crate::test_support::with_decode_context(|ctx| {
@@ -72,7 +73,15 @@ fn resolve_selections(
             ctx,
         }
         .scoped(&[]);
-        super::super::resolve_profile_curve_arrangement_regions(&group, &resolution, scoped)
+        super::super::resolve_profile_curve_arrangement_regions(
+            &group,
+            &resolution,
+            scoped,
+            super::super::ArrangementReading {
+                allow_assumptions: true,
+                unions: true,
+            },
+        )
     })
     .unwrap()
 }
@@ -112,7 +121,7 @@ fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
         loss.code,
         F3dLossCode::FeatureProfileCrossingLoopAssumed.kind()
     );
-    assert_eq!(work.counts()[4], 1);
+    assert_eq!(work.count(ProfileNotes::CROSSING_LOOP), 1);
     assert!(loss.message.contains("curve-use counts"));
     assert!(loss
         .message
@@ -194,7 +203,7 @@ fn a_region_joined_through_its_entry_operands_reports_the_assumed_reading() {
         loss.code,
         F3dLossCode::FeatureProfileLoopFlagsAssumed.kind()
     );
-    assert_eq!(work.counts()[5], 1);
+    assert_eq!(work.count(ProfileNotes::LOOP_FLAGS), 1);
     assert!(loss.message.contains("DR-124"));
 }
 
@@ -332,7 +341,7 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
     let sketches = [sketch];
     let selections = [holed_selection(10, 0, 1), holed_selection(11, 1, 1)];
     let mut resolution =
-        planar_resolution(&[], &placements, &identities, &sketches, &entities).path_resolution();
+        planar_resolution(&[], &placements, &identities, &sketches, &entities).paths;
     resolution.profile_curves = &selections;
     let scope_histories = HashMap::new();
     for allow_assumptions in [false, true] {
@@ -350,11 +359,14 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
                 ctx,
             }
             .scoped(&[]);
-            super::super::resolve_profile_curve_arrangement_regions_with_policy(
+            super::super::resolve_profile_curve_arrangement_regions(
                 &group,
                 &resolution,
                 scoped,
-                allow_assumptions,
+                super::super::ArrangementReading {
+                    allow_assumptions,
+                    unions: true,
+                },
             )
         })
         .unwrap();

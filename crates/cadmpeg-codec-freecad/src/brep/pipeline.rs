@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse and transfer independent shape properties in a bounded window.
 
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
+use cadmpeg_brep::{transfer_curves, transfer_surfaces, BrepPayloadRef};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::parallelism::{parallelism, stream, Window};
 use cadmpeg_core::CodecError;
@@ -10,10 +12,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
+use super::topology_transfer;
 use super::{
     EntryRecord, PayloadJob, PayloadJobs, PropertyRecord, ShapePayloadMeta, ShapePayloadRecord,
 };
-use crate::topology_transfer::{self, TopologyOccurrence};
 
 pub(crate) fn costs_one_shape(error: &CodecError) -> bool {
     matches!(
@@ -48,8 +50,14 @@ fn transfer(
     payload: &ShapePayloadRecord,
     owner: &str,
 ) -> Result<Transferred, CodecError> {
-    let mut curves = super::transfer_text_curves(ctx, payload, owner)?;
-    let surfaces = super::transfer_text_surfaces(ctx, payload, owner, &mut curves)?;
+    let profile = topology_transfer::freecad_profile();
+    let payload_ref = BrepPayloadRef {
+        id: &payload.id,
+        property: &payload.property,
+        payload: &payload.payload,
+    };
+    let mut curves = transfer_curves(ctx, payload_ref, owner, &profile)?;
+    let surfaces = transfer_surfaces(ctx, payload_ref, owner, &profile, &mut curves)?;
     let mut ir = CadIr::empty();
     ir.geometry.curves = curves.curves;
     ir.geometry

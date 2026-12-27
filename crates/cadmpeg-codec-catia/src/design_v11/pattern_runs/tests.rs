@@ -80,29 +80,24 @@ fn part(faces: Vec<(TopoName, SolvedSurfaceGeometry)>) -> (NameTable, Topology) 
     for (index, (name, surface)) in faces.into_iter().enumerate() {
         let face = FaceId::mint(format!("catia:standard:face#{index}")).unwrap();
         let carrier = SurfaceId::mint(format!("catia:standard:surface#{index}")).unwrap();
-        geometry.surfaces.push(Surface {
-            id: carrier.clone(),
-            geometry: SurfaceGeometry::Solved(surface),
-            source_object: None,
-        });
-        geometry.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint("catia:standard:shell#0").unwrap(),
-            surface: carrier,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![LoopId::mint(format!(
-                "catia:standard:loop#{index}"
-            ))
-            .unwrap()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        geometry.surfaces.push(Surface::new(
+            carrier.clone(),
+            SurfaceGeometry::Solved(surface),
+        ));
+        geometry.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint("catia:standard:shell#0").unwrap(),
+            carrier,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![
+                LoopId::mint(format!("catia:standard:loop#{index}")).unwrap()
+            ]),
+        ));
         names.insert(
             EntityRef::Face(face),
             NameEntry {
                 name: Some(name),
-                native: None,
+                ..NameEntry::new()
             },
         );
     }
@@ -391,4 +386,139 @@ fn spheres_tori_and_circular_cones_fix_a_run_direction() {
     ] {
         assert_eq!(directions(1, faces), ([None, None], false));
     }
+}
+
+#[test]
+fn blend_wrapped_copies_measure_a_run_when_stationary_sides_allow_it() {
+    let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let torus = |cx: f64, major: f64| {
+        SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(Point3::new(cx, 0.0, 10.0), z.into(), x.into(), major, 2.0)
+                .unwrap(),
+        )
+    };
+    let sphere = |cx: f64| {
+        SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(Point3::new(cx, 0.0, 10.0), z.into(), x.into(), 5.0).unwrap(),
+        )
+    };
+    let blend = |between: Vec<TopoName>| TopoName::Blend {
+        feature: feature("fillet"),
+        between,
+        index: None,
+    };
+    let modified = |from: TopoName| TopoName::Modified {
+        feature: feature("cut"),
+        from: Box::new(from),
+    };
+    let stationary_plane = hole("top");
+    // Two blends at steps [1] and [2] sharing a horizontal stationary plane (normal Z,
+    // perpendicular to the -X run) with two distinct torus radii under one normalized key.
+    let faces = vec![
+        (stationary_plane.clone(), wall([0.0, 0.0, 12.0], z, x)),
+        (
+            blend(vec![
+                modified(stationary_plane.clone()),
+                modified(copy(&[1], hole("wall"))),
+            ]),
+            torus(30.0, 27.955),
+        ),
+        (
+            blend(vec![
+                modified(stationary_plane.clone()),
+                modified(copy(&[1], hole("wall"))),
+            ]),
+            torus(-30.0, 27.94),
+        ),
+        (
+            blend(vec![
+                modified(stationary_plane.clone()),
+                modified(copy(&[2], hole("wall"))),
+            ]),
+            torus(5.0, 27.955),
+        ),
+        (
+            blend(vec![
+                modified(stationary_plane.clone()),
+                modified(copy(&[2], hole("wall"))),
+            ]),
+            torus(-55.0, 27.94),
+        ),
+    ];
+    assert_eq!(directions(1, faces), ([Some([-1.0, 0.0, 0.0]), None], true));
+
+    // A blend between two faces of the same (pattern, step) translates rigidly with no stationary side.
+    let internal = vec![
+        (
+            blend(vec![copy(&[1], hole("wall")), copy(&[1], hole("floor"))]),
+            torus(0.0, 10.0),
+        ),
+        (
+            blend(vec![copy(&[2], hole("wall")), copy(&[2], hole("floor"))]),
+            torus(25.0, 10.0),
+        ),
+    ];
+    assert_eq!(
+        directions(1, internal),
+        ([Some([1.0, 0.0, 0.0]), None], true)
+    );
+
+    // Negative: stationary plane not parallel to run, stationary sphere, and mixed instance steps.
+    let perpendicular_plane = vec![
+        (stationary_plane.clone(), wall([0.0; 3], x, y)),
+        (
+            blend(vec![stationary_plane.clone(), copy(&[1], hole("wall"))]),
+            torus(0.0, 10.0),
+        ),
+        (
+            blend(vec![stationary_plane.clone(), copy(&[2], hole("wall"))]),
+            torus(25.0, 10.0),
+        ),
+    ];
+    assert_eq!(directions(1, perpendicular_plane), ([None, None], false));
+
+    let curved_stationary = vec![
+        (stationary_plane.clone(), sphere(0.0)),
+        (
+            blend(vec![stationary_plane.clone(), copy(&[1], hole("wall"))]),
+            torus(0.0, 10.0),
+        ),
+        (
+            blend(vec![stationary_plane.clone(), copy(&[2], hole("wall"))]),
+            torus(25.0, 10.0),
+        ),
+    ];
+    assert_eq!(directions(1, curved_stationary), ([None, None], false));
+
+    let mixed_steps = vec![
+        (
+            blend(vec![copy(&[1], hole("wall")), copy(&[2], hole("floor"))]),
+            torus(0.0, 10.0),
+        ),
+        (
+            blend(vec![copy(&[2], hole("wall")), copy(&[3], hole("floor"))]),
+            torus(25.0, 10.0),
+        ),
+    ];
+    assert_eq!(directions(1, mixed_steps), ([None, None], false));
+
+    // A blend against a non-translating stationary plane must not invalidate a
+    // direction already fixed by plain copied faces.
+    let plain_plus_blocked_blend = vec![
+        (hole("seed"), torus(0.0, 5.0)),
+        (copy(&[1], hole("seed")), torus(25.0, 5.0)),
+        (stationary_plane.clone(), wall([0.0; 3], x, y)),
+        (
+            blend(vec![stationary_plane.clone(), copy(&[1], hole("wall"))]),
+            torus(0.0, 10.0),
+        ),
+        (
+            blend(vec![stationary_plane.clone(), copy(&[2], hole("wall"))]),
+            torus(25.0, 10.0),
+        ),
+    ];
+    assert_eq!(
+        directions(1, plain_plus_blocked_blend),
+        ([Some([1.0, 0.0, 0.0]), None], true)
+    );
 }

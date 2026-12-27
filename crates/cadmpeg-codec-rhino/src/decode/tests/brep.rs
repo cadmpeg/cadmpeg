@@ -26,28 +26,20 @@ fn fallback_discards_topology_and_unknown_record_self_link() {
         ],
         ..BrepDraft::default()
     };
-    staged.draft.geometry_mut().curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-    });
-    staged.draft.geometry_mut().surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+    staged.draft.geometry_mut().curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
+    staged.draft.geometry_mut().surfaces.push(Surface::new(
+        surface_id.clone(),
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: None,
         }),
-        source_object: None,
-    });
-    staged.draft.geometry_mut().bodies.push(Body {
-        id: "rhino:object:body#x".try_into().expect("valid identity"),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ));
+    staged.draft.geometry_mut().bodies.push(Body::new(
+        "rhino:object:body#x".try_into().expect("valid identity"),
+        BodyKind::Sheet,
+    ));
     staged = staged.free_carrier_fallback("C2 failure");
     assert_eq!(staged.kind, BrepTransferKind::FreeCarrierFallback);
     assert!(staged.draft.geometry().bodies.is_empty());
@@ -62,13 +54,11 @@ fn fallback_discards_topology_and_unknown_record_self_link() {
 fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
     let (data, raw) = source_shaped_plane_brep();
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate source-shaped Brep");
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("plane-brep".to_string())
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("plane-brep".to_string())
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    );
     let unknown: UnknownId = "rhino:object:record#plane"
         .try_into()
         .expect("valid identity");
@@ -135,10 +125,7 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
         .set_native_unknowns(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "rhino",
-            &[NativeUnknownRecord {
-                id: unknown.clone(),
-                links: Vec::new(),
-            }],
+            &[NativeUnknownRecord::new(unknown.clone())],
         )
         .expect("required invariant");
     staged
@@ -153,7 +140,7 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
     append_record_links(&mut candidate, &unknown, &links);
     cadmpeg_ir::examples::add_document_root(&mut candidate);
     let report =
-        cadmpeg_ir::validate::validate_neutral(&candidate).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(&candidate).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -260,13 +247,11 @@ fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
         raw.trims[0].domain = super::finite_interval([-1.0, 0.0]);
     }
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate plane Brep");
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("plane-brep".to_string())
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("plane-brep".to_string())
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    );
     let staged = with_expand_bytes(&data, |expand| {
         stage_brep(BrepTransferInput {
             expand,
@@ -294,7 +279,8 @@ fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
         .unwrap()
         .expect("commit staged plane Brep");
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate the neutral model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
     ir
 }
@@ -416,13 +402,11 @@ fn isolated_brep_vertices_are_owned_by_the_only_shell() {
         source_range: 0..0,
     });
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate Brep");
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("free-vertex-brep".to_string())
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("free-vertex-brep".to_string())
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    );
     let unknown: UnknownId = "rhino:object:record#free-vertex"
         .try_into()
         .expect("valid identity");
@@ -457,10 +441,7 @@ fn isolated_brep_vertices_are_owned_by_the_only_shell() {
         .set_native_unknowns(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "rhino",
-            &[NativeUnknownRecord {
-                id: unknown,
-                links: Vec::new(),
-            }],
+            &[NativeUnknownRecord::new(unknown)],
         )
         .expect("required invariant");
     staged
@@ -474,7 +455,7 @@ fn isolated_brep_vertices_are_owned_by_the_only_shell() {
         .expect("commit Brep with an isolated vertex");
     cadmpeg_ir::examples::add_document_root(&mut candidate);
     let report =
-        cadmpeg_ir::validate::validate_neutral(&candidate).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(&candidate).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -484,13 +465,11 @@ fn failed_trim_pcurve_does_not_discard_brep_topology() {
     let pcurve = super::object_at(&raw.c2, 1);
     data[pcurve.class_data_range.start] = 0;
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate source-shaped Brep");
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("plane-brep".to_string())
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("plane-brep".to_string())
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    );
     let staged = with_expand_bytes(&data, |expand| {
         stage_brep(BrepTransferInput {
             expand,
@@ -528,13 +507,11 @@ fn a_trim_on_a_revolution_keeps_its_source_angle() {
         *slot = Some(child(class_uuid, line));
     }
     let brep = crate::brep::ValidatedRawBrep::try_new(raw).expect("validate the Brep");
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("revolution-brep".to_string())
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("revolution-brep".to_string())
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    );
     let staged = with_expand_bytes(&data, |expand| {
         stage_brep(BrepTransferInput {
             expand,

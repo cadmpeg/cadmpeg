@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `FCStd` archive scanning and physical byte accounting.
 
+use crate::persistence::unique_section;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::parallelism::Schedule;
 
@@ -18,11 +19,9 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
 
-use crate::gui;
-use crate::native::element_map::ElementMapRecord;
 use crate::native::{
-    ArchiveSpan, ByteCoverageRecord, DocumentFacts, EntryFacts, EntryRecord, LogicalClassification,
-    LogicalSpan, PropertyFamily, PropertyRecord, StringTableRecord,
+    ArchiveSpan, ByteCoverageRecord, ByteSpan, DocumentFacts, EntryFacts, EntryRecord,
+    LogicalClassification, LogicalSpan, PropertyRecord,
 };
 
 pub(crate) fn is_document_member(name: &str) -> bool {
@@ -564,21 +563,6 @@ pub(crate) fn canonical_attribute(
     }
 }
 
-pub(crate) fn unique_section<'a, 'input>(
-    root: roxmltree::Node<'a, 'input>,
-    tag: &str,
-) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
-    let first = sections.next();
-    if sections.next().is_some() {
-        Err(CodecError::malformed(format_args!(
-            "Document.xml has duplicate {tag} sections"
-        )))
-    } else {
-        Ok(first)
-    }
-}
-
 pub(crate) fn xml_envelope_counts(bytes: &[u8]) -> Option<(u64, u64)> {
     let mut offset = 0;
     let mut depth = 0_usize;
@@ -787,129 +771,6 @@ fn metadata_attribute(
     value.or_else(|| root.attribute(alias)).map(str::to_owned)
 }
 
-pub(crate) fn logical_ledger(
-    entries: &[impl EntryFacts],
-    properties: &[PropertyRecord],
-    gui: &gui::Graph,
-    shape_entries: &[String],
-    string_tables: &[StringTableRecord],
-    element_maps: &[ElementMapRecord],
-) -> Result<Vec<LogicalSpan>, CodecError> {
-    let mut typed_entries = shape_entries
-        .iter()
-        .map(String::as_str)
-        .collect::<HashSet<_>>();
-    for name in string_tables
-        .iter()
-        .filter_map(|table| table.source_entry.as_deref())
-    {
-        typed_entries.insert(name);
-    }
-    for name in element_maps
-        .iter()
-        .filter_map(|map| map.source_entry.as_deref())
-    {
-        typed_entries.insert(name);
-    }
-    let mut output = Vec::new();
-    for entry in entries {
-        if typed_entries.contains(entry.id()) || typed_entries.contains(entry.name()) {
-            push_logical_span(
-                &mut output,
-                entry,
-                0,
-                entry.byte_len(),
-                LogicalClassification::Typed {
-                    owner: entry.id().to_owned(),
-                },
-            )?;
-        } else if entry.name() == "Document.xml" || entry.name() == "GuiDocument.xml" {
-            let mut ranges = Vec::new();
-            if entry.name() == "Document.xml" {
-                for property in properties {
-                    ranges.push((
-                        property.xml.start(),
-                        property.xml.end(),
-                        if property.family == PropertyFamily::Unknown {
-                            "named_opaque"
-                        } else {
-                            "typed"
-                        },
-                        property.id.clone(),
-                    ));
-                }
-            } else {
-                for property in &gui.properties {
-                    ranges.push((
-                        property.xml.start(),
-                        property.xml.end(),
-                        if gui::property_value::has_registered_property_grammar(
-                            &property.name,
-                            &property.type_name,
-                        ) {
-                            "typed"
-                        } else {
-                            "named_opaque"
-                        },
-                        property.id.clone(),
-                    ));
-                }
-                for document in &gui.documents {
-                    for state in &document.states {
-                        ranges.push((
-                            state.xml.start(),
-                            state.xml.end(),
-                            "typed",
-                            state.id.clone(),
-                        ));
-                    }
-                }
-            }
-            ranges.sort_by_key(|left| left.0);
-            let mut cursor = 0_u64;
-            for (start, end, classification, owner) in ranges {
-                if start < cursor || end < start || end > entry.byte_len() {
-                    return Err(CodecError::malformed(format_args!(
-                        "overlapping or invalid {} record spans",
-                        entry.name()
-                    )));
-                }
-                push_logical_span(
-                    &mut output,
-                    entry,
-                    cursor,
-                    start,
-                    LogicalClassification::Structural,
-                )?;
-                let classification = match classification {
-                    "typed" => LogicalClassification::Typed { owner },
-                    _ => LogicalClassification::NamedOpaque { owner },
-                };
-                push_logical_span(&mut output, entry, start, end, classification)?;
-                cursor = end;
-            }
-            push_logical_span(
-                &mut output,
-                entry,
-                cursor,
-                entry.byte_len(),
-                LogicalClassification::Structural,
-            )?;
-        } else {
-            push_logical_span(
-                &mut output,
-                entry,
-                0,
-                entry.byte_len(),
-                LogicalClassification::NamedOpaque {
-                    owner: entry.id().to_owned(),
-                },
-            )?;
-        }
-    }
-    Ok(output)
-}
-
 pub(crate) fn opaque_ledger(entries: &[EntryRecord]) -> Result<Vec<LogicalSpan>, CodecError> {
     let mut output = Vec::new();
     for entry in entries {
@@ -924,6 +785,18 @@ pub(crate) fn opaque_ledger(entries: &[EntryRecord]) -> Result<Vec<LogicalSpan>,
         )?;
     }
     Ok(output)
+}
+
+/// Whether `spans` account for each byte from zero to `len` once. Without
+/// `len` the end is not tested.
+pub(crate) fn is_exact_chain(spans: impl IntoIterator<Item = ByteSpan>, len: Option<u64>) -> bool {
+    let mut spans = spans.into_iter().collect::<Vec<_>>();
+    spans.sort_by_key(|span| span.start());
+    spans.first().is_some_and(|span| span.start() == 0)
+        && spans
+            .windows(2)
+            .all(|pair| pair[0].end() == pair[1].start())
+        && len.is_none_or(|len| spans.last().is_some_and(|span| span.end() == len))
 }
 
 pub(crate) fn byte_coverage<E: EntryFacts>(
@@ -950,52 +823,28 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
             named_opaque_entries.insert(span.entry.clone());
         }
     }
-    let mut ordered_physical = Vec::new();
-    ordered_physical.extend(physical.iter());
-    ordered_physical.sort_by_key(|left| left.span.start());
-    let physical_exact = ordered_physical
-        .first()
-        .is_some_and(|span| span.span.start() == 0)
-        && ordered_physical
-            .windows(2)
-            .all(|pair| pair[0].span.end() == pair[1].span.start())
-        && ordered_physical
-            .last()
-            .is_some_and(|span| span.span.end() == physical_byte_len);
+    let physical_exact = is_exact_chain(
+        physical.iter().map(|span| span.span),
+        Some(physical_byte_len),
+    );
     let entry_names = entries.iter().map(E::name).collect::<HashSet<_>>();
     let mut logical_exact = logical
         .iter()
         .all(|span| entry_names.contains(span.entry.as_str()));
     if logical_exact {
-        let mut spans_by_entry = HashMap::<&str, Vec<&LogicalSpan>>::new();
+        let mut spans_by_entry = HashMap::<&str, Vec<ByteSpan>>::new();
         for span in logical {
             spans_by_entry
                 .entry(span.entry.as_str())
                 .or_default()
-                .push(span);
+                .push(span.span);
         }
-        for entry in entries {
-            let mut spans = spans_by_entry
-                .get(entry.name())
-                .cloned()
-                .unwrap_or_default();
-            spans.sort_by_key(|left| left.span.start());
-            let exact = if entry.byte_len() == 0 {
-                spans.is_empty()
-            } else {
-                spans.first().is_some_and(|span| span.span.start() == 0)
-                    && spans
-                        .windows(2)
-                        .all(|pair| pair[0].span.end() == pair[1].span.start())
-                    && spans
-                        .last()
-                        .is_some_and(|span| span.span.end() == entry.byte_len())
-            };
-            if !exact {
-                logical_exact = false;
-                break;
-            }
-        }
+        logical_exact = entries
+            .iter()
+            .all(|entry| match spans_by_entry.get(entry.name()) {
+                None => entry.byte_len() == 0,
+                Some(spans) => is_exact_chain(spans.iter().copied(), Some(entry.byte_len())),
+            });
     }
     let mut opaque_entries = Vec::new();
     opaque_entries.extend(named_opaque_entries);
@@ -1012,7 +861,7 @@ pub(crate) fn byte_coverage<E: EntryFacts>(
     }
 }
 
-fn push_logical_span(
+pub(crate) fn push_logical_span(
     output: &mut Vec<LogicalSpan>,
     entry: &impl EntryFacts,
     start: u64,

@@ -81,14 +81,33 @@ pub(crate) fn items(stream: TokenStream, macro_name: &str) -> Result<Vec<Item>, 
 }
 
 /// Reads the outer attributes at `tokens[*at..]`, advancing `at` past them, and
-/// returns each `#[serde(...)]` attribute with its parsed top-level items. The
-/// compiler expands `cfg` and `cfg_attr` before it calls a derive macro.
+/// returns each `#[serde(...)]` attribute with its parsed top-level items.
 pub(crate) fn outer_serde_attrs(
     tokens: &[TokenTree],
     at: &mut usize,
     macro_name: &str,
 ) -> Result<Vec<SerdeAttr>, String> {
-    let mut serde = Vec::new();
+    outer_attrs(tokens, at, "serde", macro_name)?
+        .into_iter()
+        .map(|(raw, arguments)| {
+            Ok(SerdeAttr {
+                raw,
+                items: items(arguments, macro_name)?,
+            })
+        })
+        .collect()
+}
+
+/// Reads the outer attributes at `tokens[*at..]`, advancing `at` past them, and
+/// returns the text and the arguments of each `#[name(...)]` attribute. The
+/// compiler expands `cfg` and `cfg_attr` before it calls a derive macro.
+pub(crate) fn outer_attrs(
+    tokens: &[TokenTree],
+    at: &mut usize,
+    name: &str,
+    macro_name: &str,
+) -> Result<Vec<(String, TokenStream)>, String> {
+    let mut found = Vec::new();
     while matches!(tokens.get(*at), Some(TokenTree::Punct(punct)) if punct.as_char() == '#') {
         let Some(TokenTree::Group(group)) = tokens.get(*at + 1) else {
             return Err(format!("{macro_name} cannot read an attribute"));
@@ -103,7 +122,7 @@ pub(crate) fn outer_serde_attrs(
             .next()
             .map(|token| unwrapped(&token).to_string())
             .as_deref()
-            != Some("serde")
+            != Some(name)
         {
             continue;
         }
@@ -111,13 +130,10 @@ pub(crate) fn outer_serde_attrs(
             (Some(TokenTree::Group(arguments)), None)
                 if arguments.delimiter() == Delimiter::Parenthesis =>
             {
-                serde.push(SerdeAttr {
-                    raw: format!("#[{meta}]"),
-                    items: items(arguments.stream(), macro_name)?,
-                });
+                found.push((format!("#[{meta}]"), arguments.stream()));
             }
-            _ => return Err(format!("{macro_name} cannot read a serde attribute")),
+            _ => return Err(format!("{macro_name} cannot read a {name} attribute")),
         }
     }
-    Ok(serde)
+    Ok(found)
 }

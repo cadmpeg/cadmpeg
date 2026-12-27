@@ -7,6 +7,7 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -49,10 +50,7 @@ fn slot(
         if !versions
             .iter()
             .any(|version| typed(types, reference.value, guid, *version))
-            || !scope
-                .reference_members()
-                .values()
-                .any(|value| *value == reference.value)
+            || !scope.names_record(reference.value)
         {
             continue;
         }
@@ -83,15 +81,15 @@ fn distance_owner(
             .all(|parameter| parameter.source_kind() == kind)
             .then_some(false);
     }
-    if sources.parameter_owners.iter().any(|owner| {
-        owner.record_index() == index
-            && owner.scope_record_index() == scope.record_index
-            && native_stream(owner.id()) == stream
-            && !sources.parameters.iter().any(|parameter| {
+    if scope
+        .owners_at(index, sources.parameter_owners)
+        .any(|owner| {
+            !sources.parameters.iter().any(|parameter| {
                 native_stream(&parameter.id) == stream
                     && parameter.record_index == owner.parameter_record_index()
             })
-    }) {
+        })
+    {
         return Some(false);
     }
     types
@@ -118,12 +116,7 @@ fn travel(
         let Some(owner) = local(&mut owner_view, types, None) else {
             continue;
         };
-        if owner_view.position() > usize::try_from(end).ok()?
-            || !scope
-                .reference_members()
-                .values()
-                .any(|value| *value == owner.value)
-        {
+        if owner_view.position() > usize::try_from(end).ok()? || !scope.names_record(owner.value) {
             continue;
         }
         let Some(owner_role_assumed) =
@@ -203,21 +196,11 @@ fn operation(
         usize::try_from(scope.reference_count_offset()).ok()?,
     )?;
     frame.skip(prefix::ZERO_RUN)?;
-    if frame.take(prefix::EXTENSION - prefix::ZERO_RUN)? != [0; 9] {
-        return None;
-    }
-    match frame.u8()? {
-        0 => {}
-        1 if frame.u32_le()? == 0 => {}
-        _ => return None,
-    }
+    skip_empty_prologue(&mut frame)?;
     if frame.u8()? != 1 {
         return None;
     }
-    let operation = Located {
-        offset: u64_from_index(frame.position()),
-        value: frame.u32_le()?,
-    };
+    let operation = Located::read(&mut frame, View::u32_le)?;
     let carrier_slot = slot(frame, scope, types, CARRIER_GUID, &[0]);
     let settings_slot = slot(frame, scope, types, SETTINGS_GUID, &[1, 2, 3]);
     if settings_slot
@@ -236,19 +219,13 @@ fn operation(
                 .ok()?
                 .checked_sub(carrier_layout::CARRIER_REFERENCE)?,
         )?;
-        let value = Located {
-            offset: u64_from_index(control.position()),
-            value: control.u32_le()?,
-        };
+        let value = Located::read(&mut control, View::u32_le)?;
         (control.u8()? == 0).then_some(value)
     });
     let inline_thickness = carrier_slot.as_ref().and_then(|(_, after_carrier)| {
         let mut thickness = frame;
         thickness.seek(*after_carrier)?;
-        Some(Located {
-            offset: u64_from_index(*after_carrier),
-            value: PositiveReal::new(thickness.f64_le()?)?,
-        })
+        Located::read(&mut thickness, |view| PositiveReal::new(view.f64_le()?))
     });
     let carrier = carrier_slot.map(|(carrier, _)| carrier);
     let settings = settings_slot.map(|(settings, _)| settings);

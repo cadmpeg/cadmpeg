@@ -2,6 +2,7 @@
 //! Revolves: the profile sketch, the axis picked as a line of that sketch, the
 //! angle, and the boolean.
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -197,7 +198,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -645,6 +646,43 @@ fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
     }
 }
 
+/// A reference whose line was not evaluated stores one metre along x from the origin, wherever its
+/// sketch lies. The position of the line still names it.
+#[test]
+fn the_named_line_is_the_axis_where_the_stored_one_was_not_set() {
+    let unset = || about([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    let end = |x| [x, 0.0, 0.0];
+    for (turn, z, line) in [
+        (ending(naming(unset(), 4), end(1000.0)), 10.0, Some("axis")),
+        // The sketch has no such line.
+        (ending(naming(unset(), 9), end(1000.0)), 10.0, None),
+        // Another segment is a stored axis, which lies outside the plane.
+        (ending(naming(unset(), 4), end(500.0)), 10.0, None),
+    ] {
+        let mut part = stored_in_order(part(FULL, &with_centreline(), vec![turn]));
+        part.read.sketches[0].placement =
+            crate::design_read::sketches::SketchPlacement::try_resolved(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap();
+        let (revolve, unread) = part.revolve("Revolve1");
+        let read = !unread
+            .iter()
+            .any(|note| note.contains("the axis of a revolve"));
+        assert_eq!(read, line.is_some());
+        let off_plane = part.note(SldprtLossCode::FeatureRevolveAxisOffProfilePlane);
+        assert_eq!(off_plane.is_some(), line.is_none());
+        let disagrees = part.note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees);
+        assert_eq!(disagrees.is_some(), line.is_some());
+        if let Some(line) = line {
+            assert_eq!(axis_pick(&revolve), (Some(entity(line)), None));
+            assert_eq!(revolve.axis.unwrap().resolved, None);
+        }
+    }
+}
+
 fn ending(turn: Turn, end: [f64; 3]) -> Turn {
     Turn {
         end: Some(end),
@@ -764,9 +802,9 @@ fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geo
     } else {
         Vector3::new(0.0, 1.0, 0.0)
     };
-    cadmpeg_ir::geometry::Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:entity#{key}")).unwrap(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    cadmpeg_ir::geometry::Surface::new(
+        cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:entity#{key}")).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(origin[0], origin[1], origin[2]),
                 axis,
@@ -775,8 +813,7 @@ fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geo
             )
             .unwrap(),
         )),
-        source_object: None,
-    }
+    )
 }
 
 #[test]
@@ -1318,8 +1355,8 @@ fn a_revolve_without_an_angle_ends_at_the_face_of_its_end() {
         let name = lane.names.iter().find(|name| name.value == "Revolve1");
         let at = usize::try_from(name.unwrap().offset).unwrap();
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-        exact.insert_turn_ends(&lane.id, vec![(at, condition)]);
-        exact.insert_turn_faces(&lane.id, vec![(at, face.clone())]);
+        walk_of(&mut exact, &lane.id).turn_ends = vec![(at, condition)];
+        walk_of(&mut exact, &lane.id).turn_faces = vec![(at, face.clone())];
         let mut objects = part.objects();
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) =

@@ -7,7 +7,6 @@
 mod caps;
 mod hole_start;
 mod join;
-mod name_order;
 mod radius_law;
 mod resolved;
 
@@ -48,8 +47,9 @@ use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
 use super::{resolved_stateless, state_records, take_state, topology_ids, topology_len, Scope};
+use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::brep::attrib::NativeIdentity;
-use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
+use crate::container::{ContainerScan, Section};
 use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
 use crate::design_v11::edge_flange::length_of;
 use crate::design_v11::names::{Names, Persistent};
@@ -57,6 +57,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops::face_list_prefix;
 use crate::rollback::{StoredMarks, StoredSite};
+use crate::sole::sole;
 
 use self::hole_start::CurrentFaces;
 use self::join::{FeatureIndex, Joined, Prefix};
@@ -503,7 +504,6 @@ pub(in crate::design_v11) fn states(
         }
     }
 
-    let timeline = name_order::Timeline::new(scope.features);
     for evaluation in latest.evaluations.iter_mut() {
         let (Some(configuration), Some(content)) = (&evaluation.configuration, &evaluation.content)
         else {
@@ -576,12 +576,8 @@ pub(in crate::design_v11) fn states(
             section,
             qualifier: Some(section.site_key()),
         };
-        let start = output.between.evaluations.len();
         let unread = reader.site(&site, stored, &end, joined, &mut output)?;
         output.losses.extend(unread.note(end.configuration));
-        output
-            .losses
-            .extend(timeline.project(evaluation, &mut output.between.evaluations[start..]));
     }
     between.prove_corners(
         latest.corner_breaks,
@@ -641,7 +637,7 @@ fn configuration_site<'a>(
             ))
         })
     };
-    let mut matches = partitions().filter(|(section, indexed)| {
+    let matches = partitions().filter(|(section, indexed)| {
         if records.bodies.is_empty() {
             *indexed
         } else {
@@ -652,10 +648,7 @@ fn configuration_site<'a>(
                 .all(|body| body.id.as_str().ends_with(&tail))
         }
     });
-    let site = matches
-        .next()
-        .filter(|_| matches.next().is_none())
-        .map(|(section, _)| section);
+    let site = sole(matches).map(|(section, _)| section);
     let has_unjoined_history = site.is_none()
         && partitions().any(|(section, indexed)| {
             let key = section.site_key();
@@ -994,24 +987,31 @@ impl Reader<'_, '_> {
                 output,
             )
         };
-        if available > 0 {
-            let pool_workers = requested.min(available);
-            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
-                run_driver(scout)
-            });
-        }
+        // Tests that run side by side share the pool, so it can be empty.
         #[cfg(test)]
-        if cadmpeg_core::parallelism() == 1 {
+        if available < requested {
             return std::thread::scope(|scope| {
                 for _ in 0..requested {
+                    lock(&queue.shared).pending_workers += 1;
                     if std::thread::Builder::new()
                         .name("cadmpeg-state-test".to_owned())
                         .spawn_scoped(scope, worker_task)
                         .is_err()
                     {
+                        let mut shared = lock(&queue.shared);
+                        shared.pending_workers = shared.pending_workers.saturating_sub(1);
+                        if shared.no_workers() {
+                            queue.wait_signal.notify_all();
+                        }
                         break;
                     }
                 }
+                run_driver(scout)
+            });
+        }
+        if available > 0 {
+            let pool_workers = requested.min(available);
+            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
                 run_driver(scout)
             });
         }
@@ -1202,13 +1202,14 @@ impl Reader<'_, '_> {
                 "admit SLDPRT stored state records",
             )?;
             output.between.evaluations.push(Evaluation {
-                id,
-                scope: self.definition.clone(),
                 configuration: end.configuration.cloned(),
-                of: Evaluated::State(Position::After(Member::Feature(feature))),
-                status: end.status,
                 content: Some(content),
-                native_ref: None,
+                ..Evaluation::new(
+                    id,
+                    self.definition.clone(),
+                    Evaluated::State(Position::After(Member::Feature(feature))),
+                    end.status,
+                )
             });
         }
         joined.refuse("the replay does not reach their mark");
@@ -1433,18 +1434,18 @@ fn read_state_written(
     mark: u32,
     prefix: &Prefix,
 ) -> Result<ReadResult, TransmitError> {
-    let decoded = match crate::decode::replayed_states::decode_written_state(
+    let decoded = match crate::design_v11::replayed_states::decode_written_state(
         ctx,
         site.section,
         site.qualifier.as_deref(),
         written,
         solves,
     ) {
-        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
-        Ok(crate::decode::replayed_states::WrittenState::State(Err(reason))) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Err(reason))) => {
             return Ok(Ok(Err(reason)))
         }
-        Ok(crate::decode::replayed_states::WrittenState::Reframe) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::Reframe) => {
             return Err(TransmitError::Reframe)
         }
         Err(error) => return Ok(Err(error)),
@@ -1464,7 +1465,10 @@ fn read_state_written(
         |id| prefix.includes(mark, id),
     );
     Ok(Ok(Ok(Read {
-        held: HeldState { records, names },
+        held: HeldState {
+            names,
+            ..HeldState::new(records)
+        },
         faces: decoded.faces,
         annotations: decoded.annotations,
         losses: decoded.losses,
@@ -1728,10 +1732,25 @@ struct Queue {
 struct Shared {
     jobs: VecDeque<Job>,
     done: BTreeMap<usize, (Outcome, usize)>,
+    #[cfg(test)]
+    pending_workers: usize,
     active_workers: usize,
     scout_done: bool,
     closed: bool,
     failed: bool,
+}
+
+impl Shared {
+    fn no_workers(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.active_workers == 0 && self.pending_workers == 0
+        }
+        #[cfg(not(test))]
+        {
+            self.active_workers == 0
+        }
+    }
 }
 
 struct ActiveWorker<'q>(&'q Queue);
@@ -1756,7 +1775,14 @@ impl Queue {
               + Sync),
         prefix: &Prefix,
     ) {
-        lock(&self.shared).active_workers += 1;
+        {
+            let mut shared = lock(&self.shared);
+            #[cfg(test)]
+            {
+                shared.pending_workers = shared.pending_workers.saturating_sub(1);
+            }
+            shared.active_workers += 1;
+        }
         let _active = ActiveWorker(self);
         let _failing = Failing(self);
         loop {
@@ -1827,13 +1853,13 @@ impl Queue {
             {
                 return WaitStep::Refill;
             }
-            if shared.active_workers == 0 {
+            if shared.no_workers() {
                 let (guard, timed_out) = self
                     .wait_signal
                     .wait_timeout(shared, std::time::Duration::from_millis(5))
                     .unwrap_or_else(PoisonError::into_inner);
                 shared = guard;
-                if timed_out.timed_out() && shared.active_workers == 0 {
+                if timed_out.timed_out() && shared.no_workers() {
                     if let Some(pos) = shared.jobs.iter().position(|job| job.index == index) {
                         if let Some(job) = shared.jobs.remove(pos) {
                             self.pending_bytes

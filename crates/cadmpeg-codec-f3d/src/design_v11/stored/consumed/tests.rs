@@ -70,6 +70,23 @@ fn a_base_feature_states_the_consumed_bodies_that_the_state_after_it_adds() {
 }
 
 #[test]
+fn a_base_feature_that_states_its_bodies_still_omits_their_placement() {
+    let (mut ir, scope) = document(base(&[7]), &[("before", &["x"]), ("base", &["x", "a"])]);
+    let (restated, _) = run(&mut ir, &scope, &[(7, "a")]);
+    let omitted = |operands: &str| {
+        F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+            "feature {}: the design operation does not state {operands}.",
+            id("base")
+        ))
+    };
+    let mut losses = vec![omitted(&format!("{UNREAD_BODIES}, the placement"))];
+    let mut incomplete = BTreeSet::from([id("base")]);
+    restated.note(&mut losses, &mut incomplete, &mut BTreeSet::new());
+    assert_eq!(losses, [omitted("the placement")]);
+    assert_eq!(incomplete, BTreeSet::from([id("base")]));
+}
+
+#[test]
 fn a_base_feature_that_keeps_other_native_options_is_not_cleared() {
     let mut operation = base(&[7]);
     let FeatureOperation::Native { native_options, .. } = &mut operation else {
@@ -216,11 +233,6 @@ fn eval_with_base(
     has_content: bool,
 ) -> Evaluation {
     Evaluation {
-        id: EvaluationId::mint(format!("f3d:eval:evaluation#{eval_key}")).unwrap(),
-        scope: scope_def.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(id(after)))),
-        status: EvaluationStatus::Current,
         content: has_content.then(|| StateContent {
             base,
             delta: StateDelta {
@@ -231,22 +243,19 @@ fn eval_with_base(
                 records: Topology {
                     bodies: added
                         .iter()
-                        .map(|key| Body {
-                            id: body(key),
-                            kind: BodyKind::Solid,
-                            transform: None,
-                            name: None,
-                            color: None,
-                            visible: None,
-                            unstated: None,
-                        })
+                        .map(|key| Body::new(body(key), BodyKind::Solid))
                         .collect(),
                     ..Topology::default()
                 },
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint(format!("f3d:eval:evaluation#{eval_key}")).unwrap(),
+            scope_def.clone(),
+            Evaluated::State(Position::After(Member::Feature(id(after)))),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -256,15 +265,9 @@ fn body_states_resolves_multi_hop_and_current_chains_and_deltas() {
     use cadmpeg_ir::design::scope::DesignScope;
     let (mut ir, scope) = document(base(&[7]), &[]);
     let def = scope.definition.clone();
-    ir.geometry.bodies.push(Body {
-        id: body("seed"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(body("seed"), BodyKind::Solid));
     let at_end = Position::After(Member::Feature(id("base")));
     ir.design.scopes.push(DesignScope {
         definition: def.clone(),
@@ -273,11 +276,8 @@ fn body_states_resolves_multi_hop_and_current_chains_and_deltas() {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: at_end.clone(),
             bodies: vec![body("seed"), body("missing_from_geom")],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(at_end.clone(), EvaluationStatus::Current)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,

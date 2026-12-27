@@ -11,11 +11,14 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::{PI, TAU};
 
-use super::{distance, Arrangement, Bounds, Curve, Nearness, Projected, UNREAD_CURVE};
+use super::{distance, Arrangement, Curve, Nearness, Projected, UNREAD_CURVE};
 use crate::design::ids::SketchEntityId;
 use crate::design::ops::sketch::{Sketch, SketchLoop};
 use crate::design::options::{LoopNesting, ProfileRef};
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
+use crate::disjoint_set::{roots, union_to_least};
+use crate::math::planar::{merged_bounds, point_in_box};
+use crate::math::point_grid::PointGrid;
 use crate::math::portable::Portable;
 use crate::math::Point2;
 
@@ -155,7 +158,7 @@ impl Faces {
                 }
             }
         }
-        let mut sets = Sets::new(self.ends.len());
+        let mut sets = (0..self.ends.len()).collect::<Vec<_>>();
         let mut closed = closing.clone();
         for curve in closing {
             let mut ends = self.ends[curve].map(|end| (end, reached[&end]));
@@ -165,26 +168,27 @@ impl Faces {
                     break;
                 };
                 closed.insert(step);
-                sets.join(curve, step);
+                union_to_least(&mut sets, curve, step);
                 ends[farther] = (from, reached[&from]);
             }
         }
+        let sets = roots(sets);
         let mut loops = BTreeMap::<usize, BTreeSet<usize>>::new();
         for curve in closed {
             loops
-                .entry(sets.of(curve))
+                .entry(sets[curve])
                 .or_default()
                 .extend(self.pieces[curve].iter().flatten());
         }
         loops.into_values().collect()
     }
 
-    fn met_inside(&self, curves: &BTreeSet<usize>, parts: &Sets) -> bool {
+    fn met_inside(&self, curves: &BTreeSet<usize>, parts: &[usize]) -> bool {
         let mut by_part = BTreeMap::<usize, Vec<_>>::new();
         for edges in self.loops(curves) {
             if let Some(&first) = edges.first() {
                 by_part
-                    .entry(parts.of(self.edges[first].joints[0]))
+                    .entry(parts[self.edges[first].joints[0]])
                     .or_default()
                     .push(edges);
             }
@@ -263,39 +267,41 @@ impl Faces {
         {
             taken[*edge] = true;
         }
-        let mut cells = Sets::new(self.bounded.len() + 1);
+        let mut cells = (0..=self.bounded.len()).collect::<Vec<_>>();
         for (at, edge) in self.edges.iter().enumerate() {
             if !taken[at] {
                 let [left, right] = edge.sides.map(node);
-                cells.join(left, right);
+                union_to_least(&mut cells, left, right);
             }
         }
+        let cells = roots(cells);
         let joints = self.edges.iter().flat_map(|edge| edge.joints).max();
-        let mut parts = Sets::new(joints.map_or(0, |last| last + 1));
+        let mut parts = (0..joints.map_or(0, |last| last + 1)).collect::<Vec<_>>();
         let separating = self
             .edges
             .iter()
             .enumerate()
             .filter(|(at, _)| taken[*at])
-            .map(|(_, edge)| (edge, edge.sides.map(|side| cells.of(node(side)))))
+            .map(|(_, edge)| (edge, edge.sides.map(|side| cells[node(side)])))
             .filter(|(_, [left, right])| left != right)
             .collect::<Vec<_>>();
         for (edge, _) in &separating {
-            parts.join(edge.joints[0], edge.joints[1]);
+            union_to_least(&mut parts, edge.joints[0], edge.joints[1]);
         }
+        let parts = roots(parts);
         if self.met_inside(curves, &parts) {
             return Err(LOOPS_MEET);
         }
         let mut beside = BTreeMap::<usize, BTreeSet<usize>>::new();
         let mut within = BTreeMap::<usize, BTreeSet<usize>>::new();
         for (edge, sides) in &separating {
-            let part = parts.of(edge.joints[0]);
+            let part = parts[edge.joints[0]];
             for side in sides {
                 beside.entry(part).or_default().insert(*side);
                 within.entry(*side).or_default().insert(part);
             }
         }
-        let outside = cells.of(node(None));
+        let outside = cells[node(None)];
         let mut region = BTreeMap::from([(outside, false)]);
         let mut open = VecDeque::from([(outside, false)]);
         let mut island = false;
@@ -312,36 +318,12 @@ impl Faces {
         }
         let mut regions = BTreeMap::<usize, BTreeSet<usize>>::new();
         for face in 0..self.bounded.len() {
-            let cell = cells.of(node(Some(face)));
+            let cell = cells[node(Some(face))];
             if region.get(&cell) == Some(&true) {
                 regions.entry(cell).or_default().insert(face);
             }
         }
         Ok((regions.into_values().collect(), island))
-    }
-}
-
-struct Sets(Vec<usize>);
-
-impl Sets {
-    fn new(count: usize) -> Self {
-        Self((0..count).collect())
-    }
-
-    fn of(&self, mut at: usize) -> usize {
-        while self.0[at] != at {
-            at = self.0[at];
-        }
-        at
-    }
-
-    fn join(&mut self, left: usize, right: usize) {
-        let first = self.of(left).min(self.of(right));
-        for mut at in [left, right] {
-            while at != first {
-                at = std::mem::replace(&mut self.0[at], first);
-            }
-        }
     }
 }
 
@@ -386,7 +368,7 @@ struct Pieces {
 struct Walk {
     halves: Vec<usize>,
     doubled_area: f64,
-    bounds: Bounds,
+    bounds: [Point2; 2],
 }
 
 const HEADING_STEPS: u32 = 16;
@@ -538,9 +520,8 @@ impl<'a> Graph<'a> {
         let ends = found
             .iter()
             .flat_map(|(_, curve, piece)| [piece.from, piece.to].map(|at| curve.point_at(at)))
-            .chain(arrangement.short.iter().flatten().copied())
-            .collect::<Vec<_>>();
-        let joints = joints(&ends, near.gap);
+            .chain(arrangement.short.iter().flatten().copied());
+        let joints = PointGrid::<_, 2>::of(near.gap, ends).joints();
         let mut edges = Vec::<Edge>::new();
         let mut between = BTreeMap::<[usize; 2], Vec<usize>>::new();
         let mut pieces = Pieces {
@@ -651,11 +632,12 @@ impl<'a> Graph<'a> {
                 halves.push(at);
                 at = follows;
             }
-            let bounds = halves.iter().flat_map(|half| {
-                let Bounds { low, high } = self.curve(*half).bounds();
-                [low, high]
-            });
-            if let Some(bounds) = Bounds::of_points(bounds) {
+            let bounds = merged_bounds(
+                halves
+                    .iter()
+                    .map(|half| self.arrangement.boxes[self.edges[half / 2].curve]),
+            );
+            if let Some(bounds) = bounds {
                 let about = self.curve(halves[0]).point_at(self.range(halves[0])[0]);
                 walks.push(Walk {
                     doubled_area: halves
@@ -698,9 +680,8 @@ impl<'a> Graph<'a> {
     }
 
     fn encloses(&self, walk: &Walk, at: Point2) -> bool {
-        let on = Bounds { low: at, high: at };
         let near = self.arrangement.near;
-        walk.bounds.meets(on, near.end)
+        point_in_box(at, walk.bounds, 2.0 * near.end)
             && walk
                 .halves
                 .iter()
@@ -715,10 +696,12 @@ impl<'a> Graph<'a> {
             .map(|half| {
                 let edge = &self.edges[half / 2];
                 FaceUse {
-                    entity: self.arrangement.entities[edge.curve].clone(),
                     fragment: edge.fragment,
-                    reversed: half % 2 == 1,
-                    doubled: edge.doubled,
+                    ..FaceUse::new(
+                        self.arrangement.entities[edge.curve].clone(),
+                        half % 2 == 1,
+                        edge.doubled,
+                    )
                 }
             })
             .collect()
@@ -731,23 +714,6 @@ impl<'a> Graph<'a> {
             .iter()
             .all(|half| passed.insert(self.start(*half)))
     }
-}
-
-fn joints(ends: &[Point2], gap: f64) -> Vec<usize> {
-    let mut order = (0..ends.len()).collect::<Vec<_>>();
-    order.sort_by(|left, right| ends[*left].u.total_cmp(&ends[*right].u));
-    let mut sets = Sets::new(ends.len());
-    for (at, end) in order.iter().enumerate() {
-        for other in order[at + 1..]
-            .iter()
-            .take_while(|other| ends[**other].u - ends[*end].u <= gap)
-        {
-            if distance(ends[*end], ends[*other]) <= gap {
-                sets.join(*end, *other);
-            }
-        }
-    }
-    (0..ends.len()).map(|end| sets.of(end)).collect()
 }
 
 impl Sketch {
@@ -777,6 +743,7 @@ impl Sketch {
                 .copied()
                 .map(boundary)
                 .collect::<Projected<_>>()?,
+            ..SketchRegion::new()
         })
     }
 }
@@ -838,10 +805,7 @@ impl Arrangement {
         }
         let mut loops = faces
             .iter()
-            .map(|face| WholeLoop {
-                uses: &face.outer,
-                parent: None,
-            })
+            .map(|face| WholeLoop::new(&face.outer))
             .collect::<Vec<_>>();
         for (at, face) in faces.iter().enumerate() {
             for usage in face.holes.iter().flatten() {
@@ -858,13 +822,14 @@ impl Arrangement {
     fn find_faces(&self) -> Projected<Faces> {
         let (mut graph, pieces) = Graph::new(self)?;
         let walks = graph.prune();
-        let mut parts = Sets::new(graph.leaving.len());
+        let mut parts = (0..graph.leaving.len()).collect::<Vec<_>>();
         for walk in &walks {
             for half in &walk.halves {
-                parts.join(graph.start(*half), graph.start(half ^ 1));
+                union_to_least(&mut parts, graph.start(*half), graph.start(half ^ 1));
             }
         }
-        let part = |walk: &Walk| parts.of(graph.start(walk.halves[0]));
+        let parts = roots(parts);
+        let part = |walk: &Walk| parts[graph.start(walk.halves[0])];
         let outer = walks
             .iter()
             .filter(|walk| walk.doubled_area > 0.0)
@@ -873,9 +838,7 @@ impl Arrangement {
             .iter()
             .map(|walk| Face {
                 outer: graph.ring(walk),
-                holes: Vec::new(),
-                pinched: graph.pinched(walk),
-                open: BTreeSet::new(),
+                ..Face::new(graph.pinched(walk))
             })
             .collect::<Vec<_>>();
         let mut side = vec![[None; 2]; graph.edges.len()];
@@ -886,17 +849,17 @@ impl Arrangement {
         }
         let Nearness { end: end_gap, .. } = self.near;
         let mut order: Vec<_> = (0..outer.len()).collect();
-        order.sort_unstable_by(|&a, &b| outer[a].bounds.low.u.total_cmp(&outer[b].bounds.low.u));
+        order.sort_unstable_by(|&a, &b| outer[a].bounds[0].u.total_cmp(&outer[b].bounds[0].u));
         let mut high = f64::NEG_INFINITY;
         let prefix: Vec<_> = order
             .iter()
             .map(|&i| {
-                high = high.max(outer[i].bounds.high.u);
+                high = high.max(outer[i].bounds[1].u);
                 high
             })
             .collect();
         let holder = |at: Point2, but: Option<usize>| {
-            let end = order.partition_point(|&i| outer[i].bounds.low.u - end_gap <= at.u + end_gap);
+            let end = order.partition_point(|&i| outer[i].bounds[0].u - end_gap <= at.u + end_gap);
             let start = prefix[..end].partition_point(|&high| high + end_gap < at.u - end_gap);
             order[start..end]
                 .iter()

@@ -5,6 +5,7 @@ use super::{
     PlaneFrame,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::test_support::extrusion::distance;
 use crate::test_support::history::{plane_faces, PlaneFace};
@@ -394,6 +395,23 @@ fn lateral_face_beyond_the_sweep_continues_a_deleted_face_on_its_carrier() {
     let mut parallel = prism_moved(Vector3::new(0.0, 0.0, 1.0));
     parallel.face_surfaces[2].carrier = parallel.face_surfaces[0].carrier;
     assert!(!agrees(&parallel, 1.0));
+
+    let mut two_carriers = after.clone();
+    two_carriers
+        .face_surfaces
+        .push(AsmHistoricalCarrierBinding {
+            entity: 2,
+            carrier: 100,
+        });
+    assert!(!super::inserted_sides_agree(
+        &two_carriers,
+        &[2],
+        &[],
+        &frame,
+        &outline,
+        (0.0, 2.0),
+        TOLERANCE,
+    ));
 }
 
 fn concentric_circles() -> (
@@ -466,7 +484,7 @@ fn floor_selection(offset: f64, far: Option<f64>, before: usize) -> Vec<usize> {
         )
         .unwrap()
         .unwrap();
-        let sampled = super::sample_regions(&regions, TOLERANCE, &work).unwrap();
+        let sampled = super::sample_regions(&regions, TOLERANCE, &work);
         let selected = super::floor_regions(&sampled, &planes, far, TOLERANCE);
         selected
             .iter()
@@ -598,10 +616,7 @@ fn run_intersect(
     operation: DesignExtrudeOperation,
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
-) -> (
-    Option<PlanarProfileRef>,
-    crate::design::geometry::AssumedFlags,
-) {
+) -> (Option<PlanarProfileRef>, ProfileNotes) {
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
@@ -613,10 +628,7 @@ fn run_intersect_with_gaps(
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
     gaps: &[i64],
-) -> (
-    Option<PlanarProfileRef>,
-    crate::design::geometry::AssumedFlags,
-) {
+) -> (Option<PlanarProfileRef>, ProfileNotes) {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -725,7 +737,7 @@ fn run_intersect_with_gaps(
             &named,
         )
         .unwrap();
-        (selected, work.assumed_flags())
+        (selected, work.assumed())
     })
 }
 

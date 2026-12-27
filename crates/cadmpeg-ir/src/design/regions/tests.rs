@@ -2,7 +2,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use super::*;
-use crate::design::options::NativeOptions;
+use crate::geometry::pcurve::PcurveNurbs;
 use crate::scalar::{Angle, PositiveLength};
 use crate::units::{FinitePoint2, UnitVector2};
 
@@ -50,16 +50,8 @@ fn entity_id(key: &str) -> SketchEntityId {
 
 fn entity(key: &str, curve: PlanarCurve) -> SketchEntity<Planar> {
     SketchEntity {
-        id: entity_id(key),
-        sketch: sketch(),
-        definition: EntityDefinition::Free(curve),
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..SketchEntity::new(entity_id(key), sketch(), EntityDefinition::Free(curve))
     }
 }
 
@@ -604,19 +596,13 @@ fn unread_segment(key: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity
 #[test]
 fn an_ellipse_box_follows_its_major_axis() {
     let value = ellipse("e", (1.0, 2.0), (4.0, 2.0), PI / 2.0);
-    let Kind::Curve(curve) = Curve::of(
+    let Kind::Curve(_, [low, high]) = Curve::of(
         ArrangedEntity::from(&value).curve.as_deref(),
         Nearness::new(0.0),
     ) else {
         panic!("ellipse curve");
     };
-    let found = curve.bounds();
-    for (actual, wanted) in [
-        (found.low.u, -1.0),
-        (found.low.v, -2.0),
-        (found.high.u, 3.0),
-        (found.high.v, 6.0),
-    ] {
+    for (actual, wanted) in [(low.u, -1.0), (low.v, -2.0), (high.u, 3.0), (high.v, 6.0)] {
         assert!(
             (actual - wanted).abs() <= EPS_TEST_PARAMETER,
             "{actual} against {wanted}"
@@ -743,6 +729,20 @@ fn a_line_and_an_arc_cut_a_sector_into_fragments() {
             ("bend", Some((0, 2))),
             ("slant", Some((0, 2))),
         ])
+    );
+}
+
+#[test]
+fn a_line_cuts_an_arc_that_crosses_the_zero_angle() {
+    let half = 0.9_f64.acos();
+    let entities = vec![
+        arc("bend", (0.0, 0.0), 10.0, 5.0, 1.0),
+        line("cut", (9.0, -20.0), (9.0, 20.0)),
+    ];
+    let arrangement = arrange(&entities);
+    assert_cuts(
+        arrangement.cuts(0).expect("cuts"),
+        &[TAU - half, TAU + half],
     );
 }
 
@@ -1006,7 +1006,7 @@ fn elliptical_arc_and_closing_chord_keep_interval_and_orient_ccw() {
         let angle = 0.4;
         let center = (3.0, -2.0);
         let arc_entity = elliptical_arc("arc", center, (a, b), angle, from, to);
-        let Kind::Curve(curve) = Curve::of(
+        let Kind::Curve(curve, _) = Curve::of(
             ArrangedEntity::from(&arc_entity).curve.as_deref(),
             Nearness::new(0.0),
         ) else {
@@ -1093,7 +1093,7 @@ fn lines_cut_an_ellipse_across_the_parameter_seam_and_split_extending_chords() {
 fn a_tangent_line_cuts_a_rotated_ellipse_and_an_outside_line_does_not() {
     let angle = PI / 4.0;
     let oval = ellipse("oval", (2.0, 1.0), (8.0, 4.0), angle);
-    let Kind::Curve(curve) = Curve::of(
+    let Kind::Curve(curve, _) = Curve::of(
         ArrangedEntity::from(&oval).curve.as_deref(),
         Nearness::new(0.0),
     ) else {

@@ -18,7 +18,7 @@ use crate::loss::RhinoLossCode;
 use crate::settings::{StandardUnit, UnitSystem};
 use crate::test_support::test_archive::segment_curve_payload;
 use crate::test_support::test_dump::{
-    anonymous_chunk, crc_chunk, long_chunk, minimal_document, nested_crc_chunk, short_chunk, table,
+    anonymous_chunk, crc_chunk, minimal_document, nested_crc_chunk, short_chunk, table,
     tagged_attributes, utf16_bytes,
 };
 
@@ -112,20 +112,12 @@ fn object(
     let mut attributes = tagged_attributes(&items, 0);
     attributes[1..17].copy_from_slice(&id);
 
-    let mut uuid = class.to_vec();
-    uuid.extend(crc32fast::hash(&class).to_le_bytes());
-    let class = [
-        long_chunk(ARCHIVE, 0x0002_fffb, &uuid),
-        crc_chunk(ARCHIVE, 0x0002_fffc, payload),
-        short_chunk(ARCHIVE, 0x8002_7fff, 0),
-    ]
-    .concat();
     nested_crc_chunk(
         ARCHIVE,
         0x2000_8070 | TCODE_CRC,
         &[
             short_chunk(ARCHIVE, 0x8200_0071, 0x200),
-            long_chunk(ARCHIVE, 0x0002_7ffa, &class),
+            crate::test_support::test_dump::class_wrapper(ARCHIVE, class, payload),
             crc_chunk(ARCHIVE, 0x0200_8072, &attributes),
             short_chunk(ARCHIVE, 0x8200_007f, 0),
         ]
@@ -353,9 +345,8 @@ fn a_page_is_a_sheet_that_lists_its_detail_views() {
     assert_eq!(
         listed.items,
         vec![Placed {
-            drawing: drawn.id.clone(),
             position: FiniteVector::new([60.0, 30.0]),
-            rotation: None,
+            ..Placed::new(drawn.id.clone())
         }]
     );
     assert_eq!(drawn.name.as_deref(), Some("left"));
@@ -701,7 +692,7 @@ fn an_arrow_in_model_space_is_a_leader_that_draws_its_line() {
         .losses
         .iter()
         .any(|loss| loss.code == RhinoLossCode::ObjectFamilyNotTransferred.kind()));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

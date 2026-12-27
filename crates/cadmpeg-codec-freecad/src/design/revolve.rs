@@ -79,7 +79,7 @@ pub(super) fn read(
     references: DesignReferenceGraph<'_>,
 ) -> Result<Option<ReadRevolve>, CodecError> {
     let stored_class = if kind == "Part::Revolution" {
-        match super::property(properties, "FaceMakerClass") {
+        match crate::native::property(properties, "FaceMakerClass") {
             Some(property) => super::string_property_value(ctx, property)?,
             None => None,
         }
@@ -90,7 +90,7 @@ pub(super) fn read(
         ReadProfile::Unresolved(_) => None,
         profile => Some(profile),
     };
-    let origin = if super::property(properties, "Base").is_some() {
+    let origin = if crate::native::property(properties, "Base").is_some() {
         required!(super::vector_property(ctx, properties, "Base")?).as_point()
     } else {
         FinitePoint3::ZERO
@@ -104,7 +104,7 @@ pub(super) fn read(
             .filter(|angle| angle.get() > 0.0)
             .and_then(|angle| PositiveAngle::new(angle.get().to_radians())))
     };
-    let mode = required!(super::enumeration_selector(ctx, properties, "Type", 0)?);
+    let mode = required!(super::enumeration_selector(properties, "Type", 0));
     let midplane = if kind.starts_with("PartDesign::") {
         let midplane = required!(super::bool_selector(ctx, properties, "Midplane", false)?);
         if mode != 0 && midplane {
@@ -161,8 +161,8 @@ pub(super) fn read(
     if reversed {
         direction = direction.reversed();
     }
-    let axis_link = super::property(properties, "AxisLink");
-    let reference_axis = super::property(properties, "ReferenceAxis");
+    let axis_link = crate::native::property(properties, "AxisLink");
+    let reference_axis = crate::native::property(properties, "ReferenceAxis");
     let reference = match (axis_link, reference_axis) {
         (None, None) => None,
         (Some(property), None) | (None, Some(property)) => {
@@ -185,24 +185,26 @@ pub(super) fn read(
         }
         (Some(_), Some(_)) => return Ok(None),
     };
-    let face_maker =
-        if kind == "Part::Revolution" && super::property(properties, "FaceMakerClass").is_some() {
-            Some(required!(face_maker_class(stored_class)))
-        } else {
-            None
-        };
-    let fuse_order =
-        if kind.starts_with("PartDesign::") && super::property(properties, "FuseOrder").is_some() {
-            Some(
-                match required!(super::integer_property(ctx, properties, "FuseOrder")?) {
-                    0 => ReadFuseOrder::BaseFirst,
-                    1 => ReadFuseOrder::FeatureFirst,
-                    _ => return Ok(None),
-                },
-            )
-        } else {
-            None
-        };
+    let face_maker = if kind == "Part::Revolution"
+        && crate::native::property(properties, "FaceMakerClass").is_some()
+    {
+        Some(required!(face_maker_class(stored_class)))
+    } else {
+        None
+    };
+    let fuse_order = if kind.starts_with("PartDesign::")
+        && crate::native::property(properties, "FuseOrder").is_some()
+    {
+        Some(
+            match required!(super::integer_property(ctx, properties, "FuseOrder")?) {
+                0 => ReadFuseOrder::BaseFirst,
+                1 => ReadFuseOrder::FeatureFirst,
+                _ => return Ok(None),
+            },
+        )
+    } else {
+        None
+    };
     let solid = if kind == "Part::Revolution" {
         required!(super::bool_selector(ctx, properties, "Solid", false)?)
     } else {

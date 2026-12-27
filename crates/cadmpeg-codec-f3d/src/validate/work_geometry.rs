@@ -17,10 +17,7 @@ pub(super) fn valid_work_point_construction(
     let native = ctx.native;
     if construction.point_record_byte_offset >= construction.position_offset
         || construction.position_offset >= construction.reference_type_offset
-        || !scope
-            .reference_members()
-            .values()
-            .any(|value| value == &construction.point_record_index)
+        || !scope.names_record(construction.point_record_index)
         || ctx
             .records_by_index
             .get(&(native_stream, construction.point_record_index))
@@ -40,10 +37,7 @@ pub(super) fn valid_work_point_construction(
             let header = ctx
                 .records_by_index
                 .get(&(native_stream, input.record_index()));
-            Ok(scope
-                .reference_members()
-                .values()
-                .any(|value| value == &input.record_index())
+            Ok(scope.names_record(input.record_index())
                 && input.reference_offset > construction.reference_type_offset
                 && header.is_some() && match input.carrier() {
                 None => true,
@@ -129,10 +123,7 @@ fn valid_input_selections(
     };
     use records::feature::scope::DesignWorkPlaneInput;
     use records::recipes::ConstructionRecipeKind;
-    let Some(bulk_entry_name) = native_stream
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)
-    else {
+    let Some(bulk_entry_name) = cadmpeg_f3d_native::ids::stream_entry_name(native_stream) else {
         return false;
     };
     let registrations =
@@ -260,15 +251,12 @@ fn valid_plane_entity(
     else {
         return true;
     };
-    native_stream
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)
-        .is_some_and(|entry| {
-            is_plane_entity(
-                &stream_registrations(&ctx.native.design_types, &entry),
-                entity,
-            )
-        })
+    cadmpeg_f3d_native::ids::stream_entry_name(native_stream).is_some_and(|entry| {
+        is_plane_entity(
+            &stream_registrations(&ctx.native.design_types, &entry),
+            entity,
+        )
+    })
 }
 
 pub(super) fn valid_work_plane_construction(
@@ -368,12 +356,10 @@ fn valid_three_point_plane(
         return false;
     };
     let transform_offset = frame.work_plane_transform_offset;
-    let Some(owner) = ctx.native.design_parameter_owners.iter().find(|owner| {
-        design_stream(owner.id()) == native_stream
-            && owner.record_index() == *extra_offset
-            && owner.scope_record_index() == scope.record_index
-            && owner.evaluated_value().get() == 0.0
-    }) else {
+    let Some(owner) = scope
+        .owners_at(*extra_offset, &ctx.native.design_parameter_owners)
+        .find(|owner| owner.evaluated_value().get() == 0.0)
+    else {
         return false;
     };
 

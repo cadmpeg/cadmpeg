@@ -25,3 +25,17 @@ pub(crate) fn read<'a>(
     let structure = sections::read(ctx, file)?;
     layer::build(ctx, &structure)
 }
+
+/// The path of `element`, a prim, variant, target, or property name, under
+/// `parent` (spec §9.5).
+fn join_path(parent: &str, element: &str, property: bool) -> String {
+    if property {
+        format!("{parent}.{element}")
+    } else if parent == "/" {
+        format!("/{element}")
+    } else if element.starts_with(['{', '[']) || parent.ends_with('}') {
+        format!("{parent}{element}")
+    } else {
+        format!("{parent}/{element}")
+    }
+}

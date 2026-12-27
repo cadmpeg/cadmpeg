@@ -18,7 +18,6 @@ use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
@@ -86,26 +85,21 @@ pub(super) fn picked(target: PickTarget) -> ConstructionInput {
             subject: Subject::Whole,
             relation: Relation::Coincident,
         }),
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![Picked::new(target)]).expect("one pick")),
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![Picked::new(target)]).expect("one pick")),
+        ))),
+        ..ConstructionInput::new()
     }
 }
 
 pub(super) fn unread() -> ConstructionInput {
     ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Picks::Unread,
+        ))),
+        ..ConstructionInput::new()
     }
 }
 
@@ -119,19 +113,16 @@ pub(super) fn principal(entity: PrincipalEntity) -> PickTarget {
 pub(super) fn datum(name: &str, plane: PrincipalEntity) -> Feature {
     feature(
         name,
-        FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Plane(Construction::<kinds::Plane> {
-                inputs: vec![picked(principal(plane))],
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: None,
-                resolved_in: std::collections::BTreeMap::new(),
-            }),
-            link: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(Construction::<
+            kinds::Plane,
+        > {
+            inputs: vec![picked(principal(plane))],
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: None,
+            resolved_in: std::collections::BTreeMap::new(),
+        })))),
     )
 }
 
@@ -161,9 +152,6 @@ impl Source {
         roles: &[(&str, DefiningRole)],
     ) -> &mut Self {
         self.entities.push(SketchEntity {
-            id: entity_id(self.name, name),
-            sketch: sketch_id(self.name),
-            definition: EntityDefinition::Free(curve),
             roles: roles
                 .iter()
                 .map(|(of, role)| EntityRole {
@@ -171,12 +159,11 @@ impl Source {
                     role: role.clone(),
                 })
                 .collect(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchEntity::new(
+                entity_id(self.name, name),
+                sketch_id(self.name),
+                EntityDefinition::Free(curve),
+            )
         });
         self
     }
@@ -190,16 +177,11 @@ impl Source {
     }
 
     pub(super) fn constraint(&mut self, name: &str, relation: SketchRelation<Planar>) -> &mut Self {
-        self.constraints.push(SketchConstraint {
-            id: constraint_id(self.name, name),
-            sketch: sketch_id(self.name),
+        self.constraints.push(SketchConstraint::new(
+            constraint_id(self.name, name),
+            sketch_id(self.name),
             relation,
-            name: None,
-            active: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+        ));
         self
     }
 
@@ -213,12 +195,10 @@ impl Source {
             self.name,
             FeatureOperation::Sketch(sketch_id(self.name)),
         ));
-        ir.design.sketches.push(Sketch {
-            loops: Vec::new(),
-            id: sketch_id(self.name),
-            owner: id.clone(),
-            name: None,
-            plane: SketchPlane::Placed(Box::new(Construction {
+        ir.design.sketches.push(Sketch::new(
+            sketch_id(self.name),
+            id.clone(),
+            SketchPlane::Placed(Box::new(Construction {
                 inputs: vec![self.input],
                 resolved: Some(self.frame),
                 after: Vec::new(),
@@ -226,15 +206,8 @@ impl Source {
                 mode: None,
                 resolved_in: std::collections::BTreeMap::new(),
             })),
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+            SketchSolve::new(EvaluationStatus::Current),
+        ));
         ir.design.sketch_entities.extend(self.entities);
         ir.design.sketch_constraints.extend(self.constraints);
         id
@@ -1501,16 +1474,10 @@ fn a_derived_entity_is_written_as_its_solved_curve_without_its_derivation() {
             continue;
         }
         entity.definition = EntityDefinition::Defined {
-            form: Box::new(EntityForm::Derived(Box::new(Derivation {
-                mode: DerivationMode::Project,
-                source: Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Unread,
-                    native: None,
-                },
-                piece: None,
-                link: None,
-            }))),
+            form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
+                DerivationMode::Project,
+                Selection::new(Anchor::Input, Picks::Unread),
+            )))),
             solved: Some(curve.clone()),
         };
     }
@@ -1535,4 +1502,77 @@ fn a_derived_entity_is_written_as_its_solved_curve_without_its_derivation() {
             .collect::<Vec<_>>()
     };
     assert_eq!(curves(&decoded), curves(&write(&free).1));
+}
+
+/// Fusion stores no inactive sketch relation, whatever states the flag.
+#[test]
+fn a_relation_whose_activity_parameter_is_off_is_omitted_by_name() {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::ValueKind;
+
+    let cases: [(fn(_) -> _, _, _); 4] = [
+        (Dimension::Parameter, false, false),
+        (Dimension::Parameter, true, true),
+        (Dimension::Negated, true, false),
+        (Dimension::Negated, false, true),
+    ];
+    for (active, value, written) in cases {
+        let (mut ir, constraint) = origin_sketch([0.0, 0.0, 0.0]);
+        let mut flag = super::parameter(
+            "flag",
+            "flag",
+            super::neutral(cadmpeg_ir::design::expr::Node::Boolean(value)),
+            None,
+        );
+        flag.kind = Some(ValueKind::Boolean);
+        flag.value = Some(ParameterValue::Boolean(value));
+        let id = flag.id.clone();
+        ir.design.parameters.push(flag);
+        ir.design.sketch_constraints[0].active = Some(active(id));
+        let (report, _) = write(&ir);
+        let omitted = loss(
+            &report,
+            &F3dLossCode::WriterSketchContentOmitted.kind().to_string(),
+        );
+        assert_eq!(
+            omitted
+                .iter()
+                .all(|message| !message.contains(constraint.as_str())),
+            written,
+            "{value}: {omitted:#?}"
+        );
+    }
+}
+
+/// A placement of the feature moves its sketch, which the Sketch item does
+/// not state.
+#[test]
+fn a_sketch_with_a_feature_placement_is_not_written_unplaced() {
+    let (mut ir, _) = origin_sketch([0.0, 0.0, 0.0]);
+    let feature = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == feature_id("origin"))
+        .expect("the sketch feature");
+    feature.placement = Some(Box::new(Construction {
+        inputs: Vec::new(),
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: Some(frame([50.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
+        resolved_in: std::collections::BTreeMap::new(),
+    }));
+    let (report, decoded) = write(&ir);
+    assert!(
+        decoded.design.sketches.is_empty(),
+        "{:#?}\n{:#?}",
+        decoded.design.sketches,
+        report.losses
+    );
+    assert!(report
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains(feature_id("origin").as_str())
+            || loss.message.contains(sketch_id("origin").as_str())));
 }

@@ -21,7 +21,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
-use super::{code_of, option_key};
+use super::{code_of, governing_rule_id, option_key};
 use crate::extents::{named_of_class, positive_depth, slot, FeatureSlots};
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::hem_slots;
@@ -201,11 +201,7 @@ pub(crate) fn project(
             let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                 native_options,
                 ..SheetMetal::new(SheetMetalKind::Hem(Hem {
-                    rule: ir
-                        .design
-                        .sheet_metal_rules
-                        .first()
-                        .map(|rule| rule.id.clone()),
+                    rule: governing_rule_id(ir),
                     ..Hem::new(edges, HemForm::Native(form))
                 }))
             }));

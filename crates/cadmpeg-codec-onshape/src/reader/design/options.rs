@@ -49,9 +49,9 @@ fn drops(row: &Value) -> bool {
     if let Some(queries) = row.get("queries").and_then(Value::as_array) {
         return queries.iter().any(|row| {
             let ids = row.get("deterministicIds").and_then(Value::as_array);
-            ids.is_some_and(|ids| {
-                ids.iter().any(|id| !id.is_string()) || (!ids.is_empty() && query(row).is_none())
-            })
+            let empty = ids.is_some_and(Vec::is_empty);
+            ids.is_some_and(|ids| ids.iter().any(|id| !id.is_string()))
+                || (!empty && query(row).is_none())
         });
     }
     if let Some(items) = row.get("items").and_then(Value::as_array) {

@@ -308,11 +308,9 @@ fn recover_with_workers<'a>(
                         IntcurveSupportSide {
                             surface: Some(surface),
                             pcurve: Some(SupportPcurve::new(geometry, Some(range))),
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                 ) else {
@@ -345,12 +343,10 @@ fn recover_with_workers<'a>(
         };
         if let Some(geometry) = geometry {
             let curve_index = document.geometry.curves.len();
-            document.geometry.curves.push(Curve {
-                id: curve.clone(),
-                geometry,
-                parameter_range: None,
-                source_object: None,
-            });
+            document
+                .geometry
+                .curves
+                .push(Curve::new(curve.clone(), geometry));
             if let Some(construction) = fit_construction {
                 fitted_candidates.push((ordinal, curve_index, curve.clone(), construction));
             }

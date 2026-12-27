@@ -729,13 +729,10 @@ fn fc05_cylinder_branch_witnesses(
         cylinder_frames.insert(pair.surface_id, witness);
     }
 
+    let topology_rows =
+        crate::uniqueness::UniqueById::new(&scan.curves.topology_rows, |row| row.id);
     for circle in &scan.curves.fc05_circles {
-        let Some(topology) = scan
-            .curves
-            .topology_rows
-            .iter()
-            .find(|row| row.id == circle.curve_id)
-        else {
+        let Some(topology) = topology_rows.get(circle.curve_id) else {
             continue;
         };
         let mut planes = topology
@@ -841,15 +838,37 @@ pub(in crate::decode) fn fc05_cylinder_model_witness(
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
 ) -> super::equations::CylinderEquation {
-    let Some(reference) = fc05_reference_cylinder(scan, cylinder_id, legacy) else {
-        return legacy;
-    };
-    if fc05_tangent_plane_score(scan, cylinder_id, reference)
-        > fc05_tangent_plane_score(scan, cylinder_id, legacy)
-    {
-        reference
-    } else {
-        legacy
+    fc05_reference_cylinder(scan, cylinder_id, legacy).map_or(legacy, |reference| {
+        fc05_cylinder_by_stored_planes(scan, cylinder_id, legacy, reference).0
+    })
+}
+
+/// The position that more stored planes touch, and whether the choice is an assumption because
+/// two different positions have equal evidence.
+fn fc05_cylinder_by_stored_planes(
+    scan: &ContainerScan,
+    cylinder_id: u32,
+    legacy: super::equations::CylinderEquation,
+    reference: super::equations::CylinderEquation,
+) -> (super::equations::CylinderEquation, bool) {
+    let score = |cylinder| fc05_tangent_plane_score(scan, cylinder_id, cylinder);
+    match score(reference).cmp(&score(legacy)) {
+        std::cmp::Ordering::Greater => (reference, false),
+        std::cmp::Ordering::Less => (legacy, false),
+        std::cmp::Ordering::Equal => {
+            let scale = legacy
+                .origin
+                .into_iter()
+                .chain(reference.origin)
+                .map(f64::abs)
+                .fold(legacy.radius.max(1.0), f64::max);
+            let differ = legacy
+                .origin
+                .into_iter()
+                .zip(reference.origin)
+                .any(|(left, right)| (left - right).abs() > EPS_FC05_TANGENT_RESIDUAL * scale);
+            (legacy, differ)
+        }
     }
 }
 
@@ -859,16 +878,16 @@ fn fc05_reference_cylinder(
     legacy: super::equations::CylinderEquation,
 ) -> Option<super::equations::CylinderEquation> {
     let mut curve_ids = BTreeSet::new();
-    for curve_id in
-        scan.curves
-            .fc05_circles
-            .iter()
-            .filter(|circle| {
-                scan.curves.topology_rows.iter().any(|topology| {
-                    topology.id == circle.curve_id && topology.bounds_face(cylinder_id)
-                })
-            })
-            .map(|circle| circle.curve_id)
+    for curve_id in scan
+        .curves
+        .fc05_circles
+        .iter()
+        .filter(|circle| {
+            scan.curves
+                .topology_row(circle.curve_id)
+                .is_some_and(|topology| topology.bounds_face(cylinder_id))
+        })
+        .map(|circle| circle.curve_id)
     {
         curve_ids.insert(curve_id);
     }
@@ -902,15 +921,17 @@ fn fc05_reference_cylinder(
     })
 }
 
+/// The position of a cylinder that more solved planes touch, then more stored planes, and whether
+/// the choice is an assumption.
 pub(in crate::decode) fn fc05_cylinder_resolved_plane_witness(
     scan: &ContainerScan,
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> super::equations::CylinderEquation {
+) -> (super::equations::CylinderEquation, bool) {
     let Some(reference) = fc05_reference_cylinder(scan, cylinder_id, legacy) else {
-        return legacy;
+        return (legacy, false);
     };
     let mut plane_ids = BTreeSet::new();
     for row in scan
@@ -938,9 +959,11 @@ pub(in crate::decode) fn fc05_cylinder_resolved_plane_witness(
         }
     }
     match scores[1].cmp(&scores[0]) {
-        std::cmp::Ordering::Greater => reference,
-        std::cmp::Ordering::Less => legacy,
-        std::cmp::Ordering::Equal => fc05_cylinder_model_witness(scan, cylinder_id, legacy),
+        std::cmp::Ordering::Greater => (reference, false),
+        std::cmp::Ordering::Less => (legacy, false),
+        std::cmp::Ordering::Equal => {
+            fc05_cylinder_by_stored_planes(scan, cylinder_id, legacy, reference)
+        }
     }
 }
 
@@ -1585,35 +1608,69 @@ fn plane_candidates(
         };
         options.push(candidate);
     }
-    for envelope in &scan.planes.nonvisible_envelopes {
+    let mut complete_hidden_planes = BTreeSet::new();
+    for stored in &scan.planes.nonvisible_frames {
+        let row = &stored.row;
         if scan
             .surfaces
             .rows
             .iter()
-            .any(|row| row.id == envelope.surface_id)
+            .any(|visible| visible.id == row.id)
+            || crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id)
+                != Some(row)
+            || scan
+                .planes
+                .nonvisible_frames
+                .iter()
+                .filter(|p| p.row.id == row.id)
+                .count()
+                != 1
+        {
+            continue;
+        }
+        complete_hidden_planes.insert(row.id);
+        let frame = stored.frame;
+        candidates.entry(row.id).or_default().push(PlaneCandidate {
+            equation: PlaneEquation {
+                origin: frame.origin(),
+                normal: frame.axis(),
+            },
+            chart: Some(PlaneChart {
+                origin: frame.origin(),
+                normal: frame.axis(),
+                u_axis: frame.ref_direction(),
+            }),
+            offset: row.offset,
+        });
+    }
+    for envelope in &scan.planes.nonvisible_envelopes {
+        if complete_hidden_planes.contains(&envelope.surface_id)
+            || scan
+                .surfaces
+                .rows
+                .iter()
+                .any(|row| row.id == envelope.surface_id)
         {
             continue;
         }
         let Some(equation) = held_coordinate_plane(envelope) else {
             continue;
         };
-        let neutral = cadmpeg_ir::geometry::derive_reference_direction(
+        let reference = cadmpeg_ir::geometry::derive_reference_direction(
             cadmpeg_ir::math::Vector3::from(equation.normal),
         );
-        let candidate = PlaneCandidate {
-            equation,
-            chart: Some(PlaneChart {
-                origin: equation.origin,
-                normal: equation.normal,
-                u_axis: neutral.into(),
-            }),
-            offset: envelope.offset,
-        };
-        let options = match candidates.entry(envelope.surface_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),
-        };
-        options.push(candidate);
+        candidates
+            .entry(envelope.surface_id)
+            .or_default()
+            .push(PlaneCandidate {
+                equation,
+                chart: Some(PlaneChart {
+                    origin: equation.origin,
+                    normal: equation.normal,
+                    u_axis: reference.into(),
+                }),
+                offset: envelope.offset,
+            });
     }
     for envelope in &scan.planes.envelopes {
         if matrix_frame_ids.contains(&envelope.surface_id) {
@@ -1674,11 +1731,9 @@ fn plane_candidates(
             );
         }
     }
-    let mut surface_row_counts = BTreeMap::<u32, usize>::new();
-    for row in &scan.surfaces.rows {
-        *surface_row_counts.entry(row.id).or_default() += 1;
-    }
-    candidates.retain(|id, _| surface_row_counts.get(id).copied().unwrap_or(0) < 2);
+    let repeated_rows =
+        cadmpeg_core::decode::repeated_keys(scan.surfaces.rows.iter().map(|row| row.id));
+    candidates.retain(|id, _| !repeated_rows.contains(id));
     Ok(candidates)
 }
 

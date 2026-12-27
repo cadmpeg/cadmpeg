@@ -2,6 +2,10 @@
 //! Length, angle, vector, and parameter-literal parse/format helpers.
 
 use crate::design_read::parameters::{DimensionDisplay, ParameterValue};
+use crate::equation;
+use cadmpeg_ir::design::dimension::ParameterRef;
+use cadmpeg_ir::design::expr::Node;
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveAngle, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
@@ -25,6 +29,21 @@ pub(crate) fn valid_direction(direction: Vector3) -> bool {
     direction.norm().is_finite() && direction.norm() > f64::EPSILON
 }
 
+const MM_PER_INCH: f64 = 25.4;
+
+/// The value of a decimal number, a fraction or a whole number and a fraction, as a dimension in
+/// inches shows it: `0.5`, `25/32` or `1 1/4`.
+fn mixed_number(text: &str) -> Option<f64> {
+    let Some((above, below)) = text.split_once('/') else {
+        return text.parse().ok();
+    };
+    let (whole, above) = above.trim().rsplit_once(' ').unwrap_or(("0", above));
+    let [whole, above, below] =
+        [whole, above, below].map(|part| part.trim().parse::<u32>().ok().map(f64::from));
+    let below = below.filter(|below| *below > 0.0)?;
+    Some(whole? + above? / below)
+}
+
 pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
     let value = value.trim();
     let (value, display_length) = value
@@ -35,7 +54,7 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
         ("mil", 0.0254),
         ("mm", 1.0),
         ("cm", 10.0),
-        ("in", 25.4),
+        ("in", MM_PER_INCH),
         ("ft", 304.8),
         ("nm", EPS_LITERALS_PARSE_LENGTH_MM_E6),
         ("um", 1.0e-3),
@@ -53,6 +72,9 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
                 .ok()
                 .and_then(|value| Length::new(value * scale));
         }
+    }
+    if let Some(number) = value.strip_suffix('"') {
+        return mixed_number(number.trim()).and_then(|value| Length::new(value * MM_PER_INCH));
     }
     display_length
         .then(|| value.parse::<f64>().ok())
@@ -340,6 +362,110 @@ pub(crate) fn format_parameter_value(value: &ParameterValue) -> String {
     }
 }
 
+pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
+    let trimmed = text.trim_end();
+    for name in names.iter().flatten().filter(|name| !name.is_empty()) {
+        let quoted = equation::quoted(name);
+        let unit = LITERAL_UNITS
+            .iter()
+            .any(|(unit, _)| name.eq_ignore_ascii_case(unit));
+        for suffix in [quoted.as_str(), name] {
+            if unit && suffix == *name {
+                continue;
+            }
+            let Some(at) = trimmed.len().checked_sub(suffix.len()) else {
+                continue;
+            };
+            let (Some(head), Some(tail)) = (trimmed.get(..at), trimmed.get(at..)) else {
+                continue;
+            };
+            let head = head.trim_end();
+            if tail.eq_ignore_ascii_case(suffix)
+                && head.starts_with(|first: char| {
+                    first.is_ascii_digit() || matches!(first, '-' | '+' | '.')
+                })
+                && literal(head, true).is_some()
+            {
+                return head;
+            }
+        }
+    }
+    text
+}
+
+pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol); 11] = [
+    ("deg", UnitSymbol::Deg),
+    ("rad", UnitSymbol::Rad),
+    ("mm", UnitSymbol::Mm),
+    ("cm", UnitSymbol::Cm),
+    ("km", UnitSymbol::Km),
+    ("um", UnitSymbol::Um),
+    ("nm", UnitSymbol::Nm),
+    ("in", UnitSymbol::In),
+    ("ft", UnitSymbol::Ft),
+    ("\u{00b0}", UnitSymbol::Deg),
+    ("m", UnitSymbol::M),
+];
+
+/// A literal of one number with a unit the vocabulary names, a Boolean, or a
+/// global variable's bare number, which is dimensionless: its tree, kind, and
+/// canonical value.
+///
+/// A dimension's bare number is no literal here: it is a display in the
+/// document's unit, which the root definition does not state (§5.13, §5.15).
+pub(crate) fn literal(
+    text: &str,
+    user: bool,
+) -> Option<(
+    Node<ParameterRef>,
+    ValueKind,
+    cadmpeg_ir::design::parameter::ParameterValue,
+)> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false") {
+        let flag = text.eq_ignore_ascii_case("true");
+        return Some((
+            Node::Boolean(flag),
+            ValueKind::Boolean,
+            cadmpeg_ir::design::parameter::ParameterValue::Boolean(flag),
+        ));
+    }
+    let (number, unit) = LITERAL_UNITS
+        .iter()
+        .find_map(|(suffix, symbol)| Some((text.strip_suffix(suffix)?, Some(*symbol))))
+        .unwrap_or((text, None));
+    let number = number.trim();
+    if number.is_empty()
+        || !number
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+' | b'e' | b'E'))
+    {
+        return None;
+    }
+    let signed = number
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())?;
+    let (kind, value) = match unit {
+        Some(symbol) => {
+            let (scale, quantity) = symbol.canonical();
+            (
+                ValueKind::Quantity(quantity),
+                cadmpeg_ir::design::parameter::ParameterValue::Number(FiniteReal::new(
+                    signed * scale,
+                )?),
+            )
+        }
+        None if user => (
+            ValueKind::Quantity(Quantity::REAL),
+            cadmpeg_ir::design::parameter::ParameterValue::Number(FiniteReal::new(signed)?),
+        ),
+        None => return None,
+    };
+    let unit = unit.map(Unit::from).unwrap_or_default();
+    Some((Node::literal(signed, unit)?, kind, value))
+}
+
 #[cfg(test)]
 mod direction_tests {
     use super::{parse_vector3, valid_direction};
@@ -365,8 +491,23 @@ mod direction_tests {
 
 #[cfg(test)]
 mod literal_tests {
-    use super::{format_length_mm, LengthLiteral};
+    use super::{format_length_mm, parse_length_mm, LengthLiteral};
     use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn an_inch_mark_ends_a_decimal_a_fraction_or_a_mixed_number() {
+        for (text, inches) in [
+            ("0.5\"", 0.5),
+            ("25/32\"", 25.0 / 32.0),
+            ("1 1/4\"", 1.25),
+            ("R1/8\"", 0.125),
+        ] {
+            assert_eq!(parse_length_mm(text), Length::new(inches * 25.4), "{text}");
+        }
+        for text in ["25/32", "1/0\"", "1 1/\"", "1/4\"Min Thread", "\""] {
+            assert_eq!(parse_length_mm(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn length_literal_keeps_decimal_and_scientific_boundaries() {

@@ -7,8 +7,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
-use crate::feature::node::{Node, NodeKind, Nodes};
-use crate::feature::operation::{Operation, Operations};
+use crate::feature::node::{Node, NodeKind};
 
 fn point(x: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point")
@@ -37,27 +36,6 @@ pub(crate) fn node(id: &str, record: &str, kind: NodeKind) -> Node {
         inputs: Vec::new(),
         shown: None,
         kind,
-    }
-}
-
-pub(crate) fn feature(id: &str, record: &str, family: &str) -> Node {
-    node(id, record, NodeKind::Feature(family.to_owned()))
-}
-
-pub(crate) fn read(nodes: Vec<(Node, Option<Operation>)>) -> Nodes<'static> {
-    let operations = nodes
-        .iter()
-        .filter_map(|(node, operation)| Some((node.record.clone(), operation.clone()?)))
-        .collect::<Operations>();
-    Nodes {
-        nodes: Box::leak(
-            nodes
-                .into_iter()
-                .map(|(node, _)| node)
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        ),
-        operations: Box::leak(Box::new(operations)),
     }
 }
 

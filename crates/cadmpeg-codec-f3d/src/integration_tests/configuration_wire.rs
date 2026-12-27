@@ -425,6 +425,7 @@ pub(crate) fn length_override(millimetres: f64) -> ParameterOverride {
         value: Some(ParameterValue::Number(
             FiniteReal::new(millimetres).unwrap(),
         )),
+        ..ParameterOverride::new()
     }
 }
 
@@ -633,8 +634,8 @@ fn a_value_of_another_kind_is_charged_once() {
     c.overrides.parameters.insert(
         fixture.width.clone(),
         ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Boolean(true)),
+            ..ParameterOverride::new()
         },
     );
     let c = c.id.clone();
@@ -672,12 +673,9 @@ fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
         fixture.width.clone(),
         ParameterOverride {
             expression: Some(Expression::Neutral(Neutral(Node::Reference(
-                ParameterRef {
-                    target: RefTarget::Parameter(depth_id),
-                    through: None,
-                },
+                ParameterRef::new(RefTarget::Parameter(depth_id)),
             )))),
-            value: None,
+            ..ParameterOverride::new()
         },
     );
     let mut losses = Vec::new();
@@ -761,10 +759,13 @@ fn synthesis_writes_the_active_row_selected_through_the_editor() {
         .unwrap()
         .definition
         .clone();
-    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .unwrap()
-        .set_active_configuration(&scope, &b)
-        .unwrap();
+    cadmpeg_check::edit::Editor::new(
+        &mut ir,
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+    )
+    .unwrap()
+    .set_active_configuration(&scope, &b)
+    .unwrap();
     let (_, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
     let round_trip = decode(&bytes);
     assert_eq!(

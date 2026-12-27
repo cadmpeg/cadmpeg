@@ -1,4 +1,3 @@
-use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
 use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
@@ -8,6 +7,7 @@ use cadmpeg_f3d_native::records::feature::work_axes::{
     DesignWorkAxisSource,
 };
 use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_ir::design::construction::{
     AxisValue, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -94,47 +94,34 @@ fn native_input(
     position: Option<FinitePoint3>,
 ) -> Option<ConstructionInput> {
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: name,
         }),
-        domain: None,
         witness: position.map(|point| Witness {
             point: Some(point),
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: None,
-            body: None,
+            ..Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     Some(ConstructionInput {
-        role: None,
         reference: Some(InputReference::Picks(OrderedSelection {
             at: Anchor::Input,
             picks: Picks::Named(Members::new(vec![pick]).ok()?),
             native: None,
         })),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     })
 }
 
 fn unread_input() -> ConstructionInput {
     ConstructionInput {
-        role: None,
         reference: Some(InputReference::Picks(OrderedSelection {
             at: Anchor::Input,
             picks: Picks::Unread,
             native: None,
         })),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 

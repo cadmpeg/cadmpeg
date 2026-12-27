@@ -780,8 +780,8 @@ mod product_roundtrip {
         let decoded = StepCodec::default()
             .decode(&mut Cursor::new(step), &DecodeOptions::default())
             .expect("decode STEP");
-        let validation =
-            cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the round-tripped model");
+        let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+            .expect("validate the round-tripped model");
         let errors = validation
             .findings
             .iter()
@@ -982,10 +982,11 @@ mod subset_carriers {
         let root = cadmpeg_ir::ids::CurveId::mint("test:model:curve#subset-source").unwrap();
         let mut source = (root.clone(), Some(through(basis, first, second, normal)));
         ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-            id: root,
-            geometry: CurveGeometry::Solved(source.1.clone().unwrap()),
             parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(RANGE),
-            source_object: None,
+            ..cadmpeg_ir::geometry::Curve::new(
+                root,
+                CurveGeometry::Solved(source.1.clone().unwrap()),
+            )
         });
         let edge_curve = edge.curve().unwrap().clone();
         let mut span = 0.0;
@@ -996,12 +997,10 @@ mod subset_carriers {
                 let curve_id =
                     cadmpeg_ir::ids::CurveId::mint(format!("test:model:curve#subset-{index}"))
                         .unwrap();
-                ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-                    id: curve_id.clone(),
-                    geometry: CurveGeometry::Solved(line_placeholder()),
-                    parameter_range: None,
-                    source_object: None,
-                });
+                ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(line_placeholder()),
+                ));
                 curve_id
             };
             let subset =
@@ -1058,7 +1057,7 @@ mod subset_carriers {
     }
 
     fn assert_valid(ir: &CadIr, label: &str) {
-        let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+        let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
         let errors = validation
             .findings
             .iter()
@@ -1073,7 +1072,7 @@ mod subset_carriers {
         for (basis, cached) in CONICS {
             for sense in [true, false] {
                 let ir = cube_with_cache(basis, sense, cached);
-                let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
+                let validation = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
                 assert!(
                     validation
                         .findings

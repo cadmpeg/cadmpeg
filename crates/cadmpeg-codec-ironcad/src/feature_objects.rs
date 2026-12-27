@@ -10,9 +10,9 @@ use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{shape_object_header as header, shape_object_item as item, sweep_ends as ends};
-use crate::legacy::AccessNode;
+use crate::legacy::{object_head, object_items, AccessNode, Item};
 use crate::parameter_table::{frame, ParameterTable, ANCHOR_TABLE, FRAME_PREFIX, PLACEMENT_TABLE};
-use crate::placement::{name_at, NAME_MARKER};
+use crate::placement::{marked_text, M_TO_MM, NAME_MARKER};
 use crate::sweep::{apart, Curve, End, Extent, Loop, Profile, Segment, Swept};
 
 const SIZE_ITEM: u16 = 1;
@@ -39,12 +39,6 @@ const MATRIX_WORDS: usize = 16;
 /// The item of an object whose data lie in `Shape Data`.
 const SHAPE_DATA_ITEM: u32 = 16;
 
-const LEGACY_ITEM_LEN: usize = 24;
-// resource-cap: MAX_ITEMS = 1
-const MAX_ITEMS: usize = 256;
-
-const M_TO_MM: f64 = 1000.0;
-
 /// An object of `Shape Contents` with the `Shape Data` spans of its items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ObjectItems {
@@ -54,12 +48,6 @@ pub(crate) struct ObjectItems {
     /// stream, which stores none.
     end: usize,
     items: Vec<Item>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Item {
-    kind: u16,
-    span: Range<usize>,
 }
 
 impl ObjectItems {
@@ -98,6 +86,17 @@ pub(crate) enum RecordKey {
     Start(usize),
 }
 
+/// Special sweep variants whose full parametric extent or cavity construction
+/// is not represented directly as a neutral extrusion or revolution, but whose
+/// stored boolean sense and kernel record(s) can still be verified.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SpecialSweep {
+    /// Extrusion with at least one end stopping at a face (`end_kind == 2`).
+    UpToFace { removes: bool },
+    /// Two-stream hollow sweep with wall thickness in millimetres (slot `14`).
+    Hollow { removes: bool, thickness: f64 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Shape {
     Sweep {
@@ -105,6 +104,8 @@ pub(crate) enum Shape {
         revolved: bool,
         /// `None` where a stored value has no established meaning.
         swept: Option<Swept>,
+        /// Verified-solid metadata for up-to-face or two-stream hollow sweeps.
+        special: Option<SpecialSweep>,
     },
     EdgeTreatment {
         /// `None` where the shape stores no kind.
@@ -150,14 +151,9 @@ pub(crate) fn modern(contents: &[u8]) -> Vec<ObjectItems> {
     while let Some(found) = find_from(contents, &NAME_MARKER, at) {
         at = found + NAME_MARKER.len();
         // The first name of an edge treatment is empty.
-        let name = if contents.get(at) == Some(&0) {
-            String::new()
-        } else if let Some(name) = name_at(contents, found) {
-            name
-        } else {
+        let Some((name, after)) = marked_text(contents, found) else {
             continue;
         };
-        let after = at + 1 + 2 * name.encode_utf16().count();
         if let Some((items, stop)) = modern_items(contents, after) {
             objects.push(ObjectItems {
                 id: None,
@@ -234,7 +230,7 @@ pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
     let mut at = 0;
     let mut follows = false;
     while at < contents.len() {
-        let lead = legacy_items(contents, at).filter(|(items, _)| !items.is_empty());
+        let lead = object_items(contents, at).filter(|(items, _)| !items.is_empty());
         let (mut items, named) = match lead {
             Some((items, stop)) => (items, stop),
             None if follows => (Vec::new(), at),
@@ -243,9 +239,10 @@ pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
                 continue;
             }
         };
-        let object = legacy_object(contents, named)
-            .filter(|(_, _, second, _)| !(items.is_empty() && second.is_empty()));
-        if let Some((id, name, second, stop)) = object {
+        let object = object_head(contents, named)
+            .and_then(|(id, name, list)| Some((id, name, object_items(contents, list)?)))
+            .filter(|(_, _, (second, _))| !(items.is_empty() && second.is_empty()));
+        if let Some((id, name, (second, stop))) = object {
             items.extend(second);
             objects.push(ObjectItems {
                 id: Some(id),
@@ -261,54 +258,6 @@ pub(crate) fn legacy(contents: &[u8]) -> Vec<ObjectItems> {
         }
     }
     objects
-}
-
-fn legacy_object(contents: &[u8], at: usize) -> Option<(u32, String, Vec<Item>, usize)> {
-    let id = View::u32_le_at(contents, at)?;
-    let length = usize::from(*contents.get(at + 4)?);
-    let after = at + 5 + length;
-    let name = contents.get(at + 5..after)?;
-    if name.iter().any(|byte| !(b' '..=b'~').contains(byte))
-        || View::u32_le_at(contents, after)? != 0
-    {
-        return None;
-    }
-    let name = std::str::from_utf8(name).ok()?.to_owned();
-    let (items, stop) = legacy_items(contents, after + 4)?;
-    Some((id, name, items, stop))
-}
-
-fn legacy_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
-    let mut starts = Vec::new();
-    loop {
-        contents.get(at..at.checked_add(LEGACY_ITEM_LEN)?)?;
-        let kind = View::u16_le_at(contents, at)?;
-        let start = usize::try_from(View::u64_le_at(contents, at + 16)?).ok()?;
-        at += LEGACY_ITEM_LEN;
-        if kind == 0 {
-            let ends = starts
-                .iter()
-                .skip(1)
-                .map(|(_, start)| *start)
-                .chain([start]);
-            let items = starts
-                .iter()
-                .zip(ends)
-                .map(|(&(kind, start), end)| Item {
-                    kind,
-                    span: start..end,
-                })
-                .collect();
-            return Some((items, at));
-        }
-        if View::u32_le_at(contents, at - LEGACY_ITEM_LEN + 4)? != 1
-            || View::u32_le_at(contents, at - LEGACY_ITEM_LEN + 12)? != 0
-            || starts.len() == MAX_ITEMS
-        {
-            return None;
-        }
-        starts.push((kind, start));
-    }
 }
 
 /// The work that reads the shapes of a scene whose `Shape Data` is `data`: one
@@ -482,6 +431,8 @@ fn edge_treatment(object: &ObjectItems, data: &[u8]) -> Option<Shape> {
 }
 
 const REMOVES: u32 = 1;
+const HOLLOW_MODE: u32 = 13;
+const HOLLOW_THICKNESS: u32 = 14;
 const TURN: u32 = 37;
 /// The angle from the profile normal to the sides, negative where the sides
 /// lean to the material.
@@ -494,8 +445,12 @@ const SHELL_THICKNESS: u32 = 57;
 /// that the swept shapes of this section hold.
 const CONSTANT: [(u32, i32); 3] = [(62, 3), (75, 1), (78, 2)];
 
+/// The kind of an end at a stored distance.
+const AT_DISTANCE: u32 = 0;
 /// The kind of an end that goes through the part.
 const THROUGH_ALL: u32 = 1;
+/// The kind of an end that stops at a face of the part.
+const UP_TO_FACE: u32 = 2;
 
 fn loft_shape(bytes: &[u8]) -> Shape {
     let Some((table, _)) = find_table(bytes, LOFT_TABLE) else {
@@ -538,29 +493,47 @@ fn sweep_shape(
         (false, true) => false,
         _ => return None,
     };
-    let swept = || {
-        let known = table.set().all(|index| {
-            [REMOVES, TURN, DRAFT, AHEAD, BEHIND].contains(&index)
-                || CONSTANT
-                    .iter()
-                    .any(|&(slot, value)| slot == index && table.integer(slot) == Some(value))
-        });
-        let removes = match table.integer(REMOVES) {
-            None => false,
-            Some(1) => true,
-            Some(_) => return None,
-        };
+    let removes = match table.integer(REMOVES) {
+        None => Some(false),
+        Some(1) => Some(true),
+        Some(_) => None,
+    };
+    let known = table.set().all(|index| {
+        [REMOVES, TURN, DRAFT, AHEAD, BEHIND].contains(&index)
+            || CONSTANT
+                .iter()
+                .any(|&(slot, value)| slot == index && table.integer(slot) == Some(value))
+    });
+    let end_kinds = (!revolved)
+        .then(|| {
+            Some([
+                View::u32_le_at(rest, ends::BEHIND)?,
+                View::u32_le_at(rest, ends::AHEAD)?,
+            ])
+        })
+        .flatten();
+    let has_up_to_face = end_kinds.is_some_and(|[behind, ahead]| {
+        [behind, ahead].iter().all(|kind| *kind <= UP_TO_FACE)
+            && [behind, ahead].contains(&UP_TO_FACE)
+    });
+    let swept = (|| {
+        let removes = removes?;
         let extent = if revolved {
             let turn = table.real(TURN).filter(|_| !table.is_set(BEHIND))?;
             (!table.is_set(DRAFT)).then_some(Extent::Turn(turn))?
         } else {
-            let end = |kind: usize, slot: u32| match View::u32_le_at(rest, kind)? {
+            let [behind, ahead] = end_kinds?;
+            if has_up_to_face {
+                return None;
+            }
+            let end = |kind: u32, slot: u32| match kind {
+                AT_DISTANCE => Some(End::At(table.real(slot)? * M_TO_MM)),
                 THROUGH_ALL => Some(End::ThroughAll),
-                _ => Some(End::At(table.real(slot)? * M_TO_MM)),
+                _ => None,
             };
             Extent::Length {
-                behind: end(ends::BEHIND, BEHIND)?,
-                ahead: end(ends::AHEAD, AHEAD)?,
+                behind: end(behind, BEHIND)?,
+                ahead: end(ahead, AHEAD)?,
             }
         };
         known.then_some(Swept {
@@ -569,10 +542,26 @@ fn sweep_shape(
             draft: -table.real(DRAFT).unwrap_or(0.0),
             removes,
         })
+    })();
+    let special = if swept.is_some() {
+        None
+    } else if let (true, true, Some(removes)) = (known, has_up_to_face, removes) {
+        Some(SpecialSweep::UpToFace { removes })
+    } else if let (Some(removes), Some(1..=3)) = (removes, table.integer(HOLLOW_MODE)) {
+        table
+            .real(HOLLOW_THICKNESS)
+            .filter(|value| table.is_set(HOLLOW_THICKNESS) && value.is_finite() && *value > 0.0)
+            .map(|value| SpecialSweep::Hollow {
+                removes,
+                thickness: value * M_TO_MM,
+            })
+    } else {
+        None
     };
     Some(Shape::Sweep {
         revolved,
-        swept: swept(),
+        swept,
+        special,
     })
 }
 

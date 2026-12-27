@@ -42,10 +42,7 @@ fn parameter<'a>(result: &'a EditableDecodeResult, name: &str) -> &'a DesignPara
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
 fn neutral(text: &str, refs: &[ParameterRef]) -> ParameterDefinition {
@@ -251,7 +248,7 @@ fn owned_scalar_tolerance_transfers_deviations_and_keeps_reversed_native() {
         .expect("expected history.parameter-tolerance-native");
     assert_eq!(loss.count, Some(1));
     assert!(loss.message.contains("DI-18"));
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(report.findings.iter().all(|f| f.check != Check::Design));
     assert!(report.is_ok());
 }

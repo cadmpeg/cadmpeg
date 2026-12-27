@@ -8,7 +8,7 @@ use cadmpeg_ir::topology::BodyKind;
 
 use super::measure_edge;
 use crate::budget::{PassAllowance, WorkProfile};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
@@ -65,6 +65,28 @@ fn a_closed_circle_without_a_range_spans_one_period_from_its_vertex() {
     let (value, method) = length.unwrap();
     assert!((value - 6.0 * PI).abs() < 1.0e-12);
     assert_eq!(method, Method::ClosedForm);
+}
+
+#[test]
+fn a_single_vertex_edge_on_a_closed_non_periodic_curve_checks_the_vertex() {
+    let mut builder = Builder::new();
+    let vertex = builder.vertex([100.0, 0.0, 0.0]);
+    builder.closed_polyline(
+        &[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+        &vertex,
+    );
+    let ir = builder.finish(BodyKind::Wire);
+    let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
+    assert_eq!(
+        interval.unwrap_err().reason,
+        UnavailableReason::BoundaryEdgeRangeUnresolved
+    );
+    assert!(length.is_none());
 }
 
 #[test]
