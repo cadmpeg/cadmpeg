@@ -324,8 +324,6 @@ fn an_offset_lies_on_the_side_that_the_sign_of_its_distance_states() {
 
 #[test]
 fn a_copy_that_leads_back_to_a_rolling_ball_leaves_the_ball_its_own_width() {
-    use crate::test_support::test_b5::append_b5_record;
-
     let ball = |object_id: u32| {
         let mut record = crate::test_support::test_a5a8::a8_freeform_curve_stream();
         record[7..11].copy_from_slice(&object_id.to_le_bytes());
@@ -342,21 +340,23 @@ fn a_copy_that_leads_back_to_a_rolling_ball_leaves_the_ball_its_own_width() {
         for &(object_id, _) in copies {
             bytes.extend(ball(object_id));
         }
-        for &(object_id, base) in copies {
-            let copy = copy_record(object_id, base, 1.0, [0.0, 0.0, 1.0]);
-            append_b5_record(&mut bytes, 0x3d, object_id, &copy.payload);
-        }
+        let records = copies
+            .iter()
+            .map(|&(object_id, base)| copy_record(object_id, base, 1.0, [0.0, 0.0, 1.0]))
+            .collect::<Vec<_>>();
         let frames =
             crate::families::object_frames::object_stream_frames(&bytes).collect::<Vec<_>>();
         let graph = crate::test_support::with_service_context(|ctx| {
-            super::super::targeted_geometry_graph_from_frames(
+            super::super::parse_from_records(
                 ctx,
                 &bytes,
+                &records,
                 &frames,
+                super::super::B5GraphScope::Carriers,
                 &mut crate::nurbs::LaneRefusals::new(),
             )
         })
-        .expect("parse the frames")
+        .expect("parse the records")
         .expect("carrier graph");
         for &(object_id, _) in copies {
             assert!(matches!(
