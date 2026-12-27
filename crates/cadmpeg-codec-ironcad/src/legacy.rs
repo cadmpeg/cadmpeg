@@ -13,6 +13,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use crate::parameter_table::{frame, ParameterTable, FRAME_PREFIX, PLACEMENT_TABLE};
+use crate::placement::M_TO_MM;
+use crate::units::ascii_string;
 
 pub(crate) const ACCESS_TAG_V14: u16 = 0xfffb;
 pub(crate) const ACCESS_TAG_V11: u16 = 0xfffd;
@@ -26,7 +28,6 @@ const PLACEMENT_ITEM: u16 = 0x04;
 const ITEM_LEN: usize = 24;
 const ITEM_FLAGS: [u16; 3] = [0x0000, 0x0014, 0x8003];
 
-const M_TO_MM: f64 = 1000.0;
 const CM_TO_MM: f64 = 10.0;
 
 // resource-cap: MAX_TREE_DEPTH = 1
@@ -249,6 +250,56 @@ pub(crate) fn parse_shape_contents(view: View<'_>) -> Result<LegacyShapeContents
     Ok(LegacyShapeContents { version, parts })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Item {
+    pub(crate) kind: u16,
+    pub(crate) span: Range<usize>,
+}
+
+/// The identity and name of the legacy object whose head is at `at`, and the
+/// start of its second item list.
+pub(crate) fn object_head(contents: &[u8], at: usize) -> Option<(u32, String, usize)> {
+    let id = View::u32_le_at(contents, at)?;
+    let mut after = at + 4;
+    let name = ascii_string(contents, &mut after)?;
+    (View::u32_le_at(contents, after)? == 0).then_some((id, name, after + 4))
+}
+
+/// The items of the list at `at` of a legacy object, and the end of the list.
+/// An item ends where the next one starts.
+pub(crate) fn object_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
+    let mut starts = Vec::new();
+    loop {
+        contents.get(at..at.checked_add(ITEM_LEN)?)?;
+        let kind = View::u16_le_at(contents, at)?;
+        let start = usize::try_from(View::u64_le_at(contents, at + 16)?).ok()?;
+        at += ITEM_LEN;
+        if kind == 0 {
+            let ends = starts
+                .iter()
+                .skip(1)
+                .map(|(_, start)| *start)
+                .chain([start]);
+            let items = starts
+                .iter()
+                .zip(ends)
+                .map(|(&(kind, start), end)| Item {
+                    kind,
+                    span: start..end,
+                })
+                .collect();
+            return Some((items, at));
+        }
+        if View::u32_le_at(contents, at - ITEM_LEN + 4)? != 1
+            || View::u32_le_at(contents, at - ITEM_LEN + 12)? != 0
+            || starts.len() == MAX_SC_ITEMS
+        {
+            return None;
+        }
+        starts.push((kind, start));
+    }
+}
+
 fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject, usize)> {
     let kind = View::u16_le_at(bytes, start)?;
     if kind != PART_BREP_ITEM {
@@ -258,47 +309,12 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
     if !ITEM_FLAGS.contains(&flags) {
         return None;
     }
-    if View::u32_le_at(bytes, start + 4)? != 1 || View::u32_le_at(bytes, start + 12)? != 0 {
+    let (items, head) = object_items(bytes, start)?;
+    let brep_span = items.first()?.span.clone();
+    if brep_span.end < brep_span.start {
         return None;
     }
-    let brep_start = usize::try_from(View::u64_le_at(bytes, start + 16)?).ok()?;
-    let brep_end = usize::try_from(View::u64_le_at(bytes, start + ITEM_LEN + 16)?).ok()?;
-    if brep_end < brep_start {
-        return None;
-    }
-    let mut cur = start;
-    let mut items = 0usize;
-    loop {
-        if items >= MAX_SC_ITEMS {
-            return None;
-        }
-        let item_kind = View::u16_le_at(bytes, cur)?;
-        if item_kind == 0 {
-            cur = cur.checked_add(ITEM_LEN)?;
-            break;
-        }
-        if View::u32_le_at(bytes, cur + 4)? != 1 || View::u32_le_at(bytes, cur + 12)? != 0 {
-            return None;
-        }
-        cur = cur.checked_add(ITEM_LEN)?;
-        items += 1;
-    }
-    let id = View::u32_le_at(bytes, cur)?;
-    let name_len = usize::from(*bytes.get(cur + 4)?);
-    let name_start = cur + 5;
-    let name_end = name_start.checked_add(name_len)?;
-    let name_raw = bytes.get(name_start..name_end)?;
-    if !name_raw
-        .iter()
-        .all(|byte| byte.is_ascii() && !byte.is_ascii_control())
-    {
-        return None;
-    }
-    if View::u32_le_at(bytes, name_end)? != 0 {
-        return None;
-    }
-    let name = std::str::from_utf8(name_raw).ok()?.to_owned();
-    let mut s2 = name_end + 4;
+    let (id, name, mut s2) = object_head(bytes, head)?;
     let mut placement_span = None;
     let mut s2_items = 0usize;
     while s2 + ITEM_LEN <= bytes.len() && s2_items < MAX_SC_ITEMS {
@@ -324,7 +340,7 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
         LegacyPartObject {
             id,
             name,
-            brep_span: brep_start..brep_end,
+            brep_span,
             placement_span,
         },
         s2,
