@@ -4203,12 +4203,14 @@ When a face states a single loop with an unspecified role, that sole boundary
 is outer (type 1). When a face states multiple loops and any role is unspecified, the writer
 determines the unique outer loop from parameter-space strict containment (area,
 bounding box, point-in-polygon, and non-intersecting boundary checks), or for
-a non-planar two-loop tube band whose two single-coedge loops span the full
-surface `u` domain at distinct constant `v` values places the lower-`v` ring
+a non-planar two-loop tube band whose two loops (of one or more coedges) span
+the full surface `u` domain at distinct constant `v` values, or the full `v`
+domain at distinct constant `u` values, places the lower-coordinate ring
 first. It orders that outer loop first in `face.m_li`, writes the other loops
-as inner (type 2), and never falls back to neutral list order. A multi-loop
-face whose outer loop cannot be uniquely determined from parameter-space
-containment is refused.
+as inner (type 2), and never falls back to neutral list order. On a multi-face
+body, a face whose outer loop cannot be uniquely determined is omitted with a
+loss note and the remaining faces are written as an open Brep; on a single-face
+body, the body is refused.
 
 A band is a face on a cylinder or a cone whose coedges carry no pcurve. Its
 two loops are stated in full. Each loop is one closed edge on a circle about
