@@ -253,6 +253,76 @@ fn e5_unbound_edge_follows_a_vertex_fixed_by_a_named_bound() {
 }
 
 #[test]
+fn e5_image_of_a_named_bound_places_a_vertex_before_a_native_end() {
+    use cadmpeg_ir::math::Point3;
+
+    let mut topology = plane_line_topology();
+    for (face, edge, pcurve, support, bounds) in
+        [(3, 11, 21, 0, [40, 41]), (5, 12, 22, 300, [42, 43])]
+    {
+        let mut added = topology.faces[0].clone();
+        added.record_id = face;
+        added.loops[0].record_id = face + 1;
+        added.loops[0].members = e5_loop_members(&[pcurve], &[edge], &[false]);
+        topology.faces.push(added);
+        topology.edges.insert(
+            edge,
+            E5Edge {
+                support,
+                start_vertex: 2,
+                end_vertex: 3,
+                parameter_start: bounds[0],
+                parameter_end: bounds[1],
+            },
+        );
+    }
+    for pcurve in [21, 22, 23] {
+        topology.pcurves.insert(
+            pcurve,
+            E5Pcurve {
+                surface: 100,
+                range: finite_pair([0.0, 3.0]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([1.0, 0.0]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
+            },
+        );
+    }
+    let support = affine_support([22, 23], finite_pair([0.0, 3.0]));
+    topology
+        .curve_supports
+        .insert(300, E5EdgeSupport::Read(support));
+    for (bound, parameter) in [(42, 0.0), (43, 1.0)] {
+        topology.bounds.insert(
+            bound,
+            E5Bounds {
+                entries: vec![E5BoundEntry {
+                    representation: 23,
+                    parameter: finite(parameter),
+                    code: 1,
+                }],
+            },
+        );
+    }
+    topology.vertex_refs = vec![1, 2, 3];
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| super::super::derive_e5_vertices(
+            ctx,
+            &topology,
+            &super::super::E5Carriers::new(&[], vec![xy_plane()]),
+            &mut crate::nurbs::LaneRefusals::new(),
+        ))
+        .expect("derive E5 vertices"),
+        Ok(vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ])
+    );
+}
+
+#[test]
 fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
     let mut topology = plane_line_topology();
     let add_face = |topology: &mut E5Topology,

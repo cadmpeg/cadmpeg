@@ -309,15 +309,17 @@ impl<'a> Source<'a> {
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_check::edit::Editor;
     use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_core::json;
+    use cadmpeg_ir::changes::Literal;
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Unit, UnitSymbol};
-    use cadmpeg_ir::edit::{DependencyNode, Literal};
+    use cadmpeg_ir::queries::history::DependencyNode;
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::FiniteReal;
 
@@ -409,7 +411,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        ir.edit(&Strictness::default())
+        Editor::new(&mut ir, &Strictness::default())
             .unwrap()
             .set_dimension(
                 &width,

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_check::validate::PmiContexts;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
@@ -11,7 +12,6 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::NonzeroVector;
-use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
 use super::charges::{Charged, Charges};

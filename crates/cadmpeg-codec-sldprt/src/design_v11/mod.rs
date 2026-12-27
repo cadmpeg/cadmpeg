@@ -60,6 +60,7 @@ use cadmpeg_ir::design::ids::{
     ConfigurationId, ContainerId, FeatureId, SketchConstraintId, SketchEntityId, SketchId,
 };
 use cadmpeg_ir::design::names::NameTable;
+use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
@@ -185,7 +186,12 @@ fn sole_feature_of_record<'a>(
     }))
 }
 
-fn keep_stored(operation: &mut FeatureOperation, origin: impl FnOnce() -> StoredOrigin) -> bool {
+/// Puts what `build` makes of the native options and the source settings of a
+/// native operation in its place. An operation that is not native stays.
+fn replace_native(
+    operation: &mut FeatureOperation,
+    build: impl FnOnce(NativeOptions, NativeOptions) -> FeatureOperation,
+) -> bool {
     let FeatureOperation::Native {
         native_options,
         source_settings,
@@ -194,14 +200,23 @@ fn keep_stored(operation: &mut FeatureOperation, origin: impl FnOnce() -> Stored
     else {
         return false;
     };
-    *operation = FeatureOperation::Stored {
-        bodies: None,
-        tessellations: Vec::new(),
-        origin: origin(),
-        native_options: std::mem::take(native_options),
-        source_settings: std::mem::take(source_settings),
-    };
+    *operation = build(
+        std::mem::take(native_options),
+        std::mem::take(source_settings),
+    );
     true
+}
+
+fn keep_stored(operation: &mut FeatureOperation, origin: impl FnOnce() -> StoredOrigin) -> bool {
+    replace_native(operation, |native_options, source_settings| {
+        FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: origin(),
+            native_options,
+            source_settings,
+        }
+    })
 }
 
 fn sketch_helper_point_stated_note(stated: &[SketchEntityId]) -> Option<LossNote> {
@@ -397,6 +412,7 @@ pub(crate) fn project(
     let mut folders_dropped = order::regeneration_order(&mut timeline, &[], orders());
     let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&read.parameters));
+    losses.extend(entries.apart());
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
     decoded.hold_companion_dimensions(histories, lanes);
     decoded.hold_dimensions_after_nested(histories, lanes, witnessed.exact_profiles);
@@ -1205,7 +1221,12 @@ pub(crate) fn project(
                 .flat_map(|built| built.moved.iter().map(SketchConstraintId::as_str)),
         )
         .collect::<HashSet<_>>();
-    losses.retain(|note| !(note_names_entity(note) && typed::names_any(&note.message, &gone)));
+    losses.retain(|note| {
+        !note
+            .entity
+            .as_deref()
+            .is_some_and(|entity| gone.contains(entity))
+    });
     losses.extend(typed::state_construction(
         &state_construction
             .into_iter()
@@ -1327,6 +1348,7 @@ pub(crate) fn state_current_model(
         let mut parameters = Vec::new();
         if !timeline.equation_records.is_empty() {
             let entries = parameters::Entries::new(histories, histories, &timeline)?;
+            losses.extend(entries.apart());
             let readings = parameters::Readings::new(
                 parameters::Decoded::new(
                     &read.parameters,
@@ -1479,14 +1501,4 @@ fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState
             },
         )
     }
-}
-
-fn note_names_entity(note: &LossNote) -> bool {
-    [
-        SldprtLossCode::SketchHandleUnresolved,
-        SldprtLossCode::SketchLineDegenerate,
-        SldprtLossCode::SketchArcRecordConflict,
-    ]
-    .iter()
-    .any(|code| note.code == code.kind())
 }
