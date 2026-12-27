@@ -92,9 +92,8 @@ pub(crate) struct DimensionedScalarHeader {
 
 pub(crate) fn dimensioned_scalar_header(body: &[u8]) -> Option<DimensionedScalarHeader> {
     (body.first() == Some(&crate::psb::token::SCALAR_BODY)).then_some(())?;
-    let (dimensions, dimensions_end) = crate::psb::compact_int(body, 1);
-    let (count, values_start) = crate::psb::compact_int(body, dimensions_end);
-    (dimensions_end > 1 && values_start > dimensions_end).then_some(())?;
+    let (dimensions, cursor) = crate::psb::complete_compact_int(body, 1)?;
+    let (count, values_start) = crate::psb::complete_compact_int(body, cursor)?;
     let slot_count = usize::try_from(dimensions)
         .ok()?
         .checked_mul(usize::try_from(count).ok()?)?;
@@ -853,10 +852,9 @@ pub(crate) fn decode_saved_conic_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Option<(cadmpeg_ir::units::FiniteVector<12>, usize)> {
-    (body.first() == Some(&0xf9)).then_some(())?;
-    let (rows, cursor) = compact_int(body, 1);
-    let (columns, mut cursor) = compact_int(body, cursor);
-    (rows == 4 && columns == 3).then_some(())?;
+    body.starts_with(&crate::psb::token::LOCAL_SYSTEM_PREFIX)
+        .then_some(())?;
+    let mut cursor = crate::psb::token::LOCAL_SYSTEM_PREFIX.len();
 
     let mut values = [0.0; 12];
     for (slot, value) in values.iter_mut().enumerate().take(5) {
