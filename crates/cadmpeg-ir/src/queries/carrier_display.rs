@@ -8,11 +8,11 @@ use std::collections::HashSet;
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use crate::document::Topology;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, CurveId, Identity, IdentityKey,
     IdentityNamespace, PointId, SurfaceId,
 };
-use crate::index::FastBuildHasher;
 use crate::presentation::PresentationItem;
 use crate::queries::carrier_use::visit_supports;
 use crate::topology::ShellMember;

@@ -162,7 +162,11 @@ struct SharedArrangements {
     built: RwLock<FastMap<ArrangementKey, ArrangementBuild<SketchArrangementFace>>>,
     positions: OnceLock<FastMap<String, usize>>,
     sketch_members: OnceLock<
-        HashMap<cadmpeg_ir::design::ids::SketchId, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+        HashMap<
+            cadmpeg_ir::design::ids::SketchId,
+            Vec<usize>,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
+        >,
     >,
     layouts: RwLock<FastMap<ArrangementKey, ProfileLayoutBuild>>,
     atomic_regions: RwLock<FastMap<ArrangementKey, ArrangementBuild<AtomicSketchRegion>>>,
@@ -556,7 +560,7 @@ impl ProfileGeometryWork {
             .get_or_init(|| {
                 let mut positions = FastMap::with_capacity_and_hasher(
                     entities.len(),
-                    cadmpeg_ir::index::FastBuildHasher::default(),
+                    cadmpeg_ir::identity_hash::FastBuildHasher::default(),
                 );
                 for (index, entity) in entities.iter().enumerate() {
                     positions
@@ -6474,11 +6478,12 @@ fn branched_line_profiles(
     edge_nodes: &[[usize; 2]],
     linear_tolerance: f64,
 ) -> Vec<Vec<crate::design::sketches::SketchEntityUse>> {
-    let mut component_set = HashSet::<_, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut component_set = HashSet::<_, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     for edge in component.iter().copied() {
         component_set.insert(edge);
     }
-    let mut outgoing = HashMap::<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut outgoing =
+        HashMap::<usize, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     for edge in &component_set {
         outgoing
             .entry(edge_nodes[*edge][0])
@@ -6491,7 +6496,7 @@ fn branched_line_profiles(
     }
     outgoing.retain(|_, half_edges| order_outgoing_half_edges(half_edges, edges, linear_tolerance));
 
-    let mut next = HashMap::<_, _, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut next = HashMap::<_, _, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     for around in outgoing.values() {
         for (&previous, &twin) in around.iter().zip(around.iter().cycle().skip(1)) {
             next.insert(twin ^ 1, previous);
@@ -6499,7 +6504,7 @@ fn branched_line_profiles(
     }
 
     let mut profiles = Vec::new();
-    let mut visited = HashSet::<_, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut visited = HashSet::<_, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     let mut starts = Vec::new();
     for edge in &component_set {
         starts.push(edge * 2);
@@ -6577,7 +6582,8 @@ fn tangent_nested_line_profile(
     edge_nodes: &[[usize; 2]],
     tolerance: f64,
 ) -> Option<Vec<crate::design::sketches::SketchEntityUse>> {
-    let mut adjacency = HashMap::<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut adjacency =
+        HashMap::<usize, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
     for edge in component {
         for node in edge_nodes[*edge] {
             adjacency.entry(node).or_default().push(*edge);
