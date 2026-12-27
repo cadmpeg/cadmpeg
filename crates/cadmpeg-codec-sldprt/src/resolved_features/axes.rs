@@ -26,7 +26,7 @@ use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
 use crate::sole::{sole, unanimous};
-use crate::stored::{triple, NATIVE_TO_IR};
+use crate::stored::{millimetres, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
@@ -717,11 +717,7 @@ pub(super) fn temporary_axis_reference(
             }
             *scalar = value;
         }
-        let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-            frame[3] * NATIVE_TO_IR,
-            frame[4] * NATIVE_TO_IR,
-            frame[5] * NATIVE_TO_IR,
-        ))?;
+        let origin = millimetres([frame[3], frame[4], frame[5]])?;
         let direction = square_sum_unit_direction([frame[6], frame[7], frame[8]])?;
         let tail = payload.get(declaration + temporary_axis::LEN..end)?;
         let compact = tail.get(axis_compact_end::ZERO..axis_compact_end::PROLOGUE)
@@ -812,10 +808,12 @@ pub(crate) fn revolution_inputs<'a>(
     lanes: &[FeatureInputLane],
     part_version: Option<u32>,
 ) -> RevolutionInputs<'a> {
-    let mut name_counts = HashMap::<String, usize>::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        *name_counts.entry(feature.name.clone()).or_default() += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .map(|feature| feature.name.clone()),
+    );
     let lane_names = lanes
         .iter()
         .map(|lane| FeatureObjectNames::new(&lane.names))
@@ -826,7 +824,7 @@ pub(crate) fn revolution_inputs<'a>(
         .flat_map(|history| &history.features)
         .filter(|feature| feature.source_id.is_none() && is_profile_feature_object(feature))
     {
-        if name_counts.get(feature.name.as_str()) != Some(&1) {
+        if !unique_names.contains(feature.name.as_str()) {
             continue;
         }
         let mut object_ids = Vec::new();

@@ -3,17 +3,20 @@
 use cadmpeg_test_support::design::push_defining_point;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole, Planar, PlanarCurve, SketchLoop};
+use cadmpeg_ir::design::ops::sketch::{
+    DefiningRole, EntityRole, Operand, Planar, PlanarCurve, RadialMeasure, SketchLoop, SketchPlane,
+    SketchRelation,
+};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Boolean, LoopNesting};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
-    BoundaryUse, Members, PickTarget, Picked, Picks, SketchRegion,
+    BoundaryUse, Members, PickTarget, Picked, Picks, PrincipalEntity, SketchRegion,
 };
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
@@ -400,4 +403,110 @@ fn a_circle_keeps_its_radius_about_its_defining_point() {
     let radius = (on[0] - centre[0]).hypot(on[1] - centre[1]);
     assert!((radius - 0.002).abs() < 1.0e-15, "{radius}");
     assert_eq!(sketch.chains.len(), 2);
+}
+
+fn omitted_field(ir: &CadIr, field: &str) -> bool {
+    losses(ir)
+        .into_iter()
+        .any(|(code, message)| code == "writer.feature-fields-omitted" && message.contains(field))
+}
+
+#[test]
+fn an_arc_whose_moved_end_leaves_its_circle_closes_no_profile() {
+    let mut ir = cube_with_sketches(10.0, 10.0);
+    push_defining_point(
+        &mut ir,
+        "Arcs",
+        "arc-end",
+        [5.0, 9.0],
+        &[("Arcs-0", DefiningRole::End)],
+    );
+    let written = sketch::sketch(&ir, &ir.design.sketches[1], 23).expect("the sketch");
+    assert!(written.sketch.chains.is_empty(), "the ends lie 1 mm apart");
+}
+
+/// Fusion's writer holds an axis to a sine of 1e-9 too.
+#[test]
+fn a_sketch_turned_in_its_plane_keeps_no_axis_relation() {
+    for (angle, dropped) in [(0.0_f64, 0), (4.0e-5, 1)] {
+        let mut ir = design::cube();
+        let mut frame = design::frame(UnitVector3::Z_AXIS);
+        let (sin, cos) = angle.sin_cos();
+        frame.x_axis = UnitVector3::new(Vector3::new(cos, sin, 0.0)).expect("an axis");
+        frame.y_axis = UnitVector3::new(Vector3::new(-sin, cos, 0.0)).expect("an axis");
+        design::push_sketch(&mut ir, "One", frame, vec![line([0.0, 0.0], [10.0, 0.0])]);
+        design::push_constraint(
+            &mut ir,
+            "One",
+            "level",
+            SketchRelation::Horizontal {
+                a: Operand::Entity(entity_id("One-0")),
+                b: None,
+            },
+        );
+        assert_eq!(written(&ir).dropped.len(), dropped, "turned by {angle}");
+    }
+}
+
+#[test]
+fn the_attachment_of_a_sketch_is_reported_unless_it_is_its_default_plane() {
+    let attached = |entity| {
+        let mut ir = cube_with_sketches(10.0, 10.0);
+        let SketchPlane::Placed(placement) = &mut ir.design.sketches[0].plane else {
+            panic!("the sketch is placed");
+        };
+        placement.inputs = vec![ConstructionInput::coincident(design::picked(
+            PickTarget::Principal {
+                entity,
+                container: None,
+            },
+        ))];
+        omitted_field(&ir, "synthetic:test:sketch#Rectangle: its attachment")
+    };
+    assert!(!attached(PrincipalEntity::XyPlane));
+    assert!(attached(PrincipalEntity::XzPlane));
+}
+
+#[test]
+fn dimensions_of_one_sketch_take_different_names_and_a_cut_name_is_reported() {
+    let long = "n".repeat(200);
+    let mut ir = cube_with_sketches(10.0, 10.0);
+    for (key, of, name) in [
+        ("first", "Arcs-0", "Size"),
+        ("second", "Arcs-3", "Size"),
+        ("third", "Arcs-3", long.as_str()),
+    ] {
+        design::push_constraint(
+            &mut ir,
+            "Arcs",
+            key,
+            SketchRelation::Radial {
+                of: entity_id(of),
+                measure: RadialMeasure::Radius,
+                value: Dimension::Literal(Length::new(2.0).expect("a length")),
+            },
+        );
+        let constraint = ir.design.sketch_constraints.last_mut().expect("pushed");
+        constraint.name = Some(name.to_owned());
+    }
+    let plan = Plan::of(&ir);
+    let names = plan
+        .features
+        .iter()
+        .filter_map(|feature| match feature {
+            Feature::Sketch(sketch) => Some(&sketch.dimensions),
+            Feature::Extrusion(_) => None,
+        })
+        .flatten()
+        .map(|dimension| dimension.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Size", "Size2", &long[..128]]);
+    assert!(omitted_field(
+        &ir,
+        "synthetic:test:constraint#second: its name"
+    ));
+    assert_eq!(
+        codes_naming(&ir, "synthetic:test:constraint#third"),
+        ["value.unwritable"]
+    );
 }

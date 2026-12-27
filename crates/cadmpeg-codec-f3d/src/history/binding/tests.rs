@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{decode_slots, Binder, Slots, Statistics, MAX_HISTORY_BINDING_WORK};
+use super::{decode_slots, sorted_slots, Binder, Slots, Statistics, MAX_HISTORY_BINDING_WORK};
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
@@ -269,7 +269,7 @@ fn face_insertion() {
     }
     set_ref(&mut a, 10, 3, -1);
     set_ref(&mut a, 13, 5, -1);
-    let stats = compare_step(&a, &b, &(20..28).chain([10, 13]).collect(), None);
+    let stats = compare_step(&a, &b, &sorted_slots((20..28).chain([10, 13])), None);
     assert!(stats.fallbacks.is_empty(), "{:?}", stats.fallbacks);
 }
 
@@ -726,10 +726,11 @@ fn historical_curve_cache_uses_source_definition_indices() {
         .into_iter()
         .map(|record| (i64::try_from(record.index).unwrap(), record))
         .collect();
-    let slots: Slots = archive
-        .values()
-        .map(|record| i64::try_from(record.index).unwrap())
-        .collect();
+    let slots: Slots = sorted_slots(
+        archive
+            .values()
+            .map(|record| i64::try_from(record.index).unwrap()),
+    );
     let versions = slots.iter().map(|&slot| (slot, slot)).collect();
     let work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let mut binder = Binder::new(&archive, None, &work);
@@ -954,7 +955,7 @@ fn build_container_units_matches_serial_container_unit() {
     }
     let archive: cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive =
         records.into_iter().collect();
-    let all_slots: Slots = versions.keys().copied().collect();
+    let all_slots: Slots = sorted_slots(versions.keys().copied());
     let budget = cadmpeg_core::decode::WorkBudget::new(4096);
     let mut binder = super::Binder::new(&archive, None, &budget);
     binder.update(&all_slots, &versions).expect("init");

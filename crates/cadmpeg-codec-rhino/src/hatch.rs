@@ -315,14 +315,14 @@ pub(crate) fn apply_userdata(
             Err(error) => errors.push(error),
         }
     }
-    for extra in userdata
+    if let Some(extra) = userdata
         .iter()
         .filter_map(UserdataDescriptor::known)
-        .filter(|value| value.class_uuid == GRADIENT_COLOR_DATA)
+        .find(|value| value.class_uuid == GRADIENT_COLOR_DATA)
     {
         match parse_gradient_userdata(data, extra, scale, archive) {
             Ok(gradient) => {
-                first_gradient.get_or_insert(gradient);
+                first_gradient = Some(gradient);
             }
             Err(error) => errors.push(error),
         }
@@ -864,6 +864,116 @@ pub(crate) mod tests {
             )
             .is_err());
             assert!(hatch.gradient.is_none());
+        });
+    }
+
+    #[test]
+    fn gradient_userdata_first_serialized_item_owns_state() {
+        let malformed = gradient_userdata_payload(5, &[]);
+        let valid = gradient_userdata_payload(1, &[]);
+        let hatch_payload = version_two_hatch_payload();
+
+        // Malformed first, valid second: first item owns the state, so no
+        // gradient is admitted from the duplicate.
+        let mut malformed_first = malformed.clone();
+        malformed_first.extend_from_slice(&valid);
+        let first_desc = {
+            let mut d = gradient_descriptor(&malformed);
+            if let UserdataDescriptor::Known(ClassUserdata {
+                range,
+                payload_range,
+                ..
+            }) = &mut d
+            {
+                *range = 0..malformed.len();
+                *payload_range = 0..malformed.len();
+            }
+            d
+        };
+        let second_desc = {
+            let mut d = gradient_descriptor(&valid);
+            if let UserdataDescriptor::Known(ClassUserdata {
+                range,
+                payload_range,
+                ..
+            }) = &mut d
+            {
+                *range = malformed.len()..malformed_first.len();
+                *payload_range = malformed.len()..malformed_first.len();
+            }
+            d
+        };
+
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+            )
+            .expect("hatch");
+            assert!(apply_userdata(
+                &malformed_first,
+                &[first_desc, second_desc],
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+                &mut hatch,
+            )
+            .is_err());
+            assert!(hatch.gradient.is_none());
+        });
+
+        // Valid first, malformed second: first item owns the state and supplies
+        // the typed gradient; the duplicate is ignored.
+        let mut valid_first = valid.clone();
+        valid_first.extend_from_slice(&malformed);
+        let first_desc = {
+            let mut d = gradient_descriptor(&valid);
+            if let UserdataDescriptor::Known(ClassUserdata {
+                range,
+                payload_range,
+                ..
+            }) = &mut d
+            {
+                *range = 0..valid.len();
+                *payload_range = 0..valid.len();
+            }
+            d
+        };
+        let second_desc = {
+            let mut d = gradient_descriptor(&malformed);
+            if let UserdataDescriptor::Known(ClassUserdata {
+                range,
+                payload_range,
+                ..
+            }) = &mut d
+            {
+                *range = valid.len()..valid_first.len();
+                *payload_range = valid.len()..valid_first.len();
+            }
+            d
+        };
+
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+            )
+            .expect("hatch");
+            assert!(apply_userdata(
+                &valid_first,
+                &[first_desc, second_desc],
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+                &mut hatch,
+            )
+            .is_ok());
+            assert_eq!(
+                hatch.gradient.as_ref().map(|g| g.kind),
+                Some(GradientKind::Linear)
+            );
         });
     }
 }

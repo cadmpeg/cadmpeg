@@ -95,13 +95,10 @@ fn face_uses<'ir>(index: &TopologyIndex<'ir>, face: &'ir Face) -> Vec<(&'ir Coed
         .flat_map(|item| item.coedges())
         .filter_map(|id| index.coedges.get(id.as_str()).copied())
         .collect::<Vec<_>>();
-    let mut counts = BTreeMap::new();
-    for coedge in &members {
-        *counts.entry(coedge.edge.as_str()).or_insert(0_usize) += 1;
-    }
+    let once = cadmpeg_core::decode::unique_keys(members.iter().map(|coedge| coedge.edge.as_str()));
     members
         .into_iter()
-        .map(|coedge| (coedge, counts[coedge.edge.as_str()] == 1))
+        .map(|coedge| (coedge, once.contains(coedge.edge.as_str())))
         .collect()
 }
 

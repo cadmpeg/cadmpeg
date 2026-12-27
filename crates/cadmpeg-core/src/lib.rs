@@ -43,6 +43,7 @@ pub mod scan;
 pub mod schema_docs;
 #[doc(hidden)]
 pub mod serde_erase;
+mod space;
 #[doc(hidden)]
 pub mod tag_only;
 #[doc(hidden)]

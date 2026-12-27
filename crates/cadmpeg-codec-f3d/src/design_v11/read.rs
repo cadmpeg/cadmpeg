@@ -1031,7 +1031,7 @@ impl<'a> Read<'a> {
     pub(super) fn sole_type(&self, stream: &str, record: u32) -> Option<&'a SegmentTypeData> {
         let mut types = self.index.design_types.iter().filter(|design_type| {
             native_stream(design_type.id()).is_some_and(|scope| {
-                crate::design::decode::meta::meta_scope_matches_bulk(scope, stream)
+                cadmpeg_f3d_native::ids::meta_stream_pairs_entry(scope, stream)
             }) && design_type
                 .entities
                 .values()
@@ -1191,9 +1191,7 @@ impl<'a> Read<'a> {
     }
 
     fn identifies_a_design_record(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
-        let stream = native_stream(&scope.id)
-            .and_then(|stream| stream.strip_prefix("f3d:"))
-            .and_then(cadmpeg_core::text::percent_decoded);
+        let stream = native_stream(&scope.id).and_then(cadmpeg_f3d_native::ids::stream_entry_name);
         self.entity(scope, record)
             .zip(stream)
             .and_then(|(selection, stream)| {

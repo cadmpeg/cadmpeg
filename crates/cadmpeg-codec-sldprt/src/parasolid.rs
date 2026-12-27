@@ -595,7 +595,5 @@ pub(crate) const WRAPPED_PAYLOAD_MAGIC: [u8; 16] = zlb_hdr::MAGIC_VALUE;
 
 pub(crate) const XT_PRODUCT_LABEL: &str = "SLDPRT";
 
-pub(crate) const MILLIMETRES_PER_METRE: f64 = 1000.0;
-
 #[cfg(test)]
 mod tests;
