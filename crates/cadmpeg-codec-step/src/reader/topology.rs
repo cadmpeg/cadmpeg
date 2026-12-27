@@ -3746,7 +3746,12 @@ fn build_one(
                     }
                 }
             }
-            if face_unstated && loop_ids.is_empty() && !solid && face_steps.len() == 1 {
+            if (face_unstated && loop_ids.is_empty() && !solid && face_steps.len() == 1)
+                || (solid
+                    && first_bound_failure
+                        .as_ref()
+                        .is_some_and(|bf| super::instance_is_lost(exchange, bf.record_id)))
+            {
                 if let Some(bound_failure) = first_bound_failure {
                     failure.get_or_insert(bound_failure);
                 }

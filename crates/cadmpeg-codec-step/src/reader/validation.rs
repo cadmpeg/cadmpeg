@@ -397,13 +397,17 @@ fn resolve_target(
             bodies.extend(item_bodies.iter().cloned());
         }
     }
+    let has_sdr = !bodies.is_empty();
     let members = aspects.members(definition, ctx)?;
     let (claims, aspect_losses) = aspects.take_outcome();
     losses.extend(aspect_losses);
-    if members
-        .unresolved
-        .iter()
-        .any(|&id| !is_placement_record(exchange, id))
+    let only_own_aspect =
+        has_sdr && members.targets.is_empty() && members.unresolved.as_slice() == [definition];
+    if !only_own_aspect
+        && members
+            .unresolved
+            .iter()
+            .any(|&id| !is_placement_record(exchange, id))
     {
         return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     }
