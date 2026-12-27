@@ -5,6 +5,7 @@ use super::brep_source::{active_brep_face_matches_source, is_history_of_blob, so
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{insert_scope_history_binding, StateLookup};
 use cadmpeg_f3d_native::history_records::AsmHistory;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::derived_base::derived_base_results;
@@ -54,27 +55,7 @@ pub(crate) fn read_scope_histories(
 ) -> ScopeHistories {
     let positions = TimelinePositions::new(timelines);
     let lookup = StateLookup::new(histories);
-    let mut by_occurrence = FastMap::<_, Vec<_>>::default();
-    for scope in scopes {
-        by_occurrence
-            .entry(cadmpeg_f3d_native::ids::member_key(&scope.id))
-            .or_default()
-            .push(scope.record_index);
-    }
-    for indices in by_occurrence.values_mut() {
-        indices.sort_unstable();
-    }
-    let mut bindings = FastMap::<_, Vec<_>>::default();
-    for binding in body_bindings {
-        bindings
-            .entry(cadmpeg_f3d_native::ids::member_key(binding.id()))
-            .or_default()
-            .push(binding);
-    }
-    for group in bindings.values_mut() {
-        group.sort_unstable_by_key(|binding| (binding.entity_suffix, binding.brep_body()));
-        group.dedup_by_key(|binding| (binding.entity_suffix, binding.brep_body()));
-    }
+    let bodies = ScopeBodies::new(scopes, body_bindings);
     let mut recipes = FastMap::<_, Vec<_>>::default();
     for operand in body_recipe_operands {
         recipes
@@ -85,41 +66,14 @@ pub(crate) fn read_scope_histories(
             .or_default()
             .push(operand);
     }
-    let mut candidates = Vec::new();
-    for scope in scopes {
-        let Some(state_id) = scope.history_state_id() else {
-            continue;
-        };
-        let scope_candidates = lookup
-            .candidates(state_id, scope.previous_history_state_id())
-            .into_iter()
-            .map(|index| &histories[index])
-            .collect::<Vec<_>>();
-        if !scope_candidates.is_empty() {
-            candidates.push((scope, scope_candidates));
-        }
-    }
-    let mut stored_results = FastMap::default();
-    for scope in scopes {
-        for suffix in scope
-            .base_feature_construction()
-            .into_iter()
-            .flat_map(DesignBaseFeatureConstruction::body_entity_suffixes)
-        {
-            stored_results
-                .entry((cadmpeg_f3d_native::ids::member_key(&scope.id), suffix))
-                .or_insert(scope.id.as_str());
-        }
-    }
+    let candidates = scope_candidates(scopes, &lookup, histories);
     let past_faces = cadmpeg_f3d_native::records::sketch_links::past_faces(edge_recipes.tags);
     let edge_index = std::cell::OnceCell::new();
     let mut resolved = HashMap::<String, String>::new();
     let mut inferred_scopes = HashSet::<String>::new();
     let mut unconfirmed = Vec::new();
     for (scope, candidates) in &candidates {
-        let group = bindings
-            .get(&cadmpeg_f3d_native::ids::member_key(&scope.id))
-            .map_or(&[][..], Vec::as_slice);
+        let group = bodies.group(scope);
         let selected = super::scope_identities::history(scope, candidates.iter().copied())
             .filter(|_| candidates.len() > 1);
         if let Some(history) = selected {
@@ -135,38 +89,17 @@ pub(crate) fn read_scope_histories(
         }
         let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
         if let Some(history_id) = stored_result_history(scope, group, candidates)
-            .or_else(|| derived_result_history(scope, group, candidates))
+            .or_else(|| {
+                suffixes_history(derived_base_results(scope).into_iter(), group, candidates)
+            })
             .or_else(|| combine_body_node_history(scope, group, candidates))
         {
             insert_scope_history_binding(&mut resolved, &scope.id, history_id);
             continue;
         }
-        let indices = &by_occurrence[&occurrence];
-        let next = indices.get(indices.partition_point(|&id| id <= scope.record_index));
-        let start =
-            group.partition_point(|binding| binding.entity_suffix <= u64::from(scope.record_index));
-        let mut output_bindings = group[start..]
-            .iter()
-            .take_while(|binding| next.is_none_or(|&next| binding.entity_suffix < u64::from(next)))
-            .filter(|binding| {
-                stored_results
-                    .get(&(
-                        cadmpeg_f3d_native::ids::member_key(binding.id()),
-                        binding.entity_suffix,
-                    ))
-                    .is_none_or(|&owner| owner == scope.id)
-            });
-        if let Some(binding) = output_bindings.next() {
-            if output_bindings.next().is_none() {
-                if let Some(history) = sole(
-                    candidates
-                        .iter()
-                        .filter(|history| is_history_of_blob(&history.id, binding.blob_name())),
-                ) {
-                    insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
-                    continue;
-                }
-            }
+        if let Some(history_id) = bodies.suffix_history(scope, candidates) {
+            insert_scope_history_binding(&mut resolved, &scope.id, history_id);
+            continue;
         }
         let candidate_faces = recipes
             .get(&(occurrence, scope.record_index))
@@ -231,6 +164,142 @@ pub(crate) fn read_scope_histories(
 }
 
 type ScopeCandidates<'a> = (&'a DesignParameterScope, Vec<&'a AsmHistory>);
+
+fn scope_candidates<'a>(
+    scopes: &'a [DesignParameterScope],
+    lookup: &StateLookup<'_>,
+    histories: &'a [AsmHistory],
+) -> Vec<ScopeCandidates<'a>> {
+    scopes
+        .iter()
+        .filter_map(|scope| {
+            let candidates = lookup
+                .candidates(scope.history_state_id()?, scope.previous_history_state_id())
+                .into_iter()
+                .map(|index| &histories[index])
+                .collect::<Vec<_>>();
+            (!candidates.is_empty()).then_some((scope, candidates))
+        })
+        .collect()
+}
+
+/// The body-map pairs and the scopes of each document occurrence.
+struct ScopeBodies<'a> {
+    scopes: FastMap<Option<&'a str>, Vec<u32>>,
+    bindings: FastMap<Option<&'a str>, Vec<&'a DesignBodyBinding>>,
+    /// The scope whose stored result bodies have an entity suffix.
+    stored_results: FastMap<(Option<&'a str>, u64), &'a str>,
+}
+
+impl<'a> ScopeBodies<'a> {
+    fn new(scopes: &'a [DesignParameterScope], body_bindings: &'a [DesignBodyBinding]) -> Self {
+        let mut by_occurrence = FastMap::<_, Vec<_>>::default();
+        let mut stored_results = FastMap::default();
+        for scope in scopes {
+            let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
+            by_occurrence
+                .entry(occurrence)
+                .or_default()
+                .push(scope.record_index);
+            for suffix in scope
+                .base_feature_construction()
+                .into_iter()
+                .flat_map(DesignBaseFeatureConstruction::body_entity_suffixes)
+            {
+                stored_results
+                    .entry((occurrence, suffix))
+                    .or_insert(scope.id.as_str());
+            }
+        }
+        for indices in by_occurrence.values_mut() {
+            indices.sort_unstable();
+        }
+        let mut bindings = FastMap::<_, Vec<_>>::default();
+        for binding in body_bindings {
+            bindings
+                .entry(cadmpeg_f3d_native::ids::member_key(binding.id()))
+                .or_default()
+                .push(binding);
+        }
+        for group in bindings.values_mut() {
+            group.sort_unstable_by_key(|binding| (binding.entity_suffix, binding.brep_body()));
+            group.dedup_by_key(|binding| (binding.entity_suffix, binding.brep_body()));
+        }
+        Self {
+            scopes: by_occurrence,
+            bindings,
+            stored_results,
+        }
+    }
+
+    fn group(&self, scope: &'a DesignParameterScope) -> &[&'a DesignBodyBinding] {
+        self.bindings
+            .get(&cadmpeg_f3d_native::ids::member_key(&scope.id))
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The candidate history whose BREP blob holds the one body with an entity
+    /// suffix between `scope` and the next scope.
+    fn suffix_history<'h>(
+        &self,
+        scope: &'a DesignParameterScope,
+        candidates: &[&'h AsmHistory],
+    ) -> Option<&'h str> {
+        let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
+        let indices = self.scopes.get(&occurrence)?;
+        let next = indices.get(indices.partition_point(|&id| id <= scope.record_index));
+        let group = self.group(scope);
+        let start =
+            group.partition_point(|binding| binding.entity_suffix <= u64::from(scope.record_index));
+        let body = sole(
+            group[start..]
+                .iter()
+                .take_while(|binding| {
+                    next.is_none_or(|&next| binding.entity_suffix < u64::from(next))
+                })
+                .filter(|binding| {
+                    self.stored_results
+                        .get(&(occurrence, binding.entity_suffix))
+                        .is_none_or(|&owner| owner == scope.id)
+                }),
+        )?;
+        let history = sole(
+            candidates
+                .iter()
+                .filter(|history| is_history_of_blob(&history.id, body.blob_name())),
+        )?;
+        Some(history.id.as_str())
+    }
+}
+
+/// The history that the stored data of a scope names, by scope id: the only
+/// history with its state, or the one that its persistent identities, its
+/// stored result bodies, or its body-map entity suffix select.
+pub(crate) fn named_by_stored_data(
+    scopes: &[DesignParameterScope],
+    body_bindings: &[DesignBodyBinding],
+    histories: &[AsmHistory],
+) -> BTreeMap<String, String> {
+    let lookup = StateLookup::new(histories);
+    let bodies = ScopeBodies::new(scopes, body_bindings);
+    scope_candidates(scopes, &lookup, histories)
+        .iter()
+        .filter_map(|(scope, candidates)| {
+            let alone = sole(candidates.iter()).filter(|_| {
+                scope
+                    .history_state_id()
+                    .is_some_and(|state| lookup.is_in_one_history(state))
+            });
+            let named = alone
+                .copied()
+                .or_else(|| super::scope_identities::history(scope, candidates.iter().copied()))
+                .map(|history| history.id.as_str())
+                .or_else(|| stored_result_history(scope, bodies.group(scope), candidates))
+                .or_else(|| bodies.suffix_history(scope, candidates))?;
+            Some((scope.id.clone(), named.to_owned()))
+        })
+        .collect()
+}
 
 fn bind_by_state_pair_groups(
     candidates: &[ScopeCandidates<'_>],
@@ -407,13 +476,26 @@ fn confirms_results(
         return true;
     }
     let [sole] = candidates else {
-        return derived_result_history(scope, body_bindings, candidates).is_some();
+        return suffixes_history(results.into_iter(), body_bindings, candidates).is_some();
     };
     let results = results.into_iter().collect::<FastSet<_>>();
     body_bindings
         .iter()
         .filter(|binding| results.contains(&binding.entity_suffix))
         .all(|binding| is_history_of_blob(&sole.id, binding.blob_name()))
+}
+
+fn stored_result_history<'h>(
+    scope: &DesignParameterScope,
+    body_bindings: &[&DesignBodyBinding],
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    let construction = scope.base_feature_construction()?;
+    suffixes_history(
+        construction.body_entity_suffixes(),
+        body_bindings,
+        candidates,
+    )
 }
 
 fn unique_suffix_history<'h>(
@@ -450,31 +532,6 @@ fn suffixes_history<'h>(
         .iter()
         .all(|&candidate| candidate == history_id)
         .then_some(history_id)
-}
-
-fn stored_result_history<'h>(
-    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
-    body_bindings: &[&cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
-    candidates: &[&'h AsmHistory],
-) -> Option<&'h str> {
-    let construction = scope.base_feature_construction()?;
-    suffixes_history(
-        construction.body_entity_suffixes(),
-        body_bindings,
-        candidates,
-    )
-}
-
-fn derived_result_history<'h>(
-    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
-    body_bindings: &[&cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
-    candidates: &[&'h AsmHistory],
-) -> Option<&'h str> {
-    suffixes_history(
-        derived_base_results(scope).into_iter(),
-        body_bindings,
-        candidates,
-    )
 }
 
 fn combine_body_node_history<'h>(

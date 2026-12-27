@@ -623,11 +623,11 @@ pub(in super::super) fn schema_operation(
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if schema_class == Some(SchemaClass::DatumPlane) {
+        if let Some(datum) = unique_feature_datum_plane(&scan.planes.datums, feature_id) {
+            return Ok(datum_plane_operation(datum));
+        }
         if let Some(frame) = section_datum_frame(&scan.features, feature_id) {
             return Ok(Operation::DatumPlane(Some(frame)));
-        }
-        if let Some(datum) = unique_feature_datum_plane(&scan.planes.datums, feature_id) {
-            return Ok(datum_plane_operation(&datum.plane()));
         }
         if scan
             .planes
@@ -657,6 +657,13 @@ pub(in super::super) fn schema_operation(
                 return Ok(definition);
             }
             return Ok(Operation::DatumPlane(None));
+        }
+        if scan.surfaces.nonvisible_rows.iter().any(|row| {
+            row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
+        }) {
+            return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
+                ctx, scan, feature_id,
+            )?));
         }
         if let Some(definition) = exactly_one(
             scan.features
@@ -780,16 +787,45 @@ fn nonvisible_datum_plane_frame(
         scan,
         &mut unreported,
     )?;
-    Ok(frames.get(&row.id).and_then(|(origin, normal, reference)| {
+    let stored = exactly_one(
+        scan.planes
+            .nonvisible_frames
+            .iter()
+            .filter(|plane| plane.row == *row),
+    );
+    let frame = stored.map(|plane| {
+        (
+            plane.frame.origin(),
+            plane.frame.axis(),
+            plane.frame.ref_direction(),
+        )
+    });
+    let prototype = frames.get(&row.id).copied();
+    if let (Some(frame), Some(prototype)) = (frame, prototype) {
+        if !super::super::surfaces::prototypes::frame_places_plane(prototype, frame.0, frame.1) {
+            return Ok(None);
+        }
+    }
+    Ok(frame.and_then(|(origin, normal, reference)| {
         PlaneFrame::new(
-            Point3::from(*origin),
-            Vector3::from(*normal),
-            Vector3::from(*reference),
+            Point3::from(origin),
+            Vector3::from(normal),
+            Vector3::from(reference),
         )
     }))
 }
 
-pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) -> Operation {
+pub(in super::super) fn datum_plane_operation(
+    record: &crate::datum::DatumPlaneRecord,
+) -> Operation {
+    if let Some(frame) = record.stored_frame() {
+        return Operation::DatumPlane(PlaneFrame::new(
+            Point3::from(frame.origin()),
+            Vector3::from(frame.axis()),
+            Vector3::from(frame.ref_direction()),
+        ));
+    }
+    let datum = record.plane();
     let normal = datum.normal();
     Operation::DatumPlane(PlaneFrame::new(
         Point3::new(
