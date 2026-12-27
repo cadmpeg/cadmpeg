@@ -106,7 +106,7 @@ fn composed(ir: &CadIr, id: &EvaluationId) -> State {
         }
     }
     for delta in deltas.into_iter().rev() {
-        let removed = delta
+        let removed: BTreeSet<_> = delta
             .removed
             .iter()
             .map(|record| record.id().to_owned())
