@@ -161,10 +161,7 @@ impl Across {
                 along: normal.cross(direction).unit()?,
             });
         }
-        let cylinders = index.surface_cylinders(surface)?;
-        let [cylinder] = cylinders[..] else {
-            return None;
-        };
+        let cylinder = index.surface_cylinders.sole(surface)?;
         let axis = cylinder.axis.unit()?;
         if (axis.dot(direction).abs() - 1.0).abs() > PARALLEL_CAP {
             return None;
