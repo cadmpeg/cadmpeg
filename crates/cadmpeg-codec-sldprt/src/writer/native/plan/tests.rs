@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_test_support::design::push_defining_point;
-use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride, Overrides};
 use cadmpeg_ir::design::construction::Construction;
@@ -186,7 +185,7 @@ fn region(sketch: &str, entities: &[&str]) -> Picked {
                 .iter()
                 .map(|key| BoundaryUse::whole(entity_id(key)))
                 .collect(),
-            holes: Vec::new(),
+            ..SketchRegion::new()
         },
     })
 }
@@ -258,17 +257,12 @@ fn the_regions_of_a_whole_sketch_extrude_as_the_sketch() {
 
 fn configuration(ir: &CadIr, name: &str) -> DesignConfiguration {
     DesignConfiguration {
-        unstated: None,
-        id: ConfigurationId::mint(format!("synthetic:test:configuration#{name}")).expect("id"),
-        scope: ir.design.scopes[0].definition.clone(),
         name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
+        ..DesignConfiguration::new(
+            ConfigurationId::mint(format!("synthetic:test:configuration#{name}")).expect("id"),
+            ir.design.scopes[0].definition.clone(),
+            Overrides::default(),
+        )
     }
 }
 
@@ -292,6 +286,7 @@ fn the_active_configuration_states_the_written_features() {
         FeatureStateOverride {
             suppressed: Some(false),
             definition: Some(definition),
+            ..FeatureStateOverride::new()
         },
     );
     ir.design.scopes[0].active_configuration = Some(active.id.clone());

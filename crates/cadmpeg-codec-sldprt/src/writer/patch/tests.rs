@@ -469,10 +469,7 @@ fn an_unread_expression_is_not_written() {
         (Vec::new(), Vec::new()),
         (
             vec![ExpressionToken::Text("2 * ".to_owned())],
-            vec![ParameterRef {
-                through: None,
-                target: RefTarget::Parameter(depth.clone()),
-            }],
+            vec![ParameterRef::new(RefTarget::Parameter(depth.clone()))],
         ),
     ] {
         let mut ir = source.ir().clone();

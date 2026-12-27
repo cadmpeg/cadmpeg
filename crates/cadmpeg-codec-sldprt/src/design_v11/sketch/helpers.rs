@@ -730,7 +730,7 @@ mod tests {
         PlanarCurve, SketchConstraint, SketchEntity, SketchRelation,
     };
     use cadmpeg_ir::design::ops::swept::Rib;
-    use cadmpeg_ir::design::options::NativeOptions;
+
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::document::Design;
     use cadmpeg_ir::math::Point2;
@@ -762,26 +762,22 @@ mod tests {
         roles: Vec<EntityRole<Planar>>,
     ) -> SketchEntity<Planar> {
         SketchEntity {
-            id: entity_id(key),
-            sketch: sketch(),
-            definition: EntityDefinition::Free(PlanarCurve::Point(
-                FinitePoint2::new(Point2::new(u, v)).expect("a finite point"),
-            )),
             roles,
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchEntity::new(
+                entity_id(key),
+                sketch(),
+                EntityDefinition::Free(PlanarCurve::Point(
+                    FinitePoint2::new(Point2::new(u, v)).expect("a finite point"),
+                )),
+            )
         }
     }
 
     fn bare(key: &str, operands: &[&str]) -> SketchConstraint<Planar> {
-        SketchConstraint {
-            id: relation_id(key),
-            sketch: sketch(),
-            relation: SketchRelation::Native {
+        SketchConstraint::new(
+            relation_id(key),
+            sketch(),
+            SketchRelation::Native {
                 kind: cadmpeg_core::nonblank_literal!("synthetic:relation"),
                 operands: operands
                     .iter()
@@ -789,12 +785,7 @@ mod tests {
                     .collect(),
                 values: Vec::new(),
             },
-            name: None,
-            active: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        }
+        )
     }
 
     fn design_of(
@@ -1096,36 +1087,18 @@ mod tests {
     }
 
     fn whole_sketch_hole(sketch: SketchId) -> FeatureOperation {
-        FeatureOperation::Hole(Box::new(Hole {
-            positions: HolePositions::Points {
-                points: Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Named(
+        FeatureOperation::Hole(Box::new(Hole::new(
+            HolePositions::Points {
+                points: Selection::new(
+                    Anchor::Input,
+                    Picks::Named(
                         Members::new(vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap(),
                     ),
-                    native: None,
-                },
+                ),
                 centers: Some(BTreeSet::from([CenterSource::Points])),
             },
-            start: None,
-            direction: None,
-            shape: HoleShape::Bore(Bore {
-                diameter: None,
-                head: None,
-                taper: None,
-                bottom: None,
-                near_chamfer: None,
-                neck_chamfer: None,
-                far_chamfer: None,
-            }),
-            extent: None,
-            standard: None,
-            thread: None,
-            targets: None,
-            series: Vec::new(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))
+            HoleShape::Bore(Bore::new()),
+        )))
     }
 
     fn hole_on(sketch: SketchId) -> Feature {
@@ -1389,42 +1362,14 @@ mod tests {
     }
 
     fn whole_sketch_rib(sketch: SketchId) -> Feature {
-        let profile = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap(),
-            ),
-            native: None,
-        };
-        Feature {
-            unstated: None,
-            id: mint::<FeatureId>("synthetic:test:feature#rib"),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Rib(Box::new(Rib {
-                    profile,
-                    thickness: None,
-                    growth: None,
-                    flipped: None,
-                    extent: None,
-                    draft: None,
-                    thickness_at: None,
-                    root_fillet: None,
-                    extend_profile: None,
-                    boolean: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                })),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: None,
-        }
+        let profile = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![Picked::new(PickTarget::Sketch(sketch))]).unwrap()),
+        );
+        Feature::new(
+            mint::<FeatureId>("synthetic:test:feature#rib"),
+            FeatureDefinition::new(FeatureOperation::Rib(Box::new(Rib::new(profile)))),
+        )
     }
 
     #[test]
