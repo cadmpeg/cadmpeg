@@ -62,11 +62,8 @@ pub(super) fn thread(
         native_options.extend(measured_end(stored, source));
     }
     Some(FeatureOperation::Thread(Box::new(Thread {
-        face,
-        start: None,
-        spec: spec_with_geometric_hand(stored, length, source.read),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Thread::new(face, spec_with_geometric_hand(stored, length, source.read))
     })))
 }
 
@@ -385,10 +382,9 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
     let millimetres = |value| PositiveLength::new(value * MM_PER_CM).map(Dimension::Literal);
     ThreadSpec {
         standard: Some(StandardSize {
-            standard: stored.profile.clone(),
-            kind: None,
             size: Some(Dimension::Literal(stored.designation.clone())),
             class: Some(stored.class.clone()),
+            ..StandardSize::new(stored.profile.clone())
         }),
         major_diameter: millimetres(stored.diameters.major()),
         minor_diameter: millimetres(stored.diameters.minor()),
@@ -401,6 +397,7 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
             .map(|right| if right { Hand::Right } else { Hand::Left }),
         length,
         modeled: Some(Dimension::Literal(stored.modeled)),
+        ..ThreadSpec::new()
     }
 }
 

@@ -182,18 +182,15 @@ pub(super) fn validate_face_boundaries<'a>(
     let native = ctx.native;
     if ctx.ir.fragment && native.asm_histories.is_empty() && !native.design_edge_operands.is_empty()
     {
-        findings.push(Finding {
-            rule: cadmpeg_ir::rule_name!(
+        findings.push(Finding::new(
+            Check::FragmentSkipped,
+            cadmpeg_ir::rule_name!(
                 "f3d/edge_operands.skipped-f3d-historical-face-boundaries-cited"
             ),
-            check: Check::FragmentSkipped,
-            severity: Severity::Info,
-            entity: None,
-            related: Vec::new(),
-            message:
-                "skipped f3d.historical_face_boundaries: cited ASM states are outside this fragment"
-                    .into(),
-        });
+            Severity::Info,
+            "skipped f3d.historical_face_boundaries: cited ASM states are outside this fragment"
+                .into(),
+        ));
         return;
     }
     let mut states = HashMap::new();

@@ -303,11 +303,10 @@ fn add_sketch(
     document.records.design_sketch_placements.push(placement);
     let normal = Vector3::from(x_axis).cross(Vector3::from(y_axis));
     let owner = document.id();
-    document.sketches.records.push(Sketch {
-        id: sketch.clone(),
+    document.sketches.records.push(Sketch::new(
+        sketch.clone(),
         owner,
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
+        SketchPlane::Placed(Box::new(Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
@@ -318,18 +317,10 @@ fn add_sketch(
                 y_axis: unit(y_axis),
                 z_axis: UnitVector3::normalized(normal).unwrap(),
             }),
-            resolved_in: BTreeMap::default(),
+            resolved_in: std::collections::BTreeMap::default(),
         })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
-    });
+        SketchSolve::new(cadmpeg_ir::design::evaluation::EvaluationStatus::Current),
+    ));
     let native = "f3d:Design/BulkStream.dat:sketch-curve-identity#1".to_owned();
     document
         .records
@@ -358,16 +349,9 @@ fn add_sketch(
         });
     let entity = SketchEntityId::mint("f3d:model:sketch-entity#11".to_owned()).unwrap();
     document.sketches.entities.push(SketchEntity {
-        id: entity.clone(),
-        sketch,
-        definition: EntityDefinition::Free(curve),
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
         native_ref: cadmpeg_ir::native::native_record_id(native),
+        ..SketchEntity::new(entity.clone(), sketch, EntityDefinition::Free(curve))
     });
     entity
 }

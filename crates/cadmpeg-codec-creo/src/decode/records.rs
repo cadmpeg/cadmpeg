@@ -50,7 +50,7 @@ use super::sketch::equations_scalar::section_scalar_values_with_coordinates;
 use super::sketch::radii::section_radii_with_coordinates;
 use super::sketch_ids::{
     binary_flag_value, feature_definition_has_sketch_design, feature_definition_record_id,
-    sketch_table_headers,
+    feature_sketch_record_id_in_scan, sketch_table_headers,
 };
 
 #[derive(Serialize)]
@@ -2743,19 +2743,7 @@ pub(super) fn sketch_records<'a>(
         if !feature_definition_has_sketch_design(definition) {
             continue;
         }
-        let id = if scan
-            .features
-            .definitions
-            .iter()
-            .filter(|candidate| candidate.identity.id() == definition.identity.id())
-            .count()
-            != 1
-            || definition.identity.id() == 0
-        {
-            format!("creo:featdefs:sketch#offset:{}", definition.offset)
-        } else {
-            format!("creo:featdefs:sketch#{}", definition.identity.id())
-        };
+        let id = feature_sketch_record_id_in_scan(scan, definition);
         let source_section = source_section_ref(scan, definition.offset).to_owned();
         let record = CreoSketchRecord {
             id,

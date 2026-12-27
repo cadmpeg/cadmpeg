@@ -385,10 +385,11 @@ fn bind_datum_vertex(
     let topology = Topology {
         vertices: state_vertices
             .iter()
-            .map(|slot| cadmpeg_ir::topology::Vertex {
-                id: cadmpeg_ir::ids::VertexId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
-                point: cadmpeg_ir::ids::PointId::mint(format!("f3d:brep:point#{slot}")).unwrap(),
-                tolerance: None,
+            .map(|slot| {
+                cadmpeg_ir::topology::Vertex::new(
+                    cadmpeg_ir::ids::VertexId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
+                    cadmpeg_ir::ids::PointId::mint(format!("f3d:brep:point#{slot}")).unwrap(),
+                )
             })
             .collect(),
         ..Topology::default()
@@ -464,22 +465,22 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
-    let surface = |id: &str, origin: Point3, normal: Vector3, u_axis: Vector3| Surface {
-        id: SurfaceId::mint(id).unwrap(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(origin, normal, u_axis).unwrap(),
-        )),
-        source_object: None,
+    let surface = |id: &str, origin: Point3, normal: Vector3, u_axis: Vector3| {
+        Surface::new(
+            SurfaceId::mint(id).unwrap(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(origin, normal, u_axis).unwrap(),
+            )),
+        )
     };
-    let face = |id: &str, surf: &str, sense: Sense| Face {
-        id: FaceId::mint(id).unwrap(),
-        shell: ShellId::mint("f3d:brep:shell#1").unwrap(),
-        surface: SurfaceId::mint(surf).unwrap(),
-        sense,
-        loops: FaceLoops::Unspecified { loops: Vec::new() },
-        name: None,
-        color: None,
-        tolerance: None,
+    let face = |id: &str, surf: &str, sense: Sense| {
+        Face::new(
+            FaceId::mint(id).unwrap(),
+            ShellId::mint("f3d:brep:shell#1").unwrap(),
+            SurfaceId::mint(surf).unwrap(),
+            sense,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        )
     };
     let run_case = |surf_origin: Point3,
                     surf_normal: Vector3,
@@ -536,11 +537,10 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
                 Vector3::new(1.0, 0.0, 0.0),
             )
         } else {
-            Surface {
-                id: SurfaceId::mint("f3d:brep:surface#1").unwrap(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            }
+            Surface::new(
+                SurfaceId::mint("f3d:brep:surface#1").unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            )
         };
         let topology = Topology {
             surfaces: vec![surf_rec],

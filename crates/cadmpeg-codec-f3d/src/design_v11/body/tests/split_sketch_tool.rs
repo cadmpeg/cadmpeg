@@ -41,19 +41,15 @@ fn with_sketch_lines(mut document: Document) -> Document {
                 fixed: None,
             });
         document.sketches.entities.push(SketchEntity {
-            id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{record}")).unwrap(),
-            sketch: SketchId::mint("synthetic:test:sketch#tool").unwrap(),
-            definition: EntityDefinition::Free(PlanarCurve::Line {
-                start: FinitePoint2::new(Point2::new(0.0, y)).unwrap(),
-                end: FinitePoint2::new(Point2::new(3.0, y)).unwrap(),
-            }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: cadmpeg_ir::native::native_record_id(&native_id),
+            ..SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:sketch-entity#{record}")).unwrap(),
+                SketchId::mint("synthetic:test:sketch#tool").unwrap(),
+                EntityDefinition::Free(PlanarCurve::Line {
+                    start: FinitePoint2::new(Point2::new(0.0, y)).unwrap(),
+                    end: FinitePoint2::new(Point2::new(3.0, y)).unwrap(),
+                }),
+            )
         });
     }
     document
@@ -107,19 +103,15 @@ fn with_spatial_entities(document: Document) -> Document {
     let mut document = with_sketch_lines(document);
     for (record, entity) in (101..).zip(std::mem::take(&mut document.sketches.entities)) {
         document.sketches.spatial_entities.push(SketchEntity {
-            id: SpatialSketchEntityId::mint(format!("synthetic:test:spatial-entity#{record}"))
-                .unwrap(),
-            sketch: SpatialSketchId::mint("synthetic:test:spatial-sketch#tool").unwrap(),
-            definition: EntityDefinition::Free(SpatialCurve::Point(
-                FinitePoint3::new(Point3::new(0.0, 0.0, 1.0)).unwrap(),
-            )),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref,
+            ..SketchEntity::new(
+                SpatialSketchEntityId::mint(format!("synthetic:test:spatial-entity#{record}"))
+                    .unwrap(),
+                SpatialSketchId::mint("synthetic:test:spatial-sketch#tool").unwrap(),
+                EntityDefinition::Free(SpatialCurve::Point(
+                    FinitePoint3::new(Point3::new(0.0, 0.0, 1.0)).unwrap(),
+                )),
+            )
         });
     }
     document
