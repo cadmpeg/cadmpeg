@@ -174,7 +174,7 @@ pub(super) fn add_profile_members(
                 sketch.clone()
             },
             curve: ReadCurve::geometric(geometry),
-            construction: member.construction,
+            construction: Some(member.construction),
             native_ref: None,
             endpoint_refs: Vec::new(),
         };
@@ -423,7 +423,7 @@ fn incomplete_sketches_name_the_sketches_with_an_unprojected_record() {
             cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
                 .expect("finite point"),
         )),
-        construction: false,
+        construction: Some(false),
         native_ref: Some(raw[0].id()),
         endpoint_refs: Vec::new(),
     };
@@ -509,7 +509,7 @@ fn surface_extrusion_over_wire(
                         start: point(*start),
                         end: point(*end),
                     }),
-                    construction: false,
+                    construction: Some(false),
                     native_ref: None,
                     endpoint_refs: Vec::new(),
                 })

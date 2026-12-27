@@ -316,19 +316,15 @@ fn key_point_limit(
         .and_then(|p| FinitePoint3::new(Point3::new(p.x, p.y, p.z)))
         .ok_or("the limiting vertex has no finite point of the vertex class")?;
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(cadmpeg_ir::design::names::NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(proxy_id)]),
         }),
-        domain: None,
         witness: Some(Witness {
             point: Some(point),
             ..Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     Ok(Limit::ToPoint(Construction::<kinds::Point> {
         inputs: vec![ConstructionInput {
@@ -407,16 +403,13 @@ fn end_pick(
         (value, witness, None, note)
     };
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(cadmpeg_ir::design::names::NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: native,
         }),
-        domain: None,
         witness,
         resolved,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     (pick, note)
 }

@@ -27,6 +27,7 @@ use crate::pmdc::{
 };
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
+use crate::units::MM_PER_CM;
 
 pub(crate) const DEFINITION_TYPE: [u8; 16] = [
     0xc4, 0xaa, 0xa4, 0x86, 0x5f, 0x4a, 0x91, 0x66, 0x25, 0xd4, 0xae, 0x83, 0xc3, 0x12, 0x2a, 0x26,
@@ -243,7 +244,7 @@ pub(super) fn state_instances(
 
 fn transform_mm(placement: &[[FiniteReal; 3]; 3]) -> Option<Transform2> {
     let [first, second, _] = placement.map(|row| row.map(FiniteReal::get));
-    Transform2::affine([first, second].map(|[u, v, offset]| [u, v, offset * 10.0]))
+    Transform2::affine([first, second].map(|[u, v, offset]| [u, v, offset * MM_PER_CM]))
 }
 
 /// Gives each block its name and its folder. A block that not exactly one

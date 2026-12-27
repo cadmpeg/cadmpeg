@@ -24,9 +24,7 @@ pub(super) struct BodyReferenceTail {
 }
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
-    let offset = u64_from_index(view.position());
-    let value = view.u32_le()?;
-    Some(Located { value, offset })
+    Located::read(view, View::u32_le)
 }
 
 fn reference_run(view: &mut View<'_>) -> Option<ReferenceRunSpan> {

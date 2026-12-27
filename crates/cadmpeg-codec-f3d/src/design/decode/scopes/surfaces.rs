@@ -209,7 +209,7 @@ pub(super) fn exact_surface_untrim_operation(
             "SurfaceUntrim {} reads the uniquely closed unpadded reference runs as the same loop-removal frame (DR-600).", scope.id
         )));
     }
-    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at)? else {
+    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at) else {
         return Ok(None);
     };
     if identity.as_str() != "00000000-0000-0000-0000-000000000000" {

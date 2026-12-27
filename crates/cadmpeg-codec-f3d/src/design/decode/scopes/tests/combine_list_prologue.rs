@@ -30,7 +30,6 @@ fn an_operand_list_prologue_reads_in_a_frame_of_any_length() {
             ),
             &mut Vec::new(),
         )
-        .unwrap()
         .expect("Combine operation");
         assert_eq!(combine.form, DesignCombineForm::OperandLists);
         assert_eq!(combine.operation, operation);
