@@ -465,6 +465,10 @@ pub(super) fn cone(planes: [(V3, V3); 3], points: &[V3]) -> Option<Shape> {
         .map(|(origin, n)| vec![n[0], n[1], n[2], dot(*n, *origin)])
         .collect();
     let apex: V3 = solve(&mut rows)?.try_into().ok()?;
+    // The tip has no angle.
+    let points: Vec<V3> = (points.iter().copied())
+        .filter(|&p| distance(p, apex) > super::curved::FIT_TOLERANCE_MM)
+        .collect();
     let count = f64::from(u32::try_from(points.len()).ok()?);
     let heights: f64 = points.iter().map(|&p| dot(sub(p, apex), axis)).sum();
     if heights < 0.0 {
