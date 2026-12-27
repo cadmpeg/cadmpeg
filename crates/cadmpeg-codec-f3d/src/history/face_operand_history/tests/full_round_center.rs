@@ -16,13 +16,8 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 
-/// A Fillet scope whose prefix lists one full round of the member 21 of group
-/// 20, with the center point `center` in centimetres.
-fn full_round_scope(center: [f64; 3]) -> DesignParameterScope {
-    full_rounds_scope(&[center])
-}
-
-/// [`full_round_scope`] with one full round for each of `centers`.
+/// A Fillet scope whose prefix lists one full round for each of `centers`, the
+/// center points in centimetres. The first is of the member 21 of group 20.
 fn full_rounds_scope(centers: &[[f64; 3]]) -> DesignParameterScope {
     let face = |record_index: u32, point: [f64; 3]| {
         cadmpeg_core::json!({
