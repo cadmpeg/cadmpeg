@@ -433,6 +433,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/catiav4_codec", "minimal", &synthetic_catiav4_seed())?;
     write_seed("seeds/wire_codec", "minimal", &synthetic_wire_seed())?;
     write_seed("seeds/scdoc_codec", "minimal", &synthetic_scdoc_seed()?)?;
+    write_seed("seeds/dxf_codec", "minimal", &synthetic_dxf_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1238,6 +1239,10 @@ fn synthetic_wire_seed() -> Vec<u8> {
     file[0x0C..0x1F].copy_from_slice(b"Alias PowerAnimator");
     file[0x24..0x27].copy_from_slice(b"07.");
     file.to_vec()
+}
+
+fn synthetic_dxf_seed() -> Vec<u8> {
+    b"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n11\n1.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n".to_vec()
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {

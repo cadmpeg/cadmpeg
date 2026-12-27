@@ -13,6 +13,7 @@ use cadmpeg_ir::ids::{FaceId, LoopId, VertexId};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{Coedge, Face, PcurveUse, Sense};
 
+use crate::closed_shell::Triangle;
 use crate::places::Places;
 
 const DISPLAY_VERTEX_TOLERANCE_MM: f64 = 2.0e-3;
@@ -438,8 +439,6 @@ fn surface_normal_at<'ctx, 'arena: 'ctx>(
     let normal = partials.du.cross(partials.dv);
     Ok(unit([normal.x * side, normal.y * side, normal.z * side]))
 }
-
-pub(crate) type Triangle = [[f64; 3]; 3];
 
 pub(crate) fn face_triangle_map(ir: &CadIr) -> HashMap<FaceId, Vec<Triangle>> {
     let mut triangles = HashMap::<FaceId, Vec<Triangle>>::new();

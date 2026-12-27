@@ -28,6 +28,7 @@ use cadmpeg_parasolid::xt::encode::{NoConeRecord, OpaqueOmission};
 use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
+use crate::writer::digests::LocalDigest;
 
 /// The linear resolution within which a vertex fixes an edge end on its
 /// carrier when the vertex states no larger tolerance (`sldprt.md`, B-rep
@@ -199,6 +200,7 @@ fn range_stated_by_vertices(
 pub(super) fn unwritable_content(
     ir: &mut CadIr,
     held: HeldPmi<'_>,
+    ctx: &DecodeContext<'_>,
 ) -> Result<Vec<LossNote>, CodecError> {
     // The SLDPRT form holds no cage, so a cage body is not written either
     // (§5.6); `WriterSubdOmitted` below names the cage and its body.
@@ -289,7 +291,7 @@ pub(super) fn unwritable_content(
             loss
         }),
     );
-    losses.extend(pmi(ir, held)?);
+    losses.extend(pmi(ir, held, ctx)?);
     Ok(losses)
 }
 
@@ -300,12 +302,12 @@ pub(super) struct HeldPmi<'a> {
     pub(super) histories: &'a [FeatureHistory],
 }
 
-fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
-    let baseline = crate::codec_digests::baseline(
-        held.digests,
-        crate::codec_digests::PMI_LOCAL_DIGEST_ATTRIBUTE,
-    )
-    .filter(|_| held.retained);
+fn pmi(
+    ir: &mut CadIr,
+    held: HeldPmi<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<LossNote>, CodecError> {
+    let retained = held.retained && LocalDigest::Pmi.recorded(held.digests).is_some();
     let notes = if held.retained {
         crate::history::project::project_notes(held.histories)?
     } else {
@@ -318,7 +320,7 @@ fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
     let mut omitted = Vec::new();
     let mut edited_notes = Vec::new();
     ir.model.pmi.retain(|pmi| {
-        if crate::swift::supplies(pmi) && baseline.is_some() {
+        if crate::swift::supplies(pmi) && retained {
             return true;
         }
         if let Some(note) = notes.remove(&pmi.id) {
@@ -345,10 +347,7 @@ fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
          history states it",
         edited_notes,
     ));
-    let Some(baseline) = baseline else {
-        return Ok(losses);
-    };
-    if baseline == super::pmi_local_sha256(ir)? {
+    if !retained || LocalDigest::Pmi.matches(ctx, held.digests, ir)? {
         return Ok(losses);
     }
     let mut ids = ir

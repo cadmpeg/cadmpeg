@@ -81,20 +81,22 @@ fn assigned(parameter: &Parameter) -> bool {
 }
 
 fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
-    let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
-    for source in sources.features.iter().filter(|source| {
-        source.kind() == Some("assignVariable")
-            && super::super::suppression(source.record) == Ok(false)
-    }) {
-        if let Some(name) = source.tag("name") {
-            *uses.entry(name).or_default() += 1;
-        }
-    }
+    let assigned_once = cadmpeg_core::decode::unique_keys(
+        sources
+            .features
+            .iter()
+            .filter(|source| {
+                source.kind() == Some("assignVariable")
+                    && super::super::suppression(source.record) == Ok(false)
+            })
+            .filter_map(|source| source.tag("name")),
+    );
     move |parameter| {
         if sources.variable_rows.is_empty() || !assigned(parameter) {
             return Some(parameter.row.index);
         }
-        (uses.get(parameter.name.as_str()) == Some(&1))
+        assigned_once
+            .contains(parameter.name.as_str())
             .then(|| sources.variable_rows.get(&parameter.name).copied())
             .flatten()
     }

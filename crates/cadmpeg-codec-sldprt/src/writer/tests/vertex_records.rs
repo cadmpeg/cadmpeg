@@ -21,7 +21,6 @@ fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
             &ir,
             &crate::writer::emitter_profile(
                 cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-                0.001,
             ),
         )
         .unwrap();

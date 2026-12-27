@@ -154,7 +154,6 @@ fn parasolid_pipeline_composes_closed_open_analytic_freeform_and_degenerate_topo
         &cadmpeg_ir::examples::unit_cube().unwrap(),
         &crate::writer::emitter_profile(
             cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-            0.001,
         ),
     )
     .unwrap();
