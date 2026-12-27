@@ -357,7 +357,8 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
     assert_eq!(ends.start.as_str(), "test:part@model:vertex#0");
     assert_eq!(ends.end.as_str(), "test:part@model:vertex#1");
     let skin_json =
-        cadmpeg_core::serde_erase::json::to_value(&body.procedural_surfaces[0].definition).unwrap();
+        cadmpeg_core::serde_erase::json::to_value(body.procedural_surfaces[0].definition())
+            .unwrap();
     assert_eq!(
         skin_json["construction"]["layout"]["path"].as_str(),
         Some("test:part@model:curve#0")
@@ -374,7 +375,13 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
     };
     let ext_moved =
         with_ctx(|ctx| super::rescoped_def(ctx, &ext, "ExternalDocument", &in_part)).unwrap();
-    assert_eq!(ext_moved.path.as_deref(), Some(BODY));
+    assert_eq!(
+        ext_moved
+            .path
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some(BODY)
+    );
 
     let schema = crate::give_up::restate::Schema::cadir().unwrap();
     let mut range_json = json!({ "start": BODY, "end": BODY });
