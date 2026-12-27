@@ -1138,12 +1138,8 @@ fn extend_expression_dependencies(dependencies: &mut Vec<String>, expression: &s
     }
 }
 
-fn top_level_delimiter(
-    source: &str,
-    mut matches_at: impl FnMut(&[u8], usize) -> bool,
-) -> Option<(Vec<usize>, bool)> {
+fn scan_top_level(source: &str, mut on_byte: impl FnMut(&[u8], usize) -> bool) -> Option<bool> {
     let bytes = source.as_bytes();
-    let mut positions = Vec::new();
     let mut nesting = 0usize;
     let mut delimiter = None;
     for (cursor, &byte) in bytes.iter().enumerate() {
@@ -1157,23 +1153,29 @@ fn top_level_delimiter(
             b'\'' | b'"' => delimiter = Some(byte),
             b'(' => nesting = nesting.checked_add(1)?,
             b')' => nesting = nesting.checked_sub(1)?,
-            _ if nesting == 0 && matches_at(bytes, cursor) => positions.push(cursor),
+            _ if nesting == 0 && on_byte(bytes, cursor) => return Some(false),
             _ => {}
         }
     }
-    Some((positions, delimiter.is_none() && nesting == 0))
+    Some(delimiter.is_none() && nesting == 0)
 }
 
 fn split_expression_assignment(source: &str) -> Option<(&str, &str)> {
-    let (positions, _) = top_level_delimiter(source, |bytes, cursor| {
-        bytes[cursor] == b'='
+    let mut found = None;
+    scan_top_level(source, |bytes, cursor| {
+        if bytes[cursor] == b'='
             && !bytes
                 .get(..cursor)
                 .and_then(|prefix| prefix.last())
                 .is_some_and(|byte| matches!(byte, b'=' | b'!' | b'~' | b'<' | b'>'))
             && bytes.get(cursor + 1) != Some(&b'=')
+        {
+            found = Some(cursor);
+            return true;
+        }
+        false
     })?;
-    let &cursor = positions.first()?;
+    let cursor = found?;
     Some((source.get(..cursor)?, source.get(cursor + 1..)?))
 }
 
@@ -1456,8 +1458,13 @@ fn expression_system_symbol_family(name: &str) -> Option<CurveExpressionSystemSy
 }
 
 fn split_assignment_target_arguments(source: &str) -> Option<Vec<&str>> {
-    let (commas, balanced) = top_level_delimiter(source, |bytes, cursor| bytes[cursor] == b',')?;
-    if !balanced {
+    let mut commas = Vec::new();
+    if !scan_top_level(source, |bytes, cursor| {
+        if bytes[cursor] == b',' {
+            commas.push(cursor);
+        }
+        false
+    })? {
         return None;
     }
     let mut arguments = Vec::new();
@@ -7446,6 +7453,7 @@ impl<'a> CurveSection<'a> {
     pub(crate) fn take_framing_losses(
         &mut self,
         base: usize,
+        loss_code: crate::loss::CreoLossCode,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         std::mem::take(&mut self.framing_losses)
             .into_iter()
@@ -7459,7 +7467,7 @@ impl<'a> CurveSection<'a> {
                         "Curve boundary-anchored segment at byte {at} failed to frame and was skipped"
                     ),
                 };
-                crate::loss::CreoLossCode::VisibGeomCurveUntransferred.note(note)
+                loss_code.note(note)
             })
             .collect()
     }
@@ -8470,9 +8478,11 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
     (fields.end <= suffix_start).then_some(fields)
 }
 
-type RowIntReader = fn(&[u8], usize) -> Option<(u32, usize)>;
-
-fn curve_row_int(row: &[u8], offset: usize, fallback: RowIntReader) -> Option<(u32, usize)> {
+fn curve_row_int(
+    row: &[u8],
+    offset: usize,
+    fallback: fn(&[u8], usize) -> Option<(u32, usize)>,
+) -> Option<(u32, usize)> {
     if matches!(row.get(offset), Some(0xc0..=0xdf)) {
         let (value, end) = psb::packed_compact_int(row, offset)?;
         return (value >= 0x4000).then_some((value, end));

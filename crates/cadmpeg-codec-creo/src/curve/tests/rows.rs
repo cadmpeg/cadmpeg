@@ -527,11 +527,36 @@ fn unframed_boundary_anchored_curve_row_reports_loss() {
     payload.extend_from_slice(&[
         23, 0, 4, 1, 0xf6, 0xff, 1, 2, 23, 23, 0, 0, 0xe3, 0xe1, 0xe3,
     ]);
-    let bytes = crate::test_support::build_prt("test", &[("VisibGeom", payload)]);
+    let bytes = crate::test_support::build_prt("test", &[("VisibGeom", payload.clone())]);
     let scan = crate::container::scan_bytes_ok(bytes);
+    let visib_code = crate::loss::CreoLossCode::VisibGeomCurveUntransferred.kind();
     assert!(
-        !scan.framing.local_work_cap_losses.is_empty(),
-        "expected a loss for the unframed boundary-anchored curve segment"
+        scan.framing
+            .local_work_cap_losses
+            .iter()
+            .any(|loss| loss.code == visib_code),
+        "expected VisibGeomCurveUntransferred for the unframed VisibGeom segment, got {:?}",
+        scan.framing.local_work_cap_losses
+    );
+    let novis_bytes = crate::test_support::build_prt("test", &[("NovisGeom", payload)]);
+    let novis_scan = crate::container::scan_bytes_ok(novis_bytes);
+    let novis_code = crate::loss::CreoLossCode::NovisGeomCurveUntransferred.kind();
+    assert!(
+        novis_scan
+            .framing
+            .local_work_cap_losses
+            .iter()
+            .any(|loss| loss.code == novis_code),
+        "expected NovisGeomCurveUntransferred for the unframed NovisGeom segment, got {:?}",
+        novis_scan.framing.local_work_cap_losses
+    );
+    assert!(
+        novis_scan
+            .framing
+            .local_work_cap_losses
+            .iter()
+            .all(|loss| loss.code != visib_code),
+        "NovisGeom framing failure must not be charged as VisibGeomCurveUntransferred"
     );
 }
 

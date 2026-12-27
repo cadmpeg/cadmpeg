@@ -164,3 +164,20 @@ fn unreadable_datum_plane_row_reports_loss() {
         result.report().losses
     );
 }
+
+#[test]
+fn positional_datum_plane_with_ambiguous_packed_id_reports_envelope_loss() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend([0xc1, 0x22, 0x01, 0x01, 0x01, 0x00]);
+    payload.extend([0x0f; 4]);
+    let mut losses = Vec::new();
+    let planes = crate::datum::planes(&payload, &mut losses);
+    assert!(planes.is_empty());
+    let code = crate::loss::CreoLossCode::ConstructionPlaneUnread.kind();
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == code && loss.message.contains("envelope")),
+        "expected ConstructionPlaneUnread envelope loss, got {losses:?}"
+    );
+}

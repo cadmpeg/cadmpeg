@@ -3118,7 +3118,7 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
 
 /// The lattice `19..4a`: five forms for each leading IEEE byte `3c..40`
 /// (`19..31`) and `bc..c0` (`32..4a`).
-pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+pub(crate) fn grouped_ieee_variant(head: u8) -> Option<(u8, u8)> {
     if !(0x19..=0x4a).contains(&head) {
         return None;
     }
@@ -3128,8 +3128,13 @@ pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 
         (0x32_u8, 0xbc_u8)
     };
     let rank = head.checked_sub(base)?;
-    raw[0] = first_lead.checked_add(rank / 5)?;
-    match rank % 5 {
+    Some((first_lead.checked_add(rank / 5)?, rank % 5))
+}
+
+pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+    let (lead, variant) = grouped_ieee_variant(head)?;
+    raw[0] = lead;
+    match variant {
         0 => raw[1..].copy_from_slice(view.take(7)?),
         1 => {
             let [second, fill] = view.array::<2>()?;

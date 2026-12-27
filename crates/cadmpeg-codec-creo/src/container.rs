@@ -1274,65 +1274,14 @@ fn unit_system_from_length_scale_mm(
     }
 }
 
-fn scan_binary_principal_unit(
-    data: &[u8],
-    selector: &mut Option<u32>,
-    conflicting: &mut bool,
-) -> bool {
-    let mut from = 0;
-    while let Some(found) = find(data, PRINCIPAL_UNIT_ID, from) {
-        let start = found + PRINCIPAL_UNIT_ID.len();
-        let Some((value, end)) = psb::complete_compact_int(data, start) else {
-            return false;
-        };
-        if let Some(previous) = *selector {
-            *conflicting |= previous != value;
-        } else {
-            *selector = Some(value);
-        }
-        from = end;
-    }
-    true
-}
-
-fn finish_binary_principal_unit(selector: Option<u32>, conflicting: bool) -> BinaryUnitSelection {
-    if conflicting {
-        BinaryUnitSelection::Conflicting
-    } else {
-        match selector {
-            None => BinaryUnitSelection::Absent,
-            Some(50) => {
-                BinaryUnitSelection::Selected(legacy::PrincipalUnitSystem::CentimeterGramSecond)
-            }
-            Some(51) => {
-                BinaryUnitSelection::Selected(legacy::PrincipalUnitSystem::MillimeterNewtonSecond)
-            }
-            Some(54) => {
-                BinaryUnitSelection::Selected(legacy::PrincipalUnitSystem::InchPoundMassSecond)
-            }
-            Some(55) => {
-                BinaryUnitSelection::Selected(legacy::PrincipalUnitSystem::MillimeterKilogramSecond)
-            }
-            Some(_) => BinaryUnitSelection::Unsupported,
-        }
-    }
-}
-
-#[cfg(test)]
-fn binary_principal_unit(data: &[u8]) -> BinaryUnitSelection {
-    let mut selector = None;
-    let mut conflicting = false;
-    if !scan_binary_principal_unit(data, &mut selector, &mut conflicting) {
-        return BinaryUnitSelection::Unsupported;
-    }
-    finish_binary_principal_unit(selector, conflicting)
-}
-
 fn binary_principal_unit_in_sections(sections: &[ScannedSection<'_>]) -> BinaryUnitSelection {
     let mut selector = None;
     let mut conflicting = false;
     for section in sections {
-        if section.section.role() == SectionRole::Thumbnail {
+        if matches!(
+            section.section.role(),
+            SectionRole::Thumbnail | SectionRole::Opaque
+        ) {
             continue;
         }
         let body_start = section
@@ -1341,18 +1290,45 @@ fn binary_principal_unit_in_sections(sections: &[ScannedSection<'_>]) -> BinaryU
             .len()
             .checked_add(2)
             .unwrap_or(section.region.len());
-        if section
+        let Some(body) = section
             .region
             .get(body_start..)
-            .is_some_and(|payload| payload.starts_with(UNIX_COMPRESS_MAGIC))
-        {
+            .filter(|payload| !payload.starts_with(UNIX_COMPRESS_MAGIC))
+        else {
             continue;
-        }
-        if !scan_binary_principal_unit(section.region, &mut selector, &mut conflicting) {
-            return BinaryUnitSelection::Unsupported;
+        };
+        let mut from = 0;
+        while let Some(found) = find(body, PRINCIPAL_UNIT_ID, from) {
+            let Some((value, end)) =
+                psb::complete_compact_int(body, found + PRINCIPAL_UNIT_ID.len())
+            else {
+                return BinaryUnitSelection::Unsupported;
+            };
+            if let Some(previous) = selector {
+                conflicting |= previous != value;
+            } else {
+                selector = Some(value);
+            }
+            from = end;
         }
     }
-    finish_binary_principal_unit(selector, conflicting)
+    if conflicting {
+        return BinaryUnitSelection::Conflicting;
+    }
+    match selector {
+        None => BinaryUnitSelection::Absent,
+        Some(50) => {
+            BinaryUnitSelection::Selected(legacy::PrincipalUnitSystem::CentimeterGramSecond)
+        }
+        Some(51) => {
+            BinaryUnitSelection::Selected(legacy::PrincipalUnitSystem::MillimeterNewtonSecond)
+        }
+        Some(54) => BinaryUnitSelection::Selected(legacy::PrincipalUnitSystem::InchPoundMassSecond),
+        Some(55) => {
+            BinaryUnitSelection::Selected(legacy::PrincipalUnitSystem::MillimeterKilogramSecond)
+        }
+        Some(_) => BinaryUnitSelection::Unsupported,
+    }
 }
 
 fn cmnm_model_name(data: &[u8]) -> Option<(String, usize)> {
@@ -1638,14 +1614,15 @@ fn surface_parameters_for_section_rows<'a, 'data: 'a>(
             losses,
         )?;
         all_records.extend(decoded.iter().cloned().map(|mut record| {
-            record.relocate(base);
+            record.offset += base;
+            record.body_offset += base;
             record
         }));
         per_section.push(decoded);
     }
     all_records
         .as_mut_slice()
-        .sort_by_key(RelocatableRecord::offset);
+        .sort_by_key(|record| record.offset);
     Ok((per_section, all_records))
 }
 
@@ -1672,6 +1649,12 @@ fn surface_contours_for_section_rows<'a, 'data: 'a>(
                 prototypes,
                 losses,
             )
+        },
+        |r| r.offset,
+        |r, b| {
+            r.offset += b;
+            r.envelope_offset += b;
+            r.surface_row_offset += b;
         },
     )
 }
@@ -1724,6 +1707,11 @@ fn plane_local_systems_for_section_data<'a, 'data: 'a>(
                 losses,
             )
         },
+        |r| r.offset,
+        |r, b| {
+            r.offset += b;
+            r.row_offset += b;
+        },
     )
 }
 
@@ -1736,7 +1724,7 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
     offset_row: bool,
     include: impl Fn(&SurfaceRow) -> bool,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    let mut envelopes = collect_relocated_records(
+    collect_relocated_records(
         sections
             .zip(section_rows)
             .map(|(section, rows)| (section.section.offset(), (section, rows))),
@@ -1759,17 +1747,16 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
                 section.scalars(),
                 losses,
             );
-            if offset_row {
-                let base = section.section.offset();
-                for record in &mut records {
-                    record.row_offset += base;
-                }
-            }
             Ok(records)
         },
-    )?;
-    envelopes.as_mut_slice().sort_by_key(|left| left.offset);
-    Ok(envelopes)
+        |r| r.offset,
+        |r, b| {
+            r.offset += b;
+            if offset_row {
+                r.row_offset += b;
+            }
+        },
+    )
 }
 
 fn curve_expressions(
@@ -1777,14 +1764,37 @@ fn curve_expressions(
     sections: &[ScannedSection<'_>],
     model_name: Option<&str>,
 ) -> Result<Vec<CurveExpressionRecord>, CodecError> {
-    collect_section_records_result(sections.iter(), |bytes| {
-        curve::expression_records_with_model_name(ctx, bytes, model_name)
-    })
+    collect_relocated_records(
+        sections.iter().map(|s| (s.section.offset(), s.region)),
+        |bytes| curve::expression_records_with_model_name(ctx, bytes, model_name),
+        |r| r.offset,
+        |r, base| {
+            r.offset += base;
+            r.expression_offset += base;
+            for line in &mut r.lines {
+                line.offset += base;
+            }
+            for assignment in &mut r.assignments {
+                assignment.offset += base;
+            }
+            for block in &mut r.solve_blocks {
+                block.offset += base;
+                block.for_offset += base;
+                for equation in &mut block.equations {
+                    equation.offset += base;
+                }
+                for assignment in &mut block.assignments {
+                    assignment.offset += base;
+                }
+            }
+        },
+    )
 }
 
 fn curve_sections<'a>(
     sections: &'a [ScannedSection<'_>],
     face_ids: &BTreeSet<u32>,
+    loss_code: crate::loss::CreoLossCode,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<(usize, curve::CurveSection<'a>)> {
     sections
@@ -1793,20 +1803,10 @@ fn curve_sections<'a>(
             let base = section.section.offset();
             let mut parsed =
                 curve::CurveSection::new(section.region, section.scalars(), Some(face_ids));
-            losses.extend(parsed.take_framing_losses(base));
+            losses.extend(parsed.take_framing_losses(base, loss_code));
             (base, parsed)
         })
         .collect()
-}
-
-fn collect_curve_section_records<T: RelocatableRecord>(
-    sections: &[(usize, curve::CurveSection<'_>)],
-    decode: impl FnMut(&curve::CurveSection<'_>) -> Result<Vec<T>, CodecError>,
-) -> Result<Vec<T>, CodecError> {
-    collect_relocated_records(
-        sections.iter().map(|(offset, section)| (*offset, section)),
-        decode,
-    )
 }
 
 struct TwoChartPcurveScan {
@@ -1823,13 +1823,18 @@ fn two_chart_pcurves_with_modes(
 ) -> Result<TwoChartPcurveScan, CodecError> {
     let mut angular_ids = BTreeSet::new();
     let mut legacy_compatible_ids = BTreeSet::new();
-    let mut records = collect_curve_section_records(sections, |section| {
-        let (records, angular, legacy_compatible) =
-            curve::two_chart_pcurve_samples_from_section(ctx, section, losses)?;
-        angular_ids.extend(angular);
-        legacy_compatible_ids.extend(legacy_compatible);
-        Ok(records)
-    })?;
+    let mut records = collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| {
+            let (records, angular, legacy_compatible) =
+                curve::two_chart_pcurve_samples_from_section(ctx, section, losses)?;
+            angular_ids.extend(angular);
+            legacy_compatible_ids.extend(legacy_compatible);
+            Ok(records)
+        },
+        |r| r.offset,
+        |r, b| r.offset += b,
+    )?;
     let ambiguous_ids =
         cadmpeg_core::decode::repeated_keys(records.iter().map(|record| record.curve_id));
     records.retain(|record| !ambiguous_ids.contains(&record.curve_id));
@@ -1860,13 +1865,18 @@ fn datum_planes(
         let (_, readings) = surface::rows_with_packed_readings(section.region);
         charge_packed_row_readings(section.section.offset(), readings, losses);
     }
-    collect_section_records_result(datum_sections(), |bytes| {
-        let mut planes = datum::planes(bytes, losses);
-        if let Some(plane) = datum::named_plane(bytes, losses) {
-            planes.push(plane);
-        }
-        Ok(planes)
-    })
+    Ok(collect_section_records(
+        datum_sections(),
+        |bytes| {
+            let mut planes = datum::planes(bytes, losses);
+            if let Some(plane) = datum::named_plane(bytes, losses) {
+                planes.push(plane);
+            }
+            planes
+        },
+        |r| r.offset_in_payload,
+        |r, b| r.offset_in_payload += b,
+    ))
 }
 
 fn datum_boundary_planes(
@@ -1874,11 +1884,14 @@ fn datum_boundary_planes(
     sections: &[ScannedSection<'_>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<crate::datum::boundary_planes::BoundaryPlane>, CodecError> {
-    collect_section_records_result(
+    collect_relocated_records(
         sections
             .iter()
-            .filter(|section| section.section.name() == "ActDatums"),
+            .filter(|section| section.section.name() == "ActDatums")
+            .map(|s| (s.section.offset(), s.region)),
         |bytes| crate::datum::boundary_planes::scan(ctx, bytes, losses),
+        |r| r.row.offset,
+        |r, b| r.shift_offsets(b),
     )
 }
 
@@ -1887,11 +1900,14 @@ fn datum_cylinders(
     sections: &[ScannedSection<'_>],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<DatumCylinder>, CodecError> {
-    collect_section_records_result(
+    collect_relocated_records(
         sections
             .iter()
-            .filter(|section| section.section.name() == "ActDatums"),
+            .filter(|section| section.section.name() == "ActDatums")
+            .map(|s| (s.section.offset(), s.region)),
         |bytes| datum::cylinders(ctx, bytes, losses),
+        |r| r.offset_in_payload,
+        |r, b| r.offset_in_payload += b,
     )
 }
 
@@ -2069,18 +2085,20 @@ fn feature_entity_tables(
     for row in rows {
         surface_ids.insert(row.id);
     }
-    collect_section_records_result(
+    Ok(collect_section_records(
         sections
             .iter()
             .filter(|section| section.section.name() == "AllFeatur"),
-        |bytes| {
-            Ok(feature::entity::entity_tables(
-                bytes,
-                &feature_ids_set,
-                &surface_ids,
-            ))
+        |bytes| feature::entity::entity_tables(bytes, &feature_ids_set, &surface_ids),
+        |r| r.offset,
+        |r, base| {
+            r.offset += base;
+            for entry in &mut r.entries {
+                entry.offset += base;
+                entry.end_offset += base;
+            }
         },
-    )
+    ))
 }
 
 fn feature_rows(sections: &[ScannedSection<'_>], feature_ids: &BTreeSet<u32>) -> Vec<FeatureRow> {
@@ -2364,12 +2382,14 @@ fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureRefere
 fn feature_operation_states(
     sections: &[ScannedSection<'_>],
 ) -> Result<Vec<FeatureOperationState>, CodecError> {
-    collect_section_records_result(
+    Ok(collect_section_records(
         sections.iter().filter(|section| {
             section.section.name() == "MdlStatus" || section.section.name() == "DEPDB_DATA"
         }),
-        |bytes| Ok(feature::operations::operation_states(bytes)),
-    )
+        feature::operations::operation_states,
+        |r| r.offset,
+        |r, b| r.offset += b,
+    ))
 }
 
 fn depdb_recipe_rows(sections: &[ScannedSection<'_>]) -> Result<Vec<FeatureRow>, CodecError> {
@@ -2817,6 +2837,8 @@ pub(crate) fn scan_bytes<'a>(
     let mut surface_row_owners = collect_section_records(
         model_geometry_sections.iter(),
         crate::surface::owners::row_owners,
+        |r| r.offset,
+        |r, b| r.offset += b,
     );
     surface_rows.as_mut_slice().sort_by_key(|left| left.offset);
     let mut quilt_roots: Vec<u32> = model_geometry_sections
@@ -3028,6 +3050,11 @@ pub(crate) fn scan_bytes<'a>(
     let tabulated_cylinder_curve_replays = collect_section_records(
         model_geometry_sections.iter(),
         surface::tabulated_cylinder_curve_replays,
+        |r| r.offset,
+        |r, b| {
+            r.offset += b;
+            r.surface_row_offset += b;
+        },
     );
     let plane_local_systems = plane_local_systems_for_section_data(
         ctx,
@@ -3077,12 +3104,24 @@ pub(crate) fn scan_bytes<'a>(
     );
     let surface_prototype_records =
         surface_prototype_records(&model_geometry_sections, model_prototypes_per_section);
-    let nonvisible_curve_prototypes =
-        collect_section_records(nonvisible_geometry_sections.iter(), curve::prototypes);
-    let curve_prototypes =
-        collect_section_records(model_geometry_sections.iter(), curve::prototypes);
-    let cross_section_curve_prototypes =
-        collect_section_records(cross_sections(sections), curve::prototypes);
+    let nonvisible_curve_prototypes = collect_section_records(
+        nonvisible_geometry_sections.iter(),
+        curve::prototypes,
+        |r| r.offset,
+        |r, b| r.offset += b,
+    );
+    let curve_prototypes = collect_section_records(
+        model_geometry_sections.iter(),
+        curve::prototypes,
+        |r| r.offset,
+        |r, b| r.offset += b,
+    );
+    let cross_section_curve_prototypes = collect_section_records(
+        cross_sections(sections),
+        curve::prototypes,
+        |r| r.offset,
+        |r, b| r.offset += b,
+    );
     let mut curve_expressions = curve_expressions(
         ctx,
         sections,
@@ -3122,30 +3161,55 @@ pub(crate) fn scan_bytes<'a>(
     let nonvisible_curve_sections = curve_sections(
         &nonvisible_geometry_sections,
         &topology_face_ids,
+        crate::loss::CreoLossCode::NovisGeomCurveUntransferred,
         &mut local_work_cap_losses,
     );
     let model_curve_sections = curve_sections(
         &model_geometry_sections,
         &topology_face_ids,
+        crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
         &mut local_work_cap_losses,
     );
-    let nonvisible_curve_parameters =
-        collect_curve_section_records(&nonvisible_curve_sections, |section| {
-            curve::parameter_records_from_section(ctx, section)
-        })?;
-    let curve_parameters = collect_curve_section_records(&model_curve_sections, |section| {
-        curve::parameter_records_from_section(ctx, section)
-    })?;
-    let nonvisible_curve_topology_rows =
-        collect_curve_section_records(&nonvisible_curve_sections, |section| {
-            Ok(curve::topology_rows_from_section(section))
-        })?;
-    let mut curve_topology_rows =
-        collect_curve_section_records(&model_curve_sections, |section| {
-            Ok(curve::topology_rows_from_section(section))
-        })?;
-    let curve_prototype_topology =
-        collect_section_records(model_geometry_sections.iter(), curve::prototype_topology);
+    let nonvisible_curve_parameters = collect_relocated_records(
+        nonvisible_curve_sections.iter().map(|(o, s)| (*o, s)),
+        |section| curve::parameter_records_from_section(ctx, section),
+        |r| r.offset,
+        |r, b| {
+            r.offset += b;
+            r.body_offset += b;
+            r.suffix_offset += b;
+        },
+    )?;
+    let curve_parameters = collect_relocated_records(
+        model_curve_sections.iter().map(|(o, s)| (*o, s)),
+        |section| curve::parameter_records_from_section(ctx, section),
+        |r| r.offset,
+        |r, b| {
+            r.offset += b;
+            r.body_offset += b;
+            r.suffix_offset += b;
+        },
+    )?;
+    let nonvisible_curve_topology_rows = collect_relocated_records(
+        nonvisible_curve_sections.iter().map(|(o, s)| (*o, s)),
+        |section| Ok::<_, std::convert::Infallible>(curve::topology_rows_from_section(section)),
+        |r| r.offset,
+        |r, b| r.offset += b,
+    )
+    .expect("infallible");
+    let mut curve_topology_rows = collect_relocated_records(
+        model_curve_sections.iter().map(|(o, s)| (*o, s)),
+        |section| Ok::<_, std::convert::Infallible>(curve::topology_rows_from_section(section)),
+        |r| r.offset,
+        |r, b| r.offset += b,
+    )
+    .expect("infallible");
+    let curve_prototype_topology = collect_section_records(
+        model_geometry_sections.iter(),
+        curve::prototype_topology,
+        |r| r.offset,
+        |r, b| r.offset += b,
+    );
     let prototype_topology_rows = curve::prototype_topology_rows(
         &curve_prototypes,
         &curve_prototype_topology,
@@ -3156,10 +3220,12 @@ pub(crate) fn scan_bytes<'a>(
         &mut curve_topology_rows,
         prototype_topology_rows.into_iter(),
     );
-    let cross_section_curve_rows =
-        collect_section_records_result(cross_sections(sections), |bytes| {
-            curve::depdb_cross_section_rows(ctx, bytes, &mut local_work_cap_losses)
-        })?;
+    let cross_section_curve_rows = collect_relocated_records(
+        cross_sections(sections).map(|s| (s.section.offset(), s.region)),
+        |bytes| curve::depdb_cross_section_rows(ctx, bytes, &mut local_work_cap_losses),
+        |r| r.offset,
+        |r, b| r.offset += b,
+    )?;
     let mut pcurves = curve::pcurve_endpoints(
         &curve_parameters,
         &curve_topology_rows,
@@ -3180,9 +3246,12 @@ pub(crate) fn scan_bytes<'a>(
     let fc05_circles = curve::fc05_circles(&curve_parameters);
     let fc05_cylinder_cap_pairs =
         curve::fc05_cylinder_cap_pairs(&fc05_circles, &curve_topology_rows, &surface_rows);
-    let prototype_pcurves = collect_section_records(model_geometry_sections.iter(), |bytes| {
-        curve::prototype_pcurve_endpoints(bytes, &mut local_work_cap_losses)
-    });
+    let prototype_pcurves = collect_section_records(
+        model_geometry_sections.iter(),
+        |bytes| curve::prototype_pcurve_endpoints(bytes, &mut local_work_cap_losses),
+        |r| r.offset,
+        |r, b| r.offset += b,
+    );
     let bound_prototype_pcurves =
         curve::bind_prototype_pcurves(&prototype_pcurves, &curve_prototype_topology);
     let scoped_nonvisible_topology_rows = topology::scoped_nonvisible_successors(
@@ -3207,6 +3276,8 @@ pub(crate) fn scan_bytes<'a>(
             .iter()
             .filter(|section| matches!(section.section.name(), "FullMData" | "BasFullData")),
         feature::dimensions::dimensions,
+        |r| r.offset,
+        |r, b| r.offset += b,
     );
     let feature_operations = feature::operations::project_states(&feature_operation_states);
     let feature_reference_names = feature_reference_names(sections);
@@ -3250,10 +3321,12 @@ pub(crate) fn scan_bytes<'a>(
     let surface_merge_replay_affected_ids =
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
-    let mut nonvisible_plane_frames =
-        collect_section_records(nonvisible_geometry_sections.iter(), |bytes| {
-            datum::plane_frames::scan(bytes, &mut local_work_cap_losses)
-        });
+    let mut nonvisible_plane_frames = collect_section_records(
+        nonvisible_geometry_sections.iter(),
+        |bytes| datum::plane_frames::scan(bytes, &mut local_work_cap_losses),
+        |r| r.row.offset,
+        |r, b| r.row.offset += b,
+    );
     let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
@@ -3579,139 +3652,35 @@ fn cross_sections<'a, 'data>(
     })
 }
 
-trait RelocatableRecord {
-    fn offset(&self) -> usize;
-    fn relocate(&mut self, base: usize);
-}
-
-macro_rules! relocatable {
-    ($($ty:ty => $primary:ident $(, $extra:ident)*);* $(;)?) => {
-        $(impl RelocatableRecord for $ty {
-            fn offset(&self) -> usize { self.$primary }
-            fn relocate(&mut self, base: usize) {
-                self.$primary += base;
-                $(self.$extra += base;)*
-            }
-        })*
-    };
-}
-
-relocatable!(
-    CurvePrototype => offset;
-    TwoChartPcurveSamples => offset;
-    PrototypePcurveEndpoints => offset;
-    CurvePrototypeTopology => offset;
-    CurveTopologyRow => offset;
-    DepdbCurveRow => offset;
-    DatumPlaneRecord => offset_in_payload;
-    DatumCylinder => offset_in_payload;
-    surface::owners::SurfaceRowOwner => offset;
-    FeatureOperationState => offset;
-    ModelDimension => offset;
-    PlaneEnvelopeRecord => offset;
-    SurfaceParameterRecord => offset, body_offset;
-    SurfaceContourRecord => offset, envelope_offset, surface_row_offset;
-    TabulatedCylinderCurveReplay => offset, surface_row_offset;
-    PlaneLocalSystem => offset, row_offset;
-    CurveParameterRecord => offset, body_offset, suffix_offset;
-);
-
-impl RelocatableRecord for crate::datum::plane_frames::StoredPlane {
-    fn offset(&self) -> usize {
-        self.row.offset
-    }
-    fn relocate(&mut self, base: usize) {
-        self.row.offset += base;
-    }
-}
-
-impl RelocatableRecord for crate::datum::boundary_planes::BoundaryPlane {
-    fn offset(&self) -> usize {
-        self.row.offset
-    }
-    fn relocate(&mut self, base: usize) {
-        self.shift_offsets(base);
-    }
-}
-
-impl RelocatableRecord for CurveExpressionRecord {
-    fn offset(&self) -> usize {
-        self.offset
-    }
-    fn relocate(&mut self, base: usize) {
-        self.offset += base;
-        self.expression_offset += base;
-        for line in &mut self.lines {
-            line.offset += base;
-        }
-        for assignment in &mut self.assignments {
-            assignment.offset += base;
-        }
-        for block in &mut self.solve_blocks {
-            block.offset += base;
-            block.for_offset += base;
-            for equation in &mut block.equations {
-                equation.offset += base;
-            }
-            for assignment in &mut block.assignments {
-                assignment.offset += base;
-            }
-        }
-    }
-}
-
-impl RelocatableRecord for FeatureEntityTable {
-    fn offset(&self) -> usize {
-        self.offset
-    }
-    fn relocate(&mut self, base: usize) {
-        self.offset += base;
-        for entry in &mut self.entries {
-            entry.offset += base;
-            entry.end_offset += base;
-        }
-    }
-}
-
-fn collect_section_records<'a, 'data: 'a, T: RelocatableRecord>(
+fn collect_section_records<'a, 'data: 'a, T>(
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
     mut decode: impl FnMut(&'a [u8]) -> Vec<T>,
+    offset: impl FnMut(&T) -> usize,
+    relocate: impl FnMut(&mut T, usize),
 ) -> Vec<T> {
-    let mut records = Vec::new();
-    for section in sections {
-        let base = section.section.offset();
-        records.extend(decode(section.region).into_iter().map(|mut record| {
-            record.relocate(base);
-            record
-        }));
-    }
-    records
-        .as_mut_slice()
-        .sort_by_key(RelocatableRecord::offset);
+    let Ok(records) = collect_relocated_records::<_, _, std::convert::Infallible>(
+        sections.map(|s| (s.section.offset(), s.region)),
+        |bytes| Ok(decode(bytes)),
+        offset,
+        relocate,
+    );
     records
 }
 
-fn collect_section_records_result<'a, 'data: 'a, T: RelocatableRecord>(
-    sections: impl Iterator<Item = &'a ScannedSection<'data>>,
-    decode: impl FnMut(&'a [u8]) -> Result<Vec<T>, CodecError>,
-) -> Result<Vec<T>, CodecError> {
-    collect_relocated_records(sections.map(|s| (s.section.offset(), s.region)), decode)
-}
-
-fn collect_relocated_records<S, T: RelocatableRecord>(
+fn collect_relocated_records<S, T, E>(
     sections: impl Iterator<Item = (usize, S)>,
-    mut decode: impl FnMut(S) -> Result<Vec<T>, CodecError>,
-) -> Result<Vec<T>, CodecError> {
+    mut decode: impl FnMut(S) -> Result<Vec<T>, E>,
+    offset: impl FnMut(&T) -> usize,
+    mut relocate: impl FnMut(&mut T, usize),
+) -> Result<Vec<T>, E> {
     let mut records = Vec::new();
     for (base, section) in sections {
         records.extend(decode(section)?.into_iter().map(|mut record| {
-            record.relocate(base);
+            relocate(&mut record, base);
             record
         }));
     }
-    records
-        .as_mut_slice()
-        .sort_by_key(RelocatableRecord::offset);
+    records.as_mut_slice().sort_by_key(offset);
     Ok(records)
 }
 

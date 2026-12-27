@@ -291,10 +291,10 @@ fn rel_model_type_in_assembly_is_not_part() {
         .flat_map(|record| record.assignments.iter())
         .find(|assignment| assignment.parameter_target().map(|(n, _)| n) == Some("kind"))
         .and_then(|assignment| assignment.value.as_ref());
-    assert_ne!(
+    assert_eq!(
         kind,
         Some(&crate::curve::CurveExpressionValue::String(
-            "part".to_owned()
+            "assembly".to_owned()
         ))
     );
 }
