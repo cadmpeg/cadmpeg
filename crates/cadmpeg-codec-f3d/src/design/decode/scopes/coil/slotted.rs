@@ -4,6 +4,7 @@
 use super::CoilDiscriminators;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::layout::coil_compact_scope_discriminators as compact;
+use crate::layout::coil_long_scope_fixed_prologue as unprefixed;
 use crate::layout::coil_prefixed_long_scope_prologue as prologue;
 use crate::layout::coil_ten_reference_compact_prologue as references;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -57,6 +58,19 @@ impl Slots<'_> {
     }
 }
 
+/// The bytes by which the fields of the prologue at `start` lie before their
+/// prefixed offsets: the length of the prefix word where the prologue omits it.
+fn omitted_prefix(bytes: &[u8], start: usize) -> Option<usize> {
+    let at = |offset: usize| start.checked_add(offset);
+    if bytes.get(at(unprefixed::ZERO_RUN_10)?..at(unprefixed::LEFT_HAND)?)? == [0; 10] {
+        return Some(prologue::OPERATION - unprefixed::OPERATION);
+    }
+    (bytes.get(at(prologue::ZERO_RUN_9)?..at(prologue::ONE_PREFIX)?)? == [0; 9]
+        && View::u32_le_at(bytes, at(prologue::ONE_PREFIX)?)? == 1
+        && bytes.get(at(prologue::ZERO_FLAG)?) == Some(&0))
+    .then_some(0)
+}
+
 pub(super) fn read(
     bytes: &[u8],
     start: usize,
@@ -68,13 +82,8 @@ pub(super) fn read(
         return None;
     }
     let bytes = bytes.get(..paired_at)?;
-    let at = |offset: usize| start.checked_add(offset);
-    if bytes.get(at(prologue::ZERO_RUN_9)?..at(prologue::ONE_PREFIX)?)? != [0; 9]
-        || View::u32_le_at(bytes, at(prologue::ONE_PREFIX)?)? != 1
-        || bytes.get(at(prologue::ZERO_FLAG)?) != Some(&0)
-    {
-        return None;
-    }
+    let omitted = omitted_prefix(bytes, start)?;
+    let at = |offset: usize| start.checked_add(offset)?.checked_sub(omitted);
     let left_hand_at = at(prologue::LEFT_HAND)?;
     let clockwise = match bytes.get(left_hand_at)? {
         0 => true,
