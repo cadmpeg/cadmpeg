@@ -777,9 +777,9 @@ impl<'a> ContainerScan<'a> {
         name: &str,
     ) -> Result<(crate::metastream::MetaStream, Option<CodecError>), CodecError> {
         let mut meta = crate::metastream::parse(self.entry_bytes(name)?, name)?;
-        let unread = name
-            .strip_suffix("MetaStream.dat")
-            .and_then(|prefix| self.entry_view(&format!("{prefix}BulkStream.dat")))
+        let unread = self
+            .paired_bulk(name)
+            .and_then(|bulk| self.entry_view(&bulk.name))
             .and_then(|bulk| {
                 crate::metastream::primary_record_frames(&meta, bulk.window().len()).err()
             });
