@@ -4730,8 +4730,8 @@ relation object for its bend-method variable and none for the variable of that
 method (neutral factor, bend deduction or bend allowance); the relation
 objects of its other variables remain. Its variable of the selected method
 holds the value of the flange, and the document variable keeps its own value.
-The decoder states that method and value as native options of the flange and
-reports `sheet-metal.bend-value-unstated`.
+The decoder states that method and value as the allowance of the flange (§15.1),
+and keeps them as native options.
 
 A `JMBendTable` object stores 362 bytes and one 93-byte record per bend. In
 record `k`, the `f64` at object offset 374 + 93`k` is the inside bend radius
@@ -4925,6 +4925,10 @@ and `k` = 4 as the stationary face proxy of an unfold has, with straight edge
 records only. The four edges of a group form a rectangle: two edges have the
 bend width and two edges have the same length across the bend. The two groups
 store the same lengths.
+
+The decoder states the face selection of each proxy as the stationary face or
+the bends of the operation. A selection that is absent or does not read in full
+adds `sheet-metal.bend-operand-unread`.
 
 An unfold feature selects one bend. The unfold of three bends about one
 stationary face is three consecutive unfold features. The unfold features of

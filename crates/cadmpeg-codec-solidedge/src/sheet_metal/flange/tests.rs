@@ -5,8 +5,8 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendPosition, Flange, FlangeHeight, FlangeWidth, HeightDatum, RadiusSide, ReliefShape,
-    SheetMetal, SheetMetalKind,
+    BendAllowance, BendPosition, BendQuantity, Flange, FlangeHeight, FlangeWidth, HeightDatum,
+    RadiusSide, ReliefShape, SheetMetal, SheetMetalKind,
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::Picks;
@@ -335,7 +335,12 @@ fn own_bend_deduction_and_allowance_are_stated_for_each_extent_layout() {
             };
             assert!((value.get() - millimetres).abs() <= EPS_VALUE);
             assert!(option(&result, "neutral_factor").is_none());
-            assert_eq!(bend_value_losses(&result), 1);
+            assert_eq!(bend_value_losses(&result), 0);
+            let Some(BendAllowance::Equations(equations)) = &sheet_metal(&result, 0).allowance
+            else {
+                panic!("expected the flat length of the bend zone");
+            };
+            assert_eq!(equations.yields, BendQuantity::Allowance);
         }
     }
 }

@@ -3077,11 +3077,30 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `fixed` | `u32` | little | spec | \| unfold \| 68 \| `JMGetSMFaceLayerFaces` \| the stationary face \| |
 | 96 | 4 | `bends` | `u32` | little | spec | \| unfold \| 96 \| `JMGetSMBendLayerFaces` \| the bends \| |
 
 Unstated regions:
 
-- `0..96` (96 B): Other feature fields.
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+
+## `refold_slots`
+
+Spec §15.6 · layout: byte offsets · size: 72 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `bends` | `u32` | little | spec | \| refold \| 68 \| `JMGetSMBendLayerFaces` \| the bends \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
 
 ## `bend_proxy`
 

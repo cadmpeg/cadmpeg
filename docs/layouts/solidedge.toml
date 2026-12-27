@@ -7280,7 +7280,19 @@ note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
 offset = 0
-size = 96
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "fixed"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| unfold | 68 | `JMGetSMFaceLayerFaces` | the stationary face |"
+
+[[record.gap]]
+offset = 72
+size = 24
 note = "Other feature fields."
 
 [[record.field]]
@@ -7289,6 +7301,27 @@ offset = 96
 type = "u32"
 source = "spec"
 anchor = "| unfold | 96 | `JMGetSMBendLayerFaces` | the bends |"
+
+[[record]]
+name = "refold_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold.rs"
+section = "15.6"
+anchor = "`JMRefoldFunction`"
+size = 72
+note = "Offsets are relative to the end of the function name."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "bends"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| refold | 68 | `JMGetSMBendLayerFaces` | the bends |"
 
 [[record]]
 name = "bend_proxy"

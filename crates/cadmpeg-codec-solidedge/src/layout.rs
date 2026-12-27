@@ -2318,8 +2318,22 @@ pub(crate) mod contour_slots {
 /// Offsets are relative to the end of the function name.
 /// ```
 pub(crate) mod unfold_slots {
+    /// Offset of `fixed` (`u32`, little-endian). Spec §15.6.
+    pub(crate) const FIXED: usize = 68;
     /// Offset of `bends` (`u32`, little-endian). Spec §15.6.
     pub(crate) const BENDS: usize = 96;
+}
+
+/// Byte offsets for the `refold_slots` record.
+///
+/// Spec §15.6. Record length 72 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod refold_slots {
+    /// Offset of `bends` (`u32`, little-endian). Spec §15.6.
+    pub(crate) const BENDS: usize = 68;
 }
 
 /// Byte offsets for the `bend_proxy` record.
