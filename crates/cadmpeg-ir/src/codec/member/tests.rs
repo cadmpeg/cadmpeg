@@ -306,8 +306,18 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
         "discontinuities": [[], [], [], [], [], []],
         "discontinuity_flag": false
     });
+    let surface = json!({
+        "id": "test:model:surface#0",
+        "geometry": {
+            "kind": "procedural",
+            "value": {
+                "construction": "test:model:procedural-surface#0"
+            }
+        }
+    });
     let skin_surface = json!({
         "id": "test:model:procedural-surface#0",
+        "surface": "test:model:surface#0",
         "definition": {
             "kind": "skin",
             "construction": skin_construction
@@ -323,7 +333,7 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
         "edges": [edge],
         "vertices": [],
         "points": [],
-        "surfaces": [],
+        "surfaces": [surface],
         "curves": [],
         "subds": [],
         "pcurves": [],
@@ -360,6 +370,11 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
     let ends = body.edges[0].ends.as_ref().unwrap();
     assert_eq!(ends.start.as_str(), "test:part@model:vertex#0");
     assert_eq!(ends.end.as_str(), "test:part@model:vertex#1");
+    assert_eq!(body.surfaces[0].id.as_str(), "test:part@model:surface#0");
+    assert_eq!(
+        body.procedural_surfaces[0].id.as_str(),
+        "test:part@model:procedural-surface#0"
+    );
     let skin_json =
         cadmpeg_core::serde_erase::json::to_value(body.procedural_surfaces[0].definition())
             .unwrap();
