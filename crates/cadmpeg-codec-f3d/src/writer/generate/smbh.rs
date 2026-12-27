@@ -12,7 +12,7 @@ use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     pcurve::{PcurveGeometry, PcurveMetadata},
-    CurveGeometry, SolvedCurveGeometry, SurfaceGeometry,
+    SolvedCurveGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, ShellId, VertexId};
 use cadmpeg_ir::topology::Sense;
@@ -21,7 +21,7 @@ use super::{
     attributes::{
         edge_persistent_attribute_ref, encode_source_less_attributes, link_chain_attribute_ref,
         owner_attribute_ref, source_less_body_key, AttributeIndex, AttributeOwner,
-        AttributeOwnerStarts, SurfaceOwnerStarts,
+        AttributeOwnerStarts,
     },
     index::NativeGenerationIndex,
     native_bytes::{
@@ -41,7 +41,7 @@ use super::{
     preconditions::validate_source_less_body_kinds,
     records::{native_tolerant_coedge_extension, tolerant_coedge_range},
 };
-use crate::writer::primitives::{native_bool, normalized_face_sense_to_native};
+use crate::writer::primitives::{native_bool, native_edge_range, normalized_face_sense_to_native};
 use cadmpeg_asm::units::LEN_TO_MM;
 
 pub(super) fn encode_smbh(
@@ -64,14 +64,7 @@ pub(super) fn encode_smbh(
         return Ok(bytes);
     }
     let owners = ProceduralOwners::new(target);
-    if target.geometry.faces.is_empty()
-        && target.geometry.shells.iter().any(|shell| {
-            shell.wire_edges().next().is_some() || shell.free_vertices().next().is_some()
-        })
-    {
-        return encode_wire_body_smbh(target, native, attributes, &topology, &owners);
-    }
-    encode_face_topology_smbh(target, native, attributes, &topology, &owners)
+    encode_body_records(target, native, attributes, &topology, &owners)
 }
 
 #[derive(Debug)]
@@ -287,12 +280,7 @@ fn encode_source_less_wires(
     vertex_start: i64,
 ) -> Result<BTreeMap<VertexId, i64>, CodecError> {
     let geometry = &target.geometry;
-    let vertex_ordinals = geometry
-        .vertices
-        .iter()
-        .enumerate()
-        .map(|(ordinal, vertex)| (&vertex.id, ordinal))
-        .collect::<HashMap<_, _>>();
+    let vertex_ordinals = first_positions(geometry.vertices.iter().map(|vertex| &vertex.id));
     let edge_vertex_ids = geometry
         .edges
         .iter()
@@ -381,20 +369,11 @@ fn encode_source_less_wires(
     Ok(free_vertex_owners)
 }
 
-struct OwnerRecordStarts {
-    body: i64,
-    region: i64,
-    shell: i64,
-    wire: i64,
-    transform: i64,
-    attribute: i64,
-}
-
 fn encode_owner_records(
     records: &mut Vec<u8>,
     geometry: &cadmpeg_ir::document::Topology,
     attributes: &AttributeIndex<'_>,
-    starts: &OwnerRecordStarts,
+    starts: &NativeRecordPlan<'_>,
     wire_offsets: &[usize],
     first_faces: &HashMap<&ShellId, i64>,
 ) -> Result<(), CodecError> {
@@ -506,146 +485,6 @@ fn encode_wire_coedges(
         base += count;
     }
     Ok(owners)
-}
-
-fn encode_wire_body_smbh(
-    target: &CadIr,
-    native: &F3dNative,
-    attributes: &AttributeIndex<'_>,
-    topology: &NativeGenerationIndex<'_>,
-    owners: &ProceduralOwners<'_>,
-) -> Result<Vec<u8>, CodecError> {
-    let geometry = &target.geometry;
-    if geometry.bodies.is_empty()
-        || geometry.regions.is_empty()
-        || geometry.shells.is_empty()
-        || !geometry.faces.is_empty()
-        || !geometry.loops.is_empty()
-        || !geometry.coedges.is_empty()
-        || !geometry.surfaces.is_empty()
-        || !geometry.pcurves.is_empty()
-        || geometry.shells.iter().any(|shell| {
-            shell.wire_edges().next().is_none() && shell.free_vertices().next().is_none()
-        })
-        || geometry
-            .shells
-            .iter()
-            .flat_map(cadmpeg_ir::topology::Shell::wire_edges)
-            .zip(&geometry.edges)
-            .any(|(id, edge)| *id != edge.id)
-        || geometry
-            .shells
-            .iter()
-            .map(|shell| shell.wire_edges().count())
-            .sum::<usize>()
-            != geometry.edges.len()
-        || geometry
-            .bodies
-            .iter()
-            .any(|body| body.kind != cadmpeg_ir::topology::BodyKind::Wire)
-    {
-        return Err(CodecError::NotImplemented(
-            "source-less F3D wire generation requires face-less wire bodies with nonempty wire shells"
-                .into(),
-        ));
-    }
-    let body_start = 1i64;
-    let region_start = native_record_index(body_start, geometry.bodies.len())?;
-    let shell_start = native_record_index(region_start, geometry.regions.len())?;
-    let wire_start = native_record_index(shell_start, geometry.shells.len())?;
-    let offsets = wire_offsets(geometry);
-    let wire_count = geometry.shells.iter().map(source_less_wire_count).sum();
-    let wire_coedge_start = native_record_index(wire_start, wire_count)?;
-    let curve_start = native_record_index(wire_coedge_start, geometry.edges.len())?;
-    let edge_start = native_record_index(curve_start, geometry.curves.len())?;
-    let vertex_start = native_record_index(edge_start, geometry.edges.len())?;
-    let point_start = native_record_index(vertex_start, geometry.vertices.len())?;
-    let transform_start = native_record_index(point_start, geometry.points.len())?;
-    let transform_count = geometry
-        .bodies
-        .iter()
-        .filter(|body| body.transform.is_some())
-        .count();
-    let attribute_start = native_record_index(transform_start, transform_count)?;
-
-    let mut records = Vec::new();
-    native_ident(&mut records, "asmheader")?;
-    native_string(&mut records, "231.6.3.65535")?;
-    records.push(0x11);
-    encode_owner_records(
-        &mut records,
-        geometry,
-        attributes,
-        &OwnerRecordStarts {
-            body: body_start,
-            region: region_start,
-            shell: shell_start,
-            wire: wire_start,
-            transform: transform_start,
-            attribute: attribute_start,
-        },
-        &offsets,
-        &HashMap::new(),
-    )?;
-    let free_vertex_owners = encode_source_less_wires(
-        &mut records,
-        target,
-        topology,
-        wire_start,
-        wire_coedge_start,
-        shell_start,
-        vertex_start,
-    )?;
-    let mut wire_edge_owners = encode_wire_coedges(
-        &mut records,
-        geometry,
-        &first_positions(geometry.edges.iter().map(|edge| &edge.id)),
-        &offsets,
-        wire_start,
-        wire_coedge_start,
-        edge_start,
-    )?;
-    encode_source_less_curves(&mut records, target, topology, owners)?;
-    apply_native_edge_owners(target, topology, wire_coedge_start, &mut wire_edge_owners)?;
-    encode_source_less_edges_vertices_points(
-        &mut records,
-        target,
-        attributes,
-        topology,
-        SourceLessRecordStarts {
-            curve: curve_start,
-            edge: edge_start,
-            vertex: vertex_start,
-            point: point_start,
-            attribute: attribute_start,
-        },
-        SourceLessOwners {
-            edges: &wire_edge_owners,
-            free_vertices: &free_vertex_owners,
-        },
-    )?;
-    for body in &geometry.bodies {
-        if let Some(transform) = body.transform {
-            native_transform(&mut records, topology, body, transform)?;
-            records.push(0x11);
-        }
-    }
-    encode_source_less_attributes(
-        &mut records,
-        target,
-        attributes,
-        attribute_start,
-        AttributeOwnerStarts {
-            body: body_start,
-            surface: None,
-            edge: edge_start,
-            vertex: vertex_start,
-        },
-    )?;
-    native_history_tail(&mut records, native)?;
-    let mut bytes = native_smbh_header(target)?;
-    bytes.extend_from_slice(&records);
-    Ok(bytes)
 }
 
 /// The curves every edge of which carries a retained reversed sense. The
@@ -831,7 +670,7 @@ fn encode_source_less_curves(
     Ok(())
 }
 
-fn encode_face_topology_smbh(
+fn encode_body_records(
     target: &CadIr,
     native: &F3dNative,
     attributes: &AttributeIndex<'_>,
@@ -844,8 +683,12 @@ fn encode_face_topology_smbh(
     if geometry.bodies.is_empty()
         || geometry.regions.is_empty()
         || geometry.shells.is_empty()
-        || geometry.faces.is_empty()
         || geometry.loops.len() < geometry.faces.len()
+        || geometry.faces.is_empty()
+            && geometry
+                .shells
+                .iter()
+                .all(|shell| source_less_wire_count(shell) == 0)
     {
         return Err(CodecError::NotImplemented(
             "source-less F3D generation requires owned face topology".into(),
@@ -858,22 +701,19 @@ fn encode_face_topology_smbh(
     let plan = NativeRecordPlan::for_model(geometry)?;
     let NativeRecordPlan {
         body: body_start,
-        region: region_start,
         shell: shell_start,
         wire: wire_start,
         face: face_start,
         loop_: loop_start,
         surface: surface_start,
-        curve: curve_start,
         pcurve: pcurve_start,
         coedge: coedge_start,
         wire_coedge: wire_coedge_start,
         edge: edge_start,
         vertex: vertex_start,
-        point: point_start,
-        transform: transform_start,
         attribute: attribute_start,
-        pcurves,
+        ref pcurves,
+        ..
     } = plan;
     let offsets = wire_offsets(geometry);
     let shell_positions = first_positions(geometry.shells.iter().map(|shell| &shell.id));
@@ -903,14 +743,7 @@ fn encode_face_topology_smbh(
         &mut records,
         geometry,
         attributes,
-        &OwnerRecordStarts {
-            body: body_start,
-            region: region_start,
-            shell: shell_start,
-            wire: wire_start,
-            transform: transform_start,
-            attribute: attribute_start,
-        },
+        &plan,
         &offsets,
         &first_faces,
     )?;
@@ -1084,11 +917,11 @@ fn encode_face_topology_smbh(
 
     encode_source_less_curves(&mut records, target, topology, owners)?;
 
-    for pcurve in &pcurves {
+    for pcurve in pcurves {
         native_pcurve(&mut records, pcurve.geometry, &pcurve.form, pcurve.support)?;
         records.push(0x11);
     }
-    for pcurve in &pcurves {
+    for pcurve in pcurves {
         if let NativePcurveForm::Reference { uv_offset, .. } = pcurve.form {
             native_ref_pcurve_companion(&mut records, pcurve.geometry, uv_offset, pcurve.support)?;
             records.push(0x11);
@@ -1200,13 +1033,7 @@ fn encode_face_topology_smbh(
         target,
         attributes,
         topology,
-        SourceLessRecordStarts {
-            curve: curve_start,
-            edge: edge_start,
-            vertex: vertex_start,
-            point: point_start,
-            attribute: attribute_start,
-        },
+        &plan,
         SourceLessOwners {
             edges: &wire_edge_owners,
             free_vertices: &free_vertex_owners,
@@ -1225,10 +1052,8 @@ fn encode_face_topology_smbh(
         attribute_start,
         AttributeOwnerStarts {
             body: body_start,
-            surface: Some(SurfaceOwnerStarts {
-                face: face_start,
-                coedge: coedge_start,
-            }),
+            face: face_start,
+            coedge: coedge_start,
             edge: edge_start,
             vertex: vertex_start,
         },
@@ -1237,15 +1062,6 @@ fn encode_face_topology_smbh(
     let mut bytes = native_smbh_header(target)?;
     bytes.extend_from_slice(&records);
     Ok(bytes)
-}
-
-#[derive(Clone, Copy)]
-struct SourceLessRecordStarts {
-    curve: i64,
-    edge: i64,
-    vertex: i64,
-    point: i64,
-    attribute: i64,
 }
 
 #[derive(Clone, Copy)]
@@ -1259,39 +1075,25 @@ fn encode_source_less_edges_vertices_points(
     target: &CadIr,
     attributes: &AttributeIndex<'_>,
     topology: &NativeGenerationIndex<'_>,
-    starts: SourceLessRecordStarts,
+    starts: &NativeRecordPlan<'_>,
     owners: SourceLessOwners<'_>,
 ) -> Result<(), CodecError> {
     let SourceLessOwners {
         edges: edge_owners,
         free_vertices: free_vertex_owners,
     } = owners;
-    let SourceLessRecordStarts {
+    let NativeRecordPlan {
         curve: curve_start,
         edge: edge_start,
         vertex: vertex_start,
         point: point_start,
         attribute: attribute_start,
-    } = starts;
+        ..
+    } = *starts;
     let geometry = &target.geometry;
-    let vertex_ordinals: HashMap<_, _> = geometry
-        .vertices
-        .iter()
-        .enumerate()
-        .map(|(ordinal, vertex)| (&vertex.id, ordinal))
-        .collect();
-    let curve_ordinals: HashMap<_, _> = geometry
-        .curves
-        .iter()
-        .enumerate()
-        .map(|(ordinal, curve)| (&curve.id, ordinal))
-        .collect();
-    let point_ordinals: HashMap<_, _> = geometry
-        .points
-        .iter()
-        .enumerate()
-        .map(|(ordinal, point)| (&point.id, ordinal))
-        .collect();
+    let vertex_ordinals = first_positions(geometry.vertices.iter().map(|vertex| &vertex.id));
+    let curve_ordinals = first_positions(geometry.curves.iter().map(|curve| &curve.id));
+    let point_ordinals = first_positions(geometry.points.iter().map(|point| &point.id));
     let reversed_curves = reversed_curves(target, topology);
     let edge_positions = first_positions(geometry.edges.iter().map(|edge| &edge.id));
     let mut first_edge_uses = HashMap::new();
@@ -1322,22 +1124,17 @@ fn encode_source_less_edges_vertices_points(
                 edge.id
             )));
         };
-        let curve_ref = edge
+        let curve = edge
             .curve()
             .map(|curve_id| {
-                curve_ordinals
-                    .get(curve_id)
-                    .copied()
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "edge references missing curve {curve_id}"
-                        ))
-                    })
-                    .and_then(|ordinal| native_record_index(curve_start, ordinal))
+                curve_ordinals.get(curve_id).copied().ok_or_else(|| {
+                    CodecError::malformed(format_args!("edge references missing curve {curve_id}"))
+                })
             })
-            .transpose()?
-            .unwrap_or(-1);
-        let mut range = match edge.param_range() {
+            .transpose()?;
+        let curve_ref =
+            curve.map_or(Ok(-1), |ordinal| native_record_index(curve_start, ordinal))?;
+        let range = match edge.param_range() {
             Some(range) => range.get(),
             None if ends.start == ends.end && edge.curve().is_some() => {
                 return Err(CodecError::NotImplemented(format!(
@@ -1347,17 +1144,9 @@ fn encode_source_less_edges_vertices_points(
             }
             None => [0.0, 1.0],
         };
-        if edge.curve().is_some_and(|curve_id| {
-            curve_ordinals.get(curve_id).is_some_and(|ordinal| {
-                matches!(
-                    geometry.curves[*ordinal].geometry,
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-                )
-            })
-        }) {
-            range[0] /= LEN_TO_MM;
-            range[1] /= LEN_TO_MM;
-        }
+        let range = curve.map_or(range, |ordinal| {
+            native_edge_range(range, &geometry.curves[ordinal].geometry)
+        });
         native_ident(
             records,
             if edge.tolerance.is_some() {

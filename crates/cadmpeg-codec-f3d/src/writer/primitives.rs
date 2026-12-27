@@ -12,6 +12,7 @@ use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Sense;
 use serde::Serialize;
@@ -26,6 +27,17 @@ pub(super) fn f3d_native(
         .map(|namespace| F3dNative::load_inner(ctx, namespace))
         .transpose()
         .map_err(Into::into)
+}
+
+/// The parameter range of an edge record on `curve`: a line's parameter is a
+/// length, every other curve's parameter has no unit.
+pub(super) fn native_edge_range(range: [f64; 2], curve: &CurveGeometry) -> [f64; 2] {
+    match curve {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+            range.map(|parameter| parameter / LEN_TO_MM)
+        }
+        _ => range,
+    }
 }
 
 /// What a configuration that states no override of a feature or a parameter

@@ -10,11 +10,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::NativeToken;
 
 use crate::decode;
 use crate::loss::F3dLossCode;
-use crate::writer::primitives::f3d_native;
+use crate::writer::primitives::{f3d_native, native_edge_range};
 use crate::writer::read_written_document;
 use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_ir::report::loss::LossNote;
@@ -271,30 +272,13 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     let entity_color_edits = validate_color_edits(&bodies, &faces)?;
     let mut edge_range_edits =
         validate_edge_range_edits(&baseline.ir().geometry.edges, &target.geometry.edges)?;
-    let mut edge_curves = BTreeMap::new();
-    let mut lines = std::collections::BTreeSet::new();
-    if !edge_range_edits.is_empty() {
-        for edge in &target.geometry.edges {
-            edge_curves
-                .entry(edge.id.as_str())
-                .or_insert_with(|| edge.curve());
-        }
-        for curve in &target.geometry.curves {
-            if matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-            ) {
-                lines.insert(curve.id.as_str());
-            }
-        }
-    }
+    let records = TopologyRecords::new(&target.geometry);
     for (edge_id, range) in &mut edge_range_edits {
-        let Some(&Some(curve)) = edge_curves.get(edge_id.as_str()) else {
+        let Some(curve) = records.edges(edge_id).and_then(|edge| edge.curve()) else {
             continue;
         };
-        if lines.contains(curve.as_str()) {
-            range[0] /= LEN_TO_MM;
-            range[1] /= LEN_TO_MM;
+        if let Some(carrier) = records.curves(curve.as_str()) {
+            *range = native_edge_range(*range, &carrier.geometry);
         }
         if let Some(shift) = native_subset_shift(target, curve) {
             range[0] += shift;
