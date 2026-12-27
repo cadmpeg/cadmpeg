@@ -2458,7 +2458,7 @@ within `1e-3` mm. Other planes, other mixed seed selections, unread copy lists,
 and unequal original seed lists leave the mirror unresolved with
 `feature.pattern-unread`. A mirror-image reading of a circular fast pattern or
 of a pattern whose profile normal is outside the plane reports
-`feature.mirror-layout-assumed`. See DR-TODO.
+`feature.mirror-layout-assumed`. See DR-5495.
 
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,

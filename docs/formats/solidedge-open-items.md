@@ -899,7 +899,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save a part with a multi-seed fast mirror and a multi-seed fast pattern, then delete the sole mirrored seed in a copy (leaving an empty fast mirror if retained) and compare the carrier seed list, trailing carrier bytes, and `SolidEdge/MNKR_ATTR_CID` and `MONIKER/MONIKER_DATA_ATTRIB` face attributes.
 
-### DR-TODO. Mirror of a fast pattern about other planes
+### DR-5495. Mirror of a fast pattern about other planes
 
 **Question.** Where does a mirror of only a fast pattern place its occurrences when the mirror plane does not contain the profile normal or the circular pattern axis?
 
