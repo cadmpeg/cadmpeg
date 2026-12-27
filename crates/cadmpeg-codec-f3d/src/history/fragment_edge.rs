@@ -20,28 +20,30 @@ fn common_edge(
     candidate_boundary_edges: &[i64],
     transition_deleted_edges: &[i64],
     required_edges: Option<&[i64]>,
-    mut lane: impl FnMut(usize) -> Option<BTreeMap<i64, BTreeSet<i64>>>,
+    lane: impl FnMut(usize) -> Option<BTreeMap<i64, BTreeSet<i64>>>,
 ) -> Option<super::edge_operand_history::SideOneEdge> {
     let ordinals = side_one_ordinals(structure)?;
-    let mut common: Option<BTreeMap<i64, BTreeSet<i64>>> = None;
-    for ordinal in ordinals {
-        let edges = lane(ordinal)?;
-        match &mut common {
-            Some(common) => common.retain(|edge, supports| {
-                if let Some(faces) = edges.get(edge) {
-                    supports.extend(faces);
-                    true
-                } else {
-                    false
-                }
-            }),
-            None => common = Some(edges),
-        }
-    }
-    let common: Vec<i64> = common?
+    let lanes = ordinals
         .into_iter()
-        .filter_map(|(edge, supports)| (supports.len() >= 2).then_some(edge))
+        .map(lane)
+        .collect::<Option<Vec<BTreeMap<i64, BTreeSet<i64>>>>>()?;
+    let common = crate::design::edge_resolve::shared_edge::common_edges(
+        lanes
+            .iter()
+            .map(|edges| Some(edges.keys().copied().collect::<Vec<_>>())),
+    )?;
+    let common: Vec<i64> = common
+        .into_iter()
         .filter(|edge| required_edges.is_none_or(|required| required.contains(edge)))
+        .filter(|edge| {
+            let mut supports = BTreeSet::new();
+            for edges in &lanes {
+                if let Some(faces) = edges.get(edge) {
+                    supports.extend(faces.iter().copied());
+                }
+            }
+            supports.len() >= 2
+        })
         .collect();
     if required_edges.is_some() && common.len() != 1 {
         return None;
