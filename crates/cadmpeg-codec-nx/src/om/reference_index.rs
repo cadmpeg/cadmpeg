@@ -271,11 +271,11 @@ pub(super) fn located_tokens<const N: usize>(
     })
 }
 
-pub(super) fn token_offsets<'a, T>(
-    items: &'a [T],
+pub(super) fn token_offsets<T>(
+    items: &[T],
     start: u64,
     width: fn(&T) -> usize,
-) -> impl Iterator<Item = u64> + Clone + 'a {
+) -> impl Iterator<Item = u64> + Clone + '_ {
     let mut at = start;
     items.iter().map(move |item| {
         let offset = at;
@@ -315,30 +315,16 @@ impl TokenFieldNames for ObjectIdNames {
 }
 
 pub(crate) trait WireToken: Sized + Copy {
-    fn value(self) -> u32;
-    fn raw(&self) -> &[u8];
     fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str>;
 }
 
 impl WireToken for FeatureReferenceToken {
-    fn value(self) -> u32 {
-        Self::value(self)
-    }
-    fn raw(&self) -> &[u8] {
-        Self::raw(self)
-    }
     fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         Self::from_wire(value, raw)
     }
 }
 
 impl WireToken for super::compact::CompactIndexAtom {
-    fn value(self) -> u32 {
-        Self::value(self)
-    }
-    fn raw(&self) -> &[u8] {
-        Self::raw(self)
-    }
     fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
         Self::from_wire(value, raw)
     }

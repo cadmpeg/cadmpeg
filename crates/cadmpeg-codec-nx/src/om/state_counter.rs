@@ -237,8 +237,8 @@ mod tests {
                     row.offset(),
                     u8::from(row.kind()),
                     row.object().value(),
-                    u16::from(row.introduced()),
-                    u16::from(row.modified()),
+                    row.introduced(),
+                    row.modified(),
                 )
             })
             .collect::<Vec<_>>();
