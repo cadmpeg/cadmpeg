@@ -14,6 +14,7 @@ use super::ids::ProcessParameterId;
 use super::selection::OccurrencePath;
 use crate::design::ids::ParameterId;
 use crate::design::options::Hand;
+use crate::design::parameter::ParameterValue;
 use crate::design::units::{PositiveArea, Quantity, ValueKind};
 use crate::ids::ProductDefinitionId;
 use crate::scalar::{
@@ -62,6 +63,26 @@ impl<T, P> Dimension<T, P> {
             Self::Literal(literal) => Self::Literal(value(literal)),
             Self::Parameter(parameter) => Self::Negated(parameter),
             Self::Negated(parameter) => Self::Parameter(parameter),
+        }
+    }
+}
+
+impl<P> Dimension<bool, P> {
+    /// The state that the flag has: a literal, or the Boolean that `value`
+    /// gives for the bound parameter. `None` where the parameter has no
+    /// Boolean value.
+    #[must_use]
+    pub fn state<'v>(&self, value: impl FnOnce(&P) -> Option<&'v ParameterValue>) -> Option<bool> {
+        let (parameter, negated) = match self {
+            Self::Literal(state) => return Some(*state),
+            Self::Parameter(parameter) => (parameter, false),
+            Self::Negated(parameter) => (parameter, true),
+        };
+        match value(parameter)? {
+            ParameterValue::Boolean(state) => Some(*state != negated),
+            ParameterValue::Number(_) | ParameterValue::Integer(_) | ParameterValue::Text(_) => {
+                None
+            }
         }
     }
 }
