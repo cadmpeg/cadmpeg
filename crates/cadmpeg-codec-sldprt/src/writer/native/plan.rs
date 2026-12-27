@@ -49,7 +49,7 @@ use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
 use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::write_prepare::GENERATED_NAME;
+use crate::writer::write_prepare::GENERATED_NAME;
 
 mod sketch;
 #[cfg(test)]
@@ -470,10 +470,7 @@ fn steps<'a>(
             ordered(root),
             Step {
                 feature,
-                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature {
-                    suppressed: None,
-                    definition: None,
-                }),
+                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature::new()),
                 unordered: main != Some(root.id())
                     || about.iter().any(|(container, _)| {
                         matches!(container, Container::Unordered { members, .. } if members.len() > 1)

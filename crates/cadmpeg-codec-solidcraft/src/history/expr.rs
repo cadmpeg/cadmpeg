@@ -625,10 +625,9 @@ impl Parser<'_> {
                                 && parameter.matches(value.kind)
                                 && value.v.is_finite())
                             .then(|| {
-                                Box::new(Node::Reference(ParameterRef {
-                                    target: RefTarget::Parameter(make::parameter_id(&name)),
-                                    through: None,
-                                }))
+                                Box::new(Node::Reference(ParameterRef::new(RefTarget::Parameter(
+                                    make::parameter_id(&name),
+                                ))))
                             });
                             Some(Parsed { value, node })
                         }

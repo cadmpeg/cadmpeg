@@ -720,11 +720,8 @@ pub(crate) fn project_with_states(
                 }
                 let current = (!bodiless || (retain_member_scopes && !prefix.is_empty()))
                     .then(|| CurrentState {
-                        at,
                         bodies: bodies.into_iter().collect(),
-                        poses: BTreeMap::new(),
-                        status: EvaluationStatus::Current,
-                        native_ref: None,
+                        ..CurrentState::new(at, EvaluationStatus::Current)
                     })
                     .into_iter()
                     .collect();

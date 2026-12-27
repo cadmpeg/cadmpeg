@@ -130,11 +130,9 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
         }),
         offset: 10,
     };
-    let nurbs = crate::decode::with_service_context(|ctx| {
-        saved_spline_nurbs(ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new())
-    })
-    .expect("test spline allocation")
-    .expect("clamped interpolation spline");
+    let nurbs = crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &spline))
+        .expect("test spline allocation")
+        .expect("clamped interpolation spline");
     let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
     for (parameter, expected) in [(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)] {
         let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(admission, &nurbs, parameter)
@@ -152,10 +150,10 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(matches!(
         crate::decode::with_service_context(
             |ctx| saved_spline_sketch_geometry(
-                ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new()
+                ctx, &spline
             )
         ) .expect("test spline allocation"),
-        Some(SectionGeometry::Nurbs { curve }) if curve.degree() == 3
+        Ok(SectionGeometry::Nurbs { curve }) if curve.degree() == 3
     ));
     let definition = crate::feature::definitions::FeatureDefinition {
         identity: crate::feature::definitions::DefinitionIdentity::Parsed {
@@ -213,8 +211,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert_eq!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &definition,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &definition
         ))
         .expect("test spline allocation"),
         BTreeSet::from([42])
@@ -223,22 +220,14 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     let mut incomplete = spline;
     incomplete.declared_point_count = Some(4);
     assert!(
-        crate::decode::with_service_context(|ctx| saved_spline_nurbs(
-            ctx,
-            &incomplete,
-            &mut crate::lane_refusal::LaneRefusals::new()
-        ))
-        .expect("test spline allocation")
-        .is_none()
+        crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &incomplete))
+            .expect("test spline allocation")
+            .is_err()
     );
     assert!(
-        crate::decode::with_service_context(|ctx| saved_spline_sketch_geometry(
-            ctx,
-            &incomplete,
-            &mut crate::lane_refusal::LaneRefusals::new()
-        ))
-        .expect("test spline allocation")
-        .is_none()
+        crate::decode::with_service_context(|ctx| saved_spline_sketch_geometry(ctx, &incomplete))
+            .expect("test spline allocation")
+            .is_err()
     );
 
     let mut duplicate_saved_id = definition.clone();
@@ -253,8 +242,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &duplicate_saved_id,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &duplicate_saved_id
         ))
         .expect("test spline allocation")
         .is_empty()
@@ -286,8 +274,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &ambiguous_external_id,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &ambiguous_external_id
         ))
         .expect("test spline allocation")
         .is_empty()
@@ -303,8 +290,7 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
     assert_eq!(
         crate::decode::with_service_context(|ctx| materialized_saved_section_external_ids(
             ctx,
-            &incomplete_segment_table,
-            &mut crate::lane_refusal::LaneRefusals::new()
+            &incomplete_segment_table
         ))
         .expect("test spline allocation"),
         BTreeSet::from([42])
@@ -329,11 +315,9 @@ fn a_long_saved_spline_interpolates_its_points() {
         }),
         offset: 10,
     };
-    let nurbs = crate::decode::with_service_context(|ctx| {
-        saved_spline_nurbs(ctx, &spline, &mut crate::lane_refusal::LaneRefusals::new())
-    })
-    .expect("test spline allocation")
-    .expect("clamped interpolation spline");
+    let nurbs = crate::decode::with_service_context(|ctx| saved_spline_nurbs(ctx, &spline))
+        .expect("test spline allocation")
+        .expect("clamped interpolation spline");
     for parameter in [0.0, 0.5, 549.0, 1098.75, 1099.0] {
         let point = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,

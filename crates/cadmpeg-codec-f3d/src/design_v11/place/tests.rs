@@ -117,20 +117,8 @@ fn a_transfer_joins_its_carrier_independently_of_creation_order() {
         source_settings: NativeOptions::new(),
     };
     let feature = |id, operation, reference| Feature {
-        unstated: None,
-        id,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: cadmpeg_ir::native::native_record_id(reference),
+        ..Feature::new(id, FeatureDefinition::new(operation))
     };
     let initial = vec![
         feature(
@@ -671,29 +659,14 @@ fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
     let named = |label: Option<&str>, stored: Option<&str>| {
         let insert = scope(DesignFeatureKind::ComponentInsert);
         let mut feature = Feature {
-            unstated: None,
-            id: FeatureId::mint("f3d:model:feature#insert").unwrap(),
             name: Some("Component Insert1".to_owned()),
-            suppressed: None,
-            definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                operation: FeatureOperation::Place(Box::new(Place {
-                    occurrence: occurrence("a"),
-                    placement: None,
-                    scale: None,
-                    base: None,
-                    constraints: Vec::new(),
-                    packaged: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                })),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(insert.id.clone()),
+            ..Feature::new(
+                FeatureId::mint("f3d:model:feature#insert").unwrap(),
+                cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Place(
+                    Box::new(Place::new(occurrence("a"))),
+                )),
+            )
         };
         let mut definition = ProductDefinition::new(
             ProductDefinitionId::mint("f3d:model:product-definition#wheel").unwrap(),

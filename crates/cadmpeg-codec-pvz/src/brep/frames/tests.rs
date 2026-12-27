@@ -3,11 +3,12 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::geometry::{CurveGeometry as IrCurve, SurfaceGeometry as IrSurface};
+use cadmpeg_ir::math::array::{distance, scale};
 
 use super::{
     analytic_chart, bspline_chart, edge_curve, pcurve, CarrierRefusal, UvMap, MILLIMETRES_PER_METRE,
 };
-use crate::brep::eval::{curve_interval, curve_point, distance, scale, surface_point};
+use crate::brep::eval::{curve_interval, curve_point, surface_point};
 use crate::brep::model::{
     BsplineCurve, BsplineSurface, Conic, CurveGeometry, SurfaceGeometry, Torus,
 };
@@ -161,6 +162,19 @@ fn frames_that_break_their_conditions_are_refused() {
         minor_sin: [0.0, -1.0, 0.0],
     });
     assert!(analytic_chart(&flat_torus).is_err());
+    let tilted_torus = SurfaceGeometry::Torus(Torus {
+        origin: [0.0; 3],
+        major_cos: [0.05, 0.0, 0.0],
+        major_sin: [0.0, 0.04, 0.03],
+        axis: [0.0, 0.0, 1.0],
+        minor_cos: [0.01, 0.0, 0.0],
+        minor_axial: [0.0, 0.0, 0.01],
+        minor_sin: [0.0, -1.0, 0.0],
+    });
+    assert!(matches!(
+        analytic_chart(&tilted_torus),
+        Err(CarrierRefusal::Frame(_))
+    ));
 }
 
 fn assert_curve_matches(native: &CurveGeometry<3>) {

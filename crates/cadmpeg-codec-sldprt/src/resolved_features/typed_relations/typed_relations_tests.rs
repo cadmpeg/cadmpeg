@@ -1,6 +1,6 @@
 //! Tests for the `typed_relations` module.
 
-use super::typed_marker_relation_definition;
+use super::{typed_marker_relation_definition, MarkerLoci};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
 use cadmpeg_test_support::ids::mint;
@@ -162,7 +162,13 @@ fn binary_curve_relation_does_not_replace_point_handles_by_incident_curves() {
             (second.id(), &second),
         ]);
         let Some(SketchConstraintDefinitionInput::Native { operands, .. }) =
-            typed_marker_relation_definition(&context, &relation, &markers, &loci).unwrap()
+            typed_marker_relation_definition(
+                &context,
+                &relation,
+                &markers,
+                &MarkerLoci::new(loci.clone(), &markers),
+            )
+            .unwrap()
         else {
             panic!("point operands remain native");
         };
@@ -178,9 +184,12 @@ fn binary_curve_relation_does_not_replace_point_handles_by_incident_curves() {
         (first.id(), &first),
         (second.id(), &second),
     ]);
-    assert!(
-        matches!(typed_marker_relation_definition(&context, &relation, &markers, &loci).unwrap(),
+    assert!(matches!(typed_marker_relation_definition(
+            &context,
+            &relation,
+            &markers,
+            &MarkerLoci::new(loci.clone(), &markers),
+        ).unwrap(),
         Some(SketchConstraintDefinitionInput::Tangent { first, second })
-            if first == first_curve && second == second_curve)
-    );
+            if first == first_curve && second == second_curve));
 }

@@ -231,11 +231,8 @@ impl AssemblyPlan {
             let only_hides = |nested: &NestedOverride| {
                 *nested
                     == NestedOverride {
-                        path: nested.path.clone(),
-                        transform: None,
-                        suppressed: None,
                         visible: Some(false),
-                        representation: None,
+                        ..NestedOverride::new(nested.path.clone())
                     }
             };
             if occurrence.suppressed == Some(true) || !occurrence.overrides.iter().all(only_hides) {

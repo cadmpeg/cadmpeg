@@ -5,6 +5,7 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::SpanBasis;
+use cadmpeg_ir::math::array::{add, distance, norm, scale, sub};
 use cadmpeg_ir::math::minimum;
 
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
@@ -14,30 +15,6 @@ const NEAREST_REFINEMENT_STEPS: u32 = 24;
 /// Most curve evaluations of one [`nearest_distance`] search, which refines at
 /// both ends of a closed curve.
 pub(crate) const NEAREST_POINT_WORK: u32 = NEAREST_SAMPLES + 1 + 2 * (2 + NEAREST_REFINEMENT_STEPS);
-
-pub(crate) fn add<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
-    std::array::from_fn(|index| a[index] + b[index])
-}
-
-pub(crate) fn sub<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
-    std::array::from_fn(|index| a[index] - b[index])
-}
-
-pub(crate) fn scale<const N: usize>(a: [f64; N], s: f64) -> [f64; N] {
-    a.map(|value| value * s)
-}
-
-pub(crate) fn dot<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
-pub(crate) fn norm<const N: usize>(a: [f64; N]) -> f64 {
-    dot(a, a).sqrt()
-}
-
-pub(crate) fn distance<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
-    norm(sub(a, b))
-}
 
 fn combine(terms: &[(f64, Vec3)]) -> Vec3 {
     terms.iter().fold([0.0; 3], |sum, (weight, vector)| {

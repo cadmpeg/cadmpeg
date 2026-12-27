@@ -5,8 +5,24 @@ use super::{has_base_layout, has_mesh_body_layout, PrimaryEnd, PrimaryRecord, Pr
 use crate::records::{BaseVersion, DataType, SchemaField, SchemaPlan};
 use cadmpeg_core::decode::View;
 use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use crate::records::fields::NULL_REAL;
+
+#[derive(Debug)]
+pub(crate) struct FieldLayout {
+    pub(crate) count: Option<u32>,
+    pub(crate) identity_width: usize,
+    pub(crate) widths: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WrittenNode {
+    pub(crate) xmt: u32,
+    pub(crate) kind: u16,
+    pub(crate) end: usize,
+    pub(crate) layout: Arc<OnceLock<FieldLayout>>,
+}
 
 /// One framed node of a node sequence, with its fields addressed by name.
 #[derive(Debug, Clone, Copy)]
@@ -19,11 +35,10 @@ pub struct Node<'r> {
 impl<'a> PrimaryRecords<'a> {
     pub(crate) fn replay(
         stream: &'a [u8],
-        expected: &[crate::deltas::replay::WrittenNode],
+        expected: &[WrittenNode],
         plans: &std::collections::BTreeMap<u16, SchemaPlan>,
     ) -> Option<Self> {
         use super::{HeaderRead, Sequence, Step};
-        use crate::deltas::replay::FieldLayout;
         let HeaderRead::Framed(header, start) = super::header(stream, Sequence::Transmit) else {
             return None;
         };
@@ -237,8 +252,8 @@ impl<'r> Node<'r> {
         self.record.range.clone()
     }
 
-    pub(crate) fn field_layout(&self) -> crate::deltas::replay::FieldLayout {
-        crate::deltas::replay::FieldLayout {
+    pub(crate) fn field_layout(&self) -> FieldLayout {
+        FieldLayout {
             count: self.record.variable_length,
             identity_width: self
                 .record

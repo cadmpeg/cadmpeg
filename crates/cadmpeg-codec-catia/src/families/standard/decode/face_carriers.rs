@@ -247,11 +247,9 @@ mod tests {
             FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertex_id.clone(), point_id));
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
             face: face_id.clone(),
@@ -260,16 +258,13 @@ mod tests {
                 pcurves: Vec::new(),
             },
         });
-        ir.geometry.faces.push(Face {
-            id: face_id,
-            shell: ShellId::mint("catia:test:shell#pole").expect("shell id"),
-            surface: SurfaceId::mint("catia:test:surface#pole").expect("surface id"),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![loop_id]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            face_id,
+            ShellId::mint("catia:test:shell#pole").expect("shell id"),
+            SurfaceId::mint("catia:test:surface#pole").expect("surface id"),
+            Sense::Forward,
+            FaceLoops::unspecified(vec![loop_id]),
+        ));
         let witnesses = |ir: &CadIr| {
             crate::test_support::with_service_context(|ctx| {
                 boundary_witnesses(ctx, ir, &Places::new(ir), &ir.geometry.faces[0])

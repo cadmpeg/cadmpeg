@@ -9,10 +9,11 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use super::operand::{Links, ReadEdges, ReadFaces, ReadSelection};
 use super::{
     axis_reference, bool_property, bool_selector, enumeration_selector, nonempty_link,
-    plane_reference, property, scalar_named, scalar_value, DesignReferenceGraph, PropertyRecord,
+    plane_reference, scalar_named, scalar_value, DesignReferenceGraph, PropertyRecord,
     MAX_SKETCH_RECORDS,
 };
 use crate::layout::fillet_edge_item;
+use crate::native::property;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadFillet {

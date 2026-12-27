@@ -1408,16 +1408,17 @@ fn current_base(
     };
     ctx.charge_entities(1, "project F3D current stored feature state")?;
     out.push(Evaluation {
-        id: evaluation_id(stream, *record)?,
-        scope: scope.definition.clone(),
         configuration: configuration.cloned(),
-        of: Evaluated::State(scope.at.clone()),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(scope.at.clone()),
             delta: StateDelta::default(),
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation_id(stream, *record)?,
+            scope.definition.clone(),
+            Evaluated::State(scope.at.clone()),
+            EvaluationStatus::Current,
+        )
     });
     Ok(())
 }
@@ -6187,16 +6188,18 @@ impl<'r> Reader<'r, '_> {
             for (stated, native_ref) in forwarded.chain([(entry, entry_native_ref)]) {
                 let id = evaluation_id(stated.stream, stated.record)?;
                 out.push(Evaluation {
-                    id: id.clone(),
-                    scope: scope.definition.clone(),
                     configuration: configuration.cloned(),
-                    of: Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
-                    status: EvaluationStatus::Current,
                     content: Some(StateContent {
-                        base: bases.link(id)?,
+                        base: bases.link(id.clone())?,
                         delta: std::mem::take(&mut delta),
                     }),
                     native_ref,
+                    ..Evaluation::new(
+                        id,
+                        scope.definition.clone(),
+                        Evaluated::State(Position::After(Member::Feature(stated.feature.clone()))),
+                        EvaluationStatus::Current,
+                    )
                 });
             }
             for (key, body) in marking {

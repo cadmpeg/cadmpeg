@@ -59,22 +59,10 @@ fn fillet_chain(stations: &[f64], curve: &Value, parts: &[[f64; 2]]) -> Feature 
         "source_settings": {}
     }}))
     .unwrap();
-    Feature {
-        unstated: None,
-        id: mint::<FeatureId>("sldprt:model:feature#fillet"),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    Feature::new(
+        mint::<FeatureId>("sldprt:model:feature#fillet"),
+        FeatureDefinition::new(operation),
+    )
 }
 
 fn line() -> Value {

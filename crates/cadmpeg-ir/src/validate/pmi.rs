@@ -202,9 +202,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                     crate::rule!("pmi.unresolved-pmi-target", "{}", "unresolved PMI target"),
                 );
             }
-            if matches!(target.entity, PmiTarget::Annotation { .. })
-                && (target.path.is_some() || target.state.is_some())
-            {
+            if matches!(target.entity, PmiTarget::Annotation { .. }) && target.current().is_none() {
                 error(
                     findings,
                     annotation.id.as_str(),
@@ -215,7 +213,7 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 );
             }
             if let PmiTarget::ViewElement { view, element } = &target.entity {
-                if target.path.is_some() || target.state.is_some() {
+                if target.current().is_none() {
                     error(
                         findings,
                         annotation.id.as_str(),

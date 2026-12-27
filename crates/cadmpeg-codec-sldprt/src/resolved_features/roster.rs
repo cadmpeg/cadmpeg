@@ -9,15 +9,13 @@ use cadmpeg_ir::design::sketch_measure::Straight;
 use cadmpeg_ir::design::stated_relation::Place;
 use cadmpeg_ir::math::Point2;
 
-use super::grid::quantize;
+use super::grid::{quantize, QUANTUM};
 use super::measure;
 use super::relation_loci::find_profile_entity;
 use super::transforms::sketch_entity_locus_points;
 use super::typed_relations::sketch_entity_contains_point;
 use crate::design_read::sketches::SketchEntity;
 use crate::sole::{only_match, only_pair};
-
-const POINT_QUANTUM: f64 = 1.0e-8;
 
 pub(super) type PointAt<'a> = (Place<'a, SketchEntityId>, Point2);
 
@@ -51,19 +49,13 @@ impl<'a> SketchRelationEntities<'a> {
             .entities()
             .flat_map(|entity| {
                 let points = sketch_entity_locus_points(entity).into_iter().flatten();
-                points.map(|(point, role)| {
-                    (quantize(point, POINT_QUANTUM), (entity.id(), role), point)
-                })
+                points.map(|(point, role)| ((entity.id(), role), point))
             })
             .collect::<Vec<_>>();
-        points.sort_by(|(cell, place, _), (other, other_place, _)| {
-            cell.cmp(other).then_with(|| place.cmp(other_place))
-        });
-        points.dedup_by_key(|(cell, ..)| *cell);
+        points.sort_unstable_by_key(|(place, _)| *place);
+        merge_coincident(&mut points);
+        points.sort_by_key(|(_, point)| quantize(*point, QUANTUM));
         points
-            .into_iter()
-            .map(|(_, place, point)| (place, point))
-            .collect()
     }
 
     pub(super) fn lines(self, on: Option<Point2>) -> Vec<LineAt<'a>> {
@@ -77,9 +69,20 @@ impl<'a> SketchRelationEntities<'a> {
     }
 }
 
+/// Keeps the first of the points at one place. Points in touching cells are at
+/// one place, so a place does not end at a cell border.
 pub(super) fn merge_coincident(points: &mut Vec<PointAt<'_>>) {
-    let mut seen = HashSet::new();
-    points.retain(|(_, point)| seen.insert(quantize(*point, POINT_QUANTUM)));
+    let cells = points.iter().map(|(_, point)| quantize(*point, QUANTUM));
+    let mut free = cells.collect::<HashSet<_>>();
+    points.retain(|(_, point)| {
+        let cell = quantize(*point, QUANTUM);
+        let first = free.remove(&cell);
+        let mut place = if first { vec![cell] } else { Vec::new() };
+        while let Some(cell) = place.pop() {
+            place.extend(cell.near().filter(|near| free.remove(near)));
+        }
+        first
+    });
 }
 
 pub(super) fn known_operands<'k, T, F: Copy>(

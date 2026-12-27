@@ -97,9 +97,8 @@ fn cylinder_with_pcurves() -> CadIr {
             .find(|coedge| coedge.id.as_str() == format!("test:model:coedge#{key}"))
             .expect("a coedge");
         coedge.pcurves.push(PcurveUse {
-            pcurve: id.clone(),
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new(range).expect("a range")),
+            ..PcurveUse::new(id.clone())
         });
         ir.geometry.pcurves.push(Pcurve {
             id,
@@ -249,28 +248,27 @@ fn cacheless_procedural_surfaces_place_directly_and_preserve_points() {
     for transform in transforms {
         let mut ir = unit_cube().expect("unit cube");
         let dir_id = CurveId::mint("test:proc:curve#directrix").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: dir_id.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+        ir.geometry.curves.push(Curve::new(
+            dir_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
                 FinitePoint3::new(Point3::new(1.0, 2.0, 0.0)).unwrap(),
                 UnitVector3::X_AXIS,
             ))),
-        });
+        ));
         let base_plane_id = SurfaceId::mint("test:proc:surface#base-plane").unwrap();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: base_plane_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            )),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                base_plane_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                )),
+            ));
 
         let defs = [
             (

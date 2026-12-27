@@ -99,6 +99,9 @@ enum Property {
 struct Schema {
     base: Option<String>,
     properties: BTreeMap<String, Property>,
+    /// The element type and identifier of each property whose type has no
+    /// value layout here.
+    unsupported: Vec<String>,
 }
 
 /// Parsed Protein schemas with inherited properties resolved once per schema.
@@ -171,6 +174,28 @@ impl SchemaCatalog {
         }
         let xml = open(&entry.name)?;
         parse_schema_document(ctx, &entry.name, xml.as_ref(), &mut self.schemas)
+    }
+
+    /// Names, in the error of a record of schema `name`, the properties of its
+    /// inheritance closure that have no value layout here. The closure must
+    /// have resolved.
+    fn name_unsupported(&self, name: &str, error: CodecError) -> CodecError {
+        if matches!(error, CodecError::ResourceLimit(_)) {
+            return error;
+        }
+        let closure = std::iter::successors(self.schemas.get(name), |schema| {
+            self.schemas.get(schema.base.as_deref()?)
+        });
+        let unsupported: Vec<&str> = closure
+            .flat_map(|schema| schema.unsupported.iter().map(String::as_str))
+            .collect();
+        if unsupported.is_empty() {
+            return error;
+        }
+        CodecError::malformed(format_args!(
+            "{error}; the schema declares properties of unsupported types: {}",
+            unsupported.join(", ")
+        ))
     }
 
     fn properties_for(
@@ -378,10 +403,13 @@ fn parse_schema_document(
         {
             continue;
         }
-        let Some(property) = schema_property(node) else {
+        let Some(id) = node.attribute("id") else {
             continue;
         };
-        let Some(id) = node.attribute("id") else {
+        let Some(property) = schema_property(node) else {
+            schema
+                .unsupported
+                .push(format!("{} {id}", node.tag_name().name()));
             continue;
         };
         if schema.properties.contains_key(id) {
@@ -476,6 +504,28 @@ fn decode_record_with_selection(
         return Ok(None);
     };
     let properties = catalog.properties_for(ctx, &schema)?;
+    let properties = read_properties(record, at, (&schema, &guid), properties, serializes)
+        .map_err(|error| catalog.name_unsupported(&schema, error))?;
+    Ok(Some(DecodedRecord {
+        ordinal,
+        logical_offset,
+        schema,
+        guid,
+        base,
+        asset_lib_id,
+        properties,
+    }))
+}
+
+/// Reads the value block of a record, which starts at `at` and ends with the
+/// record.
+fn read_properties(
+    record: &[u8],
+    mut at: usize,
+    (schema, guid): (&str, &str),
+    properties: &BTreeMap<String, Property>,
+    serializes: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<String, DecodedProperty>, CodecError> {
     let mut values = BTreeMap::new();
     for (id, property) in properties {
         if !serializes(id) {
@@ -562,15 +612,7 @@ fn decode_record_with_selection(
             record.len()
         )));
     }
-    Ok(Some(DecodedRecord {
-        ordinal,
-        logical_offset,
-        schema,
-        guid,
-        base,
-        asset_lib_id,
-        properties: values,
-    }))
+    Ok(values)
 }
 
 fn instance_property_serializes(id: &str) -> bool {
@@ -897,6 +939,32 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_record_names_the_unsupported_properties_of_its_schema() {
+        let protein = schema_archive(&[
+            (
+                "Schemas/BaseSchema.xml",
+                r#"<Schema><UID val="Base"/><Matrix id="a_frame"/></Schema>"#,
+            ),
+            (
+                "Schemas/ChildSchema.xml",
+                r#"<Schema><UID val="Child"/><Base val="Base"/><String id="b_name"/></Schema>"#,
+            ),
+        ]);
+        let record = |values: &[&str]| {
+            let mut record = Vec::new();
+            for value in ["Child", "guid", "base", ""].iter().chain(values) {
+                push_lp(&mut record, value);
+            }
+            record
+        };
+        let stream = paged_stream(&[&record(&["name"]), &record(&["frame", "name"])]);
+        let outcome = decode_fixture(&protein, &stream).expect("the fixture decodes");
+        assert_eq!(outcome.records.len(), 1);
+        assert_eq!(outcome.rejected.len(), 1);
+        assert!(outcome.rejected[0].detail.contains("Matrix a_frame"));
+    }
+
+    #[test]
     fn schema_archive_size_ceiling_is_unsupported() {
         let mut bytes = schema_archive(&[(
             "Schemas/SimpleSchema.xml",
@@ -974,8 +1042,8 @@ mod tests {
                 (
                     "Wide".into(),
                     super::Schema {
-                        base: None,
                         properties: wide,
+                        ..super::Schema::default()
                     },
                 ),
                 (

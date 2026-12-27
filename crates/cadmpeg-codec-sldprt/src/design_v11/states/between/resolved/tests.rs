@@ -2,7 +2,7 @@
 
 use cadmpeg_test_support::design::bare_feature;
 use cadmpeg_test_support::ids::mint;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
@@ -100,8 +100,8 @@ fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentit
             continue;
         };
         let entry = NameEntry {
-            name: None,
             native: Some(native(&lists.concat())),
+            ..NameEntry::new()
         };
         names.insert(EntityRef::Face(face.id.clone()), entry);
         identities.extend(lists.iter().map(|values| NativeIdentity {
@@ -109,7 +109,13 @@ fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentit
             values: values.clone(),
         }));
     }
-    (HeldState { records, names }, identities)
+    (
+        HeldState {
+            names,
+            ..HeldState::new(records)
+        },
+        identities,
+    )
 }
 
 const FACES: [(&str, u32); 6] = [
@@ -702,13 +708,14 @@ fn a_suppressed_feature_and_the_feature_after_it_resolve_in_the_same_state() {
 fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let a = feature("a", dome(&[1]));
     let stored = |configuration: Option<&ConfigurationId>, content| Evaluation {
-        id: mint::<EvaluationId>("sldprt:model:evaluation#stored"),
-        scope: mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         configuration: configuration.cloned(),
-        of: after(&a),
-        status: EvaluationStatus::Current,
         content,
-        native_ref: None,
+        ..Evaluation::new(
+            mint::<EvaluationId>("sldprt:model:evaluation#stored"),
+            mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
+            after(&a),
+            EvaluationStatus::Current,
+        )
     };
     let content = || {
         Some(StateContent {
@@ -747,11 +754,7 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let settled = |at: &Feature| {
         let regions = super::super::Regions {
             feature: b.clone(),
-            picks: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
+            picks: Selection::new(Anchor::Input, Picks::Unread),
             at: after(at),
         };
         let starts = super::super::HoleStartCarriers {
@@ -799,15 +802,7 @@ fn configuration_state(
     state: &HeldState,
 ) -> Evaluation {
     Evaluation {
-        id: EvaluationId::mint(format!(
-            "sldprt:model:evaluation#{}",
-            configuration.as_str().rsplit('#').next().unwrap()
-        ))
-        .unwrap(),
-        scope: mint::<ProductDefinitionId>("test:model:product-definition#document"),
         configuration: Some(configuration.clone()),
-        of: after(feature),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -816,7 +811,16 @@ fn configuration_state(
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint(format!(
+                "sldprt:model:evaluation#{}",
+                configuration.as_str().rsplit('#').next().unwrap()
+            ))
+            .unwrap(),
+            mint::<ProductDefinitionId>("test:model:product-definition#document"),
+            after(feature),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -919,7 +923,7 @@ fn shared_configuration_states_keep_the_active_blend_witness() {
                     EntityRef::Edge(edge.id.clone()),
                     NameEntry {
                         name: Some(name.clone()),
-                        native: None,
+                        ..NameEntry::new()
                     },
                 );
             }
@@ -1017,26 +1021,18 @@ fn assert_clean_settlement(
     let scope = &mut ir.design.scopes[0];
     scope.active_configuration = Some(active.clone());
     scope.current.push(CurrentState {
-        at: Position::After(Member::Feature(features[1].id.clone())),
         bodies,
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(
+            Position::After(Member::Feature(features[1].id.clone())),
+            EvaluationStatus::Current,
+        )
     });
     for configuration in [active, other] {
-        ir.design.configurations.push(DesignConfiguration {
-            id: configuration.clone(),
-            scope: scope.definition.clone(),
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::default(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
+        ir.design.configurations.push(DesignConfiguration::new(
+            configuration.clone(),
+            scope.definition.clone(),
+            Overrides::default(),
+        ));
     }
     for (configuration, state) in [(active, state), (other, inactive)] {
         let mut evaluation = configuration_state(configuration, &features[0], state);

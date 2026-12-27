@@ -324,11 +324,7 @@ pub(crate) fn solid(
             FinitePoint3::new(Point3::from(position)).unwrap(),
             None,
         ));
-        vertices.push(Vertex {
-            id: id.clone(),
-            point,
-            tolerance: None,
-        });
+        vertices.push(Vertex::new(id.clone(), point));
         id
     };
     let geometries = lines
@@ -361,17 +357,13 @@ pub(crate) fn solid(
         .collect::<Vec<_>>();
     for (index, (ends, geometry)) in geometries.into_iter().enumerate() {
         let curve = CurveId::mint(format!("test:solid:curve#{index}")).unwrap();
-        curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        });
+        curves.push(Curve::new(curve.clone(), CurveGeometry::Solved(geometry)));
         edges.push(Edge {
-            id: EdgeId::mint(format!("test:solid:edge#{index}")).unwrap(),
-            carrier: EdgeCarrier::unbounded(Some(curve)),
             ends,
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint(format!("test:solid:edge#{index}")).unwrap(),
+                EdgeCarrier::unbounded(Some(curve)),
+            )
         });
     }
     SolidEdges::new(&edges, &vertices, &points, &curves)

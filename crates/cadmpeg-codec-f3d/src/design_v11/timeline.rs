@@ -365,7 +365,10 @@ fn folders(
         }
         let name = (!group.label.trim().is_empty() && !group.label.chars().any(char::is_control))
             .then(|| group.label.clone());
-        runs.push(Folder { name, first, last });
+        runs.push(Folder {
+            name,
+            ..Folder::new(first, last)
+        });
     }
     runs.sort_by_key(|folder| (folder.first, std::cmp::Reverse(folder.last)));
     let mut folders = Vec::<Folder>::with_capacity(runs.len());
@@ -507,15 +510,10 @@ fn resolved_item(stored: &Stored<'_>) -> Feature {
 
 pub(super) fn stated_item(stored: &Stored<'_>, operation: FeatureOperation) -> Feature {
     Feature {
-        unstated: None,
-        id: stored.id.clone(),
         name: Some(stored.name.clone()),
         suppressed: Some(Dimension::Literal(stored.suppressed)),
-        definition: definition(operation),
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: native_record_id(stored.scope.id.clone()),
+        ..Feature::new(stored.id.clone(), definition(operation))
     }
 }
 
@@ -544,20 +542,17 @@ fn unprojected_item(
         )));
     }
     Feature {
-        unstated: None,
-        id,
-        name: None,
         suppressed: scope
             .and_then(DesignParameterScope::stored_suppression)
             .map(Dimension::Literal),
-        definition: definition(family_operation(guid.map_or_else(
-            || Family::Native("timeline-item".to_owned(), None),
-            operation::type_family,
-        ))),
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: native_record_id(timeline.id().clone()),
+        ..Feature::new(
+            id,
+            definition(family_operation(guid.map_or_else(
+                || Family::Native("timeline-item".to_owned(), None),
+                operation::type_family,
+            ))),
+        )
     }
 }
 
@@ -569,12 +564,7 @@ fn family_operation(family: Family) -> FeatureOperation {
 }
 
 pub(super) fn definition(operation: FeatureOperation) -> FeatureDefinition {
-    FeatureDefinition {
-        operation,
-        assembly: None,
-        refine: None,
-        fuzzy_tolerance: None,
-    }
+    FeatureDefinition::new(operation)
 }
 
 fn native(kind: &str, marker: Option<TimelineMarker>) -> FeatureOperation {

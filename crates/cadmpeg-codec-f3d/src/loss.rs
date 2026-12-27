@@ -499,6 +499,8 @@ pub(crate) enum F3dLossCode {
     ParameterOwnerUnparsed,
     ParameterUnitUntyped,
     MaterialDistanceUnitUntyped,
+    MaterialTextureUnresolved,
+    MaterialTextureAmbiguous,
     FaceAppearanceAmbiguous,
     FaceAppearanceUnresolved,
     FaceAppearanceUnread,
@@ -1569,6 +1571,8 @@ impl F3dLossCode {
             Self::ParameterOwnerUnparsed => "parameter.owner-unparsed",
             Self::ParameterUnitUntyped => "parameter.unit-untyped",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
+            Self::MaterialTextureUnresolved => "material.texture-unresolved",
+            Self::MaterialTextureAmbiguous => "material.texture-ambiguous",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::FaceAppearanceUnread => "material.face-appearance-unread",
@@ -2698,6 +2702,8 @@ impl F3dLossCode {
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
             | Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTextureUnresolved
+            | Self::MaterialTextureAmbiguous
             | Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -3842,7 +3848,9 @@ impl F3dLossCode {
             | Self::AssemblyRootPathIdentitiesNative
             | Self::HistoryOnlyBodyOmitted
             | Self::ConsumedBodyEndAssumed => LossTaxonomy::FeatureHistoryRetained,
-            Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
+            Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTextureUnresolved
+            | Self::MaterialTextureAmbiguous => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -4489,6 +4497,8 @@ mod tests {
                 "parameter.owner-unparsed",
                 "parameter.unit-untyped",
                 "material.distance-unit-untyped",
+                "material.texture-unresolved",
+                "material.texture-ambiguous",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",

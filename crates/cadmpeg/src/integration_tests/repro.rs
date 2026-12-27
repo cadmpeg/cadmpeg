@@ -89,12 +89,13 @@ fn repro_cli_nonreproducing_cut_is_written_before_optional_failure() {
     let document = cadmpeg_ir::examples::unit_cube().unwrap();
     std::fs::write(&input, json::to_vec(&document).unwrap()).unwrap();
     let finding = cadmpeg_ir::report::check::Finding {
-        rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-finding-requiring-additional-context"),
-        check: Check::GeometricConsistency,
-        severity: cadmpeg_ir::report::Severity::Error,
         entity: Some(document.geometry.bodies[0].id.to_string()),
-        related: Vec::new(),
-        message: "synthetic finding requiring additional context".into(),
+        ..cadmpeg_ir::report::check::Finding::new(
+            Check::GeometricConsistency,
+            cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-finding-requiring-additional-context"),
+            cadmpeg_ir::report::Severity::Error,
+            "synthetic finding requiring additional context".into(),
+        )
     };
     let payload =
         cadmpeg_core::json!({"input_path": input, "check_report": {"findings": [finding]}});
@@ -165,9 +166,8 @@ fn repro_bundle_holds_the_one_zero() {
     });
     for coedge in &mut document.geometry.coedges {
         coedge.pcurves.push(PcurveUse {
-            pcurve: pcurve.clone(),
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new([-0.0, 1.0]).unwrap()),
+            ..PcurveUse::new(pcurve.clone())
         });
     }
     document.finalize();

@@ -17,6 +17,7 @@ use crate::container::ContainerScan;
 use crate::design_read::nodes::{Node, Role};
 use crate::loss::SldprtLossCode;
 use crate::records::PmiDimension;
+use crate::stored::NATIVE_TO_IR;
 
 mod patch_slots;
 use patch_slots::{BooleanPatchSlot, FloatPatchSlot, IntegerPatchSlot};
@@ -163,7 +164,7 @@ pub(crate) fn enrich_history_parameters_with_nodes(
         else {
             continue;
         };
-        let millimetres = record.value.get() * 1000.0;
+        let millimetres = record.value.get() * NATIVE_TO_IR;
         let feature = &histories[*history_index].features[*feature_index];
         let empty_subtype_is_count = feature.parameters.get(name).is_some_and(|expression| {
             matches!(
@@ -286,7 +287,7 @@ pub(crate) fn patch_payload(
                 | PmiDimensionSubtype::Radial
                 | PmiDimensionSubtype::Ordinate,
                 Some(ParameterValue::Length(length)),
-            ) => length.get() / 1000.0,
+            ) => length.get() / NATIVE_TO_IR,
             (PmiDimensionSubtype::Count, Some(ParameterValue::Integer(count))) => {
                 let Some(count) = f64_from_i64(*count) else {
                     keep(
@@ -413,7 +414,7 @@ pub(crate) fn apply_to_parameters(
             existing_parameter.and_then(|index| parameters[index].value.as_ref()),
         );
         let subtype = dimension_subtype(record, empty_subtype_is_count);
-        let millimetres = record.value.get() * 1000.0;
+        let millimetres = record.value.get() * NATIVE_TO_IR;
         let (expression, display, value) = match subtype {
             PmiDimensionSubtype::Linear => (
                 format!("{millimetres}mm"),

@@ -262,17 +262,11 @@ pub(super) fn creations(
             continue;
         };
         feature.definition.operation = FeatureOperation::Place(Box::new(Place {
-            occurrence: occurrence.clone(),
-            placement: None,
-            scale: None,
-            base: None,
-            constraints: Vec::new(),
-            packaged: None,
-            native_options: NativeOptions::new(),
             source_settings: NativeOptions::from([(
                 cadmpeg_ir::codec_name!("f3d:item_kind"),
                 NativeOption::Text(Dimension::Literal(item_kind.clone())),
             )]),
+            ..Place::new(occurrence.clone())
         }));
         feature.native_ref = cadmpeg_ir::native::native_record_id(group.id.clone());
     }
@@ -431,17 +425,14 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 options.remove(&cadmpeg_ir::codec_name!("f3d:target_transform_cm"));
             }
             return Some(FeatureOperation::Place(Box::new(Place {
-                occurrence: occurrence.clone(),
                 base: placement.as_ref().map(|_| PlacementBase::Parent),
                 placement,
-                scale: None,
-                constraints: Vec::new(),
-                packaged: None,
                 native_options: options,
                 source_settings: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("f3d:item_kind"),
                     NativeOption::Text(Dimension::Literal(NonBlankString::new("CutPaste")?)),
                 )]),
+                ..Place::new(occurrence.clone())
             })));
         }
         let mode = match intent.mode {
@@ -509,14 +500,8 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             })
         }
         [occurrence] if placed.complete() => FeatureOperation::Place(Box::new(Place {
-            occurrence: occurrence.clone(),
-            placement: None,
-            scale: None,
-            base: None,
-            constraints: Vec::new(),
-            packaged: None,
-            native_options: NativeOptions::new(),
             source_settings,
+            ..Place::new(occurrence.clone())
         })),
         _ => {
             let mut native_options = NativeOptions::new();
@@ -536,6 +521,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 occurrences,
                 native_options,
                 source_settings,
+                ..PlaceSet::new()
             }))
         }
     })
@@ -709,8 +695,8 @@ pub(super) fn instances(
         })
         .filter_map(|(position, copies)| {
             Some(ComponentInstance {
-                index: index(position)?,
                 occurrences: copies.to_vec(),
+                ..ComponentInstance::new(index(position)?)
             })
         })
         .collect()
@@ -736,11 +722,9 @@ pub(super) fn pattern(
         source.unstated("an instance of the pattern");
     }
     FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
-        seeds,
-        layout,
         instances,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..ComponentPattern::new(seeds, layout)
     }))
 }
 

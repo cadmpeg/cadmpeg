@@ -2550,8 +2550,8 @@ pub(super) fn write(
     let mut body = ExportBody::new(
         bytes,
         EntityCensus {
-            basis: CensusBasis::IrArenas,
             counts: input.ir.census(),
+            ..EntityCensus::new(CensusBasis::IrArenas)
         },
         WritePath::Synthesized { consumption },
         ArenaCoverage::Declared(coverage(
@@ -2875,27 +2875,22 @@ mod tests {
             resolved: Some(vec![EntityRef::Body(id)]),
             resolution: None,
         };
-        let target = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick(body1.id.clone())]).unwrap()),
-            native: None,
-        };
-        let tools = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick(body2.id.clone())]).unwrap()),
-            native: None,
-        };
+        let target = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick(body1.id.clone())]).unwrap()),
+        );
+        let tools = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick(body2.id.clone())]).unwrap()),
+        );
         design::push_feature(
             &mut ir,
             "Combine",
             FeatureOperation::Combine(Box::new(Combine {
                 target: Some(target),
-                tools,
                 op: Some(BooleanOp::Cut),
                 tools_after: Some(ToolDisposition::Kept),
-                new_component: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Combine::new(tools)
             })),
         );
         let scope = ir.design.scopes[0].definition.clone();
@@ -2907,28 +2902,28 @@ mod tests {
         earlier.removed.push(RecordRef::Body(body2.id));
         ir.design.evaluations = vec![
             Evaluation {
-                id: "synthetic:test:evaluation#earlier".try_into().unwrap(),
-                scope: scope.clone(),
-                configuration: None,
-                of: Evaluated::State(Position::After(Member::Feature(first))),
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base: StateBase::Evaluation(later.clone()),
                     delta: earlier,
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    "synthetic:test:evaluation#earlier".try_into().unwrap(),
+                    scope.clone(),
+                    Evaluated::State(Position::After(Member::Feature(first))),
+                    EvaluationStatus::Current,
+                )
             },
             Evaluation {
-                id: later,
-                scope,
-                configuration: None,
-                of: Evaluated::State(Position::After(Member::Feature(second))),
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base: StateBase::Empty,
                     delta: full,
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    later,
+                    scope,
+                    Evaluated::State(Position::After(Member::Feature(second))),
+                    EvaluationStatus::Current,
+                )
             },
         ];
         let (output, _, _, _, _) = document(
@@ -2970,6 +2965,7 @@ mod tests {
             ))),
             value,
             reversed,
+            ..ConstructionInput::new()
         }
     }
 
@@ -2977,12 +2973,7 @@ mod tests {
         design::push_feature(
             ir,
             "Plane",
-            FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(plane),
-                link: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(plane)))),
         );
     }
 
@@ -3189,66 +3180,56 @@ mod tests {
         design::push_feature(
             &mut ir,
             "SplitPlane",
-            FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(construction(
-                    vec![plane_input(
-                        Relation::Offset,
-                        xz_origin(),
-                        Some(ScalarDimension::Length(split_x)),
-                        None,
-                    )],
-                    Some(split_frame.clone()),
-                )),
-                link: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(construction(
+                vec![plane_input(
+                    Relation::Offset,
+                    xz_origin(),
+                    Some(ScalarDimension::Length(split_x)),
+                    None,
+                )],
+                Some(split_frame.clone()),
+            ))))),
         );
         design::push_feature(
             &mut ir,
             "SplitFace1",
-            FeatureOperation::Split(Box::new(Split {
-                mode: SplitMode::ByTools {
-                    targets: Some(Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(
-                            Members::new(vec![Picked {
-                                target: PickTarget::Entity(TopoName::Generated {
-                                    kind: NameKind::Face,
-                                    feature: design::feature_id("Extrude1"),
-                                    role: Some(GenerationRole::End),
-                                    generator: None,
-                                    index: None,
-                                }),
-                                context: None,
-                                native: None,
-                                domain: None,
-                                witness: Some(witness_at([20.0, 15.0, 10.0])),
-                                resolved: None,
-                                resolution: None,
-                            }])
-                            .unwrap(),
-                        ),
-                        native: None,
-                    }),
-                    tools: SplitTool::Plane(Box::new(construction(
-                        vec![plane_input(
-                            Relation::Coincident,
-                            PickTarget::Datum {
-                                feature: design::feature_id("SplitPlane"),
-                                part: None,
-                            },
-                            None,
-                            None,
-                        )],
-                        Some(split_frame),
-                    ))),
-                    method: Some(SplitMethod::Intersect),
-                    kept: Some(Kept::All { form: None }),
-                },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+                targets: Some(Selection::new(
+                    Anchor::Input,
+                    Picks::Named(
+                        Members::new(vec![Picked {
+                            target: PickTarget::Entity(TopoName::Generated {
+                                kind: NameKind::Face,
+                                feature: design::feature_id("Extrude1"),
+                                role: Some(GenerationRole::End),
+                                generator: None,
+                                index: None,
+                            }),
+                            context: None,
+                            native: None,
+                            domain: None,
+                            witness: Some(witness_at([20.0, 15.0, 10.0])),
+                            resolved: None,
+                            resolution: None,
+                        }])
+                        .unwrap(),
+                    ),
+                )),
+                tools: SplitTool::Plane(Box::new(construction(
+                    vec![plane_input(
+                        Relation::Coincident,
+                        PickTarget::Datum {
+                            feature: design::feature_id("SplitPlane"),
+                            part: None,
+                        },
+                        None,
+                        None,
+                    )],
+                    Some(split_frame),
+                ))),
+                method: Some(SplitMethod::Intersect),
+                kept: Some(Kept::All { form: None }),
+            }))),
         );
         design::push_sketch(
             &mut ir,
@@ -3403,18 +3384,13 @@ mod tests {
         design::push_feature(
             &mut ir,
             "Split",
-            FeatureOperation::Split(Box::new(Split {
-                mode: SplitMode::Mutual {
-                    elements: Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(Members::new(Vec::<Picked>::new()).unwrap()),
-                        native: None,
-                    },
-                    kept: None,
-                },
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
+            FeatureOperation::Split(Box::new(Split::new(SplitMode::Mutual {
+                elements: Selection::new(
+                    Anchor::Input,
+                    Picks::Named(Members::new(Vec::<Picked>::new()).unwrap()),
+                ),
+                kept: None,
+            }))),
         );
         assert!(refusal(document(&ir, Encoding::Json, None)).contains("not a split by tools"));
     }
@@ -3434,19 +3410,17 @@ mod tests {
         use cadmpeg_ir::design::ops::body::{
             Pattern, PatternInstances, PatternMethod, PatternSeeds,
         };
-        FeatureOperation::Pattern(Box::new(Pattern {
-            seeds: PatternSeeds::Features {
+        FeatureOperation::Pattern(Box::new(Pattern::new(
+            PatternSeeds::Features {
                 features: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
                 method: Some(PatternMethod::Identical),
             },
-            layout: x_layout(
+            x_layout(
                 count,
                 Dimension::Literal(Length::new(pitch).expect("pitch")),
             ),
-            instances: PatternInstances::Implicit(Vec::new()),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+            PatternInstances::Implicit(Vec::new()),
+        )))
     }
 
     fn x_layout(
@@ -3456,22 +3430,18 @@ mod tests {
         use cadmpeg_ir::design::ops::shared::{
             LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
         };
-        PatternLayout::Linear(LinearLayout {
-            first: LinearRun {
-                direction: along(UnitVector3::X_AXIS),
-                run: PatternRun {
-                    spacing: Spacing::Pitch {
-                        count: Some(count),
-                        pitch: Some(pitch),
-                    },
-                    sides: None,
-                    seed: None,
-                    increments: Vec::new(),
+        PatternLayout::Linear(LinearLayout::new(LinearRun {
+            direction: along(UnitVector3::X_AXIS),
+            run: PatternRun {
+                spacing: Spacing::Pitch {
+                    count: Some(count),
+                    pitch: Some(pitch),
                 },
+                sides: None,
+                seed: None,
+                increments: Vec::new(),
             },
-            second: None,
-            seed_only: None,
-        })
+        }))
     }
 
     fn translate(seed: &str) -> FeatureOperation {
@@ -3479,21 +3449,21 @@ mod tests {
             TransformBodies, TransformMode, TransformStep, Transformation,
         };
         FeatureOperation::TransformBodies(Box::new(TransformBodies {
-            bodies: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
-            transformation: Transformation {
-                steps: vec![TransformStep::Components {
-                    frame: None,
-                    delta: [
-                        Some(Dimension::Literal(Length::new(30.0).expect("x"))),
-                        Some(Dimension::Literal(Length::new(0.0).expect("y"))),
-                        Some(Dimension::Literal(Length::new(0.0).expect("z"))),
-                    ],
-                }],
-                resolved: None,
-            },
             mode: Some(TransformMode::Move),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..TransformBodies::new(
+                design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
+                Transformation {
+                    steps: vec![TransformStep::Components {
+                        frame: None,
+                        delta: [
+                            Some(Dimension::Literal(Length::new(30.0).expect("x"))),
+                            Some(Dimension::Literal(Length::new(0.0).expect("y"))),
+                            Some(Dimension::Literal(Length::new(0.0).expect("z"))),
+                        ],
+                    }],
+                    ..Transformation::new()
+                },
+            )
         }))
     }
 
