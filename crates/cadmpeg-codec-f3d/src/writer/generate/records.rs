@@ -19,7 +19,7 @@ use super::{
     native_geometry::native_nurbs_curve,
     presentation::GeneratedDesignRegistry,
 };
-use crate::writer::primitives::native_bool;
+use crate::writer::primitives::{native_bool, sketch_curve_scalars};
 use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_f3d_native::native::F3dNative;
 use std::collections::{BTreeMap, BTreeSet};
@@ -648,65 +648,6 @@ fn encode_sketch_curve_identity(
     record[102 + shift..125 + shift].copy_from_slice(b"IntrinsicMetaTypeuint64");
     record[125 + shift..133 + shift].copy_from_slice(&curve.secondary_id.to_le_bytes());
     match curve.geometry.as_ref() {
-        Some(SketchCurveGeometry::Line {
-            start,
-            end,
-            direction,
-            normal,
-        }) => {
-            let start = start.get();
-            let end = end.get();
-            let direction = direction.as_raw();
-            let normal = normal.as_raw();
-            let values = [
-                start.x / LEN_TO_MM,
-                start.y / LEN_TO_MM,
-                start.z / LEN_TO_MM,
-                (end.x - start.x) / LEN_TO_MM,
-                (end.y - start.y) / LEN_TO_MM,
-                (end.z - start.z) / LEN_TO_MM,
-                direction.x,
-                direction.y,
-                direction.z,
-                normal.x,
-                normal.y,
-                normal.z,
-            ];
-            encode_f64_sequence(&mut record, &values);
-        }
-        Some(SketchCurveGeometry::Arc {
-            center,
-            normal,
-            reference_direction,
-            radius,
-            start_angle,
-            end_angle,
-        }) => {
-            let center = center.as_raw();
-            let normal = normal.as_raw();
-            let reference_direction = reference_direction.as_raw();
-            let values = [
-                center.x / LEN_TO_MM,
-                center.y / LEN_TO_MM,
-                center.z / LEN_TO_MM,
-                normal.x,
-                normal.y,
-                normal.z,
-                reference_direction.x,
-                reference_direction.y,
-                reference_direction.z,
-                radius.get() / LEN_TO_MM,
-                start_angle.get(),
-                end_angle.get(),
-            ];
-            encode_f64_sequence(&mut record, &values);
-        }
-        Some(SketchCurveGeometry::Conic { .. }) => {
-            return Err(CodecError::NotImplemented(format!(
-                "sketch conic {} has no writable geometry",
-                curve.id
-            )));
-        }
         Some(SketchCurveGeometry::Nurbs {
             carrier_reference,
             subtype_class_tag,
@@ -719,17 +660,14 @@ fn encode_sketch_curve_identity(
             *subtype_record_index,
             geometry,
         )?,
-        Some(SketchCurveGeometry::Ellipse { .. }) => {
-            return Err(CodecError::NotImplemented(format!(
-                "sketch ellipse {} has no writable geometry",
-                curve.id
-            )));
-        }
-        None => {
-            return Err(CodecError::NotImplemented(format!(
-                "source-less sketch curve {} has no writable geometry",
-                curve.id
-            )));
+        geometry => {
+            let scalars = geometry.and_then(sketch_curve_scalars).ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "source-less sketch curve {} has no writable geometry",
+                    curve.id
+                ))
+            })?;
+            encode_f64_sequence(&mut record, &scalars);
         }
     }
     if let Some(construction) = curve.construction.filter(|_| {
