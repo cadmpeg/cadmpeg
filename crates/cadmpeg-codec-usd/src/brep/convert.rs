@@ -21,7 +21,7 @@ use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::geometry::nurbs::arc::{parabola_poles, RationalArc};
 use cadmpeg_ir::geometry::nurbs::sides::{side_gap, NaturalBoundary, SIDE_CORNERS};
-use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode, TraceSpan};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::cross;
@@ -1926,7 +1926,7 @@ pub(crate) fn derive_pcurves(brep: &mut Brep) -> usize {
                     .get(*oriented_index)
                     .and_then(|oriented| {
                         let edge = brep.edges.get(oriented.edge)?;
-                        let (Catalog::Nurbs, curve) = edge.curve else {
+                        let Some((Catalog::Nurbs, curve)) = edge.curve else {
                             return None;
                         };
                         let curve = brep.nurbs_curves.get(curve)?;
@@ -2495,19 +2495,10 @@ fn boundary_curves(
         let curve = nurbs_surface_isocurve(EvaluationAdmission::Standard, &nurbs, fixed, at)
             .ok()
             .flatten()?;
-        let (points, weights) = match curve.poles() {
-            NurbsPoles3::Polynomial { points } => (
-                points.iter().map(|p| [p.x, p.y, p.z]).collect(),
-                vec![1.0; points.len()],
-            ),
-            NurbsPoles3::Rational { points } => (
-                points
-                    .iter()
-                    .map(|p| [p.position.x, p.position.y, p.position.z])
-                    .collect(),
-                points.iter().map(|p| p.weight.get()).collect(),
-            ),
-        };
+        let (points, weights): (Vec<_>, Vec<_>) = curve
+            .weighted_poles()
+            .map(|(p, w)| ([p.x, p.y, p.z], w))
+            .unzip();
         out.push(NurbsCurveRecord {
             order: usize::try_from(curve.degree()).ok()?.checked_add(1)?,
             points,
