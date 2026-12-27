@@ -43,6 +43,7 @@ pub(crate) fn bind_body_operands(
     components: ComponentSources<'_>,
     histories: &[AsmHistory],
 ) -> Vec<(usize, LossNote)> {
+    let naming_spaces = components.naming_spaces;
     let mut losses = inferred_history_losses(operands, recipes, scopes, naming_spaces, histories);
     losses.extend(bind_body_recipe_operand_history_candidates(
         operands,
