@@ -1140,19 +1140,42 @@ pub(crate) mod tests {
         cache: Option<Vec<u8>>,
         profile: Vec<u8>,
     ) -> Vec<u8> {
-        payload_with_up(minor, caps, cache, profile, [0.0, 1.0, 0.0])
+        payload_with_frame(minor, caps, cache, profile, &Frame::default())
     }
 
     pub(crate) fn capped_payload_with_up(up: [f64; 3]) -> Vec<u8> {
-        payload_with_up(3, [true, true], None, polyline_wrapper(false, true), up)
+        capped_payload_with_frame(&Frame {
+            up,
+            ..Frame::default()
+        })
     }
 
-    fn payload_with_up(
+    pub(crate) fn capped_payload_with_frame(frame: &Frame) -> Vec<u8> {
+        payload_with_frame(3, [true, true], None, polyline_wrapper(false, true), frame)
+    }
+
+    pub(crate) struct Frame {
+        pub(crate) up: [f64; 3],
+        pub(crate) end_miter: Option<[f64; 3]>,
+        pub(crate) transposed: bool,
+    }
+
+    impl Default for Frame {
+        fn default() -> Self {
+            Self {
+                up: [0.0, 1.0, 0.0],
+                end_miter: None,
+                transposed: false,
+            }
+        }
+    }
+
+    fn payload_with_frame(
         minor: i32,
         caps: [bool; 2],
         cache: Option<Vec<u8>>,
         profile: Vec<u8>,
-        up: [f64; 3],
+        frame: &Frame,
     ) -> Vec<u8> {
         let mut body = Vec::new();
         push_i32(&mut body, 1);
@@ -1165,17 +1188,17 @@ pub(crate) mod tests {
         for value in [0.25, 0.75] {
             push_f64(&mut body, value);
         }
-        for value in up {
+        for value in frame.up {
             push_f64(&mut body, value);
         }
-        body.extend([0, 0]);
-        for value in [0.0; 6] {
+        body.extend([0, u8::from(frame.end_miter.is_some())]);
+        for value in [[0.0; 3], frame.end_miter.unwrap_or_default()].concat() {
             push_f64(&mut body, value);
         }
         for value in [4.0, 9.0] {
             push_f64(&mut body, value);
         }
-        body.push(0);
+        body.push(u8::from(frame.transposed));
         if minor >= 1 {
             push_i32(&mut body, 1);
         }

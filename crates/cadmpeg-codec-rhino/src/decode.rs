@@ -3630,14 +3630,15 @@ fn stage_extrusion_body<'b>(
             );
             annotate_derived(annotations, &edge);
             ir.geometry.edges.push(Edge {
-                id: edge.clone(),
-                carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some(profile_range))
-                    .map_err(|error| staging(&error))?,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     vertex.clone(),
                     vertex.clone(),
                 )),
-                ..Edge::new(edge_id.clone(), carrier)
+                ..Edge::new(
+                    edge.clone(),
+                    cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some(profile_range))
+                        .map_err(|error| staging(&error))?,
+                )
             });
             vertices.push(vertex);
             rims.push(edge.clone());
@@ -3745,23 +3746,13 @@ fn stage_extrusion_body<'b>(
         let boundary_loop = push_extrusion_loop(ir, annotations, lateral_key, face.clone(), uses)?;
         annotate_derived(annotations, &face);
         ir.geometry.faces.push(Face {
-            id: face,
-            shell: shell_id.clone(),
-            surface,
-            sense: face_sense(extrusion.transposed),
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![boundary_loop]),
-            name: None,
             color: display.color,
             ..Face::new(
-                face_id.clone(),
+                face,
                 shell_id.clone(),
-                surface_id.clone(),
-                if cap == 0 {
-                    Sense::Reversed
-                } else {
-                    Sense::Forward
-                },
-                cadmpeg_ir::topology::FaceLoops::unspecified(loop_ids),
+                surface,
+                face_sense(extrusion.transposed),
+                cadmpeg_ir::topology::FaceLoops::unspecified(vec![boundary_loop]),
             )
         });
     }
@@ -3817,17 +3808,17 @@ fn stage_extrusion_body<'b>(
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
     ir.geometry.bodies.push(Body {
-        id: body_id.clone(),
-        kind: if extrusion.caps == [true, true] {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        },
-        transform: None,
         name: display.name.clone(),
         color: display.color,
         visible: display.visible,
-        ..Body::new(body_id.clone(), BodyKind::Sheet)
+        ..Body::new(
+            body_id.clone(),
+            if extrusion.caps == [true, true] {
+                BodyKind::Solid
+            } else {
+                BodyKind::Sheet
+            },
+        )
     });
     Ok(body_id.to_string())
 }
@@ -4590,7 +4581,7 @@ pub(crate) fn stage_brep(
                         trim.proxy_reversed != face_reversed,
                     )
                     .map_err(|error| {
-                        crate::curves::error(trim.source_range.start, error.to_string())
+                        crate::geometry_error::error(trim.source_range.start, error.to_string())
                     })?,
                 );
             }
@@ -5004,14 +4995,14 @@ fn decode_pcurves(
                             .get(trim_curve)
                             .and_then(Option::as_ref)
                             .ok_or_else(|| {
-                                crate::curves::error(
+                                crate::geometry_error::error(
                                     trim.source_range.start,
                                     "trim C2 slot missing",
                                 )
                             })?;
                     let decoded = child.decode_2d(ctx, data, archive)?;
                     let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref() else {
-                        return Err(crate::curves::error(
+                        return Err(crate::geometry_error::error(
                             trim.source_range.start,
                             "C2 child is not a curve",
                         ));
