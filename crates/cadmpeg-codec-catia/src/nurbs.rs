@@ -903,12 +903,25 @@ impl LaneRefusals {
     pub(crate) fn push_b5_pcurves_unspanned(&mut self, pcurve_object_ids: &[u32]) {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryPcurveSourceUseUntransferred.note(format!(
-                "{} B5 pcurve(s) store an interval that is not a span of their curve, by object \
-                 id: {}. The edge uses that name them state no pcurve.",
+                "{} B5 pcurve(s) store an interval that is not a span of their curve or lie on a \
+                 rolling ball of unknown width, by object id: {}. The edge uses that name them state no pcurve.",
                 pcurve_object_ids.len(),
                 NamedCount::of(pcurve_object_ids)
             )),
         );
+    }
+
+    /// One report for each class-`30` record.
+    pub(crate) fn push_b5_cone_offset(&mut self, surface_object_id: u32) {
+        let object = usize::try_from(surface_object_id).unwrap_or(usize::MAX);
+        if self.charged.insert(("b5-cone-offset", object)) {
+            self.notes.push(
+                crate::loss::CatiaLossCode::GeometryB5ConeOffsetNotTransferred.note(format!(
+                    "B5 surface #{surface_object_id} is a cone that a class-30 record offsets from \
+                     another surface. The cone is transferred without its offset construction."
+                )),
+            );
+        }
     }
 
     pub(crate) fn push_planar_boundary_bounded(&mut self, first_loop: &str, points: usize) {
@@ -918,6 +931,15 @@ impl LaneRefusals {
                  the bound of {} points for classifying loops by containment; its outer and \
                  inner loops stay unclassified.",
                 crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS
+            )),
+        );
+    }
+
+    pub(crate) fn push_b5_graph_ambiguous(&mut self, graphs: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.note(format!(
+                "One object stream holds {graphs} B5 topology graphs and does not state which one \
+                 is the part. None of them is selected."
             )),
         );
     }

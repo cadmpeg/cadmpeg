@@ -139,6 +139,8 @@ pub(crate) enum CatiaLossCode {
     TopologySheetPatchSearchBounded,
     TopologyB5FacesWithheld,
     TopologyB5PopulationBounded,
+    TopologyB5GraphAmbiguous,
+    GeometryB5ConeOffsetNotTransferred,
     TopologyB5HiddenBodyAssumed,
     TopologyB5VertexGapAssumed,
     TopologyZeroEntitySupportsRetained,
@@ -601,6 +603,8 @@ impl CatiaLossCode {
             Self::TopologySheetPatchSearchBounded => "topology.sheet-patch-search-bounded",
             Self::TopologyB5FacesWithheld => "topology.b5-faces-withheld",
             Self::TopologyB5PopulationBounded => "topology.b5-population-bounded",
+            Self::TopologyB5GraphAmbiguous => "topology.b5-graph-ambiguous",
+            Self::GeometryB5ConeOffsetNotTransferred => "geometry.b5-cone-offset-not-transferred",
             Self::TopologyB5HiddenBodyAssumed => "topology.b5-hidden-body-assumed",
             Self::TopologyB5VertexGapAssumed => "topology.b5-vertex-gap-assumed",
             Self::TopologyZeroEntitySupportsRetained => "topology.zero-entity-supports-retained",
@@ -855,6 +859,7 @@ impl CatiaLossCode {
             | Self::GeometryPcurveRechartNonFinite
             | Self::GeometryPcurveCirclePlaneMismatch
             | Self::GeometryPcurveSourceUseUntransferred
+            | Self::GeometryB5ConeOffsetNotTransferred
             | Self::GeometryFaceLocalFreeformNotTransferred
             | Self::GeometryRevolutionProfileUnbound
             | Self::GeometryOffsetSupportUnbound
@@ -882,6 +887,7 @@ impl CatiaLossCode {
             | Self::TopologySheetPatchSearchBounded
             | Self::TopologyB5FacesWithheld
             | Self::TopologyB5PopulationBounded
+            | Self::TopologyB5GraphAmbiguous
             | Self::TopologyB5HiddenBodyAssumed
             | Self::TopologyB5VertexGapAssumed
             | Self::TopologyZeroEntityCandidatesBounded
@@ -1116,6 +1122,8 @@ mod tests {
                 "topology.sheet-patch-search-bounded",
                 "topology.b5-faces-withheld",
                 "topology.b5-population-bounded",
+                "topology.b5-graph-ambiguous",
+                "geometry.b5-cone-offset-not-transferred",
                 "topology.b5-hidden-body-assumed",
                 "topology.b5-vertex-gap-assumed",
                 "topology.zero-entity-supports-retained",

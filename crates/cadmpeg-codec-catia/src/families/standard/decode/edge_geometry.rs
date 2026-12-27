@@ -1557,7 +1557,7 @@ pub(super) fn ensure_native_edge_support_surface(
         admission.charge()?;
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             procedural_id,
-            crate::families::b5::transfer::surfaces::copy_rolling_ball_definition(definition)?,
+            definition.as_ref().clone(),
             None,
         ));
     }
