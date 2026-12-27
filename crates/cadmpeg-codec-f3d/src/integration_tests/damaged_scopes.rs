@@ -135,7 +135,7 @@ fn with_repeated_record(archive: &[u8], record: u32) -> F3dNative {
 
 #[test]
 fn a_circular_pattern_takes_no_axis_entity_from_a_repeated_selector() {
-    let archive = include_bytes!("../../../../corpus/f3d/circular_axis_edge.f3d");
+    let archive = include_bytes!("../../../../corpus/f3d/circular_axis_sketch_arc.f3d");
     let construction = |native: &F3dNative| {
         native
             .design_parameter_scopes
