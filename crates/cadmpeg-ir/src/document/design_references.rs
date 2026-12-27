@@ -7,100 +7,197 @@ use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use crate::declared_measures::DeclaredTarget;
 use crate::physics::solver::{SolverTarget, SolverValue};
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
+use crate::presentation::PresentationLayer;
 use crate::products::RepresentationContent;
 use crate::references::InstanceTarget;
 use crate::schema::ArenaRecord;
 
+/// What leaving the design class out of a document does to one model
+/// record (§2.1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Untouched,
+    Kept,
+    LeftOut,
+}
+
+macro_rules! for_each_design_ref_arena {
+    ($mode:ident, $model:ident, $record:ident, $visit:ident) => {{
+        $visit!("appearance_bindings", $model.appearance_bindings, |$record| {
+            $mode!(@target $record.target)
+        });
+        $visit!("attributes", $model.attributes, |$record| {
+            $mode!(@attribute $record)
+        });
+        $visit!("pmi", $model.pmi, |$record| {
+            $mode!(@pmi $record)
+        });
+        $visit!("presentation_layers", $model.presentation_layers, |$record| {
+            $mode!(@layer $record)
+        });
+        $visit!("mass_properties", $model.mass_properties, |$record| {
+            $mode!(@target $record.target)
+        });
+        $visit!("rigid_bodies", $model.rigid_bodies, |$record| {
+            $mode!(@target $record.target)
+        });
+        $visit!("colliders", $model.colliders, |$record| {
+            $mode!(@target $record.target)
+        });
+        $visit!("articulations", $model.articulations, |$record| {
+            $mode!(@target $record.root)
+        });
+        $visit!("solver_settings", $model.solver_settings, |$record| {
+            $mode!(@solver $record)
+        });
+        $visit!("tessellations", $model.tessellations, |$record| {
+            $mode!(@tessellation $record)
+        });
+        $visit!("declared_measures", $model.declared_measures, |$record| {
+            $mode!(@declared_measure $record)
+        });
+        $visit!("drawings", $model.drawings, |$record| {
+            $mode!(@drawing $record)
+        });
+        $visit!("product_definitions", $model.product_definitions, |$record| {
+            $mode!(@product_definition $record)
+        });
+    }};
+}
+
+macro_rules! check_mode {
+    (@target $t:expr) => { $t.reads_design() };
+    (@attribute $r:expr) => { attribute_reads_design($r) };
+    (@pmi $r:expr) => {
+        $r.targets.iter().any(pmi_target_reads_design)
+            || pmi_definition_reads_design(&$r.definition)
+    };
+    (@layer $r:expr) => { layer_reads_design($r) };
+    (@solver $r:expr) => {
+        solver_target_reads_design(&$r.target)
+            || $r.values.values().any(|value| {
+                matches!(value, SolverValue::Targets { targets }
+                    if targets.iter().any(solver_target_reads_design))
+            })
+    };
+    (@tessellation $r:expr) => { $r.state.is_some() };
+    (@declared_measure $r:expr) => { matches!($r.target, DeclaredTarget::State(_)) };
+    (@drawing $r:expr) => { $r.shows().iter().any(pmi_target_reads_design) };
+    (@product_definition $r:expr) => {
+        $r.representations
+            .iter()
+            .flatten()
+            .filter_map(|representation| representation.content.as_ref())
+            .any(|content| {
+                matches!(content, RepresentationContent::Listed(listed)
+                    if !listed.features.is_empty())
+            })
+    };
+}
+
+macro_rules! strip_mode {
+    (@target $t:expr) => {
+        kept_if(target(&mut $t))
+    };
+    (@attribute $r:expr) => {
+        attribute($r)
+    };
+    (@pmi $r:expr) => {
+        kept_if(scrub_pmi($r))
+    };
+    (@layer $r:expr) => {{
+        let mut changed = false;
+        $r.each_item_mut(|item| changed |= target(item));
+        kept_if(changed)
+    }};
+    (@solver $r:expr) => {{
+        if matches!($r.target.entity, SolverTarget::Joint { .. }) {
+            Fate::LeftOut
+        } else {
+            let mut changed = target(&mut $r.target);
+            for value in $r.values.values_mut() {
+                if let SolverValue::Targets { targets: listed } = value {
+                    let before = listed.len();
+                    listed.retain(|listed| !matches!(listed.entity, SolverTarget::Joint { .. }));
+                    changed |= listed.len() != before;
+                    changed |= targets(listed);
+                }
+            }
+            kept_if(changed)
+        }
+    }};
+    (@tessellation $r:expr) => {
+        kept_if($r.state.take().is_some())
+    };
+    (@declared_measure $r:expr) => {{
+        let state = matches!($r.target, DeclaredTarget::State(_));
+        if state {
+            $r.target = DeclaredTarget::Unresolved;
+        }
+        kept_if(state)
+    }};
+    (@drawing $r:expr) => {{
+        match $r.shows_mut() {
+            None => Fate::Untouched,
+            Some(shows) => {
+                let dropped = drop_features(shows);
+                let cleared = targets(shows);
+                if dropped {
+                    $r.unstated = Some(crate::topology::Unstated::Members);
+                }
+                kept_if(dropped || cleared)
+            }
+        }
+    }};
+    (@product_definition $r:expr) => {{
+        let mut changed = false;
+        for representation in $r.representations.iter_mut().flatten() {
+            if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                changed |= !listed.features.is_empty();
+                listed.features.clear();
+            }
+        }
+        kept_if(changed)
+    }};
+}
+
 pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
-    let arenas: [(&str, Vec<&str>); 13] = [
-        (
-            "appearance_bindings",
-            reading(&model.appearance_bindings, |binding| {
-                binding.target.reads_design()
-            }),
-        ),
-        (
-            "attributes",
-            reading(&model.attributes, attribute_reads_design),
-        ),
-        (
-            "pmi",
-            reading(&model.pmi, |annotation| {
-                annotation.targets.iter().any(pmi_target_reads_design)
-                    || pmi_definition_reads_design(&annotation.definition)
-            }),
-        ),
-        (
-            "presentation_layers",
-            reading(&model.presentation_layers, |layer| {
-                layer.items.iter().any(InstanceTarget::reads_design)
-            }),
-        ),
-        (
-            "mass_properties",
-            reading(&model.mass_properties, |record| {
-                record.target.reads_design()
-            }),
-        ),
-        (
-            "rigid_bodies",
-            reading(&model.rigid_bodies, |record| record.target.reads_design()),
-        ),
-        (
-            "colliders",
-            reading(&model.colliders, |record| record.target.reads_design()),
-        ),
-        (
-            "articulations",
-            reading(&model.articulations, |record| record.root.reads_design()),
-        ),
-        (
-            "solver_settings",
-            reading(&model.solver_settings, |record| {
-                solver_target_reads_design(&record.target)
-                    || record.values.values().any(|value| {
-                        matches!(value, SolverValue::Targets { targets }
-                            if targets.iter().any(solver_target_reads_design))
-                    })
-            }),
-        ),
-        (
-            "tessellations",
-            reading(&model.tessellations, |tessellation| {
-                tessellation.state.is_some()
-            }),
-        ),
-        (
-            "declared_measures",
-            reading(&model.declared_measures, |measure| {
-                matches!(measure.target, DeclaredTarget::State(_))
-            }),
-        ),
-        (
-            "drawings",
-            reading(&model.drawings, |drawing| {
-                drawing.shows().iter().any(pmi_target_reads_design)
-            }),
-        ),
-        (
-            "product_definitions",
-            reading(&model.product_definitions, |definition| {
-                definition
-                    .representations
-                    .iter()
-                    .flatten()
-                    .filter_map(|representation| representation.content.as_ref())
-                    .any(|content| {
-                        matches!(content, RepresentationContent::Listed(listed)
-                            if !listed.features.is_empty())
-                    })
-            }),
-        ),
-    ];
-    arenas
-        .into_iter()
-        .filter_map(|(name, ids)| Some((ArenaName::parse(name)?, ids)))
-        .collect()
+    let mut out = Vec::new();
+    macro_rules! push_arena {
+        ($name:literal, $arena:expr, |$rec:ident| $pred:expr) => {
+            if let Some(arena) = ArenaName::parse($name) {
+                out.push((arena, reading(&$arena, |$rec| $pred)));
+            }
+        };
+    }
+    for_each_design_ref_arena!(check_mode, model, record, push_arena);
+    out
+}
+
+/// The model without its references into the design class (§2.1): each such
+/// reference is absent, and each record whose target is a design record (an
+/// attribute on a configuration, a feature, a sketch, or a parameter, or a
+/// solver setting on a joint) stays for the caller to leave out. Returns
+/// the ids of the records it kept without a reference and the records it
+/// leaves out.
+pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, String)>) {
+    let mut kept = Vec::new();
+    let mut left_out = Vec::new();
+    macro_rules! strip_arena {
+        ($name:literal, $arena:expr, |$rec:ident| $action:expr) => {
+            if let Some(arena) = ArenaName::parse($name) {
+                for (id, fate) in fates(&mut $arena, |$rec| $action) {
+                    match fate {
+                        Fate::Untouched => {}
+                        Fate::Kept => kept.push(id),
+                        Fate::LeftOut => left_out.push((arena, id)),
+                    }
+                }
+            }
+        };
+    }
+    for_each_design_ref_arena!(strip_mode, model, record, strip_arena);
+    (kept, left_out)
 }
 
 fn reading<T: ArenaRecord>(records: &[T], reads: impl Fn(&T) -> bool) -> Vec<&str> {
@@ -131,6 +228,10 @@ fn attribute_reads_design(attribute: &SourceAttribute) -> bool {
             .any(|value| matches!(value, AttributeValue::Parameter(_)))
 }
 
+fn layer_reads_design(layer: &PresentationLayer) -> bool {
+    layer.items.iter().any(InstanceTarget::reads_design)
+}
+
 fn pmi_target_reads_design(target: &InstanceTarget<PmiTarget>) -> bool {
     target.reads_design() || matches!(target.entity, PmiTarget::Feature { .. })
 }
@@ -152,143 +253,6 @@ fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
         | PmiDefinition::Note { .. }
         | PmiDefinition::Presentation(_) => false,
     }
-}
-
-/// What leaving the design class out of a document does to one model
-/// record (§2.1).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Fate {
-    Untouched,
-    Kept,
-    LeftOut,
-}
-
-/// The model without its references into the design class (§2.1): each such
-/// reference is absent, and each record whose target is a design record (an
-/// attribute on a configuration, a feature, a sketch, or a parameter, or a
-/// solver setting on a joint) stays for the caller to leave out. Returns
-/// the ids of the records it kept without a reference and the records it
-/// leaves out.
-pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, String)>) {
-    let mut kept = Vec::new();
-    let mut left_out = Vec::new();
-    let mut each = |name: &str, fates: Vec<(String, Fate)>| {
-        let Some(arena) = ArenaName::parse(name) else {
-            return;
-        };
-        for (id, fate) in fates {
-            match fate {
-                Fate::Untouched => {}
-                Fate::Kept => kept.push(id),
-                Fate::LeftOut => left_out.push((arena, id)),
-            }
-        }
-    };
-    each(
-        "appearance_bindings",
-        fates(&mut model.appearance_bindings, |binding| {
-            kept_if(target(&mut binding.target))
-        }),
-    );
-    each("attributes", fates(&mut model.attributes, attribute));
-    each(
-        "pmi",
-        fates(&mut model.pmi, |annotation| kept_if(scrub_pmi(annotation))),
-    );
-    each(
-        "presentation_layers",
-        fates(&mut model.presentation_layers, |layer| {
-            let mut changed = false;
-            layer.each_item_mut(|item| changed |= target(item));
-            kept_if(changed)
-        }),
-    );
-    each(
-        "mass_properties",
-        fates(&mut model.mass_properties, |record| {
-            kept_if(target(&mut record.target))
-        }),
-    );
-    each(
-        "rigid_bodies",
-        fates(&mut model.rigid_bodies, |record| {
-            kept_if(target(&mut record.target))
-        }),
-    );
-    each(
-        "colliders",
-        fates(&mut model.colliders, |record| {
-            kept_if(target(&mut record.target))
-        }),
-    );
-    each(
-        "articulations",
-        fates(&mut model.articulations, |record| {
-            kept_if(target(&mut record.root))
-        }),
-    );
-    each(
-        "solver_settings",
-        fates(&mut model.solver_settings, |record| {
-            if matches!(record.target.entity, SolverTarget::Joint { .. }) {
-                return Fate::LeftOut;
-            }
-            let mut changed = target(&mut record.target);
-            for value in record.values.values_mut() {
-                if let SolverValue::Targets { targets: listed } = value {
-                    let before = listed.len();
-                    listed.retain(|listed| !matches!(listed.entity, SolverTarget::Joint { .. }));
-                    changed |= listed.len() != before;
-                    changed |= targets(listed);
-                }
-            }
-            kept_if(changed)
-        }),
-    );
-    each(
-        "tessellations",
-        fates(&mut model.tessellations, |tessellation| {
-            kept_if(tessellation.state.take().is_some())
-        }),
-    );
-    each(
-        "declared_measures",
-        fates(&mut model.declared_measures, |measure| {
-            let state = matches!(measure.target, DeclaredTarget::State(_));
-            if state {
-                measure.target = DeclaredTarget::Unresolved;
-            }
-            kept_if(state)
-        }),
-    );
-    each(
-        "drawings",
-        fates(&mut model.drawings, |drawing| {
-            let Some(shows) = drawing.shows_mut() else {
-                return Fate::Untouched;
-            };
-            let dropped = drop_features(shows);
-            let cleared = targets(shows);
-            if dropped {
-                drawing.unstated = Some(crate::topology::Unstated::Members);
-            }
-            kept_if(dropped || cleared)
-        }),
-    );
-    each(
-        "product_definitions",
-        fates(&mut model.product_definitions, |definition| {
-            let mut changed = false;
-            for representation in definition.representations.iter_mut().flatten() {
-                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
-                    changed |= !listed.features.is_empty();
-                    listed.features.clear();
-                }
-            }
-            kept_if(changed)
-        }),
-    );
-    (kept, left_out)
 }
 
 fn fates<T: ArenaRecord>(
@@ -313,17 +277,7 @@ const fn kept_if(changed: bool) -> Fate {
 }
 
 fn target<E>(target: &mut InstanceTarget<E>) -> bool {
-    let mut changed = target.state.take().is_some();
-    for step in target.path.iter_mut().flat_map(|path| path.0.iter_mut()) {
-        if matches!(
-            step.configuration,
-            Some(crate::design::refs::ConfigurationRef::Local(_))
-        ) {
-            step.configuration = None;
-            changed = true;
-        }
-    }
-    changed
+    target.clear_design()
 }
 
 fn targets<E>(listed: &mut [InstanceTarget<E>]) -> bool {
