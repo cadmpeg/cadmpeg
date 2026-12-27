@@ -46,14 +46,12 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
         }
         let key = circle(at);
         push_vertex(&mut ir, &key, place(r, z));
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", &key),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, "curve", &key),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 CircleCurve::try_new(place(0.0, z), axis, reference, r).expect("circle"),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.edges.push(closed_edge(&key, &key, &key));
     }
     let mut faces: Vec<(String, Sense, Vec<Vec<Use>>)> = Vec::new();
@@ -66,13 +64,12 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
         }
         if (za - zb).abs() <= f64::EPSILON {
             let up = rb < ra;
-            ir.geometry.surfaces.push(Surface {
-                id: id(SurfaceId::mint, "surface", &face),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ir.geometry.surfaces.push(Surface::new(
+                id(SurfaceId::mint, "surface", &face),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     PlaneSurface::try_new(place(0.0, za), axis, reference).expect("plane"),
                 )),
-                source_object: None,
-            });
+            ));
             let sense = if up { Sense::Forward } else { Sense::Reversed };
             let mut loops = Vec::new();
             for corner in [at, next] {
@@ -98,36 +95,34 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                 "a side off the axis of constant r"
             );
             let outward = zb > za;
-            ir.geometry.surfaces.push(Surface {
-                id: id(SurfaceId::mint, "surface", &face),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            ir.geometry.surfaces.push(Surface::new(
+                id(SurfaceId::mint, "surface", &face),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                     CylinderSurface::try_new(place(0.0, 0.0), axis, reference, ra)
                         .expect("cylinder"),
                 )),
-                source_object: None,
-            });
+            ));
             let seam = format!("seam{at}");
             let (low, high) = if outward { (at, next) } else { (next, at) };
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: id(CurveId::mint, "curve", &seam),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            ir.geometry.curves.push(Curve::new(
+                id(CurveId::mint, "curve", &seam),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     LineCurve::try_new(place(ra, corners[low].1), axis).expect("line"),
                 )),
-                source_object: None,
-            });
+            ));
             ir.geometry.edges.push(Edge {
-                id: id(EdgeId::mint, "edge", &seam),
-                carrier: EdgeCarrier::new(
-                    Some(id(CurveId::mint, "curve", &seam)),
-                    Some([0.0, corners[high].1 - corners[low].1]),
-                )
-                .expect("bounded seam"),
                 ends: Some(EdgeEnds::new(
                     id(VertexId::mint, "vertex", &circle(low)),
                     id(VertexId::mint, "vertex", &circle(high)),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    id(EdgeId::mint, "edge", &seam),
+                    EdgeCarrier::new(
+                        Some(id(CurveId::mint, "curve", &seam)),
+                        Some([0.0, corners[high].1 - corners[low].1]),
+                    )
+                    .expect("bounded seam"),
+                )
             });
             let (sense, low_sense, high_sense) = if outward {
                 (Sense::Forward, Sense::Forward, Sense::Reversed)
@@ -182,15 +177,13 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
                     .iter()
                     .find(|(other, _)| other != coedge)
                     .map_or_else(|| coedge.clone(), |(other, _)| other.clone());
-                ir.geometry.coedges.push(Coedge {
-                    id: id(CoedgeId::mint, "coedge", coedge),
-                    owner_loop: id(LoopId::mint, "loop", &key),
-                    edge: id(EdgeId::mint, "edge", edge),
-                    radial_next: id(CoedgeId::mint, "coedge", &partner),
-                    sense: *coedge_sense,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                ir.geometry.coedges.push(Coedge::new(
+                    id(CoedgeId::mint, "coedge", coedge),
+                    id(LoopId::mint, "loop", &key),
+                    id(EdgeId::mint, "edge", edge),
+                    id(CoedgeId::mint, "coedge", &partner),
+                    *coedge_sense,
+                ));
             }
             ir.geometry.loops.push(Loop {
                 id: id(LoopId::mint, "loop", &key),
@@ -210,14 +203,14 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
         let mut keys = keys.into_iter();
         let outer = keys.next().expect("a face has a loop");
         ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", face),
-            shell: id(ShellId::mint, "shell", "solid"),
-            surface: id(SurfaceId::mint, "surface", face),
-            sense: *sense,
-            loops: FaceLoops::classified(outer, keys.collect()),
             name: Some(face.clone()),
-            color: None,
-            tolerance: None,
+            ..Face::new(
+                id(FaceId::mint, "face", face),
+                id(ShellId::mint, "shell", "solid"),
+                id(SurfaceId::mint, "surface", face),
+                *sense,
+                FaceLoops::classified(outer, keys.collect()),
+            )
         });
     }
     ir.geometry.shells.push(Shell::new(
@@ -230,13 +223,8 @@ pub(super) fn revolved_about(corners: &[(f64, f64)], axis: Vector3, reference: V
         vec![id(ShellId::mint, "shell", "solid")],
     ));
     ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "body", "solid"),
-        kind: BodyKind::Solid,
-        transform: None,
         name: Some("solid".into()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(id(BodyId::mint, "body", "solid"), BodyKind::Solid)
     });
     ir.finalize();
     ir
@@ -264,21 +252,17 @@ pub(super) fn faces_only(surfaces: Vec<SolvedSurfaceGeometry>) -> CadIr {
     ir.geometry.surfaces.clear();
     for (at, geometry) in surfaces.into_iter().enumerate() {
         let key = format!("only{at}");
-        ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", &key),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", &key),
-            shell: id(ShellId::mint, "shell", "solid"),
-            surface: id(SurfaceId::mint, "surface", &key),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", &key),
+            SurfaceGeometry::Solved(geometry),
+        ));
+        ir.geometry.faces.push(Face::new(
+            id(FaceId::mint, "face", &key),
+            id(ShellId::mint, "shell", "solid"),
+            id(SurfaceId::mint, "surface", &key),
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
     }
     ir
 }

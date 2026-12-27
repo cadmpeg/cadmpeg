@@ -2,7 +2,9 @@
 //! Support contexts of a curve whose solved parameter `t` is replaced by `-t`.
 
 use super::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use super::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve};
+use super::procedural_curves::{
+    DirectedParameterRange, IntersectionAsm, ProceduralCurveDefinition, SupportPcurve,
+};
 use super::revision_forms::RevisionCacheForm;
 use super::surface_curves::{
     CacheFirstCurveForm, CacheFirstCurveParameterization, SpringLayout, SurfaceCurveFamily,
@@ -24,7 +26,12 @@ impl ProceduralCurveDefinition {
     /// definition is then unchanged.
     pub fn reverse_support_contexts(&mut self) -> Option<()> {
         match self {
-            Self::Intersection { context, .. } => *context = context.reversed_about_zero()?,
+            Self::Intersection { context, asm, .. } => {
+                *context = context.reversed_about_zero()?;
+                if let Some(IntersectionAsm::CacheFirst(form)) = asm {
+                    reverse_cache_first_form(form);
+                }
+            }
             Self::SurfaceCurve { family, .. } => family.reverse_about_zero()?,
             Self::ThreeSurfaceIntersection(payload) => payload.reverse_about_zero()?,
             Self::TwoSidedOffset(payload) => payload.reverse_about_zero()?,

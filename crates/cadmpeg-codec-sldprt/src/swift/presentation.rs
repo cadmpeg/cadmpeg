@@ -15,7 +15,7 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::brep::PersistentFaceIdentity;
-use crate::carchive::declaration::{declarations, Declaration};
+use crate::declaration::{declarations, Declaration};
 use crate::loss::SldprtLossCode;
 use crate::sole::sole;
 
@@ -1071,11 +1071,7 @@ fn datum_references(datums: &[&PmiId]) -> Option<Vec<DatumReference>> {
             let precedence = u32::try_from(index.checked_add(1)?)
                 .ok()
                 .and_then(NonZeroU32::new)?;
-            Some(DatumReference {
-                datum: (*datum).clone(),
-                precedence,
-                modifiers: Vec::new(),
-            })
+            Some(DatumReference::new((*datum).clone(), precedence))
         })
         .collect()
 }

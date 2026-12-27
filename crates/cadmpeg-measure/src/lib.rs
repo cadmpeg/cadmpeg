@@ -40,6 +40,7 @@ mod area;
 mod body;
 mod boundary;
 mod budget;
+mod cached_values;
 mod canonical;
 mod checked_fit;
 pub mod compare;

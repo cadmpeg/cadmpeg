@@ -98,7 +98,7 @@ fn run_table_pattern(csys_frame: Option<AxesFrame>, table: Option<TablePatternDa
     }
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -438,8 +438,7 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums_resolved, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -670,7 +669,7 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -746,18 +745,8 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
     .unwrap();
 
     let scope_def = ir.design.scopes[0].definition.clone();
-    let make_config = |id: &ConfigurationId| DesignConfiguration {
-        id: id.clone(),
-        scope: scope_def.clone(),
-        name: None,
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+    let make_config = |id: &ConfigurationId| {
+        DesignConfiguration::new(id.clone(), scope_def.clone(), Overrides::default())
     };
     let mut configurations = Configurations {
         records: vec![make_config(&default_id), make_config(&shifted_id)],
@@ -914,7 +903,7 @@ fn a_configuration_only_unread_boolean_does_not_overwrite_a_known_base_boolean()
     let datums = Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1180,8 +1169,7 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     ]);
 
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &shared_datums, &lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &shared_datums, &lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1289,17 +1277,8 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
 
     let scope_def = ir.design.scopes[0].definition.clone();
     let make_config = |id: &ConfigurationId, parent: Option<ConfigurationId>| DesignConfiguration {
-        id: id.clone(),
-        scope: scope_def.clone(),
-        name: None,
-        position: None,
         parent,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(id.clone(), scope_def.clone(), Overrides::default())
     };
     let mut configurations = Configurations {
         records: vec![
@@ -1618,9 +1597,9 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
         let turn = std::f64::consts::TAU * f64::from(instance) / 4.0;
         let surface = SurfaceId::mint(format!("sldprt:test:surface#cir{instance}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#cir{instance}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(
                     Point3::new(
                         centre[0] + 10.0 * turn.cos(),
@@ -1633,18 +1612,14 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint("sldprt:test:shell#0").unwrap(),
             surface,
-            sense: Sense::Reversed,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Reversed,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         let mut values = Vec::new();
         if instance > 0 {
             values.extend([52, 30, 200, 0, instance]);
@@ -1678,7 +1653,7 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
     let datums = Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1814,8 +1789,7 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
     );
     let datums_unresolved = Datums::default();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums_resolved, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()

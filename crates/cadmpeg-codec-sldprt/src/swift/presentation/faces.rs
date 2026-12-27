@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::View;
 
 use super::{framed_text, OBJECT_TAG};
-use crate::carchive::declaration::{declaration_at, declarations, Declaration};
+use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::layout::identity_reference_header as header;
 use crate::sole::sole;
 

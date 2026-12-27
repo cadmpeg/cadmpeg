@@ -683,22 +683,17 @@ fn a_referenced_parameter_stays_a_user_parameter() {
     };
     ir.design
         .sketch_constraints
-        .push(cadmpeg_ir::design::ops::sketch::SketchConstraint {
-            id: constraint_id(SKETCH, "twice"),
-            sketch: super::sketch::sketch_id(SKETCH),
-            relation: SketchRelation::Distance {
+        .push(cadmpeg_ir::design::ops::sketch::SketchConstraint::new(
+            constraint_id(SKETCH, "twice"),
+            super::sketch::sketch_id(SKETCH),
+            SketchRelation::Distance {
                 a: operand("l2"),
                 b: operand("l4"),
                 along: Some(DistanceAxis::Aligned),
                 doubled: None,
                 value: bound("twice"),
             },
-            name: None,
-            active: None,
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-            native_ref: None,
-        });
+        ));
     let (_, decoded, bytes) = write_bytes(&ir);
     let gap = decoded
         .design
@@ -831,22 +826,17 @@ fn add_gap_dimension(ir: &mut CadIr, key: &str, bound_to: &str) {
     };
     ir.design
         .sketch_constraints
-        .push(cadmpeg_ir::design::ops::sketch::SketchConstraint {
-            id: constraint_id(SKETCH, key),
-            sketch: super::sketch::sketch_id(SKETCH),
-            relation: SketchRelation::Distance {
+        .push(cadmpeg_ir::design::ops::sketch::SketchConstraint::new(
+            constraint_id(SKETCH, key),
+            super::sketch::sketch_id(SKETCH),
+            SketchRelation::Distance {
                 a: operand("l1"),
                 b: operand("l3"),
                 along: Some(DistanceAxis::Aligned),
                 doubled: None,
                 value: bound(bound_to),
             },
-            name: None,
-            active: None,
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-            native_ref: None,
-        });
+        ));
 }
 
 fn drive(ir: &mut CadIr, key: &str) {

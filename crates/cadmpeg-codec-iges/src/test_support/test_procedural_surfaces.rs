@@ -20,12 +20,23 @@ pub(crate) fn trimmed_procedural_line_surface_of_revolution_file() -> Vec<u8> {
 pub(crate) fn trimmed_procedural_line_surface_of_revolution_file_with_global(
     global: &[u8],
 ) -> Vec<u8> {
-    let profile_start = [-108.981_294_9_f64, 6.814_348_186, -2.592_356_749];
     let profile_end = [-108.981_294_9_f64, 11.762_109_22, -6.969_522_429];
-    let profile_mid: [f64; 3] =
-        std::array::from_fn(|index| (profile_start[index] + profile_end[index]) * 0.5);
+    line_revolution_trimmed_across_file(global, profile_end, 0.5)
+}
+
+/// The surface that a line sweeps around the z axis, trimmed by the circle at
+/// `fraction` of the line.
+pub(crate) fn line_revolution_trimmed_across_file(
+    global: &[u8],
+    profile_end: [f64; 3],
+    fraction: f64,
+) -> Vec<u8> {
+    let profile_start = [-108.981_294_9_f64, 6.814_348_186, -2.592_356_749];
+    let trimmed_at: [f64; 3] = std::array::from_fn(|index| {
+        profile_start[index] * (1.0 - fraction) + profile_end[index] * fraction
+    });
     let pcurve = format!(
-        "126,1,1,1,0,1,0,0,0,1,1,1,1,0.5,0,0,0.5,{},0,0,1,0,0,1;",
+        "126,1,1,1,0,1,0,0,0,1,1,1,1,{fraction},0,0,{fraction},{},0,0,1,0,0,1;",
         std::f64::consts::TAU
     );
     owned_test_file_with_global(
@@ -60,13 +71,13 @@ pub(crate) fn trimmed_procedural_line_surface_of_revolution_file_with_global(
                 "00010000",
                 format!(
                     "100,{},{},{},{},{},{},{};",
-                    profile_mid[2],
+                    trimmed_at[2],
                     0.0,
                     0.0,
-                    profile_mid[0],
-                    profile_mid[1],
-                    profile_mid[0],
-                    profile_mid[1]
+                    trimmed_at[0],
+                    trimmed_at[1],
+                    trimmed_at[0],
+                    trimmed_at[1]
                 ),
             ),
             OwnedTestEntity::new(126, 1, "PCURVE", "00010500", pcurve),

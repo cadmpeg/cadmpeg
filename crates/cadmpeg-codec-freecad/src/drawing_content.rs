@@ -16,7 +16,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
 
-pub(crate) use dimension::Measurement;
+use crate::annotation::pmi::Measurement;
 
 type Properties<'a> = BTreeMap<&'a str, Vec<&'a PropertyRecord>>;
 

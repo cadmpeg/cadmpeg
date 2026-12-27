@@ -40,8 +40,7 @@ pub(super) fn fillet(
                 read.radius,
                 read.radius.get(),
             ))),
-            profile: None,
-            weight: None,
+            ..FilletSection::new()
         },
         spine: None,
         hold: [None, None],
@@ -49,9 +48,7 @@ pub(super) fn fillet(
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: BlendControls::default(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Fillet::new(BlendControls::default())
     }));
     (operation, false)
 }
@@ -92,9 +89,8 @@ pub(super) fn chamfer(
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Chamfer(Box::new(Chamfer {
         sets,
-        controls: BlendControls::default(),
         native_options,
-        source_settings: BTreeMap::new(),
+        ..Chamfer::new(BlendControls::default())
     }));
     (operation, false)
 }
@@ -108,11 +104,9 @@ pub(super) fn chamfer_sets(
     dropped: &mut Vec<&'static str>,
 ) -> Vec<ChamferSet> {
     let set = |edges, flip: Option<bool>| ChamferSet {
-        edges,
         size: Some(size.clone()),
-        reference: None,
         flip: flip.map(Dimension::Literal),
-        measure: None,
+        ..ChamferSet::new(edges)
     };
     if matches!(size, ChamferSize::Distance(_)) {
         return vec![set(edges(read, stating, dropped), Some(flip))];
@@ -156,7 +150,6 @@ pub(super) fn thickness(
     });
     let operation = FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
-        removed: faces(&read.faces, stating, &mut dropped),
         thickness: Some(Thickness::OneSide {
             value,
             side: Some(if read.outward() {
@@ -165,11 +158,10 @@ pub(super) fn thickness(
                 WallSide::Inside
             }),
         }),
-        faces: Vec::new(),
         join: Some(offset_join(read.join)),
         face_meeting: read.intersection.map(face_meeting),
-        native_options: BTreeMap::new(),
         source_settings: offset_settings(read.mode, read.self_intersection, stating),
+        ..ShellFeature::new(faces(&read.faces, stating, &mut dropped))
     }));
     stating.note(&dropped, losses);
     (operation, false)
@@ -226,8 +218,7 @@ pub(super) fn draft(
             relation,
         }),
         reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let neutral = Construction::<kinds::Plane> {
         inputs: vec![input(Relation::Coincident, &read.neutral)],
@@ -259,19 +250,16 @@ pub(super) fn draft(
     let operation = FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces: Some(faces),
-            fixed: None,
             angle: Some(DraftAngle::One(stating.dimension(
                 "Angle",
                 read.angle,
                 read.angle.get(),
             ))),
+            ..DraftSet::new()
         }],
         pull: Some(pull),
         neutral: Some(neutral),
-        parting: None,
-        steps: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Draft::new()
     }));
     (operation, false)
 }
@@ -315,11 +303,7 @@ pub(super) fn edges<O: MemberOrder>(
                 dropped.push("all edges of base");
                 return unread(None, &stating.anchor);
             };
-            Selection {
-                at,
-                picks,
-                native: None,
-            }
+            Selection::new(at, picks)
         }
         ReadEdges::Named {
             base,
@@ -343,9 +327,8 @@ pub(super) fn edges<O: MemberOrder>(
             let mut names = vec![base.property.clone()];
             names.extend(numbers.map(|(property, _)| property.clone()));
             Selection {
-                at: stating.place_of(&stating.anchor, base),
-                picks: Picks::Named(picks),
                 native: names.try_into().ok(),
+                ..Selection::new(stating.place_of(&stating.anchor, base), Picks::Named(picks))
             }
         }
     }
@@ -363,13 +346,12 @@ fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Opt
         pick(stating.result(target)?, None)
     };
     Some(Picks::Rule {
-        terms: vec![RuleTerm {
-            rule: SelectionRule::Of {
+        terms: vec![RuleTerm::new(
+            SelectionRule::Of {
                 kind: NameKind::Edge,
             },
-            seeds: Members::new(vec![seed]).unwrap_or_default(),
-            propagation: None,
-        }],
+            Members::new(vec![seed]).unwrap_or_default(),
+        )],
         excluded: Vec::new(),
         resolved: None,
     })

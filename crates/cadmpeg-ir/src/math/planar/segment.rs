@@ -2,8 +2,8 @@
 //! Bounded lines and circular arcs in a plane, and distances to them.
 
 use super::{
-    line_circle_intersections, line_projection_parameter, orientation, point_segment_distance,
-    ray_crosses,
+    joined_bounds, line_circle_intersections, line_projection_parameter, orientation,
+    point_segment_distance, ray_crosses, same_circle,
 };
 use crate::math::portable::Portable;
 use crate::math::{interpolate, Point2};
@@ -170,9 +170,11 @@ impl PlanarSegment {
                     else {
                         continue;
                     };
-                    if gap(center, other_center) <= tolerance
-                        && (radius.get() - other_radius.get()).abs() <= tolerance
-                    {
+                    if same_circle(
+                        (center, radius.get()),
+                        (other_center, other_radius.get()),
+                        tolerance,
+                    ) {
                         let offset = (from.min(to) - low).rem_euclid(TAU);
                         let extent = (to - from).abs();
                         spans.push([offset, offset + extent]);
@@ -187,8 +189,7 @@ impl PlanarSegment {
     /// The low and the high corner of a box that holds the segment.
     pub fn bounds(&self) -> [Point2; 2] {
         let (first, last) = self.ends();
-        let mut low = Point2::new(first.u.min(last.u), first.v.min(last.v));
-        let mut high = Point2::new(first.u.max(last.u), first.v.max(last.v));
+        let mut bounds = joined_bounds([first; 2], [last; 2]);
         if let Self::Arc {
             center,
             radius,
@@ -206,12 +207,11 @@ impl PlanarSegment {
             for angle in [0.0, FRAC_PI_2, PI, -FRAC_PI_2] {
                 if passes_angle(angle, *start_angle, *end_angle) {
                     let point = on_circle(*center, radius, angle);
-                    low = Point2::new(low.u.min(point.u), low.v.min(point.v));
-                    high = Point2::new(high.u.max(point.u), high.v.max(point.v));
+                    bounds = joined_bounds(bounds, [point; 2]);
                 }
             }
         }
-        [low, high]
+        bounds
     }
 
     /// The distance from `point` to the segment.

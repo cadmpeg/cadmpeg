@@ -38,10 +38,9 @@ fn key(name: &str) -> String {
 }
 
 fn plane(name: &str, normal: Vector3) -> Surface {
-    Surface {
-        id: SurfaceId::mint(key(name)).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    Surface::new(
+        SurfaceId::mint(key(name)).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 normal,
@@ -49,7 +48,7 @@ fn plane(name: &str, normal: Vector3) -> Surface {
             )
             .unwrap(),
         )),
-    }
+    )
 }
 
 const DERIVED_PASS_PROFILE: crate::xt::identity::ParasolidIdentityProfile<'static> =
@@ -224,9 +223,9 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     let cyl_v1 = VertexId::mint("test:par:v#cyl1").unwrap();
     let cyl_p0 = PointId::mint("test:par:p#cyl0").unwrap();
     let cyl_p1 = PointId::mint("test:par:p#cyl1").unwrap();
-    brep.surfaces.push(Surface {
-        id: cyl_surf.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    brep.surfaces.push(Surface::new(
+        cyl_surf.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -235,20 +234,17 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    brep.curves.push(Curve {
-        id: cyl_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ));
+    brep.curves.push(Curve::new(
+        cyl_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     brep.points.push(Point::new(
         cyl_p0.clone(),
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap(),
@@ -259,45 +255,30 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 5.0)).unwrap(),
         None,
     ));
-    brep.vertices.push(Vertex {
-        id: cyl_v0.clone(),
-        point: cyl_p0,
-        tolerance: None,
-    });
-    brep.vertices.push(Vertex {
-        id: cyl_v1.clone(),
-        point: cyl_p1,
-        tolerance: None,
-    });
+    brep.vertices.push(Vertex::new(cyl_v0.clone(), cyl_p0));
+    brep.vertices.push(Vertex::new(cyl_v1.clone(), cyl_p1));
     brep.edges.push(Edge {
-        id: cyl_edge.clone(),
-        carrier: EdgeCarrier::unbounded(Some(cyl_curve)),
         ends: Some(EdgeEnds::new(cyl_v0, cyl_v1)),
-        tolerance: None,
+        ..Edge::new(cyl_edge.clone(), EdgeCarrier::unbounded(Some(cyl_curve)))
     });
-    brep.faces.push(Face {
-        id: cyl_face.clone(),
-        shell: shell_id.clone(),
-        surface: cyl_surf,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![cyl_loop.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    brep.faces.push(Face::new(
+        cyl_face.clone(),
+        shell_id.clone(),
+        cyl_surf,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![cyl_loop.clone()]),
+    ));
     let mut cyl_coedges = Vec::new();
     for i in 0..32 {
         let id = CoedgeId::mint(format!("test:par:coedge#cyl{i}")).unwrap();
         cyl_coedges.push(id.clone());
-        brep.coedges.push(Coedge {
+        brep.coedges.push(Coedge::new(
             id,
-            owner_loop: cyl_loop.clone(),
-            edge: cyl_edge.clone(),
-            radial_next: CoedgeId::mint(format!("test:par:coedge#cyl_next{i}")).unwrap(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            cyl_loop.clone(),
+            cyl_edge.clone(),
+            CoedgeId::mint(format!("test:par:coedge#cyl_next{i}")).unwrap(),
+            Sense::Forward,
+        ));
     }
     brep.loops.push(Loop {
         id: cyl_loop,
@@ -312,9 +293,9 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     let sph_edge = EdgeId::mint("test:par:edge#sph").unwrap();
     let sph_v = VertexId::mint("test:par:v#sph0").unwrap();
     let sph_p = PointId::mint("test:par:p#sph0").unwrap();
-    brep.surfaces.push(Surface {
-        id: sph_surf.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    brep.surfaces.push(Surface::new(
+        sph_surf.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -323,11 +304,10 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    brep.curves.push(Curve {
-        id: sph_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ));
+    brep.curves.push(Curve::new(
+        sph_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -336,48 +316,35 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     brep.points.push(Point::new(
         sph_p.clone(),
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
         None,
     ));
-    brep.vertices.push(Vertex {
-        id: sph_v.clone(),
-        point: sph_p,
-        tolerance: None,
-    });
+    brep.vertices.push(Vertex::new(sph_v.clone(), sph_p));
     brep.edges.push(Edge {
-        id: sph_edge.clone(),
-        carrier: EdgeCarrier::unbounded(Some(sph_curve)),
         ends: Some(EdgeEnds::new(sph_v.clone(), sph_v)),
-        tolerance: None,
+        ..Edge::new(sph_edge.clone(), EdgeCarrier::unbounded(Some(sph_curve)))
     });
-    brep.faces.push(Face {
-        id: sph_face.clone(),
-        shell: shell_id.clone(),
-        surface: sph_surf,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![sph_loop.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    brep.faces.push(Face::new(
+        sph_face.clone(),
+        shell_id.clone(),
+        sph_surf,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![sph_loop.clone()]),
+    ));
     let mut sph_coedges = Vec::new();
     for i in 0..16 {
         let id = CoedgeId::mint(format!("test:par:coedge#sph{i}")).unwrap();
         sph_coedges.push(id.clone());
-        brep.coedges.push(Coedge {
+        brep.coedges.push(Coedge::new(
             id,
-            owner_loop: sph_loop.clone(),
-            edge: sph_edge.clone(),
-            radial_next: CoedgeId::mint(format!("test:par:coedge#sph_next{i}")).unwrap(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            sph_loop.clone(),
+            sph_edge.clone(),
+            CoedgeId::mint(format!("test:par:coedge#sph_next{i}")).unwrap(),
+            Sense::Forward,
+        ));
     }
     brep.loops.push(Loop {
         id: sph_loop,
@@ -394,9 +361,9 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
     let nurbs_v1 = VertexId::mint("test:par:v#nurbs1").unwrap();
     let nurbs_p0 = PointId::mint("test:par:p#nurbs0").unwrap();
     let nurbs_p1 = PointId::mint("test:par:p#nurbs1").unwrap();
-    brep.surfaces.push(Surface {
-        id: nurbs_surf.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+    brep.surfaces.push(Surface::new(
+        nurbs_surf.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
             NurbsSurface::from_lanes(
                 NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
                 NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -411,19 +378,16 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    brep.curves.push(Curve {
-        id: nurbs_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs_curve(
+    ));
+    brep.curves.push(Curve::new(
+        nurbs_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(test_nurbs_curve(
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![Point3::new(0.0, 5.0, 0.0), Point3::new(10.0, 5.0, 0.0)],
             None,
         ))),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     brep.points.push(Point::new(
         nurbs_p0.clone(),
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 5.0, 0.0)).unwrap(),
@@ -434,45 +398,33 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 5.0, 0.0)).unwrap(),
         None,
     ));
-    brep.vertices.push(Vertex {
-        id: nurbs_v0.clone(),
-        point: nurbs_p0,
-        tolerance: None,
-    });
-    brep.vertices.push(Vertex {
-        id: nurbs_v1.clone(),
-        point: nurbs_p1,
-        tolerance: None,
-    });
+    brep.vertices.push(Vertex::new(nurbs_v0.clone(), nurbs_p0));
+    brep.vertices.push(Vertex::new(nurbs_v1.clone(), nurbs_p1));
     brep.edges.push(Edge {
-        id: nurbs_edge.clone(),
-        carrier: EdgeCarrier::new(Some(nurbs_curve), Some([0.0, 1.0])).unwrap(),
         ends: Some(EdgeEnds::new(nurbs_v0, nurbs_v1)),
-        tolerance: None,
+        ..Edge::new(
+            nurbs_edge.clone(),
+            EdgeCarrier::new(Some(nurbs_curve), Some([0.0, 1.0])).unwrap(),
+        )
     });
-    brep.faces.push(Face {
-        id: nurbs_face.clone(),
-        shell: shell_id,
-        surface: nurbs_surf,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![nurbs_loop.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    brep.faces.push(Face::new(
+        nurbs_face.clone(),
+        shell_id,
+        nurbs_surf,
+        Sense::Forward,
+        FaceLoops::unspecified(vec![nurbs_loop.clone()]),
+    ));
     let mut nurbs_coedges = Vec::new();
     for i in 0..8 {
         let id = CoedgeId::mint(format!("test:par:coedge#nurbs{i}")).unwrap();
         nurbs_coedges.push(id.clone());
-        brep.coedges.push(Coedge {
+        brep.coedges.push(Coedge::new(
             id,
-            owner_loop: nurbs_loop.clone(),
-            edge: nurbs_edge.clone(),
-            radial_next: CoedgeId::mint(format!("test:par:coedge#nurbs_next{i}")).unwrap(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            nurbs_loop.clone(),
+            nurbs_edge.clone(),
+            CoedgeId::mint(format!("test:par:coedge#nurbs_next{i}")).unwrap(),
+            Sense::Forward,
+        ));
     }
     brep.loops.push(Loop {
         id: nurbs_loop,

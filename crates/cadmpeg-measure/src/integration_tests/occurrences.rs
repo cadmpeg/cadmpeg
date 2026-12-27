@@ -451,11 +451,8 @@ fn an_override_of_the_top_level_occurrence_places_its_nested_instance() {
         .expect("top")
         .overrides
         .push(cadmpeg_ir::products::NestedOverride {
-            path: path_of(&["inner"]),
             transform: Some(moved),
-            suppressed: None,
-            visible: None,
-            representation: None,
+            ..cadmpeg_ir::products::NestedOverride::new(path_of(&["inner"]))
         });
     for key in ["inner", "top"] {
         let report = in_occurrence(&ir, key);
@@ -473,10 +470,7 @@ fn path_of(keys: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     OccurrencePath(
         keys.iter()
-            .map(|key| PathStep {
-                occurrence: StepRef::Occurrence(occurrence_id(key)),
-                configuration: None,
-            })
+            .map(|key| PathStep::new(StepRef::Occurrence(occurrence_id(key))))
             .collect(),
     )
 }
@@ -514,11 +508,8 @@ fn an_override_of_an_occurrence_below_the_top_places_its_nested_instance() {
         .expect("top")
         .overrides
         .push(cadmpeg_ir::products::NestedOverride {
-            path: path_of(&["inner"]),
             transform: Some(lifted(0.0, 10.0)),
-            suppressed: None,
-            visible: None,
-            representation: None,
+            ..cadmpeg_ir::products::NestedOverride::new(path_of(&["inner"]))
         });
     ir.finalize();
     let instances = try_measure(
@@ -549,10 +540,9 @@ fn an_instance_shows_the_bodies_that_a_definition_above_lists_for_it() {
         .find(|definition| definition.id == root_id())
         .expect("root")
         .instance_bodies
-        .push(cadmpeg_ir::products::InstanceBodies {
-            occurrence: path_of(&["top", "inner"]),
-            bodies: Vec::new(),
-        });
+        .push(cadmpeg_ir::products::InstanceBodies::new(path_of(&[
+            "top", "inner",
+        ])));
     for key in ["inner", "top"] {
         assert_no_rows(
             &in_occurrence(&ir, key),

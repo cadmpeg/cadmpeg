@@ -385,11 +385,10 @@ fn a_cone_sector_whose_loop_states_a_vertex_use_keeps_its_loss() {
             ["rise", "arc", "fall"]
                 .map(|key| id::<CoedgeId>("coedge", key))
                 .to_vec(),
-            vec![cadmpeg_ir::topology::AnchoredVertexUse {
-                vertex: id("vertex", "apex"),
-                after: id("coedge", "fall"),
-                pcurves: Vec::new(),
-            }],
+            vec![cadmpeg_ir::topology::AnchoredVertexUse::new(
+                id("vertex", "apex"),
+                id("coedge", "fall"),
+            )],
         )
         .expect("a ring"),
     );

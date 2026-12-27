@@ -61,12 +61,7 @@ fn add_subset(
             cache: None,
         },
     };
-    ir.geometry.curves.push(Curve {
-        id: id(name),
-        geometry,
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(id(name), geometry));
     ir.geometry
         .add_procedural_curve(&id(name), ProceduralCurve::new(construction, definition))
         .unwrap();
@@ -74,12 +69,9 @@ fn add_subset(
 
 fn nested(inner_sense: bool, outer_sense: bool, inner_cached: bool) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    ir.geometry.curves.push(Curve {
-        id: id("root"),
-        geometry: CurveGeometry::Solved(line()),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(id("root"), CurveGeometry::Solved(line())));
     add_subset(
         &mut ir,
         "inner",
@@ -241,12 +233,10 @@ fn a_spline_cache_moves_back_onto_the_source_parameter() {
     .unwrap();
     for sense in [true, false] {
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        ir.geometry.curves.push(Curve {
-            id: id("root"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(root.clone())),
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            id("root"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(root.clone())),
+        ));
         add_subset(&mut ir, "outer", &id("root"), [1.25, 2.25], sense, true);
         let edge = &mut ir.geometry.edges[0];
         edge.set_curve(Some(id("outer"))).unwrap();
