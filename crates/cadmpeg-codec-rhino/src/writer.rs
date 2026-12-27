@@ -40,7 +40,7 @@ use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
-use cadmpeg_ir::topology::{Loop, LoopBoundaryRole, PcurveUse};
+use cadmpeg_ir::topology::{Loop, PcurveUse};
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, unstated_edge_ranges, EdgeRangePlan};
 use sha2::{Digest, Sha256};
 
@@ -2276,16 +2276,9 @@ fn brep_payload(
         .iter()
         .enumerate()
         .map(|(index, loop_)| {
-            let face = &model.faces[loop_.face];
             let mut record = wire_index(index)?.to_le_bytes().to_vec();
             record.extend(indexes(&wire_indexes(loop_.coedges.iter().copied())?)?);
-            record.extend(
-                brep_loop_type(
-                    face.source.loop_role(&loop_.source.id),
-                    face.loops.first() == Some(&index),
-                )
-                .to_le_bytes(),
-            );
+            record.extend(brep_loop_type(loop_.role).to_le_bytes());
             record.extend(wire_index(loop_.face)?.to_le_bytes());
             Ok(record)
         })
@@ -2369,12 +2362,10 @@ fn brep_trim_type(edge_use_count: usize, two_uses_in_one_loop: bool) -> i32 {
     }
 }
 
-fn brep_loop_type(role: LoopBoundaryRole, first_on_face: bool) -> i32 {
+fn brep_loop_type(role: self::model::ResolvedLoopRole) -> i32 {
     match role {
-        LoopBoundaryRole::Outer => 1,
-        LoopBoundaryRole::Inner => 2,
-        LoopBoundaryRole::Unspecified if first_on_face => 1,
-        LoopBoundaryRole::Unspecified => 2,
+        self::model::ResolvedLoopRole::Outer => 1,
+        self::model::ResolvedLoopRole::Inner => 2,
     }
 }
 

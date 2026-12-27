@@ -18,7 +18,7 @@ pub(super) fn generate(ir: &CadIr) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&generated_bytes(ir)).unwrap()
 }
 
-pub(super) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
+pub(crate) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};

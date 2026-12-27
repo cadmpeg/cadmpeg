@@ -13,6 +13,7 @@ use crate::report::{
     Severity,
 };
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
@@ -52,11 +53,7 @@ macro_rules! define_entity_projection {
             $(for entity in &ir.$home.$field {
                 let id = crate::schema::ArenaRecord::record_identity(entity);
                 if let Some(request) = wanted.get_mut(id) {
-                    let value = match crate::schema::structural::project(ctx, entity, "annotated entity projection") {
-                        Ok(value) => value,
-                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                        Err(_) => continue,
-                    };
+                    let Some(value) = readable(crate::schema::structural::project(ctx, entity, "annotated entity projection"))? else { continue; };
                     request.include(&value);
                 }
             })*
@@ -116,19 +113,13 @@ impl<'ir> Unindexed<'ir> {
                         c,
                         |record| wanted.contains_key(&(qualifier, record)),
                         |record, value| {
-                            let matches = match value {
-                                Ok(value) => {
-                                    let note = wanted[&(qualifier, record)];
-                                    Some(
-                                        note.fields()
-                                            .keys()
-                                            .map(|path| field_path_resolves(&value, path.as_str()))
-                                            .collect::<Vec<bool>>(),
-                                    )
-                                }
-                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                                Err(_) => None,
-                            };
+                            let matches = readable(value)?.map(|value| {
+                                let note = wanted[&(qualifier, record)];
+                                note.fields()
+                                    .keys()
+                                    .map(|path| field_path_resolves(&value, path.as_str()))
+                                    .collect::<Vec<bool>>()
+                            });
                             entries.push((record, matches));
                             Ok(())
                         },
