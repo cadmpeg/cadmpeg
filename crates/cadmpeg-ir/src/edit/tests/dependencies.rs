@@ -834,3 +834,18 @@ fn reference_state_and_delta_cycles_terminate() {
         }
     );
 }
+
+#[test]
+fn the_first_of_two_evaluations_of_one_id_states_what_it_reads() {
+    let mut document = timeline();
+    document.design.evaluations = vec![
+        delta(1, Evaluated::State(after(2)), StateBase::Empty),
+        delta(1, Evaluated::Tool(feature(3)), StateBase::Empty),
+    ];
+    let index = document.design_dependencies().unwrap();
+    assert!(index.dependents([f(3)]).evaluations.is_empty());
+    assert_eq!(
+        index.dependents([f(2)]).evaluations,
+        BTreeSet::from([id("evaluation", 1)])
+    );
+}

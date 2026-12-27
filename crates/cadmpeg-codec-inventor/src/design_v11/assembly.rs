@@ -133,7 +133,7 @@ pub(crate) fn stateless_history(
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
     super::omissions::charge(
-        token,
+        (&ctx.policy().limits, token),
         ir,
         reads,
         (results, bodies),

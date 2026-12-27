@@ -25,6 +25,7 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, Identity, IdentityKey, IdentityKeyTail, LoopId, PointId,
     SurfaceId, VertexId,
 };
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{
     Body, Coedge as IrCoedge, Edge, Face, FaceLoops, Loop, Point, Region, Sense, Shell, Vertex,
 };
@@ -553,8 +554,7 @@ impl<'a> BrepArenas<'a> {
 }
 
 pub(crate) struct BrepLookup<'a> {
-    loop_faces: FastMap<&'a LoopId, &'a FaceId>,
-    faces: FastMap<&'a FaceId, &'a Face>,
+    loop_faces: FastMap<&'a LoopId, &'a Face>,
     surfaces: FastMap<&'a SurfaceId, &'a Surface>,
     edges: FastMap<&'a EdgeId, &'a Edge>,
     curves: FastMap<&'a CurveId, &'a Curve>,
@@ -584,14 +584,11 @@ impl<'a> BrepLookup<'a> {
         points: &'a [Point],
         vertices: &'a [Vertex],
     ) -> Self {
-        let loop_faces = loops
-            .iter()
-            .map(|lp| (&lp.id, &lp.face))
-            .collect::<FastMap<_, _>>();
         let faces = faces
             .iter()
             .map(|face| (&face.id, face))
             .collect::<FastMap<_, _>>();
+        let loop_faces = loops_from_faces(&faces, loops);
         let surfaces = surfaces
             .iter()
             .map(|surface| (&surface.id, surface))
@@ -614,7 +611,6 @@ impl<'a> BrepLookup<'a> {
             .collect::<FastMap<_, _>>();
         Self {
             loop_faces,
-            faces,
             surfaces,
             edges,
             curves,
@@ -644,9 +640,7 @@ fn bare_coedges<'a>(
         if !coedge.pcurves.is_empty() {
             return None;
         }
-        let face = lookup
-            .faces
-            .get(lookup.loop_faces.get(&coedge.owner_loop)?)?;
+        let face = lookup.loop_faces.get(&coedge.owner_loop)?;
         let edge = lookup.edges.get(&coedge.edge)?;
         Some(BareCoedge {
             index,
