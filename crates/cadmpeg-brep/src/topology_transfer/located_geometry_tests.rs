@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{ArenaPositions, Builder, Tables};
-use crate::brep::{ShapePayload, ShapePayloadRecord, TextTShapes};
+use crate::{ShapePayload, TextTShapes};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -17,11 +17,10 @@ use cadmpeg_ir::transform::Transform;
 
 #[test]
 fn repeated_records_are_checked_only_against_the_current_payload() {
-    let payload = ShapePayloadRecord {
-        id: "fcstd:native:shape#synthetic".into(),
-        property: "fcstd:native:property#synthetic".into(),
-        entry: "fcstd:native:entry#synthetic".into(),
-        payload: ShapePayload::Empty,
+    let payload = crate::BrepPayloadRef {
+        id: "fcstd:native:shape#synthetic",
+        property: "fcstd:native:property#synthetic",
+        payload: &ShapePayload::Empty,
     };
     let mut records = vec![
         ("same", 1),
@@ -32,7 +31,15 @@ fn repeated_records_are_checked_only_against_the_current_payload() {
         ("same", 2),
     ];
     let mut losses = Vec::new();
-    super::keep_first_from(&mut records, 2, |record| record.0, &payload, &mut losses);
+    let profile = crate::tests::test_profile();
+    super::keep_first_from(
+        &mut records,
+        2,
+        |record| record.0,
+        payload,
+        &profile,
+        &mut losses,
+    );
     assert_eq!(
         records,
         vec![
@@ -44,19 +51,15 @@ fn repeated_records_are_checked_only_against_the_current_payload() {
         ]
     );
     assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::FreecadLossCode::TopologyRecordRepeated
-            .note(String::new())
-            .code
-    );
+    assert_eq!(losses[0].code.to_string(), "brep/topology.record-repeated");
     let mut first = vec![("same", 1), ("same", 1)];
     let mut first_losses = Vec::new();
     super::keep_first_from(
         &mut first,
         0,
         |record| record.0,
-        &payload,
+        payload,
+        &profile,
         &mut first_losses,
     );
     assert_eq!(first, vec![("same", 1)]);
@@ -65,11 +68,10 @@ fn repeated_records_are_checked_only_against_the_current_payload() {
 
 #[test]
 fn located_surfaces_copy_only_their_own_construction_and_reuse_placements() {
-    let payload = ShapePayloadRecord {
-        id: "fcstd:native:shape#synthetic".into(),
-        property: "fcstd:native:property#synthetic".into(),
-        entry: "fcstd:native:entry#synthetic".into(),
-        payload: ShapePayload::Empty,
+    let payload = crate::BrepPayloadRef {
+        id: "fcstd:native:shape#synthetic",
+        property: "fcstd:native:property#synthetic",
+        payload: &ShapePayload::Empty,
     };
     let tshapes = TextTShapes::default();
     let tables = Tables {
@@ -87,17 +89,19 @@ fn located_surfaces_copy_only_their_own_construction_and_reuse_placements() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut positions = ArenaPositions::default();
+    let profile = crate::tests::test_profile();
     let mut builder = Builder::new(
         &ctx,
-        &payload,
+        payload,
+        &profile,
         tables,
         cadmpeg_core::text::NonBlankString::new("synthetic").unwrap(),
         &mut positions,
     )
     .unwrap();
     let mut ir = CadIr::empty();
-    let base = SurfaceId::mint(crate::native::model_id("surface", &payload.id, "1")).unwrap();
-    let solved = SurfaceId::mint(crate::native::model_id("surface", &payload.id, "2")).unwrap();
+    let base = SurfaceId::mint(crate::tests::test_model_id("surface", payload.id, "1")).unwrap();
+    let solved = SurfaceId::mint(crate::tests::test_model_id("surface", payload.id, "2")).unwrap();
     for id in [&base, &solved] {
         ir.geometry.surfaces.push(Surface::new(
             id.clone(),
@@ -170,11 +174,10 @@ fn located_surfaces_copy_only_their_own_construction_and_reuse_placements() {
 
 #[test]
 fn a_located_curve_without_solved_geometry_is_a_replica_of_its_base() {
-    let payload = ShapePayloadRecord {
-        id: "fcstd:native:shape#synthetic".into(),
-        property: "fcstd:native:property#synthetic".into(),
-        entry: "fcstd:native:entry#synthetic".into(),
-        payload: ShapePayload::Empty,
+    let payload = crate::BrepPayloadRef {
+        id: "fcstd:native:shape#synthetic",
+        property: "fcstd:native:property#synthetic",
+        payload: &ShapePayload::Empty,
     };
     let tshapes = TextTShapes::default();
     let tables = Tables {
@@ -192,16 +195,18 @@ fn a_located_curve_without_solved_geometry_is_a_replica_of_its_base() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut positions = ArenaPositions::default();
+    let profile = crate::tests::test_profile();
     let mut builder = Builder::new(
         &ctx,
-        &payload,
+        payload,
+        &profile,
         tables,
         cadmpeg_core::text::NonBlankString::new("synthetic").unwrap(),
         &mut positions,
     )
     .unwrap();
     let mut ir = CadIr::empty();
-    let base = CurveId::mint(crate::native::model_id("curve", &payload.id, "1")).unwrap();
+    let base = CurveId::mint(crate::tests::test_model_id("curve", payload.id, "1")).unwrap();
     let construction = ProceduralCurveId::mint("fcstd:model:curve#synthetic:construction").unwrap();
     ir.geometry.curves.push(Curve::new(
         base.clone(),

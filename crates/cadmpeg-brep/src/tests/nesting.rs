@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Recursive BREP geometry nesting contracts.
 
-use super::super::geometry_records::{read_curve2d, read_surface};
-use super::{BinaryCursor, TextCurve2d, TextLexer, TextSurface};
+use crate::geometry_records::{read_curve2d, read_surface};
+use crate::record_source::{BinaryCursor, TextLexer};
+use crate::{TextCurve2d, TextSurface};
 
 fn text_offset_surface_tokens(wrappers: usize) -> Vec<String> {
     let mut tokens = Vec::new();

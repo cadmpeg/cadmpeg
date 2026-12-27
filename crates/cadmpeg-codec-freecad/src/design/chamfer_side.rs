@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::topology::Sense;
 
-use crate::brep::topology_transfer::TopologyOccurrence;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 pub(super) struct EdgeUses<'a> {
     uses: HashMap<&'a str, Vec<(&'a str, Sense)>>,

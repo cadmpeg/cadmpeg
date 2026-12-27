@@ -13,8 +13,11 @@ const MAX_LOCATION_TERMS: usize = 65_536;
 const MAX_LOCATION_WORK: usize = 16_777_216;
 
 #[derive(Debug)]
-pub(crate) enum LocationIdentityError {
+/// Failure or local bound while normalizing OCCT location chains.
+pub enum LocationIdentityError {
+    /// Bounded variant.
     Bounded,
+    /// Decode variant.
     Decode(CodecError),
 }
 
@@ -25,18 +28,22 @@ impl From<CodecError> for LocationIdentityError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct LocationIdentity(Vec<(usize, i64)>);
+/// Canonical reduced word representing an OCCT location chain.
+pub struct LocationIdentity(Vec<(usize, i64)>);
 
 impl LocationIdentity {
-    pub(crate) fn identity() -> Self {
+    /// Returns the identity location word.
+    pub fn identity() -> Self {
         Self(Vec::new())
     }
 
-    pub(crate) fn term_count(&self) -> usize {
+    /// Returns the number of collapsed `(location, power)` terms in this word.
+    pub fn term_count(&self) -> usize {
         self.0.len()
     }
 
-    pub(crate) fn without_identity_datums(&self, locations: &[TextLocation]) -> Option<Self> {
+    /// Removes exact-identity elementary location datums and collapses adjacent powers.
+    pub fn without_identity_datums(&self, locations: &[TextLocation]) -> Option<Self> {
         let mut terms: Vec<(usize, i64)> = Vec::new();
         for &(datum, power) in &self.0 {
             let is_identity = datum
@@ -68,7 +75,8 @@ impl LocationIdentity {
         Some(Self(terms))
     }
 
-    pub(crate) fn transform(&self, locations: &[TextLocation]) -> Result<Transform, CodecError> {
+    /// Evaluates the affine transform represented by this location word.
+    pub fn transform(&self, locations: &[TextLocation]) -> Result<Transform, CodecError> {
         let mut result = Transform::identity();
         for &(datum, power) in &self.0 {
             let location = datum
@@ -81,7 +89,8 @@ impl LocationIdentity {
         Ok(result)
     }
 
-    pub(crate) fn compose(
+    /// Composes `self` with `other` under the default location work budget.
+    pub fn compose(
         &self,
         ctx: &DecodeContext<'_>,
         other: &Self,
@@ -180,7 +189,8 @@ impl LocationIdentity {
 }
 
 impl Tables<'_> {
-    pub(crate) fn location_identities(
+    /// Computes canonical location identities for every entry in `locations`.
+    pub fn location_identities(
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<Vec<LocationIdentity>, LocationIdentityError> {
