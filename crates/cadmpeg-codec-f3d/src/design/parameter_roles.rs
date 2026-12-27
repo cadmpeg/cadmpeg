@@ -91,31 +91,22 @@ impl<'a> ParameterRoles<'a> {
         Some((native_stream(owner.id())?, owner))
     }
 
-    /// Role that the records state, or `None` when no scope and no timeline
-    /// item names the owner of the parameter.
-    pub(crate) fn stated(&self, parameter: &DesignParameter) -> Option<DesignParameterKind> {
+    /// Whether the records state a dimension, or `None` when no scope and no
+    /// timeline item names the owner of the parameter.
+    fn is_dimension(&self, parameter: &DesignParameter) -> Option<bool> {
         let (stream, owner) = self.owner(parameter)?;
-        let scope = self.scopes.get(&(stream, owner.scope_record_index()));
-        let dimension = match scope.filter(|scope| scope.names_owner(owner)) {
-            Some(scope) => {
+        let (item, record) = (owner.scope_record_index(), owner.record_index());
+        let scope = self.scopes.get(&(stream, item));
+        match scope.filter(|scope| scope.names_owner(owner)) {
+            Some(scope) => Some(
                 scope.kind() == DesignFeatureKind::Sketch
-                    && !self.sketch_inputs.contains(&(stream, owner.record_index()))
-            }
-            None if self.item_owners.contains(&(
-                stream,
-                u64::from(owner.scope_record_index()),
-                u64::from(owner.record_index()),
-            )) =>
-            {
-                false
-            }
-            None => return None,
-        };
-        Some(if dimension {
-            DesignParameterKind::Dimension
-        } else {
-            DesignParameterKind::Feature
-        })
+                    && !self.sketch_inputs.contains(&(stream, record)),
+            ),
+            None => self
+                .item_owners
+                .contains(&(stream, u64::from(item), u64::from(record)))
+                .then_some(false),
+        }
     }
 
     /// Gives each parameter the role that the records state. A parameter
@@ -124,8 +115,8 @@ impl<'a> ParameterRoles<'a> {
     pub(crate) fn settle(&self, parameters: &mut [DesignParameter]) -> Option<LossNote> {
         let mut assumed = NamedRecords::default();
         for parameter in parameters {
-            if let Some(kind) = self.stated(parameter) {
-                parameter.set_dimension(kind == DesignParameterKind::Dimension);
+            if let Some(dimension) = self.is_dimension(parameter) {
+                parameter.set_dimension(dimension);
             } else if self.owner(parameter).is_some()
                 || parameter.kind() == DesignParameterKind::Dimension
             {
