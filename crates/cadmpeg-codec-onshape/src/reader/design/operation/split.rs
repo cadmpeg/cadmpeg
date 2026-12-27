@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    picks, Assumption, Context, FeatureOperation, NativeOptions, OnshapeLossCode, Reading, Source,
-    Value,
+    picks, Assumption, Context, FeatureOperation, OnshapeLossCode, Reading, Source, Value,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteFaces, Heal, Kept, Split, SplitMethod, SplitMode, SplitTool, ToolExtension,
@@ -123,10 +122,12 @@ pub(super) fn project(
                 _ => return Err("deleteFace: gap closure mode is unresolved".into()),
             };
             let operation = FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-                faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
                 heal: Some(heal),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..DeleteFaces::new(picks::selected_in(
+                    source,
+                    "entities",
+                    context.state(source).as_deref(),
+                )?)
             }));
             Ok((operation, None))
         }
@@ -298,14 +299,12 @@ pub(super) fn project(
                         };
                         ProjectionDirection::Along(Construction {
                             inputs: vec![ConstructionInput {
-                                role: None,
                                 reference: Some(InputReference::Picks(picks::selected_in(
                                     source,
                                     "directionQuery",
                                     context.state(source).as_deref(),
                                 )?)),
-                                value: None,
-                                reversed: None,
+                                ..ConstructionInput::new()
                             }],
                             after: Vec::new(),
                             solution: None,
@@ -338,38 +337,30 @@ pub(super) fn project(
             }
             source.usage.ignore_false(&["useSketchPlaneDirection"]);
             source.usage.ignore_empty_queries(&["directionQuery"]);
-            let operation = FeatureOperation::Split(Box::new(Split {
-                mode: SplitMode::ByTools {
-                    targets: Some(picks::selected_in(
-                        source,
-                        targets,
-                        context.state(source).as_deref(),
-                    )?),
-                    tools: if plane.is_some() {
-                        SplitTool::Plane(Box::new(
-                            picks::plane_construction(source, tool)?
-                                .ok_or("tool: the selected datum plane is unresolved")?,
-                        ))
-                    } else {
-                        SplitTool::Geometry {
-                            tools: picks::selected_in(
-                                source,
-                                tool,
-                                context.state(source).as_deref(),
-                            )?,
-                            extend: Some(if source.flag("extendToCompletion")? {
-                                ToolExtension::Extended { method: None }
-                            } else {
-                                ToolExtension::Off
-                            }),
-                        }
-                    },
-                    method: Some(method),
-                    kept: Some(kept),
+            let operation = FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+                targets: Some(picks::selected_in(
+                    source,
+                    targets,
+                    context.state(source).as_deref(),
+                )?),
+                tools: if plane.is_some() {
+                    SplitTool::Plane(Box::new(
+                        picks::plane_construction(source, tool)?
+                            .ok_or("tool: the selected datum plane is unresolved")?,
+                    ))
+                } else {
+                    SplitTool::Geometry {
+                        tools: picks::selected_in(source, tool, context.state(source).as_deref())?,
+                        extend: Some(if source.flag("extendToCompletion")? {
+                            ToolExtension::Extended { method: None }
+                        } else {
+                            ToolExtension::Off
+                        }),
+                    }
                 },
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            }));
+                method: Some(method),
+                kept: Some(kept),
+            })));
             Ok((operation, assumed))
         }
         _ => Err("feature type is unresolved".into()),

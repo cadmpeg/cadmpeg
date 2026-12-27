@@ -162,6 +162,14 @@ pub(crate) fn with_context<T>(bytes: &[u8], run: impl FnOnce(&DecodeContext<'_>)
     value
 }
 
+/// Reads a text layer that has no syntax error.
+pub(crate) fn parse_layer(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<crate::text::syntax::Layer, cadmpeg_core::CodecError> {
+    crate::text::grammar::parse_written_layer(ctx, bytes, Vec::new())
+}
+
 pub(crate) fn prim_layer(body: &str) -> String {
     format!("#usda 1.0\ndef Xform \"A\"\n{{\n{body}\n}}\n")
 }

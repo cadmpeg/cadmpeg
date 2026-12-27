@@ -15,10 +15,10 @@ use crate::design::components::{neutral_transform, LocalComponentSources};
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::xref::{
-    contained_pose_is_nested, design_for, document_definition_id, document_identity, XrefTable,
-    IDENTITY_ROWS,
+    contained_pose_is_nested, design_for, document_definition_id, document_identity, pose_rows,
+    XrefTable,
 };
-use cadmpeg_f3d_native::records::xref::{XrefOwnedPose, XrefPlacementTransform, XrefReference};
+use cadmpeg_f3d_native::records::xref::{XrefOwnedPose, XrefReference};
 
 pub(crate) mod insertion_frame;
 
@@ -254,10 +254,6 @@ pub(crate) fn project_occurrences(
     Ok(projection)
 }
 
-fn pose_rows(transform: Option<XrefPlacementTransform>) -> [[f64; 4]; 4] {
-    transform.map_or(IDENTITY_ROWS, XrefPlacementTransform::rows)
-}
-
 fn current_pose(reference: &XrefReference) -> Option<[[f64; 4]; 4]> {
     let pose = reference.current_pose.as_ref()?;
     Some(pose_rows(pose.transform))
@@ -339,15 +335,7 @@ pub(crate) fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, Cod
     let mut occurrences = Vec::new();
     for reference in &table.references {
         let path = reference.relative_path.as_str().to_owned();
-        let transform = reference.transform.map_or(
-            [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-        );
+        let transform = pose_rows(reference.transform);
         let mut occurrence = Occurrence::new(
             cadmpeg_f3d_native::ids::neutral_xref_occurrence_id(
                 reference.ordinal,
@@ -404,8 +392,9 @@ pub(crate) mod superseded;
 pub(crate) mod operation_pose {
     use super::own_path::OwnPlaced;
     use super::{
-        contained_pose_is_nested, neutral_transform, BTreeMap, BTreeSet, CodecError, DecodeContext,
-        F3dLossCode, LossNote, NamedRecords, NativeToken, Occurrence, Transform, XrefReference,
+        contained_pose_is_nested, neutral_transform, pose_rows, BTreeMap, BTreeSet, CodecError,
+        DecodeContext, F3dLossCode, LossNote, NamedRecords, NativeToken, Occurrence, Transform,
+        XrefReference,
     };
     use crate::tree::{pose_below, world_pose, InstanceTree};
     use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables, PathRecord};
@@ -546,11 +535,7 @@ pub(crate) mod operation_pose {
                 }) else {
                     continue;
                 };
-                let pose = path
-                    .transform
-                    .map_or(Ok(Transform::identity()), |transform| {
-                        neutral_transform(transform.rows())
-                    })?;
+                let pose = neutral_transform(pose_rows(path.transform))?;
                 by_chain
                     .entry((stream.to_owned(), chain))
                     .or_default()
@@ -1185,10 +1170,7 @@ pub(crate) mod operation_pose {
     }
 
     fn record_pose(pose: &cadmpeg_f3d_native::records::xref::XrefCurrentPose) -> Option<Transform> {
-        crate::design::components::neutral_affine(pose.transform.map_or(
-            crate::xref::IDENTITY_ROWS,
-            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-        ))
+        crate::design::components::neutral_affine(pose_rows(pose.transform))
     }
 
     #[cfg(test)]
@@ -1322,7 +1304,8 @@ pub(crate) mod operation_pose {
             let r = r?;
             if let Some(s) = cadmpeg_f3d_native::ids::native_stream(&r.id) {
                 if let Some(transform) = r.transform() {
-                    stored.insert(r.id.clone(), neutral_transform(transform.value)?);
+                    let pose = crate::design::components::neutral_affine(transform.value);
+                    stored.extend(pose.map(|pose| (r.id.clone(), pose)));
                 }
                 let current = r.current_pose.as_ref().filter(|pose| !pose.superseded);
                 let record = poses

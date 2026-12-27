@@ -514,8 +514,11 @@ pub(crate) fn own_once(
         .copied()
         .collect::<BTreeSet<_>>();
 
-    let mut assigned =
-        std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut assigned = std::collections::HashMap::<
+        usize,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >::default();
     for (definition, row) in definitions.iter().enumerate() {
         if placements[definition].len() < 2 {
             continue;
@@ -540,14 +543,14 @@ pub(crate) fn own_once(
     let mut first_placement = std::collections::HashMap::<
         usize,
         Option<usize>,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >::default();
     let mut canonical_children = BTreeMap::<usize, Vec<usize>>::new();
     let mut by_relative = HashMap::<(usize, String), usize>::new();
     let mut identities = std::collections::HashMap::<
         usize,
         OccurrenceId,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >::default();
     let mut used = BTreeSet::<OccurrenceId>::new();
     let mut losses = OwnLosses::default();
@@ -646,8 +649,11 @@ pub(crate) fn own_once(
     };
 
     let mut stated = Vec::<Occurrence>::new();
-    let mut stated_at =
-        std::collections::HashMap::<usize, usize, cadmpeg_ir::index::FastBuildHasher>::default();
+    let mut stated_at = std::collections::HashMap::<
+        usize,
+        usize,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
+    >::default();
     for (&canonical, members) in &instances {
         let node = &nodes[canonical];
         if node.transparent {

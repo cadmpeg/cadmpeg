@@ -1254,19 +1254,20 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
         matching_edge_operand_ids: Vec::new(),
     };
     assert_eq!(
-        crate::design::decode::dimension_frames::dimension_recipe_matching_edge_operand_ids(
-            &dimension_recipe,
-            std::slice::from_ref(&edge_operand),
-        ),
+        crate::design::decode::dimension_frames::EdgeRecipeTails::new(std::slice::from_ref(
+            &edge_operand
+        ))
+        .matching_ids(&dimension_recipe),
         [edge_operand.id.clone()]
     );
     let mut other_stream_operand = edge_operand.clone();
     other_stream_operand.id = "f3d:Other/BulkStream.dat:edge-operand#100".into();
     assert_eq!(
-        crate::design::decode::dimension_frames::dimension_recipe_matching_edge_operand_ids(
-            &dimension_recipe,
-            &[edge_operand.clone(), other_stream_operand],
-        ),
+        crate::design::decode::dimension_frames::EdgeRecipeTails::new(&[
+            edge_operand.clone(),
+            other_stream_operand
+        ])
+        .matching_ids(&dimension_recipe),
         [edge_operand.id.clone()]
     );
 
@@ -1274,27 +1275,27 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
     counted_operand.recipe_program =
         [&[0, -1, 1, 1, 0][..], &edge_operand.recipe_program[7..]].concat();
     assert_eq!(
-        crate::design::decode::dimension_frames::dimension_recipe_matching_edge_operand_ids(
-            &dimension_recipe,
-            std::slice::from_ref(&counted_operand),
-        ),
+        crate::design::decode::dimension_frames::EdgeRecipeTails::new(std::slice::from_ref(
+            &counted_operand
+        ))
+        .matching_ids(&dimension_recipe),
         [counted_operand.id.clone()]
     );
     let mut mismatched_dimension_recipe = dimension_recipe.clone();
     mismatched_dimension_recipe.program[1] += 1;
     assert!(
-        crate::design::decode::dimension_frames::dimension_recipe_matching_edge_operand_ids(
-            &mismatched_dimension_recipe,
-            std::slice::from_ref(&counted_operand),
-        )
+        crate::design::decode::dimension_frames::EdgeRecipeTails::new(std::slice::from_ref(
+            &counted_operand
+        ))
+        .matching_ids(&mismatched_dimension_recipe)
         .is_empty()
     );
     counted_operand.recipe_program[3] = 2;
     assert!(
-        crate::design::decode::dimension_frames::dimension_recipe_matching_edge_operand_ids(
-            &dimension_recipe,
-            std::slice::from_ref(&counted_operand),
-        )
+        crate::design::decode::dimension_frames::EdgeRecipeTails::new(std::slice::from_ref(
+            &counted_operand
+        ))
+        .matching_ids(&dimension_recipe)
         .is_empty()
     );
 

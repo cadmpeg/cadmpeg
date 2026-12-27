@@ -30,9 +30,9 @@ fn an_empty_source_placement_run_suppresses_the_nested_copy() {
     const UNPLACED: crate::loss::F3dLossCode =
         crate::loss::F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed;
     let (carriers, components) = nested_fixture();
-    let mut empty = derived_construction(&carriers[2], 601, 600, super::super::IDENTITY);
+    let mut empty = derived_construction(&carriers[2], 601, 600, crate::xref::IDENTITY_ROWS);
     empty.placements.clear();
-    let filled = derived_construction(&carriers[2], 611, 610, super::super::IDENTITY);
+    let filled = derived_construction(&carriers[2], 611, 610, crate::xref::IDENTITY_ROWS);
     let own = crate::record_ids::neutral_component_occurrence_id(&carriers[2].occurrence_guid);
     let bodies = BTreeSet::new();
     for (scopes, suppressed) in [

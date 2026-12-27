@@ -339,7 +339,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
 #[test]
 fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
     use crate::design::sketches::{
-        SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
+        CircularStep, SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
         SketchConstraintDefinition, Sketches,
     };
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
@@ -376,6 +376,7 @@ fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
                 pattern: SketchCircularPattern {
                     center: entity("center"),
                     angle: Angle::FULL_TURN,
+                    step: CircularStep::PerInstance,
                     angle_parameter: None,
                     count_parameter: Some(parameters[0].id.clone()),
                     seed: vec![entity("seed")],

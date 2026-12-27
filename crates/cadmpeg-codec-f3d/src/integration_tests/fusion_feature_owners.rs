@@ -49,7 +49,7 @@ fn a_combine_into_a_new_component_belongs_to_that_component() {
     assert!(owner.is_some_and(|owner| owner != root));
 }
 
-pub(super) fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+pub(crate) fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     assert_eq!(from.len(), to.len());
     let mut places = bytes
         .windows(from.len())

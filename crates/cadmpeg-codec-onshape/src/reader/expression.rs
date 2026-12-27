@@ -4,8 +4,9 @@
 use std::ops::Range;
 
 use cadmpeg_core::text::number_length;
-use cadmpeg_ir::design::edit::{self, EvalError};
 use cadmpeg_ir::design::expr::{CanonicalText, Node};
+use cadmpeg_ir::design::expr_eval;
+use cadmpeg_ir::design::expr_eval::EvalError;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -251,8 +252,8 @@ pub(super) fn evaluate(
     history: &History,
 ) -> Reading<Evaluated> {
     let tree = parse(source, |name| valued(name, history))?;
-    let value = edit::evaluate(&tree, &mut |parameter: &&Parameter| {
-        Some(edit::Value::Number {
+    let value = expr_eval::evaluate(&tree, &mut |parameter: &&Parameter| {
+        Some(expr_eval::Value::Number {
             value: FiniteReal::new(parameter.value?)?,
             quantity: parameter.dimension.quantity(),
         })
@@ -264,7 +265,7 @@ pub(super) fn evaluate(
         _ => refused(),
     })?;
     let value = match value {
-        edit::Value::Number { value, quantity } if quantity == dimension.quantity() => value.get(),
+        expr_eval::Value::Number { value, quantity } if quantity == dimension.quantity() => value.get(),
         _ => return Err(Refusal::form("the variable expression has unresolved or mismatched units; this expression is not supported yet")),
     };
     let mut dependencies = Vec::new();

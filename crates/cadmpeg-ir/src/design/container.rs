@@ -96,6 +96,8 @@ pub enum Container {
     },
 }
 
+arena_record!(Container, DesignContainer, id());
+
 impl Container {
     /// The container's identity.
     #[must_use]

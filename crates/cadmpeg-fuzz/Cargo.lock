@@ -255,7 +255,6 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "flate2",
  "serde",
  "serde_json",
  "thiserror",
@@ -429,7 +428,10 @@ version = "0.7.17"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-parasolid",
+ "encoding_rs",
  "memchr",
+ "serde_json",
 ]
 
 [[package]]

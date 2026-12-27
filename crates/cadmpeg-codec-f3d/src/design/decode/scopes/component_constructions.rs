@@ -4,6 +4,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::typed_local_reference;
 
+use super::derived_instance::occurrence_steps;
 use super::shared_frames::rigid_transform_at;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
@@ -391,7 +392,7 @@ fn component_insert_construction_as(
             == InsertCarrierForm::TypedRepeatedTarget
         {
             let carrier_record_index =
-                typed_component_insert_relation(bytes, relation_at, start, scope.record_index)?;
+                insert_relation(bytes, relation_at, scope, typed_relation::LEN)?.0;
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
             let (role, role_offset, carrier_placement) =
@@ -417,7 +418,7 @@ fn component_insert_construction_as(
             )
         } else if matches!(frame_length, 272 | 276 | 400 | 404) {
             let carrier_record_index =
-                standard_relation_carrier(bytes, relation_at, scope, frame_length)?;
+                insert_relation(bytes, relation_at, scope, relation_length(frame_length))?.0;
             let mut placements = Vec::new();
             if frame_length != 404 {
                 let carrier_at =
@@ -529,9 +530,8 @@ fn component_insert_construction_as(
                     bytes,
                     records,
                     relation_at,
-                    start,
+                    scope,
                     relation_record_index,
-                    scope.record_index,
                 )?;
             let role = role.to_string();
             (
@@ -540,7 +540,7 @@ fn component_insert_construction_as(
             )
         } else {
             let carrier_record_index =
-                standard_relation_carrier(bytes, relation_at, scope, frame_length)?;
+                insert_relation(bytes, relation_at, scope, relation_length(frame_length))?.0;
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
             if !matches!(frame_length, 271 | 275)
@@ -768,99 +768,29 @@ fn exact_typed_insert_scope(
     ))
 }
 
-/// Whether a relation stores the no-result and rolled-back flags of its item
-/// at `at`, each `0` or `1`.
-fn stores_state_flags(bytes: &[u8], at: usize) -> bool {
-    bytes
-        .get(at..at + 2)
-        .is_some_and(|flags| flags.iter().all(|flag| *flag <= 1))
-}
-
-/// The carrier record index of the typed 177-byte Component Insert relation
-/// whose third reference names `scope_record_index` with the Component Insert
-/// family type.
-fn typed_component_insert_relation(
-    bytes: &[u8],
-    relation_at: usize,
-    scope_at: usize,
-    scope_record_index: u32,
-) -> Option<u32> {
-    if relation_at >= scope_at
-        || next_indexed_record_offset(bytes, relation_at + 1)? != relation_at + typed_relation::LEN
-        || bytes.get(
-            relation_at + typed_relation::ZERO_PREFIX
-                ..relation_at + typed_relation::CARRIER_REFERENCE,
-        )? != [0; 10]
-        || !stores_state_flags(bytes, relation_at + typed_relation::NO_RESULT_FLAG)
-        || bytes.get(relation_at + typed_relation::ZERO_AFTER_COMPANION)
-            != Some(&typed_relation::ZERO_AFTER_COMPANION_VALUE)
-    {
-        return None;
-    }
-    typed_local_reference(bytes, relation_at + typed_relation::COMPANION_REFERENCE)?;
-    let (scope_target, scope_type) =
-        typed_local_reference(bytes, relation_at + typed_relation::SCOPE_REFERENCE)?;
-    if scope_target != scope_record_index
-        || super::parameter_scope::family::from_type_guid(scope_type)
-            != Some(scope::DesignFeatureKind::ComponentInsert)
-    {
-        return None;
-    }
-    let (carrier, carrier_type) =
-        typed_local_reference(bytes, relation_at + typed_relation::CARRIER_REFERENCE)?;
-    carrier_type
-        .eq_ignore_ascii_case(assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID)
-        .then_some(carrier)
-}
-
 fn exact_component_insert_class_426_relation<'a>(
     bytes: &'a [u8],
     records: &IndexedRecordOffsets,
     relation_at: usize,
-    scope_at: usize,
+    scope: &DesignParameterScope,
     relation_record_index: u32,
-    scope_record_index: u32,
 ) -> Option<(u32, cadmpeg_f3d_native::bytes::utf16::Utf16View<'a>, usize)> {
+    let scope_at = usize::try_from(scope.byte_offset()).ok()?;
     let relation_end = relation_at + component_insert_relation_345::LEN;
     let (relation_class, relation_after_tag) =
         lp_ascii_filtered_view(bytes, relation_at, 3..=3, u8::is_ascii_digit)?;
     if relation_class != "345"
         || relation_after_tag != relation_at + 7
         || View::u32_le_at(bytes, relation_after_tag)? != relation_record_index
-        || relation_at >= scope_at
-        || next_indexed_record_offset(bytes, relation_at + 1)? != relation_end
-        || bytes.get(
-            relation_at + component_insert_relation_345::INDEXED_HEADER + 11
-                ..relation_at + component_insert_relation_345::FIRST_MARKER,
-        )? != [0; 10]
-        || bytes.get(relation_at + component_insert_relation_345::FIRST_MARKER)
-            != Some(&component_insert_relation_345::FIRST_MARKER_VALUE)
-        || bytes.get(
-            relation_at + component_insert_relation_345::FIRST_CARRIER_RECORD_INDEX + 4
-                ..relation_at + component_insert_relation_345::NO_RESULT_FLAG,
-        )? != [0; 6]
-        || !stores_state_flags(
-            bytes,
-            relation_at + component_insert_relation_345::NO_RESULT_FLAG,
-        )
-        || bytes.get(relation_at + component_insert_relation_345::SECOND_MARKER)
-            != Some(&component_insert_relation_345::SECOND_MARKER_VALUE)
-        || bytes.get(
-            relation_at + component_insert_relation_345::SECOND_CHILD_RECORD_INDEX + 4
-                ..relation_at + component_insert_relation_345::SCOPE_MARKER,
-        )? != [0; 7]
-        || bytes.get(relation_at + component_insert_relation_345::SCOPE_MARKER)
-            != Some(&component_insert_relation_345::SCOPE_MARKER_VALUE)
-        || View::u32_le_at(
-            bytes,
-            relation_at + component_insert_relation_345::SCOPE_RECORD_INDEX,
-        )? != scope_record_index
-        || bytes.get(
-            relation_at + component_insert_relation_345::SCOPE_RECORD_INDEX + 4..relation_end,
-        )? != [0; 6]
     {
         return None;
     }
+    let (carrier_record_index, child_record_index) = insert_relation(
+        bytes,
+        relation_at,
+        scope,
+        component_insert_relation_345::LEN,
+    )?;
 
     let paired_at = relation_end;
     let (paired_class, paired_after_tag) =
@@ -872,14 +802,6 @@ fn exact_component_insert_class_426_relation<'a>(
         return None;
     }
 
-    let carrier_record_index = View::u32_le_at(
-        bytes,
-        relation_at + component_insert_relation_345::FIRST_CARRIER_RECORD_INDEX,
-    )?;
-    let child_record_index = View::u32_le_at(
-        bytes,
-        relation_at + component_insert_relation_345::SECOND_CHILD_RECORD_INDEX,
-    )?;
     let child_at = records.first_at_or_after(paired_at + 11, child_record_index)?;
     let child_end = child_at + component_insert_relation_child_393::LEN;
     let (child_class, child_after_tag) =
@@ -1188,12 +1110,8 @@ pub(super) fn unresolved_component_insert_carrier(
 ) -> Option<u32> {
     let relation_record_index = *scope.reference_members().values().next()?;
     let relation_at = records.first_at_or_after(0, relation_record_index)?;
-    standard_relation_carrier(
-        bytes,
-        relation_at,
-        scope,
-        scope.canonical_name_frame_length()?,
-    )
+    let length = relation_length(scope.canonical_name_frame_length()?);
+    Some(insert_relation(bytes, relation_at, scope, length)?.0)
 }
 
 /// Whether the relation of the insert `scope` states its item as neither
@@ -1207,53 +1125,52 @@ pub(super) fn component_insert_is_active(
         let relation = *scope.reference_members().values().next()?;
         let relation_at = records.first_at_or_after(0, relation)?;
         let end = next_indexed_record_offset(bytes, relation_at + 1)?;
-        let state_flags = match end - relation_at {
-            57 => 32,
-            58 => 33,
-            typed_relation::LEN => typed_relation::NO_RESULT_FLAG,
-            _ => return None,
-        };
-        let at = relation_at + state_flags;
-        Some(bytes.get(at..at + 2)? == [0; 2])
+        occurrence_steps(bytes.get(relation_at..end)?)
+            .find(|step| step.scope.0 == u64::from(scope.record_index))
+            .map(|step| step.is_settled())
     })()
     .unwrap_or(false)
 }
 
-/// The carrier that a standard `Component Insert` relation names by its first
-/// marked reference. The relation precedes the scope and names it by its last
-/// marked reference. The 272-, 276-, 400- and 404-byte frames have the 58-byte
-/// relation, which stores the scope-member byte before the state flags of the
-/// item; every other frame has the 57-byte relation.
-fn standard_relation_carrier(
+/// The bytes of the relation that a `Component Insert` frame of `frame_length`
+/// bytes with plain references has.
+fn relation_length(frame_length: u64) -> usize {
+    match frame_length {
+        272 | 276 | 400 | 404 => crate::layout::derived_instance_relation_58::LEN,
+        _ => component_insert_relation_345::LEN,
+    }
+}
+
+/// The carrier and the companion that the relation of a `Component Insert`
+/// names. The relation has `length` bytes, precedes the scope and names it.
+fn insert_relation(
     bytes: &[u8],
     relation_at: usize,
     scope: &DesignParameterScope,
-    frame_length: u64,
-) -> Option<u32> {
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let wide = matches!(frame_length, 272 | 276 | 400 | 404);
-    let (length, middle, scope_marker) = if wide { (58, 35, 47) } else { (57, 34, 46) };
-    let state_flags = middle - 2;
-    let before_flags: &[u8] = if wide {
-        &[0, 0, 0, 0, 0, 0, 1]
-    } else {
-        &[0; 6]
-    };
-    if relation_at >= start
-        || next_indexed_record_offset(bytes, relation_at + 1)? != relation_at + length
-        || bytes.get(relation_at + 11..relation_at + 21)? != [0; 10]
-        || bytes.get(relation_at + 21) != Some(&1)
-        || bytes.get(relation_at + 26..relation_at + state_flags)? != before_flags
-        || !stores_state_flags(bytes, relation_at + state_flags)
-        || bytes.get(relation_at + middle) != Some(&1)
-        || bytes.get(relation_at + middle + 5..relation_at + scope_marker)? != [0; 7]
-        || bytes.get(relation_at + scope_marker) != Some(&1)
-        || View::u32_le_at(bytes, relation_at + scope_marker + 1)? != scope.record_index
-        || bytes.get(relation_at + scope_marker + 5..relation_at + length)? != [0; 6]
+    length: usize,
+) -> Option<(u32, u32)> {
+    let end = next_indexed_record_offset(bytes, relation_at + 1)?;
+    if u64_from_index(relation_at) >= scope.byte_offset() || end != relation_at + length {
+        return None;
+    }
+    let step = occurrence_steps(bytes.get(relation_at..end)?).next()?;
+    let (scope_target, scope_type) = step.scope;
+    let (carrier, carrier_type) = step.carrier;
+    if scope_target != u64::from(scope.record_index)
+        || scope_type.is_some_and(|guid| {
+            super::parameter_scope::family::from_type_guid(guid)
+                != Some(scope::DesignFeatureKind::ComponentInsert)
+        })
+        || carrier_type.is_some_and(|guid| {
+            !guid.eq_ignore_ascii_case(assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID)
+        })
     {
         return None;
     }
-    View::u32_le_at(bytes, relation_at + 22)
+    Some((
+        u32::try_from(carrier).ok()?,
+        u32::try_from(step.middle.0).ok()?,
+    ))
 }
 
 fn exact_matrix_insert_scope(

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use super::{Coedge, Edge, Face, Loop, Region, RegionUnstated, Shell};
 use crate::disjoint_set;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::ShellId;
-use crate::index::FastBuildHasher;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 

@@ -12,8 +12,8 @@ use cadmpeg_core::text::percent_decoded;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::codec::starts_with_step_magic;
 use crate::dialect::refuse_alternate_encoding;
+use crate::encodings::starts_with_step_magic;
 use crate::loss::StepLossCode;
 
 pub(crate) mod recovery;

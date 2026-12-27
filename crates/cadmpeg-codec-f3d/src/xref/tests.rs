@@ -225,40 +225,37 @@ fn external_reference_admission_and_projection_check_affine_transforms() {
     assert!(
         json::from_value::<cadmpeg_f3d_native::records::xref::XrefReference>(reflected).is_err()
     );
-    rows[0][3] = f64::MAX;
-    table.references[0].transform = Some(rows.try_into().unwrap());
-    assert!(matches!(
-        crate::xref_compose::root_occurrences(&table),
-        Err(cadmpeg_core::CodecError::NotImplemented(message))
-            if message.contains("finite affine transform")
-    ));
+    rows[0][3] = 1.0e308;
+    assert!(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::try_from(rows).is_err());
 }
 
 #[test]
-fn reflected_matrix_is_reported_by_complete_document_admission() {
+fn a_reflected_or_too_distant_placement_is_reported_by_complete_document_admission() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(document_with_modern_placement(
-                role,
-                [
-                    [-1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ],
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("reflected placement is reported");
-    let native = f3d_native(decoded.ir());
-    assert_eq!(native.xref_references.len(), 1);
-    assert!(native.xref_references[0].transform.is_none());
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind()));
+    for (scale, x) in [(-1.0, 0.0), (1.0, 1.0e308)] {
+        let decoded = F3dCodec
+            .decode(
+                &mut Cursor::new(document_with_modern_placement(
+                    role,
+                    [
+                        [scale, 0.0, 0.0, x],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ],
+                )),
+                &DecodeOptions::default(),
+            )
+            .expect("the placement is reported");
+        let native = f3d_native(decoded.ir());
+        assert_eq!(native.xref_references.len(), 1);
+        assert!(native.xref_references[0].transform.is_none());
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::XrefPlacementUndecoded.kind()));
+    }
 }
 
 fn occurrence_record_with_serializer_magic(

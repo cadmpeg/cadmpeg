@@ -610,7 +610,7 @@ pub fn transition_or_header_previous_state_id(
 pub fn history_state_index(history: &AsmHistory) -> FastMap<i64, Option<&AsmDeltaState>> {
     let mut states = FastMap::with_capacity_and_hasher(
         history.states().len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for state in history.states() {
         cadmpeg_core::decode::insert_unique(&mut states, state.state_id, state);

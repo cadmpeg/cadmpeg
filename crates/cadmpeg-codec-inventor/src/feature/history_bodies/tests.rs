@@ -245,12 +245,9 @@ fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
     assert_eq!(members.len(), 2);
     let free: cadmpeg_ir::ids::EdgeId = "inventor:brep:entity#free".try_into().expect("identity");
     geometry.coedges[members[1]].edge = free.clone();
-    geometry.edges.push(cadmpeg_ir::topology::Edge {
-        id: free,
-        carrier: EdgeCarrier::Free,
-        ends: None,
-        tolerance: None,
-    });
+    geometry
+        .edges
+        .push(cadmpeg_ir::topology::Edge::new(free, EdgeCarrier::Free));
     members[0]
 }
 
@@ -270,12 +267,10 @@ fn carrier_on_first_edge(
 ) {
     let owned = format!("inventor:brep:entity#{name}");
     let id = owned.as_str().try_into().expect("curve id");
-    geometry.curves.push(cadmpeg_ir::geometry::Curve {
+    geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
         id,
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(solved),
-        parameter_range: None,
-        source_object: None,
-    });
+        cadmpeg_ir::geometry::CurveGeometry::Solved(solved),
+    ));
     let curve = geometry.curves.last().expect("curve").id.clone();
     geometry.edges[0].carrier = EdgeCarrier::new(Some(curve), range).expect("carrier");
 }

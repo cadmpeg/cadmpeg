@@ -288,11 +288,10 @@ impl Writer<'_, '_, '_, '_> {
                 None => SolvedSurfaceGeometry::Unknown { record: None },
             };
             self.ctx.charge_entities(1, "pvz exact surface")?;
-            self.sink.geometry.surfaces.push(Surface {
-                id: id.clone(),
-                geometry: IrSurfaceGeometry::Solved(geometry),
-                source_object: None,
-            });
+            self.sink.geometry.surfaces.push(Surface::new(
+                id.clone(),
+                IrSurfaceGeometry::Solved(geometry),
+            ));
             self.sink.annotations.note(
                 &id,
                 self.sink.stream,
@@ -590,12 +589,10 @@ impl Writer<'_, '_, '_, '_> {
             };
             let id = self.ids.curve(*edge);
             self.ctx.charge_entities(1, "pvz exact curve")?;
-            self.sink.geometry.curves.push(Curve {
-                id: id.clone(),
-                geometry: IrCurveGeometry::Solved(chart.geometry.clone()),
-                parameter_range: None,
-                source_object: None,
-            });
+            self.sink.geometry.curves.push(Curve::new(
+                id.clone(),
+                IrCurveGeometry::Solved(chart.geometry.clone()),
+            ));
             self.located(&id, record.offset, "0x14");
             charts.insert(*edge, chart);
         }
@@ -642,8 +639,6 @@ impl Writer<'_, '_, '_, '_> {
             let merged = merged.contains(edge);
             self.ctx.charge_entities(1, "pvz exact edge")?;
             self.sink.geometry.edges.push(Edge {
-                id: id.clone(),
-                carrier,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     self.ids.vertex(start),
                     self.ids.vertex(end),
@@ -655,6 +650,7 @@ impl Writer<'_, '_, '_, '_> {
                         )
                     })
                     .flatten(),
+                ..Edge::new(id.clone(), carrier)
             });
             self.located(&id, record.offset, "0x14");
             if merged {
@@ -670,13 +666,11 @@ impl Writer<'_, '_, '_, '_> {
                 .edge(cadmpeg_ir::identity_key!("free").colon(Ids::pair(*loop_index, *position)));
             self.ctx.charge_entities(1, "pvz exact edge")?;
             self.sink.geometry.edges.push(Edge {
-                id: id.clone(),
-                carrier: EdgeCarrier::Free,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     self.ids.vertex(start),
                     self.ids.vertex(end),
                 )),
-                tolerance: None,
+                ..Edge::new(id.clone(), EdgeCarrier::Free)
             });
             self.derived(&id);
             vertices.extend([start, end]);
@@ -705,9 +699,8 @@ impl Writer<'_, '_, '_, '_> {
             self.derived(&point_id);
             let id = self.ids.vertex(*vertex);
             self.sink.geometry.vertices.push(Vertex {
-                id: id.clone(),
-                point: point_id,
                 tolerance: cadmpeg_ir::scalar::PositiveLength::new(tolerance),
+                ..Vertex::new(id.clone(), point_id)
             });
             self.derived(&id);
             self.sink
@@ -824,17 +817,18 @@ impl Writer<'_, '_, '_, '_> {
                         }
                         self.ctx.charge_entities(1, "pvz exact coedge")?;
                         self.sink.geometry.coedges.push(Coedge {
-                            id: coedge_id.clone(),
-                            owner_loop: loop_id.clone(),
-                            edge: edge_id.clone(),
-                            radial_next: coedge_id.clone(),
-                            sense: if along {
-                                Sense::Forward
-                            } else {
-                                Sense::Reversed
-                            },
                             pcurves,
-                            use_curve: None,
+                            ..Coedge::new(
+                                coedge_id.clone(),
+                                loop_id.clone(),
+                                edge_id.clone(),
+                                coedge_id.clone(),
+                                if along {
+                                    Sense::Forward
+                                } else {
+                                    Sense::Reversed
+                                },
+                            )
                         });
                         self.located(&coedge_id, source.offset, "0x11");
                         ring.push(coedge_id);
@@ -872,14 +866,14 @@ impl Writer<'_, '_, '_, '_> {
                 };
                 self.ctx.charge_entities(1, "pvz exact face")?;
                 self.sink.geometry.faces.push(Face {
-                    id: face_id.clone(),
-                    shell: self.ids.shell(0),
-                    surface: self.ids.surface(index),
-                    sense,
-                    loops,
-                    name: None,
-                    color: None,
                     tolerance,
+                    ..Face::new(
+                        face_id.clone(),
+                        self.ids.shell(0),
+                        self.ids.surface(index),
+                        sense,
+                        loops,
+                    )
                 });
                 self.located(&face_id, record.offset, "0x13");
                 if !face_topology.side_derived {
@@ -975,9 +969,8 @@ impl Writer<'_, '_, '_, '_> {
             DirectedParameterRange::from_finite_endpoints(ends).ok()
         });
         Ok(PcurveUse {
-            pcurve: id,
-            isoparametric: None,
             parameter_range,
+            ..PcurveUse::new(id)
         })
     }
 
@@ -1056,15 +1049,7 @@ impl Writer<'_, '_, '_, '_> {
                 continue;
             }
             self.ctx.charge_entities(1, "pvz exact body")?;
-            self.sink.geometry.bodies.push(Body {
-                id: id.clone(),
-                kind,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            });
+            self.sink.geometry.bodies.push(Body::new(id.clone(), kind));
             self.derived(&id);
             bodies.push(id);
         }

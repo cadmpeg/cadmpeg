@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "usd"
+name = "USD"
+scopes = ["usd"]
+codec = "UsdCodec"
+extensions = ["usd", "usda", "usdc", "usdz"]
+built_by_hand = true
+
+[write]
+extensions = ["usda", "usd", "usdz", "usdc"]
+binary = false

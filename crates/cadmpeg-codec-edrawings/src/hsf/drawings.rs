@@ -975,9 +975,6 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
             let layer = style_key.layer.map(AttributeValue::String);
             let aid = self.alloc_attr();
             self.attributes.push(SourceAttribute {
-                id: aid,
-                target: InstanceTarget::new(AttributeTarget::Drawing(target_id.clone())),
-                name: ATTR_CURVE_STYLE.to_owned(),
                 values: vec![
                     Some(AttributeValue::String(index_csv)),
                     rgb,
@@ -985,6 +982,11 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     pattern,
                     layer,
                 ],
+                ..SourceAttribute::new(
+                    aid,
+                    InstanceTarget::new(AttributeTarget::Drawing(target_id.clone())),
+                    ATTR_CURVE_STYLE.to_owned(),
+                )
             });
         }
     }
@@ -1023,18 +1025,21 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                 pres.text_style = Some(TextStyle {
                     height,
                     font_family: item.font_family,
+                    ..TextStyle::new()
                 });
             }
             let id = self.alloc_pmi();
             if let Some([r, g, b]) = item.rgb {
                 let aid = self.alloc_attr();
                 self.attributes.push(SourceAttribute {
-                    id: aid,
-                    target: InstanceTarget::new(AttributeTarget::Pmi(id.clone())),
-                    name: ATTR_TEXT_COLOUR.to_owned(),
                     values: vec![Some(AttributeValue::String(format!(
                         "#{r:02x}{g:02x}{b:02x}"
                     )))],
+                    ..SourceAttribute::new(
+                        aid,
+                        InstanceTarget::new(AttributeTarget::Pmi(id.clone())),
+                        ATTR_TEXT_COLOUR.to_owned(),
+                    )
                 });
             }
             if let Some(layer_name) = item.layer {
@@ -1312,12 +1317,11 @@ pub(super) fn emit<'a>(
                 let mut drawing = Drawing::new(
                     tid.clone(),
                     DrawingDefinition::Template(Template {
-                        size: None,
-                        fields: Vec::new(),
                         geometry: (!curve_geoms.is_empty()).then_some(TemplateGeometry {
                             curves: curve_geoms,
-                            texts: Vec::new(),
+                            ..TemplateGeometry::new()
                         }),
+                        ..Template::new()
                     }),
                 );
                 drawing.name = template_name;
@@ -1441,11 +1445,12 @@ pub(super) fn emit<'a>(
                 let inside = [vp[0] - clip.center_mm[0], vp[1] - clip.center_mm[1]];
                 let clip_def = Clip {
                     items: vec![Placed {
-                        drawing: vid,
                         position: FiniteVector::new(inside),
                         rotation,
+                        ..Placed::new(vid)
                     }],
                     size: Some(clip.size),
+                    ..Clip::new()
                 };
                 collector.drawings.push(Drawing::new(
                     clip_id.clone(),
@@ -1453,15 +1458,14 @@ pub(super) fn emit<'a>(
                 ));
                 collector.note_entities(1)?;
                 placed_items.push(Placed {
-                    drawing: clip_id,
                     position: FiniteVector::new(clip.center_mm),
-                    rotation: None,
+                    ..Placed::new(clip_id)
                 });
             } else {
                 placed_items.push(Placed {
-                    drawing: vid,
                     position: pos_opt.and_then(FiniteVector::new),
                     rotation,
+                    ..Placed::new(vid)
                 });
             }
         }
@@ -1469,21 +1473,16 @@ pub(super) fn emit<'a>(
         let mut sheet_drawing = Drawing::new(
             sheet_id.clone(),
             DrawingDefinition::Sheet(Sheet {
-                revision: None,
                 size,
                 template: template_id,
                 items: placed_items,
-                scale: None,
-                projection: None,
+                ..Sheet::new()
             }),
         );
         sheet_drawing.name = sheet_name;
         collector.drawings.push(sheet_drawing);
         collector.note_entities(1)?;
-        set_sheets.push(SetSheet {
-            sheet: sheet_id,
-            number: None,
-        });
+        set_sheets.push(SetSheet::new(sheet_id));
     }
 
     let mut deriv_edges: BTreeMap<DrawingId, DrawingId> = BTreeMap::new();
@@ -1528,11 +1527,8 @@ pub(super) fn emit<'a>(
     let set_drawing = Drawing::new(
         set_id,
         DrawingDefinition::Set(DrawingSet {
-            number: None,
-            drawing_type: None,
-            revision: None,
-            intended_scale: None,
             sheets: set_sheets,
+            ..DrawingSet::new()
         }),
     );
     ir.model.drawings.push(set_drawing);
@@ -1543,13 +1539,15 @@ pub(super) fn emit<'a>(
     for (name, def) in std::mem::take(&mut collector.line_styles) {
         let id = collector.alloc_attr();
         ir.model.attributes.push(SourceAttribute {
-            id,
-            target: InstanceTarget::new(AttributeTarget::Document),
-            name: ATTR_LINE_STYLE.to_owned(),
             values: vec![
                 Some(AttributeValue::String(name)),
                 Some(AttributeValue::String(def)),
             ],
+            ..SourceAttribute::new(
+                id,
+                InstanceTarget::new(AttributeTarget::Document),
+                ATTR_LINE_STYLE.to_owned(),
+            )
         });
     }
     ir.model.attributes.append(&mut collector.attributes);
@@ -1560,13 +1558,9 @@ pub(super) fn emit<'a>(
             idx,
         ));
         ir.model.presentation_layers.push(PresentationLayer {
-            id,
-            name,
-            parent: None,
-            description: None,
             visible: meta.visible,
             items: meta.items,
-            native_ref: None,
+            ..PresentationLayer::new(id, name)
         });
     }
 
