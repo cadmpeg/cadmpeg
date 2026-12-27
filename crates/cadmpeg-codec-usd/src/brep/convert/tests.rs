@@ -1176,9 +1176,10 @@ fn a_bare_trimmed_face_with_a_collapsed_side_leaves_no_orphan_pcurve() {
 }
 
 #[test]
-fn a_malformed_periodic_surface_that_falls_back_is_not_treated_as_a_seam() {
-    // Claims Form::Periodic on u, but clamped knots with distinct sides fail
-    // periodic construction and fall back to open [false; 2].
+fn a_periodic_surface_with_distinct_opposite_sides_is_not_treated_as_a_seam() {
+    // Claims Form::Periodic on u, but clamped knots with distinct sides are
+    // still accepted as periodic by surface.surface(1.0, periodic) with no
+    // fallback. Seam detection must follow geometry (same_side), not the flag.
     let mut surface = flat_nurbs_square(vec![1.0; 4]);
     surface.u_form = Form::Periodic;
     let brep = Brep {
@@ -1198,7 +1199,7 @@ fn a_malformed_periodic_surface_that_falls_back_is_not_treated_as_a_seam() {
         valid: true,
         ..Brep::default()
     };
-    let converted = nurbs_only(&brep).expect("falls back to open boundary");
+    let converted = nurbs_only(&brep).expect("converts with open boundary");
     assert_eq!(converted.brep.edges.len(), 4);
     assert_eq!(converted.brep.oriented_edges.len(), 4);
 }

@@ -2476,7 +2476,7 @@ pub(crate) fn natural_corners([u, v]: ParamBox) -> [[f64; 2]; 4] {
 fn boundary_curves(
     surface: &NurbsSurfaceRecord,
     [u, v]: ParamBox,
-) -> Option<([NurbsCurveRecord<3>; 4], [bool; 2])> {
+) -> Option<[NurbsCurveRecord<3>; 4]> {
     let periodic = [
         surface.u_form == Form::Periodic,
         surface.v_form == Form::Periodic,
@@ -2485,7 +2485,6 @@ fn boundary_curves(
         .surface(1.0, periodic)
         .or_else(|_| surface.surface(1.0, [false; 2]))
         .ok()?;
-    let built_periodic = [nurbs.v_periodic(), nurbs.u_periodic()];
     let mut out = Vec::with_capacity(4);
     for (fixed, at) in [
         (SurfaceParameterAxis::V, v[0]),
@@ -2512,7 +2511,7 @@ fn boundary_curves(
             },
         });
     }
-    Some((out.try_into().ok()?, built_periodic))
+    out.try_into().ok()
 }
 
 pub(crate) fn natural_boundary_brep(
@@ -2552,7 +2551,7 @@ fn boundary_loop(
     let surface = brep.nurbs_surfaces.get(face).cloned().ok_or_else(refused)?;
     let domain = surface_domain(&surface).ok_or_else(refused)?;
     let tolerance = brep.tolerance;
-    let (curves, built_periodic) = boundary_curves(&surface, domain).ok_or_else(refused)?;
+    let curves = boundary_curves(&surface, domain).ok_or_else(refused)?;
     let ranges: [[f64; 2]; 4] = std::array::from_fn(|side| {
         let curve = &curves[side];
         curve
@@ -2563,9 +2562,7 @@ fn boundary_loop(
     });
     let same_sense = brep.faces[face].same_sense;
     let collapsed = std::array::from_fn(|side| curves[side].collapsed(tolerance));
-    let same = std::array::from_fn(|side| {
-        built_periodic[side] || curves[side].same_side(&curves[side + 2], tolerance)
-    });
+    let same = std::array::from_fn(|side| curves[side].same_side(&curves[side + 2], tolerance));
     let boundary = NaturalBoundary::new(collapsed, same, same_sense);
     let corner_points: [V3; 4] = [
         evaluate(&curves[0], ranges[0][0]).ok_or_else(refused)?,
