@@ -76,7 +76,21 @@ const TCODE_OBJECT_TABLE: u32 = 0x1000_0013;
 const TCODE_HISTORY_RECORD_TABLE: u32 = 0x1000_0026;
 const TCODE_ENDOFTABLE: u32 = 0xffff_ffff;
 const TCODE_PROPERTIES_OPENNURBS_VERSION: u32 = 0xa000_0026;
-const OPENNURBS_WRITER_VERSION: i64 = 0xa000_0026;
+
+/// `OpenNURBS` writer version stamped into written archives and class-userdata
+/// headers.
+///
+/// Archive 50 uses the legacy `YYYYMMDDn` form with `n = 5`; archives 60, 70,
+/// and 80 use `ON_VersionNumberConstruct(major, minor, year, month, day, 0)`.
+/// Each value is above every layout-selecting reader threshold for its band.
+const fn opennurbs_writer_version(version: RhinoArchiveVersion) -> i64 {
+    match version {
+        RhinoArchiveVersion::V5 => 202_401_015,
+        RhinoArchiveVersion::V6 => 2_348_836_140, // (6, 0, 2017-08-24, 0)
+        RhinoArchiveVersion::V7 => 2_386_853_780, // (7, 17, 2022-04-01, 0)
+        RhinoArchiveVersion::V8 => 2_415_954_340, // (8, 0, 2024-01-01, 0)
+    }
+}
 const TCODE_UNITS_AND_TOLERANCES: u32 = 0x2000_8031;
 const TCODE_LAYER_RECORD: u32 = 0x2000_8050;
 const TCODE_OBJECT_RECORD: u32 = 0x2000_8070;
@@ -209,7 +223,7 @@ fn write_archive_prefix(
         TCODE_PROPERTIES_TABLE,
         &[short_chunk(
             TCODE_PROPERTIES_OPENNURBS_VERSION,
-            OPENNURBS_WRITER_VERSION,
+            opennurbs_writer_version(version),
         )],
     )?)?;
     output.write_all(&table(

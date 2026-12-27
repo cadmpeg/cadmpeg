@@ -381,8 +381,10 @@ pub(super) fn mesh_proxy(subd: &SubdPayload, mesh: &ControlMesh) -> Result<Vec<u
             .map_err(|_| CodecError::Malformed("the archive version exceeds i32".into()))?
             .to_le_bytes(),
     );
+    // SubD mesh proxies emit post-7.17 corner sector coefficients, so stamp
+    // the writer's encoded version rather than the legacy archive-50 date.
     header.extend(
-        u32::try_from(super::OPENNURBS_WRITER_VERSION)
+        u32::try_from(super::opennurbs_writer_version(RhinoArchiveVersion::V8))
             .map_err(|_| CodecError::Malformed("the writer version exceeds u32".into()))?
             .to_le_bytes(),
     );
