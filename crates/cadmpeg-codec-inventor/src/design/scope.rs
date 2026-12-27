@@ -138,6 +138,7 @@ pub(crate) enum ParameterScope {
 struct TableScope {
     scope: ParameterScope,
     names: HashMap<u32, String>,
+    delegated_secondary: bool,
 }
 
 #[derive(Debug, Default)]
@@ -158,12 +159,34 @@ impl ParameterScopes {
             .then_some(&table.scope)
     }
 
+    pub(crate) fn is_delegated_secondary(
+        &self,
+        token: &str,
+        context: PmDcReference,
+        parameter_ordinal: u32,
+        name: &str,
+    ) -> bool {
+        let Some(ordinal) = context.record_ordinal() else {
+            return false;
+        };
+        let Some(table) = self
+            .tables
+            .get(token)
+            .and_then(|tables| tables.get(&ordinal))
+        else {
+            return false;
+        };
+        table.delegated_secondary
+            && table.names.get(&parameter_ordinal).map(String::as_str) == Some(name)
+    }
+
     fn insert(
         &mut self,
         token: &str,
         table_ordinal: u32,
         scope: ParameterScope,
         named: &[PmDcNamedReference],
+        delegated_secondary: bool,
     ) {
         let names = named
             .iter()
@@ -172,10 +195,14 @@ impl ParameterScopes {
                 Some((ordinal, entry.name.clone()))
             })
             .collect();
-        self.tables
-            .entry(token.to_owned())
-            .or_default()
-            .insert(table_ordinal, TableScope { scope, names });
+        self.tables.entry(token.to_owned()).or_default().insert(
+            table_ordinal,
+            TableScope {
+                scope,
+                names,
+                delegated_secondary,
+            },
+        );
     }
 
     #[cfg(test)]
@@ -185,7 +212,18 @@ impl ParameterScopes {
         named: &[PmDcNamedReference],
     ) -> Self {
         let mut scopes = Self::default();
-        scopes.insert(token, table_ordinal, ParameterScope::Document, named);
+        scopes.insert(token, table_ordinal, ParameterScope::Document, named, false);
+        scopes
+    }
+
+    #[cfg(test)]
+    pub(crate) fn delegated_secondary_table(
+        token: &str,
+        table_ordinal: u32,
+        named: &[PmDcNamedReference],
+    ) -> Self {
+        let mut scopes = Self::default();
+        scopes.insert(token, table_ordinal, ParameterScope::Document, named, true);
         scopes
     }
 }
@@ -413,6 +451,7 @@ pub(crate) fn resolve_scopes(
                         table.identity.record_ordinal,
                         ParameterScope::Document,
                         &table.names,
+                        false,
                     );
                 } else if let Some(primary) = root
                     .parameter_table
@@ -460,6 +499,7 @@ pub(crate) fn resolve_scopes(
                             table.identity.record_ordinal,
                             ParameterScope::Document,
                             &delegated,
+                            true,
                         );
                     }
                 }
@@ -473,6 +513,7 @@ pub(crate) fn resolve_scopes(
                     table.identity.record_ordinal,
                     ParameterScope::FlatPattern(model_feature_id(root)?),
                     &table.names,
+                    false,
                 );
             }
         }
@@ -508,6 +549,7 @@ pub(crate) fn resolve_assembly_scopes(
             table.identity.record_ordinal,
             ParameterScope::Document,
             &table.names,
+            false,
         );
     }
 }

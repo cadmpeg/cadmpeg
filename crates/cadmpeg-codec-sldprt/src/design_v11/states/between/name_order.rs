@@ -132,8 +132,8 @@ fn visible(timeline: &Timeline<'_>, cutoff: usize, entry: &NameEntry) -> Option<
         return Some(entry.clone());
     }
     entry.native.clone().map(|native| NameEntry {
-        name: None,
         native: Some(native),
+        ..NameEntry::new()
     })
 }
 
@@ -149,8 +149,8 @@ fn projected(
         native_only.insert(feature.to_string());
     }
     entry.native.clone().map(|native| NameEntry {
-        name: None,
         native: Some(native),
+        ..NameEntry::new()
     })
 }
 
@@ -178,6 +178,7 @@ mod tests {
                 codec: cadmpeg_ir::codec_id!("sldprt"),
                 value: NativeNameValue::Integers(vec![1, 2, 3]),
             }),
+            ..NameEntry::new()
         };
         let mut names = Names::default();
         let mut tip = BTreeMap::from([(entity.clone(), Some(entry.clone()))]);

@@ -90,6 +90,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Plasticity `.plasticity`                           | L0    |
 | CATIA V4 `.model` and `.exp`                       | L0    |
 | Autodesk Alias `.wire`                             | L0    |
+| Ansys SpaceClaim and Discovery                     | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1222,6 +1223,32 @@ Content detection against the four published PRONOM signatures (`fmt/1916`, `fmt
 - **Write:** None.
 
 See [`formats/wire.md`](formats/wire.md) and [`formats/wire-open-items.md`](formats/wire-open-items.md).
+
+## Ansys SpaceClaim and Discovery
+
+<!-- generated: dialects scdoc -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `scdoc:acis`      | detected | none  |
+| `scdoc:parasolid` | detected | none  |
+| `scdoc:dsco`      | detected | none  |
+| `scdoc:generic`   | detected | none  |
+| `scdoc:unknown`   | refused  | none  |
+
+<!-- /generated: dialects scdoc -->
+
+Content detection for OPC/ZIP packages carrying `SpaceClaim/document.xml` (`.scdoc`, `.scdocx`, `.dsco`), archive member classification, bounded XML metadata and entity-count extraction, embedded ACIS `.sab` and Parasolid `.x_b` header probing, `facets.bin` and PNG thumbnail probes, and explicit pending losses establish L0. Embedded ACIS/ASM and Parasolid B-rep geometry decoding, tessellation decoding, assembly placement resolution, named selections, and Discovery simulation payloads block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects ZIP/OPC packages carrying `SpaceClaim/document.xml` with root `<Document xmlns="urn:core">`, rejecting plain-text `.scdoc` manual pages and unrelated ZIP packages. Classifies archive roles including `AcisBinary`, `ParasolidStream`, `Document`, `Manifest`, `Properties`, `PreviewImage`, `ModelData`, `Auxiliary`, and `Metadata`.
+- **Metadata and stream probes:** Parses `docProps/app.xml`, OPC core properties (`.psmdcp`), `[Content_Types].xml` modeler declarations, `SpaceClaim/Schemas/package.xsd`, `SpaceClaim/versions.xml`, `SpaceClaim/Discovery/discoverycore.xml`, and `SpaceClaim/document.xml` (version, design name, units, part/body/face/edge/component/selection/layer/material/physics/drawing counts, and `EncryptedData` element presence) under bounded `DecodeContext::parse_xml` limits. Probes embedded `.sab` (`ACIS BinaryFile`), `.x_b` (`B3\0\0\0: TRANSMIT` and `SCH_*` token), `facets.bin`, and `docProps/thumbnail.png` headers, and emits explicit pending losses (`scdoc/body.decode-pending`, `scdoc/facets.decode-pending`, `scdoc/assembly.decode-pending`, `scdoc/selection.decode-pending`, `scdoc/simulation.decode-pending`) plus recovery/unreadable losses.
+- **Write:** None.
+
+See [`formats/scdoc.md`](formats/scdoc.md) and [`formats/scdoc-open-items.md`](formats/scdoc-open-items.md).
 
 ## Maintaining these profiles
 

@@ -14,7 +14,6 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
@@ -186,12 +185,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
             }
         }
     }
-    Some(FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    Some(FeatureOperation::Datum(Box::new(Datum::new(element))))
 }
 
 /// The references that place the reference plane of `reader`, with their
@@ -284,7 +278,7 @@ fn placed_by(
         }),
         reference: Some(InputReference::Picks(reader.selection(picks))),
         value,
-        reversed: None,
+        ..ConstructionInput::new()
     })
 }
 
@@ -573,7 +567,7 @@ fn offset_plane(
             }),
             reference: Some(reference),
             value: Some(ScalarDimension::Length(Dimension::Literal(offset.distance))),
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         resolved: value,
         ..Construction::default()
@@ -616,8 +610,7 @@ fn axis(
                         relation: Relation::Coincident,
                     }),
                     reference: Some(plane),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 })
                 .collect(),
             resolved: value,
@@ -662,19 +655,14 @@ fn pick(target: PickTarget, native: Option<NativeName>) -> Option<InputReference
         resolved: None,
         resolution: None,
     };
-    Some(InputReference::Picks(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![pick]).ok()?),
-        native: None,
-    }))
+    Some(InputReference::Picks(Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(vec![pick]).ok()?),
+    )))
 }
 
 fn unread() -> InputReference {
-    InputReference::Picks(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    })
+    InputReference::Picks(Selection::new(Anchor::Input, Picks::Unread))
 }
 
 pub(super) fn plane_value(
@@ -711,10 +699,8 @@ pub(super) fn frame_value(
 fn following<K: ConstructionKind>(value: Option<K::Value>) -> Construction<K> {
     Construction {
         inputs: vec![ConstructionInput {
-            role: None,
             reference: Some(unread()),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         resolved: value,
         ..Construction::default()
