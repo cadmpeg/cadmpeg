@@ -114,7 +114,10 @@ fn unread(targets: &Targets) -> bool {
 }
 
 fn creates_recorded_body(entry: &Listed, records: &[DesignBody]) -> bool {
-    creates_body(entry) && records.iter().any(|body| body.creator == entry.object)
+    creates_body(entry)
+        && records
+            .iter()
+            .any(|body| body.creator == Some(entry.object))
 }
 
 fn reading(
@@ -167,23 +170,23 @@ fn reading(
         )
     };
     let earlier = listed.get(..at)?;
-    if bodies.iter().any(|body| {
-        !earlier
-            .iter()
-            .any(|entry| entry.object == body.creator && creates_body(entry))
-    }) {
-        return None;
-    }
     let picks = bodies
         .iter()
-        .map(|body| Picked {
-            native: body.body.map(|id| NativeName {
-                codec: cadmpeg_ir::codec_id!("solidedge"),
-                value: NativeNameValue::Integers(vec![i64::from(id)]),
-            }),
-            ..Picked::new(PickTarget::FeatureResult(feature_id(body.creator)))
+        .map(|body| {
+            let creator = body.creator.filter(|creator| {
+                earlier
+                    .iter()
+                    .any(|entry| entry.object == *creator && creates_body(entry))
+            })?;
+            Some(Picked {
+                native: body.body.map(|id| NativeName {
+                    codec: cadmpeg_ir::codec_id!("solidedge"),
+                    value: NativeNameValue::Integers(vec![i64::from(id)]),
+                }),
+                ..Picked::new(PickTarget::FeatureResult(feature_id(creator)))
+            })
         })
-        .collect();
+        .collect::<Option<Vec<_>>>()?;
     Some((
         Targets::Selected(Selection::named(Anchor::Input, picks).ok()?),
         assumed,

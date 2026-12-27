@@ -63,7 +63,7 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
 
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
-        listed[first].object == record.creator && !effects.contains(&BodyEffect::Unknown)
+        Some(listed[first].object) == record.creator && !effects.contains(&BodyEffect::Unknown)
     })
 }
 

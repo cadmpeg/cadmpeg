@@ -7,7 +7,7 @@ use crate::test_support::{body_record, live_section_record, part_owner_bodies};
 fn design(creator: u32, features: &[u32]) -> DesignBody {
     DesignBody {
         body: Some(1),
-        creator,
+        creator: Some(creator),
         features: features.iter().copied().collect(),
     }
 }

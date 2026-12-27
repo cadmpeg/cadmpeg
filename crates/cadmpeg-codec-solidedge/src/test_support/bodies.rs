@@ -32,6 +32,7 @@ pub(crate) struct CutoutBodies<'a> {
     pub(crate) owner: bool,
     pub(crate) target_slot: bool,
     pub(crate) later: Option<&'a str>,
+    pub(crate) second_creator_read: bool,
 }
 
 pub(crate) fn cutout_bodies(form: &CutoutBodies<'_>) -> Vec<u8> {
@@ -116,6 +117,9 @@ pub(crate) fn cutout_bodies(form: &CutoutBodies<'_>) -> Vec<u8> {
                 "",
             );
             record[8..12].copy_from_slice(&(if index == 0 { 1_u32 } else { 101 }).to_le_bytes());
+            if index == 1 && !form.second_creator_read {
+                record[8 + crate::layout::part_owner_body_tail::ONE] = 7;
+            }
             records.push(record);
         }
     }

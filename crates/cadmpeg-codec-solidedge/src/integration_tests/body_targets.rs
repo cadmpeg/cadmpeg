@@ -108,7 +108,7 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_between_patterns() {
     ];
     let record = |creator, features: &[u32]| DesignBody {
         body: Some(1),
-        creator,
+        creator: Some(creator),
         features: features.iter().copied().collect(),
     };
     let created_by = |name: &str| {

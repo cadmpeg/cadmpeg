@@ -60,7 +60,7 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
     Some((
         design.then_some(DesignBody {
             body: None,
-            creator,
+            creator: Some(creator),
             features,
         }),
         next,

@@ -3993,6 +3993,7 @@ is assumed to remain a target. Each such reading charges
 
 An unreadable cutout slot or selected-body proxy leaves the target unread.
 Conflicting records, a selected body without a record, an absent listing,
+a selected body whose record states no creator object,
 or a target whose creator is not active before the feature have the same
 result. The decoder charges `feature.boolean-target-unread`. It also charges
 this loss when a cutout has no readable body record set. The cutout keeps

@@ -27,6 +27,7 @@ fn form<'a>(features: [&'a [u32]; 2], target: Option<&'a [u8]>) -> CutoutBodies<
         owner: true,
         target_slot: true,
         later: None,
+        second_creator_read: true,
     }
 }
 
@@ -181,6 +182,28 @@ fn cutout_bodies_refuse_conflicting_absent_or_future_targets() {
     let result = decode(cutout_bodies(&missing));
     readable_cutout(&result, missing.profiles);
     assert_eq!(crate::test_support::messages(&result, UNREAD).len(), 1);
+}
+
+#[test]
+fn cutout_bodies_refuse_a_changed_body_without_a_readable_creator() {
+    let both = body_proxy(&[1, 101]);
+    let first = body_proxy(&[1]);
+    for target in [None, Some(&both[..]), Some(&first[..])] {
+        let mut stored = form([&[10, 30], &[20, 30]], target);
+        stored.second_creator_read = false;
+        let result = decode(cutout_bodies(&stored));
+        let extrude = readable_cutout(&result, stored.profiles);
+        assert!(!matches!(
+            &extrude.output.boolean,
+            Some(Boolean::Apply {
+                targets: Some(Targets::Selected(selection)),
+                ..
+            }) if matches!(selection.picks, Picks::Named(_))
+        ));
+        assert!(crate::test_support::messages(&result, UNREAD)
+            .iter()
+            .any(|message| message.contains("0x1e")));
+    }
 }
 
 #[test]
