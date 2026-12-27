@@ -358,19 +358,9 @@ fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
         let EdgeCarrier::Curve(curve) = &edge.carrier else {
             continue;
         };
-        let (Some(curve), Some(start), Some(end)) = (
-            curves.get(curve),
-            edge.start().and_then(|vertex| index.vertices.get(vertex)),
-            edge.end().and_then(|vertex| index.vertices.get(vertex)),
-        ) else {
+        let (Some(curve), Some(ends)) = (curves.get(curve), index.ends(edge)) else {
             continue;
         };
-        let ends = EdgeEnds::new(
-            [*start, *end],
-            edge.tolerance,
-            None,
-            ir.tolerances.linear.get(),
-        );
         let domain = curve
             .parameter_range
             .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
@@ -382,8 +372,7 @@ fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
                 _ => None,
             });
         if let Some(domain) = domain {
-            let at = range_points(domain, |parameter| curve_point(&curve.geometry, parameter))?;
-            if at.is_some_and(|at| ends.orient(domain, at).is_some()) {
+            if range_meets(&ends, &curve.geometry, domain)? {
                 continue;
             }
         }
@@ -949,6 +938,7 @@ struct EdgeIntervals<'a> {
 }
 
 struct EdgeIntervalIndex<'a> {
+    linear_tolerance: f64,
     edges: BTreeMap<&'a CurveId, Vec<&'a Edge>>,
     vertices: BTreeMap<&'a VertexId, (Point3, Option<f64>)>,
 }
@@ -974,23 +964,11 @@ impl<'a> EdgeIntervals<'a> {
             let EdgeCarrier::Bounded(_, interval) = &edge.carrier else {
                 continue;
             };
-            let (Some(start), Some(end)) = (
-                edge.start().and_then(|vertex| index.vertices.get(vertex)),
-                edge.end().and_then(|vertex| index.vertices.get(vertex)),
-            ) else {
+            let Some(ends) = index.ends(edge) else {
                 continue;
             };
             let kept = match canonical_trim_range(&geometry, interval.endpoints()) {
-                Some(range) => {
-                    let ends = EdgeEnds::new(
-                        [*start, *end],
-                        edge.tolerance,
-                        None,
-                        ir.tolerances.linear.get(),
-                    );
-                    range_points(range, |parameter| curve_point(&geometry, parameter))?
-                        .is_some_and(|at| ends.orient(range, at).is_some())
-                }
+                Some(range) => range_meets(&ends, &geometry, range)?,
                 None => false,
             };
             if !kept {
@@ -1031,8 +1009,34 @@ impl<'a> EdgeIntervalIndex<'a> {
                 ))
             })
             .collect();
-        Self { edges, vertices }
+        Self {
+            linear_tolerance: ir.tolerances.linear.get(),
+            edges,
+            vertices,
+        }
     }
+
+    /// The two placed vertices of `edge`.
+    fn ends(&self, edge: &Edge) -> Option<EdgeEnds> {
+        let start = self.vertices.get(edge.start()?)?;
+        let end = self.vertices.get(edge.end()?)?;
+        Some(EdgeEnds::new(
+            [*start, *end],
+            edge.tolerance,
+            None,
+            self.linear_tolerance,
+        ))
+    }
+}
+
+/// Whether the ends of `range` on `geometry` lie at `ends`, in either order.
+fn range_meets(
+    ends: &EdgeEnds,
+    geometry: &CurveGeometry,
+    range: [f64; 2],
+) -> Result<bool, ResourceLimit> {
+    let at = range_points(range, |parameter| curve_point(geometry, parameter))?;
+    Ok(at.is_some_and(|at| ends.orient(range, at).is_some()))
 }
 
 fn unwritten_surface(geometry: &SurfaceGeometry) -> bool {
