@@ -86,7 +86,7 @@ fn a_sketch_relation_locates_every_reference() {
         "members": [3, 4], "member_offsets": [40, 50], "state": 1,
         "entity_genesis": null, "pattern": null,
         "return_members": [4, 3], "return_member_offsets": [60, 70],
-        "raw_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(vec![0u8; 80])
+        "raw_bytes": cadmpeg_ir::native::bytes::NativeBytes::from([0u8; 80].to_vec())
     });
     serde_json::from_value::<SketchRelation>(wire.clone()).unwrap();
     for column in [

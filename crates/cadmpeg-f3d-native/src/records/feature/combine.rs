@@ -103,6 +103,7 @@ mod external_version_columns {
         "external_version_urn_offset"
     );
 
+    #[allow(clippy::struct_field_names)]
     #[derive(Deserialize)]
     struct Wire {
         #[serde(default, deserialize_with = "deserialize_property_key")]
@@ -115,6 +116,7 @@ mod external_version_columns {
         external_version_urn_offset: Option<u64>,
     }
 
+    #[allow(clippy::struct_field_names)]
     #[derive(Serialize)]
     struct WireRef<'a> {
         external_property_key: &'a DesignRelaxedGuidText,
@@ -123,6 +125,7 @@ mod external_version_columns {
         external_version_urn_offset: u64,
     }
 
+    #[allow(clippy::ref_option)]
     pub(super) fn serialize<S: serde::Serializer>(
         version: &Option<DesignExternalVersion>,
         serializer: S,

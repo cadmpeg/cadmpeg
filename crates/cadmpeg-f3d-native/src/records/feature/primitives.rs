@@ -34,6 +34,7 @@ mod transform_columns {
         transform_offset: Option<u64>,
     }
 
+    #[allow(clippy::ref_option)]
     pub(super) fn serialize<S: serde::Serializer>(
         frame: &Option<Located<SketchPlacementMatrix>>,
         serializer: S,

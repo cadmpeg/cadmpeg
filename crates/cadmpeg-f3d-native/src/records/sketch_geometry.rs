@@ -2821,7 +2821,9 @@ mod tests {
         .unwrap();
         let by_record = super::curves_by_record(std::slice::from_ref(&curve));
         assert!(point.validate_for_write(&by_record).is_ok());
-        assert!(point.validate_for_write(&Default::default()).is_err());
+        assert!(point
+            .validate_for_write(&super::curves_by_record(&[]))
+            .is_err());
         let mut wrong_stream = curve.clone();
         wrong_stream.id = "f3d:other:sketch-curve#7".into();
         assert!(point
