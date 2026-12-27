@@ -341,9 +341,9 @@ fn deleted_faces(
 /// The faces that the transitions of a group change, by the part that each can
 /// have in the selection of its distinct members.
 struct GroupFit {
-    /// Faces that follow the motion, without the cones.
+    /// Faces that follow the motion, without the cones of [`Self::cones`].
     carried: BTreeSet<i64>,
-    /// Cones that follow the motion, as members or beside one.
+    /// Cones that follow a move, as members or beside one.
     cones: BTreeSet<i64>,
     /// Cylinders that a translation along their axis leaves unchanged.
     slid: BTreeSet<i64>,
@@ -365,18 +365,24 @@ impl GroupFit {
         let motion = &complete_motion(motion)?;
         let updated = moved_faces_and_blends(motion, &changes.updated, input, output)?;
         let deleted = deleted_faces(motion, changes, input, output)?;
-        let cones = updated
+        let mut carried = updated
+            .moved
+            .into_iter()
+            .chain(deleted.recreated)
+            .collect::<BTreeSet<_>>();
+        let mut cones = updated
             .blends
             .into_iter()
             .chain(deleted.recreated_cones)
             .collect::<BTreeSet<_>>();
+        if matches!(motion, FaceMotion::Offset { .. }) {
+            // A cone beside an offset face does not move across itself.
+            carried.append(&mut cones);
+        } else {
+            carried.retain(|face| !cones.contains(face));
+        }
         Some(Self {
-            carried: updated
-                .moved
-                .into_iter()
-                .chain(deleted.recreated)
-                .filter(|face| !cones.contains(face))
-                .collect(),
+            carried,
             cones,
             slid: updated.slid.into_iter().collect(),
             resting: deleted.resting.into_iter().collect(),

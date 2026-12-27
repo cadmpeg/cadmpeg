@@ -283,7 +283,8 @@ fn a_cone_follows_an_offset_by_the_distance_between_its_surfaces() {
         }
         let after = cone_output(follows, 0.5);
         assert_eq!(selected(&[1, 2], distance, &after), Some(vec![10, 50]));
-        assert_eq!(selected(&[1], distance, &after), Some(vec![10]));
+        // The offset moves each of the two faces, and the count names neither.
+        assert_eq!(selected(&[1], distance, &after), None);
     }
     let mut aside = cone_output(follows, 0.5);
     aside.surface_cones[0].apex.x += 1.0;

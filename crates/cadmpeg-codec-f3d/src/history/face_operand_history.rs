@@ -1417,6 +1417,15 @@ fn bind_every_name_face<'a>(
         .resolve_every_name(operand)
         .map(|face| (face, RecipeReading::EveryName))
         .or_else(|| {
+            if scope_face_motion(transition.scope).is_none()
+                || operand
+                    .recipe_references
+                    .iter()
+                    .all(|reference| reference.design_reference >= 0)
+                || transition_group_faces(operand, transition, operand_groups).is_some()
+            {
+                return None;
+            }
             earlier_feature_face(operand, recipe_index, &mut withdrawals.losses)
                 .map(|face| (face, RecipeReading::EarlierFeatures))
         });
