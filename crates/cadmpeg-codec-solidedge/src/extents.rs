@@ -32,10 +32,13 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::math::planar::segment::counterclockwise_sweep;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
@@ -104,23 +107,65 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    pub(crate) fn samples(&self) -> Vec<Vector3> {
-        let mut samples = Vec::new();
+    /// The mean point of the curves by length.
+    pub(crate) fn centre(&self) -> Option<Vector3> {
+        let (mut length, mut moment) = (0.0, [0.0; 2]);
         for curve in &self.curves {
-            match curve.ends() {
-                Some(ends) => samples.extend(ends.map(|end| self.place(end))),
-                None => samples.extend((0..4).filter_map(|quarter| {
-                    curve
-                        .conic_point(f64::from(quarter) * std::f64::consts::FRAC_PI_2)
-                        .map(|point| self.place(point))
-                })),
+            let points = chord_points(curve);
+            for (from, to) in points.iter().zip(points.iter().skip(1)) {
+                let chord = (to.u - from.u).portable_hypot(to.v - from.v);
+                length += chord;
+                moment[0] += chord * from.u.midpoint(to.u);
+                moment[1] += chord * from.v.midpoint(to.v);
             }
         }
-        samples
+        (length > 0.0).then(|| model_point(&self.frame, moment[0] / length, moment[1] / length))
     }
+}
 
-    fn place(&self, point: FinitePoint2) -> Vector3 {
-        model_point(&self.frame, point.u, point.v)
+/// Points along `curve`, the ends included, whose chords follow it.
+fn chord_points(curve: &PlanarCurve) -> Vec<Point2> {
+    const CHORDS: u32 = 64;
+    let between = |[from, to]: [f64; 2]| {
+        (0..=CHORDS).map(move |step| from + (to - from) * f64::from(step) / f64::from(CHORDS))
+    };
+    let turned = |from: Angle, to: Angle| {
+        let from = from.get();
+        [from, from + counterclockwise_sweep(from, to.get())]
+    };
+    let range = match curve {
+        PlanarCurve::Nurbs(spline) => {
+            if let Some(spans) = PlanarSpans::build(spline) {
+                return between(spans.domain())
+                    .map(|parameter| spans.point_at(parameter))
+                    .collect();
+            }
+            None
+        }
+        PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. } => {
+            Some([0.0, std::f64::consts::TAU])
+        }
+        PlanarCurve::Arc { start, end, .. }
+        | PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        } => Some(turned(*start, *end)),
+        PlanarCurve::Parabola { range, .. } | PlanarCurve::Hyperbola { range, .. } => {
+            range.map(|range| range.map(FiniteReal::get))
+        }
+        _ => None,
+    };
+    match range {
+        Some(range) => between(range)
+            .filter_map(|parameter| curve.conic_point(parameter))
+            .map(FinitePoint2::get)
+            .collect(),
+        None => curve
+            .ends()
+            .into_iter()
+            .flatten()
+            .map(FinitePoint2::get)
+            .collect(),
     }
 }
 

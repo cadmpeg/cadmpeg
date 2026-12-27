@@ -1604,7 +1604,9 @@ A `CLSID_JMPart` feature with function `JMHelixProtrusionFunction` or
 function name (§4.2). A cutout uses a cut boolean and charges
 `feature.helix-cutout-assumed`. When stored height is zero and the axis at
 offset 68 stores a positive finite length at offset 69 (§6.4), that length
-supplies the height and derives whichever of pitch or turns is zero. The
+supplies the height and derives whichever of start pitch or turns is zero from
+the height relation of the pitch law that the end pitch and the pitch increment
+select. The
 thin-wall slots at offsets 636 to 716 are read only when offset 624 holds the
 list header `0x80000010`, count `5`, and `0x80000000`.
 
@@ -1639,13 +1641,14 @@ along the advance direction. A negative inward angle increases it.
 A radius taper uses its radii for either side `4` or `5`.
 The angle is in radians. At axial distance `z`, the radius decreases by
 `z*tan(angle)`. A radius taper stores its start and end radii in
-metres and varies the radius linearly along the advance. Zero radii select
-the angle taper; a zero angle gives a constant radius. The end pitch is a length in metres. The pitch increment is the
+metres and varies the radius linearly along the advance. A radius taper can start or end
+at radius zero. Two zero radii select the angle taper; a zero angle gives a constant radius. The end pitch is a length in metres. The pitch increment is the
 `DeltaPitch` argument of `Models.AddFiniteBaseHelix`.
 For axial distance `z` and turns `t`, end pitch selects
 `z(t) = p*t + (e-p)*t²/(2*N)`, where `p` is start pitch,
 `e` is end pitch and `N` is the revolution count. Zero end pitch
-selects `e = p`. The total height is `(p+e)*N/2`.
+selects `e = p`. The total height is `(p+e)*N/2`, or `p*N/(1-r*N/2)` with the
+DeltaPitch ratio `r`.
 The native law retains the expression and the stored height remains
 `stored_height`. DeltaPitch is a dimensionless pitch ratio per turn. Its axial law is quadratic in turns: `z(t) = p*t + a*t²/2`.
 `a = p*r/(1-r*N/2)`, where `r` is the stored ratio and `N` is the
@@ -1701,7 +1704,8 @@ and twelve faces. Thickness 1 mm gives 2516.13 mm³.
 The helix starts at the profile and turns about the axis. The profile
 frame stores the start rotation through its plane normal (§5.1). The
 radial direction from the axis to the profile centre sets the helix
-frame x axis. The scalar at 520 is `1` in a 52-byte object.
+frame x axis. The profile centre is the mean point of the profile curves by
+length. The scalar at 520 is `1` in a 52-byte object.
 The scalar remains `1` for either hand, either start-end value,
 and changes to height, pitch, revolution count, end pitch, radius taper
 and thin-wall controls. Height writes the scalar at 184, pitch at 212,
@@ -4561,6 +4565,11 @@ two outer surfaces. The flat length `L` along the bend direction is
 | 0 | `theta * (r + K * t)`, with `K` the neutral factor |
 | 1 | `2 * (r + t) - D`, with `D` the bend deduction |
 | 2 | the bend allowance |
+
+The decoder states method `0` as the `KFactor` allowance of the rule, and
+methods `1` and `2` as an equation of the flat length `B` over every bend sweep
+angle. When the table lists no value of the selected method, the rule states no
+allowance and `sheet-metal.bend-method-unread` reports it.
 
 ### 15.2 Base tab
 
