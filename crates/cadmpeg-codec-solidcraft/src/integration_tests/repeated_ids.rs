@@ -5,7 +5,6 @@ use std::io::Cursor;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
-use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_test_support::losses::charged_kind;
 
 use crate::loss::SolidcraftLossCode;
@@ -19,19 +18,26 @@ fn decoded(bytes: Vec<u8>) -> DecodeResult {
 }
 
 #[test]
-fn a_repeated_feature_id_costs_the_history_and_not_the_model() {
-    let result = decoded(cached_design_editing(|document| {
-        let features = document["features"].as_array_mut().unwrap();
-        let repeated = features[0].clone();
-        features.push(repeated);
-    }));
-    let ir = result.ir();
-    assert_eq!(ir.geometry.bodies.len(), 1);
-    assert_eq!(ir.model.product_definitions.len(), 1);
-    assert!(ir.design.features.is_empty());
-    let losses = charged_kind(&result.report().losses, &Cause::Undecoded.kind());
+fn a_repeated_feature_id_costs_only_the_repeated_record() {
+    let edited = |repeats: bool| {
+        decoded(cached_design_editing(|document| {
+            let features = document["features"].as_array_mut().unwrap();
+            let mut repeated = features[0].clone();
+            repeated["name"] = json!("Again");
+            if repeats {
+                features.push(repeated);
+            }
+        }))
+    };
+    let (whole, result) = (edited(false), edited(true));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().design.features, whole.ir().design.features);
+    assert!(!whole.ir().design.features.is_empty());
+    let losses = charged_kind(
+        &result.report().losses,
+        &SolidcraftLossCode::HistoryUndecoded.kind(),
+    );
     assert_eq!(losses.len(), 1, "{losses:?}");
-    assert!(losses[0].contains("two features have the id"), "{losses:?}");
 }
 
 #[test]
@@ -109,4 +115,28 @@ fn a_repeated_occurrence_id_places_the_first_record_alone() {
     );
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].starts_with("1 placements repeat"), "{losses:?}");
+}
+
+#[test]
+fn a_feature_is_in_the_component_that_its_record_names() {
+    let result = decoded(cached_design_editing(|document| {
+        document["components"] = json!([{"id": 1, "name": "Part", "parent": 0}]);
+        for feature in document["features"].as_array_mut().unwrap() {
+            feature["component"] = json!(1);
+        }
+    }));
+    let features = &result.ir().design.features;
+    assert!(!features.is_empty());
+    for feature in features {
+        let component = feature
+            .component
+            .as_ref()
+            .map(cadmpeg_ir::ids::ProductDefinitionId::as_str);
+        assert_eq!(
+            component,
+            Some("solidcraft:design:product#1"),
+            "{}",
+            feature.id
+        );
+    }
 }

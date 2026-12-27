@@ -227,7 +227,7 @@ pub(super) fn active_slot(
             )
         })
         .collect::<Vec<_>>();
-    let active = crate::decode::active_configuration_position(source, &selectors)?;
+    let active = crate::container::active_configuration_position(source, &selectors)?;
     usize::try_from(configurations[active].source_index?).ok()
 }
 
@@ -744,22 +744,15 @@ fn mint(
             }
         };
         parameters.push(DesignParameter {
-            id,
-            scope: scope.clone(),
-            owner: None,
-            position: None,
             name: Some(name),
             kind: Some(kind),
-            unit: None,
-            definition: ParameterDefinition::Expression(expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
             comment: line.comment.clone(),
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-            native_ref: None,
+            ..DesignParameter::new(
+                id,
+                scope.clone(),
+                ParameterDefinition::Expression(expression),
+            )
         });
     }
     textual
@@ -813,15 +806,8 @@ fn active_lines(managers: &Managers, active: Option<usize>) -> Result<Vec<LineRe
             Parsed::Malformed => Some(Err((Unread::Malformed, relation.text.trim().to_owned()))),
         })
         .collect::<Vec<_>>();
-    let mut assigned = HashMap::<&str, usize>::new();
-    for (line, _) in parsed.iter().flatten() {
-        *assigned.entry(line.name.as_str()).or_default() += 1;
-    }
-    let twice = assigned
-        .iter()
-        .filter(|(_, count)| **count > 1)
-        .map(|(name, _)| (*name).to_owned())
-        .collect::<HashSet<_>>();
+    let lines = parsed.iter().flatten();
+    let twice = cadmpeg_core::decode::repeated_keys(lines.map(|(line, _)| line.name.clone()));
     Ok(parsed
         .into_iter()
         .map(|line| {
@@ -926,10 +912,7 @@ fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Express
 }
 
 fn reference(parameter: &DesignParameter) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter.id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter.id.clone()))
 }
 
 enum Test {

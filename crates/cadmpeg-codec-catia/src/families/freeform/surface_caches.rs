@@ -21,10 +21,13 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 
@@ -32,7 +35,6 @@ use super::owned_patch::surface_fit;
 use super::standard_carriers::rolling_ball_form;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL;
 use crate::loss::CatiaLossCode;
-use crate::places::first_by_id;
 use crate::support::Support;
 
 const EDGE_STEPS: u32 = 8;
@@ -41,15 +43,48 @@ const EXACT_MM: f64 = 1.0e-6;
 const LARGEST_FIT_MM: f64 = 2.0e-3;
 const MEASURES: [f64; 2] = [0.127, 0.873];
 
+#[derive(Clone, Copy)]
+enum CachePass<'a> {
+    RollingBalls,
+    Initial,
+    Offsets(&'a [usize]),
+}
+
+pub(crate) fn complete_rolling_balls(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+) -> Result<(), CodecError> {
+    let open = open_surfaces(ir);
+    if open.is_empty() {
+        return Ok(());
+    }
+    let points = BTreeMap::new();
+    let next = caches(ctx, ir, &points, CachePass::RollingBalls)?;
+    if next.is_empty() {
+        return Ok(());
+    }
+    let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+    for (index, cache) in next {
+        let surface = &mut ir.geometry.surfaces[index];
+        if let SurfaceGeometry::Procedural { cache: stored, .. } = &mut surface.geometry {
+            *stored = Some(SolvedSurfaceGeometry::Nurbs(cache));
+            builder.derived(&surface.id, "geometry")?;
+        }
+    }
+    *annotations = builder.build();
+    Ok(())
+}
+
 pub(crate) fn complete(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<HashSet<SurfaceId>, CodecError> {
     let open = open_surfaces(ir);
     if open.is_empty() {
-        return Ok(());
+        return Ok(HashSet::new());
     }
     let points = boundary_points(ctx, ir, &open)?;
     let mut cached = HashSet::new();
@@ -67,14 +102,9 @@ pub(crate) fn complete(
             }
             Ok(progress)
         };
-    let initial = caches(ctx, ir, &points, None)?;
+    let initial = caches(ctx, ir, &points, CachePass::Initial)?;
     store(ir, initial)?;
-    let constructions = first_by_id(
-        ir.geometry
-            .procedural_surfaces
-            .iter()
-            .map(|item| (&item.id, item)),
-    );
+    let records = TopologyRecords::new(&ir.geometry);
     let mut dependents = HashMap::<SurfaceId, Vec<usize>>::new();
     let mut solved_supports = HashSet::<SurfaceId>::new();
     for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
@@ -88,7 +118,7 @@ pub(crate) fn complete(
             continue;
         }
         if let Some(ProceduralSurfaceDefinition::Offset(offset)) =
-            construction(&constructions, surface).map(ProceduralSurface::definition)
+            construction(&records, surface).map(ProceduralSurface::definition)
         {
             dependents
                 .entry(offset.support().clone())
@@ -108,7 +138,7 @@ pub(crate) fn complete(
         }
     }
     while !ready.is_empty() {
-        let next = caches(ctx, ir, &points, Some(&ready))?;
+        let next = caches(ctx, ir, &points, CachePass::Offsets(&ready))?;
         let newly_cached = next
             .iter()
             .map(|&(index, _)| ir.geometry.surfaces[index].id.clone())
@@ -144,7 +174,7 @@ pub(crate) fn complete(
                 .with_count(u64_from_index(left.len())),
         );
     }
-    Ok(())
+    Ok(cached)
 }
 
 fn is_open(surface: &Surface) -> bool {
@@ -167,15 +197,11 @@ const fn has_cache_form(definition: &ProceduralSurfaceDefinition) -> bool {
 }
 
 fn construction<'ir>(
-    constructions: &std::collections::HashMap<
-        &cadmpeg_ir::ids::ProceduralSurfaceId,
-        &'ir ProceduralSurface,
-    >,
+    records: &TopologyRecords<'ir>,
     surface: &Surface,
 ) -> Option<&'ir ProceduralSurface> {
-    constructions
-        .get(surface.geometry.procedural_construction()?)
-        .copied()
+    records
+        .procedural_surfaces(surface.geometry.procedural_construction()?.as_str())
         .filter(|construction| has_cache_form(construction.definition()))
 }
 
@@ -184,16 +210,11 @@ fn open_surfaces(ir: &CadIr) -> BTreeMap<SurfaceId, BTreeSet<FaceId>> {
     if !geometry.surfaces.iter().any(is_open) {
         return BTreeMap::new();
     }
-    let constructions = first_by_id(
-        geometry
-            .procedural_surfaces
-            .iter()
-            .map(|item| (&item.id, item)),
-    );
+    let records = TopologyRecords::new(geometry);
     let open = geometry
         .surfaces
         .iter()
-        .filter(|surface| is_open(surface) && construction(&constructions, surface).is_some())
+        .filter(|surface| is_open(surface) && construction(&records, surface).is_some())
         .map(|surface| &surface.id)
         .collect::<HashSet<_>>();
     let mut used = BTreeMap::<SurfaceId, BTreeSet<FaceId>>::new();
@@ -218,21 +239,15 @@ fn boundary_points(
     let faces = open
         .iter()
         .flat_map(|(surface, faces)| faces.iter().map(move |face| (face, surface)))
-        .collect::<BTreeMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .filter_map(|item| Some((&item.id, *faces.get(&item.face)?)))
-        .collect::<BTreeMap<_, _>>();
+        .collect::<HashMap<_, _, FastBuildHasher>>();
+    let loops = loops_from_faces(&faces, &geometry.loops);
     let mut users = BTreeMap::<_, BTreeSet<&SurfaceId>>::new();
     for coedge in &geometry.coedges {
         if let Some(surface) = loops.get(&coedge.owner_loop) {
             users.entry(&coedge.edge).or_default().insert(*surface);
         }
     }
-    let curves = first_by_id(geometry.curves.iter().map(|item| (&item.id, item)));
-    let vertices = first_by_id(geometry.vertices.iter().map(|item| (&item.id, &item.point)));
-    let positions = first_by_id(geometry.points.iter().map(|item| (&item.id, item)));
+    let records = TopologyRecords::new(geometry);
     let mut points = open
         .keys()
         .map(|surface| (surface.clone(), Vec::<Point3>::new()))
@@ -244,15 +259,15 @@ fn boundary_points(
         let mut along = Vec::new();
         for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
             along.extend(
-                vertices
-                    .get(vertex)
-                    .and_then(|point| positions.get(*point))
+                records
+                    .vertices(vertex.as_str())
+                    .and_then(|vertex| records.points(vertex.point.as_str()))
                     .map(|point| point.position().get()),
             );
         }
         let curve = edge
             .curve()
-            .and_then(|id| curves.get(id)?.geometry.solved())
+            .and_then(|id| records.curves(id.as_str())?.geometry.solved())
             .zip(edge.param_range());
         if let Some((curve, range)) = curve {
             let [low, high] = range.get();
@@ -272,19 +287,13 @@ fn boundary_points(
             }
         }
     }
-    let constructions = first_by_id(
-        geometry
-            .procedural_surfaces
-            .iter()
-            .map(|item| (&item.id, item)),
-    );
     let offset_supports = geometry
         .surfaces
         .iter()
         .filter(|surface| is_open(surface))
         .filter_map(|surface| {
             let ProceduralSurfaceDefinition::Offset(offset) =
-                construction(&constructions, surface)?.definition()
+                construction(&records, surface)?.definition()
             else {
                 return None;
             };
@@ -351,34 +360,37 @@ fn caches(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     points: &BTreeMap<SurfaceId, Vec<Point3>>,
-    offsets: Option<&[usize]>,
+    pass: CachePass<'_>,
 ) -> Result<Vec<(usize, NurbsSurface)>, CodecError> {
     let geometry = &ir.geometry;
     let index = ModelIndex::new_model_only(ir);
-    let surfaces = first_by_id(geometry.surfaces.iter().map(|item| (&item.id, item)));
-    let curves = first_by_id(geometry.curves.iter().map(|item| (&item.id, item)));
-    let constructions = first_by_id(
-        geometry
-            .procedural_surfaces
-            .iter()
-            .map(|item| (&item.id, item)),
-    );
-    let curve = |id: &cadmpeg_ir::ids::CurveId| curves.get(id)?.geometry.solved();
+    let records = TopologyRecords::new(geometry);
+    let curve = |id: &cadmpeg_ir::ids::CurveId| records.curves(id.as_str())?.geometry.solved();
     let mut found = Vec::new();
-    let positions: Vec<usize> = match offsets {
-        Some(ready) => ready.to_vec(),
-        None => (0..geometry.surfaces.len()).collect(),
+    let positions: Vec<usize> = match pass {
+        CachePass::Offsets(ready) => ready.to_vec(),
+        CachePass::RollingBalls | CachePass::Initial => (0..geometry.surfaces.len()).collect(),
     };
     for position in positions {
         let surface = &geometry.surfaces[position];
-        let Some(points) = points.get(&surface.id).filter(|_| is_open(surface)) else {
+        if !is_open(surface) {
+            continue;
+        }
+        let Some(stated) = construction(&records, surface) else {
             continue;
         };
-        let Some(stated) = construction(&constructions, surface) else {
-            continue;
-        };
-        let (cache, exact) = match stated.definition() {
-            ProceduralSurfaceDefinition::Extrusion(extrusion) if offsets.is_none() => {
+        let (cache, exact) = match (pass, stated.definition()) {
+            (
+                CachePass::RollingBalls | CachePass::Initial,
+                definition @ ProceduralSurfaceDefinition::RollingBallJet(_),
+            ) => (
+                rolling_ball_form(definition, is_variable_radius(definition)),
+                false,
+            ),
+            (CachePass::Initial, ProceduralSurfaceDefinition::Extrusion(extrusion)) => {
+                let Some(points) = points.get(&surface.id) else {
+                    continue;
+                };
                 let Some(SolvedCurveGeometry::Nurbs(directrix)) = curve(extrusion.directrix())
                 else {
                     continue;
@@ -389,13 +401,12 @@ fn caches(
                 });
                 (cache, true)
             }
-            definition @ ProceduralSurfaceDefinition::RollingBallJet(_) if offsets.is_none() => (
-                rolling_ball_form(definition, is_variable_radius(definition)),
-                false,
-            ),
-            ProceduralSurfaceDefinition::Offset(offset) if offsets.is_some() => {
-                let Some(SolvedSurfaceGeometry::Nurbs(support)) = surfaces
-                    .get(offset.support())
+            (CachePass::Offsets(_), ProceduralSurfaceDefinition::Offset(offset)) => {
+                let Some(points) = points.get(&surface.id) else {
+                    continue;
+                };
+                let Some(SolvedSurfaceGeometry::Nurbs(support)) = records
+                    .surfaces(offset.support().as_str())
                     .and_then(|support| support.geometry.solved())
                 else {
                     continue;

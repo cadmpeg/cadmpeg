@@ -275,20 +275,14 @@ pub(crate) fn bind_mirror_constructions(
             _ => None,
         };
         let records = scan.design_record_offsets(&entry.name)?;
-        let count = unique_match(owners.iter().filter(|owner| {
-            native_stream(owner.id()) == Some(stream.as_str())
-                && owner.scope_record_index() == scope_record_index
-                && owner.local_ordinal() == 0
-                && owner.evaluated_value().get() == 2.0
-        }));
+        let count =
+            unique_match(scopes[index].owners_among(owners).filter(|owner| {
+                owner.local_ordinal() == 0 && owner.evaluated_value().get() == 2.0
+            }));
         let inline_count = exact_legacy_mirror_scope_count(bytes, &records, &scopes[index]);
         let tolerance = unique_match(
-            owners
-                .iter()
-                .filter(|owner| {
-                    native_stream(owner.id()) == Some(stream.as_str())
-                        && owner.scope_record_index() == scope_record_index
-                })
+            scopes[index]
+                .owners_among(owners)
                 .filter(|owner| owner.local_ordinal() == 1)
                 .filter_map(|owner| {
                     Some((owner, PositiveReal::try_from(owner.evaluated_value()).ok()?))

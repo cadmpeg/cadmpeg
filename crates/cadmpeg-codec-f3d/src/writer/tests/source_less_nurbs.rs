@@ -99,12 +99,10 @@ fn generated_source_less_face_writes_rational_nurbs_edge_curve() {
         )
         .expect("valid source-less rational curve"),
     );
-    source_less.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(expected.clone()),
-        source_object: None,
-    });
+    source_less.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(expected.clone()),
+    ));
     source_less.geometry.edges[0]
         .set_curve(Some(curve_id))
         .unwrap();
@@ -308,11 +306,7 @@ fn generated_source_less_face_preserves_multiple_loop_chain() {
         source_less
             .geometry
             .vertices
-            .push(cadmpeg_ir::topology::Vertex {
-                id: vertex_id,
-                point: point_id,
-                tolerance: None,
-            });
+            .push(cadmpeg_ir::topology::Vertex::new(vertex_id, point_id));
     }
     let inner_vertices = source_less.geometry.vertices[3..]
         .iter()
@@ -322,13 +316,14 @@ fn generated_source_less_face_preserves_multiple_loop_chain() {
         let edge_id =
             EdgeId::mint(format!("generated:test:inner_edge#{index}")).expect("identity grammar");
         source_less.geometry.edges.push(cadmpeg_ir::topology::Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(None, Some([0.0, 1.0])).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 inner_vertices[index].clone(),
                 inner_vertices[(index + 1) % 3].clone(),
             )),
-            tolerance: None,
+            ..cadmpeg_ir::topology::Edge::new(
+                edge_id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::new(None, Some([0.0, 1.0])).unwrap(),
+            )
         });
         let coedge_id = CoedgeId::mint(format!("generated:test:inner_coedge#{index}"))
             .expect("identity grammar");
@@ -336,15 +331,13 @@ fn generated_source_less_face_preserves_multiple_loop_chain() {
         source_less
             .geometry
             .coedges
-            .push(cadmpeg_ir::topology::Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: edge_id,
-                radial_next: coedge_id,
-                sense: cadmpeg_ir::topology::Sense::Reversed,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            .push(cadmpeg_ir::topology::Coedge::new(
+                coedge_id.clone(),
+                loop_id.clone(),
+                edge_id,
+                coedge_id,
+                cadmpeg_ir::topology::Sense::Reversed,
+            ));
     }
 
     let face_id = source_less.geometry.faces[0].id.clone();
@@ -439,12 +432,10 @@ fn generated_source_less_multi_face_writes_nurbs_carriers_and_pcurve() {
         )
         .expect("valid shared rational curve"),
     );
-    source_less.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(expected_curve.clone()),
-        source_object: None,
-    });
+    source_less.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(expected_curve.clone()),
+    ));
     source_less.geometry.edges[0]
         .set_curve(Some(curve_id))
         .unwrap();
@@ -453,11 +444,7 @@ fn generated_source_less_multi_face_writes_nurbs_carriers_and_pcurve() {
     pcurve.id = pcurve_id.clone();
     let expected_pcurve = pcurve.geometry.clone();
     source_less.geometry.pcurves.push(pcurve);
-    source_less.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: pcurve_id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    source_less.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(pcurve_id)];
 
     let round_trip = round_trip::write_and_decode(
         &source_less,
@@ -626,12 +613,10 @@ fn generated_source_less_multi_face_writes_torus_and_circle_carriers() {
         )
         .unwrap(),
     );
-    source_less.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(expected_curve.clone()),
-        source_object: None,
-    });
+    source_less.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(expected_curve.clone()),
+    ));
     source_less.geometry.edges[0]
         .set_curve(Some(curve_id))
         .unwrap();
@@ -705,12 +690,10 @@ fn generated_source_less_multi_face_writes_cone_sphere_and_ellipse_carriers() {
         )
         .unwrap(),
     ));
-    source_less.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: ellipse.clone(),
-        source_object: None,
-    });
+    source_less
+        .geometry
+        .curves
+        .push(Curve::new(curve_id.clone(), ellipse.clone()));
     source_less.geometry.edges[0]
         .set_curve(Some(curve_id))
         .unwrap();
@@ -789,7 +772,7 @@ fn generated_source_less_writes_revision_gated_extrusion_definition() {
                 definition_payload_0.directrix().clone(),
                 definition_payload_0
                     .parameter_interval()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
                 definition_payload_0.direction().get(),
                 definition_payload_0
                     .native_position()
@@ -880,7 +863,7 @@ fn generated_cacheless_translational_extrusion_retains_exact_construction() {
         panic!("expected extrusion definition")
     };
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([0.25, 0.75])
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));

@@ -2,9 +2,10 @@
 //! Feature-family, input-class, and history-record classifiers.
 
 use crate::classification::{
-    classify, classify_type_token, classify_xml_element, native_object_class,
-    principal_plane_with_siblings, FeatureClass, NativeClassKind, PrincipalPlane, TreeNodeRole,
+    classify_type_token, classify_xml_element, native_object_class, FeatureClass, NativeClassKind,
+    PrincipalPlane, TreeNodeRole,
 };
+use crate::records::{classify, principal_plane_with_siblings};
 use crate::records::{Feature, FeatureContent};
 use crate::sole::{sole, unanimous};
 use cadmpeg_ir::design::options::BooleanOp;

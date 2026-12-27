@@ -214,6 +214,12 @@ fn a_support_turns_only_around_its_one_closed_axis() {
             None
         );
         assert_eq!(turn(&closed_ring_patch(), [None, None]), None);
+        let ring =
+            PlacedSurface::try_new(Box::new(closed_ring_patch()), placement).expect("placed");
+        assert_eq!(
+            turn(&SolvedSurfaceGeometry::Transformed(ring), whole),
+            Some((0, 3.0))
+        );
     });
 }
 
@@ -1069,4 +1075,500 @@ fn affine_nurbs_plane_matches_general_nurbs_foot_and_loop_winding() {
     assert!((uv[0] - (big_u0 + 0.75)).abs() < 1.0e-12);
     assert!((uv[1] - (big_v0 + 2.25)).abs() < 1.0e-12);
     assert!(dist < 1.0e-12);
+}
+
+#[test]
+fn parameter_image_samples_short_knot_spans_inside_a_composite_pcurve() {
+    use super::super::BoundaryItem;
+    use super::{
+        nurbs_span_parameters, parameter_image, winding_from_area, BOUNDARY_WINDING_SAMPLES,
+    };
+    use cadmpeg_ir::ids::EdgeId;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+    // A closed linear pcurve whose first edge spans [0.0, 1.0] and whose
+    // remaining two edges span only [1.0, 1.001], mimicking a Type 102
+    // composite curve combining mismatched parameter lengths.
+    let make_loop = |reverse: bool| {
+        let mut points = vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.5, 1.0),
+            Point2::new(0.0, 0.0),
+        ];
+        if reverse {
+            points.reverse();
+        }
+        let pcurve = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0005, 1.001, 1.001],
+                points,
+                None,
+                false,
+            )
+            .expect("composite pcurve"),
+        };
+        let start = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+        vec![BoundaryItem {
+            model_curve: None,
+            sense: Sense::Forward,
+            parameter_curves_authoritative: true,
+            source_edge: Edge::new(
+                EdgeId::mint("iges:model:edge#D1:0:0").expect("edge id"),
+                EdgeCarrier::Free,
+            ),
+            start,
+            end: start,
+            pcurves: vec![(pcurve, [0.0, 1.001])],
+            pcurve_direction: super::super::PcurveDirection::Traversal,
+        }]
+    };
+
+    // Verify knot-span sampling visits both tiny spans past 1.0.
+    let params = nurbs_span_parameters(
+        &[0.0, 0.0, 1.0, 1.0005, 1.001, 1.001],
+        [0.0, 1.001],
+        BOUNDARY_WINDING_SAMPLES,
+    );
+    assert!(params.iter().any(|&t| t > 1.0 && t < 1.0005));
+    assert!(params.iter().any(|&t| t > 1.0005 && t < 1.001));
+
+    let ccw_area = with_service_context(&[], |ctx| {
+        let image = parameter_image(&make_loop(false), ctx)
+            .expect("image decode")
+            .expect("image points");
+        closed_parameter_area(&image, [None, None]).expect("closed area")
+    });
+    assert!(!ccw_area.degenerate(), "area must not alias to zero");
+    assert!((ccw_area.twice - 1.0).abs() < 1.0e-9);
+    assert_eq!(
+        winding_from_area(Some(ccw_area), true),
+        BoundaryWinding::Kept
+    );
+
+    let cw_area = with_service_context(&[], |ctx| {
+        let image = parameter_image(&make_loop(true), ctx)
+            .expect("image decode")
+            .expect("image points");
+        closed_parameter_area(&image, [None, None]).expect("closed area")
+    });
+    assert!(!cw_area.degenerate());
+    assert!((cw_area.twice + 1.0).abs() < 1.0e-9);
+    assert_eq!(
+        winding_from_area(Some(cw_area), true),
+        BoundaryWinding::Reversed
+    );
+
+    // Negative case: a genuinely collinear multi-span loop stays degenerate.
+    let collinear = {
+        let pcurve = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0005, 1.001, 1.001],
+                vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(1.0, 0.0),
+                    Point2::new(0.5, 0.0),
+                    Point2::new(0.0, 0.0),
+                ],
+                None,
+                false,
+            )
+            .expect("collinear pcurve"),
+        };
+        let start = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+        vec![BoundaryItem {
+            model_curve: None,
+            sense: Sense::Forward,
+            parameter_curves_authoritative: true,
+            source_edge: Edge::new(
+                EdgeId::mint("iges:model:edge#D1:0:0").expect("edge id"),
+                EdgeCarrier::Free,
+            ),
+            start,
+            end: start,
+            pcurves: vec![(pcurve, [0.0, 1.001])],
+            pcurve_direction: super::super::PcurveDirection::Traversal,
+        }]
+    };
+    let deg_area = with_service_context(&[], |ctx| {
+        let image = parameter_image(&collinear, ctx)
+            .expect("image decode")
+            .expect("image points");
+        closed_parameter_area(&image, [None, None]).expect("closed area")
+    });
+    assert!(deg_area.degenerate());
+    assert!(matches!(
+        winding_from_area(Some(deg_area), true),
+        BoundaryWinding::Unresolved("it encloses no area at the sampling resolution")
+    ));
+}
+
+#[test]
+fn recovered_uv_domain_span_uses_nurbs_knots_instead_of_narrower_stated_range() {
+    use super::{invert_model_points_on_solved, unwrap_recovered_uv, AffineNurbsPlane};
+
+    // A bilinear patch with knot domain [0, 1] x [0, 1] whose stated record
+    // bounds are much narrower ([0, 0.05] x [0, 1]).
+    let patch = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("unit nurbs");
+    let solved = SolvedSurfaceGeometry::Nurbs(patch.clone());
+    let stated = [Some([0.0, 0.05]), Some([0.0, 1.0])];
+    let points = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.1, 0.0, 0.0),
+        Point3::new(0.2, 0.0, 0.0),
+    ];
+    let affine = AffineNurbsPlane::try_from(&patch);
+    for affine_opt in [affine.as_ref(), None] {
+        let (image, _) = with_service_context(&[], |ctx| {
+            invert_model_points_on_solved(&points, &solved, stated, 1.0e-6, affine_opt, ctx)
+                .expect("invert")
+                .expect("inverted image")
+        });
+        assert!(
+            image.domain_spans[0].is_some_and(|span| (span - 1.0).abs() < 1.0e-12),
+            "expected knot domain span 1.0, got {:?}",
+            image.domain_spans
+        );
+        // Step Δu = 0.1 exceeds 0.5 * 0.05 = 0.025 but is well under 0.5 * 1.0.
+        assert!(unwrap_recovered_uv(image.points, [None, None], image.domain_spans).is_some());
+    }
+    // Negative case: a true jump > 0.5 * 1.0 is still rejected.
+    assert!(unwrap_recovered_uv(
+        vec![[0.0, 0.0], [0.6, 0.0]],
+        [None, None],
+        [Some(1.0), Some(1.0)]
+    )
+    .is_none());
+}
+
+#[test]
+fn nurbs_span_parameters_covers_entire_range_for_many_spans() {
+    use super::{nurbs_span_parameters, BOUNDARY_WINDING_SAMPLES};
+
+    // 229 spans (> 128): must use 1 step per span rather than clamping at 4
+    // and truncating mid-curve at MAX_CURVED_SAMPLES.
+    let knots_229: Vec<f64> = (0..=229_u32).map(f64::from).collect();
+    let params_229 = nurbs_span_parameters(&knots_229, [0.0, 229.0], BOUNDARY_WINDING_SAMPLES);
+    assert_eq!(params_229.len(), 230);
+    assert_eq!(params_229.first().copied(), Some(0.0));
+    assert_eq!(params_229.last().copied(), Some(229.0));
+    assert!(params_229
+        .windows(2)
+        .all(|w| (w[1] - w[0] - 1.0).abs() < 1.0e-12));
+
+    // 600 spans (>= MAX_CURVED_SAMPLES = 512): must stride evenly from start to end.
+    let knots_600: Vec<f64> = (0..=600_u32).map(f64::from).collect();
+    let params_600 = nurbs_span_parameters(&knots_600, [0.0, 600.0], BOUNDARY_WINDING_SAMPLES);
+    assert_eq!(params_600.len(), 513);
+    assert_eq!(params_600.first().copied(), Some(0.0));
+    assert_eq!(params_600.last().copied(), Some(600.0));
+    assert!(params_600
+        .windows(2)
+        .all(|w| w[1] > w[0] && w[1] - w[0] <= 2.0));
+}
+
+fn revolved_unit_sphere(normal_reversed: bool) -> SolvedSurfaceGeometry {
+    use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let semicircle = NurbsCurve::from_lanes(
+        2,
+        vec![
+            0.0,
+            0.0,
+            0.0,
+            std::f64::consts::FRAC_PI_2,
+            std::f64::consts::FRAC_PI_2,
+            std::f64::consts::PI,
+            std::f64::consts::PI,
+            std::f64::consts::PI,
+        ],
+        vec![
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 0.0, 1.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, -1.0),
+            Point3::new(0.0, 0.0, -1.0),
+        ],
+        Some(vec![1.0, half, 1.0, half, 1.0]),
+        false,
+    )
+    .expect("semicircle");
+    let turn = RationalArc::circular([0.0, TAU], [0.0, TAU]).expect("full turn");
+    let axis = cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).expect("z");
+    let mut sphere =
+        NurbsSurface::revolved(&semicircle, Point3::new(0.0, 0.0, 0.0), axis, turn, true)
+            .expect("revolved sphere");
+    if normal_reversed {
+        sphere = NurbsSurface::new(
+            NurbsSurfaceAxis::new(
+                sphere.u_degree(),
+                sphere.u_knots().to_vec(),
+                sphere.u_periodic(),
+            ),
+            NurbsSurfaceAxis::new(
+                sphere.v_degree(),
+                sphere.v_knots().to_vec(),
+                sphere.v_periodic(),
+            ),
+            cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::from_lanes(
+                sphere
+                    .control_grid()
+                    .into_iter()
+                    .map(|row| {
+                        row.into_iter()
+                            .map(cadmpeg_ir::units::FinitePoint3::get)
+                            .collect()
+                    })
+                    .collect(),
+                sphere.weights().map(|rows| {
+                    rows.into_iter()
+                        .map(|row| {
+                            row.into_iter()
+                                .map(cadmpeg_ir::scalar::NonZeroReal::get)
+                                .collect()
+                        })
+                        .collect()
+                }),
+            )
+            .expect("poles"),
+            true,
+        )
+        .expect("reversed sphere");
+    }
+    SolvedSurfaceGeometry::Nurbs(sphere)
+}
+
+fn sphere_point(u: f64, v: f64) -> Point3 {
+    Point3::new(u.sin() * v.cos(), u.sin() * v.sin(), u.cos())
+}
+
+#[test]
+fn degenerate_pole_recovered_area_orients_spherical_triangles_and_rejects_ambiguous_loops() {
+    use super::degenerate_pole_recovered_area;
+    use super::TrimmedSupport;
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+    use cadmpeg_ir::index::ModelIndex;
+
+    let build_support = || {
+        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(1_u32));
+        (
+            surface_id,
+            [Some([0.0, std::f64::consts::PI]), Some([0.0, TAU])],
+        )
+    };
+
+    let sample_triangle = |u_pole: f64, u_mid: f64, v0: f64, v1: f64, rotate: usize| {
+        let mut pts = Vec::new();
+        let steps = 8;
+        // Pole -> (u_mid, v0)
+        for s in 0..steps {
+            let t = f64::from(s) / f64::from(steps);
+            pts.push(sphere_point(u_pole + t * (u_mid - u_pole), v0));
+        }
+        // (u_mid, v0) -> (u_mid, v1)
+        for s in 0..steps {
+            let t = f64::from(s) / f64::from(steps);
+            pts.push(sphere_point(u_mid, v0 + t * (v1 - v0)));
+        }
+        // (u_mid, v1) -> Pole
+        for s in 0..steps {
+            let t = f64::from(s) / f64::from(steps);
+            pts.push(sphere_point(u_mid + t * (u_pole - u_mid), v1));
+        }
+        let len = pts.len();
+        pts.rotate_left(rotate % len);
+        let first = pts[0];
+        pts.push(first);
+        pts
+    };
+
+    let sphere = revolved_unit_sphere(false);
+    let geom = SurfaceGeometry::Solved(sphere.clone());
+    let empty_ir = cadmpeg_ir::CadIr::empty();
+    let index = ModelIndex::new_model_only(&empty_ir);
+    let (surface_id, stated) = build_support();
+    let support = TrimmedSupport {
+        index: &index,
+        surface_id: &surface_id,
+        geometry: &geom,
+        stated,
+        resolution: 1.0e-3,
+        fit_tolerance: 1.0e-3,
+    };
+
+    with_service_context(&[], |ctx| {
+        let eval_area = |pts: &[Point3], raw_override: Option<Vec<[f64; 2]>>| {
+            let raw_uvs = raw_override.unwrap_or_else(|| {
+                super::invert_model_points_on_solved(pts, &sphere, stated, 1.0e-3, None, ctx)
+                    .expect("invert")
+                    .expect("on sphere")
+                    .0
+                    .points
+            });
+            degenerate_pole_recovered_area(
+                pts,
+                &raw_uvs,
+                [None, Some(TAU)],
+                [Some(std::f64::consts::PI), Some(TAU)],
+                &support,
+                ctx,
+            )
+            .expect("evaluate")
+        };
+
+        // North pole visited in the middle of the loop (rotate = 12), spanning
+        // > pi/2 across the seam v = 0 / 2*pi.
+        let north_ccw = sample_triangle(0.0, 0.3, -0.5, 1.5, 12);
+        let area_ccw = eval_area(&north_ccw, None).expect("north CCW resolves");
+        assert!(
+            area_ccw.twice > 0.0,
+            "expected CCW positive, got {}",
+            area_ccw.twice
+        );
+        assert_eq!(
+            winding_from_area(Some(area_ccw), true),
+            BoundaryWinding::Kept
+        );
+
+        // Reversed traversal around the same triangle gives negative area.
+        let mut north_cw = north_ccw.clone();
+        north_cw.reverse();
+        let area_cw = eval_area(&north_cw, None).expect("north CW resolves");
+        assert!(
+            area_cw.twice < 0.0,
+            "expected CW negative, got {}",
+            area_cw.twice
+        );
+        assert_eq!(
+            winding_from_area(Some(area_cw), true),
+            BoundaryWinding::Reversed
+        );
+
+        // South pole at the start/end of the loop (rotate = 0).
+        let south_ccw = sample_triangle(
+            std::f64::consts::PI,
+            std::f64::consts::PI - 0.3,
+            0.2,
+            1.2,
+            0,
+        );
+        let area_south = eval_area(&south_ccw, None).expect("south pole resolves");
+        assert!(
+            area_south.twice < 0.0,
+            "expected CW in (u,v) at south pole, got {}",
+            area_south.twice
+        );
+
+        // Reversed normal flips signed area orientation.
+        let reversed_sphere = revolved_unit_sphere(true);
+        assert_eq!(
+            support_oriented_area(area_ccw.twice, &reversed_sphere),
+            -area_ccw.twice
+        );
+
+        // Negative: open 3D loop does not close.
+        let mut open = north_ccw.clone();
+        open.pop();
+        open.push(sphere_point(0.5, 2.0));
+        assert!(eval_area(&open, None).is_none());
+
+        // Negative: lune visiting both north and south poles has 2 pole visits.
+        let mut lune = Vec::new();
+        for s in 0..8 {
+            lune.push(sphere_point(std::f64::consts::PI * f64::from(s) / 8.0, 0.0));
+        }
+        for s in 0..8 {
+            lune.push(sphere_point(
+                std::f64::consts::PI * (1.0 - f64::from(s) / 8.0),
+                1.0,
+            ));
+        }
+        let lune_first = lune[0];
+        lune.push(lune_first);
+        assert!(eval_area(&lune, None).is_none());
+
+        // Negative: surface with no collapsed pole (closed cylinder ring) rejects.
+        let cyl_geom = SurfaceGeometry::Solved(closed_ring_patch());
+        let cyl_support = TrimmedSupport {
+            index: &index,
+            surface_id: &surface_id,
+            geometry: &cyl_geom,
+            stated: [Some([0.0, 3.0]), Some([0.0, 1.0])],
+            resolution: 1.0e-3,
+            fit_tolerance: 1.0e-3,
+        };
+        let dummy_uvs = vec![[0.0, 0.0]; north_ccw.len()];
+        assert!(degenerate_pole_recovered_area(
+            &north_ccw,
+            &dummy_uvs,
+            [Some(3.0), None],
+            [Some(3.0), Some(1.0)],
+            &cyl_support,
+            ctx,
+        )
+        .expect("cyl eval")
+        .is_none());
+
+        // Negative: multi-turn non-pole arc (> 2*pi) stays unresolved.
+        let mut multi_turn_pts = vec![sphere_point(0.0, 0.0)];
+        let mut multi_turn_uvs = vec![[0.0, 0.0]];
+        for s in 0..=40 {
+            let v = 3.0 * std::f64::consts::PI * f64::from(s) / 40.0;
+            multi_turn_pts.push(sphere_point(0.3, v));
+            multi_turn_uvs.push([0.3, v.rem_euclid(TAU)]);
+        }
+        let multi_turn_first = multi_turn_pts[0];
+        multi_turn_pts.push(multi_turn_first);
+        multi_turn_uvs.push([0.0, 0.0]);
+        assert!(eval_area(&multi_turn_pts, Some(multi_turn_uvs)).is_none());
+    });
+}
+
+#[test]
+fn invert_model_points_escapes_degenerate_pole_and_rejects_off_surface_point() {
+    let sphere = revolved_unit_sphere(false);
+    let stated = [Some([0.0, std::f64::consts::PI]), Some([0.0, TAU])];
+    with_service_context(&[], |ctx| {
+        // Points stepping directly off the north pole along an azimuth where
+        // the singular pole seed can pick an orthogonal meridian.
+        let near_pole = [
+            sphere_point(0.0, 0.0),
+            sphere_point(0.015, 0.22),
+            sphere_point(0.03, 0.22),
+            sphere_point(0.015, 4.712),
+            sphere_point(0.0, 0.0),
+        ];
+        let (image, apart) =
+            super::invert_model_points_on_solved(&near_pole, &sphere, stated, 1.0e-3, None, ctx)
+                .expect("invert")
+                .expect("pole retry recovers near-pole points");
+        assert_eq!(image.points.len(), near_pole.len());
+        assert!(apart <= 1.0e-3, "expected within tolerance, got {apart}");
+        // Negative: genuinely off-surface point is still rejected.
+        let off_surface = [Point3::new(0.0, 0.0, 1.05)];
+        assert!(super::invert_model_points_on_solved(
+            &off_surface,
+            &sphere,
+            stated,
+            1.0e-3,
+            None,
+            ctx,
+        )
+        .expect("invert")
+        .is_none());
+    });
 }

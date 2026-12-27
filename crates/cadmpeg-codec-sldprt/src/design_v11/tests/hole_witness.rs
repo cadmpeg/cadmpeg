@@ -127,21 +127,17 @@ fn seen(case: &Case<'_>) -> Seen {
     for (key, (geometry, sense, list)) in faces.into_iter().enumerate() {
         let surface = SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#{key}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: mint::<ShellId>("sldprt:test:shell#0"),
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            mint::<ShellId>("sldprt:test:shell#0"),
             surface,
             sense,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::unspecified(Vec::new()),
+        ));
         if let Some(values) = list {
             identities.push(NativeIdentity {
                 target: face,
@@ -183,7 +179,7 @@ fn seen(case: &Case<'_>) -> Seen {
     }
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,

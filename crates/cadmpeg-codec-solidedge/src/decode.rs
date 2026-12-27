@@ -26,7 +26,8 @@ use cadmpeg_container::compound::{
     CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
 use cadmpeg_parasolid::records::PrimaryRecords;
-use cadmpeg_parasolid::xt::stream::{self, TransmitForm};
+use cadmpeg_parasolid::stream;
+use cadmpeg_parasolid::stream::TransmitForm;
 use cadmpeg_parasolid::{precision, OwnedSchemaToken};
 
 pub(crate) fn decode(
@@ -364,12 +365,7 @@ pub(crate) fn decode(
             &mut body.losses,
         )?;
         untyped_material.charge(&design_bodies, &ir, &mut body.losses);
-        body.losses.extend(GivenUpPart::commit_all(
-            given_up,
-            ctx,
-            &mut ir,
-            &mut fidelity,
-        )?);
+        GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending

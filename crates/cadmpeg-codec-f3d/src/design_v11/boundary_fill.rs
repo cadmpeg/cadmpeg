@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::surface::BoundaryFill;
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{Anchor, SetSelection};
 
 use super::body::Source;
@@ -56,10 +56,7 @@ pub(super) fn boundary_fill(
             }
         });
     FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
-        tools,
         cells,
-        regions: None,
-        cap_planar: None,
         merge: operands.map(|_| Dimension::Literal(true)),
         tools_after,
         boolean: boolean.map(|op| match op {
@@ -69,8 +66,7 @@ pub(super) fn boundary_fill(
             },
             None => Boolean::NewBody,
         }),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..BoundaryFill::new(tools)
     }))
 }
 

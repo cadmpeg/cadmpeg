@@ -229,6 +229,35 @@ fn generated_rectilinear_extent_uses_unique_section_origin() {
 }
 
 #[test]
+fn generated_rectilinear_extent_needs_every_plane_of_the_feature() {
+    let extent = |stations: &[_]| {
+        let (scan, mut ir, section) = generated_fixture(stations, 0.0);
+        if let Some(cap) = ir
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|surface| surface.id.as_str().ends_with("#35"))
+        {
+            cap.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        }
+        generated_rectilinear_plane_extent(
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            7,
+            Some(&section),
+        )
+        .expect("admitted extent")
+    };
+    let known = [(31, 0.0, false), (32, 3.0, true)];
+    assert_eq!(
+        extent(&known),
+        Some((ExtrudeExtent::OneSided(blind(3.0)), [0.0, 1.0, 0.0]))
+    );
+    assert_eq!(extent(&[known[0], known[1], (35, 8.0, true)]), None);
+}
+
+#[test]
 fn generated_rectilinear_extent_rejects_ambiguous_or_missing_section_flags() {
     {
         let (mut scan, ir, section) = generated_fixture(&[(31, -6.0, false), (32, 8.0, true)], 0.0);
@@ -319,6 +348,18 @@ fn rectilinear_extent_reconciles_native_and_transferred_planes() {
             plane(36, Point3::new(0.0, 30.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
             plane(35, Point3::new(0.0, 48.0, 0.0), Vector3::new(0.0, 1.0, 0.0)),
         ]);
+        assert_eq!(
+            generated_rectilinear_plane_extent(
+                &scan,
+                &ir,
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+                7,
+                Some(&section())
+            )
+            .expect("admitted extent"),
+            None
+        );
+        scan.surfaces.rows.retain(|row| row.id != 37);
         assert_eq!(
             generated_rectilinear_plane_extent(
                 &scan,

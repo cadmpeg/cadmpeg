@@ -72,14 +72,10 @@ pub(super) fn revolve(
     };
     let targets = targets(stored.operation, source);
     FeatureOperation::Revolve(Box::new(Revolve {
-        profile,
-        loops: None,
         axis: Some(Construction::new(vec![line], axis)),
         span: Some(span),
-        fit: None,
-        output: output(stored.operation, body, targets),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(profile, output(stored.operation, body, targets))
     }))
 }
 

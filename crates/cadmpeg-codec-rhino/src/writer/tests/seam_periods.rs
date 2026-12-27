@@ -55,10 +55,9 @@ fn cylinder_with_side_lines(lines: &[SideLine; 4]) -> CadIr {
             .find(|coedge| coedge.id.as_str() == format!("test:model:coedge#{key}"))
             .expect("the side coedge");
         coedge.pcurves = vec![PcurveUse {
-            pcurve: pcurve.id.clone(),
-            isoparametric: None,
             parameter_range: use_range
                 .map(|range| DirectedParameterRange::new(range).expect("a directed range")),
+            ..PcurveUse::new(pcurve.id.clone())
         }];
         ir.geometry.pcurves.push(pcurve);
     }

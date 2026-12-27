@@ -177,6 +177,9 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
                 crate::parse::ParseDiagnosticKind::RecordOmitted => {
                     (StepLossCode::ParseRecordOmitted, "data_record")
                 }
+                crate::parse::ParseDiagnosticKind::SectionEntryOmitted => {
+                    (StepLossCode::ParseRecordOmitted, "section_entry")
+                }
                 crate::parse::ParseDiagnosticKind::PreambleOmitted => {
                     (StepLossCode::ParsePreambleOmitted, "preamble")
                 }
@@ -829,12 +832,12 @@ fn decode_exchange_mode(
             opaque,
             session.ctx,
         )?;
-        // discarded-value: each part's loss is reported when it is given up.
-        let _ = GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             given_up.into_iter().chain(instances),
             session.ctx,
             &mut session.ir,
             &mut source_fidelity,
+            &mut Vec::new(),
         )?;
     }
     let coverage = &mut session.body.coverage;

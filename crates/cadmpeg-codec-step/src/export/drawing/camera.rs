@@ -47,7 +47,7 @@ struct Window {
 
 type Plane = (Point3, UnitVector3);
 
-impl<'a> Writer<'_, 'a> {
+impl<'b, 'a> Writer<'b, 'a> {
     pub(super) fn camera(
         &mut self,
         planned: &PlannedView<'a>,
@@ -143,7 +143,7 @@ impl<'a> Writer<'_, 'a> {
         self.b.shape_representations.get(&shape?).copied()
     }
 
-    fn bodies_alone(&mut self, bodies: &BTreeSet<&'a str>) -> Ref {
+    fn bodies_alone(&mut self, bodies: &BTreeSet<&str>) -> Ref {
         let items = bodies
             .iter()
             .filter_map(|body| self.b.body_item_refs.get(*body))
@@ -262,7 +262,7 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    fn definition(&self, shows: &[InstanceTarget<PmiTarget>]) -> Option<&'a ProductDefinition> {
+    fn definition(&self, shows: &[InstanceTarget<PmiTarget>]) -> Option<&'b ProductDefinition> {
         let mut named = shows.iter().map(|shown| self.contexts.of_target(shown));
         let first = named.next().flatten();
         match first.filter(|first| named.all(|other| other == Some(*first))) {
@@ -271,12 +271,12 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
-    fn shown(&self, shows: &'a [InstanceTarget<PmiTarget>]) -> Option<Shown<'a>> {
+    fn shown(&self, shows: &'a [InstanceTarget<PmiTarget>]) -> Option<Shown<'b>> {
         let definition = self.definition(shows);
         let product = definition.filter(|_| !self.b.definition_shapes.is_empty());
         let mut bodies = BTreeSet::new();
         for shown in shows {
-            let here = shown.path.is_none();
+            let here = shown.current().is_some();
             match &shown.entity {
                 PmiTarget::Product { product: id } if here => {
                     let own = definition.is_some_and(|definition| definition.id == *id);
@@ -353,13 +353,18 @@ fn window(
         let [x, y, _] = parent_axes;
         let [u, v] = *center.as_raw();
         let offset = x.scale(u) + y.scale(v);
+        let origin = view
+            .origin
+            .map_or_else(|| whole.origin.translated(offset, 1.0), FinitePoint3::get);
+        let heights = bounds.map(|bounds| {
+            let [_, _, heights] = bounds.hull.along(origin, axes);
+            heights
+        });
         return Some(Window {
-            origin: view
-                .origin
-                .map_or_else(|| whole.origin.translated(offset, 1.0), FinitePoint3::get),
+            origin,
             assumed: view.origin.is_none(),
             half: [radius.get(); 2],
-            heights: whole.heights,
+            heights,
         });
     }
     let origin = match (view.origin, bounds) {

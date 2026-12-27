@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of `FCStd` construction history into neutral design entities.
 
+use crate::native::body_membership_property;
+use crate::native::property;
+use crate::type_names::is_datum;
+use crate::type_names::is_link_property_type;
+use crate::type_names::is_primitive;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::graph::{closing_edges, cycles, dependency_order};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -125,7 +131,7 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
-    pub(crate) topology: &'a [crate::topology_transfer::TopologyOccurrence],
+    pub(crate) topology: &'a [crate::brep::topology_transfer::TopologyOccurrence],
 }
 
 #[derive(Clone, Copy)]
@@ -687,17 +693,6 @@ fn read_operation(
         }
         _ => None,
     })
-}
-
-pub(crate) fn body_membership_property<'a>(
-    properties: &[&'a PropertyRecord],
-) -> Option<&'a PropertyRecord> {
-    match (property(properties, "Group"), property(properties, "Model")) {
-        (Some(group), None) | (None, Some(group)) if group.type_name == "App::PropertyLinkList" => {
-            Some(group)
-        }
-        _ => None,
-    }
 }
 
 fn body_membership_carrier_is_valid(properties: &[&PropertyRecord]) -> bool {
@@ -1399,7 +1394,8 @@ fn append_operation_parameters(
             continue;
         }
         if property.name == "MapPathParameter"
-            && self::property(properties, "MapMode").and_then(crate::attachment::map_mode_name)
+            && crate::native::property(properties, "MapMode")
+                .and_then(crate::attachment::map_mode_name)
                 != Some("NormalToEdge")
         {
             continue;
@@ -2355,10 +2351,10 @@ fn mirrors(loci: &[SketchLocus], entities: &EntityIndex<'_>) -> bool {
 }
 
 fn has_stored_text(ctx: &DecodeContext<'_>, metadata: &str) -> Result<bool, CodecError> {
-    let metadata = match ctx.parse_json_value(metadata, "fcstd constraint text metadata parse") {
-        Ok(metadata) => metadata,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(false),
+    let Some(metadata) =
+        readable(ctx.parse_json_value(metadata, "fcstd constraint text metadata parse"))?
+    else {
+        return Ok(false);
     };
     Ok(metadata
         .get("text")
@@ -2449,12 +2445,8 @@ fn builtin_reference_usage(
     let Some(property) = property(properties, "Constraints") else {
         return Ok((false, false, false));
     };
-    let xml = match ctx.parse_xml(property.xml.text(), "FreeCAD XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok((false, false, false));
-        }
+    let Some(xml) = readable(ctx.parse_xml(property.xml.text(), "FreeCAD XML tree"))? else {
+        return Ok((false, false, false));
     };
     let mut horizontal = false;
     let mut vertical = false;
@@ -2917,7 +2909,7 @@ fn parse_constraints(
         })?;
     let records = direct_counted_records(xml.tree(), "ConstraintList", "Constrain", &property.id)?;
     let mut bindings = HashMap::new();
-    if let Some(engine) = self::property(properties, "ExpressionEngine") {
+    if let Some(engine) = crate::native::property(properties, "ExpressionEngine") {
         for entry in engine.bindings() {
             bindings
                 .entry((entry.dotted, entry.path))
@@ -3562,9 +3554,11 @@ fn sketch_geometry(
                         if major > 0.0 && minor > 0.0 =>
                     {
                         let stored = cadmpeg_ir::design::ops::sketch::EllipseAxes {
-                            angle,
-                            radii: [major, minor],
                             range: bounds,
+                            ..cadmpeg_ir::design::ops::sketch::EllipseAxes::new(
+                                angle,
+                                [major, minor],
+                            )
                         };
                         let axes = stored.major_first();
                         SketchCurve::Ellipse {
@@ -3902,13 +3896,6 @@ fn vector_list_property(
         .map(|points| points.into_iter().map(Into::into).collect()))
 }
 
-fn property<'a>(properties: &[&'a PropertyRecord], name: &str) -> Option<&'a PropertyRecord> {
-    properties
-        .iter()
-        .copied()
-        .find(|property| property.name == name)
-}
-
 fn nonempty_link(link: Option<&crate::native::LinkTarget>) -> bool {
     link.is_some_and(|link| {
         link.document().is_some() || link.object().is_some_and(|object| !object.is_empty())
@@ -4074,10 +4061,10 @@ fn direct_root<T>(
     expected_tag: &str,
     use_root: impl FnOnce(roxmltree::Node<'_, '_>) -> T,
 ) -> Result<Option<T>, CodecError> {
-    let document = match ctx.parse_xml(property.xml.text(), "FreeCAD direct property XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(document) =
+        readable(ctx.parse_xml(property.xml.text(), "FreeCAD direct property XML tree"))?
+    else {
+        return Ok(None);
     };
     let mut roots = document
         .root_element()
@@ -4124,12 +4111,8 @@ fn enumeration_label(
     if property.type_name != "App::PropertyEnumeration" {
         return Ok(None);
     }
-    let document = match ctx.parse_xml(property.xml.text(), "FreeCAD XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
-        }
+    let Some(document) = readable(ctx.parse_xml(property.xml.text(), "FreeCAD XML tree"))? else {
+        return Ok(None);
     };
     Ok(crate::enumeration::read(document.root_element())
         .ok()
@@ -4277,33 +4260,6 @@ fn scalar_link(property: &PropertyRecord) -> Option<&crate::native::LinkTarget> 
     link.as_ref()
 }
 
-pub(crate) fn is_link_property_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "App::PropertyLink"
-            | "App::PropertyLinkChild"
-            | "App::PropertyLinkGlobal"
-            | "App::PropertyLinkHidden"
-            | "App::PropertyLinkList"
-            | "App::PropertyLinkListChild"
-            | "App::PropertyLinkListGlobal"
-            | "App::PropertyLinkListHidden"
-            | "App::PropertyLinkSub"
-            | "App::PropertyLinkSubChild"
-            | "App::PropertyLinkSubGlobal"
-            | "App::PropertyLinkSubHidden"
-            | "App::PropertyLinkSubList"
-            | "App::PropertyLinkSubListChild"
-            | "App::PropertyLinkSubListGlobal"
-            | "App::PropertyLinkSubListHidden"
-            | "App::PropertyXLink"
-            | "App::PropertyXLinkList"
-            | "App::PropertyXLinkSub"
-            | "App::PropertyXLinkSubHidden"
-            | "App::PropertyXLinkSubList"
-    )
-}
-
 fn scalar_named(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
@@ -4402,15 +4358,6 @@ fn design_identity_text(
 fn is_sketch(kind: &str) -> bool {
     kind == "Sketcher::SketchObject"
 }
-fn is_datum(kind: &str) -> bool {
-    matches!(
-        kind,
-        "PartDesign::Plane"
-            | "PartDesign::Line"
-            | "PartDesign::Point"
-            | "PartDesign::CoordinateSystem"
-    )
-}
 fn is_extrusion(kind: &str) -> bool {
     matches!(
         kind,
@@ -4424,43 +4371,6 @@ fn is_revolution(kind: &str) -> bool {
     matches!(
         kind,
         "PartDesign::Revolution" | "PartDesign::Groove" | "Part::Revolution"
-    )
-}
-pub(crate) fn is_primitive(kind: &str) -> bool {
-    matches!(
-        kind,
-        "Part::Box"
-            | "Part::Cylinder"
-            | "Part::Cone"
-            | "Part::Sphere"
-            | "Part::Ellipsoid"
-            | "Part::Torus"
-            | "Part::Prism"
-            | "Part::Wedge"
-            | "PartDesign::Box"
-            | "PartDesign::AdditiveBox"
-            | "PartDesign::SubtractiveBox"
-            | "PartDesign::Cylinder"
-            | "PartDesign::AdditiveCylinder"
-            | "PartDesign::SubtractiveCylinder"
-            | "PartDesign::Cone"
-            | "PartDesign::AdditiveCone"
-            | "PartDesign::SubtractiveCone"
-            | "PartDesign::Sphere"
-            | "PartDesign::AdditiveSphere"
-            | "PartDesign::SubtractiveSphere"
-            | "PartDesign::Ellipsoid"
-            | "PartDesign::AdditiveEllipsoid"
-            | "PartDesign::SubtractiveEllipsoid"
-            | "PartDesign::Torus"
-            | "PartDesign::AdditiveTorus"
-            | "PartDesign::SubtractiveTorus"
-            | "PartDesign::Prism"
-            | "PartDesign::AdditivePrism"
-            | "PartDesign::SubtractivePrism"
-            | "PartDesign::Wedge"
-            | "PartDesign::AdditiveWedge"
-            | "PartDesign::SubtractiveWedge"
     )
 }
 fn is_part_construction_geometry(kind: &str) -> bool {
@@ -4661,10 +4571,6 @@ pub(crate) fn stores_tool_body(kind: &str) -> bool {
             | "PartDesign::Hole"
     ) || kind.starts_with("PartDesign::Additive")
         || kind.starts_with("PartDesign::Subtractive")
-}
-
-pub(crate) fn is_datum_object(kind: &str) -> bool {
-    is_datum(kind)
 }
 
 fn is_body(kind: &str) -> bool {

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native Keywords parameter projection and equation evaluation.
 
-use crate::classification::{classify, FeatureClass, NativeClassKind, TreeNodeRole};
+use crate::classification::{FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::equation::{self, Name, Naming, ParameterNames};
+use crate::records::classify;
 use crate::records::{Feature, FeatureHistory};
-use crate::resolved_features::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
+use crate::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::DecodeContext;
@@ -120,7 +121,7 @@ pub(crate) fn project_parameters(
                     .get(&name)
                     .cloned()
                     .unwrap_or_default();
-                let expression = &crate::design_v11::parameters::without_own_name(
+                let expression = &crate::history::literals::without_own_name(
                     &feature.parameters[name.as_str()],
                     &[
                         Some(name.as_str()),
@@ -213,7 +214,7 @@ fn formatted_text_dimension_value<'a>(name: &str, expression: &'a str) -> Option
     (tags > 0 && !rest.contains('>')).then_some(expression)
 }
 
-pub(super) fn apply_evaluated_parameters(
+pub(crate) fn apply_evaluated_parameters(
     ctx: &DecodeContext<'_>,
     histories: &mut [FeatureHistory],
 ) -> Result<(), CodecError> {

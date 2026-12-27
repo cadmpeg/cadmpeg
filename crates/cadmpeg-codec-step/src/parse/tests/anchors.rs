@@ -3,8 +3,47 @@
 
 #![allow(clippy::default_trait_access)]
 
-use super::{assert_exchange_refused, parse_exchange, parse_p21};
-use crate::parse::Value;
+use super::{assert_recovered_diagnostic, parse_exchange, parse_p21};
+use crate::parse::{Exchange, GiveUpCause, ParseDiagnosticKind, Value};
+use crate::test_support::p21_exchange;
+
+/// Fail unless `sections` before a DATA section cost only `entry`.
+#[track_caller]
+fn assert_entry_given_up(sections: &str, kind: &str, entry: &str, expected: &str) {
+    let source = p21_exchange("4;3", &format!("{sections}DATA;#1=ITEM(3);ENDSEC;"));
+    let (exchange, _) = parse_p21(source.as_bytes());
+    let given_up = exchange
+        .given_up()
+        .iter()
+        .find(|statement| &source[statement.span.clone()] == entry)
+        .unwrap_or_else(|| panic!("no part for {entry}: {:?}", exchange.given_up()));
+    assert_eq!(given_up.kind, kind);
+    assert!(
+        matches!(
+            &given_up.cause,
+            GiveUpCause::Syntax(message) | GiveUpCause::Content(_, message)
+                if message.contains(expected)
+        ),
+        "expected {expected:?} in {:?}",
+        given_up.cause
+    );
+    assert_eq!(
+        exchange.records()[&1].partials[0].parameters.as_slice(),
+        [Value::Integer(3)]
+    );
+}
+
+fn dropped<'a>(exchange: &'a Exchange, source: &str, entry: &str) -> Vec<&'a str> {
+    exchange
+        .given_up()
+        .iter()
+        .find(|statement| &source[statement.span.clone()] == entry)
+        .expect("given-up entry")
+        .dropped
+        .iter()
+        .map(|record| record.name.as_str())
+        .collect()
+}
 
 #[test]
 fn parser_accepts_external_instance_references_in_edition_three() {
@@ -78,9 +117,11 @@ fn parser_resolves_local_value_reference_anchors_and_nulls_invalid_targets() {
 
 #[test]
 fn parser_checks_edition_three_syntax_before_local_reference_substitution() {
-    assert_exchange_refused(
-        "4;2",
-        "ANCHOR;<length>=3.;ENDSEC;REFERENCE;@10=<#length>;ENDSEC;DATA;#1=ITEM(@10);ENDSEC;",
+    assert_recovered_diagnostic(
+        &p21_exchange(
+            "4;2",
+            "ANCHOR;<length>=3.;ENDSEC;REFERENCE;@10=<#length>;ENDSEC;DATA;#1=ITEM(@10);ENDSEC;",
+        ),
         "this implementation level forbids value instances",
     );
 }
@@ -145,9 +186,10 @@ fn each_circular_reference_between_anchors_is_null_in_every_order() {
 
 #[test]
 fn parser_requires_numeric_reference_left_hand_sides() {
-    assert_exchange_refused(
-        "4;2",
-        "REFERENCE;<external>=<authored-resource.p21#root>;ENDSEC;DATA;#1=ITEM();ENDSEC;",
+    assert_entry_given_up(
+        "REFERENCE;<external>=<authored-resource.p21#root>;ENDSEC;",
+        "reference_record",
+        "<external>=<authored-resource.p21#root>;",
         "expected reference name",
     );
 }
@@ -218,9 +260,10 @@ fn parser_enforces_anchor_name_and_item_grammar() {
         ("<a>=TYPE(1);", "invalid anchor item"),
         ("<a>=1 {tag:TYPE(1)};", "invalid anchor tag item"),
     ] {
-        assert_exchange_refused(
-            "4;2",
-            &format!("ANCHOR;{entry}ENDSEC;DATA;#1=ITEM();ENDSEC;"),
+        assert_entry_given_up(
+            &format!("ANCHOR;{entry}ENDSEC;"),
+            "anchor_record",
+            entry,
             message,
         );
     }
@@ -238,18 +281,30 @@ fn parser_omits_unresolved_values_and_rejects_identity_collisions() {
             if message.contains("@100")
     )));
 
-    assert_exchange_refused(
-        "4;3",
-        "REFERENCE;@100=<part.step#value>;ENDSEC;DATA;#100=ITEM();ENDSEC;",
-        "external value instance collides with a DATA instance",
-    );
+    for (name, records) in [("@100", vec![2, 100]), ("#100", vec![1, 2, 100])] {
+        let entry = format!("{name}=<part.step#value>;");
+        let source = p21_exchange(
+            "4;3",
+            &format!("REFERENCE;{entry}ENDSEC;DATA;#1=ITEM({name});#2=ITEM();#100=ITEM();ENDSEC;"),
+        );
+        let (exchange, _) = parse_p21(source.as_bytes());
+        assert!(exchange.references().is_empty());
+        assert_eq!(
+            exchange.records().keys().copied().collect::<Vec<_>>(),
+            records
+        );
+        let [statement] = exchange.given_up() else {
+            panic!("the reference alone is given up for {name}");
+        };
+        assert_eq!(statement.kind, "reference_record");
+        assert_eq!(source[statement.span.clone()], entry);
+    }
 }
 
 #[test]
 fn parser_rejects_edition_three_occurrences_in_historical_data() {
-    assert_exchange_refused(
-        "2;1",
-        "DATA;#1=ITEM(#PI);ENDSEC;",
+    assert_recovered_diagnostic(
+        &p21_exchange("2;1", "DATA;#1=ITEM(#PI);ENDSEC;"),
         "historical implementation levels forbid edition-3 occurrence names",
     );
 }
@@ -300,4 +355,84 @@ fn local_fragment_resources_resolve_while_relative_resources_keep_their_identity
         [Value::String(b"local".to_vec().into())]
     );
     assert_eq!(exchange.anchors()[2].value, Value::Resource("first".into()));
+}
+
+#[test]
+fn a_bad_entry_of_an_edition_three_section_is_given_up_alone() {
+    let source = p21_exchange(
+        "4;3",
+        "ANCHOR;<part>=;<a>=TYPE(1);<b>=<#a>;<c>=#1;<d>=#9;ENDSEC;REFERENCE;#10=part;#11=<#a>;#12=<part.step#c>;ENDSEC;DATA;#1=ITEM(3);#2=ITEM(<#b>);#3=ITEM(#10);#4=ITEM(#11);#5=ITEM(#12);#6=ITEM(<#none>);#7=ITEM(#6);ENDSEC;",
+    );
+    let (exchange, _) = parse_p21(source.as_bytes());
+
+    let anchors = exchange.anchors();
+    assert_eq!(
+        anchors
+            .iter()
+            .map(|anchor| &anchor.name)
+            .collect::<Vec<_>>(),
+        ["c"]
+    );
+    assert_eq!(exchange.references().len(), 2);
+    assert_eq!(
+        exchange.records().keys().copied().collect::<Vec<_>>(),
+        [1, 5]
+    );
+    for (entry, lost) in [
+        ("<part>=;", vec![]),
+        ("<a>=TYPE(1);", vec!["<b>", "#2", "#4"]),
+        ("<d>=#9;", vec![]),
+        ("#10=part;", vec!["#3"]),
+        ("#6=ITEM(<#none>);", vec!["#7"]),
+    ] {
+        assert_eq!(dropped(&exchange, &source, entry), lost, "{entry}");
+    }
+    assert_eq!(exchange.given_up().len(), 5);
+}
+
+#[test]
+fn an_anchor_of_a_given_up_instance_drops_with_it() {
+    let source = p21_exchange(
+        "4;2",
+        "ANCHOR;<a>=#2;ENDSEC;DATA;#1=ITEM();#2=ITEM(%);ENDSEC;",
+    );
+    let (exchange, _) = parse_p21(source.as_bytes());
+    assert_eq!(dropped(&exchange, &source, "#2=ITEM(%);"), ["<a>"]);
+    assert!(exchange.anchors().is_empty());
+    assert!(exchange.records().contains_key(1));
+}
+
+#[test]
+fn the_first_entry_of_a_repeated_name_stands() {
+    for (sections, kind, copy) in [
+        ("ANCHOR;<a>=1;<a>=2;ENDSEC;", "anchor_record", "<a>=2;"),
+        (
+            "REFERENCE;#10=<p.step#a>;#10=<p.step#b>;ENDSEC;",
+            "reference_record",
+            "#10=<p.step#b>;",
+        ),
+        (
+            "REFERENCE;#10=<p.step#a>;@10=<p.step#a>;ENDSEC;",
+            "reference_record",
+            "@10=<p.step#a>;",
+        ),
+    ] {
+        assert_entry_given_up(sections, kind, copy, "the first statement stands");
+    }
+
+    let (exchange, diagnostics) = parse_exchange(
+        "4;2",
+        "ANCHOR;<a>=1;<a>=1;ENDSEC;DATA;#1=ITEM(<#a>);ENDSEC;",
+    );
+    assert!(exchange.given_up().is_empty());
+    assert_eq!(exchange.omitted_spans().len(), 1);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(
+        diagnostics[0].kind,
+        ParseDiagnosticKind::SectionEntryOmitted
+    );
+    assert_eq!(
+        exchange.records()[&1].partials[0].parameters.as_slice(),
+        [Value::Integer(1)]
+    );
 }

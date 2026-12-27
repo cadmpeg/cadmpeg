@@ -57,16 +57,12 @@ impl ReferenceRule {
     pub const FREECAD_AXIS: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// The axis of an Inventor coil. The rule gives +x for +z.
     pub const INVENTOR_COIL: Self = Self::new(Seed::XUnlessNear, Square::Projected);
-    /// The plane of an Inventor mirror. The rule gives +y for +z.
-    pub const INVENTOR_MIRROR: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// A plane that an Onshape evaluation states by its normal. The rule
     /// gives +y for +z.
     pub const ONSHAPE_EVALUATION: Self = Self::new(Seed::XUnlessNear, Square::NormalCrossSeed);
     /// The zero-angle direction of an Onshape cylindrical-face helix. The rule
     /// gives -y for +z.
     pub const ONSHAPE_HELIX: Self = Self::new(Seed::LeastAligned, Square::SeedCrossNormal);
-    /// The plane of an Onshape mirror. The rule gives +x for +z.
-    pub const ONSHAPE_MIRROR: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// A principal plane of a `Shapr3D` document. The rule gives +x for +z.
     pub const SHAPR3D_PRINCIPAL_PLANE: Self = Self::new(Seed::XUnlessNear, Square::Projected);
     /// The axis of a SOLIDWORKS mate connector. The rule gives -y for +z.
@@ -88,12 +84,6 @@ impl ReferenceRule {
     pub const SOLID_EDGE_PLANE: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
     /// The axis of a STEP CSG primitive. The rule gives +y for +z.
     pub const STEP_CSG: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
-    /// The orientation axis of a STEP PMI dimension. The rule gives +y for +z.
-    pub const STEP_PMI: Self = Self::new(Seed::XUnlessNear, Square::NormalCrossSeed);
-    /// An axis in the B-rep records of a USD file. The rule gives +y for +z.
-    pub const USD_BREP: Self = Self::new(Seed::LeastAligned, Square::NormalCrossSeed);
-    /// The axis of a USD collider. The rule gives -y for +z.
-    pub const USD_COLLIDER: Self = Self::new(Seed::LeastAligned, Square::SeedCrossNormal);
 
     const fn new(seed: Seed, square: Square) -> Self {
         Self {
@@ -179,7 +169,7 @@ mod tests {
     use crate::math::Vector3;
     use crate::units::UnitVector3;
 
-    const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 20] = [
+    const TABLE: [(ReferenceRule, [[f64; 3]; 3]); 15] = [
         (
             ReferenceRule::ALIBRE_DATUM,
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
@@ -205,20 +195,12 @@ mod tests {
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
-            ReferenceRule::INVENTOR_MIRROR,
-            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
-        ),
-        (
             ReferenceRule::ONSHAPE_EVALUATION,
             [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
         ),
         (
             ReferenceRule::ONSHAPE_HELIX,
             [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [0.8, 0.0, -0.6]],
-        ),
-        (
-            ReferenceRule::ONSHAPE_MIRROR,
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.8, 0.0, -0.6]],
         ),
         (
             ReferenceRule::SHAPR3D_PRINCIPAL_PLANE,
@@ -247,18 +229,6 @@ mod tests {
         (
             ReferenceRule::STEP_CSG,
             [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
-        ),
-        (
-            ReferenceRule::STEP_PMI,
-            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
-        ),
-        (
-            ReferenceRule::USD_BREP,
-            [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-0.8, 0.0, 0.6]],
-        ),
-        (
-            ReferenceRule::USD_COLLIDER,
-            [[0.0, -1.0, 0.0], [0.0, 0.0, -1.0], [0.8, 0.0, -0.6]],
         ),
     ];
 
@@ -299,7 +269,7 @@ mod tests {
     fn a_rule_that_starts_at_x_starts_at_y_from_nine_tenths() {
         let near = |x: f64| {
             let normal = UnitVector3::new(Vector3::new(x, 0.0, (1.0 - x * x).sqrt()));
-            ReferenceRule::ONSHAPE_MIRROR.direction(normal.expect("a unit normal"))
+            ReferenceRule::ALIBRE_DATUM.direction(normal.expect("a unit normal"))
         };
         assert!(near(0.899).as_raw().x > 0.0);
         assert_eq!(near(0.9), UnitVector3::Y_AXIS);

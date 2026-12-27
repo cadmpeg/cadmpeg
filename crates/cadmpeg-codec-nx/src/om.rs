@@ -40,6 +40,7 @@ pub(crate) mod model_objects;
 pub(crate) mod move_face;
 pub(crate) mod operation_chain;
 pub(crate) mod operation_core;
+pub(crate) mod operation_state;
 use body_write::{BodyWriteFrame, BodyWriteIndex};
 use common_frame::{CommonFrame, CommonFramePrefix, CommonFrameSuffix, TerminalFrame};
 pub(crate) mod instances;

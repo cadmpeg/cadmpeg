@@ -306,24 +306,13 @@ direction. Several FACR instances can belong to one FACE, and second integers
 repeat across instance scopes. Missing current values or unmatched faces do not
 prove absence from an earlier construction state.
 
-### OM-10. Operation suppression fields
+### OM-10. Suppression expression and arrangement state
 
-**Question.** How do the embedded operation state lanes encode suppression?
+**Question.** Which field names the expression that suppresses a feature, and does an arrangement change the state of a feature?
 
-**Known.** `siemens_nx.md` §2 states that no field with an assigned role states the suppression of a feature operation. `siemens_nx.md` §7.1 defines the feature-history journal, status rows, diagnostic messages, `m_rollForwardStates` groups, and object state-counter map. An audit-trail section has a distinct role-gated complete-row grammar and the native decoder retains its ordinal, optional selector, timestamp, tagged value, exact row bytes, and source offsets. The native decoder retains exact status codes and payloads, message values and count/severity words, group rows, and counter-map rows. The retained group tables and counter maps support a counter-row ordinal endpoint domain: every endpoint value is in the row-ordinal range of the following counter map; list positions and the counter rows' object-index values belong to separate lanes. Status code `41` with plain payload is the built, normal state. The first three common-frame state bytes remain an untyped operation-state prefix; bytes 3 through 7 are legacy module inactivity, Parasolid-data mutation, split tracking, and group count. The saved-toggle stream carries independent toggle identities and states. The Parasolid `UGS/ObjectState` class is a one-field code-3 character attribute whose value is an ordinary type-84 string; its owner, when resolved, is a topology attribute-list relation. The OM registry classes `UGS::OM::ObjectStateCollection` and `UGS::OM::ObjectState` are distinct declarations. The `m_objectStateCollection` member has declaration code `78` in both UG_PART and RMFastLoad. That code is not a section-local class ordinal: the UG_PART class ordinals differ, and RMFastLoad does not declare the collection class. The product-anchored control form retains an aligned u32 value lane whose in-range values address same-store data blocks; it does not declare class references. An object record retains its object identifier and bounded bytes, but no class binding or typed field value.
+**Known.** `siemens_nx.md` §7.1 defines the state byte of an operation and its values. `03` states that an expression suppresses the feature, and not which one.
 
-**Need.** We must know the serialized suppression fields to construct operation state for all configurations.
-
-**Conflict.** Neither the common-frame state lane nor the saved-toggle stream identifies a feature suppression value. A status row identifies an object and retains a code, but the code has no suppression meaning by itself. A roll-forward relation row retains two counter-row ordinal endpoints, but a counter-row ordinal does not identify an operation or a typed suppression value. The operation identity, state-object identity, and typed state value require separate unique joins. The `78` member code does not supply the missing class reference. The OM declarations and product-anchored value lane do not provide a relation from a class declaration to an object record or from an object record to a typed state value. The Parasolid `UGS/ObjectState` lane provides a character value and, when present, a topology owner, but no operation owner or suppression domain.
-
-**Note.** Independent raw replay of a group table and its counter map
-establishes their group and counter-row counts; tables of 17 and 38 groups
-with 1,073 to 1,447 counter rows occur. Every endpoint use addresses the
-adjacent counter map. A part can contain a complete raw group and counter table
-even when those arenas emit no rows. An emitted zero therefore does not
-establish raw absence or group-census completeness. The group and counter
-tables provide no independently identified suppressed operation or complete
-operation-to-state-object join.
+**Need.** We must know the reference from the operation to the expression, and whether the state byte holds for each arrangement or for the active one only.
 
 ### OM-11. `DELETE` construction-payload fields
 

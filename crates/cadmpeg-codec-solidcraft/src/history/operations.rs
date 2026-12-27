@@ -46,15 +46,12 @@ use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, NativeOwner, Ordered, PickTarget, Picked, Picks, PrincipalEntity,
-    Selection, Unordered,
+    MemberOrder, NativeOwner, Ordered, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    Unordered,
 };
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
     FiniteReal, InteriorAngle, Length, NonZeroReal, PositiveLength, PositiveReal, SlopeAngle,
 };
-use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use super::bind;
@@ -62,7 +59,7 @@ use super::expr::{Kind, Scope};
 use super::make;
 use super::names;
 use super::sketch::{self, Frame, V3};
-use super::SketchUse;
+use super::{RunFields, SketchUse, COUNT_EXTENT, RUN_FIELDS};
 
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
 
@@ -144,13 +141,11 @@ impl Inputs<'_> {
     /// The selection of named bodies, by the features that make them where the
     /// names say which.
     fn bodies<O: MemberOrder>(&self, names: &Value) -> Option<Selection<O>> {
-        let names = match names {
-            Value::String(_) => std::slice::from_ref(names),
-            Value::Array(names) if !names.is_empty() => names,
-            _ => return None,
-        };
-        make::named_bodies(names, self.bodies)
-            .or_else(|| self.unread(&Value::Array(names.to_vec())))
+        match names {
+            Value::String(_) => self.bodies.selection(std::slice::from_ref(names)),
+            Value::Array(names) if !names.is_empty() => self.bodies.selection(names),
+            _ => None,
+        }
     }
 
     fn positive(&self, value: Option<&Value>) -> Option<Dimension<PositiveLength>> {
@@ -159,7 +154,10 @@ impl Inputs<'_> {
 
     fn interior_angle(&self, value: &Value) -> Option<Dimension<InteriorAngle>> {
         let literal = InteriorAngle::new(self.scope.eval_json(value, Kind::Angle)?)?;
-        Some(bind::angle_link(self.scope, value).unwrap_or(Dimension::Literal(literal)))
+        Some(
+            bind::signed_link(self.scope, value, Kind::Angle)
+                .unwrap_or(Dimension::Literal(literal)),
+        )
     }
 
     pub(super) fn operation(&self, kind: &str, record: &Value) -> Option<FeatureOperation> {
@@ -275,10 +273,7 @@ impl Inputs<'_> {
             .filter(|start| start.picks != Picks::Unread);
         let targets = match record.get("body").filter(|body| !body.is_null()) {
             None => make::body_targets(record, self.bodies),
-            Some(body) => match self.bodies(body)? {
-                read if read.picks != Picks::Unread => Targets::Selected(read),
-                _ => Targets::unread(Anchor::Input),
-            },
+            Some(body) => Targets::Selected(self.bodies(body)?),
         };
         let extent = match record.get("depth") {
             None | Some(Value::Null) => Limit::ThroughAll,
@@ -343,9 +338,8 @@ impl Inputs<'_> {
         let sketch = record.get("sketch")?.as_u64()?;
         let profile = self.chain(sketch, record.get("curves")?)?;
         let distance_expr = record.get("distance")?;
-        let distance = length(self.scope, Some(distance_expr))?;
-        let amount = bind::length_link(self.scope, distance_expr, distance)
-            .or_else(|| make::length(distance))?;
+        length(self.scope, Some(distance_expr))?;
+        let amount = bind::signed_length(self.scope, distance_expr)?;
         let thickness = match record.get("thickness").filter(|value| !value.is_null()) {
             None => None,
             Some(value) => Some(Thickness::OneSide {
@@ -358,7 +352,7 @@ impl Inputs<'_> {
             Some(value) => {
                 let evaluated = self.scope.eval_json(value, Kind::Length)?;
                 let literal = make::non_negative(evaluated)?;
-                Some(bind::length_link(self.scope, value, evaluated).unwrap_or(literal))
+                Some(bind::signed_link(self.scope, value, Kind::Length).unwrap_or(literal))
             }
         };
         Some(FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
@@ -485,10 +479,16 @@ impl Inputs<'_> {
         }))?;
         let mut native_options = NativeOptions::new();
         let standard = match record.get("designation").and_then(Value::as_str) {
-            Some(designation) if designation.starts_with('M') => Some(StandardSize {
-                size: make::text(designation).map(Dimension::Literal),
-                ..StandardSize::new(make::text("metric")?)
-            }),
+            Some(designation)
+                if designation
+                    .strip_prefix('M')
+                    .is_some_and(|size| size.starts_with(|digit: char| digit.is_ascii_digit())) =>
+            {
+                Some(StandardSize {
+                    size: make::text(designation).map(Dimension::Literal),
+                    ..StandardSize::new(make::text("metric")?)
+                })
+            }
             Some(designation) => {
                 if let (Some(name), Some(value)) = (
                     make::codec_name("designation"),
@@ -723,38 +723,28 @@ impl Inputs<'_> {
         self.patterned(record, layout)
     }
 
-    fn run(
-        &self,
-        pattern: &Value,
-        suffix: &str,
-        alignment: &str,
-        reversed: &str,
-    ) -> Option<LinearRun> {
-        let mut direction = unit(sketch::numbers3(pattern.get(format!("dir{suffix}")))?)?;
-        let count_expr = pattern.get(format!("count{suffix}"))?;
-        let spans = pattern
-            .get(format!("distance{suffix}"))
-            .and_then(Value::as_str)
-            == Some("count_extent");
-        let measure = if spans { "extent" } else { "spacing" };
-        let spacing_expr = pattern.get(format!("{measure}{suffix}"))?;
+    fn run(&self, pattern: &Value, fields: &RunFields) -> Option<LinearRun> {
+        let mut direction = unit(sketch::numbers3(pattern.get(fields.direction))?)?;
+        let count_expr = pattern.get(fields.count)?;
+        let spans = pattern.get(fields.distance).and_then(Value::as_str) == Some(COUNT_EXTENT);
+        let measure = if spans { fields.extent } else { fields.spacing };
+        let spacing_expr = pattern.get(measure)?;
         let spacing = self.scope.eval_json(spacing_expr, Kind::Length)?;
         let alignment = pattern
-            .get(alignment)
+            .get(fields.alignment)
             .and_then(Value::as_str)
             .unwrap_or("right");
-        let flip =
-            (alignment == "left") != (pattern.get(reversed).and_then(Value::as_bool) == Some(true));
+        let flip = (alignment == "left")
+            != (pattern.get(fields.reversed).and_then(Value::as_bool) == Some(true));
         let signed = if flip { -spacing } else { spacing };
         if signed < 0.0 {
             direction = direction.map(|component| -component);
         }
-        let distance = Some(if spacing >= 0.0 {
-            bind::length_link(self.scope, spacing_expr, spacing)
-                .or_else(|| make::length(spacing))?
-        } else {
-            make::length(signed.abs())?
-        });
+        let distance = Some(super::linked_length(
+            self.scope,
+            spacing_expr,
+            spacing.abs(),
+        )?);
         let count = Some(bind::count_dimension(
             self.scope,
             count_expr,
@@ -777,9 +767,13 @@ impl Inputs<'_> {
     }
 
     fn rectangular(&self, pattern: &Value) -> Option<PatternLayout> {
-        let first = self.run(pattern, "1", "alignment", "reversed")?;
-        let second = if pattern.get("dir2").is_some_and(|dir| !dir.is_null()) {
-            Some(self.run(pattern, "2", "alignment2", "reversed2")?)
+        let [first, second] = &RUN_FIELDS;
+        let first = self.run(pattern, first)?;
+        let second = if pattern
+            .get(second.direction)
+            .is_some_and(|dir| !dir.is_null())
+        {
+            Some(self.run(pattern, second)?)
         } else {
             None
         };
@@ -813,11 +807,7 @@ impl Inputs<'_> {
         if (total < 0.0) != (left != reversed) {
             axis = axis.map(|component| -component);
         }
-        let span = if total < 0.0 {
-            make::angle(-total)?
-        } else {
-            bind::angle_link(self.scope, angle).or_else(|| make::angle(total))?
-        };
+        let span = super::linked_angle(self.scope, angle, total.abs())?;
         Some(PatternLayout::Circular(CircularLayout::new(
             make::axis(origin, axis)?,
             PatternRun::new(
@@ -859,9 +849,8 @@ impl Inputs<'_> {
         }
         let count_expr = pattern.get("count")?;
         let spacing_expr = pattern.get("spacing")?;
-        let distance = length(self.scope, Some(spacing_expr))?;
-        let distance = bind::length_link(self.scope, spacing_expr, distance)
-            .or_else(|| make::length(distance))?;
+        length(self.scope, Some(spacing_expr))?;
+        let distance = bind::signed_length(self.scope, spacing_expr)?;
         let count = Some(bind::count_dimension(
             self.scope,
             count_expr,
@@ -915,20 +904,19 @@ impl Inputs<'_> {
         };
         let present = |field: &str| record.get(field).filter(|value| !value.is_null());
         let twist = match present("twist") {
-            Some(angle) => Some(Twist::Angle(make::angle(
-                self.scope.eval_json(angle, Kind::Angle)?,
-            )?)),
+            Some(angle) => Some(Twist::Angle(bind::signed_angle(self.scope, angle)?)),
             None => None,
         };
         let scaling = match present("scale") {
             Some(factor) => {
-                let factor = self
+                let end = self
                     .scope
                     .eval_json(factor, Kind::Unitless)
                     .filter(|factor| *factor > 0.0)?;
+                let end = Dimension::Literal(FiniteReal::new(end)?);
                 Some(ScalingLaw::Law(Law::Linear {
                     start: Some(Dimension::Literal(FiniteReal::new(1.0)?)),
-                    end: Some(Dimension::Literal(FiniteReal::new(factor)?)),
+                    end: Some(bind::signed_link(self.scope, factor, Kind::Unitless).unwrap_or(end)),
                 }))
             }
             None => None,
@@ -962,14 +950,9 @@ impl Inputs<'_> {
         let turns_expr = record.get("turns")?;
         let turns = PositiveReal::new(self.scope.eval_json(turns_expr, Kind::Unitless)?)?;
         let start = match record.get("start_angle") {
-            None | Some(Value::Null) => 0.0,
-            Some(angle) => self.scope.eval_json(angle, Kind::Angle)?,
+            None | Some(Value::Null) => None,
+            Some(angle) => Some(bind::signed_angle(self.scope, angle)?),
         };
-        let unturned = Vector3::from(
-            cadmpeg_ir::units::reference::ReferenceRule::SOLIDCRAFT_COIL.direction(axis),
-        );
-        let turned = axis.as_raw().cross(unturned);
-        let radial = unturned.scale(start.portable_cos()) + turned.scale(start.portable_sin());
         let shape = match record.get("section").and_then(Value::as_str) {
             None | Some("circular") => SectionShape::Circle {
                 diameter: Some(size),
@@ -992,7 +975,7 @@ impl Inputs<'_> {
         let placed = make::frame(FrameValue::from_axes(
             make::point3(base)?,
             axis,
-            UnitVector3::normalized(radial)?,
+            cadmpeg_ir::units::reference::ReferenceRule::SOLIDCRAFT_COIL.direction(axis),
         )?);
         Some(FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
             HelicalSection::Generated {
@@ -1002,7 +985,7 @@ impl Inputs<'_> {
             Helix {
                 start: Some(HelixStart::Radius {
                     radius: Some(RadialDimension::Diameter(diameter)),
-                    angle: None,
+                    angle: start,
                 }),
                 hand: Some(Dimension::Literal(hand)),
                 ..Helix::new(
