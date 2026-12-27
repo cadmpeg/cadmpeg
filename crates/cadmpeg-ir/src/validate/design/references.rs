@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use super::records::DesignRecords;
 use crate::design::walk::{Named, Reference};
+use crate::queries::design::DesignRecords;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::schema::ArenaRecord;

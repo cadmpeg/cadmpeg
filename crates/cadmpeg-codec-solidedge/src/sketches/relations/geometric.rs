@@ -187,7 +187,7 @@ fn project_pair(
             rctx.cluster,
             rctx.types,
             rctx.listed_index,
-            rctx.sketch.owner_object,
+            rctx.sketch.user_object,
             &rctx.sketch.frame,
             proxy_member,
         ) {

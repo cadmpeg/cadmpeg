@@ -53,7 +53,9 @@ fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
 
     crate::test_support::with_decode_context(|index_ctx| {
         let indices = super::display_jt_indices(index_ctx, &container).unwrap();
-        let documents = super::display_jt_documents(index_ctx, &container, &indices).unwrap();
+        let mut unread = super::DisplayJtUnreadReasons::default();
+        let documents =
+            super::display_jt_documents(index_ctx, &container, &indices, &mut unread).unwrap();
 
         cadmpeg_core::decode::test_support::with_decode_context_over(
             &[],
@@ -66,6 +68,7 @@ fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
                     ctx,
                     &container,
                     &documents,
+                    &mut unread,
                 )
                 .unwrap_err();
                 assert!(matches!(error, CodecError::ResourceLimit(limit)
@@ -77,6 +80,7 @@ fn display_jt_segment_entity_refuses_before_identity_and_record_allocation() {
                         service,
                         &container,
                         &documents,
+                        &mut unread,
                     )
                     .unwrap();
                     assert_eq!(segments.len(), 1);
@@ -172,7 +176,9 @@ fn legacy_display_jt_expands_the_logical_container_member() {
                 View::over_retained(&file).location().space
             );
             let indices = super::display_jt_indices(ctx, &container).unwrap();
-            let documents = super::display_jt_documents(ctx, &container, &indices).unwrap();
+            let mut unread = super::DisplayJtUnreadReasons::default();
+            let documents =
+                super::display_jt_documents(ctx, &container, &indices, &mut unread).unwrap();
             assert_eq!(documents.len(), 1);
             assert_ne!(
                 documents[0].source_offset,
@@ -180,7 +186,8 @@ fn legacy_display_jt_expands_the_logical_container_member() {
             );
             let mut cache = super::DisplayJtInflations::default();
             let segments =
-                super::display_jt_segments(&mut cache, ctx, &container, &documents).unwrap();
+                super::display_jt_segments(&mut cache, ctx, &container, &documents, &mut unread)
+                    .unwrap();
             assert_eq!(cache.len(), 1);
             assert_eq!(segments.len(), 1);
             let (elements, sequences) = super::display_jt_compressed_element_sequences(

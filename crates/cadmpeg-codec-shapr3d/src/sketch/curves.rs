@@ -160,16 +160,9 @@ pub(super) fn decode_json_curve(
     }
 
     let entity = SketchEntity {
-        id: entity_id.clone(),
-        sketch: sketch_id.clone(),
-        definition,
-        roles: Vec::new(),
         construction,
-        centerline: None,
-        native: None,
         native_options,
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..SketchEntity::new(entity_id.clone(), sketch_id.clone(), definition)
     };
 
     Ok(DecodedCurve {
@@ -610,8 +603,7 @@ fn decode_fit_spline(
                     idx_u32,
                     SplineHandle {
                         direction: Some(dir),
-                        magnitude: None,
-                        curvature: None,
+                        ..SplineHandle::new()
                     },
                 );
             }
@@ -634,19 +626,15 @@ fn decode_fit_spline(
             .unwrap_or_else(|| format!("{curve_key}-fit-{idx_u32}"));
         let helper_id = ids::point_entity_id(controller_key, "fp", &helper_key);
         out.fit_helpers.push(SketchEntity {
-            id: helper_id.clone(),
-            sketch: sketch_id.clone(),
-            definition: EntityDefinition::Free(PlanarCurve::Point(pos)),
             roles: vec![EntityRole {
                 of: entity_id.clone(),
                 role: DefiningRole::Fit(idx_u32),
             }],
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..SketchEntity::new(
+                helper_id.clone(),
+                sketch_id.clone(),
+                EntityDefinition::Free(PlanarCurve::Point(pos)),
+            )
         });
         if let Some(ref pk_val) = pk {
             out.pre_emitted_helpers.push((pk_val.clone(), helper_id));
@@ -667,6 +655,7 @@ fn decode_fit_spline(
                 degree,
                 closed,
                 handles,
+                ..InterpolatedSpline::new()
             })),
             solved: Some(PlanarCurve::Nurbs(nurbs)),
         },
@@ -709,11 +698,7 @@ fn decode_ellipse(
         .filter(|r| *r > EPS_LEN_MM)
         .ok_or_else(|| CurveDecodeError::Unreadable("ellipse minorRadius invalid".into()))?;
 
-    let axes = EllipseAxes {
-        angle: dy.atan2(dx),
-        radii: [r1_mm, r2_mm],
-        range: None,
-    };
+    let axes = EllipseAxes::new(dy.atan2(dx), [r1_mm, r2_mm]);
     let radii_swapped = axes.is_minor_first();
     let ordered = axes.major_first();
     let major = axes.major_direction(first_dir);

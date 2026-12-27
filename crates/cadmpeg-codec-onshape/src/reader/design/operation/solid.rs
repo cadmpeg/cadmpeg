@@ -2,8 +2,8 @@
 //! Solid feature parameter forms.
 use super::{
     axis_construction, boolean, bound, features, picks, signed, Angle, Cause, Construction,
-    ConstructionInput, Context, Dimension, FeatureOperation, Length, NativeOptions,
-    OnshapeLossCode, Reading, Refusal, Source,
+    ConstructionInput, Context, Dimension, FeatureOperation, Length, OnshapeLossCode, Reading,
+    Refusal, Source,
 };
 use cadmpeg_ir::design::ops::body::{
     DeleteBodies, Pattern, PatternInstances, PatternSeeds, Retention, TransformBodies,
@@ -46,10 +46,8 @@ pub(super) fn delete(source: &Source<'_>) -> Reading<FeatureOperation> {
     }
     source.usage.ignore_empty_queries(&["nonCompositeEntities"]);
     Ok(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: picks::selected(source, "entities")?,
         retain: Some(Retention::DeleteSelected),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteBodies::new(picks::selected(source, "entities")?)
     })))
 }
 
@@ -112,14 +110,14 @@ pub(super) fn transform(
     };
     Ok(FeatureOperation::TransformBodies(Box::new(
         TransformBodies {
-            bodies: picks::selected(source, "entities")?,
-            transformation: Transformation {
-                steps: vec![step],
-                resolved: None,
-            },
             mode: Some(mode),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..TransformBodies::new(
+                picks::selected(source, "entities")?,
+                Transformation {
+                    steps: vec![step],
+                    ..Transformation::new()
+                },
+            )
         },
     )))
 }
@@ -176,16 +174,11 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     let selected = mirror_plane_picks(source, context)?;
     let resolved = mirror_plane(source, context).ok();
     let plane = Construction::new(vec![ConstructionInput::coincident(selected)], resolved);
-    Ok(FeatureOperation::Pattern(Box::new(Pattern {
+    Ok(FeatureOperation::Pattern(Box::new(Pattern::new(
         seeds,
-        layout: PatternLayout::Mirror(MirrorLayout {
-            plane,
-            stitch_tolerance: None,
-        }),
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+        PatternLayout::Mirror(MirrorLayout::new(plane)),
+        PatternInstances::Implicit(Vec::new()),
+    ))))
 }
 
 fn mirror_plane_picks(
@@ -315,12 +308,13 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         required_flag(source, "defaultScope")?;
     }
     Ok(FeatureOperation::Thicken(Box::new(Thicken {
-        faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
         thickness: Some(thickness),
-        join: None,
         boolean: Some(boolean(source)?),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Thicken::new(picks::selected_in(
+            source,
+            "entities",
+            context.state(source).as_deref(),
+        )?)
     })))
 }
 
