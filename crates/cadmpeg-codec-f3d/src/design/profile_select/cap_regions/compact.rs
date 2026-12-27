@@ -678,7 +678,7 @@ fn lateral_carrier_agrees(
     false
 }
 
-fn edge_surfaces(index: &HistoricalTopologyIndex<'_>, edge: i64) -> HashSet<i64> {
+fn edge_surfaces(index: &HistoricalTopologyIndex<'_>, edge: i64) -> FastSet<i64> {
     index
         .edge_faces(edge)
         .flatten()

@@ -2,7 +2,6 @@
 //! The per-face appearance entries of a body-presentation record
 //! ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
 
-use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::topology::Color;
 
@@ -229,8 +228,11 @@ pub(super) fn face_entries(bytes: &[u8], version: Option<u32>) -> FaceEntries {
     let Ok(guid_units) = u32::try_from(GUID_LEN) else {
         return out;
     };
+    let needle = guid_units.to_le_bytes();
+    let finder = memchr::memmem::Finder::new(&needle);
     let mut from = 0;
-    while let Some(at) = find_from(bytes, &guid_units.to_le_bytes(), from) {
+    while let Some(rel) = bytes.get(from..).and_then(|rest| finder.find(rest)) {
+        let at = from + rel;
         let Some(entry) = FaceEntry::at(bytes, at) else {
             from = at + 1;
             continue;

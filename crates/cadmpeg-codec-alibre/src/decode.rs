@@ -37,7 +37,7 @@ use crate::properties::StepDocumentProperties;
 /// Millimetres per ASM model-space length unit: the shared binary reader
 /// reads every length in centimetres, and an Alibre header states that unit
 /// as its scale (`alibre.md` §2.1).
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM as HEADER_SCALE_TO_MM;
+use cadmpeg_asm::units::LEN_TO_MM as HEADER_SCALE_TO_MM;
 
 const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
 

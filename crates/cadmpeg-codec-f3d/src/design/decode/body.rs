@@ -14,7 +14,6 @@ use crate::layout::snapshot_body_map_plain_prefix as snapshot_prefix;
 use crate::layout::snapshot_body_map_plain_tail as snapshot_tail;
 use crate::metastream::next_indexed_record_offset;
 use cadmpeg_asm::brep::records::BodyNativeKey;
-use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::take_reference;
@@ -314,9 +313,11 @@ pub(super) fn decode_stream(
 ) -> Result<(), CodecError> {
     let mut counters: HashMap<(ConstructionRecipeKind, Option<&str>), u32> = HashMap::new();
     for &(name, kind) in RECIPES {
+        let finder = memchr::memmem::Finder::new(name);
         let mut cursor = 0;
         let mut previous_end = 0;
-        while let Some(offset) = find_from(bytes, name, cursor) {
+        while let Some(rel) = bytes.get(cursor..).and_then(|rest| finder.find(rest)) {
+            let offset = cursor + rel;
             cursor = offset + 1;
             if kind == ConstructionRecipeKind::Face
                 && offset >= 8
@@ -1504,16 +1505,26 @@ pub(crate) struct DecodedBodyVisibility {
 
 const BODY_DISPLAY_FIRST_VERSION: u32 = 13;
 
+const BODY_DISPLAY_UNSET_RUN: [u8; 32] = {
+    let u = (-1.0_f64).to_le_bytes();
+    [
+        u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[0], u[1], u[2], u[3], u[4], u[5], u[6],
+        u[7], u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[0], u[1], u[2], u[3], u[4], u[5],
+        u[6], u[7],
+    ]
+};
+
+static BODY_DISPLAY_UNSET_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&BODY_DISPLAY_UNSET_RUN));
+
 fn body_display(
     bytes: &[u8],
     start: usize,
     end: usize,
     record_version: u32,
 ) -> Option<BodyDisplay> {
-    const UNSET: [u8; 8] = (-1.0f64).to_le_bytes();
-    let run = UNSET.repeat(4);
     let record = bytes.get(start..end)?;
-    let mut runs = memchr::memmem::find_iter(record, &run);
+    let mut runs = BODY_DISPLAY_UNSET_FINDER.find_iter(record);
     let at = runs.next()?;
     if runs.next().is_some() {
         return None;
@@ -1524,7 +1535,7 @@ fn body_display(
         [1, 1] => true,
         _ => return None,
     };
-    let opacity = View::f32_le_at(record, at + run.len())?;
+    let opacity = View::f32_le_at(record, at + BODY_DISPLAY_UNSET_RUN.len())?;
     (0.0..=1.0).contains(&opacity).then_some(BodyDisplay {
         flag_offset: u64_from_index(start + flag_at),
         shown,

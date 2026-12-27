@@ -3,7 +3,6 @@
 //! states of those features.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cadmpeg_asm::history::{
@@ -75,7 +74,7 @@ pub(crate) fn derived_base_snapshots(
     let mut sources = Vec::new();
     let mut availability = Vec::new();
     let mut entries = Vec::new();
-    let mut source_of_blob = HashMap::new();
+    let mut source_of_blob = FastMap::default();
     let mut wants = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
         let Some(source) = scope.derived_base_source.as_ref() else {
@@ -195,8 +194,8 @@ fn state_table_bytes(len: usize) -> Option<u64> {
 }
 
 struct StateTables {
-    last_use: HashMap<(usize, i64), usize>,
-    held: HashMap<(usize, i64), HeldStateTable>,
+    last_use: FastMap<(usize, i64), usize>,
+    held: FastMap<(usize, i64), HeldStateTable>,
     rows: usize,
     ledger: MemoryLedger,
 }
@@ -209,7 +208,7 @@ impl StateTables {
                 .enumerate()
                 .map(|(position, want)| ((want.source, want.state), position))
                 .collect(),
-            held: HashMap::new(),
+            held: FastMap::default(),
             rows: 0,
             ledger,
         }
@@ -325,8 +324,8 @@ fn read_kinds(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<(usize, BodyKind)>, CodecError> {
     let mut kinds = Vec::new();
-    let mut headers = HashMap::new();
-    let mut archives = HashSet::new();
+    let mut headers = FastMap::default();
+    let mut archives = FastSet::default();
     let mut tables = StateTables::new(wants, pool.ledger().clone());
     for (position, want) in wants.iter().enumerate() {
         let header = match headers.entry(want.source) {

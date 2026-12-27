@@ -1017,7 +1017,28 @@ fn find_all<'a>(
     needle: &'a [u8],
 ) -> impl Iterator<Item = usize> + 'a {
     let range = bytes.get(start..end).unwrap_or_default();
-    memchr::memmem::find_iter(range, needle).map(move |offset| start + offset)
+    let (pivot, anchor, tail) = if needle.is_empty() {
+        (0, 0, 0)
+    } else {
+        let pivot = needle.iter().position(|&b| b != 0).unwrap_or(0);
+        (pivot, needle[pivot], needle.len() - 1 - pivot)
+    };
+    let mut pos = 0_usize;
+    std::iter::from_fn(move || {
+        if needle.is_empty() {
+            return None;
+        }
+        while pos + needle.len() <= range.len() {
+            let rel = memchr::memchr(anchor, &range[pos + pivot..range.len() - tail])?;
+            let at = pos + rel;
+            if &range[at..at + needle.len()] == needle {
+                pos = at + needle.len();
+                return Some(start + at);
+            }
+            pos = at + 1;
+        }
+        None
+    })
 }
 
 fn skip_zeros(bytes: &[u8], start: usize, end: usize) -> Option<usize> {

@@ -27,9 +27,9 @@ use crate::history::{
     StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
 };
 use crate::kernel_header::RefWidth;
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{RecordScan, RecordScanner, RecordSink, ScanToken, Token};
 use crate::stream_error::StreamFailure;
+use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, DecodeArena, DecodeContext, DecodeTrace, DepthGuard,
 };
@@ -700,7 +700,7 @@ enum BinderRefState {
 /// Flat tables the index pass fills.
 #[derive(Default)]
 struct Tables {
-    kinds: crate::brep::FastMap<Box<str>, u32>,
+    kinds: crate::fast_hash::FastMap<Box<str>, u32>,
     kind_names: Vec<Box<str>>,
     chunks: Vec<SparseChunk>,
     refs: Vec<i64>,

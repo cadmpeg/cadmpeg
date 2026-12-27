@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source of a projection from its solved result curves.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::decode::{unique_index, BudgetExhausted, WorkBudget};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -25,7 +27,7 @@ struct EdgeTrace {
     tangent: Option<Vector3>,
 }
 
-pub(super) struct EdgeTraces(HashMap<i64, EdgeTrace>);
+pub(super) struct EdgeTraces(FastMap<i64, EdgeTrace>);
 
 impl EdgeTraces {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
@@ -94,7 +96,7 @@ pub(super) struct SolvedResults {
     origin: Point3,
     axes: [Vector3; 2],
     curves: Vec<ResultCurve>,
-    ends: HashMap<[u64; 2], Vec<usize>>,
+    ends: FastMap<[u64; 2], Vec<usize>>,
     circles: Vec<usize>,
 }
 
@@ -109,7 +111,7 @@ impl SolvedResults {
         if curves.is_empty() {
             return None;
         }
-        let mut ends_by_cell = HashMap::<_, Vec<_>>::new();
+        let mut ends_by_cell = FastMap::<_, Vec<_>>::default();
         let mut circles = Vec::new();
         for (index, curve) in curves.iter().enumerate() {
             match curve {
@@ -157,7 +159,7 @@ impl SolvedResults {
         let named = references
             .iter()
             .filter(|faces| !faces.is_empty())
-            .map(|faces| faces.iter().copied().collect::<HashSet<_>>())
+            .map(|faces| faces.iter().copied().collect::<FastSet<_>>())
             .collect::<Vec<_>>();
         if self.curves.len() != 1 || named.len() < 2 {
             return Ok(ResultPick::NoMatch);
@@ -165,7 +167,7 @@ impl SolvedResults {
         let named_edges = edges
             .iter()
             .filter(|edges| !edges.is_empty())
-            .map(|edges| edges.iter().copied().collect::<HashSet<_>>())
+            .map(|edges| edges.iter().copied().collect::<FastSet<_>>())
             .collect::<Vec<_>>();
         let mut faces_of = BTreeMap::<i64, Vec<i64>>::new();
         for face in named.iter().flatten().copied().collect::<BTreeSet<_>>() {
@@ -275,7 +277,7 @@ impl SolvedResults {
         let Some(edges) = boundaries.get(face) else {
             return Ok(Fit::Unsettled);
         };
-        let mut matched = HashSet::new();
+        let mut matched = FastSet::default();
         let mut unread = false;
         let mut settled = true;
         for edge in edges {
