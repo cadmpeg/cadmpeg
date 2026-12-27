@@ -518,6 +518,11 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let not_applied = sketches
+        .not_applied
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
     let unplaced = sketches
         .unplaced
         .iter()
@@ -588,6 +593,7 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         unplaced,
         native_relations,
         single_point,
+        not_applied,
         ambiguous: sketches.ambiguous.clone(),
         rest: notes,
     }
@@ -600,6 +606,7 @@ pub(super) struct SketchNotes {
     unplaced: Vec<String>,
     native_relations: Vec<String>,
     single_point: Vec<String>,
+    not_applied: Vec<String>,
     ambiguous: Vec<String>,
     rest: Vec<LossNote>,
 }
@@ -621,6 +628,7 @@ impl SketchNotes {
         let unplaced = present(self.unplaced);
         let native_relations = present(self.native_relations);
         let single_point = present(self.single_point);
+        let not_applied = present(self.not_applied);
         let ambiguous = present(self.ambiguous);
         let mut notes = Vec::new();
         if !native_entities.is_empty() {
@@ -665,6 +673,15 @@ impl SketchNotes {
                     NamedCount::of(single_point),
                 )),
             );
+        }
+        if !not_applied.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchRelationNotApplied.note(format!(
+                "{} rows of sketch relation tables have row flag 1, which the decoder takes for \
+                 a relation that the sketch does not apply; the design holds no relation for \
+                 them: {}",
+                not_applied.len(),
+                NamedCount::of(not_applied),
+            )));
         }
         if !ambiguous.is_empty() {
             notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(

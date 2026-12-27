@@ -23,6 +23,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
@@ -530,12 +531,7 @@ impl<'a> DecodeContext<'a> {
 
     fn object_bodies(&self) -> crate::history::v11::ObjectBodies {
         let document = self.session.document();
-        let bodies = document
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| (body.id.as_str(), &body.id))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(&document.geometry);
         let unknowns = self.session.unknowns();
         self.object_candidates
             .iter()
@@ -546,7 +542,7 @@ impl<'a> DecodeContext<'a> {
                 let links = unknowns.get(*order)?.links();
                 let committed = links
                     .iter()
-                    .filter_map(|link| bodies.get(link.as_str()).map(|id| (*id).clone()))
+                    .filter_map(|link| records.bodies(link.as_str()).map(|body| body.id.clone()))
                     .collect::<Vec<_>>();
                 (!committed.is_empty()).then_some((*object, committed))
             })
@@ -618,7 +614,7 @@ impl<'a> DecodeContext<'a> {
         let appended = self.session.try_admit_append(
             candidate,
             annotations,
-            cadmpeg_ir::RHINO_DRAFT,
+            cadmpeg_ir::ANNOTATED_DRAFT,
             |validation, annotations| {
                 let validation = match validation {
                     Ok(report) => report,
@@ -1506,7 +1502,7 @@ impl<'a> DecodeContext<'a> {
             Ok(value) => {
                 let validation = self
                     .session
-                    .admit_appended(&self.annotations, cadmpeg_ir::RHINO_INSTANCE)?;
+                    .admit_appended(&self.annotations, cadmpeg_ir::DRAFT_CORE)?;
                 if validation
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
@@ -2404,13 +2400,14 @@ impl<'a> DecodeContext<'a> {
                 .into_iter()
                 .map(|record| record.with_untyped([cadmpeg_core::decode::ArenaClass::Model])),
         )?;
-        losses.extend(crate::container::commit_given_up(
+        crate::container::commit_given_up(
             ctx,
             self.scan.data,
             &mut ir,
             &mut source_fidelity,
             given_up,
-        )?);
+            &mut losses,
+        )?;
         let primary = crate::container::dialect_match(self.scan);
         if let Some(loss) = crate::dialect::admission_loss(&primary) {
             losses.push(loss);
