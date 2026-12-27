@@ -706,8 +706,11 @@ fn a_complete_rotation_frame_wins_over_a_coordinate_axis_frame() {
     payload.extend(half);
     payload.extend([0x2f, 0, 0, 0x2f, 0, 0, 0x2f, 0x10, 0]);
     payload.extend(b"\xe0\x00srf_prim_ptr(cylinder)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03");
-    payload.extend([0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
-    payload.extend(b"\xe0\x02radius\0\x2f\x00\x00\xf1\xf7\x0e\xe3");
+    payload.extend([0x0f, 0x18, 0x19, 0x80, 0, 0, 0, 0, 0, 0]);
+    payload.extend([0x18, 0x0f, 0x18]);
+    payload.extend([0x32, 0x80, 0, 0, 0, 0, 0, 0, 0x18, 0x0f]);
+    payload.extend([0x18, 0x18, 0x18]);
+    payload.extend(b"\xe0\x02radius\0\x2f\x00\x00\xe1crv_array\0\xf3\xf8\0");
     let result = decode(build_prt("c", &[("ND:0:VisibGeom:0", payload)]));
     assert_valid(&result);
     assert!(unresolved_rotation_losses(&result.report().losses, 9).is_empty());
