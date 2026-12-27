@@ -10,26 +10,37 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 pub(super) fn outline_uses(
     regions: &[SketchProfileRegion],
 ) -> Option<Vec<&SketchProfileBoundaryUse>> {
-    let mut pending = FastMap::<_, Vec<usize>>::default();
+    if regions
+        .iter()
+        .any(|region| matches!(region, SketchProfileRegion::Loops { .. }))
+    {
+        return None;
+    }
+    let uses = regions.iter().flat_map(SketchProfileRegion::trimmed_uses);
+    Some(
+        without_shared(uses.map(|use_| (use_.sorted_interval_key(), use_.runs_backward(), use_)))
+            .collect(),
+    )
+}
+
+/// The uses that remain where two uses of one piece in opposite directions
+/// cancel each other. A use is its piece, whether it runs backward, and a value.
+pub(super) fn without_shared<K: std::hash::Hash + Eq + Clone, T>(
+    uses: impl Iterator<Item = (K, bool, T)>,
+) -> impl Iterator<Item = T> {
+    let mut pending = FastMap::<(K, bool), Vec<usize>>::default();
     let mut remaining = Vec::new();
-    for region in regions {
-        if matches!(region, SketchProfileRegion::Loops { .. }) {
-            return None;
-        }
-        for use_ in region.trimmed_uses() {
-            let key = use_.interval_key();
-            if let Some(opposite) = pending.entry((key, !use_.reversed)).or_default().pop() {
-                remaining[opposite] = None;
-            } else {
-                pending
-                    .entry((key, use_.reversed))
-                    .or_default()
-                    .push(remaining.len());
-                remaining.push(Some(use_));
-            }
+    for (piece, backward, use_) in uses {
+        let opposite = pending.get_mut(&(piece.clone(), !backward));
+        if let Some(opposite) = opposite.and_then(Vec::pop) {
+            remaining[opposite] = None;
+        } else {
+            let same = pending.entry((piece, backward)).or_default();
+            same.push(remaining.len());
+            remaining.push(Some(use_));
         }
     }
-    Some(remaining.into_iter().flatten().collect())
+    remaining.into_iter().flatten()
 }
 
 pub(super) fn boundaries_agree(

@@ -4,7 +4,7 @@ use super::*;
 fn tokens(paths: &[&str]) -> RecordFields {
     RecordFields {
         tokens: paths.iter().map(|&path| path.into()).collect(),
-        payloads: BTreeSet::new(),
+        ..RecordFields::new()
     }
 }
 
@@ -124,6 +124,7 @@ fn repro_native_privacy_tells_byte_payloads_from_tokens() {
         RecordFields {
             tokens: BTreeSet::from(["/_shape/kind".into()]),
             payloads: BTreeSet::from(["/_raw_bytes".into(), "/_tails/0".into()]),
+            ..RecordFields::new()
         }
     );
 }

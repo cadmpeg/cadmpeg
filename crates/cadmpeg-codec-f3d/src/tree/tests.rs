@@ -783,6 +783,8 @@ fn owners_that_hold_each_other_have_no_owner_world() {
         tree.owner_world(&occurrences, 0, None),
         Err(super::OwnerPoseError::Cycle)
     );
+    let records = tree.owner_records(&occurrences, 0, None, |owner| Some(owner.id.clone()));
+    assert_eq!(records.err(), Some(super::OwnerPoseError::Cycle));
 }
 
 #[test]
@@ -804,6 +806,7 @@ fn owner_records_end_at_the_first_owner_without_a_record() {
             let name = owner.id.as_str().rsplit('#').next()?;
             known.contains(&name).then(|| name.to_owned())
         });
+        let owners = owners.expect("the owners end at the root");
         (owners.records.join(" "), owners.complete)
     };
 

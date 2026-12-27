@@ -15,6 +15,7 @@ use crate::layout::edge_flange_multi_edge_fixed_operation as edge_flange_multi;
 use crate::layout::edge_flange_to_object_fixed_operation_section as flange_to_object;
 use crate::layout::sheet_metal_scope_flange_side as flange_side_layout;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::sheet_metal::DesignBaseFlangeOperation;
 use cadmpeg_f3d_native::records::feature::sheet_metal::DesignBendPosition;
 use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeFlangeEdge;
@@ -127,7 +128,6 @@ pub(super) fn exact_edge_flange_operation(
     paired_class_tag: &str,
     references: &[u32],
 ) -> Option<DesignEdgeFlangeOperation> {
-    let mut resolved = None;
     let classed_candidates = match (class_tag, paired_class_tag) {
         ("325", "258") | ("334", "257") => [
             legacy_edge_flange_operation_at(
@@ -197,27 +197,18 @@ pub(super) fn exact_edge_flange_operation(
         ],
         _ => [None, None, None, None],
     };
-    for candidate in classed_candidates.into_iter().flatten() {
-        if resolved.is_some() {
-            return None;
-        }
-        resolved = Some(candidate);
-    }
-    for header_shift in SHEET_METAL_HEADER_SHIFTS {
-        for candidate in [
-            edge_flange_operation_at(bytes, start, paired_at, references, header_shift),
-            edge_flange_to_object_operation_at(bytes, start, paired_at, references, header_shift),
+    let shifted_candidates = SHEET_METAL_HEADER_SHIFTS.into_iter().flat_map(|shift| {
+        [
+            edge_flange_operation_at(bytes, start, paired_at, references, shift),
+            edge_flange_to_object_operation_at(bytes, start, paired_at, references, shift),
         ]
-        .into_iter()
-        .flatten()
-        {
-            if resolved.is_some() {
-                return None;
-            }
-            resolved = Some(candidate);
-        }
-    }
-    resolved
+    });
+    sole(
+        classed_candidates
+            .into_iter()
+            .chain(shifted_candidates)
+            .flatten(),
+    )
 }
 
 #[derive(Clone, Copy)]

@@ -26,23 +26,7 @@ pub(crate) fn mark(
         return;
     }
     let carriers = carriers_by_record(sources.occurrences);
-    let by_id = sources
-        .occurrences
-        .iter()
-        .map(|carrier| (carrier.id.as_str(), carrier))
-        .collect::<BTreeMap<_, _>>();
-    let instantiated = local
-        .iter()
-        .filter_map(|occurrence| {
-            let native_ref = occurrence.native_ref.as_ref()?;
-            let carrier = by_id.get(cadmpeg_ir::ids::Identity::as_str(native_ref))?;
-            let stream = native_stream(&carrier.id)?;
-            let components = sources.components.get(stream)?;
-            let definition = components.roots.get(&carrier.component_record_index)?;
-            Some((stream, definition.root_entity))
-        })
-        .collect::<BTreeSet<_>>();
-    let only_sourced = placed_only_by_sourced_frames(sources);
+    let instances = super::OwnerInstances::new(sources, local);
     for reference in references {
         let Some(source) = &reference.placement_source else {
             continue;
@@ -52,24 +36,14 @@ pub(crate) fn mark(
         else {
             continue;
         };
-        let Some(root) = components
-            .root_component
-            .and_then(|record| components.roots.get(&record))
-        else {
+        let Some(root) = components.stated_root() else {
             continue;
         };
-        let at_root = owner.target == root.root_entity;
-        let unique = components
-            .roots
-            .values()
-            .filter(|definition| definition.root_entity == owner.target)
-            .count()
-            == 1;
-        let placed = instantiated.contains(&(stream, owner.target))
-            && !only_sourced.contains(&(stream, owner.target));
-        if !(at_root || unique && placed) {
-            continue;
-        }
+        let at_root = match instances.place(stream, owner.target) {
+            super::OwnerPlace::Root => true,
+            super::OwnerPlace::Instances { assumed: false, .. } => false,
+            _ => continue,
+        };
         if let Some(pose) = &mut reference.current_pose {
             pose.superseded =
                 !at_root && crate::xref::own_path_chain_is_placement(&pose.frame_bytes);
@@ -142,7 +116,7 @@ fn reached_from_root<'a>(
         .components
         .iter()
         .filter_map(|(stream, components)| {
-            let root = components.roots.get(&components.root_component?)?;
+            let root = components.stated_root()?;
             Some((stream.as_str(), root.root_entity))
         })
         .collect::<Vec<_>>();

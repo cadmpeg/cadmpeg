@@ -6,10 +6,9 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonZeroReal};
 use serde::{Deserialize, Serialize};
 
 use super::{finite_f64_le as finite, read_lane};
+use crate::families::parameter_map::{paired_sites, site_image, within, AffineMap};
 
 const MAP_ARITHMETIC_ULPS: f64 = 32.0;
-
-const EPS_CORRESPONDENCE_SITE: f64 = 1.0e-9;
 
 /// A support's ordered reference facet and its useful parameter interval.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,10 +94,14 @@ impl E5ParameterProgram {
     fn image(&self, parameter: f64, to_reference: bool) -> Option<f64> {
         match self {
             Self::Identity => Some(parameter),
-            Self::Affine { scale, offset } if to_reference => {
-                Some(scale.get() * parameter + offset.get())
+            &Self::Affine { scale, offset } => {
+                let map = AffineMap { scale, offset };
+                Some(if to_reference {
+                    map.image(parameter)
+                } else {
+                    map.preimage(parameter)
+                })
             }
-            Self::Affine { scale, offset } => Some((parameter - offset.get()) / scale.get()),
             Self::Sampled {
                 reference_parameters,
                 co_parameters,
@@ -108,11 +111,11 @@ impl E5ParameterProgram {
                 } else {
                     (reference_parameters, co_parameters)
                 };
-                let tolerance = EPS_CORRESPONDENCE_SITE * (1.0 + parameter.abs());
-                from.iter()
-                    .zip(to)
-                    .find(|(site, _)| (site.get() - parameter).abs() <= tolerance)
-                    .map(|(_, image)| image.get())
+                let pairs = from.iter().zip(to);
+                site_image(
+                    pairs.map(|(site, image)| [site.get(), image.get()]),
+                    parameter,
+                )
             }
         }
     }
@@ -226,12 +229,9 @@ impl E5CurveSupport {
                 reference_parameters,
                 co_parameters,
             } => {
-                if reference_parameters.len() < 2
-                    || reference_parameters.len() != co_parameters.len()
-                    || !monotone(reference_parameters)
-                    || !monotone(co_parameters)
-                    || !within(reference_parameters, self.range)
-                    || !within(co_parameters, map.co_domain)
+                if !paired_sites(reference_parameters, co_parameters)
+                    || !sites_within(reference_parameters, self.range)
+                    || !sites_within(co_parameters, map.co_domain)
                 {
                     return false;
                 }
@@ -265,22 +265,14 @@ fn ulp(value: f64) -> f64 {
     }
 }
 
-fn monotone(values: &[FiniteReal]) -> bool {
-    values.windows(2).all(|pair| pair[0] < pair[1])
-        || values.windows(2).all(|pair| pair[0] > pair[1])
-}
-
-fn within(values: &[FiniteReal], limits: [FiniteReal; 2]) -> bool {
+fn sites_within(values: &[FiniteReal], limits: [FiniteReal; 2]) -> bool {
     let tolerance = MAP_ARITHMETIC_ULPS
         * values
             .iter()
             .chain(&limits)
             .map(|v| ulp(v.get()))
             .fold(0.0_f64, f64::max);
-    tolerance.is_finite()
-        && values.iter().all(|v| {
-            v.get() >= limits[0].get() - tolerance && v.get() <= limits[1].get() + tolerance
-        })
+    tolerance.is_finite() && within(values, limits.map(FiniteReal::get), tolerance)
 }
 
 fn range(view: &mut View<'_>) -> Option<[FiniteReal; 2]> {

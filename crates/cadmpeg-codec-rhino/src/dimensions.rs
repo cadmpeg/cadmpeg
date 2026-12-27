@@ -30,7 +30,7 @@ pub(crate) const V5_ANGULAR_EXTRA: Uuid = Uuid::from_canonical([
 pub(crate) const LINEAR: Uuid = Uuid::from_canonical([
     0xe5, 0x50, 0x88, 0x2b, 0xf4, 0x4d, 0x41, 0x54, 0xa1, 0xef, 0x6e, 0x50, 0xcb, 0xbb, 0xf5, 0x43,
 ]);
-const ANGULAR: Uuid = Uuid::from_canonical([
+pub(crate) const ANGULAR: Uuid = Uuid::from_canonical([
     0xd4, 0x17, 0x78, 0x6b, 0xf6, 0xcd, 0x4f, 0x12, 0x9e, 0x1f, 0x06, 0x3f, 0x41, 0x4d, 0xbe, 0xb6,
 ]);
 const RADIAL: Uuid = Uuid::from_canonical([
@@ -174,7 +174,8 @@ pub(crate) struct Dimension {
     distance_scale: PositiveReal,
     definition: Definition,
     measurement: f64,
-    pub(crate) override_present: bool,
+    pub(crate) style_override: Option<crate::presentation::DimStyleOverride>,
+    pub(crate) override_dropped: Option<String>,
 }
 
 pub(crate) struct Annotation {
@@ -189,7 +190,8 @@ pub(crate) struct Annotation {
     pub(crate) kind: i32,
     pub(crate) horizontal_direction: CoordinateLane<2>,
     pub(crate) allow_text_scaling: bool,
-    override_present: bool,
+    style_override: Option<crate::presentation::DimStyleOverride>,
+    override_dropped: Option<String>,
 }
 
 struct TextContent {
@@ -302,6 +304,8 @@ pub(crate) fn annotation(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
+    scale: MillimeterScale,
 ) -> Result<Annotation, FramingError> {
     let (mut annotation, next, version) =
         anonymous(data, reader.position(), reader.end(), archive)?;
@@ -309,13 +313,46 @@ pub(crate) fn annotation(
     let dimstyle_id = uuid(&mut annotation)?;
     let plane = plane(&mut annotation)?;
     let annotation_type = if version >= 1 { annotation.i32()? } else { 0 };
-    let mut override_present = false;
+    let mut style_override = None;
+    let mut override_dropped = None;
     if version >= 2 {
         let (mut overrides, override_next, _override_version) =
             anonymous(data, annotation.position(), annotation.end(), archive)?;
         if overrides.bool()? {
-            override_present = true;
-            next_class_wrapper(data, &mut overrides, archive, &mut Diagnostics::new())?;
+            let wrapper_offset = overrides.position();
+            match next_class_wrapper(data, &mut overrides, archive, &mut Diagnostics::new()) {
+                Err(error @ FramingError::Resource(_)) => return Err(error),
+                Err(error) => {
+                    override_dropped = Some(format!("override wrapper invalid: {error}"));
+                }
+                Ok(_) if dimstyle_id.is_nil() => {
+                    override_dropped =
+                        Some("override wrapper has no base dimension style UUID".to_owned());
+                }
+                Ok(wrapper) if wrapper.class_uuid != crate::presentation::DIMSTYLE => {
+                    override_dropped = Some(format!(
+                        "override wrapper class {} is not ON_DimStyle",
+                        wrapper.class_uuid
+                    ));
+                }
+                Ok(wrapper) => {
+                    match crate::presentation::parse_dimension_style_override(
+                        ctx,
+                        data,
+                        wrapper.class_data_range,
+                        archive,
+                        writer_version,
+                        scale,
+                        wrapper_offset,
+                    ) {
+                        Ok(parsed) => style_override = Some(parsed),
+                        Err(error @ FramingError::Resource(_)) => return Err(error),
+                        Err(error) => {
+                            override_dropped = Some(format!("override style unreadable: {error}"));
+                        }
+                    }
+                }
+            }
         }
         overrides.skip_remaining()?;
         annotation.skip(override_next - annotation.position())?;
@@ -340,7 +377,8 @@ pub(crate) fn annotation(
         kind: annotation_type,
         horizontal_direction,
         allow_text_scaling,
-        override_present,
+        style_override,
+        override_dropped,
     })
 }
 
@@ -738,6 +776,10 @@ fn decode_legacy(
     // directly; their ordinate class still has the always-present outer 1.1
     // family wrapper.
     // Every V5+ class uses the bounded anonymous family wrapper.
+    // The openNURBS archive-50 framing gate (`opennurbs_internal_V2_annotation.cpp:1062`:
+    // `Archive3dmVersion() >= 5 && ArchiveOpenNURBSVersion() >= 200710180`) does not
+    // apply here because `container.rs` refuses raw archive 5 and direct packed legacy
+    // reading runs only for `ArchiveVersion::V2..=V4`.
     let direct_legacy_common = matches!(
         archive,
         ArchiveVersion::V2 | ArchiveVersion::V3 | ArchiveVersion::V4
@@ -938,7 +980,8 @@ fn decode_legacy(
         distance_scale: PositiveReal::ONE,
         definition,
         measurement,
-        override_present: false,
+        style_override: None,
+        override_dropped: None,
     })
 }
 
@@ -1097,7 +1140,8 @@ pub(crate) fn v2_dimension(
         distance_scale: PositiveReal::ONE,
         definition,
         measurement,
-        override_present: false,
+        style_override: None,
+        override_dropped: None,
     })
 }
 
@@ -1149,6 +1193,7 @@ pub(crate) fn decode(
     range: Range<usize>,
     scale: MillimeterScale,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
 ) -> Result<Dimension, FramingError> {
     if matches!(class, V2_LINEAR | V2_ANGULAR | V2_RADIAL) {
         return decode_v2(ctx, data, class, range, scale);
@@ -1160,7 +1205,7 @@ pub(crate) fn decode(
         anonymous(data, range.start, range.end, archive)?;
     let (mut common, common_next, common_version) =
         anonymous(data, outer.position(), outer.end(), archive)?;
-    let mut annotation = annotation(ctx, data, &mut common, archive)?;
+    let mut annotation = annotation(ctx, data, &mut common, archive, writer_version, scale)?;
     annotation.plane = annotation.plane.scaled(
         scale,
         range.start,
@@ -1347,7 +1392,8 @@ pub(crate) fn decode(
         distance_scale,
         definition,
         measurement,
-        override_present: annotation.override_present,
+        style_override: annotation.style_override,
+        override_dropped: annotation.override_dropped,
     })
 }
 
@@ -1540,7 +1586,7 @@ pub(crate) mod tests {
         archive: ArchiveVersion,
     ) -> Result<super::Dimension, crate::chunks::FramingError> {
         with_test_context(data, |ctx| {
-            super::decode(ctx, data, class, range, scale, archive)
+            super::decode(ctx, data, class, range, scale, archive, None)
         })
     }
 

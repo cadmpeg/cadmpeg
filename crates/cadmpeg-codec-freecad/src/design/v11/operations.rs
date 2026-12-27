@@ -62,8 +62,8 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::bindings;
 use super::sketches::{
-    attachment, datum_part, is_attached, is_outside_current, leading_offset, named_pick,
-    own_result, pick, sketch_axis, Attached,
+    attachment, frame_part, is_attached, is_outside_current, leading_offset, named_pick,
+    own_result, pick, Attached,
 };
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
@@ -759,31 +759,28 @@ impl Stating<'_> {
             ReadTarget::Datum(_) => None,
         }
         .filter(|sketch| self.context.sketches.contains_key(sketch.as_str()));
-        match (sketch, target) {
-            (Some(sketch), _) => {
-                if let ReadLinePick::Read {
-                    entity: Some(entity),
-                    ..
-                } = &link.line
-                {
-                    let native = NativeName {
-                        codec: cadmpeg_ir::codec_id!("fcstd"),
-                        value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
-                    };
-                    return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
-                }
-                if let Some(axis) = sketch_axis(sketch, name) {
-                    return Some(pick(axis, None));
-                }
-            }
-            (None, ReadTarget::Datum(feature)) if self.context.is_frame(feature) => {
-                if let Some(part) = datum_part(feature, name) {
-                    return Some(pick(part, None));
-                }
-            }
-            _ => {}
+        if let (
+            Some(_),
+            ReadLinePick::Read {
+                entity: Some(entity),
+                ..
+            },
+        ) = (sketch, &link.line)
+        {
+            let native = NativeName {
+                codec: cadmpeg_ir::codec_id!("fcstd"),
+                value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
+            };
+            return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
         }
-        named_pick(self.owner(link)?, name)
+        let frame = match target {
+            ReadTarget::Datum(feature) if self.context.is_frame(feature) => Some(feature),
+            _ => None,
+        };
+        match frame_part(sketch, frame, name) {
+            Some(part) => Some(pick(part, None)),
+            None => named_pick(self.owner(link)?, name),
+        }
     }
 
     /// Whether a selection anchored at `self.anchor` may name `target` without

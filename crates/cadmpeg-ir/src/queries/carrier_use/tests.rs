@@ -39,15 +39,10 @@ fn a_surface_takes_its_construction_and_the_curves_of_that_with_it() {
     assert_eq!(
         removed[..2],
         [
+            DroppedCarrier::new(CarrierArena::Surfaces, surface.clone()),
             DroppedCarrier {
-                arena: CarrierArena::Surfaces,
-                id: surface.clone(),
-                freed_by: None,
-            },
-            DroppedCarrier {
-                arena: CarrierArena::ProceduralSurfaces,
-                id: construction.clone(),
                 freed_by: Some(surface),
+                ..DroppedCarrier::new(CarrierArena::ProceduralSurfaces, construction.clone())
             },
         ]
     );

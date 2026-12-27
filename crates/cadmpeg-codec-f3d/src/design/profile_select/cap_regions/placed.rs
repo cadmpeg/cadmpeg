@@ -18,11 +18,11 @@ use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::transform::Transform;
 
 use super::{
-    distance, edge_piece, face_cap, face_outlines_cover_caps, oriented_loops, parallel_plane,
-    polygon_area, push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
+    distance, edge_piece, face_cap, face_outlines_cover_caps, length, oriented_loops,
+    parallel_plane, push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::{signed_polygon_area, ProfileGeometryWork};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchFrame};
@@ -202,7 +202,7 @@ fn face_region(
                 resolution.profile_work,
             )?);
         }
-        rings.push((polygon_area(&polygon), uses));
+        rings.push((signed_polygon_area(&polygon), uses));
     }
     let outer = rings
         .iter()
@@ -280,18 +280,6 @@ fn uses_along(
         at = to;
     }
     Some(uses)
-}
-
-fn length(segment: &PlanarSegment) -> f64 {
-    match *segment {
-        PlanarSegment::Line { start, end } => distance(start, end),
-        PlanarSegment::Arc {
-            radius,
-            start_angle,
-            end_angle,
-            ..
-        } => radius.get() * (end_angle - start_angle).abs(),
-    }
 }
 
 fn runs<'a>(edge: &PlanarSegment, curve: &Curve<'a>, tolerance: f64) -> Vec<Run<'a>> {

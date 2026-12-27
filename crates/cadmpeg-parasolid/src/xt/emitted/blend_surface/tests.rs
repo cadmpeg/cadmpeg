@@ -107,6 +107,136 @@ fn fillet_between_two_planes_is_a_quarter_cylinder_facing_its_spine() {
 }
 
 #[test]
+fn a_section_cache_stops_its_margin_at_a_support_end() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 2.0, 2.0], false),
+            NurbsSurfaceLanes::new(
+                vec![
+                    vec![Point3::new(-4.0, 0.0, 0.0), Point3::new(-4.0, 2.0, 0.0)],
+                    vec![Point3::new(4.0, 0.0, 0.0), Point3::new(4.0, 2.0, 0.0)],
+                ],
+                None,
+            ),
+            false,
+        )
+        .unwrap(),
+    );
+    let wall = plane(Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+    ));
+    let spine = ProjectedSpine::new(&spine);
+    let boundary = [
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 0.0, 1.0),
+        Point3::new(1.0, 2.0, 0.0),
+        Point3::new(0.0, 2.0, 1.0),
+    ];
+    let inputs = BlendInputs {
+        spine: &spine,
+        supports: [&floor, &wall],
+        radius: 1.0,
+        boundary: &boundary,
+        vertices: &boundary,
+        tolerance: FIT_TOLERANCE,
+    };
+    let chart = Spine::new(&ctx, &spine).unwrap().unwrap();
+    let prior = super::solve_over(
+        &ctx,
+        &inputs,
+        &chart,
+        SpineExtent {
+            range: [-0.1, 2.1],
+            full_period: false,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(prior.surface.control_grid().windows(2).any(|rows| {
+        let (a, b) = (rows[0][0].get(), rows[1][0].get());
+        a.distance(b) < 1.0e-9 && (a.y <= 0.0 || a.y >= 2.0)
+    }));
+    let fitted = solve_holding(&ctx, &inputs).unwrap().unwrap();
+    assert_eq!(u_range(&fitted.surface), [0.0, 2.0]);
+    for along in 0..=16 {
+        let u = f64::from(along) / 8.0;
+        for across in 0..=16 {
+            if along != 0 && along != 16 && across != 0 && across != 16 {
+                continue;
+            }
+            let v = f64::from(across) / 16.0;
+            let at = point(&ctx, &fitted.surface, u, v);
+            assert!((at.y - u).abs() <= FIT_TOLERANCE);
+            assert!(((at.x - 1.0).hypot(at.z - 1.0) - 1.0).abs() <= FIT_TOLERANCE);
+            if across == 0 {
+                assert!(at.distance(Point3::new(1.0, u, 0.0)) <= FIT_TOLERANCE);
+            }
+            if across == 16 {
+                assert!(at.distance(Point3::new(0.0, u, 1.0)) <= FIT_TOLERANCE);
+            }
+        }
+    }
+    let corner_boundary = [
+        boundary[0],
+        boundary[1],
+        Point3::new(1.0, 2.0, 0.0),
+        Point3::new(0.0, 2.1, 0.99_f64.sqrt()),
+    ];
+    let corner_inputs = BlendInputs {
+        boundary: &corner_boundary,
+        vertices: &corner_boundary,
+        ..inputs
+    };
+    let corner = solve_holding(&ctx, &corner_inputs).unwrap().unwrap();
+    assert!(u_range(&corner.surface)[1] > 2.1);
+    let fixed_contact = point(&ctx, &corner.surface, 2.05, 0.0);
+    assert!(fixed_contact.distance(Point3::new(1.0, 2.0, 0.0)) <= FIT_TOLERANCE);
+}
+
+#[test]
+fn moving_section_contacts_keep_the_same_margin_control_points() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 1.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let spine = ProjectedSpine::new(&spine);
+    let boundary = [Point3::new(0.0, 1.0, 0.0), Point3::new(10.0, 1.0, 0.0)];
+    let inputs = BlendInputs {
+        spine: &spine,
+        supports: [&floor, &wall],
+        radius: 1.0,
+        boundary: &boundary,
+        vertices: &boundary,
+        tolerance: FIT_TOLERANCE,
+    };
+    let chart = Spine::new(&ctx, &spine).unwrap().unwrap();
+    let prior = super::solve_over(
+        &ctx,
+        &inputs,
+        &chart,
+        SpineExtent {
+            range: [-0.5, 10.5],
+            full_period: false,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let fitted = solve_holding(&ctx, &inputs).unwrap().unwrap();
+    assert_eq!(fitted.surface.pole_grid(), prior.surface.pole_grid());
+    assert_eq!(fitted.surface.u_knots(), prior.surface.u_knots());
+    assert_eq!(fitted.fit_tolerance, prior.fit_tolerance);
+}
+
+#[test]
 fn a_cache_runs_from_its_first_support_and_faces_away_from_its_spine() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();

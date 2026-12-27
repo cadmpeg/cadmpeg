@@ -392,9 +392,8 @@ fn exact_points(
                 pole = true;
                 walk.break_off();
             }
-            let shift = walk.step(ends).shift;
+            let shift = walk_periodic_step(&mut walk, ends, false, &mut samples);
             if shift != [0.0; 2] {
-                samples = shifted(&samples, shift);
                 turns.push((*index, shift));
             }
             end = samples.last().copied();
@@ -594,11 +593,32 @@ fn periodic_axes(surface: &AnalyticSurface) -> usize {
     }
 }
 
+pub(crate) fn shift_points(points: &mut [[f64; 2]], shift: [f64; 2]) {
+    if shift != [0.0; 2] {
+        for point in points {
+            *point = [point[0] + shift[0], point[1] + shift[1]];
+        }
+    }
+}
+
+pub(crate) fn walk_periodic_step(
+    walk: &mut LoopWalk,
+    ends: [[f64; 2]; 2],
+    break_after: bool,
+    points: &mut [[f64; 2]],
+) -> [f64; 2] {
+    let shift = walk.step(ends).shift;
+    shift_points(points, shift);
+    if break_after {
+        walk.break_off();
+    }
+    shift
+}
+
 fn shifted(points: &[[f64; 2]], shift: [f64; 2]) -> Vec<[f64; 2]> {
-    points
-        .iter()
-        .map(|point| [point[0] + shift[0], point[1] + shift[1]])
-        .collect()
+    let mut out = points.to_vec();
+    shift_points(&mut out, shift);
+    out
 }
 
 fn edge_points(brep: &Brep, face: usize, edges: &[NurbsCurveRecord<3>]) -> Vec<V3> {
