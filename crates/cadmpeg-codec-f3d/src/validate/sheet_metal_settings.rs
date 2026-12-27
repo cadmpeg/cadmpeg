@@ -18,7 +18,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         let stream = design_stream(settings.id());
         let rows = type_table(&ctx.native.design_types, stream);
         let typed = |index: u64, guid: &str| {
-            crate::metastream::registered_as(rows.iter().copied(), index, guid)
+            crate::metastream::registered_as(rows.iter().map(|row| &***row), index, guid)
         };
         let unique = indices.insert((stream, settings.record_index));
         let header = u32::try_from(settings.record_index)
