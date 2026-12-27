@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-model, data-block, expression, and external-reference extractors and record types.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -2024,8 +2025,7 @@ impl TryFrom<DataBlockControlClassReferenceWire> for DataBlockControlClassRefere
 }
 
 /// Ordered object reference carried by an offset-only OM data block.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "DataBlockReferenceWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct DataBlockReference {
     /// Globally unique reference identity.
     pub(super) id: String,
@@ -2034,108 +2034,25 @@ pub(super) struct DataBlockReference {
     /// Zero-based reference order within the block.
     pub(super) ordinal: u32,
     /// Referenced persistent OM object ID.
-    pub(super) object: crate::om::reference_index::FeatureReferenceToken,
-    /// Uniquely resolved object record in the same directory entry.
-    pub(super) target_record: Option<String>,
-    /// Uniquely resolved parameter declaration carrying this object ID.
-    pub(super) target_expression_declaration: Option<String>,
-    /// Absolute file offset of the object-index token.
-    pub(super) source_offset: u64,
-}
-
-#[derive(Serialize)]
-struct DataBlockReferenceRef<'a> {
-    id: &'a str,
-    data_block: &'a str,
-    ordinal: u32,
-    object_id: u32,
-    raw_object_id: NativeBytes<&'a [u8]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target_record: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    target_expression_declaration: Option<&'a str>,
-    source_offset: u64,
-}
-
-impl Serialize for DataBlockReference {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DataBlockReferenceRef {
-            id: &self.id,
-            data_block: &self.data_block,
-            ordinal: self.ordinal,
-            object_id: self.object.value(),
-            raw_object_id: (self.object.raw()).into(),
-            target_record: self.target_record.as_deref(),
-            target_expression_declaration: self.target_expression_declaration.as_deref(),
-            source_offset: self.source_offset,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct DataBlockReferenceWire {
-    /// Globally unique reference identity.
-    id: String,
-    /// Owning block in the native `data_blocks` arena.
-    data_block: String,
-    /// Zero-based reference order within the block.
-    ordinal: u32,
-    /// Referenced persistent OM object ID.
-    object_id: u32,
-    /// Exact serialized object-index token.
-    raw_object_id: NativeBytes<Vec<u8>>,
+    #[serde(flatten)]
+    pub(super) object:
+        crate::om::reference_index::WireReferenceToken<crate::om::reference_index::ObjectIdNames>,
     /// Uniquely resolved object record in the same directory entry.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_target_record"
     )]
-    target_record: Option<String>,
+    pub(super) target_record: Option<String>,
     /// Uniquely resolved parameter declaration carrying this object ID.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_target_expression_declaration"
     )]
-    target_expression_declaration: Option<String>,
+    pub(super) target_expression_declaration: Option<String>,
     /// Absolute file offset of the object-index token.
-    source_offset: u64,
-}
-
-#[cfg(test)]
-impl From<DataBlockReference> for DataBlockReferenceWire {
-    fn from(value: DataBlockReference) -> Self {
-        Self {
-            id: value.id,
-            data_block: value.data_block,
-            ordinal: value.ordinal,
-            object_id: value.object.value(),
-            raw_object_id: (value.object.raw().to_vec()).into(),
-            target_record: value.target_record,
-            target_expression_declaration: value.target_expression_declaration,
-            source_offset: value.source_offset,
-        }
-    }
-}
-
-impl TryFrom<DataBlockReferenceWire> for DataBlockReference {
-    type Error = String;
-    fn try_from(value: DataBlockReferenceWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: value.id,
-            data_block: value.data_block,
-            ordinal: value.ordinal,
-            object: crate::om::reference_index::FeatureReferenceToken::from_wire(
-                value.object_id,
-                &value.raw_object_id,
-            )
-            .map_err(|error| format!("object_id/raw_object_id: {error}"))?,
-            target_record: value.target_record,
-            target_expression_declaration: value.target_expression_declaration,
-            source_offset: value.source_offset,
-        })
-    }
+    pub(super) source_offset: u64,
 }
 
 /// Complete named NX part palette for color indices 1 through 216.
@@ -2708,12 +2625,8 @@ fn parse_material_texture_catalog(
     let Some(xml) = xml_stream_text(payload) else {
         return Ok(None);
     };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
-        }
+    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
+        return Ok(None);
     };
     let root = document.root_element();
     if root.tag_name().name() != "folderContents" {
@@ -3135,10 +3048,8 @@ pub(super) fn configurations(
             "the table is not one UTF-8 document with at most one final null byte",
         ));
     };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Err("the table is not a well-formed XML document")),
+    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
+        return Ok(Err("the table is not a well-formed XML document"));
     };
     let root = document.root_element();
     if root.tag_name().name() != "Arrangements" {
@@ -3250,12 +3161,8 @@ fn parse_part_attributes(
     let Some(xml) = xml_stream_text(payload) else {
         return Ok(None);
     };
-    let document = match ctx.parse_xml(xml, "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(None);
-        }
+    let Some(document) = readable(ctx.parse_xml(xml, "decode XML tree"))? else {
+        return Ok(None);
     };
     let root = document.root_element();
     let Some(version) = root
@@ -4152,7 +4059,7 @@ pub(super) fn data_block_references(
                     ),
                     data_block: format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
                     ordinal: ordinal_u32,
-                    object: reference.object_index,
+                    object: reference.object_index.into(),
                     target_record: unique(&target_records),
                     target_expression_declaration: unique(&declarations),
                     source_offset,

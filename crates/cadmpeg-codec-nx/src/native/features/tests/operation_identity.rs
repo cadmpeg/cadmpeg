@@ -81,6 +81,7 @@ fn label(ordinal: u32, object_indices: [Option<u32>; 4]) -> FeatureOperationLabe
             })
         })),
         stable_identity: None,
+        chain_place: None,
         source_offset: u64::from(ordinal),
     }
 }

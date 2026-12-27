@@ -611,14 +611,10 @@ fn call(name: &str, args: &[Argument<'_>], scope: &mut dyn Scope) -> Value {
                 Kind::Unknown
             }
         }
-        "mod" => match (first_quantity, numeric(value(1).kind)) {
-            (Some(left), Some(right))
-                if left == right || left == Quantity::REAL || right == Quantity::REAL =>
-            {
-                Kind::Quantity(left)
-            }
-            _ => Kind::Unknown,
-        },
+        "mod" => first_quantity
+            .zip(numeric(value(1).kind))
+            .and_then(|(left, right)| left.combined(right, -1))
+            .map_or(Kind::Unknown, Kind::Quantity),
         "pow" => match (first_quantity, numeric(value(1).kind), args.get(1)) {
             (Some(base), Some(exponent), Some(Argument::Value(node))) => {
                 power(base, exponent, node.constant())

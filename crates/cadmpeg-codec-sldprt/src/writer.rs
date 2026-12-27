@@ -2,6 +2,7 @@
 //! Semantic SLDPRT writer for analytic B-reps.
 
 use crate::parasolid::XT_PRODUCT_LABEL;
+use cadmpeg_core::error::readable;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 
@@ -93,6 +94,7 @@ pub(crate) fn emitter_profile(schema: SchemaDiscriminant) -> EmitterProfile<'sta
         product_label: XT_PRODUCT_LABEL,
         derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
+        exact_edge_pcurves: true,
     }
 }
 
@@ -2110,10 +2112,9 @@ fn patch_active_configuration_xml(
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(Ok(None));
     };
-    let document = match ctx.parse_xml(&text, "SLDPRT active configuration patch") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Ok(None)),
+    let Some(document) = readable(ctx.parse_xml(&text, "SLDPRT active configuration patch"))?
+    else {
+        return Ok(Ok(None));
     };
     Ok(active_configuration_patched(&document, &text, name)
         .map(|patched| patched.map(|text| crate::container::xml_bytes(payload, &text))))

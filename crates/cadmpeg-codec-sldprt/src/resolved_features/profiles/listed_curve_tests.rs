@@ -178,11 +178,11 @@ fn unread_record_notes(losses: &[LossNote]) -> Vec<&str> {
 
 /// `docs/formats/sldprt.md` §2: a curve record with selector bit 0 set that
 /// no marker layout admits (here one with `ff ff ff ff 00 00 ff ff` at +5)
-/// gives no curve. A line of selector `5` is a helper (§2.3), which no loss
-/// names; the projection names a line of selector `69` in a loss.
+/// gives no curve. A line of selector `5` or `69` is a helper (§2.3), which no
+/// loss names; the projection names a line of selector `65` in a loss.
 #[test]
 fn an_unmarked_open_curve_record_is_charged() {
-    for (selector, charged) in [(5, false), (69, true)] {
+    for (selector, charged) in [(5, false), (69, false), (65, true)] {
         let (mut payload, curve) = sketch_with_line(0, 4, [0, 1], 0, 7);
         let open = line(&mut payload, 0, selector, [1, 0], 0, 8);
         payload[open + 5..open + 13].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0xff, 0xff]);

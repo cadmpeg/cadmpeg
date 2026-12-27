@@ -156,39 +156,6 @@ before typed admission.
 settle future suffix field semantics. Opaque retention and refusal are settled
 CADIR decisions, not evidence that a future suffix has been characterized.
 
-### QA-05. Archive OpenNURBS version gates that owners do not apply
-
-**Question.** Which record owners must read the archive OpenNURBS version
-before they frame or default their fields, and what does each gate change?
-
-**Known.** The scan decodes the archive OpenNURBS version as the writer
-version. Five owners apply it: `objects.rs`, `settings.rs`, `brep.rs`,
-`mesh.rs`, and `presentation.rs` (`dimension_style_controls`, matching
-`opennurbs_dimensionstyle.cpp:3111-3134`: when minor is 0, archive is 60, and
-`writer_version <= 2348833437`, stop before the three arrow-block UUIDs). Two
-source gates remain unapplied in owners that do not emit the gated fields or
-band: `settings.rs` (`parse_earth_anchor`) validates and skips the earth-anchor
-coordinates without admitting latitude, longitude, or elevation into native or
-neutral data (so the `opennurbs_3dm_settings.cpp:4535-4546` unset-zero reset at
-`<= 2348834428` must accompany any future admission of those fields);
-`dimensions.rs` and `annotations.rs` select the direct packed legacy annotation
-form from archive version `2..=4` alone while `container.rs` refuses raw
-archive 5 (any future admission of archive 5 or pre-`200710180` archive-50
-records must apply `opennurbs_internal_V2_annotation.cpp:1062`).
-
-**Need.** Each owner must state whether its source gate applies to the archive
-bands the codec decodes, and the specification must carry the same rule. An
-owner that does not apply a gate needs the source citation that supports that
-result.
-
-**Note.** Without the dimension-style gate, an archive-60 record that has no
-arrow-block UUIDs exhausts its bounded body, becomes an opaque record with a
-presentation loss, and each dimension that names the style loses it. If
-earth-anchor coordinates are later admitted without the earth-anchor gate, an
-unset anchor would enter native data as latitude 0, longitude 0, and elevation
-0, which is a valid position. The legacy annotation gate has no effect now
-because `container.rs` refuses raw archive value 5.
-
 ### QA-10. Marked CADIR decisions have no decision records
 
 **Question.** Where does each marked CADIR decision record its Question,
@@ -220,7 +187,7 @@ code.
 ### QA-12. Earth-anchor unset-zero witness
 
 **Question.** Which test fails when the earth-anchor unset-zero cutoff
-(`2348834428`) in QA-05 chooses the wrong branch?
+(`2348834428`, `opennurbs_3dm_settings.cpp:4535-4546`) chooses the wrong branch?
 
 **Known.** Synthetic boundary tests now cover the archive-60 minor-0
 dimension-style arrow-block UUID cutoff (`2348833437`), the archive-60
@@ -257,70 +224,6 @@ source geometries and admits the result as the neutral carrier.
 without claiming one continuous curve, or defines an explicit repaired
 geometry whose invented join and displacement remain queryable on that curve.
 The ordinary neutral carrier must not present the midpoint as source geometry.
-
-### BR-01. Region topology replaced by incidence-derived shells
-
-**Question.** What neutral region and shell structure can transfer when a
-minor-3 Brep's serialized region topology does not assign exactly one bounded
-region to each face?
-
-**Known.** The Brep stores explicit face-side and region records.
-`crates/cadmpeg-codec-rhino/src/decode.rs:4632-4636` commits the staged
-grouping and reports incidence-derived shells when the explicit topology is
-unusable, falling back through `region_shell_groups_without_records` at
-`crates/cadmpeg-codec-rhino/src/decode.rs:5573-5599`, which groups faces by
-edge-incidence component and assigns generated numeric region labels.
-The decoder commits those inferred shells and reports that incidence-derived
-shells were used. The source region records remain in native data; the neutral ownership graph follows the inferred shells.
-
-**Need.** Edge incidence can identify connected face components, but it does
-not define the source's bounded-region membership. The answer withholds the
-region and shell projection when the explicit relationship is unusable, or
-represents the incidence grouping as inferred topology that cannot be mistaken
-for the serialized Brep regions.
-
-### WR-01. Unspecified loop role selected from neutral list order
-
-**Question.** Which Rhino loop type can the writer emit for a neutral loop whose
-`boundary_role` is `Unspecified`?
-
-**Known.** Rhino Brep loop types distinguish outer, inner, slit,
-curve-on-surface, and point-on-surface loops. `rhino_3dm.md` §15 states that an
-unspecified neutral role makes the first loop of a face outer and all remaining
-loops inner. `crates/cadmpeg-codec-rhino/src/writer.rs:2776-2783` implements
-that rule in `brep_loop_type`, called with `first_on_face` at
-`crates/cadmpeg-codec-rhino/src/writer.rs:2679`. List position alone establishes the distinction.
-
-**Need.** Neutral loop order is traversal order, not an outer-boundary
-declaration. The writer therefore creates Rhino topology semantics from list
-position. The answer requires explicit representable boundary roles, or derives
-the roles through a stated geometric containment result with an explicit
-inference status. It must not silently classify the first loop as outer.
-
-### LY-01. Duplicate layer identity rewritten during decode
-
-**Question.** What neutral identity and archive index can a later layer retain
-when its UUID or integer layer index duplicates an earlier layer record?
-
-**Known.** `crates/cadmpeg-codec-rhino/src/settings.rs:2716-2720` keeps every
-typed layer but assigns archive-identity ownership of a duplicate UUID to the
-first serialized record. `crates/cadmpeg-codec-rhino/src/settings.rs:2789-2795`
-keeps each duplicate integer index as serialized and reports
-`duplicate layer index {index} occurs {count} times; raw indexes preserved
-and object bindings withheld`. `LayerRecord` at
-`crates/cadmpeg-codec-rhino/src/settings.rs:773-778` documents that the
-serialized archive layer index passes through duplicate handling unsynthesized
-and source identity uses the record range instead. An object whose layer index
-is ambiguous remains layer-unbound at
-`crates/cadmpeg-codec-rhino/src/objects.rs:1629-1637`. A
-duplicate-resolution loss reports the collision.
-
-**Need.** Preserved duplicates do not give the later record a distinct source
-identity: first-record UUID ownership leaves the later record without archive
-identity, and a duplicated integer index withholds each ambiguous object
-binding. The answer preserves each
-serialized identity and represents the collision explicitly, or withholds the
-ambiguous archive-reference binding without manufacturing a replacement index.
 
 ### QA-15. Error-severity decode losses do not fail `cadmpeg check`
 
@@ -373,23 +276,6 @@ so it is not confined to V1 framing.
 pcurve/surface consistency before commit. A failing candidate must remain
 opaque or retain only independently valid carriers; a successful decode must
 pass the same geometric checks used by `cadmpeg check`.
-
-### TP-02. Legacy Breps emit equal senses in two-member radial rings
-
-**Question.** Which orientation relation must the two coedges of a shared V1
-edge have in neutral topology?
-
-**Known.** `LegacyBrepReader` in `legacy.rs` reads the V1 trims, and
-`decode::stage_brep` builds their coedges and radial rings.
-Final validation at `validate/topology/graphs.rs:174` reports
-`two-member radial ring has equal coedge senses` when both incident coedges
-carry the same sense. The condition occurs across many decoded V1 Breps and
-produces thousands of warnings, rather than an isolated degenerate edge.
-
-**Need.** Establish whether the V1 trim-reversal mapping or the neutral
-validator's sense invariant is wrong, then make the decoder and invariant
-agree. Add a two-face shared-edge witness that checks face reversal, trim
-reversal, coedge sense, and radial order together.
 
 ### OF-01. V1 settings records with no typed reading
 
@@ -444,7 +330,8 @@ that measures its sheet along neither sheet axis, and an annotation of an
 instance definition?
 
 **Known.** `along` names a sheet axis or a model direction. An annotation that
-is a member of an instance definition is retained.
+is a member of an instance definition is retained and charges
+`reference.annotation-not-placed`; the expansion holds the other members.
 
 **Need.** A home for each, or a reason for its absence.
 
@@ -534,7 +421,7 @@ relationship.
 model grows?
 
 **Known.** `decode.rs:637` calls `try_admit_append`, which uses
-`AdmittedState` (`crates/cadmpeg-ir/src/validate/admit/incremental.rs`) with
+`AdmittedState` (`crates/cadmpeg-check/src/validate/admit/incremental.rs`) with
 hashed identity lookup (`FastBuildHasher`) to validate independent appended
 graphs without re-validating the accumulated document. History records also
 bypass full-model re-validation by writing directly into the document.
@@ -549,59 +436,3 @@ these incremental-admission changes.
 full-model fallback on shared-reference candidates or batch candidates before
 commit, and add a scaling benchmark that varies accumulated entity count and
 object count with a regression ceiling.
-
-### DR-4065A. Post-2006 `ON_Mesh` and `ON_Layer` fields omitted without a writer-version stamp
-
-**Question.** How can a decoder distinguish the presence of post-2006
-`ON_Mesh` tail fields (mapping tag, n-gons, double vertices) and `ON_Layer`
-parent-link/expanded fields when an archive omits the writer-version stamp?
-
-**Known.** When `writer_version` is absent (`None`), `mesh.rs:452` drops
-trailing post-2006 bytes and `settings.rs:2427` skips reading the layer parent
-link and expanded state, each charging `source.writer-stamp-unverified`. The
-archive minor version alone does not gate those fields.
-
-**Need.** Compare stamped and unstamped archives across the same minor versions
-to verify whether minor-gated framing alone safely distinguishes the present
-fields from older layouts without relying on the writer-version stamp.
-
-### DR-4065B. Unresolved material and parent color sources
-
-**Question.** How should the decoder resolve `ColorSource::Material` and
-`ColorSource::Parent` for a definition member when building neutral object
-colors?
-
-**Known.** OpenNURBS defines both rules: `ON::color_from_material` uses the
-diffuse color of the object's render material selected via `MaterialSource`
-(`opennurbs_3dm_attributes.h:146-148`); `ON::color_from_parent` copies the
-parent attributes' color source and color, and when the parent uses
-`ON::color_from_layer` with a valid parent layer index uses the parent layer's
-per-viewport color (`opennurbs_3dm_attributes.cpp:2508-2523`). `objects.rs`
-does not have the render-material table or parent instance-reference
-attributes at attribute-resolution time, so it leaves the object color
-unresolved and emits `container.scan-diagnostic`.
-
-**Need.** Pass the resolved material-table diffuse colors and parent
-instance-reference attributes into object-color resolution (or keep them
-explicitly unresolved when a definition member is inspected outside an
-instance placement).
-
-### AN-4065. Dimension style overrides retained without application
-
-**Question.** How are per-dimension style overrides framed and applied to
-neutral dimension values and formatting?
-
-**Known.** `dimensions.rs` parses the override envelope matching
-`ON_BinaryArchive::Internal_Write3dmDimStyleOverrides`
-(`opennurbs_annotationbase.cpp:113-155`: anonymous version-1 chunk, `bool`
-presence flag, and when true one `ON_DimStyle` object wrapper) and skips the
-override style wrapper. `decode/annotations.rs` checks
-`dimension.override_present` and emits `dimension.override-dropped` without
-applying the override fields to the projected dimension. Distinct from `AN-01`
-(resolving the base style reference), the dimension resolves to its base style
-or no style while its per-object overrides stay unapplied.
-
-**Need.** Save a linear and angular dimension referencing the same dimension
-style, override one formatting field (for example text height, tolerance, or
-unit rounding) on one dimension only, and compare the override payload and its
-neutral projection mapping.

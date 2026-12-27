@@ -91,12 +91,7 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<Frame> {
         }
     };
     r.fixed(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0")?;
-    r.fixed(b"\x01\x02")?;
-    r.byte()?;
-    r.body()?;
-    r.fixed(b"\x97\x75\x01\x02")?;
-    let endpoint = NonZeroU8::new(r.byte()?)?.get();
-    r.body()?;
+    let endpoint = r.body_write_frame()?;
     r.fixed(b"\xff\0\0\0\x0b\0\xf0\x01\x02")?;
     let association = r.byte()?;
     if matches!(family, Family::Sphere) {
@@ -152,11 +147,10 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<Frame> {
         }
         r.fixed(first)?;
         r.fixed(b"\x01\0\0\xff\x0d\xc0\x1f\xff\xfd\x01\0\0")?;
-    } else {
-        r.inherited_prefix([0, 0])?;
     }
     let mode = match family {
         Family::Cylinder => {
+            r.inherited_prefix([0, 0])?;
             r.fixed(b"\x81\x73\x80\xb4\x01\x03\x02\x01\x02")?;
             let mode = match r.take(3)? {
                 b"\x02\0\0" if association == 1 => "create",
@@ -168,6 +162,7 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<Frame> {
             Some(mode)
         }
         Family::Cone => {
+            r.inherited_prefix([0, 0])?;
             r.fixed(b"\x81\x73\x80\xb4\x01\x03\x02\x01\x02\x02\0\0\x01\0\0\0")?;
             Some("create")
         }
@@ -178,9 +173,7 @@ pub(super) fn read(bytes: &[u8], family: Family) -> Option<Frame> {
             Some("subtract")
         }
         Family::MoveObject => {
-            r.feature()?;
-            r.feature()?;
-            r.fixed(b"\x01\x03\x02")?;
+            r.inherited_tail([0, 0])?;
             r.take(9)?;
             None
         }

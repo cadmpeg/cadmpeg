@@ -5,8 +5,8 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use super::{interval, InPlaneSketch};
 use crate::design::extrusions::Extrusion;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
-    ProfileGeometryWork, SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+    ExtrudeProfileResolution, ProfileGeometryWork, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::{SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry};
@@ -243,14 +243,16 @@ fn with_extrude<T>(
                 sketches: &[],
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &placements,
-                    curve_identities: &identities,
-                    sketches: &[],
-                    sketch_entities: &[],
-                    spatial_sketches: &spatial_sketches,
-                    spatial_sketch_entities: &entities,
+                    paths: EntitySelectionPathResolution {
+                        operands: &[],
+                        profile_curves: &[],
+                        placements: &placements,
+                        curve_identities: &identities,
+                        sketches: &[],
+                        sketch_entities: &[],
+                        spatial_sketches: &spatial_sketches,
+                        spatial_sketch_entities: &entities,
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &[],
@@ -279,12 +281,17 @@ fn names_in_plane_curves(ring: &[Member]) -> bool {
     let (.., held) = with_extrude(&[&[ring]], |extrusion, inputs| {
         let operand = extrusion.scope.extrude_profile().unwrap();
         let stream = native_stream(&extrusion.scope.id).unwrap();
-        let sketch =
-            crate::record_ids::neutral_spatial_sketch_id(&inputs.curve_resolution.placements[0]);
+        let sketch = crate::record_ids::neutral_spatial_sketch_id(
+            &inputs.curve_resolution.paths.placements[0],
+        );
         InPlaneSketch::read(stream, operand, &sketch, inputs)
             .unwrap()
             .unwrap()
-            .holds_every_member(stream, operand, inputs.curve_resolution.curve_identities)
+            .holds_every_member(
+                stream,
+                operand,
+                inputs.curve_resolution.paths.curve_identities,
+            )
     });
     held
 }

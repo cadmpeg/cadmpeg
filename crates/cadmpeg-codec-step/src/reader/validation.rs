@@ -45,6 +45,7 @@ pub(super) fn decode(
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
+    compared_counts: &Claims,
 ) -> Result<StageOutcome<()>, CodecError> {
     if !exchange.has_entity("PROPERTY_DEFINITION") {
         return Ok(StageOutcome {
@@ -154,7 +155,7 @@ pub(super) fn decode(
                 .clone()
         });
         for &item_id in item_ids {
-            if given_up_items.contains(&item_id) {
+            if given_up_items.contains(&item_id) || compared_counts.contains(item_id) {
                 continue;
             }
             let Some(item) = exchange.records().get(item_id) else {

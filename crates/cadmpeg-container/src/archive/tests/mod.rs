@@ -312,6 +312,71 @@ fn central_directory_signature_after_entries_keeps_archive_readable() {
     );
 }
 
+#[test]
+fn prefixed_signed_directory_ignores_payload_central_signature_and_rejects_garbage_gap() {
+    use cadmpeg_test_support::bytes::{put_u16, put_u32};
+    let mut payload = vec![0_u8; 64];
+    payload[..4].copy_from_slice(b"PK\x01\x02");
+    put_u16(&mut payload, 28, 5);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer
+        .start_file(
+            "entry",
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+        )
+        .expect("entry starts");
+    writer.write_all(&payload).expect("entry writes");
+    let base = writer.finish().expect("ZIP finishes").into_inner();
+    let end = base
+        .windows(4)
+        .rposition(|window| window == b"PK\x05\x06")
+        .expect("ZIP end record exists");
+
+    let mut signed = b"embedded prefix".to_vec();
+    signed.extend_from_slice(&base[..end]);
+    signed.extend_from_slice(b"PK\x05\x05\x03\x00abc");
+    signed.extend_from_slice(&base[end..]);
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&signed, &arena, &DecodePolicy::service())
+        .expect("build the decode context");
+    let snapshot = ArchiveSnapshot::new(&ctx, root).expect("prefixed signed directory");
+    assert!(snapshot.recovery_reason().is_none());
+    assert_eq!(snapshot.entries().len(), 1);
+    assert_eq!(
+        snapshot.open(&ctx, "entry").expect("member").window(),
+        payload.as_slice()
+    );
+
+    let mut garbage = b"embedded prefix".to_vec();
+    garbage.extend_from_slice(&base[..end]);
+    garbage.extend_from_slice(b"garbage!!");
+    garbage.extend_from_slice(&base[end..]);
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&garbage, &arena, &DecodePolicy::service())
+        .expect("build the decode context");
+    assert!(matches!(
+        ArchiveSnapshot::new(&ctx, root),
+        Err(cadmpeg_core::CodecError::Malformed(_))
+    ));
+
+    let mut signed_mismatch = base.clone();
+    signed_mismatch.splice(end..end, *b"PK\x05\x05\x03\x00abc");
+    let new_end = end + 9;
+    let size = View::u32_le_at(&signed_mismatch, new_end + 12).expect("size");
+    put_u32(&mut signed_mismatch, new_end + 12, size + 9);
+    // Corrupt the PK0505 data length so the gap is no longer a valid signature.
+    put_u16(&mut signed_mismatch, end + 4, 4);
+    signed_mismatch.splice(0..0, b"embedded prefix".iter().copied());
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&signed_mismatch, &arena, &DecodePolicy::service())
+            .expect("build the decode context");
+    assert!(matches!(
+        ArchiveSnapshot::new(&ctx, root),
+        Err(cadmpeg_core::CodecError::Malformed(_))
+    ));
+}
+
 fn patch_central_uncompressed_size(bytes: &mut [u8], name: &str, size: u32) {
     let mut at = 0;
     while let Some(found) = bytes[at..]

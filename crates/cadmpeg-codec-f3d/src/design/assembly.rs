@@ -19,6 +19,7 @@ use crate::design::components::ComponentInserts;
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::{
     assembly::{
         DesignAssemblyAlignment, DesignAssemblyAxialOperandTarget, DesignAssemblyLimitKind,
@@ -48,6 +49,10 @@ pub(crate) enum LegacyAsBuilt421Generation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AssemblyOperandFrameVariant {
     Standard,
+    /// The standard operand frames in a scope whose reference table has no
+    /// fixed length.
+    VariableReference,
+    LegacyClass383,
     Compact,
     Axial,
     LegacyClass388,
@@ -63,86 +68,133 @@ impl AssemblyOperandFrameVariant {
     pub(crate) fn is_wide_family(self) -> bool {
         matches!(self, Self::Wide | Self::CompactWide)
     }
-}
 
-pub(crate) fn variable_reference_assembly_generation(
-    class_tag: &str,
-    paired_class_tag: &str,
-) -> bool {
-    matches!(
-        (class_tag, paired_class_tag),
-        ("283", "264") | ("347", "260")
-    )
+    /// The offsets of the first operand reference and transform and of the
+    /// second operand reference and transform.
+    pub(crate) fn frame_offsets(self) -> [usize; 4] {
+        use crate::layout::assembly_compact_wide_scope as compact_wide;
+        match self {
+            Self::Standard
+            | Self::VariableReference
+            | Self::LegacyClass383
+            | Self::LegacyClass388 => [28, 40, 168, 180],
+            Self::Compact => [24, 36, 164, 176],
+            Self::Axial => [28, 39, 167, 178],
+            Self::Wide => [37, 55, 259, 277],
+            Self::CompactWide => [
+                compact_wide::FIRST_OPERAND_REFERENCE,
+                compact_wide::FIRST_OPERAND_TRANSFORM,
+                compact_wide::SECOND_OPERAND_REFERENCE,
+                compact_wide::SECOND_OPERAND_TRANSFORM,
+            ],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AssemblyScopeGeneration {
     operand_frame: Option<AssemblyOperandFrameVariant>,
-    alignment: AssemblyAlignmentLanes,
+    /// The owner count, and the start and end of the alignment owners.
+    alignment: Option<(usize, usize, usize)>,
     locator_offsets: Option<[usize; 2]>,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum AssemblyAlignmentLanes {
-    Fixed(Option<(usize, usize, usize)>),
-    Variable(Option<(usize, usize, usize)>),
-}
-
 impl AssemblyScopeGeneration {
-    pub(crate) fn new(frame_length: u64, class_tag: &str, paired_class_tag: &str) -> Self {
+    fn of_length(scope: &DesignParameterScope) -> Self {
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt;
         use AssemblyOperandFrameVariant::{
-            Axial, Compact, CompactWide, LegacyClass388, Standard, Wide,
+            Axial, Compact, CompactWide, LegacyClass383, LegacyClass388, Standard,
+            VariableReference, Wide,
         };
-        let (operand_frame, lanes, locator_offsets) = match frame_length {
-            378 => (None, Some((4, 0, 4)), Some([
-                crate::layout::assembly_as_built_scope_378::FIRST_LOCATOR_REFERENCE,
-                crate::layout::assembly_as_built_scope_378::SECOND_LOCATOR_REFERENCE,
-            ])),
+        let classes = (scope.class_tag.as_str(), scope.paired_class_tag.as_str());
+        let of_classes = |stated, variant| (classes == stated).then_some(variant);
+        let (operand_frame, lanes, locator_offsets) = match scope.frame_length() {
+            378 => (
+                None,
+                Some((4, 0, 4)),
+                Some([
+                    crate::layout::assembly_as_built_scope_378::FIRST_LOCATOR_REFERENCE,
+                    crate::layout::assembly_as_built_scope_378::SECOND_LOCATOR_REFERENCE,
+                ]),
+            ),
             399 => (None, Some((4, 0, 4)), Some([51, 62])),
-            422 => (None, Some((6, 0, 4)), Some([
-                crate::layout::assembly_as_built_scope_422::FIRST_LOCATOR_REFERENCE,
-                crate::layout::assembly_as_built_scope_422::SECOND_LOCATOR_REFERENCE,
-            ])),
-            444 => (None, Some((7, 0, 4)), Some([
-                crate::layout::assembly_as_built_scope_444::FIRST_LOCATOR_REFERENCE,
-                crate::layout::assembly_as_built_scope_444::SECOND_LOCATOR_REFERENCE,
-            ])),
+            422 => (
+                None,
+                Some((6, 0, 4)),
+                Some([
+                    crate::layout::assembly_as_built_scope_422::FIRST_LOCATOR_REFERENCE,
+                    crate::layout::assembly_as_built_scope_422::SECOND_LOCATOR_REFERENCE,
+                ]),
+            ),
+            444 => (
+                None,
+                Some((7, 0, 4)),
+                Some([
+                    crate::layout::assembly_as_built_scope_444::FIRST_LOCATOR_REFERENCE,
+                    crate::layout::assembly_as_built_scope_444::SECOND_LOCATOR_REFERENCE,
+                ]),
+            ),
             604 => (None, Some((8, 4, 8)), None),
             627 | 637 | 692 => (Some(Standard), Some((4, 0, 4)), Some([366, 377])),
             633 => (Some(Compact), Some((4, 0, 4)), Some([362, 373])),
-            671 => ((class_tag == "406" && paired_class_tag == "261").then_some(Standard), Some((6, 4, 6)), Some([
-                crate::layout::assembly_class_406_261_scope_671::FIRST_LOCATOR_REFERENCE,
-                crate::layout::assembly_class_406_261_scope_671::SECOND_LOCATOR_REFERENCE,
-            ])),
+            671 => (
+                of_classes(("406", "261"), Standard),
+                Some((6, 4, 6)),
+                Some([
+                    crate::layout::assembly_class_406_261_scope_671::FIRST_LOCATOR_REFERENCE,
+                    crate::layout::assembly_class_406_261_scope_671::SECOND_LOCATOR_REFERENCE,
+                ]),
+            ),
             705 => (Some(Axial), Some((6, 4, 6)), None),
             732 => (Some(Compact), Some((8, 4, 8)), Some([362, 373])),
-            744 => ((class_tag == "430" && paired_class_tag == "262").then_some(Compact), Some((8, 4, 8)), Some([362, 373])),
-            748 => ((class_tag == "430" && paired_class_tag == "262").then_some(Standard), Some((8, 4, 8)), Some([366, 377])),
+            744 => (
+                of_classes(("430", "262"), Compact),
+                Some((8, 4, 8)),
+                Some([362, 373]),
+            ),
+            748 => (
+                of_classes(("430", "262"), Standard),
+                Some((8, 4, 8)),
+                Some([366, 377]),
+            ),
             772 => (Some(Axial), Some((10, 8, 10)), None),
             806 | 861 => (Some(CompactWide), Some((4, 0, 4)), Some([534, 545])),
             850 => (Some(CompactWide), Some((6, 0, 4)), Some([556, 567])),
             945 => (Some(Wide), Some((4, 0, 4)), Some([541, 552])),
-            length if length == u64_from_index(crate::layout::assembly_class_388_266_scope_968::LEN) => (
-                (class_tag == "388" && paired_class_tag == "266").then_some(LegacyClass388), Some((28, 4, 8)), Some([
+            length
+                if length
+                    == u64_from_index(crate::layout::assembly_class_388_266_scope_968::LEN) =>
+            {
+                (of_classes(("388", "266"), LegacyClass388), Some((28, 4, 8)), Some([
                     crate::layout::assembly_class_388_266_scope_968::OPERAND_PATH_LOCATOR_REFERENCES,
                     crate::layout::assembly_class_388_266_scope_968::OPERAND_PATH_LOCATOR_REFERENCES + 11,
-                ])),
-            length if length == u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN) => (
-                (class_tag == "383" && paired_class_tag == "258").then_some(Standard), Some((20, 8, 12)), None),
+                ]))
+            }
+            length
+                if length
+                    == u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN) =>
+            {
+                (
+                    of_classes(("383", "258"), LegacyClass383),
+                    Some((20, 8, 12)),
+                    None,
+                )
+            }
             _ => (None, None, None),
         };
-        if variable_reference_assembly_generation(class_tag, paired_class_tag) {
-            Self {
-                operand_frame: Some(Standard),
-                alignment: AssemblyAlignmentLanes::Variable(lanes),
-                locator_offsets: Some([366, 377]),
-            }
-        } else {
-            Self {
-                operand_frame,
-                alignment: AssemblyAlignmentLanes::Fixed(lanes),
-                locator_offsets,
-            }
+        let (operand_frame, locator_offsets) = match classes {
+            ("283", "264") | ("347", "260") => (Some(VariableReference), Some([366, 377])),
+            _ => (operand_frame, locator_offsets),
+        };
+        let states_lanes = match scope.frame_length() {
+            422 | 444 => scope.kind() == AsBuilt,
+            671 | 744 | 748 => operand_frame.is_some(),
+            _ => true,
+        };
+        Self {
+            operand_frame,
+            alignment: lanes.filter(|_| states_lanes),
+            locator_offsets,
         }
     }
 
@@ -150,7 +202,7 @@ impl AssemblyScopeGeneration {
         if let Some(layout) = RigidGroupLayout::for_scope(scope) {
             Self {
                 operand_frame: None,
-                alignment: AssemblyAlignmentLanes::Fixed(Some((0, 0, 0))),
+                alignment: Some((0, 0, 0)),
                 locator_offsets: Some([
                     layout.first_reference,
                     layout.first_reference + layout.stride,
@@ -160,7 +212,7 @@ impl AssemblyScopeGeneration {
             use crate::layout::assembly_ownerless_as_built_scope as layout;
             Self {
                 operand_frame: None,
-                alignment: AssemblyAlignmentLanes::Fixed(Some((count, 0, 0))),
+                alignment: Some((count, 0, 0)),
                 locator_offsets: Some([
                     layout::FIRST_LOCATOR_REFERENCE + 11 * count,
                     layout::SECOND_LOCATOR_REFERENCE + 11 * count,
@@ -170,7 +222,7 @@ impl AssemblyScopeGeneration {
             use crate::layout::assembly_as_built_scope_378 as layout;
             Self {
                 operand_frame: None,
-                alignment: AssemblyAlignmentLanes::Fixed(Some((4 + count, 0, 4))),
+                alignment: Some((4 + count, 0, 4)),
                 locator_offsets: Some([
                     layout::FIRST_LOCATOR_REFERENCE + 11 * count + shift,
                     layout::SECOND_LOCATOR_REFERENCE + 11 * count + shift,
@@ -180,18 +232,14 @@ impl AssemblyScopeGeneration {
             use crate::layout::assembly_as_built_scope_378 as layout;
             Self {
                 operand_frame: None,
-                alignment: AssemblyAlignmentLanes::Fixed(Some((4, 0, 4))),
+                alignment: Some((4, 0, 4)),
                 locator_offsets: Some([
                     layout::FIRST_LOCATOR_REFERENCE + shift,
                     layout::SECOND_LOCATOR_REFERENCE + shift,
                 ]),
             }
         } else {
-            Self::new(
-                scope.frame_length(),
-                scope.class_tag.as_str(),
-                scope.paired_class_tag.as_str(),
-            )
+            Self::of_length(scope)
         }
     }
 
@@ -200,17 +248,19 @@ impl AssemblyScopeGeneration {
     }
 
     pub(crate) fn alignment_lane_bounds(self, owner_count: usize) -> Option<(usize, usize)> {
-        let fallback = match self.alignment {
-            AssemblyAlignmentLanes::Variable(_)
-                if owner_count >= 12 && matches!((owner_count - 12) % 4, 0 | 2) =>
-            {
-                return Some((8, 12))
-            }
-            AssemblyAlignmentLanes::Fixed(fallback)
-            | AssemblyAlignmentLanes::Variable(fallback) => fallback,
-        };
-        let (count, start, end) = fallback?;
+        if self.operand_frame == Some(AssemblyOperandFrameVariant::VariableReference)
+            && owner_count >= 12
+            && matches!((owner_count - 12) % 4, 0 | 2)
+        {
+            return Some((8, 12));
+        }
+        let (count, start, end) = self.alignment?;
         (owner_count == count).then_some((start, end))
+    }
+
+    /// The owners that follow the alignment owners: a joint's limits.
+    pub(crate) fn limit_owner_count(self) -> usize {
+        self.alignment.map_or(0, |(count, _, end)| count - end)
     }
 
     pub(crate) fn operand_path_locator_offsets(self) -> Option<[usize; 2]> {
@@ -756,7 +806,7 @@ pub(crate) fn placement_ordered_references_hold(
                             + u64_from_index(
                                 layout::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal,
                             )
-                    && table.values().any(|value| value == index)
+                    && scope.names_record(*index)
             })
         && (0..table.len())
             .filter(|&start| {
@@ -824,17 +874,22 @@ pub(crate) fn wide_as_built_scope(scope: &DesignParameterScope) -> bool {
         || (placement_ordered_as_built_scope(scope) && !compact_placement_as_built_scope(scope))
 }
 
-pub(super) fn legacy_class_383_258_scope(
-    frame_length: u64,
-    class_tag: &str,
-    paired_class_tag: &str,
-) -> bool {
-    frame_length == u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN)
-        && class_tag == "383"
-        && paired_class_tag == "258"
-}
-
 impl LegacyAsBuilt421Generation {
+    pub(crate) fn for_scope(scope: &DesignParameterScope) -> Option<Self> {
+        if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
+            || scope.frame_length() != 421
+        {
+            return None;
+        }
+        match (scope.class_tag.as_str(), scope.paired_class_tag.as_str()) {
+            ("364", "272") => Some(Self::Class364),
+            ("420", "262") => Some(Self::Class420),
+            ("417", "263") => Some(Self::Class417),
+            ("457", "258") => Some(Self::Class457),
+            _ => None,
+        }
+    }
+
     pub(super) const fn owner_class_tag(self) -> &'static str {
         match self {
             Self::Class364 => "293",
@@ -897,23 +952,6 @@ impl LegacyAsBuilt421Generation {
 
     pub(crate) const fn reverse_limit_order(self) -> bool {
         matches!(self, Self::Class420 | Self::Class417)
-    }
-}
-
-pub(crate) fn legacy_as_built_421_generation(
-    frame_length: u64,
-    class_tag: &str,
-    paired_class_tag: &str,
-) -> Option<LegacyAsBuilt421Generation> {
-    if frame_length != 421 {
-        return None;
-    }
-    match (class_tag, paired_class_tag) {
-        ("364", "272") => Some(LegacyAsBuilt421Generation::Class364),
-        ("420", "262") => Some(LegacyAsBuilt421Generation::Class420),
-        ("417", "263") => Some(LegacyAsBuilt421Generation::Class417),
-        ("457", "258") => Some(LegacyAsBuilt421Generation::Class457),
-        _ => None,
     }
 }
 
@@ -1410,18 +1448,18 @@ fn project_assembly_joint(
     };
     let (frames, operands, limits) = match alignment.form.as_ref() {
         Some(
-            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
-                carriers,
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Solved {
+                carriers: Some(carriers),
                 solved_frame,
                 limits,
-                ..
             },
         ) => (
             carriers
+                .operands
                 .frames(solved_frame)
                 .map_err(cadmpeg_core::CodecError::NotImplemented)?,
             {
-                let [first, second] = carriers.selections().map(|selection| {
+                let [first, second] = carriers.operands.selections().map(|selection| {
                     Operand::root(
                         crate::record_ids::neutral_assembly_legacy_object_id(selection),
                         Vec::new(),
@@ -1431,9 +1469,11 @@ fn project_assembly_joint(
             },
             limits.as_ref(),
         ),
-        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
-            operands,
-        )) => {
+        Some(
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
+                operands,
+            ),
+        ) => {
             let projected = project_qualified_operands(
                 operands.each_ref().map(|operand| &operand.qualifier),
                 operands.each_ref().map(null_construction_operand),
@@ -1469,15 +1509,20 @@ fn project_assembly_joint(
             };
             (frames, projected, None)
         }
-        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { frames })
-            if has_unqualified_assembly_connectors(scope) =>
-        {
+        Some(
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames {
+                frames,
+            },
+        ) if has_unqualified_assembly_connectors(scope) => {
             (frames.clone(), native_connectors(frames), None)
         }
-        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. })
-            if AssemblyScopeGeneration::for_scope(scope)
-                .operand_frame_variant()
-                .is_some_and(AssemblyOperandFrameVariant::is_wide_family) =>
+        Some(
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames {
+                ..
+            },
+        ) if AssemblyScopeGeneration::for_scope(scope)
+            .operand_frame_variant()
+            .is_some_and(AssemblyOperandFrameVariant::is_wide_family) =>
         {
             return Err(CodecError::NotImplemented(
                 "wide assembly joint operand paths are unresolved".into(),
@@ -1807,13 +1852,11 @@ fn unique_scope<'a>(
     record_index: u32,
     kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> Option<&'a DesignParameterScope> {
-    let mut matches = scopes.iter().filter(|scope| {
+    sole(scopes.iter().filter(|scope| {
         native_stream(&scope.id) == Some(stream)
             && scope.record_index == record_index
             && scope.kind() == *kind
-    });
-    let scope = matches.next()?;
-    matches.next().is_none().then_some(scope)
+    }))
 }
 
 #[cfg(test)]
@@ -1824,6 +1867,7 @@ mod tests {
 
     mod frame_conversion;
     mod joint_placed_count;
+    mod scope_lanes;
 
     use cadmpeg_core::decode::DecodeDepth;
 
@@ -1832,6 +1876,7 @@ mod tests {
 
     use cadmpeg_f3d_native::records::feature::{
         assembly::{DesignAssemblyAxialOperandTarget, DesignAssemblyAxialSelectorIdentity},
+        combine::{DesignExternalDocument, DesignExternalSelectorHead},
         scope::DesignParameterScope,
     };
 
@@ -1859,30 +1904,34 @@ mod tests {
             selector_paired_byte_offset: 560,
             nested_record_index: 16,
             nested_record_index_offset: 223,
-            selector_asset_id: "abcdefab-cdef-4abc-8def-abcdefabcdef"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            selector_asset_id_offset: 241,
-            selector_context_id: "bcdefabc-defa-4bcd-8efa-bcdefabcdefa"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            selector_context_id_offset: 317,
-            occurrence_reference: 1_001,
-            occurrence_reference_offset: 402,
+            selector: DesignExternalSelectorHead {
+                selector_asset_id: "abcdefab-cdef-4abc-8def-abcdefabcdef"
+                    .to_owned()
+                    .try_into()
+                    .expect("GUID"),
+                selector_asset_id_offset: 241,
+                selector_context_id: "bcdefabc-defa-4bcd-8efa-bcdefabcdefa"
+                    .to_owned()
+                    .try_into()
+                    .expect("GUID"),
+                selector_context_id_offset: 317,
+                occurrence_reference: 1_001,
+                occurrence_reference_offset: 402,
+            },
             external_object_reference: 2_001,
             external_object_reference_offset: 417,
-            external_segment: 7,
-            external_segment_offset: 426,
-            external_asset_id: "abcdefab-cdef-4abc-8def-abcdefabcdef"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            external_asset_id_offset: 434,
-            external_link_name: "component-link".into(),
-            external_link_name_offset: 511,
-            external_version: None,
+            document: DesignExternalDocument {
+                external_segment: 7,
+                external_segment_offset: 426,
+                external_asset_id: "abcdefab-cdef-4abc-8def-abcdefabcdef"
+                    .to_owned()
+                    .try_into()
+                    .expect("GUID"),
+                external_asset_id_offset: 434,
+                external_link_name: "component-link".into(),
+                external_link_name_offset: 511,
+                external_version: None,
+            },
             role_record_index: 18,
             role_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "298".to_owned(),
@@ -2368,7 +2417,8 @@ mod tests {
             crate::test_support::loss_codes(&independent.losses),
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
-        let validation = cadmpeg_ir::validate_neutral(&cadmpeg_ir::CadIr::empty()).unwrap();
+        let validation =
+            cadmpeg_check::validate::validate_neutral(&cadmpeg_ir::CadIr::empty()).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
 
         reference.id = "f3d:xref:reference#1".to_owned();
@@ -3226,21 +3276,24 @@ mod tests {
     fn axial_connector_identity_excludes_axis_specific_occurrence_references() {
         let first = selector();
         let mut second = first.clone();
-        second.occurrence_reference += 1;
-        second.occurrence_reference_offset += 100;
-        second.selector_asset_id = second
+        second.selector.occurrence_reference += 1;
+        second.selector.occurrence_reference_offset += 100;
+        second.selector.selector_asset_id = second
+            .selector
             .selector_asset_id
             .as_str()
             .to_ascii_uppercase()
             .try_into()
             .expect("GUID");
-        second.selector_context_id = second
+        second.selector.selector_context_id = second
+            .selector
             .selector_context_id
             .as_str()
             .to_ascii_uppercase()
             .try_into()
             .expect("GUID");
-        second.external_asset_id = second
+        second.document.external_asset_id = second
+            .document
             .external_asset_id
             .as_str()
             .to_ascii_uppercase()

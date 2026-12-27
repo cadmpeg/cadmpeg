@@ -7,21 +7,30 @@ use crate::schema::{attribute, token, Issues};
 use crate::stage::{Prim, Stage};
 
 const BINDING: &str = "material:binding";
+pub(crate) const PREVIEW_SURFACE: &str = "UsdPreviewSurface";
+pub(crate) const OPEN_PBR_SURFACE: &str = "ND_open_pbr_surface_surfaceshader";
 /// The surface shaders whose inputs the model reads, by `info:id`
 /// (spec §15.3, §15.4).
 pub(crate) const SURFACE_IDS: &[&str] = &[
-    "UsdPreviewSurface",
-    "ND_UsdPreviewSurface_surfaceshader",
-    "ND_open_pbr_surface_surfaceshader",
+    PREVIEW_SURFACE,
+    OPEN_PBR_SURFACE,
     "ND_standard_surface_surfaceshader",
     "ND_standard_surface_surfaceshader_100",
+    "ND_UsdPreviewSurface_surfaceshader",
+];
+/// The `MaterialX` surface shaders whose inputs the model reads.
+pub(crate) const MATERIALX_SURFACES: &[&str] = &[
+    OPEN_PBR_SURFACE,
+    "ND_standard_surface_surfaceshader",
+    "ND_standard_surface_surfaceshader_100",
+    "ND_UsdPreviewSurface_surfaceshader",
 ];
 /// The MDL materials whose inputs the model reads, by subidentifier
 /// (spec §15.5).
 pub(crate) const MDL_SURFACES: &[&str] = &["OmniPBR", "OmniPBR_ClearCoat"];
 /// Inputs that mark another MDL material as one with the `OmniPBR`
 /// parameters, such as a preset of an MDL material library (spec §15.5).
-const OMNI_PBR_INPUTS: &[&str] = &[
+pub(crate) const OMNI_PBR_INPUTS: &[&str] = &[
     "diffuse_color_constant",
     "diffuse_tint",
     "diffuse_texture",
@@ -34,7 +43,49 @@ const SURFACE_OUTPUTS: &[&str] = &[
     "outputs:mdl:surface",
 ];
 // resource-cap: MAX_CONNECTION_HOPS = 4
-const MAX_CONNECTION_HOPS: usize = 16;
+pub(super) const MAX_CONNECTION_HOPS: usize = 16;
+
+/// Where the connections of a property end (spec §6.2.2).
+pub(super) enum Source<'s, 'l> {
+    /// A property with no connection.
+    Property(&'s Prim<'l>, String),
+    /// An output of a `Shader` prim, and the property that connects to it.
+    Output {
+        shader: &'s Prim<'l>,
+        output: String,
+        input: (&'s Prim<'l>, String),
+    },
+    /// A connection names no property of the stage.
+    Missing,
+    /// The connections do not end within [`MAX_CONNECTION_HOPS`].
+    Endless,
+}
+
+pub(super) fn source<'s, 'l>(
+    stage: &'s Stage<'l>,
+    prim: &'s Prim<'l>,
+    name: &str,
+) -> Source<'s, 'l> {
+    let (mut owner, mut property) = (prim, name.to_owned());
+    for _ in 0..MAX_CONNECTION_HOPS {
+        let Some(target) = owner.connections(&property).into_iter().next() else {
+            return Source::Property(owner, property);
+        };
+        let Some((next, next_property)) = stage.find_property(&target) else {
+            return Source::Missing;
+        };
+        let next_property = next_property.to_owned();
+        if next_property.starts_with("outputs:") && next.type_name() == Some("Shader") {
+            return Source::Output {
+                shader: next,
+                output: next_property,
+                input: (owner, property),
+            };
+        }
+        (owner, property) = (next, next_property);
+    }
+    Source::Endless
+}
 
 pub(crate) fn family(shader: &str) -> Option<usize> {
     match shader {
@@ -201,11 +252,11 @@ pub(crate) fn material(stage: &Stage<'_>, path: &str, issues: &mut Issues) -> Bo
     };
     let mut found: Vec<(&Prim<'_>, Identified)> = Vec::new();
     for output in SURFACE_OUTPUTS {
-        let Some(source) = material.connections(output).into_iter().next() else {
-            continue;
-        };
-        let Some((shader, _)) = stage.find_property(&source) else {
-            continue;
+        let shader = match source(stage, material, output) {
+            Source::Output { shader, .. } => shader,
+            // A shader prim that states no type.
+            Source::Property(owner, _) if owner.path != material.path => owner,
+            _ => continue,
         };
         if let Some(identified) = shader_id(shader, issues) {
             if !found.iter().any(|(_, known)| known.id == identified.id) {
@@ -371,24 +422,17 @@ fn input_value(
         }
         Some(numbers)
     };
-    let mut current = (prim, name.to_owned());
-    for _ in 0..MAX_CONNECTION_HOPS {
-        let (owner, property) = (current.0, current.1.clone());
-        let Some(source) = owner.connections(&property).into_iter().next() else {
-            return match numeric(owner, &property, issues) {
-                Some(value) => InputValue::Constant(value),
-                None => InputValue::None,
-            };
-        };
-        let Some((next, next_property)) = stage.find_property(&source) else {
-            return InputValue::None;
-        };
-        if next_property.starts_with("outputs:") && next.type_name() == Some("Shader") {
-            return InputValue::Connected(numeric(owner, &property, issues));
+    match source(stage, prim, name) {
+        Source::Property(owner, property) => {
+            numeric(owner, &property, issues).map_or(InputValue::None, InputValue::Constant)
         }
-        current = (next, next_property.to_owned());
+        Source::Output {
+            input: (owner, property),
+            ..
+        } => InputValue::Connected(numeric(owner, &property, issues)),
+        Source::Missing => InputValue::None,
+        Source::Endless => InputValue::Connected(None),
     }
-    InputValue::Connected(None)
 }
 
 #[cfg(test)]

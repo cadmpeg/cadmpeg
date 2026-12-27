@@ -244,7 +244,9 @@ A body-details rollback index that the decoder cannot read charges
 `record.malformed`; features that need rollback topology keep the final STEP
 geometry. The decoder samples `LINE`, `CIRCLE` and `ELLIPSE` edges. A line takes its
 stored direction as the tangent. A circle takes the tangent from its axis and
-the edge midpoint. An ellipse needs `origin`, `normal`, `majorAxis`,
+the edge midpoint, oriented along the stored edge traversal (`startPoint`,
+`midPoint`, `endPoint` for an open arc, or `geometry.startVector` when present
+for a closed circle). An ellipse needs `origin`, `normal`, `majorAxis`,
 `majorRadius` and `minorRadius`, with positive radii. In the frame of
 `majorAxis` and `normal × majorAxis`, the tangent at the midpoint `(x, y)` is
 `-a·y/b` along the major axis plus `b·x/a` along the other axis, times the
@@ -1714,6 +1716,13 @@ decoder does not map a single id to a face.
 
 A revolve axis can be any solved sketch line, including a line a sketch mirror
 produced; a construction flag is not required.
+
+A revolve ends at `angle` from the profile. With `hasStartBound` and a `BLIND`
+`startBound`, it starts at `angleBack`. The decoder measures both angles in the
+direction of the turn, as the public `opRevolve` documentation does for its two
+angles. A start at or past the end lies one turn earlier: `angle` 90 degrees with
+`angleBack` 330 degrees turns 120 degrees. The reading charges
+`history.parameter-not-projected` (ONSHAPE-4441).
 
 ### Captured variable tables and references
 

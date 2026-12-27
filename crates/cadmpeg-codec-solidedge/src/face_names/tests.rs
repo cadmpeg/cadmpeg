@@ -212,16 +212,11 @@ fn bare_ir(faces: &[u32], features: Vec<Feature>, rollback: Rollback) -> CadIr {
 
 fn native_bytes_pick(bytes: Vec<u8>) -> Picked {
     Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("solidedge"),
             value: NativeNameValue::Bytes(Base64Bytes(bytes)),
         }),
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 
@@ -721,18 +716,13 @@ fn rule_seed_edge_monikers_resolve_to_bounded_names_and_keep_resolved_witnesses(
         names.extend(read_partition(&records, stream, true));
     }
     let witness_pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
-        native: None,
-        domain: None,
         witness: Some(cadmpeg_ir::design::selection::Witness {
             point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 1.0, 2.0, 3.0,
             )),
             ..cadmpeg_ir::design::selection::Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     let fillet = feature(
         201,

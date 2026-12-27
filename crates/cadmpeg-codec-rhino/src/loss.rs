@@ -195,6 +195,7 @@ pub(crate) enum RhinoLossCode {
     DimensionDetailReferenceUnresolved,
     ReferenceMemberUnresolved,
     ReferenceMemberAmbiguous,
+    ReferenceAnnotationNotPlaced,
     HistoryGeometryNotTransferred,
     MeshVertexPrecisionReduced,
     MeshNormalPrecisionReduced,
@@ -284,6 +285,7 @@ impl RhinoLossCode {
             Self::ReferenceNativeValuesNotStated => "reference.native-values-not-stated",
             Self::ReferenceMemberUnresolved => "reference.member-unresolved",
             Self::ReferenceMemberAmbiguous => "reference.member-ambiguous",
+            Self::ReferenceAnnotationNotPlaced => "reference.annotation-not-placed",
             Self::HistoryGeometryNotTransferred => "history.geometry-not-transferred",
             Self::MeshVertexPrecisionReduced => "mesh.vertex-precision-reduced",
             Self::WriterSupportGeometryWithheld => "writer.support-geometry-withheld",
@@ -353,7 +355,9 @@ impl RhinoLossCode {
             Self::BrepMeshCacheDegraded => LossTaxonomy::RecordNotTyped,
             Self::DuplicateRecordResolved => LossTaxonomy::DecodeDiagnostic,
             Self::HistoryEmbeddedGeometryDropped => LossTaxonomy::GeometryNotTransferred,
-            Self::DimensionOverrideDropped => LossTaxonomy::PmiOmitted,
+            Self::DimensionOverrideDropped | Self::ReferenceAnnotationNotPlaced => {
+                LossTaxonomy::PmiOmitted
+            }
             Self::HistoryDependencyDropped => LossTaxonomy::ReferenceGraphNotClosed,
             Self::ObjectRecordCensus => LossTaxonomy::ObjectRecordsUntransferred,
             Self::ObjectFamilyNotTransferred => LossTaxonomy::UnsupportedObjectFamily,
@@ -530,6 +534,7 @@ mod tests {
                 "dimension.detail-reference-unresolved",
                 "reference.member-unresolved",
                 "reference.member-ambiguous",
+                "reference.annotation-not-placed",
                 "history.geometry-not-transferred",
                 "mesh.vertex-precision-reduced",
                 "mesh.normal-precision-reduced",
