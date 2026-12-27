@@ -13,12 +13,10 @@ use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVert
 use cadmpeg_ir::math::Point3;
 
 use super::linked;
+use crate::records::node_type::{POINT_VALUES, POLYLINE, POLYLINE_DATA};
 use crate::records::primary::Node;
 use crate::records::PrimaryRecords;
 
-const POLYLINE: u16 = 200;
-const POLYLINE_DATA: u16 = 185;
-const POINT_VALUES: u16 = 85;
 const MILLIMETRES_PER_METRE: f64 = 1000.0;
 const MINIMUM_POSITIONS: usize = 2;
 

@@ -138,14 +138,22 @@ pub enum DimensionSchema<T, P> {
 impl<T: JsonSchema, P: JsonSchema> JsonSchema for Dimension<T, P> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let value = T::schema_name();
-        let quantity = match value.as_ref() {
-            "boolean" => "Boolean",
-            "int64" => "Integer",
-            "uint32" => "Count",
-            "NonBlankString" => "Text",
-            other => other,
-        };
-        format!("Dimension_{quantity}_{}", P::schema_name()).into()
+        let parameter = P::schema_name();
+        crate::schema_name_mapped(
+            "Dimension",
+            &[
+                (
+                    value.as_ref(),
+                    &[
+                        ("boolean", "Boolean"),
+                        ("int64", "Integer"),
+                        ("uint32", "Count"),
+                        ("NonBlankString", "Text"),
+                    ],
+                ),
+                (parameter.as_ref(), &[]),
+            ],
+        )
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
