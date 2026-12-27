@@ -7,23 +7,25 @@
 //! uses of every shared edge, and of every pair of coincident unshared
 //! edges, run opposite ways. It then turns each component with few open
 //! edges outward by a vote of its extreme points along the six axis
-//! directions. The winding
-//! of a face's outer loop in its pcurve domain relates the loop direction to
-//! the domain normal.
+//! directions, and a component inside the material of another one inward. The
+//! winding of a face's outer loop in its pcurve domain relates the loop
+//! direction to the domain normal.
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{add, cross, distance, dot, norm, scale, sub};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::shell_volume::turn_about;
 use cadmpeg_ir::topology::Sense;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 
-use super::eval::{distance, dot, norm, scale, sub, NEAREST_POINT_WORK};
-use super::model::{CurveGeometry, ExactModel, Vec2, Vec3};
+use super::eval::NEAREST_POINT_WORK;
+use super::model::{CurveGeometry, ExactModel, Face, Vec2, Vec3};
 use super::resolve::{
     band_winding, closure_gap, coedge_geometry, domain_periods, domain_point, edges_along,
     encloses, face_regions, face_slot, loop_polygon, pcurve_directions, signed_area,
@@ -35,6 +37,9 @@ const VERTEX_JOIN_TOLERANCE: f64 = 1.0e-3;
 const NORMAL_STEP: f64 = 1.0e-6;
 const INTERIOR_SAMPLES: usize = 6;
 const COLLAPSE_SAMPLES: usize = 8;
+/// Cells of a face region along each domain axis for the enclosure test.
+const ENCLOSURE_CELLS: usize = 24;
+const INSIDE_TURN: f64 = 0.5;
 const OPEN_CLASS_DIVISOR: usize = 4;
 const SIDE_DECISION: f64 = 0.1;
 const PARTIAL_WINDING_FLOOR: f64 = 1.0e-6;
@@ -88,7 +93,7 @@ pub(crate) struct Topology {
     pub(crate) vertices: Vec<Vec3>,
     pub(crate) unplaced: BTreeSet<usize>,
     pub(crate) vertex_spread: Vec<f64>,
-    pub(crate) free_slots: std::collections::BTreeMap<(usize, usize), usize>,
+    pub(crate) free_slots: BTreeMap<(usize, usize), usize>,
     pub(crate) singular_edges: BTreeSet<usize>,
     pub(crate) split_junctions: usize,
     pub(crate) side_conflicts: usize,
@@ -96,7 +101,12 @@ pub(crate) struct Topology {
     /// Coincident partner of each single-use edge that one model edge stores
     /// once per use (§8.20): the edge with the smaller index that the class
     /// is written as, and whether both edges run the same way.
-    pub(crate) partners: std::collections::BTreeMap<usize, (usize, bool)>,
+    pub(crate) partners: BTreeMap<usize, (usize, bool)>,
+    /// Paired edges that also coincide with another edge.
+    pub(crate) contested_partners: usize,
+    /// Each face of a closed shell that lies inside the material of another
+    /// closed shell, with one face of that shell (§8.20).
+    pub(crate) voids: BTreeMap<usize, usize>,
 }
 
 impl Topology {
@@ -139,7 +149,7 @@ pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, Codec
         .map(|face| face_topology(model, face, &budget))
         .collect();
     let regions_exhausted = faces.iter().filter(|face| face.nesting_exhausted).count();
-    let mut free_slots = std::collections::BTreeMap::new();
+    let mut free_slots = BTreeMap::new();
     let slot_overflow = || CodecError::malformed("exact stream has too many coedge ends");
     let mut next_slot = model.edges.len().checked_mul(2).ok_or_else(slot_overflow)?;
     for (face, record) in faces.iter().zip(&model.faces) {
@@ -175,12 +185,12 @@ pub(crate) fn resolve(model: &ExactModel, work: usize) -> Result<Topology, Codec
         split_junctions: 0,
         side_conflicts: 0,
         work_exhausted: regions_exhausted,
-        partners: std::collections::BTreeMap::new(),
+        partners: BTreeMap::new(),
+        contested_partners: 0,
+        voids: BTreeMap::new(),
     };
-    let (side_conflicts, partners) = orient(model, &mut faces, &topology.singular_edges, &budget);
-    topology.side_conflicts = side_conflicts;
+    orient(model, &mut faces, &mut topology, &budget);
     topology.work_exhausted += usize::from(budget.exhausted());
-    topology.partners = partners;
     topology.faces = faces;
     join_vertices(model, &mut topology, next_slot);
     Ok(topology)
@@ -330,8 +340,7 @@ fn partial_winding(
 }
 
 fn settle_curveless_edges(model: &ExactModel, faces: &mut [FaceTopology]) {
-    let mut settled: std::collections::BTreeMap<usize, [Vec3; 2]> =
-        std::collections::BTreeMap::new();
+    let mut settled: BTreeMap<usize, [Vec3; 2]> = BTreeMap::new();
     for topology in faces.iter_mut().flat_map(|face| face.loops.iter_mut()) {
         let Some(record) = model.loops.get(topology.index) else {
             continue;
@@ -383,7 +392,7 @@ fn edge_uses(model: &ExactModel, faces: &[FaceTopology]) -> Vec<Vec<(usize, bool
 
 fn class_uses(
     uses: &[Vec<(usize, bool)>],
-    partners: &std::collections::BTreeMap<usize, (usize, bool)>,
+    partners: &BTreeMap<usize, (usize, bool)>,
 ) -> Vec<Vec<(usize, bool)>> {
     let mut classes = uses.to_vec();
     for (edge, (class, same)) in partners {
@@ -451,14 +460,15 @@ fn coincidence_gap(
 /// each lie on the other. Pairs are taken in order
 /// of their largest sample distance, so an edge pairs with the nearest of
 /// several coincident edges. The value is the partner with the smaller index
-/// and whether both edges run the same way. The candidate tests are charged
+/// and whether both edges run the same way. The count is that of the paired
+/// edges that coincide with a further edge. The candidate tests are charged
 /// to `budget`; the search stops when it runs out.
 fn coincident_partners(
     model: &ExactModel,
     uses: &[Vec<(usize, bool)>],
     singular: &BTreeSet<usize>,
     budget: &WorkBudget,
-) -> std::collections::BTreeMap<usize, (usize, bool)> {
+) -> (BTreeMap<usize, (usize, bool)>, usize) {
     let mut shapes = Vec::new();
     for (edge, list) in uses.iter().enumerate() {
         let geometry = &model.edges[edge].geometry;
@@ -531,8 +541,13 @@ fn coincident_partners(
         }
     }
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    let rivals = cadmpeg_core::decode::repeated_keys(
+        candidates
+            .iter()
+            .flat_map(|(_, edge, other, _)| [*edge, *other]),
+    );
     let mut paired = BTreeSet::new();
-    let mut partners = std::collections::BTreeMap::new();
+    let mut partners = BTreeMap::new();
     for (_, edge, other, same) in candidates {
         if paired.contains(&edge) || paired.contains(&other) {
             continue;
@@ -541,15 +556,17 @@ fn coincident_partners(
         paired.insert(other);
         partners.insert(other, (edge, same));
     }
-    partners
+    let contested = paired.intersection(&rivals).count();
+    (partners, contested)
 }
 
 fn orient(
     model: &ExactModel,
     faces: &mut [FaceTopology],
-    singular: &BTreeSet<usize>,
+    topology: &mut Topology,
     budget: &WorkBudget,
-) -> (usize, std::collections::BTreeMap<usize, (usize, bool)>) {
+) {
+    let singular = &topology.singular_edges;
     let uses = edge_uses(model, faces);
     let shared = uses.iter().filter_map(|list| match list.as_slice() {
         [(a, along_a), (b, along_b)] => Some((*a, *b, along_a == along_b)),
@@ -557,7 +574,7 @@ fn orient(
     });
     let stated: Vec<Option<bool>> = faces.iter().map(|face| Some(face.reversed)).collect();
     let components = disjoint_set::flips(&stated, shared);
-    let partners = coincident_partners(model, &uses, singular, budget);
+    let (partners, contested) = coincident_partners(model, &uses, singular, budget);
     let linked = partners.iter().filter_map(|(edge, (class, same))| {
         let ([(a, along_a)], [(b, along_b)]) = (uses[*class].as_slice(), uses[*edge].as_slice())
         else {
@@ -594,6 +611,19 @@ fn orient(
             }
         }
     }
+    let edgeless = |face: &usize| {
+        let mut loops = faces[*face].loops.iter();
+        loops.any(|it| {
+            let mut coedges = model.loops[it.index].coedges.iter();
+            coedges.any(|coedge| coedge.edge.is_none())
+        })
+    };
+    let closed: Vec<bool> = members
+        .iter()
+        .zip(&open_classes)
+        .map(|(group_faces, open)| *open == 0 && !group_faces.iter().any(edgeless))
+        .collect();
+    let mut enclosing = Vec::new();
     for (group, group_faces) in members.iter().enumerate() {
         let encloses = closed_classes[group] > 0
             && open_classes[group]
@@ -602,17 +632,213 @@ fn orient(
         if !encloses {
             continue;
         }
-        if let Some(outward) = outward(model, faces, group_faces) {
+        let samples = shell_samples(model, faces, group_faces);
+        if let Some(outward) = outward(model, faces, &samples) {
             for face in group_faces {
                 if !outward {
                     faces[*face].reversed = !faces[*face].reversed;
                 }
                 faces[*face].side_derived = faces[*face].winding_source == WindingSource::Loops;
             }
+            if closed[group] {
+                enclosing.extend(Extent::of(&samples).map(|extent| (group_faces, extent)));
+            }
         }
     }
-    let conflicts = components.conflicts.len();
-    (conflicts, partners)
+    topology.side_conflicts = components.conflicts.len();
+    topology.partners = partners;
+    topology.contested_partners = contested;
+    let nesting = shell_nesting(model, faces, &enclosing, budget);
+    for (inner, (group_faces, _)) in enclosing.iter().enumerate() {
+        let Some(exterior) = nesting
+            .parent(inner)
+            .filter(|_| !nesting.around(inner).len().is_multiple_of(2))
+        else {
+            continue;
+        };
+        for face in *group_faces {
+            faces[*face].reversed = !faces[*face].reversed;
+            topology.voids.insert(*face, enclosing[exterior].0[0]);
+        }
+    }
+}
+
+struct Extent {
+    low: Vec3,
+    high: Vec3,
+    /// The sample of the shell nearest to the middle of its extent.
+    inmost: Vec3,
+}
+
+impl Extent {
+    fn of(samples: &[FaceSample]) -> Option<Self> {
+        let first = samples.first()?.point;
+        let (low, high) = samples.iter().fold((first, first), |(low, high), sample| {
+            (
+                std::array::from_fn(|axis| low[axis].min(sample.point[axis])),
+                std::array::from_fn(|axis| high[axis].max(sample.point[axis])),
+            )
+        });
+        let middle = middle(low, high);
+        let inmost = samples
+            .iter()
+            .map(|sample| sample.point)
+            .min_by(|a, b| distance(*a, middle).total_cmp(&distance(*b, middle)))?;
+        Some(Self { low, high, inmost })
+    }
+
+    fn holds(&self, point: Vec3) -> bool {
+        (0..3).all(|axis| self.low[axis] <= point[axis] && point[axis] <= self.high[axis])
+    }
+}
+
+fn middle<const N: usize>(low: [f64; N], high: [f64; N]) -> [f64; N] {
+    std::array::from_fn(|axis| f64::midpoint(low[axis], high[axis]))
+}
+
+/// Which closed shells lie inside which others (§8.20). When `budget` runs
+/// out, the shells that are not yet tested hold none.
+fn shell_nesting(
+    model: &ExactModel,
+    faces: &[FaceTopology],
+    shells: &[(&Vec<usize>, Extent)],
+    budget: &WorkBudget,
+) -> Nesting {
+    let held: Vec<BTreeSet<usize>> = shells
+        .iter()
+        .enumerate()
+        .map(|(outer, (group_faces, extent))| {
+            let mut near: Vec<(usize, Vec3, f64)> = shells
+                .iter()
+                .enumerate()
+                .filter(|(inner, (_, other))| {
+                    *inner != outer && extent.holds(middle(other.low, other.high))
+                })
+                .map(|(inner, (_, other))| (inner, other.inmost, 0.0))
+                .collect();
+            let work = ENCLOSURE_CELLS * ENCLOSURE_CELLS * (1 + near.len());
+            for face in *group_faces {
+                if near.is_empty() || !budget.charge_by(work) {
+                    return BTreeSet::new();
+                }
+                add_face_turns(&model.faces[*face], &faces[*face], &mut near);
+            }
+            near.into_iter()
+                .filter(|(_, _, turns)| *turns > INSIDE_TURN)
+                .map(|(inner, _, _)| inner)
+                .collect()
+        })
+        .collect();
+    Nesting::new(shells.len(), |outer, inner| held[outer].contains(&inner))
+}
+
+/// Adds the turns of the cells of one face about each point of `near`. A cell
+/// counts when its middle lies in a region of the face.
+fn add_face_turns(record: &Face, face: &FaceTopology, near: &mut [(usize, Vec3, f64)]) {
+    let Some(slot) = face.slot else {
+        return;
+    };
+    let side = face.side();
+    let classified: Vec<&RegionLoops> = face.classified_regions().collect();
+    let fields: Vec<(Option<&RegionLoops>, [Vec2; 2])> = if classified.is_empty() {
+        let polygons = face.loops.iter().filter_map(|loop_| loop_.polygon.as_ref());
+        domain_box(polygons)
+            .map(|field| (None, field))
+            .into_iter()
+            .collect()
+    } else {
+        classified
+            .into_iter()
+            .filter_map(|region| Some((Some(region), domain_box(face.outer_polygon(region))?)))
+            .collect()
+    };
+    for (region, field) in fields {
+        let row = |line: usize| -> Vec<Option<Vec3>> {
+            (0..=ENCLOSURE_CELLS)
+                .map(|column| {
+                    domain_point(
+                        record,
+                        slot,
+                        grid_point(field, [column, line], ENCLOSURE_CELLS),
+                    )
+                })
+                .collect()
+        };
+        let mut below = row(0);
+        for line in 0..ENCLOSURE_CELLS {
+            let above = row(line + 1);
+            for column in 0..ENCLOSURE_CELLS {
+                let centre = middle(
+                    grid_point(field, [column, line], ENCLOSURE_CELLS),
+                    grid_point(field, [column + 1, line + 1], ENCLOSURE_CELLS),
+                );
+                let (Some(a), Some(b), Some(c), Some(d)) = (
+                    below[column],
+                    below[column + 1],
+                    above[column + 1],
+                    above[column],
+                ) else {
+                    continue;
+                };
+                if region.is_some_and(|region| !face.region_holds(region, centre)) {
+                    continue;
+                }
+                for (_, point, turns) in near.iter_mut() {
+                    for triangle in [[a, b, c], [a, c, d]] {
+                        *turns += side * turn_about(triangle.map(Point3::from), (*point).into());
+                    }
+                }
+            }
+            below = above;
+        }
+    }
+}
+
+fn grid_point([low, high]: [Vec2; 2], at: [usize; 2], cells: usize) -> Vec2 {
+    std::array::from_fn(|axis| {
+        let fraction = cadmpeg_core::convert::f64_from_index(at[axis]).unwrap_or(0.0)
+            / cadmpeg_core::convert::f64_from_index(cells).unwrap_or(1.0);
+        low[axis] + (high[axis] - low[axis]) * fraction
+    })
+}
+
+fn domain_box<'a>(polygons: impl IntoIterator<Item = &'a LoopPolygon>) -> Option<[Vec2; 2]> {
+    let mut points = polygons.into_iter().flat_map(|polygon| &polygon.points);
+    let first = *points.next()?;
+    Some(points.fold([first, first], |[low, high], point| {
+        [
+            [low[0].min(point[0]), low[1].min(point[1])],
+            [high[0].max(point[0]), high[1].max(point[1])],
+        ]
+    }))
+}
+
+impl FaceTopology {
+    /// The sign of the outward normal against the domain normal.
+    fn side(&self) -> f64 {
+        if self.reversed {
+            -self.winding
+        } else {
+            self.winding
+        }
+    }
+
+    fn classified_regions(&self) -> impl Iterator<Item = &RegionLoops> {
+        self.regions.iter().filter(|region| region.classified)
+    }
+
+    fn outer_polygon(&self, region: &RegionLoops) -> Option<&LoopPolygon> {
+        self.loops.get(*region.loops.first()?)?.polygon.as_ref()
+    }
+
+    fn region_holds(&self, region: &RegionLoops, point: Vec2) -> bool {
+        region.loops.iter().enumerate().all(|(rank, position)| {
+            self.loops
+                .get(*position)
+                .and_then(|loop_| loop_.polygon.as_ref())
+                .is_none_or(|polygon| encloses(&polygon.points, point, self.periods) == (rank == 0))
+        })
+    }
 }
 
 pub(crate) fn domain_normal(
@@ -644,51 +870,43 @@ fn face_samples(face: &FaceTopology) -> Vec<Vec2> {
             samples.extend(polygon.points.iter().copied());
         }
     }
-    for region in face.regions.iter().filter(|region| region.classified) {
-        let Some(outer) = region
-            .loops
-            .first()
-            .and_then(|position| face.loops.get(*position)?.polygon.as_ref())
-        else {
+    for region in face.classified_regions() {
+        let Some(field) = domain_box(face.outer_polygon(region)) else {
             continue;
         };
-        let Some(first) = outer.points.first() else {
-            continue;
-        };
-        let [low, high] = outer
-            .points
-            .iter()
-            .fold([*first, *first], |[low, high], point| {
-                [
-                    [low[0].min(point[0]), low[1].min(point[1])],
-                    [high[0].max(point[0]), high[1].max(point[1])],
-                ]
-            });
         for i in 1..INTERIOR_SAMPLES {
             for j in 1..INTERIOR_SAMPLES {
-                let fraction = |k: usize| {
-                    cadmpeg_core::convert::f64_from_index(k).unwrap_or(0.0)
-                        / cadmpeg_core::convert::f64_from_index(INTERIOR_SAMPLES).unwrap_or(1.0)
-                };
-                let point = [
-                    low[0] + (high[0] - low[0]) * fraction(i),
-                    low[1] + (high[1] - low[1]) * fraction(j),
-                ];
-                let inside = region.loops.iter().enumerate().all(|(rank, position)| {
-                    let Some(polygon) = face
-                        .loops
-                        .get(*position)
-                        .and_then(|loop_| loop_.polygon.as_ref())
-                    else {
-                        return true;
-                    };
-                    encloses(&polygon.points, point, face.periods) == (rank == 0)
-                });
-                if inside {
+                let point = grid_point(field, [i, j], INTERIOR_SAMPLES);
+                if face.region_holds(region, point) {
                     samples.push(point);
                 }
             }
         }
+    }
+    samples
+}
+
+struct FaceSample {
+    face: usize,
+    slot: PcurveSlot,
+    uv: Vec2,
+    point: Vec3,
+}
+
+fn shell_samples(model: &ExactModel, faces: &[FaceTopology], shell: &[usize]) -> Vec<FaceSample> {
+    let mut samples = Vec::new();
+    for &face in shell {
+        let Some(slot) = faces[face].slot else {
+            continue;
+        };
+        samples.extend(face_samples(&faces[face]).into_iter().filter_map(|uv| {
+            Some(FaceSample {
+                face,
+                slot,
+                uv,
+                point: domain_point(&model.faces[face], slot, uv)?,
+            })
+        }));
     }
     samples
 }
@@ -702,8 +920,8 @@ const SIDE_DIRECTIONS: [Vec3; 6] = [
     [0.0, 0.0, -1.0],
 ];
 
-fn outward(model: &ExactModel, faces: &[FaceTopology], component: &[usize]) -> Option<bool> {
-    let votes = side_votes(model, faces, component);
+fn outward(model: &ExactModel, faces: &[FaceTopology], samples: &[FaceSample]) -> Option<bool> {
+    let votes = side_votes(model, faces, samples);
     let outward = votes.iter().filter(|vote| **vote == Some(true)).count();
     let inward = votes.iter().filter(|vote| **vote == Some(false)).count();
     match outward.cmp(&inward) {
@@ -716,37 +934,22 @@ fn outward(model: &ExactModel, faces: &[FaceTopology], component: &[usize]) -> O
 fn side_votes(
     model: &ExactModel,
     faces: &[FaceTopology],
-    component: &[usize],
+    samples: &[FaceSample],
 ) -> [Option<bool>; 6] {
-    let mut samples: Vec<(usize, PcurveSlot, Vec2, Vec3)> = Vec::new();
-    for face in component {
-        let topology = &faces[*face];
-        let Some(slot) = topology.slot else {
-            continue;
-        };
-        let record = &model.faces[*face];
-        for uv in face_samples(topology) {
-            if let Some(point) = domain_point(record, slot, uv) {
-                samples.push((*face, slot, uv, point));
-            }
-        }
-    }
     SIDE_DIRECTIONS.map(|direction| {
         let top = samples
             .iter()
-            .map(|(_, _, _, point)| dot(*point, direction))
+            .map(|sample| dot(sample.point, direction))
             .fold(f64::NEG_INFINITY, f64::max);
         let mut decision: Option<(f64, bool)> = None;
-        for (face, slot, uv, point) in &samples {
-            if top - dot(*point, direction) > ENDPOINT_TOLERANCE {
+        for sample in samples {
+            if top - dot(sample.point, direction) > ENDPOINT_TOLERANCE {
                 continue;
             }
-            let Some(normal) = domain_normal(model, *face, *slot, *uv) else {
+            let Some(normal) = domain_normal(model, sample.face, sample.slot, sample.uv) else {
                 continue;
             };
-            let topology = &faces[*face];
-            let side = if topology.reversed { -1.0 } else { 1.0 } * topology.winding;
-            let along = dot(scale(normal, side), direction);
+            let along = dot(scale(normal, faces[sample.face].side()), direction);
             if decision.is_none_or(|(magnitude, _)| along.abs() > magnitude) {
                 decision = Some((along.abs(), along > 0.0));
             }
@@ -769,7 +972,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
             points[2 * edge + 1] = Some(end);
         }
     }
-    let loops: std::collections::BTreeMap<usize, &LoopTopology> = topology
+    let loops: BTreeMap<usize, &LoopTopology> = topology
         .faces
         .iter()
         .flat_map(|face| face.loops.iter())
@@ -872,8 +1075,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
             .unwrap_or(1.0)
             .max(1.0);
         let mean = scale(
-            list.iter()
-                .fold([0.0; 3], |sum, point| super::eval::add(sum, *point)),
+            list.iter().fold([0.0; 3], |sum, point| add(sum, *point)),
             count.recip(),
         );
         spread.push(

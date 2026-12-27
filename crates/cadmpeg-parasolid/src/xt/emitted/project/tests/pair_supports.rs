@@ -39,12 +39,7 @@ fn add_blend(
     let surface = SurfaceId::mint(key(name)).unwrap();
     let spine = spine.map(|geometry| {
         let id = CurveId::mint(key(&format!("{name}-spine"))).unwrap();
-        brep.curves.push(Curve {
-            id: id.clone(),
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        });
+        brep.curves.push(Curve::new(id.clone(), geometry));
         id
     });
     let blend = BlendSurfacePayload::try_new(
@@ -67,14 +62,13 @@ fn add_blend(
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    brep.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    brep.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-    });
+    ));
     surface
 }
 

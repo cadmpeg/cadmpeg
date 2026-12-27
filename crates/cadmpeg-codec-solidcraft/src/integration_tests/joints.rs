@@ -159,6 +159,7 @@ fn the_offset_of_a_joint_is_that_of_its_second_frame_from_the_first() {
                 y: length(2.0),
                 z: length(10.0),
                 angle: Some(Dimension::Literal(Angle::new(0.5).unwrap())),
+                ..JointOffset::new()
             },
             "flip {flip}"
         );

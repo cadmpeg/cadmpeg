@@ -27,15 +27,17 @@ fn model() -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
     for (index, guid) in [FACE_GUID, OTHER_GUID].into_iter().enumerate() {
         ir.model.attributes.push(SourceAttribute {
-            id: format!("test:model:attribute#{index}")
-                .try_into()
-                .expect("identity"),
-            target: AttributeTarget::Face(ir.geometry.faces[index].id.clone()).into(),
-            name: "ATTRIB_CUSTOM-attrib".into(),
             values: vec![
                 Some(AttributeValue::String("NEUTRON_Material_attrib_def".into())),
                 Some(AttributeValue::String(guid.into())),
             ],
+            ..SourceAttribute::new(
+                format!("test:model:attribute#{index}")
+                    .try_into()
+                    .expect("identity"),
+                AttributeTarget::Face(ir.geometry.faces[index].id.clone()).into(),
+                "ATTRIB_CUSTOM-attrib".into(),
+            )
         });
     }
     for (index, token) in [VISUAL, REVISION].into_iter().enumerate() {

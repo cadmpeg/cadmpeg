@@ -4,6 +4,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, Relation as InputRelation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension as Value;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -24,16 +27,17 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};
 use super::super::tree::Plane;
-use super::{resolve, METRES_PER_MILLIMETRE};
+use super::resolve;
 use crate::design_v11::profile_check;
 use crate::records::SketchRelationKind;
-use crate::resolved_features::write_prepare::GENERATED_NAME;
+use crate::stored::IR_TO_NATIVE;
 
 /// Largest sine of the angle between a sketch normal and the normal of its
 /// default plane.
 const PLANE_NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 
-/// Largest departure of a sketch axis from an axis of its default plane, as
+/// Largest sine of the angle between a sketch axis and an axis of its default
+/// plane.
 const PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
 
 const PLANE_OFFSET_TOLERANCE_MM: f64 = 1.0e-6;
@@ -46,7 +50,10 @@ pub(super) struct Written<'a> {
     pub(super) closed: Option<Arrangement>,
     pub(super) constraints: Vec<&'a SketchConstraint<Planar>>,
     pub(super) dropped: Vec<(&'a SketchConstraint<Planar>, String)>,
-    pub(super) parameters: Vec<(&'a ParameterId, String)>,
+    /// The constraint and the parameter of each dimension of `sketch`.
+    pub(super) dimensions: Vec<(&'a SketchConstraint<Planar>, Option<&'a ParameterId>)>,
+    /// Whether the design attaches the sketch to more than its default plane.
+    pub(super) attached: bool,
 }
 
 pub(super) fn sketch<'a>(
@@ -79,7 +86,8 @@ pub(super) fn sketch<'a>(
         closed,
         constraints: Vec::new(),
         dropped: Vec::new(),
-        parameters: Vec::new(),
+        dimensions: Vec::new(),
+        attached: frame.attached,
     };
     let mut constraints = ir
         .design
@@ -92,9 +100,7 @@ pub(super) fn sketch<'a>(
         match rows(ir, constraint, &frame, &geometry) {
             Ok(Rows::Relations(relations)) => written.sketch.relations.extend(relations),
             Ok(Rows::Dimension(dimension, parameter)) => {
-                written
-                    .parameters
-                    .extend(parameter.map(|id| (id, dimension.name.clone())));
+                written.dimensions.push((constraint, parameter));
                 written.sketch.dimensions.push(dimension);
             }
             Err(reason) => {
@@ -110,8 +116,26 @@ pub(super) fn sketch<'a>(
     Ok(written)
 }
 
+/// Whether `placement` is attached to more than the default plane `plane`.
+fn is_attached(placement: &Construction<kinds::Frame>, plane: Plane) -> bool {
+    let lies_on_plane = |input: &ConstructionInput| {
+        let whole = input.role.as_ref().is_none_or(|role| {
+            role.subject == Subject::Whole && role.relation == InputRelation::Coincident
+        });
+        let entity = input.principal().map(|(entity, _)| entity);
+        whole && entity.and_then(Plane::of) == Some(plane)
+    };
+    !placement.after.is_empty()
+        || match placement.inputs.as_slice() {
+            [] => false,
+            [input] => !lies_on_plane(input),
+            _ => true,
+        }
+}
+
 struct Frame {
     plane: Plane,
+    attached: bool,
     flipped: bool,
     origin: Point3,
     x: Vector3,
@@ -135,6 +159,7 @@ impl Frame {
                 .ok_or_else(|| format!("sketch {} lies on no default plane", sketch.id))?;
         Ok(Self {
             plane,
+            attached: is_attached(placement, plane),
             flipped: sense == Sense::Reversed,
             origin,
             x: *frame.x_axis.as_raw(),
@@ -149,18 +174,15 @@ impl Frame {
             self.origin.z + point.u * self.x.z + point.v * self.y.z,
         );
         let [u, v, _] = self.plane.axes();
-        [
-            dot(model, u) * METRES_PER_MILLIMETRE,
-            dot(model, v) * METRES_PER_MILLIMETRE,
-        ]
+        [u, v].map(|axis| unsigned_zero(dot(model, axis) * IR_TO_NATIVE))
     }
 
     fn aligned(&self, axis: Vector3) -> Option<(bool, bool)> {
         let [u, v, _] = self.plane.axes();
         let (across, up) = (dot(axis, u), dot(axis, v));
-        if 1.0 - across.abs() <= PLANE_AXIS_TOLERANCE {
+        if up.abs() <= PLANE_AXIS_TOLERANCE {
             Some((true, across < 0.0))
-        } else if 1.0 - up.abs() <= PLANE_AXIS_TOLERANCE {
+        } else if across.abs() <= PLANE_AXIS_TOLERANCE {
             Some((false, up < 0.0))
         } else {
             None
@@ -197,7 +219,7 @@ impl<'a> Geometry<'a> {
             roles: BTreeMap::new(),
             positions: Vec::new(),
             moved: BTreeSet::new(),
-            tolerance: tolerance.get() * METRES_PER_MILLIMETRE,
+            tolerance: tolerance.get() * IR_TO_NATIVE,
         };
         let mut curves = Vec::new();
         for &entity in entities {
@@ -301,7 +323,7 @@ impl<'a> Geometry<'a> {
             PlanarCurve::Circle { center, radius } => {
                 let centre = self.point(id, CENTRE, frame.place(center.get()), 1)?;
                 let at = self.points[centre].at;
-                let radius = radius.get() * METRES_PER_MILLIMETRE;
+                let radius = radius.get() * IR_TO_NATIVE;
                 let (sin, cos) = CIRCLE_POINT_DEGREES.to_radians().portable_sin_cos();
                 let on = self.own_point([at[0] + radius * cos, at[1] + radius * sin], 1);
                 self.arcs.push(Curve::Circle { on, centre });
@@ -359,9 +381,14 @@ impl<'a> Geometry<'a> {
                 let out = |point: Point2| [point.u - centre.u, point.v - centre.v];
                 let [across, up] = out(place(start, from.get()));
                 let [to_across, to_up] = out(place(end, to.get()));
+                let radius = across.portable_hypot(up);
+                let apart = (radius - to_across.portable_hypot(to_up)).abs();
+                if apart * IR_TO_NATIVE > self.tolerance {
+                    return None;
+                }
                 PlanarCurve::Arc {
                     center: FinitePoint2::new(centre)?,
-                    radius: PositiveLength::new(across.portable_hypot(up))?,
+                    radius: PositiveLength::new(radius)?,
                     start: Angle::new(up.portable_atan2(across))?,
                     end: Angle::new(to_up.portable_atan2(to_across))?,
                 }
@@ -600,13 +627,18 @@ fn dimension<'a>(
     Ok(Rows::Dimension(
         Dimension {
             class,
-            name: GENERATED_NAME.fit(stated).text.to_owned(),
-            value: value * METRES_PER_MILLIMETRE,
+            name: stated.to_owned(),
+            value: unsigned_zero(value * IR_TO_NATIVE),
             code: kind.native_code(),
             operands,
         },
         parameter.map(|parameter| &parameter.id),
     ))
+}
+
+/// `value`, with `0` for the `-0` that a computation gives.
+fn unsigned_zero(value: f64) -> f64 {
+    value + 0.0
 }
 
 fn dot(vector: Vector3, axis: [f64; 3]) -> f64 {

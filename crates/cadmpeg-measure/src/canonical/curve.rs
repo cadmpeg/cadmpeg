@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use inversion::CurveInverter;
 
-use super::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset};
@@ -691,8 +691,8 @@ impl<'ir> CurveChart<'ir> {
             let (place, tangent) =
                 self.point_and_tangent_with_local(eval, at.get(), &mut last_span)?;
             Ok::<_, MeasureFailure>(FinitePoint3::new(place).map(|point| FootJet {
-                point,
                 partials: FiniteVector3::new(tangent).map(|tangent| [tangent]),
+                ..FootJet::new(point)
             }))
         })?;
         Ok(foot.map_or(t, |foot| foot.parameters[0].get()))

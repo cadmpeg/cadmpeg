@@ -229,12 +229,7 @@ impl<'a, 'ir> Owners<'a, 'ir> {
     /// a partial face, where no volume or closure is stated (§5.6, Unstated
     /// children).
     pub(crate) fn complete_body_shells(&self, body: &BodyId) -> Option<Vec<&'ir [ShellId]>> {
-        let children = self.index.child_lists();
-        children
-            .complete_body_regions(body)?
-            .iter()
-            .map(|region| children.complete_shells(region))
-            .collect()
+        self.index.child_lists().complete_body_shells(body)
     }
 
     pub(crate) fn curve_cache_fit(&self, curve: &Curve) -> Option<f64> {

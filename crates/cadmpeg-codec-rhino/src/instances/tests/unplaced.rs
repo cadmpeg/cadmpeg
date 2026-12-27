@@ -11,10 +11,11 @@ use super::support::{install_definitions, static_definition};
 use crate::chunks::ArchiveVersion;
 use crate::instances::DefinitionKind;
 use crate::loss::RhinoLossCode;
+use crate::test_support::test_archive::segment_curve_payload;
 use crate::test_support::test_dump::{
-    circle_payload, instance_reference_payload, mesh_payload, nurbs_curve_payload,
-    object_record_with_payload, point_payload, scan_with_objects, set_identity, transform,
-    ARC_CURVE_CLASS, INSTANCE_REFERENCE_CLASS, MESH_CLASS, NURBS_CURVE_CLASS, POINT_CLASS,
+    circle_payload, instance_reference_payload, mesh_payload, object_record_with_payload,
+    point_payload, scan_with_objects, set_identity, transform, ARC_CURVE_CLASS,
+    INSTANCE_REFERENCE_CLASS, MESH_CLASS, NURBS_CURVE_CLASS, POINT_CLASS,
 };
 use crate::wire::Uuid;
 
@@ -26,7 +27,7 @@ fn point() -> Vec<u8> {
 }
 
 fn line() -> Vec<u8> {
-    let payload = nurbs_curve_payload([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]);
+    let payload = segment_curve_payload(3, &[0.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
     object_record_with_payload(ARCHIVE, 4, NURBS_CURVE_CLASS, &payload)
 }
 

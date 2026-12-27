@@ -24,7 +24,6 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
             &cadmpeg_ir::examples::unit_cube().unwrap(),
             &crate::writer::emitter_profile(
                 cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-                0.001,
             ),
             description,
         )

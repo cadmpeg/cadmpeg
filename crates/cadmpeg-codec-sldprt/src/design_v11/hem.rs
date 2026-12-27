@@ -31,7 +31,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::edge_flange::length_of;
 use super::parameters::Entries;
-use super::sheet_metal::{native_position, note, one_rule, position, typed, MM_PER_M};
+use super::sheet_metal::{native_position, note, one_rule, position, typed};
 use super::sketch::selection;
 use super::tree::Timeline;
 use crate::brep::attrib::NativeIdentity;
@@ -39,6 +39,8 @@ use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 use crate::resolved_features::hems::{Edge, Fold, Hem, MadeFace};
 use crate::resolved_features::template_dimensions::same_length;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 /// The hem's parameter that states its length.
 const LENGTH_NAME: &str = "D7";
@@ -143,7 +145,7 @@ fn form<'h>(
     if (fold.angle - PI).abs() > HALF_TURN_TOLERANCE {
         return Err("its bend is no half turn");
     }
-    if !same_length(2.0 * fold.radius, gap_value / MM_PER_M) {
+    if !same_length(2.0 * fold.radius, gap_value / NATIVE_TO_IR) {
         return Err("the radius of its bend is not half its gap");
     }
     Ok((
@@ -164,12 +166,12 @@ fn edge_pick(
     histories: &[FeatureHistory],
 ) -> Option<OrderedSelection> {
     let maker = |face: &MadeFace| {
-        let mut records = histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter(|record| record.source_value() == Some(face.producer));
-        let record = records.next()?;
-        records.next().is_none().then_some(())?;
+        let record = sole(
+            histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .filter(|record| record.source_value() == Some(face.producer)),
+        )?;
         position(before, &record.id)
     };
     let [first, second] = &edge.faces;
@@ -200,10 +202,10 @@ fn side(
         .collect::<Vec<_>>();
     let mut inner = false;
     let mut outer = false;
-    let inner_radius = fold.radius * MM_PER_M;
+    let inner_radius = fold.radius * NATIVE_TO_IR;
     for (face, radius) in cylinders(brep, identities, fold.source) {
         if adjacent(brep, face, &beside) {
-            if same_length(radius / MM_PER_M, inner_radius / MM_PER_M) {
+            if same_length(radius / NATIVE_TO_IR, inner_radius / NATIVE_TO_IR) {
                 inner = true;
             } else if radius > inner_radius {
                 outer = true;
@@ -231,9 +233,7 @@ fn face_of(identities: &[NativeIdentity<FaceId>], face: MadeFace) -> Option<&Fac
         })
         .map(|identity| &identity.target)
         .collect::<HashSet<_>>();
-    let mut targets = targets.into_iter();
-    let only = targets.next()?;
-    targets.next().is_none().then_some(only)
+    sole(targets)
 }
 
 /// The cylindrical faces that the feature `source` made, with their radii in

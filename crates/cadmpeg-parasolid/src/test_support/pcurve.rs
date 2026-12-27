@@ -30,11 +30,7 @@ pub fn offset_line_pcurve_cube(offset: f64) -> Result<CadIr, FixtureError> {
         ),
         metadata: PcurveMetadata::default(),
     });
-    ir.geometry.coedges[0].pcurves = vec![PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![PcurveUse::new(id)];
     Ok(ir)
 }
 
@@ -65,11 +61,7 @@ pub fn edge_line_pcurves_cube(stated: bool) -> Result<CadIr, FixtureError> {
             PcurveUse::over(id, [0.0, 1.0], coedge.sense == Sense::Reversed)
                 .stated("a directed range")?
         } else {
-            PcurveUse {
-                pcurve: id,
-                isoparametric: None,
-                parameter_range: None,
-            }
+            PcurveUse::new(id)
         }];
     }
     Ok(ir)
@@ -100,11 +92,7 @@ pub fn diameter_circle_pcurve_cube() -> CadIr {
         ),
         metadata: PcurveMetadata::default(),
     });
-    ir.geometry.coedges[0].pcurves = vec![PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![PcurveUse::new(id)];
     ir
 }
 
@@ -158,11 +146,7 @@ pub fn polar_ray_pcurve_cube() -> Result<(CadIr, usize), FixtureError> {
         geometry: PcurveGeometry::PolarNurbs { nurbs },
         metadata: PcurveMetadata::default(),
     });
-    ir.geometry.coedges[index].pcurves = vec![PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[index].pcurves = vec![PcurveUse::new(id)];
     Ok((ir, index))
 }
 

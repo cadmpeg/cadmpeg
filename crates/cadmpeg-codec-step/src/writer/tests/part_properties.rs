@@ -112,13 +112,12 @@ fn a_bom_property_that_has_no_form_is_named() {
 
 fn material(key: &str, name: &str, density: Option<f64>) -> PhysicalMaterial {
     PhysicalMaterial {
-        id: PhysicalMaterialId::mint(format!("test:model:physical-material#{key}"))
-            .expect("identity"),
         name: Some(name.to_owned()),
         density: density.map(|density| PositiveReal::new(density).expect("a density")),
-        static_friction: None,
-        dynamic_friction: None,
-        restitution: None,
+        ..PhysicalMaterial::new(
+            PhysicalMaterialId::mint(format!("test:model:physical-material#{key}"))
+                .expect("identity"),
+        )
     }
 }
 
@@ -260,10 +259,12 @@ fn the_attributes_of_a_part_survive_a_second_write() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let definition = ir.model.product_definitions[0].id.clone();
     let attribute = |id: &str, name: &str, value: AttributeValue| SourceAttribute {
-        id: AttributeId::mint(id).expect("identity"),
-        target: AttributeTarget::ProductDefinition(definition.clone()).into(),
-        name: name.to_owned(),
         values: vec![Some(value)],
+        ..SourceAttribute::new(
+            AttributeId::mint(id).expect("identity"),
+            AttributeTarget::ProductDefinition(definition.clone()).into(),
+            name.to_owned(),
+        )
     };
     let written = [
         ("text", AttributeValue::String("A-1".into())),

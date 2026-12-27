@@ -277,6 +277,7 @@ pub(crate) enum InventorLossCode {
     /// refused.
     ProteinGuidAmbiguous,
     MaterialDistanceUnitUntyped,
+    MaterialTextureUnresolved,
     MaterialTransparencyInvalid,
     AppearanceFaceOverrideUnresolved,
     AppearanceAdditionalStyleNative,
@@ -672,6 +673,7 @@ impl InventorLossCode {
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
+            Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
@@ -1013,6 +1015,7 @@ impl InventorLossCode {
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
             | Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTextureUnresolved
             | Self::MaterialTransparencyInvalid
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
@@ -1303,6 +1306,7 @@ mod tests {
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",
                 "material.distance-unit-untyped",
+                "material.texture-unresolved",
                 "material.transparency-invalid",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",

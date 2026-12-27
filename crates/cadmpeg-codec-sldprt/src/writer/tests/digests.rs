@@ -7,6 +7,8 @@ use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::AttributeId;
 
+use crate::writer::digests::LocalDigest;
+
 fn metadata_document() -> CadIr {
     let mut ir = CadIr::empty();
     for (id, name) in [
@@ -14,12 +16,11 @@ fn metadata_document() -> CadIr {
         ("sldprt:test:attribute#10:2", "earlier"),
         ("sldprt:test:attribute#10:3", "source_linear_unit_code"),
     ] {
-        ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::mint(id).unwrap(),
-            target: AttributeTarget::Document.into(),
-            name: name.to_owned(),
-            values: Vec::new(),
-        });
+        ir.model.attributes.push(SourceAttribute::new(
+            AttributeId::mint(id).unwrap(),
+            AttributeTarget::Document.into(),
+            name.to_owned(),
+        ));
     }
     ir
 }
@@ -32,7 +33,8 @@ fn metadata_digest_retains_only_the_digest() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     assert_eq!(
-        crate::writer::swobjects_metadata_identity_local_sha256(&ctx, &ir)
+        LocalDigest::SwobjectsMetadataIdentity
+            .of(&ctx, &ir)
             .unwrap()
             .len(),
         64
@@ -47,8 +49,9 @@ fn metadata_digest_preserves_recursion_refusal() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth = 0;
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let CodecError::ResourceLimit(limit) =
-        crate::writer::swobjects_metadata_identity_local_sha256(&ctx, &ir).unwrap_err()
+    let CodecError::ResourceLimit(limit) = LocalDigest::SwobjectsMetadataIdentity
+        .of(&ctx, &ir)
+        .unwrap_err()
     else {
         panic!("metadata digest must preserve refusal");
     };

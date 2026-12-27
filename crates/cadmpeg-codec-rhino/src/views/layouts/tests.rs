@@ -353,9 +353,8 @@ fn a_page_is_a_sheet_that_lists_its_detail_views() {
     assert_eq!(
         listed.items,
         vec![Placed {
-            drawing: drawn.id.clone(),
             position: FiniteVector::new([60.0, 30.0]),
-            rotation: None,
+            ..Placed::new(drawn.id.clone())
         }]
     );
     assert_eq!(drawn.name.as_deref(), Some("left"));

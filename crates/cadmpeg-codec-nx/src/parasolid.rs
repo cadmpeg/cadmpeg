@@ -18,11 +18,12 @@ use cadmpeg_container::compression::{
 };
 use cadmpeg_core::bytes::{contains, find};
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::{file, XtKind};
 
 use crate::container::Container;
-use cadmpeg_parasolid::xt::stream::{
+use cadmpeg_parasolid::stream::{
     description_kind, mesh_file_after, read as read_transmit_header, DescriptionKind, TransmitForm,
 };
 
@@ -569,11 +570,10 @@ fn inflate_stream<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
 ) -> Result<Option<(Vec<u8>, u64)>, CodecError> {
-    match inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown) {
-        Ok((inflated, consumed)) => Ok(Some((inflated, u64_from_index(consumed)))),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(
+        readable(inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown))?
+            .map(|(inflated, consumed)| (inflated, u64_from_index(consumed))),
+    )
 }
 
 fn is_zlib_header(cmf: u8, flg: u8) -> bool {

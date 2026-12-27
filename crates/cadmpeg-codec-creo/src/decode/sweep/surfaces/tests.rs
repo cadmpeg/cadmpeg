@@ -279,11 +279,10 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         assert!(super::envelope_matches(ctx, &body, &cylinder)?);
         assert!(super::circle_on_surface(&circle_geometry, &cylinder));
         let charts = vec![
-            cadmpeg_ir::geometry::Surface {
-                id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#7"),
-                geometry: cylinder.clone(),
-                source_object: None,
-            },
+            cadmpeg_ir::geometry::Surface::new(
+                mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#7"),
+                cylinder.clone(),
+            ),
             model_surface(8, plane_geometry([0., 0., 0.], [0., 0., 1.], [1., 0., 0.])),
         ];
         let path = crate::curve::TwoChartPcurveSamples {
@@ -459,22 +458,20 @@ fn hole_circle_intervals_require_owned_paired_samples() {
     let axis = Vector3::new(0., 0., 1.);
     let reference = Vector3::new(1., 0., 0.);
     let surfaces = [
-        Surface {
-            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:actdatums:surface#7"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        Surface::new(
+            mint::<cadmpeg_ir::ids::SurfaceId>("creo:actdatums:surface#7"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(Point3::new(1., -2., 0.), axis, reference, 4.)
                     .expect("cylinder"),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#8"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ),
+        Surface::new(
+            mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#8"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(Point3::new(1., -2., 2.), axis, reference)
                     .expect("cap plane"),
             )),
-            source_object: None,
-        },
+        ),
     ];
     let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         CircleCurve::try_new(Point3::new(1., -2., 2.), axis, reference, 4.).expect("circle"),
@@ -488,7 +485,7 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                 ctx,
                 &scan,
                 &mut geometry,
-                (9, [7, 8]),
+                (&[&scan.curves.two_chart_pcurves[0]], [7, 8]),
                 &surfaces,
                 points,
                 &source,
@@ -514,7 +511,7 @@ fn hole_circle_intervals_require_owned_paired_samples() {
             ctx,
             &scan,
             &mut geometry,
-            (9, [7, 8]),
+            (&[&scan.curves.two_chart_pcurves[0]], [7, 8]),
             &surfaces,
             endpoints,
             &source,
@@ -535,7 +532,7 @@ fn hole_circle_intervals_require_owned_paired_samples() {
                 ctx,
                 &scan,
                 &mut geometry,
-                (9, [7, 8]),
+                (&[&scan.curves.two_chart_pcurves[0]], [7, 8]),
                 &surfaces,
                 endpoints,
                 &source,
@@ -949,16 +946,14 @@ fn hole_cone_circle_interval_admits_matching_same_feature_circle_and_refuses_mis
         ),
     );
     let surfaces = vec![
-        cadmpeg_ir::geometry::Surface {
-            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#11"),
-            geometry: cone,
-            source_object: None,
-        },
-        cadmpeg_ir::geometry::Surface {
-            id: mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#12"),
-            geometry: plane,
-            source_object: None,
-        },
+        cadmpeg_ir::geometry::Surface::new(
+            mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#11"),
+            cone,
+        ),
+        cadmpeg_ir::geometry::Surface::new(
+            mint::<cadmpeg_ir::ids::SurfaceId>("creo:visibgeom:surface#12"),
+            plane,
+        ),
     ];
     let make_scan = |class, samples: Vec<[[f64; 2]; 2]>| {
         let mut scan = crate::test_support::empty_container_scan();
@@ -1014,7 +1009,7 @@ fn hole_cone_circle_interval_admits_matching_same_feature_circle_and_refuses_mis
             ctx,
             &hole_scan,
             &mut admitted_circle,
-            (19, [11, 12]),
+            (&[&hole_scan.curves.two_chart_pcurves[0]], [11, 12]),
             &surfaces,
             endpoints,
             &carriers,
@@ -1035,7 +1030,7 @@ fn hole_cone_circle_interval_admits_matching_same_feature_circle_and_refuses_mis
             ctx,
             &bad_scan,
             &mut bad_circle,
-            (19, [11, 12]),
+            (&[&bad_scan.curves.two_chart_pcurves[0]], [11, 12]),
             &surfaces,
             endpoints,
             &carriers,
@@ -1051,7 +1046,7 @@ fn hole_cone_circle_interval_admits_matching_same_feature_circle_and_refuses_mis
             ctx,
             &protrusion_scan,
             &mut unrelated_circle,
-            (19, [11, 12]),
+            (&[&protrusion_scan.curves.two_chart_pcurves[0]], [11, 12]),
             &surfaces,
             endpoints,
             &carriers,

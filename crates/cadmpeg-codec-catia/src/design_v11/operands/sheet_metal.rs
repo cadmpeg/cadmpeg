@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSet, BendSpec, ConnectBetween, Flange, FlangeHeight, FlangeWidth,
     HeightDatum, NormalSide, RadiusSide, SheetMetalKind, SheetMetalRule, StampForm, StampOutline,
 };
-use cadmpeg_ir::design::options::{NativeOptions, Thickness};
+use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Selection};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
@@ -52,7 +52,7 @@ fn inside(radius: Option<ParameterId>) -> BendSpec {
     BendSpec {
         radius_side: radius.is_some().then_some(RadiusSide::Inside),
         radius: parameter(radius),
-        relief: None,
+        ..BendSpec::new()
     }
 }
 
@@ -63,18 +63,7 @@ fn native(name: &str) -> Result<SheetMetalKind, CodecError> {
 }
 
 fn flange(bend: BendSpec) -> Flange {
-    Flange {
-        edges: unread(),
-        height: None,
-        angle: None,
-        width: None,
-        bend,
-        rule: None,
-        height_datum: None,
-        position: None,
-        corner: None,
-        outline: None,
-    }
+    Flange::new(unread(), bend)
 }
 
 const fn is_distance(flange: &Flange) -> bool {
@@ -337,15 +326,14 @@ impl<'a> Reader<'_, 'a> {
                 bodies: None,
             })),
             rule: Some(Box::new(SheetMetalRule {
-                id,
-                scope: self.scope.clone(),
-                name: None,
                 thickness: parameter(self.positive(record, "Thickness")?),
-                bend: inside(self.unsigned(record, "BendRadius", ScalarKind::Length)?),
                 allowance: parameter(factor).map(BendAllowance::KFactor),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
                 native_ref: native_record_id(record.object.id.clone()),
+                ..SheetMetalRule::new(
+                    id,
+                    self.scope.clone(),
+                    inside(self.unsigned(record, "BendRadius", ScalarKind::Length)?),
+                )
             })),
             options,
             ..Operands::default()

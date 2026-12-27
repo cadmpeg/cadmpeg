@@ -269,20 +269,19 @@ mod tests {
 
         let curve = CurveId::mint("f3d:test:curve#1").unwrap();
         cadmpeg_asm::brep::AsmBrep {
-            curves: vec![Curve {
-                id: curve.clone(),
-                geometry: CurveGeometry::Solved(peaked_curve()),
-                parameter_range: None,
-                source_object: None,
-            }],
+            curves: vec![Curve::new(
+                curve.clone(),
+                CurveGeometry::Solved(peaked_curve()),
+            )],
             edges: vec![Edge {
-                id: EdgeId::mint("f3d:test:edge#1").unwrap(),
-                carrier: EdgeCarrier::new(Some(curve), Some(range)).unwrap(),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     VertexId::mint("f3d:test:vertex#1").unwrap(),
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    EdgeId::mint("f3d:test:edge#1").unwrap(),
+                    EdgeCarrier::new(Some(curve), Some(range)).unwrap(),
+                )
             }],
             ..Default::default()
         }
@@ -322,27 +321,26 @@ mod tests {
         )
         .unwrap();
         let mut brep = cadmpeg_asm::brep::AsmBrep {
-            curves: vec![Curve {
-                id: curve.clone(),
-                geometry: CurveGeometry::Procedural {
+            curves: vec![Curve::new(
+                curve.clone(),
+                CurveGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-                parameter_range: None,
-                source_object: None,
-            }],
+            )],
             procedural_curves: vec![(
                 curve.clone(),
                 ProceduralCurve::new(construction, ProceduralCurveDefinition::Helix(helix)),
             )],
             edges: vec![Edge {
-                id: EdgeId::mint("f3d:test:edge#1").unwrap(),
-                carrier: EdgeCarrier::new(Some(curve), None).unwrap(),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     VertexId::mint("f3d:test:vertex#1").unwrap(),
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    EdgeId::mint("f3d:test:edge#1").unwrap(),
+                    EdgeCarrier::new(Some(curve), None).unwrap(),
+                )
             }],
             ..Default::default()
         };
@@ -381,24 +379,23 @@ mod tests {
 
         let curve = CurveId::mint("f3d:test:curve#1").unwrap();
         let mut edge = Edge {
-            id: EdgeId::mint("f3d:test:edge#1").unwrap(),
-            carrier: EdgeCarrier::new(Some(curve.clone()), None).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("f3d:test:vertex#1").unwrap(),
                 VertexId::mint("f3d:test:vertex#2").unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("f3d:test:edge#1").unwrap(),
+                EdgeCarrier::new(Some(curve.clone()), None).unwrap(),
+            )
         };
         edge.set_param_range(Some(
             cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
         ));
         let brep = cadmpeg_asm::brep::AsmBrep {
-            curves: vec![cadmpeg_ir::geometry::Curve {
-                id: curve,
-                geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(peaked_curve()),
-                parameter_range: None,
-                source_object: None,
-            }],
+            curves: vec![cadmpeg_ir::geometry::Curve::new(
+                curve,
+                cadmpeg_ir::geometry::CurveGeometry::Solved(peaked_curve()),
+            )],
             edges: vec![edge],
             ..Default::default()
         };

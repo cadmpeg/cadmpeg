@@ -11,10 +11,10 @@ use super::arena::DecodeArena;
 use super::budget::{DecodeBudget, DepthGuard};
 use super::demand::{DecodeDemand, Product};
 use super::depth::DecodeDepth;
-use super::error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
 use super::policy::DecodePolicy;
-use super::space::{ByteRange, SpaceId};
 use super::view::{u64_from_index, BoundedCount, View};
+use crate::error::resource::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+use crate::space::{ByteRange, SpaceId};
 
 #[derive(Clone, Copy)]
 enum ExpansionAllowance {

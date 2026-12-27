@@ -91,6 +91,7 @@ fn pipe_whose_records_are_all_read_is_complete() {
             Some(PathExtent {
                 along: fraction(0.25),
                 against: fraction(0.75),
+                ..PathExtent::new()
             })
         );
         let length = |value| Some(Dimension::Literal(PositiveLength::new(value).unwrap()));

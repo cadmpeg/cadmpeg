@@ -8,6 +8,7 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
@@ -212,16 +213,13 @@ fn decode_assembly_with_facts<'a>(
     }
     facts.configurations = configurations::stated(&part);
     let own = own_reference(ctx, container)?;
-    let prop_meta = match container.stream(ctx, PROPERTIES_STREAM) {
-        Ok(stream) => crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
-    let light_config_carried = match container.stream(ctx, LIGHT_CONFIGURATION_STREAM) {
-        Ok(stream) => crate::light_config::is_carried(stream, &part, DocumentKind::Assembly),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => false,
-    };
+    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?.and_then(|stream| {
+        crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly)
+    });
+    let light_config_carried = readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?
+        .is_some_and(|stream| {
+            crate::light_config::is_carried(stream, &part, DocumentKind::Assembly)
+        });
     let version_carried = own
         .as_ref()
         .is_some_and(|record| record.is_carried_version(2));
@@ -241,11 +239,8 @@ fn decode_assembly_with_facts<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    let constituents = match container.stream(ctx, CONSTITUENTS_STREAM) {
-        Ok(stream) => references::constituents(stream),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
+    let constituents =
+        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.and_then(references::constituents);
     let mut carried = Vec::new();
     if constituents
         .as_deref()
@@ -508,11 +503,7 @@ fn own_reference<'a>(
     ctx: &DecodeContext<'a>,
     container: &AlibreContainer<'a>,
 ) -> Result<Option<references::Record>, CodecError> {
-    match container.stream(ctx, VERSION_STREAM) {
-        Ok(stream) => Ok(references::version(stream)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(readable(container.stream(ctx, VERSION_STREAM))?.and_then(references::version))
 }
 
 fn reference_losses(
