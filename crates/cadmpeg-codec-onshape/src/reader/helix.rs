@@ -43,15 +43,12 @@ pub(super) fn on_face(
 }
 
 fn reference(axis: [f64; 3]) -> Reading<[f64; 3]> {
-    let mut lowest = 0;
-    for i in 1..3 {
-        if axis[i].abs() < axis[lowest].abs() {
-            lowest = i;
-        }
-    }
-    let mut world = [0.0; 3];
-    world[lowest] = 1.0;
-    Ok(topology::unit(topology::cross(world, axis))?)
+    let axis = cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(axis))
+        .ok_or("a vector has zero length")?;
+    Ok((*cadmpeg_ir::units::reference::ReferenceRule::ONSHAPE_HELIX
+        .direction(axis)
+        .as_raw())
+    .into())
 }
 
 impl FaceHelix {

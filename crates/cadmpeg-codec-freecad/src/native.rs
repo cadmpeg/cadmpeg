@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned FCStd-native records.
 
-pub(crate) mod deflate;
 pub(crate) mod element_map;
 pub(crate) mod entry_read;
 pub(crate) mod frame;
@@ -9,8 +8,10 @@ pub(crate) mod joint;
 pub(crate) mod object_identity;
 
 use crate::attachment::MapModeIndex;
+use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use frame::FiniteFrame;
 
@@ -149,6 +150,8 @@ pub(crate) struct AttachmentRecord {
     placement: Option<FiniteFrame>,
     /// Persisted attachment-local offset.
     offset: Option<FiniteFrame>,
+    /// `offset` placed in `placement`.
+    effective_frame: Transform,
 }
 
 impl AttachmentRecord {
@@ -160,21 +163,24 @@ impl AttachmentRecord {
         placement: Option<FiniteFrame>,
         offset: Option<FiniteFrame>,
     ) -> Result<Self, String> {
-        let record = Self {
+        let effective_frame = match (placement, offset) {
+            (Some(placement), Some(offset)) => placement
+                .transform()
+                .compose(offset.transform())
+                .map_err(|error| format!("effective_frame: {error}"))?,
+            (placement, offset) => placement
+                .or(offset)
+                .map_or_else(Transform::identity, FiniteFrame::transform),
+        };
+        Ok(Self {
             id,
             object,
             supports,
             map_mode,
             placement,
             offset,
-        };
-        if let (Some(placement), Some(offset)) = (record.placement, record.offset) {
-            placement
-                .transform()
-                .compose(offset.transform())
-                .map_err(|error| format!("effective_frame: {error}"))?;
-        }
-        Ok(record)
+            effective_frame,
+        })
     }
     pub(crate) fn placement(&self) -> Option<FiniteFrame> {
         self.placement
@@ -184,10 +190,7 @@ impl AttachmentRecord {
     }
 
     pub(crate) fn effective_frame(&self) -> [[f64; 4]; 4] {
-        crate::attachment::effective_frame(
-            self.placement().map(FiniteFrame::rows),
-            self.offset().map(FiniteFrame::rows),
-        )
+        self.effective_frame.rows()
     }
 }
 
@@ -220,8 +223,8 @@ impl Serialize for AttachmentRecord {
             object: &self.object,
             supports: &self.supports,
             map_mode: self.map_mode,
-            placement: self.placement.map(FiniteFrame::rows),
-            offset: self.offset.map(FiniteFrame::rows),
+            placement: self.placement().map(FiniteFrame::rows),
+            offset: self.offset().map(FiniteFrame::rows),
             effective_frame: self.effective_frame(),
         }
         .serialize(serializer)
@@ -2490,7 +2493,10 @@ impl StoredEntry {
         match self.encoding {
             EntryEncoding::Raw => digest.update(&self.data),
             EntryEncoding::Deflate => {
-                deflate::expand(&self.data, self.byte_len, |chunk| digest.update(chunk)).ok()?;
+                inflate_exact_into(&self.data, false, self.byte_len, |chunk| {
+                    digest.update(chunk);
+                })
+                .ok()?;
             }
         }
         digest.matches(self.byte_len, &self.sha256)
@@ -2506,10 +2512,11 @@ impl StoredEntry {
             EntryEncoding::Deflate => {
                 let mut expanded = Vec::new();
                 let mut digest = ExpandedDigest::default();
-                deflate::expand(&self.data, self.byte_len, |chunk| {
+                inflate_exact_into(&self.data, false, self.byte_len, |chunk| {
                     digest.update(chunk);
                     expanded.extend_from_slice(chunk);
-                })?;
+                })
+                .map_err(|error| CodecError::from(error).to_string())?;
                 digest
                     .matches(self.byte_len, &self.sha256)
                     .ok_or_else(disagrees)?;

@@ -62,7 +62,6 @@ use super::sketch::{self, Frame, V3};
 use super::SketchUse;
 
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
-const COIL_AXIS_ALONG_X: f64 = 1.0e-6;
 
 pub(super) struct Inputs<'i> {
     pub(super) scope: &'i Scope,
@@ -998,13 +997,9 @@ impl Inputs<'_> {
             None | Some(Value::Null) => 0.0,
             Some(angle) => self.scope.eval_json(angle, Kind::Angle)?,
         };
-        let toward_x = axis.perpendicular_part(Vector3::new(1.0, 0.0, 0.0));
-        let unturned = if toward_x.norm() > COIL_AXIS_ALONG_X {
-            toward_x
-        } else {
-            axis.as_raw().cross(Vector3::new(0.0, 1.0, 0.0))
-        }
-        .unit()?;
+        let unturned = Vector3::from(
+            cadmpeg_ir::units::reference::ReferenceRule::SOLIDCRAFT_COIL.direction(axis),
+        );
         let turned = axis.as_raw().cross(unturned);
         let radial = unturned.scale(start.portable_cos()) + turned.scale(start.portable_sin());
         let shape = match record.get("section").and_then(Value::as_str) {

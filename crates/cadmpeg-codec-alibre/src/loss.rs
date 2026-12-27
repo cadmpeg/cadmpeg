@@ -26,6 +26,7 @@ pub(crate) enum AlibreLossCode {
     GeometryUseCurveIntervalInvalid,
     GeometryHelixAxisAssumed,
     GeometrySupportChartUnresolved,
+    HeaderMetadataUnresolved,
     HeaderScaleUnverified,
     HeaderToleranceUnresolved,
     VertexToleranceUnresolved,
@@ -104,6 +105,7 @@ impl AlibreLossCode {
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
+            Self::HeaderMetadataUnresolved => "header.metadata-unresolved",
             Self::HeaderScaleUnverified => "header.scale-unverified",
             Self::HeaderToleranceUnresolved => "header.tolerance-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
@@ -181,6 +183,7 @@ impl AlibreLossCode {
             | Self::GeometryUseCurveIntervalInvalid
             | Self::GeometryHelixAxisAssumed
             | Self::GeometrySupportChartUnresolved
+            | Self::HeaderMetadataUnresolved
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
             | Self::EdgeToleranceUnresolved
@@ -264,9 +267,9 @@ impl AlibreLossCode {
             Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
                 LossTaxonomy::TopologyNotTransferred
             }
-            Self::ContainerNoncanonical | Self::SourceRecordNameUnresolved => {
-                LossTaxonomy::NoncanonicalSourceSyntax
-            }
+            Self::ContainerNoncanonical
+            | Self::HeaderMetadataUnresolved
+            | Self::SourceRecordNameUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceRecordExtensionsUnprojected | Self::SourceStreamsUndecoded => {
                 LossTaxonomy::MetadataNotTransferred
             }
@@ -351,6 +354,7 @@ mod tests {
                 "geometry.use-curve-interval-invalid",
                 "geometry.helix-axis-assumed",
                 "geometry.support-chart-unresolved",
+                "header.metadata-unresolved",
                 "header.scale-unverified",
                 "header.tolerance-unresolved",
                 "vertex.tolerance-unresolved",
