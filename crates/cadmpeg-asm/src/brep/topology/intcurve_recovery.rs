@@ -12,7 +12,6 @@ use crate::units::millimetres;
 use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -35,6 +34,7 @@ const EPS_MARCH_RESIDUAL_MAX: f64 = 1.0e-2;
 const MIN_ENDPOINT_TOL_MM: f64 = 1.0e-3;
 const MARCH_MAX_STEPS: usize = 128;
 const PCURVE_FIT_SAMPLES: usize = 33;
+const MARCH_REFINEMENTS: usize = 4;
 
 pub(crate) struct EdgeUseContext {
     pub(crate) start: Option<Point3>,
@@ -357,49 +357,21 @@ fn midpoint_hint(
     record_reversed: bool,
     edge_sense: Sense,
 ) -> Result<Option<Point3>, CodecError> {
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
-    let t_mid = span.domain[0].midpoint(span.domain[1]);
-    for &(surf, pcurve, from_intcurve) in pcurve_sources {
-        let Some([k0, k1]) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-            pcurve.degree(),
-            pcurve.knots(),
-            pcurve.pole_rows().count(),
-        )
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints) else {
+    let [lo, hi] = span.domain;
+    for &(surface, pcurve, from_intcurve) in pcurve_sources {
+        let negate = if from_intcurve {
+            record_reversed
+        } else {
+            edge_sense == Sense::Reversed
+        };
+        let Some(lifted) = LiftedPcurve::over(surface, pcurve, negate, span.domain) else {
             continue;
         };
-        let map_t = |t: f64| {
-            if (from_intcurve && record_reversed)
-                || (!from_intcurve && edge_sense == Sense::Reversed)
-            {
-                -t
-            } else {
-                t
-            }
-        };
-        let u0 = map_t(span.domain[0]);
-        let u1 = map_t(span.domain[1]);
-        let um = map_t(t_mid);
-        let slack = EPS_DOMAIN_SLACK * (k1 - k0).abs().max(1.0);
-        if u0.min(u1) < k0 - slack || u0.max(u1) > k1 + slack {
-            continue;
-        }
-        let eval_at = |u: f64| -> Result<Option<Point3>, CodecError> {
-            let pgeom = PcurveGeometry::Nurbs {
-                nurbs: pcurve.clone(),
-            };
-            let uv = match cadmpeg_ir::eval::decode::pcurve_uv(admission, &pgeom, u.clamp(k0, k1)) {
-                Ok(uv) => uv.get(),
-                Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-                Err(_) => return Ok(None),
-            };
-            match cadmpeg_ir::eval::decode::surface_point(admission, surf, uv.u, uv.v) {
-                Ok(pt) => Ok(Some(pt.get())),
-                Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-                Err(_) => Ok(None),
-            }
-        };
-        let (Some(q0), Some(q1), Some(qm)) = (eval_at(u0)?, eval_at(u1)?, eval_at(um)?) else {
+        let (Some(q0), Some(q1), Some(qm)) = (
+            lifted.at(ctx, lo)?,
+            lifted.at(ctx, hi)?,
+            lifted.at(ctx, lo.midpoint(hi))?,
+        ) else {
             continue;
         };
         if q0.distance(span.p_lo) <= span.tol && q1.distance(span.p_hi) <= span.tol {
@@ -407,6 +379,67 @@ fn midpoint_hint(
         }
     }
     Ok(None)
+}
+
+/// The result of an evaluation, or `None` where the geometry has no value. A
+/// resource refusal stays an error.
+fn settled<T, R>(result: Result<T, EvaluationFailure<R>>) -> Result<Option<T>, CodecError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A pcurve on its support, over the parameter of a carrier curve.
+struct LiftedPcurve<'a> {
+    surface: &'a SurfaceGeometry,
+    geometry: PcurveGeometry,
+    knots: [f64; 2],
+    negate: bool,
+}
+
+impl<'a> LiftedPcurve<'a> {
+    /// `None` where the pcurve does not cover the carrier `domain`.
+    fn over(
+        surface: &'a SurfaceGeometry,
+        pcurve: &PcurveNurbs,
+        negate: bool,
+        domain: [f64; 2],
+    ) -> Option<Self> {
+        let knots = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+            pcurve.degree(),
+            pcurve.knots(),
+            pcurve.pole_rows().count(),
+        )?
+        .endpoints();
+        let [k0, k1] = knots;
+        let [lo, hi] = if negate {
+            [-domain[1], -domain[0]]
+        } else {
+            domain
+        };
+        let slack = EPS_DOMAIN_SLACK * (k1 - k0).abs().max(1.0);
+        (lo >= k0 - slack && hi <= k1 + slack).then(|| Self {
+            surface,
+            geometry: PcurveGeometry::Nurbs {
+                nurbs: pcurve.clone(),
+            },
+            knots,
+            negate,
+        })
+    }
+
+    fn at(&self, ctx: &DecodeContext<'_>, t: f64) -> Result<Option<Point3>, CodecError> {
+        let sign = if self.negate { -1.0 } else { 1.0 };
+        let u = (sign * t).clamp(self.knots[0], self.knots[1]);
+        let Some(uv) = settled(cadmpeg_ir::eval::decode::pcurve_uv(ctx, &self.geometry, u))? else {
+            return Ok(None);
+        };
+        let uv = uv.get();
+        let point = cadmpeg_ir::eval::decode::surface_point(ctx, self.surface, uv.u, uv.v);
+        Ok(settled(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
+    }
 }
 
 fn exact_analytic_ssi(
@@ -670,59 +703,24 @@ fn fit_from_pcurve(
         p_hi,
         tol,
     } = span;
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
-    let Some([k0, k1]) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
-        pcurve.degree(),
-        pcurve.knots(),
-        pcurve.pole_rows().count(),
-    )
-    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints) else {
+    let Some(lifted) = LiftedPcurve::over(surf, pcurve, negate_parameter, forward_domain) else {
         return Ok(None);
-    };
-    let map_t = |t: f64| if negate_parameter { -t } else { t };
-    let u0 = map_t(forward_domain[0]);
-    let u1 = map_t(forward_domain[1]);
-    let slack = EPS_DOMAIN_SLACK * (k1 - k0).abs().max(1.0);
-    if u0.min(u1) < k0 - slack || u0.max(u1) > k1 + slack {
-        return Ok(None);
-    }
-    let pgeom = PcurveGeometry::Nurbs {
-        nurbs: pcurve.clone(),
     };
     let mut params = Vec::with_capacity(PCURVE_FIT_SAMPLES);
     let mut points = Vec::with_capacity(PCURVE_FIT_SAMPLES);
     let mut tangents: Vec<Option<Vector3>> = Vec::with_capacity(PCURVE_FIT_SAMPLES);
     let denom = f64::from(u32::try_from(PCURVE_FIT_SAMPLES - 1).unwrap_or(1));
-    let on_support = |t: f64| -> Result<Option<Point3>, CodecError> {
-        let u = map_t(t).clamp(k0, k1);
-        let uv = match cadmpeg_ir::eval::decode::pcurve_uv(admission, &pgeom, u) {
-            Ok(uv) => uv.get(),
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => return Ok(None),
-        };
-        match cadmpeg_ir::eval::decode::surface_point(admission, surf, uv.u, uv.v) {
-            Ok(pt) => Ok(Some(pt.get())),
-            Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-            Err(_) => Ok(None),
-        }
-    };
     for i in 0..PCURVE_FIT_SAMPLES {
         let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
         let t = forward_domain[0] + (forward_domain[1] - forward_domain[0]) * frac;
-        let Some(mut pt) = on_support(t)? else {
+        let Some(mut pt) = lifted.at(ctx, t)? else {
             return Ok(None);
         };
         let mut tan = None;
         if let Some(supports) = pair {
-            match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, pt, beside)
-            {
-                Ok(Some((refined, t_vec))) => {
-                    pt = refined;
-                    tan = Some(t_vec);
-                }
-                Ok(None) => {}
-                Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-                Err(_) => {}
+            if let Some((refined, direction)) = intersection_near(ctx, supports, pt, beside)? {
+                pt = refined;
+                tan = Some(direction);
             }
         }
         params.push(t);
@@ -739,11 +737,26 @@ fn fit_from_pcurve(
     let Some(curve) = build_cubic_hermite_nurbs(&params, &points, &tangents) else {
         return Ok(None);
     };
-    let residual = measure_curve_residual(ctx, &curve, &params, |t, pt| match pair {
+    let residuals = span_residuals(ctx, &curve, &params, |t, pt| match pair {
         Some(supports) => farthest_support_distance(ctx, pt, supports),
-        None => Ok(on_support(t)?.map(|expected| pt.distance(expected))),
+        None => Ok(lifted.at(ctx, t)?.map(|expected| pt.distance(expected))),
     })?;
-    Ok(residual.map(|r| (curve, r)))
+    Ok(residuals.map(|errors| (curve, worst(&errors))))
+}
+
+fn worst(residuals: &[f64]) -> f64 {
+    residuals.iter().copied().fold(0.0, f64::max)
+}
+
+fn intersection_near(
+    ctx: &DecodeContext<'_>,
+    supports: [&SurfaceGeometry; 2],
+    seed: Point3,
+    beside: Point3,
+) -> Result<Option<(Point3, Vector3)>, CodecError> {
+    let found =
+        cadmpeg_ir::eval::surface_intersection_point_near(ctx.into(), supports, seed, beside);
+    Ok(settled(found)?.flatten())
 }
 
 fn march_surface_intersection(
@@ -758,29 +771,12 @@ fn march_surface_intersection(
         p_hi,
         tol,
     } = span;
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
     let chord = p_lo.distance(p_hi);
     if !chord.is_finite() || chord <= EPS_STEP_LEN_MIN {
         return Ok(None);
     }
-    let Some((start_pt, start_tan)) =
-        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_lo, beside)
-        {
-            Ok(res) => res,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => None,
-        })
-    else {
-        return Ok(None);
-    };
-    let Some((end_pt, _)) =
-        (match cadmpeg_ir::eval::surface_intersection_point_near(admission, supports, p_hi, beside)
-        {
-            Ok(res) => res,
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => None,
-        })
-    else {
+    let near = |seed| intersection_near(ctx, supports, seed, beside);
+    let (Some((start_pt, start_tan)), Some((end_pt, end_tan))) = (near(p_lo)?, near(p_hi)?) else {
         return Ok(None);
     };
     if start_pt.distance(p_lo) > tol || end_pt.distance(p_hi) > tol {
@@ -799,8 +795,7 @@ fn march_surface_intersection(
     let step_len = (chord / 24.0).max(tol * 2.0);
     for sign in [first_sign, -first_sign] {
         let mut pts = vec![start_pt];
-        let mut tans = vec![Some(start_tan.scale(sign))];
-        let mut arc = vec![0.0];
+        let mut tans = vec![Some(start_tan)];
         let mut cur = start_pt;
         let mut cur_tan = start_tan.scale(sign);
         let mut total_len = 0.0;
@@ -811,32 +806,13 @@ fn march_surface_intersection(
                 let to_end = Vector3::new(end_pt.x - cur.x, end_pt.y - cur.y, end_pt.z - cur.z);
                 if to_end.dot(cur_tan) > 0.0 || rem <= tol {
                     if rem > step_len * 0.5 {
-                        let mid_seed = Point3::new(
-                            cur.x.midpoint(end_pt.x),
-                            cur.y.midpoint(end_pt.y),
-                            cur.z.midpoint(end_pt.z),
-                        );
-                        if let Ok(Some((mid_pt, mid_tan))) =
-                            cadmpeg_ir::eval::surface_intersection_point_near(
-                                admission, supports, mid_seed, beside,
-                            )
-                        {
-                            let oriented = if mid_tan.dot(cur_tan) >= 0.0 {
-                                mid_tan
-                            } else {
-                                mid_tan.scale(-1.0)
-                            };
-                            total_len += cur.distance(mid_pt);
+                        if let Some((mid_pt, mid_tan)) = near(middle(cur, end_pt))? {
                             pts.push(mid_pt);
-                            tans.push(Some(oriented));
-                            arc.push(total_len);
-                            cur = mid_pt;
+                            tans.push(Some(mid_tan));
                         }
                     }
-                    total_len += cur.distance(end_pt);
                     pts.push(end_pt);
-                    tans.push(None);
-                    arc.push(total_len);
+                    tans.push(Some(end_tan));
                     reached = true;
                     break;
                 }
@@ -847,58 +823,86 @@ fn march_surface_intersection(
                 cur.y + h * cur_tan.y,
                 cur.z + h * cur_tan.z,
             );
-            let next = match cadmpeg_ir::eval::surface_intersection_point_near(
-                admission, supports, seed, beside,
-            ) {
-                Ok(res) => res,
-                Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-                Err(_) => None,
-            };
-            let Some((next_pt, next_tan)) = next else {
+            let Some((next_pt, next_tan)) = near(seed)? else {
                 break;
             };
             let step_d = cur.distance(next_pt);
-            if step_d <= EPS_STEP_LEN_MIN {
+            total_len += step_d;
+            if step_d <= EPS_STEP_LEN_MIN || total_len > chord * 4.0 {
                 break;
             }
-            let oriented = if next_tan.dot(cur_tan) >= 0.0 {
+            pts.push(next_pt);
+            tans.push(Some(next_tan));
+            cur = next_pt;
+            cur_tan = if next_tan.dot(cur_tan) >= 0.0 {
                 next_tan
             } else {
                 next_tan.scale(-1.0)
             };
-            total_len += step_d;
-            if total_len > chord * 4.0 {
+        }
+        if !reached {
+            continue;
+        }
+        for refinement in 0..=MARCH_REFINEMENTS {
+            let Some(params) = chord_parameters(&pts, forward_domain) else {
+                break;
+            };
+            let Some(curve) = build_cubic_hermite_nurbs(&params, &pts, &tans) else {
+                break;
+            };
+            let Some(residuals) = span_residuals(ctx, &curve, &params, |_, pt| {
+                farthest_support_distance(ctx, pt, supports)
+            })?
+            else {
+                break;
+            };
+            let count = pts.len();
+            if refinement < MARCH_REFINEMENTS {
+                for (span, _) in residuals
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, r)| **r > tol)
+                {
+                    if let Some((mid_pt, mid_tan)) = near(middle(pts[span], pts[span + 1]))? {
+                        pts.insert(span + 1, mid_pt);
+                        tans.insert(span + 1, Some(mid_tan));
+                    }
+                }
+            }
+            if pts.len() == count {
+                let residual = worst(&residuals);
+                if residual <= tol.max(EPS_MARCH_RESIDUAL_MAX) {
+                    return Ok(Some((curve, residual)));
+                }
                 break;
             }
-            pts.push(next_pt);
-            tans.push(Some(oriented));
-            arc.push(total_len);
-            cur = next_pt;
-            cur_tan = oriented;
-        }
-        if !reached || total_len <= EPS_STEP_LEN_MIN {
-            continue;
-        }
-        let params: Vec<f64> = arc
-            .iter()
-            .map(|&s| forward_domain[0] + (forward_domain[1] - forward_domain[0]) * (s / total_len))
-            .collect();
-        let Some(curve) = build_cubic_hermite_nurbs(&params, &pts, &tans) else {
-            continue;
-        };
-        let Some(residual) = measure_curve_residual(ctx, &curve, &params, |_, pt| {
-            farthest_support_distance(ctx, pt, supports)
-        })?
-        else {
-            continue;
-        };
-        if residual <= tol.max(EPS_MARCH_RESIDUAL_MAX) {
-            return Ok(Some((curve, residual)));
         }
     }
     Ok(None)
 }
 
+fn middle(a: Point3, b: Point3) -> Point3 {
+    Point3::new(a.x.midpoint(b.x), a.y.midpoint(b.y), a.z.midpoint(b.z))
+}
+
+/// Parameters over `domain` in proportion to the chords of the polygon.
+fn chord_parameters(points: &[Point3], domain: [f64; 2]) -> Option<Vec<f64>> {
+    let mut length = 0.0;
+    let mut arc = vec![0.0];
+    for pair in points.windows(2) {
+        length += pair[0].distance(pair[1]);
+        arc.push(length);
+    }
+    (length > EPS_STEP_LEN_MIN).then(|| {
+        arc.iter()
+            .map(|at| domain[0] + (domain[1] - domain[0]) * (at / length))
+            .collect()
+    })
+}
+
+/// The cubic through `points`. A tangent gives a line: its sign follows the
+/// polygon.
 fn build_cubic_hermite_nurbs(
     params: &[f64],
     points: &[Point3],
@@ -958,8 +962,9 @@ fn build_cubic_hermite_nurbs(
             )
         };
         let d = if let Some(unit_tan) = tangents[i] {
-            let speed = raw.dot(unit_tan).max(raw.norm() * 0.5);
-            unit_tan.scale(speed)
+            let along = raw.dot(unit_tan);
+            let speed = along.abs().max(raw.norm() * 0.5);
+            unit_tan.scale(if along < 0.0 { -speed } else { speed })
         } else {
             raw
         };
@@ -995,28 +1000,31 @@ fn build_cubic_hermite_nurbs(
     NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points: poles }, false).ok()
 }
 
-fn measure_curve_residual(
+/// The largest `distance` of `curve` at three parameters of each span.
+fn span_residuals(
     ctx: &DecodeContext<'_>,
     curve: &NurbsCurve,
     params: &[f64],
     distance: impl Fn(f64, Point3) -> Result<Option<f64>, CodecError>,
-) -> Result<Option<f64>, CodecError> {
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
+) -> Result<Option<Vec<f64>>, CodecError> {
     let solved = SolvedCurveGeometry::Nurbs(curve.clone());
-    let mut max_err = 0.0_f64;
+    let mut residuals = Vec::with_capacity(params.len());
     for pair in params.windows(2) {
-        let t_mid = pair[0].midpoint(pair[1]);
-        let pt = match cadmpeg_ir::eval::decode::curve_point_solved(admission, &solved, t_mid) {
-            Ok(pt) => pt.get(),
-            Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
-            Err(_) => return Ok(None),
-        };
-        let Some(d) = distance(t_mid, pt)? else {
-            return Ok(None);
-        };
-        max_err = max_err.max(d);
+        let mut residual = 0.0_f64;
+        for fraction in [0.25, 0.5, 0.75] {
+            let t = pair[0] + (pair[1] - pair[0]) * fraction;
+            let point = cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, t);
+            let Some(point) = settled(point)? else {
+                return Ok(None);
+            };
+            let Some(at) = distance(t, point.get())? else {
+                return Ok(None);
+            };
+            residual = residual.max(at);
+        }
+        residuals.push(residual);
     }
-    Ok(Some(max_err))
+    Ok(Some(residuals))
 }
 
 fn farthest_support_distance(
@@ -1041,7 +1049,6 @@ fn verify_candidate(
     surfaces: &[&SurfaceGeometry],
     tol: f64,
 ) -> Result<bool, CodecError> {
-    let admission: EvaluationAdmission<'_, '_> = ctx.into();
     let mut reversed = curve.clone();
     reversed.reverse_parameterization();
     let solved_fwd = SolvedCurveGeometry::Nurbs(curve.clone());
@@ -1055,11 +1062,8 @@ fn verify_candidate(
             Sense::Reversed => &solved_rev,
         };
         let eval_pt = |t: f64| -> Result<Option<Point3>, CodecError> {
-            match cadmpeg_ir::eval::decode::curve_point_solved(admission, solved, t) {
-                Ok(pt) => Ok(Some(pt.get())),
-                Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
-                Err(_) => Ok(None),
-            }
+            let point = cadmpeg_ir::eval::decode::curve_point_solved(ctx, solved, t);
+            Ok(settled(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
         };
         let (Some(at_start), Some(at_end)) = (eval_pt(range[0])?, eval_pt(range[1])?) else {
             return Ok(false);
