@@ -368,7 +368,7 @@ impl LaneRefusals {
         map: impl std::fmt::Display,
         parameter: f64,
     ) {
-        self.notes.push(
+        self.push_once(
             crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.note(format!(
                 "For incidence {incidence} and map {map}, interpolated endpoint parameter {parameter} between adjacent native map samples."
             )),

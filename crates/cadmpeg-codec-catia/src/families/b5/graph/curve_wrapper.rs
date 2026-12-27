@@ -310,7 +310,7 @@ mod tests {
             parameter_incidences: [50, 51],
             terminal_control: B5EdgeTerminalControl::Control01,
         };
-        let mut incidences = [(50, 1.5), (51, 2.0)]
+        let stated: BTreeMap<_, _> = [(50, 1.5), (51, 2.0)]
             .map(|(object_id, parameter)| {
                 let lanes = vec![B5IncidenceLane {
                     curve: 40,
@@ -320,19 +320,24 @@ mod tests {
                 (object_id, B5ParameterIncidence { object_id, lanes })
             })
             .into();
+        let edges = BTreeMap::from([(30, edge)]);
+        let by_id = HashMap::from([(40, &wrapper)]);
         let mut refusal = LaneRefusals::new();
-        complete_incidences(
-            &BTreeMap::from([(30, edge)]),
-            &HashMap::from([(40, &wrapper)]),
-            &BTreeMap::new(),
-            &mut incidences,
-            &mut refusal,
-        );
-        let second = |incidence: u32| {
-            let lanes = &incidences[&incidence].lanes;
-            lanes.last().map(|lane| (lane.curve, lane.parameter.get()))
-        };
-        assert_eq!([50, 51].map(second), [Some((2, 2.5)), Some((2, 4.0))]);
+        // A stream whose graph is built twice states the station once.
+        for mut incidences in [stated.clone(), stated] {
+            complete_incidences(
+                &edges,
+                &by_id,
+                &BTreeMap::new(),
+                &mut incidences,
+                &mut refusal,
+            );
+            let second = |incidence: u32| {
+                let lanes = &incidences[&incidence].lanes;
+                lanes.last().map(|lane| (lane.curve, lane.parameter.get()))
+            };
+            assert_eq!([50, 51].map(second), [Some((2, 2.5)), Some((2, 4.0))]);
+        }
         let notes = refusal.take_notes();
         assert_eq!(notes.len(), 1);
         assert_eq!(
