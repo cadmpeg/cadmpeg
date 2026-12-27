@@ -957,7 +957,7 @@ See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](f
 
 ## SketchUp `.skp`
 
-**Container:** Classic flat MFC binary stream (`skp:classic`, versions through 20) or VFF-prefixed embedded ZIP archive (`skp:vff`, versions 21 and later) holding `meta/meta.dat`, `model.dat`, XML materials and styles, and optional PNG preview thumbnails.
+**Container:** Classic flat MFC binary stream (`skp:classic`, versions through 20) or VFF-prefixed embedded ZIP archive (`skp:vff`, versions 21 and later) holding `meta/meta.dat`, `model.dat`, XML materials and styles, and optional preview thumbnails (PNG, JPEG, BMP, or WebP in `meta/*_thumbnail.png`; PNG in classic `CDib`).
 
 <!-- generated: dialects skp -->
 
@@ -971,11 +971,11 @@ See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](f
 
 <!-- /generated: dialects skp -->
 
-Content detection, container inspection, header/metadata extraction, PNG preview embedding, and full `SkpModel`-to-CADIR decoding of geometry, structure, appearances, and annotations operate across both `skp:classic` and `skp:vff`. Formal ladder promotion awaits external evaluation updates.
+Content detection, container inspection, header/metadata extraction, preview image embedding, and full `SkpModel`-to-CADIR decoding of geometry, structure, appearances, and annotations operate across both `skp:classic` and `skp:vff`. Formal ladder promotion awaits external evaluation updates.
 
 ### Read profile
 
-- **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, units name, save history client, `model.dat` top-level section count, and embedded PNG preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
+- **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, units name, save history client, `model.dat` top-level section count, and embedded preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
 - **Geometry, structure, appearances, and annotations (Partial):** Decodes planar faces, loops, edges, curves/arcs, reusable component/group/image definitions with affine inch-to-millimetre transforms, tags and tag folders, typed attribute dictionaries, materials with textures and PBR properties, face/edge/occurrence bindings, viewport styles, texts, dimensions, construction guides, section planes, and scenes across both families with precise loss notes for unmapped fields.
 - **Write:** None.
 

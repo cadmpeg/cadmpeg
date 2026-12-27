@@ -14,11 +14,11 @@
 
 **Question.** Do pre-version-6 SketchUp desktop saves store the preamble with single-byte length prefixes and ASCII text instead of the `FF FE FF` UTF-16LE framing (`skp.md` §1 "A SketchUp")?
 
-**Known.** Version 3 through 5 exports written by the library use `FF FE FF 0E` followed by UTF-16LE `SketchUp Model` and a UTF-16LE `{major.minor.build}` version string. The single-byte `0x0E "SketchUp Model"` ANSI form has not been confirmed on native desktop saves; the classic reader keeps a Windows-1252 single-byte `CString` fallback for it.
+**Known.** Version 3 through 5 saves use `FF FE FF 0E` followed by UTF-16LE `SketchUp Model` and a UTF-16LE `{major.minor.build}` version string. Single-byte `0x0E` followed by ASCII `SketchUp Model` is unconfirmed on desktop saves.
 
 **Need.** Author a minimal model saved directly in SketchUp 3, 4, and 5 desktop applications and compare bytes `0..64` against the UTF-16LE preamble layout.
 
-### SK-06. Optional newer VFF top-level tags
+### SK-03. Optional newer VFF top-level tags
 
 **Question.** What fields do the optional top-level `model.dat` tags `0x0211`, `0x0213`, `0x0214`, `0x0215`, and `0x0218` carry?
 
@@ -26,7 +26,7 @@
 
 **Need.** Compare newer VFF saves before and after toggling each document-level feature introduced in recent versions to isolate `0x0211`, `0x0213`, `0x0214`, `0x0215`, and `0x0218`.
 
-### SK-07. `CComponentDefinition` behavior bytes
+### SK-04. `CComponentDefinition` behavior bytes
 
 **Question.** Which byte offsets and bit masks encode `is_2d`, `cuts_opening`, and `snap_to` inside `CComponentDefinition`'s behavior block across classic schema versions (`skp.md` §2.4 "`CComponentDefinition`")?
 
@@ -34,7 +34,7 @@
 
 **Need.** Save controlled component definitions toggling `is_2d`, `cuts_opening`, and each `snap_to` mode separately in versions 4, 6, 7, and 17, and diff the behavior block bytes.
 
-### SK-08. `CViewPage` axes/trailer blocks and `CSkpStyle` item `1013`
+### SK-05. `CViewPage` axes/trailer blocks and `CSkpStyle` item `1013`
 
 **Question.** What fields occupy the `CViewPage` `flags & 0x08` axes block (`106` bytes in versions 3 through 4, `107` bytes in versions 5 and later), the `CViewPage` trailer (`2` bytes in version 3, `18` bytes in versions 4 through 5, `17` bytes in versions 6 and later), and the numeric header of `CSkpStyle` item `1013` (`skp.md` §2.4 "`CViewPage`")?
 
@@ -42,7 +42,7 @@
 
 **Need.** Save scenes toggling page axes, animation inclusion, transition time, and delay time in versions 3, 4, 5, and 17, and save sketchy-edge styles toggling stroke settings, then diff those byte ranges.
 
-### SK-09. Drawing flag bit `0x40` in `skp:vff`
+### SK-06. Drawing flag bit `0x40` in `skp:vff`
 
 **Question.** What semantic property does bit `0x40` in `skp:vff` drawing flags (`0x07D3`) represent on faces and edges?
 
@@ -50,15 +50,15 @@
 
 **Need.** Author a minimal single-face model in a current release, toggle one face or edge property at a time (shadow casting, shadow receiving, back-face material, smooth/soft edges, hidden state, and display mode), save as VFF, and compare the `0x07D3` byte.
 
-### SK-10. Standalone `Polyline3d` entity representation
+### SK-07. Standalone `Polyline3d` entity flags and display rules
 
-**Question.** Should standalone `Polyline3d` freehand curves be added to `SkpModel` and emitted as CADIR wire bodies?
+**Question.** Do `skp:vff` `0x4844` polyline records carry flags beyond `0x07D0` and `0x4845`, and what display properties govern standalone `Polyline3d` curves in both families?
 
-**Known.** In `skp:vff`, container `0x1395` under `0x1388` holds `0x4844` records with a `0x07D0` drawing header and a `0x4845` payload of packed `3 x f64` vertex coordinates in inches (24 bytes per point). In `skp:classic`, `CPolyline3d` stores the entity preamble, draw base, `u32` point count, and packed `3 x f64` vertex coordinates. The shared `SkpModel` table does not yet include a polyline-3D arena.
+**Known.** In `skp:vff`, container `0x1395` under `0x1388` holds `0x4844` records with a `0x07D0` drawing header and a `0x4845` payload of packed `3 x f64` vertex coordinates in inches (24 bytes per point). In `skp:classic`, `CPolyline3d` stores the entity preamble, draw base, `u32` point count, and packed `3 x f64` vertex coordinates.
 
-**Need.** Author a minimal model containing a single freehand `Polyline3d` curve, save in both classic and VFF formats, verify whether `0x4844` carries any flags beyond `0x07D0` and `0x4845`, and confirm display semantics when exported to neutral wire bodies.
+**Need.** Author a minimal model containing a single freehand `Polyline3d` curve, save in both classic and VFF formats, and inspect whether `0x4844` carries any flags beyond `0x07D0` and `0x4845` along with color and stipple settings.
 
-### SK-11. VFF tag folder flag `0x3E85` and multi-layer `0x3E84` framing
+### SK-08. VFF tag folder flag `0x3E85` and multi-layer `0x3E84` framing
 
 **Question.** What setting does the 1-byte child tag `0x3E85` inside `model.dat` tag-folder record `0x3E80` (`skp.md` §3.4 "**Section `0x01F8`") store, and does `0x3E84` concatenate repeated `(len: u8, id_le_bytes)` entries without an outer count prefix when a folder holds multiple tags?
 
@@ -66,7 +66,7 @@
 
 **Need.** Save one model containing a single folder with two or more tags, toggling its hidden state and expanded or visibility state between saves, then compare `0x3E84` and `0x3E85`.
 
-### SK-12. VFF line style field `0x407B`
+### SK-09. VFF line style field `0x407B`
 
 **Question.** What setting does the 4-byte child tag `0x407B` inside VFF line style record `0x4076` (`skp.md` §3.4 "**Section `0x0208`") store?
 
@@ -74,7 +74,7 @@
 
 **Need.** Save one model with built-in dash styles and one with custom dash styles that differ in line-style type, cap, or visibility flags, then compare `0x407B`.
 
-### SK-13. Classic `CAttributeNamed` rare scalar value tags
+### SK-10. Classic `CAttributeNamed` rare scalar value tags
 
 **Question.** Which byte layouts and RGBA channel order apply to classic `CAttributeNamed` value tags `0x02`, `0x03`, `0x05`, and `0x08` (`skp.md` §2.4 "**Attribute value type codes:**")?
 
@@ -82,7 +82,7 @@
 
 **Need.** Save a classic model containing entries of each numeric width and a non-gray RGBA color in one attribute dictionary, then inspect the tag byte and raw value bytes for each key.
 
-### SK-14. VFF PBR inverted roughness and shared image paths
+### SK-11. VFF PBR inverted roughness and shared image paths
 
 **Question.** Which `<mat:pbrMR>` attributes and archive image paths appear when `roughness_texture_invert="1"` or when two PBR materials share one image member (`skp.md` §6.1 "`<mat:texture>`")?
 
@@ -90,7 +90,7 @@
 
 **Need.** Author a model with inverted roughness enabled and two materials referencing the same PBR image member, and compare `<mat:pbrMR>` and the archive member layout.
 
-### SK-15. Classic untextured `CMaterial` opacity flag and alpha byte
+### SK-12. Classic untextured `CMaterial` opacity flag and alpha byte
 
 **Question.** When a classic untextured `CMaterial` stores `rgba[3] < 255` with `use_opacity = 0` (`skp.md` §6.2 "Classic `CMaterial`"), does opacity come solely from `1.0 - transparency` gated by `use_opacity`?
 
@@ -98,7 +98,7 @@
 
 **Need.** Author two untextured classic materials: one opaque with `rgba[3] < 255` and `use_opacity = 0`, and one translucent with `use_opacity = 1`, and compare both stored records and rendered output.
 
-### SK-16. VFF `0x2716` projection vector gating
+### SK-13. VFF `0x2716` projection vector gating
 
 **Question.** What condition governs whether the 3-double projection vector (`0x2716` in VFF, slots `9..12` and `21..24` in classic `CFaceTextureCoords`) is active when `flags == 0x1` (`skp.md` §6.4 "Positioned faces")?
 
@@ -106,23 +106,23 @@
 
 **Need.** Author projected textures on orthogonal and sloped neighbor faces in both classic and VFF versions and compare the flags words and projection vectors.
 
-### SK-17. Classic `CWatermark` display flags block
+### SK-14. Classic `CWatermark` display flags block
 
-**Question.** What is the field layout of the binary display block between `info_filename` and the `CDib` reference inside classic `CWatermark` (`skp.md` §6.5 "VFF `0x6979`")?
+**Question.** What is the field layout of the binary display block between `info_filename` and the `CDib` reference inside classic `CWatermark` (`skp.md` §2.4 "`CWatermark`")?
 
 **Known.** Classic `CWatermark` stores watermark name, an `info_found` flag, source `info_filename`, a 29-byte binary display block (`u32` timestamp or `0`, `u32` mode/position, five `u8` flags, and two `f64` values), and a `CDib` image reference.
 
 **Need.** Author a classic style containing watermarks while toggling background/foreground, tiled, stretched, aspect-ratio lock, position, and alpha scale one control at a time, and diff the display block bytes.
 
-### SK-18. Radial and diameter dimension placement scalars
+### SK-15. Radial and diameter dimension placement scalars
 
-**Question.** Do `0x5DC3` (angle in radians), `0x5DC4` (signed radial offset in inches), and `0x5DC5` (full-circle versus open-arc flag) keep the same convention across independent writers, and what does the classic trailing `f64` store (`skp.md` §7.3 "Linear dimensions")?
+**Question.** Do `0x5DC3` (angle in radians), `0x5DC4` (signed radial offset in inches), and `0x5DC5` (full-circle versus open-arc flag) keep the same convention across independent writers, and what does the classic trailing `f64` store (`skp.md` §7.3 "Radial and diameter dimensions")?
 
 **Known.** `0x5DC1` (VFF) and the MFC entity reference (classic) identify an edge referencing a `CArcCurve`. In the arc's orthonormal basis, `center + (radius - 0x5DC4) * (cos(0x5DC3) * x_unit + sin(0x5DC3) * y_unit)` matches observed leader endpoints, and `0x5DC5` takes value `1` on closed-circle dimensions and `0` on open-arc dimensions.
 
 **Need.** Verify `0x5DC3`, `0x5DC4`, `0x5DC5`, and the classic trailing `f64` across additional independent saves, including radius dimensions on full circles and diameter dimensions on arcs if supported.
 
-### SK-19. Text arrow type enum, font flags, and auxiliary leader bytes
+### SK-16. Text arrow type enum, font flags, and auxiliary leader bytes
 
 **Question.** What exact arrow style corresponds to each integer value of `arrow_type` (`0x55FA` in VFF; bytes `58..62` of the classic `CText` tail), which font style flag (`0x5016`, `0x5017`) encodes bold versus italic, and what do `0x55FE` (classic tail byte `56`), `0x55FB` (classic tail offset `52`), and `0x59DB`/`0x59DC` in `0x59D8` encode?
 
@@ -130,7 +130,7 @@
 
 **Need.** Save a model with one text entity for each arrow style, a bold font, and an italic font, and compare `arrow_type`, `0x55FB`, `0x55FE`, `0x5016`, `0x5017`, `0x59DB`, `0x59DC`, and classic tail offsets `52..58` across the records.
 
-### SK-20. Scene capture-flag bits above `0x0100` and auxiliary scene tags
+### SK-17. Scene capture-flag bits above `0x0100` and auxiliary scene tags
 
 **Question.** What scene properties do capture-flag bits `0x0200`, `0x0400`, and `0x0800`, classic `CViewPage` tail bytes before `transition_time`, and VFF scene tags `0x7159`, `0x715B`, and `0x715C` store?
 
@@ -138,10 +138,10 @@
 
 **Need.** Save one model with multiple scenes toggling environment, fog, and style properties individually across classic and VFF versions, and compare `capture_flags`, the classic tail bytes before `transition_time`, and VFF tags `0x7159`, `0x715B`, and `0x715C`.
 
-### SK-21. Classic internal flag bytes on curves, loops, and line styles
+### SK-18. Classic internal flag bytes on curves, loops, and line styles
 
 **Question.** What meanings do `CCurve.flag`, `CArcCurve.flag`, `CLoop.flags[1]`, and `CCustomLineStyle.vals[2]` encode in classic streams (`skp.md` §2.4 "`CCurve` / `CArcCurve`")?
 
-**Known.** These fields are read and validated for exact stream alignment in versions 3 through 20 without mapped neutral IR fields. `CLoop.flags[0]` encodes outer (`1`) versus inner (`0`) loop orientation, and `CCustomLineStyle.vals[0..2]` hold `width_scale` and `length_scale`.
+**Known.** `CLoop.flags[0]` encodes outer (`1`) versus inner (`0`) loop orientation, and `CCustomLineStyle.vals[0..2]` hold `width_scale` and `length_scale`. `CCurve.flag`, `CArcCurve.flag`, `CLoop.flags[1]`, and `CCustomLineStyle.vals[2]` occur across versions 3 through 20 without established neutral meanings.
 
 **Need.** Save controlled models toggling polygon versus plain curve flags, loop properties, and line-style parameters in versions 6, 17, and 20, then diff those fields.

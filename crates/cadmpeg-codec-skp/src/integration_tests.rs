@@ -54,7 +54,7 @@ fn default_vff_skp() -> Vec<u8> {
         13,
         "Meter",
         Some("meta/preview_thumbnail.png"),
-        Some(("SketchUp Client 23.2.0", 1_706_606_654)),
+        Some(("SketchUp Client 23.2.0", 1_700_000_000)),
     );
     let model = build_model_dat(&[(501, &[1, 2, 3, 4]), (505, &[9, 8, 7])]);
     let png = minimal_png();
@@ -78,9 +78,9 @@ fn default_vff_skp() -> Vec<u8> {
 fn default_classic_skp() -> Vec<u8> {
     let png = minimal_png();
     build_classic_skp(&ClassicFixture {
-        version: "16.1.1449",
+        version: "16.0.1",
         saved_path: "part.skp",
-        timestamp: 1_480_176_499,
+        timestamp: 1_500_000_000,
         class_entries: &[("CArcCurve", 3), ("CAttribute", 0), ("CFace", 4)],
         include_terminator: true,
         include_v18_prefix: false,
@@ -167,7 +167,7 @@ fn inspects_and_decodes_classic_skp_with_preview_and_passes_validation() {
             .attributes
             .get(&cadmpeg_core::nonblank_const!("skp.version"))
             .map(String::as_str),
-        Some("16.1.1449")
+        Some("16.0.1")
     );
     assert_eq!(
         source
@@ -181,16 +181,6 @@ fn inspects_and_decodes_classic_skp_with_preview_and_passes_validation() {
         decoded.ir().model.assets[0].content,
         AssetContent::Embedded { .. }
     ));
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|note| SkpLossCode::GeometryPending.matches(note)));
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|note| SkpLossCode::AppearancePending.matches(note)));
 
     let container_only = SkpCodec
         .decode(
@@ -284,16 +274,6 @@ fn inspects_and_decodes_vff_skp_with_metadata_and_preview() {
         Some("SketchUp Client 23.2.0")
     );
     assert_eq!(decoded.ir().model.assets.len(), 1);
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|note| SkpLossCode::GeometryPending.matches(note)));
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|note| SkpLossCode::AppearancePending.matches(note)));
 
     let container_only = SkpCodec
         .decode(
@@ -384,11 +364,6 @@ fn emits_every_declared_loss_code_on_matching_degraded_inputs() {
         .losses
         .iter()
         .any(|note| SkpLossCode::ModelStreamUnreadable.matches(note)));
-    assert!(!decoded_bare
-        .report()
-        .losses
-        .iter()
-        .any(|note| SkpLossCode::AppearancePending.matches(note)));
 
     // 5. MetadataScanCapped (meta.dat exceeding MAX_META_TLV_NODES)
     let mut meta_children = Vec::new();
@@ -485,11 +460,6 @@ fn emits_every_declared_loss_code_on_matching_degraded_inputs() {
         .losses
         .iter()
         .any(|note| SkpLossCode::ModelScanCapped.matches(note)));
-    assert!(!decoded_model_cap
-        .report()
-        .losses
-        .iter()
-        .any(|note| SkpLossCode::GeometryPending.matches(note)));
 }
 
 #[test]
@@ -1025,47 +995,50 @@ fn hostile_inputs_are_bounded_and_keep_rest_of_file_readable() {
     }
 }
 
+fn tlv(tag: u16, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(6 + payload.len());
+    crate::test_support::push_tlv(&mut out, tag, payload);
+    out
+}
+
+fn tlv_many(items: &[(u16, Vec<u8>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (tag, payload) in items {
+        crate::test_support::push_tlv(&mut out, *tag, payload);
+    }
+    out
+}
+
+fn f64s(vals: &[f64]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(vals.len() * 8);
+    for v in vals {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+fn var_id(id: u64) -> Vec<u8> {
+    let raw = id.to_le_bytes();
+    let end = raw.iter().rposition(|&b| b != 0).map_or(1, |i| i + 1);
+    raw[..end].to_vec()
+}
+
 #[test]
 fn decodes_vff_looks_end_to_end_via_public_path() {
-    fn tlv(tag: u16, payload: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(6 + payload.len());
-        crate::test_support::push_tlv(&mut out, tag, payload);
-        out
-    }
-    fn tlv_many(items: &[(u16, Vec<u8>)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (tag, payload) in items {
-            crate::test_support::push_tlv(&mut out, *tag, payload);
-        }
-        out
-    }
-    fn f64s(vals: &[f64]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(vals.len() * 8);
-        for v in vals {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        out
-    }
-    fn var_id(id: u64) -> Vec<u8> {
-        let raw = id.to_le_bytes();
-        let end = raw.iter().rposition(|&b| b != 0).map_or(1, |i| i + 1);
-        raw[..end].to_vec()
-    }
-
     let png = minimal_png();
     let meta = build_meta_dat("26.1.0", 26, 0, 1, 20, "Inches", None, None);
     let mat_shift_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <materialDocument xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material">
-  <mat:material name="TileShift" type="2" workflow="0" colorRed="210" colorGreen="95" colorBlue="30" colorizeType="0" trans="0.7" useTrans="1" hasTexture="1">
-    <mat:texture textureFilename="dir\tile.png" xScale="10" yScale="20" avgColor="4285756292">
+  <mat:material name="TileShift" type="2" workflow="0" colorRed="200" colorGreen="100" colorBlue="50" colorizeType="0" trans="0.7" useTrans="1" hasTexture="1">
+    <mat:texture textureFilename="dir\tile.png" xScale="10" yScale="20" avgColor="4286611584">
       <mat:images><mat:image id="1" path="./tile.png" file_name="tile.png"/></mat:images>
     </mat:texture>
   </mat:material>
 </materialDocument>"#;
     let mat_pbr_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <materialDocument xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material">
-  <mat:material name="Steel" type="1" workflow="1" colorRed="180" colorGreen="180" colorBlue="180" colorizeType="0" trans="0" useTrans="0" hasTexture="1">
-    <mat:texture textureFilename="tile.png" xScale="10" yScale="20" avgColor="4285756292">
+  <mat:material name="Steel" type="1" workflow="1" colorRed="180" colorGreen="180" colorBlue="180" colorizeType="0" trans="0.7" useTrans="0" hasTexture="1">
+    <mat:texture textureFilename="tile.png" xScale="10" yScale="20" avgColor="4286611584">
       <mat:images><mat:image id="1" path="materials/TileShift/tile.png" file_name="tile.png"/></mat:images>
     </mat:texture>
     <mat:pbrMR xScale="10" yScale="20">
@@ -1075,6 +1048,10 @@ fn decodes_vff_looks_end_to_end_via_public_path() {
       <mat:roughnessFactor>0.35</mat:roughnessFactor>
     </mat:pbrMR>
   </mat:material>
+</materialDocument>"#;
+    let mat_layer_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<materialDocument xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material">
+  <mat:material name="Layer_Layer0" type="0" colorRed="100" colorGreen="120" colorBlue="140" trans="0" useTrans="0" hasTexture="0"/>
 </materialDocument>"#;
     let sty_saved_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <styleDocument xmlns:sty="http://sketchup.google.com/schemas/sketchup/1.0/style" xmlns:t="http://sketchup.google.com/schemas/sketchup/1.0/types">
@@ -1101,18 +1078,43 @@ fn decodes_vff_looks_end_to_end_via_public_path() {
                 (
                     0x32C8,
                     tlv_many(&[
-                        (0x05DC, tlv(0x05DE, &var_id(10))),
-                        (0x32CC, b"TileShift".to_vec()),
+                        (0x05DC, tlv(0x05DE, &var_id(11))),
+                        (0x32CC, b"Steel".to_vec()),
                     ]),
                 ),
                 (
                     0x32C8,
                     tlv_many(&[
-                        (0x05DC, tlv(0x05DE, &var_id(11))),
-                        (0x32CC, b"Steel".to_vec()),
+                        (0x05DC, tlv(0x05DE, &var_id(10))),
+                        (0x32CC, b"TileShift".to_vec()),
                     ]),
                 ),
             ]),
+        ),
+    );
+    let layers_sec = tlv(
+        0x3A98,
+        &tlv(
+            0x3A99,
+            &tlv(
+                0x3C8C,
+                &tlv_many(&[
+                    (0x05DC, tlv(0x05DE, &var_id(30))),
+                    (0x3C8D, b"Layer0".to_vec()),
+                    (0x3C8E, vec![0]),
+                    (
+                        0x3C8F,
+                        tlv(
+                            0x32C8,
+                            &tlv_many(&[
+                                (0x05DC, tlv(0x05DE, &var_id(31))),
+                                (0x32CC, b"Layer_Layer0".to_vec()),
+                                (0x32CA, vec![1]),
+                            ]),
+                        ),
+                    ),
+                ]),
+            ),
         ),
     );
     let styles_sec = tlv(
@@ -1133,11 +1135,12 @@ fn decodes_vff_looks_end_to_end_via_public_path() {
             (0x697B, tlv(0x6B6C, &tlv(0x6B6F, b"Work"))),
         ]),
     );
+    let expected_uv = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 3.0, 1.0];
     let uv_side = tlv(
         0x2713,
         &tlv_many(&[
             (0x2714, 1_u32.to_le_bytes().to_vec()),
-            (0x2715, f64s(&[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 3.0, 1.0])),
+            (0x2715, f64s(&expected_uv)),
         ]),
     );
     let uv_rec = tlv(0x2710, &tlv(0x2711, &uv_side));
@@ -1224,6 +1227,7 @@ fn decodes_vff_looks_end_to_end_via_public_path() {
     let model_dat = build_model_dat(&[
         (0x01F6, &entities),
         (0x01F7, &mats_sec),
+        (0x01F8, &layers_sec),
         (0x0206, &styles_sec),
     ]);
     let skp = build_vff_skp(
@@ -1235,6 +1239,7 @@ fn decodes_vff_looks_end_to_end_via_public_path() {
             ("materials/TileShift/material.xml", mat_shift_xml),
             ("materials/TileShift/tile.png", &png),
             ("materials/Steel/material.xml", mat_pbr_xml),
+            ("materials/Layer_Layer0/material.xml", mat_layer_xml),
             ("styles/Default/style.xml", sty_saved_xml),
             ("styles/Work/style.xml", sty_work_xml),
             ("model.dat", &model_dat),
@@ -1245,6 +1250,13 @@ fn decodes_vff_looks_end_to_end_via_public_path() {
         .expect("VFF looks fixture decodes");
     let ir = decoded.ir();
     assert_eq!(ir.model.assets.len(), 1);
+    assert!(
+        !ir.model
+            .appearances
+            .iter()
+            .any(|a| a.name.as_deref() == Some("Layer_Layer0")),
+        "internal tag-only material must not appear in model.appearances"
+    );
     let shift = ir
         .model
         .appearances
@@ -1259,6 +1271,7 @@ fn decodes_vff_looks_end_to_end_via_public_path() {
         .iter()
         .find(|a| a.name.as_deref() == Some("Steel"))
         .unwrap();
+    assert!((steel.base_color.unwrap().a.get() - 1.0).abs() < 1e-6);
     assert!(!steel.properties.contains_key("metallic"));
     assert!((steel.properties.get("roughness").unwrap().get() - 0.35).abs() < 1e-6);
     assert!(decoded
@@ -1275,26 +1288,595 @@ fn decodes_vff_looks_end_to_end_via_public_path() {
         .report()
         .losses
         .iter()
-        .any(|l| SkpLossCode::StyleWatermarks.matches(l)));
+        .any(|l| SkpLossCode::StyleWatermarks.matches(l)
+            && l.severity == cadmpeg_ir::report::Severity::Info));
     assert!(decoded
         .report()
         .losses
         .iter()
-        .any(|l| SkpLossCode::BackFaceMaterial.matches(l)));
+        .any(|l| SkpLossCode::BackFaceMaterial.matches(l)
+            && l.severity == cadmpeg_ir::report::Severity::Warning));
     assert!(decoded
         .report()
         .losses
         .iter()
         .any(|l| SkpLossCode::FaceUvMapping.matches(l)));
+    let ns = ir.native.namespace_any("skp").unwrap();
+    let uv_json = ns.arenas().get("face_uv_mappings").unwrap()[0]
+        .stored_fields_json()
+        .unwrap();
+    let uv_val: serde_json::Value = serde_json::from_str(uv_json).unwrap();
+    let got_uv: Vec<f64> = uv_val["matrix_3x3"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert_eq!(got_uv, expected_uv);
+    let style_json = ns.arenas().get("styles").unwrap()[0].canonical_json_view();
+    assert!(style_json.contains("dir/example.style"));
+    assert!(style_json.contains("logo.png"));
+    assert!(validate_neutral(ir)
+        .unwrap()
+        .findings
+        .iter()
+        .all(|f| f.check != cadmpeg_ir::report::check::Check::ArenaOrder));
+}
+
+#[test]
+fn public_decode_covers_camera_unit_dir_radial_curve_target_scene_flags_and_design_only_guide() {
+    let meta = build_meta_dat("26.0.0", 26, 0, 1, 18, "Inches", None, None);
+    let cam_sec = tlv(
+        0x34BC,
+        &tlv_many(&[
+            (0x34BD, f64s(&[10.0, 0.0, 0.0])),
+            (0x34BE, f64s(&[0.0, 0.0, 0.0])),
+            (0x34BF, f64s(&[0.0, 0.0, 1.0])),
+            (0x34C2, vec![1]),
+            (0x34C4, f64s(&[35.0])),
+        ]),
+    );
+    let page_sec = tlv(
+        0x6D60,
+        &tlv(
+            0x6D61,
+            &tlv(
+                0x7148,
+                &tlv_many(&[
+                    (0x6F54, tlv(0x05DC, &tlv(0x05DE, &var_id(90)))),
+                    (0x7149, 0x0004_u32.to_le_bytes().to_vec()),
+                    (0x714E, tlv(0x6590, &[])),
+                    (0x7153, b"ShadowsOnly".to_vec()),
+                ]),
+            ),
+        ),
+    );
+    let verts = tlv_many(&[
+        (
+            0x09C4,
+            tlv_many(&[
+                (0x05DC, tlv(0x05DE, &var_id(1))),
+                (0x09C5, f64s(&[5.0, 0.0, 0.0])),
+            ]),
+        ),
+        (
+            0x09C4,
+            tlv_many(&[
+                (0x05DC, tlv(0x05DE, &var_id(2))),
+                (0x09C5, f64s(&[0.0, 5.0, 0.0])),
+            ]),
+        ),
+    ]);
+    let edge = tlv(
+        0x0BB8,
+        &tlv_many(&[
+            (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(3)))),
+            (0x0BB9, var_id(1)),
+            (0x0BBA, var_id(2)),
+            (0x0BBB, var_id(4)),
+        ]),
+    );
+    let arc = tlv(
+        0x4C2C,
+        &tlv_many(&[
+            (
+                0x4A38,
+                tlv_many(&[
+                    (0x05DC, tlv(0x05DE, &var_id(4))),
+                    (0x4A39, 4_u32.to_le_bytes().to_vec()),
+                ]),
+            ),
+            (
+                0x4C2D,
+                f64s(&[
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0,
+                    5.0,
+                    0.0,
+                    std::f64::consts::FRAC_PI_2,
+                ]),
+            ),
+        ]),
+    );
+    let rad_dim = tlv(
+        0x5DC0,
+        &tlv_many(&[
+            (0x59D8, tlv(0x07D0, &tlv(0x05DC, &tlv(0x05DE, &var_id(50))))),
+            (0x5DC1, var_id(3)),
+            (0x5DC3, f64s(&[0.5])),
+            (0x5DC4, f64s(&[1.25])),
+            (0x5DC5, vec![0]),
+        ]),
+    );
+    let guide_pt = tlv(
+        0x426C,
+        &tlv_many(&[
+            (0x07D0, tlv(0x05DC, &tlv(0x05DE, &var_id(60)))),
+            (0x426D, f64s(&[1.0, 2.0, 3.0])),
+            (0x426E, f64s(&[0.0, 0.0, 0.0])),
+            (0x426F, vec![1]),
+        ]),
+    );
+    let comp_def = tlv(
+        0x1770,
+        &tlv(
+            0x1771,
+            &tlv(
+                0x157C,
+                &tlv_many(&[
+                    (0x05DC, tlv(0x05DE, &var_id(70))),
+                    (0x157E, b"WithGuide".to_vec()),
+                    (0x1388, tlv(0x1392, &guide_pt)),
+                ]),
+            ),
+        ),
+    );
+    let entities = tlv(
+        0x1388,
+        &tlv_many(&[
+            (0x1389, verts),
+            (0x138A, edge),
+            (0x1397, arc),
+            (0x139A, rad_dim),
+        ]),
+    );
+    let model_dat = build_model_dat(&[
+        (0x01F6, &entities),
+        (0x01F9, &comp_def),
+        (0x01FA, &cam_sec),
+        (0x0207, &page_sec),
+    ]);
+    let skp = build_vff_skp(
+        "26.0.0",
+        1,
+        18,
+        &[("meta/meta.dat", &meta), ("model.dat", &model_dat)],
+    );
+
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&skp), &DecodeOptions::default())
+        .expect("public VFF notes fixture decodes");
+    let ir = decoded.ir();
+    let cam = ir
+        .model
+        .drawings
+        .iter()
+        .find(|d| d.id.as_str().ends_with("#camera"))
+        .expect("model camera present");
+    let cadmpeg_ir::drawings::DrawingDefinition::View(view) = &cam.definition else {
+        panic!("expected view");
+    };
+    let dir = cadmpeg_ir::math::Vector3::from(*view.direction.expect("dir").as_raw());
+    assert!(
+        (dir.norm() - 1.0).abs() < 1e-12,
+        "camera direction must be unit length, got {}",
+        dir.norm()
+    );
+    assert!((view.perspective.expect("persp").get() - 254.0).abs() < 1e-9);
+
+    let scene_losses: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|l| SkpLossCode::ScenePropertiesNative.matches(l))
+        .collect();
+    assert_eq!(scene_losses.len(), 1);
+    assert_eq!(scene_losses[0].severity, cadmpeg_ir::report::Severity::Info);
+    assert_eq!(scene_losses[0].count, Some(2));
+
+    let rad_sem = ir
+        .model
+        .pmi
+        .iter()
+        .find(|p| p.id == crate::ids::pmi_id("dim-sem", 0, 50))
+        .expect("radial dim sem");
+    assert!(
+        matches!(
+            rad_sem.targets.first().map(|t| &t.entity),
+            Some(cadmpeg_ir::pmi::PmiTarget::Curve { curve }) if *curve == crate::ids::curve_id(0, 4)
+        ),
+        "expected radial dim target curve, got {:?}",
+        rad_sem.targets
+    );
+    let rad_pres = ir
+        .model
+        .pmi
+        .iter()
+        .find(|p| p.id == crate::ids::pmi_id("dim-pres", 0, 50))
+        .expect("radial dim pres");
+    let off_key = cadmpeg_ir::design::names::CodecName::new(
+        &cadmpeg_ir::design::names::CodecId::new("skp").unwrap(),
+        "offset_mm",
+    )
+    .unwrap();
+    assert!(matches!(
+        rad_pres.source_settings.get(&off_key),
+        Some(cadmpeg_ir::design::options::NativeOption::Real(
+            cadmpeg_ir::design::dimension::Dimension::Literal(r)
+        )) if (r.get() - 1.25 * 25.4).abs() < 1e-9
+    ));
+
+    // Guide point in WithGuide emits a design datum with summed Info metadata note.
+    assert!(
+        !ir.design.features.is_empty(),
+        "expected guide datum feature in full decode"
+    );
+    let guide_notes: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|l| SkpLossCode::GuidePropertiesNative.matches(l))
+        .collect();
+    assert_eq!(guide_notes.len(), 1);
+    assert_eq!(guide_notes[0].severity, cadmpeg_ir::report::Severity::Info);
+}
+
+#[test]
+fn decodes_classic_skp_geometry_looks_and_notes_end_to_end() {
+    fn u16le(out: &mut Vec<u8>, v: u16) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    fn u32le(out: &mut Vec<u8>, v: u32) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    fn u64le(out: &mut Vec<u8>, v: u64) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    fn f64le(out: &mut Vec<u8>, v: f64) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    fn vec3(out: &mut Vec<u8>, v: [f64; 3]) {
+        for c in v {
+            f64le(out, c);
+        }
+    }
+    fn new_cls(out: &mut Vec<u8>, schema: u16, name: &str) {
+        u16le(out, 0xFFFF);
+        u16le(out, schema);
+        u16le(out, u16::try_from(name.len()).unwrap());
+        out.extend_from_slice(name.as_bytes());
+    }
+    fn pre(out: &mut Vec<u8>) {
+        u16le(out, 0);
+        out.push(0);
+    }
+    fn draw(out: &mut Vec<u8>, mat_slot: u16, layer_slot: u16) {
+        u16le(out, mat_slot);
+        out.extend_from_slice(&[0, 1, 1, 0, 0, 0]);
+        u16le(out, layer_slot);
+    }
+    let mut out = skp_preamble("20.0.1");
+    out.extend_from_slice(&[0x22; 16]);
+    crate::test_support::push_mfc_utf16(&mut out, "synthetic.skp");
+    u32le(&mut out, 1_700_000_000);
+    out.extend_from_slice(&crate::classic::VERSION_MAP_MARKER);
+    for (cls, ver) in [
+        ("CCamera", 5_u32),
+        ("CDrawingElement", 9),
+        ("CEntity", 5),
+        ("CLayer", 3),
+        ("CLayerManager", 7),
+        ("CRenderingOptions", 39),
+        ("CSkFont", 1),
+        ("CSketchUpModel", 29),
+        ("CSkpStyle", 2),
+        ("CTextStyle", 5),
+        (crate::classic::VERSION_MAP_TERMINATOR, 0),
+    ] {
+        crate::test_support::push_mfc_utf16(&mut out, cls);
+        u32le(&mut out, ver);
+    }
+    u32le(&mut out, 1);
+    u32le(&mut out, 1200);
+    u32le(&mut out, 0);
+    u64le(&mut out, 500);
+    u16le(&mut out, 0);
+    u32le(&mut out, 1);
+    out.extend_from_slice(&[0; 7]);
+    u32le(&mut out, 0);
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    u32le(&mut out, 3);
+    u32le(&mut out, 0);
+    u16le(&mut out, 0);
+    u16le(&mut out, 0);
+    // Start camera (cls 3 obj 4)
+    new_cls(&mut out, 5, "CCamera");
+    vec3(&mut out, [0.0, -10.0, 0.0]);
+    vec3(&mut out, [0.0, 0.0, 0.0]);
+    vec3(&mut out, [0.0, 0.0, 1.0]);
+    f64le(&mut out, 1.0);
+    f64le(&mut out, 100.0);
+    out.push(1);
+    f64le(&mut out, 35.0);
+    f64le(&mut out, 10.0);
+    vec3(&mut out, [0.0, 0.0, 0.0]);
+    f64le(&mut out, 1.0);
+    out.push(1);
+    out.push(0);
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    f64le(&mut out, 0.0);
+    out.push(0);
+    f64le(&mut out, 1.0);
+    f64le(&mut out, 0.0);
+    f64le(&mut out, 0.0);
+    // CRenderingOptions@39 + post_ro
+    pre(&mut out);
+    out.extend_from_slice(&[0; 213]);
+    u32le(&mut out, 0);
+    u32le(&mut out, 1);
+    // Root CComponent base
+    pre(&mut out);
+    draw(&mut out, 0, 0);
+    // CMaterialManager: 2 materials (cls 5, obj 6 & obj 7)
+    pre(&mut out);
+    u32le(&mut out, 2);
+    new_cls(&mut out, 12, "CMaterial");
+    pre(&mut out);
+    crate::test_support::push_mfc_utf16(&mut out, "OpaqueIgnored");
+    u16le(&mut out, 0);
+    out.extend_from_slice(&[100, 150, 200, 80]);
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    u32le(&mut out, 0);
+    u32le(&mut out, 0);
+    f64le(&mut out, 0.7);
+    out.push(0); // use_transparency = 0 -> opacity 1.0
+    u16le(&mut out, 0x8005);
+    pre(&mut out);
+    crate::test_support::push_mfc_utf16(&mut out, "Translucent");
+    u16le(&mut out, 0);
+    out.extend_from_slice(&[100, 150, 200, 255]);
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    u32le(&mut out, 0);
+    u32le(&mut out, 0);
+    f64le(&mut out, 0.7);
+    out.push(1); // use_transparency = 1 -> opacity 0.3
+    u16le(&mut out, 0); // active_material
+                        // CLayerManager (cls 8, obj 9)
+    pre(&mut out);
+    u32le(&mut out, 1);
+    new_cls(&mut out, 3, "CLayer");
+    pre(&mut out);
+    crate::test_support::push_mfc_utf16(&mut out, "Layer0");
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    crate::test_support::push_mfc_utf16(&mut out, "Layer_Layer0");
+    u16le(&mut out, 0x0100);
+    out.extend_from_slice(&[255, 255, 255, 255]);
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    out.extend_from_slice(&[0; 21]);
+    u16le(&mut out, 0);
+    u16le(&mut out, 9);
+    // CDefinitionList (CLayerManager@7 root CLayerGroup)
+    pre(&mut out);
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    u32le(&mut out, 0);
+    u32le(&mut out, 0);
+    out.push(1);
+    u32le(&mut out, 0);
+    // RootEntities: 1 triangle face (with CFaceTextureCoords) + 1 text
+    u32le(&mut out, 2);
+    new_cls(&mut out, 3, "CFace"); // cls 10, obj 11
+    u16le(&mut out, 0); // attr container null
+    out.push(0);
+    draw(&mut out, 7, 9);
+    for c in [0.0, 0.0, 1.0, 0.0] {
+        f64le(&mut out, c);
+    }
+    u32le(&mut out, 1);
+    new_cls(&mut out, 1, "CLoop"); // cls 12, obj 13
+    pre(&mut out);
+    out.extend_from_slice(&[1, 0]);
+    new_cls(&mut out, 1, "CEdgeUse"); // cls 14, obj 15
+    pre(&mut out);
+    new_cls(&mut out, 2, "CEdge"); // cls 16, obj 17
+    pre(&mut out);
+    draw(&mut out, 0, 9);
+    new_cls(&mut out, 0, "CVertex"); // cls 18, obj 19
+    pre(&mut out);
+    vec3(&mut out, [0.0, 0.0, 0.0]);
+    u16le(&mut out, 0x8012); // obj 20
+    pre(&mut out);
+    vec3(&mut out, [10.0, 0.0, 0.0]);
+    u16le(&mut out, 0);
+    out.push(0);
+    u16le(&mut out, 13);
+    u16le(&mut out, 0x800E); // obj 21
+    pre(&mut out);
+    u16le(&mut out, 0x8010); // obj 22
+    pre(&mut out);
+    draw(&mut out, 0, 9);
+    u16le(&mut out, 20);
+    u16le(&mut out, 0x8012); // obj 23
+    pre(&mut out);
+    vec3(&mut out, [0.0, 10.0, 0.0]);
+    u16le(&mut out, 0);
+    out.push(0);
+    u16le(&mut out, 13);
+    u16le(&mut out, 0x800E); // obj 24
+    pre(&mut out);
+    u16le(&mut out, 0x8010); // obj 25
+    pre(&mut out);
+    draw(&mut out, 0, 9);
+    u16le(&mut out, 23);
+    u16le(&mut out, 19);
+    u16le(&mut out, 0);
+    out.push(0);
+    u16le(&mut out, 13);
+    u16le(&mut out, 0);
+    u16le(&mut out, 6); // back material = OpaqueIgnored
+                        // CText (cls 26, obj 27)
+    new_cls(&mut out, 1, "CText");
+    pre(&mut out);
+    draw(&mut out, 0, 9);
+    new_cls(&mut out, 1, "CSkFont"); // cls 28, obj 29
+    pre(&mut out);
+    crate::test_support::push_mfc_utf16(&mut out, "Arial");
+    u16le(&mut out, 0);
+    u32le(&mut out, 12);
+    out.push(0);
+    f64le(&mut out, 10.0);
+    f64le(&mut out, 0.25);
+    f64le(&mut out, 0.75);
+    u32le(&mut out, 0); // conn kind 0 (screen)
+    u32le(&mut out, 4); // conn constant 4
+    vec3(&mut out, [0.0, 0.0, 0.0]); // conn params
+    u16le(&mut out, 0); // target
+    u16le(&mut out, 0); // extra
+    u32le(&mut out, 0); // path1 len
+    u32le(&mut out, 0); // path2 len
+    out.extend_from_slice(&[0; 63]);
+    crate::test_support::push_mfc_utf16(&mut out, "Hello");
+    out.extend_from_slice(&[0; 5]);
+    // Root rels
+    u32le(&mut out, 0);
+    u16le(&mut out, 0);
+    // CShadowInfo
+    pre(&mut out);
+    u32le(&mut out, 0);
+    out.push(0);
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    f64le(&mut out, 0.0);
+    f64le(&mut out, 0.0);
+    f64le(&mut out, 0.0);
+    vec3(&mut out, [0.0, 1.0, 0.0]);
+    out.extend_from_slice(&[0; 4]);
+    u32le(&mut out, 80);
+    u32le(&mut out, 45);
+    out.push(0);
+    // CPageList
+    pre(&mut out);
+    u32le(&mut out, 0);
+    u16le(&mut out, 0);
+    // CSketchCS + post_axes
+    pre(&mut out);
+    pre(&mut out);
+    out.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0]);
+    vec3(&mut out, [0.0, 0.0, 0.0]);
+    vec3(&mut out, [1.0, 0.0, 0.0]);
+    vec3(&mut out, [0.0, 1.0, 0.0]);
+    vec3(&mut out, [0.0, 0.0, 1.0]);
+    out.extend_from_slice(&[0; 68]);
+    // CDimensionStyle, CTextStyle, CFontManager, CLineStyleManager
+    pre(&mut out);
+    u16le(&mut out, 29);
+    out.extend_from_slice(&[0; 58]);
+    pre(&mut out);
+    u16le(&mut out, 29);
+    out.extend_from_slice(&[0; 22]);
+    u16le(&mut out, 29);
+    pre(&mut out);
+    u32le(&mut out, 0);
+    pre(&mut out);
+    u32le(&mut out, 0);
+    u16le(&mut out, 0);
+    // CSkpStyleManager (1 style with front+back face colors)
+    pre(&mut out);
+    u32le(&mut out, 1);
+    new_cls(&mut out, 2, "CSkpStyle");
+    pre(&mut out);
+    out.extend_from_slice(&[0x33; 16]);
+    crate::test_support::push_mfc_utf16(&mut out, "styles/classic.style");
+    u32le(&mut out, 1);
+    crate::test_support::push_mfc_utf16(&mut out, "Classic");
+    crate::test_support::push_mfc_utf16(&mut out, "");
+    u32le(&mut out, 1);
+    u32le(&mut out, 2002);
+    u32le(&mut out, 1);
+    u32le(&mut out, 4);
+    u32le(&mut out, 0xFFFF_FFFF);
+    u16le(&mut out, 31);
+    u16le(&mut out, 0);
+    out.push(0);
+    // CWatermarkManager + schemas + EOF u32
+    pre(&mut out);
+    u32le(&mut out, 0);
+    u32le(&mut out, 0);
+    out.push(1);
+    u32le(&mut out, 0);
+    u32le(&mut out, 1);
+
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&out), &DecodeOptions::default())
+        .expect("classic end-to-end fixture decodes");
+    let report = validate_neutral(decoded.ir()).expect("validate succeeds");
+    assert!(
+        report.findings.is_empty(),
+        "unexpected validation findings: {:?}",
+        report.findings
+    );
+    let ir = decoded.ir();
+    assert_eq!(
+        ir.geometry.faces.len(),
+        1,
+        "expected 1 classic face, losses={:?}",
+        decoded.report().losses
+    );
+    assert_eq!(ir.geometry.edges.len(), 3);
+    assert_eq!(
+        ir.model.pmi.len(),
+        1,
+        "expected 1 classic text PMI, losses={:?}",
+        decoded.report().losses
+    );
+    let opaque = ir
+        .model
+        .appearances
+        .iter()
+        .find(|a| a.name.as_deref() == Some("OpaqueIgnored"))
+        .expect("OpaqueIgnored appearance");
+    assert!((opaque.base_color.unwrap().a.get() - 1.0).abs() < 1e-6);
+    let trans = ir
+        .model
+        .appearances
+        .iter()
+        .find(|a| a.name.as_deref() == Some("Translucent"))
+        .expect("Translucent appearance");
+    assert!((trans.base_color.unwrap().a.get() - 0.3).abs() < 1e-6);
+    let cam = ir
+        .model
+        .drawings
+        .iter()
+        .find(|d| d.id.as_str().ends_with("#camera"))
+        .expect("classic model camera");
+    let cadmpeg_ir::drawings::DrawingDefinition::View(view) = &cam.definition else {
+        panic!("expected view");
+    };
+    let dir = cadmpeg_ir::math::Vector3::from(*view.direction.expect("dir").as_raw());
+    assert!((dir.norm() - 1.0).abs() < 1e-12);
     assert!(decoded
         .report()
         .losses
         .iter()
-        .all(|l| !SkpLossCode::AppearancePending.matches(l)));
-    let ns = ir.native.namespace_any("skp").unwrap();
-    let uv_json = ns.arenas().get("face_uv_mappings").unwrap()[0].canonical_json_view();
-    assert!(uv_json.contains("matrix_3x3"));
-    let style_json = ns.arenas().get("styles").unwrap()[0].canonical_json_view();
-    assert!(style_json.contains("dir/example.style"));
-    assert!(style_json.contains("logo.png"));
+        .any(|l| SkpLossCode::BackFaceMaterial.matches(l)));
 }

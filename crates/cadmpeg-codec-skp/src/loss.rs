@@ -2,6 +2,7 @@
 //! Stable `SketchUp` transfer-loss vocabulary.
 
 use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("skp");
 
@@ -22,8 +23,6 @@ pub(crate) enum SkpLossCode {
     NestingLimit,
     MaterialXmlUnreadable,
     TextureUnreadable,
-    GeometryPending,
-    AppearancePending,
     RecordUnsupported,
     GeometryRecordSkipped,
     GeometryVertexInvalid,
@@ -78,6 +77,7 @@ pub(crate) enum SkpLossCode {
     DimensionUnsupported,
     GuideDesignExcluded,
     GuideUnresolved,
+    GuidePropertiesNative,
     CameraInvalid,
     ScenePropertiesNative,
     PolylineSkipped,
@@ -126,14 +126,6 @@ impl SkpLossCode {
             ),
             Self::TextureUnreadable => (
                 "material.texture-unreadable",
-                LossTaxonomy::MetadataNotTransferred,
-            ),
-            Self::GeometryPending => (
-                "geometry.decode-pending",
-                LossTaxonomy::GeometryNotTransferred,
-            ),
-            Self::AppearancePending => (
-                "appearance.decode-pending",
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::RecordUnsupported => (
@@ -342,6 +334,10 @@ impl SkpLossCode {
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::GuideUnresolved => ("guide.unresolved", LossTaxonomy::MetadataNotTransferred),
+            Self::GuidePropertiesNative => (
+                "guide.properties-native",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::CameraInvalid => ("camera.invalid", LossTaxonomy::MetadataNotTransferred),
             Self::ScenePropertiesNative => (
                 "scene.properties-native",
@@ -386,9 +382,24 @@ impl SkpLossCode {
         }
     }
 
+    const fn severity(self) -> Severity {
+        match self {
+            Self::ScenePropertiesNative
+            | Self::StyleFaceColors
+            | Self::StyleEdgeSettings
+            | Self::StyleBackdrop
+            | Self::StyleWatermarks
+            | Self::StyleRenderSettings
+            | Self::ComponentThumbnailsSkipped
+            | Self::GuidePropertiesNative => Severity::Info,
+            _ => self.descriptor().1.default_severity(),
+        }
+    }
+
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = self.descriptor();
         LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+            .with_severity(self.severity())
     }
 
     #[cfg(test)]
@@ -430,8 +441,6 @@ mod tests {
                 SkpLossCode::TextureUnreadable,
                 "material.texture-unreadable",
             ),
-            (SkpLossCode::GeometryPending, "geometry.decode-pending"),
-            (SkpLossCode::AppearancePending, "appearance.decode-pending"),
             (SkpLossCode::RecordUnsupported, "model.record-unsupported"),
             (
                 SkpLossCode::GeometryRecordSkipped,
@@ -576,6 +585,10 @@ mod tests {
             (SkpLossCode::DimensionUnsupported, "dimension.unsupported"),
             (SkpLossCode::GuideDesignExcluded, "guide.design-excluded"),
             (SkpLossCode::GuideUnresolved, "guide.unresolved"),
+            (
+                SkpLossCode::GuidePropertiesNative,
+                "guide.properties-native",
+            ),
             (SkpLossCode::CameraInvalid, "camera.invalid"),
             (
                 SkpLossCode::ScenePropertiesNative,
@@ -613,8 +626,36 @@ mod tests {
             let note = variant.note("detail");
             assert_eq!(note.code.namespace(), "skp");
             assert_eq!(note.code.local_code(), text);
+            assert_eq!(note.severity, variant.severity());
             assert!(variant.matches(&note));
             assert!(seen.insert(text), "duplicate loss code {text}");
         }
+        assert_eq!(
+            SkpLossCode::ModelStreamUnreadable.note("detail").severity,
+            cadmpeg_ir::report::Severity::Error
+        );
+        for info in [
+            SkpLossCode::ScenePropertiesNative,
+            SkpLossCode::StyleFaceColors,
+            SkpLossCode::StyleEdgeSettings,
+            SkpLossCode::StyleBackdrop,
+            SkpLossCode::StyleWatermarks,
+            SkpLossCode::StyleRenderSettings,
+            SkpLossCode::ComponentThumbnailsSkipped,
+            SkpLossCode::GuidePropertiesNative,
+        ] {
+            assert_eq!(
+                info.note("detail").severity,
+                cadmpeg_ir::report::Severity::Info
+            );
+        }
+        assert_eq!(
+            SkpLossCode::BackFaceMaterial.note("detail").severity,
+            cadmpeg_ir::report::Severity::Warning
+        );
+        assert_eq!(
+            SkpLossCode::GuideUnresolved.note("detail").severity,
+            cadmpeg_ir::report::Severity::Warning
+        );
     }
 }

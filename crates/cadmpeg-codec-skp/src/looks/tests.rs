@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::CadIr;
 
-use super::{compute_face_uv, face_uv_basis, invert_3x3};
+use super::materials::invert_3x3;
 use crate::ids;
 use crate::loss::SkpLossCode;
 use crate::model::builder::ModelBuilder;
@@ -16,7 +16,11 @@ use crate::model::{
     DefIdx, DrawFlags, InstanceKind, LineStyle, PbrProperties, Rgba, SkpFamily, SkpTransform,
     Style, Texture, UvMapping,
 };
+use crate::test_support::minimal_png;
 use crate::SkpCodec;
+
+const VERTICAL_TOLERANCE: f64 = 1e-3;
+const SINGULAR_EPS: f64 = 1e-12;
 
 fn approx(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-6
@@ -28,11 +32,63 @@ fn mat_3x3_into_4x4(m: [f64; 9]) -> [f64; 16] {
     ]
 }
 
-fn png_bytes() -> Vec<u8> {
-    vec![
-        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
-        0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89,
-    ]
+/// Independent UV-basis oracle mirroring `SketchUp`'s face-plane rule.
+fn face_uv_basis(normal: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let [nx, ny, nz] = normal;
+    let cx = -ny;
+    let cy = nx;
+    let clen = cx.hypot(cy);
+    if !clen.is_finite() || clen < VERTICAL_TOLERANCE {
+        let xr = if nz >= 0.0 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [-1.0, 0.0, 0.0]
+        };
+        (xr, [0.0, 1.0, 0.0])
+    } else {
+        let xr = [cx / clen, cy / clen, 0.0];
+        let yr = [
+            ny * xr[2] - nz * xr[1],
+            nz * xr[0] - nx * xr[2],
+            nx * xr[1] - ny * xr[0],
+        ];
+        (xr, yr)
+    }
+}
+
+/// Independent UV projection oracle evaluating the stored `matrix_3x3`.
+fn compute_face_uv(
+    point_in: [f64; 3],
+    xr: [f64; 3],
+    yr: [f64; 3],
+    matrix: Option<[f64; 9]>,
+    tile_w_in: f64,
+    tile_h_in: f64,
+) -> Option<[f64; 2]> {
+    if !tile_w_in.is_finite()
+        || !tile_h_in.is_finite()
+        || tile_w_in.abs() < SINGULAR_EPS
+        || tile_h_in.abs() < SINGULAR_EPS
+    {
+        return None;
+    }
+    let px = point_in[0] * xr[0] + point_in[1] * xr[1] + point_in[2] * xr[2];
+    let py = point_in[0] * yr[0] + point_in[1] * yr[1] + point_in[2] * yr[2];
+    let (sx, sy) = match matrix {
+        None => (px, py),
+        Some(m) => {
+            let inv = invert_3x3(m)?;
+            let u = px * inv[0] + py * inv[3] + inv[6];
+            let v = px * inv[1] + py * inv[4] + inv[7];
+            let q = px * inv[2] + py * inv[5] + inv[8];
+            if !q.is_finite() || q.abs() < SINGULAR_EPS {
+                return None;
+            }
+            (u / q, v / q)
+        }
+    };
+    let out = [sx / tile_w_in, sy / tile_h_in];
+    (out[0].is_finite() && out[1].is_finite()).then_some(out)
 }
 
 #[test]
@@ -97,8 +153,8 @@ fn compute_face_uv_handles_default_affine_and_four_pin_perspective() {
 
 #[test]
 fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
-    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.575");
-    let png = png_bytes();
+    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.1");
+    let png = minimal_png();
 
     // Opacity enabled: opacity=0.3 (ModelBuilder stores opacity directly in `alpha`).
     let glass = b.add_material(
@@ -116,10 +172,10 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
         11,
         "AlphaIgnored",
         Rgba {
-            r: 170,
-            g: 205,
-            b: 225,
-            a: 90,
+            r: 100,
+            g: 150,
+            b: 200,
+            a: 80,
         },
     );
     // Colorized shift texture with shared image member.
@@ -127,9 +183,9 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
         12,
         "TileShift",
         Rgba {
-            r: 210,
-            g: 95,
-            b: 30,
+            r: 200,
+            g: 100,
+            b: 50,
             a: 255,
         },
     );
@@ -176,9 +232,9 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
     cmat.colorized = true;
     cmat.colorize_type = Some(0);
     cmat.avg_color = Some(Rgba {
-        r: 132,
-        g: 115,
-        b: 115,
+        r: 128,
+        g: 128,
+        b: 128,
         a: 255,
     });
     cmat.texture = Some(shared_tex.clone());
@@ -223,7 +279,7 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
         metallic_enabled: Some(false),
         metallic_factor: Some(0.1),
         roughness_enabled: Some(false),
-        roughness_factor: Some(0.29),
+        roughness_factor: Some(0.25),
         ..PbrProperties::default()
     });
     // Also confirm disabled default factor (1.0) on a workflow="1" material does not leak.
@@ -352,30 +408,74 @@ fn materials_textures_pbr_and_colorize_map_cleanly_with_budget_protection() {
         0.4
     ));
 
-    // Tiny retained-byte budget produces TextureOverBudget loss without aborting decode.
+    // Tiny retained-byte budget rejects the mandatory appearance allocation.
     let arena2 = DecodeArena::new();
-    let mut tight = DecodePolicy::service();
-    tight.limits.max_retained_bytes = 8;
-    let (ctx2, _) = DecodeContext::from_root_bytes(&[], &arena2, &tight).unwrap();
+    let mut tiny = DecodePolicy::service();
+    tiny.limits.max_retained_bytes = 8;
+    let (ctx2, _) = DecodeContext::from_root_bytes(&[], &arena2, &tiny).unwrap();
     let mut ir2 = CadIr::empty();
     let mut losses2 = Vec::new();
-    super::apply(
+    let err = super::apply(
         &ctx2,
         SkpCodec.native_token(),
         &model,
         &mut ir2,
         &mut losses2,
     )
+    .expect_err("tiny budget rejects retained appearance");
+    assert!(matches!(
+        err,
+        cadmpeg_core::CodecError::ResourceLimit(l)
+            if l.dimension == cadmpeg_core::decode::ResourceDimension::RetainedBytes
+    ));
+
+    // Budget fitting appearances but not a large texture produces TextureOverBudget without aborting.
+    let mut b3 = ModelBuilder::new(SkpFamily::Vff, "25.0.1");
+    let big_mat = b3.add_material(
+        40,
+        "BigTex",
+        Rgba {
+            r: 200,
+            g: 200,
+            b: 200,
+            a: 255,
+        },
+    );
+    let mut model3 = b3.build();
+    let mut big_png = minimal_png();
+    big_png.resize(2048, 0);
+    model3.materials[big_mat.index()].texture = Some(Texture {
+        filename: Some("big.png".to_owned()),
+        member_path: Some("materials/BigTex/big.png".to_owned()),
+        width_inches: Some(12.0),
+        height_inches: Some(12.0),
+        color_mode: None,
+        mime: None,
+        image_bytes: Some(big_png),
+    });
+    let arena3 = DecodeArena::new();
+    let mut tight = DecodePolicy::service();
+    tight.limits.max_retained_bytes = 512;
+    let (ctx3, _) = DecodeContext::from_root_bytes(&[], &arena3, &tight).unwrap();
+    let mut ir3 = CadIr::empty();
+    let mut losses3 = Vec::new();
+    super::apply(
+        &ctx3,
+        SkpCodec.native_token(),
+        &model3,
+        &mut ir3,
+        &mut losses3,
+    )
     .unwrap();
-    assert!(ir2.model.assets.is_empty());
-    assert!(losses2
+    assert!(ir3.model.assets.is_empty());
+    assert!(losses3
         .iter()
         .any(|l| SkpLossCode::TextureOverBudget.matches(l)));
 }
 
 #[test]
 fn styles_tags_and_face_uv_mappings_emit_native_records_and_one_loss_per_kind() {
-    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.575");
+    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.1");
     let red = b.add_material(
         20,
         "Red",
@@ -796,4 +896,229 @@ fn face_edge_and_occurrence_bindings_preserve_inheritance_without_copying() {
     assert_eq!(occ_binding.appearance, ids::appearance_id(21));
     assert_eq!(ir.model.appearances.len(), 2);
     assert_eq!(ir.model.appearance_bindings.len(), 3);
+}
+
+#[test]
+fn record_uv_mapping_emits_perspective_matrix_and_flags_singular_and_over_budget() {
+    let mut b = ModelBuilder::new(SkpFamily::Vff, "26.0.1");
+    let def = b.add_definition(40, crate::model::DefinitionKind::Component, "UVPanel");
+    let v0 = b.add_vertex(def, 100, [0.0, 0.0, 0.0]);
+    let v1 = b.add_vertex(def, 101, [10.0, 0.0, 0.0]);
+    let v2 = b.add_vertex(def, 102, [0.0, 10.0, 0.0]);
+    let e0 = b.add_edge(def, 200, v0, v1, DrawFlags::default(), None);
+    let e1 = b.add_edge(def, 201, v1, v2, DrawFlags::default(), None);
+    let e2 = b.add_edge(def, 202, v2, v0, DrawFlags::default(), None);
+    let f_persp = b.add_face(
+        def,
+        300,
+        [0.0, 0.0, 1.0, 0.0],
+        &[&[(e0, false), (e1, false), (e2, false)]],
+        [None, None],
+        None,
+    );
+    let f_sing = b.add_face(
+        def,
+        301,
+        [0.0, 0.0, 1.0, 0.0],
+        &[&[(e0, false), (e1, false), (e2, false)]],
+        [None, None],
+        None,
+    );
+    let mut model = b.build();
+    let persp = [1.0, 0.0, 0.02, 0.0, 1.0, 0.01, 2.0, -1.0, 1.0];
+    let singular = [1.0, 2.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0, 1.0];
+    model.definitions[def.index()].uv_mappings.push(UvMapping {
+        samples: vec![([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])],
+        matrix: Some(mat_3x3_into_4x4(persp)),
+        plane_vec: None,
+        source_tag: Some(0x2710),
+    });
+    model.definitions[def.index()].uv_mappings.push(UvMapping {
+        samples: Vec::new(),
+        matrix: Some(mat_3x3_into_4x4(singular)),
+        plane_vec: None,
+        source_tag: Some(0x2710),
+    });
+    model.definitions[def.index()].faces[f_persp.index()].front_uv =
+        Some(crate::model::UvMappingIdx(0));
+    model.definitions[def.index()].faces[f_sing.index()].front_uv =
+        Some(crate::model::UvMappingIdx(1));
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    super::apply(&ctx, SkpCodec.native_token(), &model, &mut ir, &mut losses).unwrap();
+    ctx.finish_session().unwrap();
+
+    assert!(losses.iter().any(|l| SkpLossCode::FaceUvMapping.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| SkpLossCode::FaceUvSingular.matches(l)));
+    let ns = ir.native.namespace_any("skp").unwrap();
+    let uv_records = ns.arenas().get("face_uv_mappings").unwrap();
+    assert_eq!(uv_records.len(), 2);
+    let persp_rec = uv_records
+        .iter()
+        .find(|r| r.identity().as_str().contains("e300"))
+        .unwrap();
+    let parsed: serde_json::Value =
+        serde_json::from_str(persp_rec.stored_fields_json().unwrap()).unwrap();
+    let mat_vals: [f64; 9] = parsed["matrix_3x3"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    let (xr, yr) = face_uv_basis([0.0, 0.0, 1.0]);
+    for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+        let sx = u * 10.0;
+        let sy = v * 10.0;
+        let w = sx * persp[2] + sy * persp[5] + persp[8];
+        let px = (sx * persp[0] + sy * persp[3] + persp[6]) / w;
+        let py = (sx * persp[1] + sy * persp[4] + persp[7]) / w;
+        let got = compute_face_uv([px, py, 0.0], xr, yr, Some(mat_vals), 10.0, 10.0).unwrap();
+        assert!(approx(got[0], u) && approx(got[1], v));
+    }
+
+    // Over-budget native record omits only the oversized entry and preserves earlier ones.
+    let mut tight = DecodePolicy::service();
+    tight.limits.max_retained_bytes = 256;
+    let arena2 = DecodeArena::new();
+    let (ctx2, _) = DecodeContext::from_root_bytes(&[], &arena2, &tight).unwrap();
+    let mut ir2 = CadIr::empty();
+    let mut losses2 = Vec::new();
+    super::apply(
+        &ctx2,
+        SkpCodec.native_token(),
+        &model,
+        &mut ir2,
+        &mut losses2,
+    )
+    .unwrap();
+    ctx2.finish_session().unwrap();
+    assert!(losses2
+        .iter()
+        .any(|l| SkpLossCode::LooksRecordOverBudget.matches(l)));
+    let uv_count = ir2
+        .native
+        .namespace_any("skp")
+        .and_then(|n| n.arenas().get("face_uv_mappings"))
+        .map_or(0, Vec::len);
+    assert!(
+        uv_count < 2,
+        "expected tight budget to omit at least one record"
+    );
+}
+
+#[test]
+fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
+    let mut b = ModelBuilder::new(SkpFamily::Vff, "25.0.1");
+    let tag_mat = b.add_material(
+        1,
+        "Layer_Default",
+        Rgba {
+            r: 120,
+            g: 130,
+            b: 140,
+            a: 255,
+        },
+    );
+    let user_mat = b.add_material(
+        2,
+        "Painted",
+        Rgba {
+            r: 200,
+            g: 50,
+            b: 50,
+            a: 255,
+        },
+    );
+    let layer = b.add_layer(10, "Default", true, None);
+    let def = b.add_definition(20, crate::model::DefinitionKind::Component, "Card");
+    let v0 = b.add_vertex(def, 100, [0.0, 0.0, 0.0]);
+    let v1 = b.add_vertex(def, 101, [1.0, 0.0, 0.0]);
+    let v2 = b.add_vertex(def, 102, [0.0, 1.0, 0.0]);
+    let e0 = b.add_edge(def, 200, v0, v1, DrawFlags::default(), Some(layer));
+    let e1 = b.add_edge(def, 201, v1, v2, DrawFlags::default(), Some(layer));
+    let e2 = b.add_edge(def, 202, v2, v0, DrawFlags::default(), Some(layer));
+    b.add_face(
+        def,
+        300,
+        [0.0, 0.0, 1.0, 0.0],
+        &[&[(e0, false), (e1, false), (e2, false)]],
+        [Some(user_mat), None],
+        Some(layer),
+    );
+    let mut model = b.build();
+    model.layers[layer.index()].material = Some(tag_mat);
+    model.layers[layer.index()].color = Some(Rgba {
+        r: 120,
+        g: 130,
+        b: 140,
+        a: 255,
+    });
+    // Selected style defines only front face color; with root present, it binds neutrally.
+    model.styles.push(Style {
+        entity_id: 50,
+        persistent_id: None,
+        guid: None,
+        name: "FrontOnly".to_owned(),
+        description: String::new(),
+        path: None,
+        member_path: None,
+        xml: None,
+        properties: std::collections::BTreeMap::from([("2002".to_owned(), "-1".to_owned())]),
+    });
+    model.selected_style = Some(crate::model::StyleIdx(0));
+
+    let mut ir = CadIr::empty();
+    let root_id = ids::root_definition_id();
+    ir.model
+        .product_definitions
+        .push(cadmpeg_ir::products::ProductDefinition::root(
+            root_id,
+            cadmpeg_ir::products::ExternalDocument::default(),
+        ));
+    // Simulate structure having already bound the tag color on presentation_layers.
+    let layer_id = cadmpeg_ir::ids::Identity::new("skp:tag:layer#t10").unwrap();
+    ir.model
+        .appearance_bindings
+        .push(cadmpeg_ir::appearance::AppearanceBinding::new(
+            ids::appearance_binding_id("layer", 0, 10, "color"),
+            AppearanceTarget::Record {
+                arena: cadmpeg_core::nonblank_const!("presentation_layers"),
+                id: layer_id,
+            },
+            ids::color_appearance_id([120, 130, 140, 255]),
+        ));
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut losses = Vec::new();
+    super::apply(&ctx, SkpCodec.native_token(), &model, &mut ir, &mut losses).unwrap();
+    ctx.finish_session().unwrap();
+
+    assert!(
+        !ir.model
+            .appearances
+            .iter()
+            .any(|a| a.name.as_deref() == Some("Layer_Default")),
+        "tag-only material must not appear in model.appearances"
+    );
+    assert!(ir
+        .model
+        .appearances
+        .iter()
+        .any(|a| a.name.as_deref() == Some("Painted")));
+    assert!(!losses
+        .iter()
+        .any(|l| SkpLossCode::TagColorNative.matches(l)));
+    assert!(!losses
+        .iter()
+        .any(|l| SkpLossCode::StyleFaceColors.matches(l)));
 }
