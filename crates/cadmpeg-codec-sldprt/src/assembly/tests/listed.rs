@@ -1349,7 +1349,7 @@ fn decoded(sections: &[(String, Vec<u8>)]) -> (Vec<String>, usize) {
     }
     let result = crate::test_support::decode_bytes(source);
     let ir = result.ir();
-    let report = cadmpeg_ir::validate_neutral(ir).expect("validate");
+    let report = cadmpeg_check::validate::validate_neutral(ir).expect("validate");
     assert!(report.is_ok(), "{:?}", report.findings);
     let names = ir
         .design
