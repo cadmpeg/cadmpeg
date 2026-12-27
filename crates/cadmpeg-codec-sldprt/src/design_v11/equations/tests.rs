@@ -417,11 +417,14 @@ fn powers_comparisons_and_functions_have_neutral_trees() {
 #[test]
 fn an_active_configuration_without_a_source_index_takes_its_identifier() {
     let mut configuration = crate::test_support::history::history(Vec::new());
-    configuration.configurations = vec![serde_json::from_value(serde_json::json!({
-        "id": "sldprt:history:configuration#0:0", "parent": "history", "ordinal": 0,
-        "name": "Default", "properties": {"id": "3"}
-    }))
-    .unwrap()];
+    configuration.configurations =
+        vec![
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "sldprt:history:configuration#0:0", "parent": "history", "ordinal": 0,
+                "name": "Default", "properties": {"id": "3"}
+            }))
+            .unwrap(),
+        ];
     assert_eq!(super::active_slot(&[configuration], None), Some(3));
 }
 

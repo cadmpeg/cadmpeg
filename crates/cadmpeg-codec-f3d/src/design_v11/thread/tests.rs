@@ -575,24 +575,20 @@ fn add_helical_body(ir: &mut cadmpeg_ir::CadIr, key: &str, hand: Hand) -> cadmpe
         mint(&id("surface")),
     );
     let geometry = &mut ir.geometry;
-    geometry.surfaces.push(Surface {
-        id: cadmpeg_ir::ids::SurfaceId::clone(&surface),
-        geometry: SurfaceGeometry::Procedural {
+    geometry.surfaces.push(Surface::new(
+        cadmpeg_ir::ids::SurfaceId::clone(&surface),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
-    geometry.faces.push(Face {
-        id: mint(&id("face")),
-        shell: shell.clone(),
+    ));
+    geometry.faces.push(Face::new(
+        mint(&id("face")),
+        shell.clone(),
         surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
     geometry.shells.push(Shell::new(
         shell.clone(),
         cadmpeg_ir::ids::RegionId::clone(&region),

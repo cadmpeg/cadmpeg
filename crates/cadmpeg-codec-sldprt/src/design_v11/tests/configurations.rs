@@ -389,10 +389,9 @@ fn part_with_a_measured_dimension() -> CadIr {
         cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#after-D2").unwrap();
     after.name = Some(cadmpeg_core::nonblank_literal!("C"));
     after.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
-        Node::Reference(cadmpeg_ir::design::dimension::ParameterRef {
-            target: cadmpeg_ir::design::dimension::RefTarget::Parameter(id.clone()),
-            through: None,
-        }),
+        Node::Reference(cadmpeg_ir::design::dimension::ParameterRef::new(
+            cadmpeg_ir::design::dimension::RefTarget::Parameter(id.clone()),
+        )),
         cadmpeg_ir::design::expr::AddOp::Add,
         Node::literal(1.0, UnitSymbol::Mm.into()).unwrap(),
     ))));
@@ -467,10 +466,12 @@ fn a_sample_equal_to_a_driven_value_of_the_base_stays_beside_an_override() {
         assert!(overrides.remove(&parameter_named(&ir, "D1").id).is_some());
         let sample = |&(name, value): &(&str, f64)| {
             let value = Some(number(value));
-            let expression = None;
             (
                 parameter_named(&ir, name).id.clone(),
-                ParameterOverride { expression, value },
+                ParameterOverride {
+                    value,
+                    ..ParameterOverride::new()
+                },
             )
         };
         assert_eq!(overrides, kept.iter().map(sample).collect());
