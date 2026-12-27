@@ -330,9 +330,7 @@ fn exact_assembly_axial_component_operand(
     {
         return None;
     }
-    let Some(search_start) = usize::try_from(scope.paired_byte_offset()).ok() else {
-        return None;
-    };
+    let search_start = usize::try_from(scope.paired_byte_offset()).ok()?;
     let mut candidate = None;
     for start in records
         .offsets(frame.reference_record_index)

@@ -140,12 +140,9 @@ fn referenced_operand_path(
     reference_at: usize,
     typed_references: bool,
 ) -> Option<DesignAssemblyOperandPath> {
-    let Some(((locator_record_index, locator_reference_offset), start)) =
+    let ((locator_record_index, locator_reference_offset), start) =
         local_record_reference(bytes, reference_at, typed_references)
-            .zip(envelope_search_start(scope))
-    else {
-        return None;
-    };
+            .zip(envelope_search_start(scope))?;
     unique_envelope(records, locator_record_index, start, |locator_at| {
         exact_assembly_operand_path_envelope(
             bytes,

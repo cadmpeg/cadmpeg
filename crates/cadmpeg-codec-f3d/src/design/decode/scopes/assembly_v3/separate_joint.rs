@@ -46,7 +46,7 @@ pub(in crate::design::decode::scopes) fn joint_claims(
     stated: impl Fn(u32, usize) -> Option<u32>,
 ) -> JointClaims {
     let mut claims = JointClaims::new();
-    for (entity, (guid, _)) in types.iter() {
+    for (entity, (guid, _)) in types {
         let as_built = guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID);
         if !as_built && !guid.eq_ignore_ascii_case(TYPE_GUID) {
             continue;
