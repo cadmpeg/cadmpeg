@@ -1524,6 +1524,8 @@ fn variable_table(
     if payload.get(cursor) == Some(&0xe2) {
         cursor += 1;
     }
+    let window = payload.get(cursor..end).map_or(0, <[u8]>::len);
+    let max_rows = bounded_len(u64::from(declared_count), 1, window).unwrap_or(window);
     let (rows, rows_end) = variable_table_rows(
         payload,
         cursor,
