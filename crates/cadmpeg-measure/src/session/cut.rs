@@ -71,7 +71,7 @@ fn claim_work(used: &AtomicUsize, amount: usize, spare: usize) -> Option<()> {
     }
 }
 
-impl<'a, 'ctx> MeasureRun<'a, 'ctx> {
+impl MeasureRun<'_, '_> {
     pub(super) fn measure_all<'i, I: Sync, T: Send>(
         self,
         items: &'i [I],

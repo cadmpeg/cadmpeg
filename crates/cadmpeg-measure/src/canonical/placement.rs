@@ -99,7 +99,7 @@ impl Placement {
         }
     }
 
-    #[inline(always)]
+    #[inline]
     fn apply<const TRANSLATE: bool>(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         if self.class == PlacementClass::Identity && x.is_finite() && y.is_finite() && z.is_finite()
         {

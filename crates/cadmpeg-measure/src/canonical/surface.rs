@@ -1346,7 +1346,7 @@ impl<'ir> Chart<'ir> {
     }
 }
 
-impl<'ir> Chart<'ir> {
+impl Chart<'_> {
     pub(crate) fn apex(&self) -> Option<(f64, Point3)> {
         match self {
             Self::Cone(cone) if cone.tau != 0.0 => {

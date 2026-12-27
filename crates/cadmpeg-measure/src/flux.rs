@@ -1054,12 +1054,13 @@ impl FluxFrame<'_, '_> {
     fn inner_components<const N: usize>(
         &self,
         eval: &Eval<'_, '_>,
-        u: f64,
-        interval: [f64; 2],
+        (u, interval): (f64, [f64; 2]),
         span_bases: Option<&[Option<SpanBasis>]>,
         orientation_only: bool,
-        integrand: impl Fn(&Partials) -> [f64; N],
-        extra_exact: impl FnOnce() -> Option<([f64; N], [f64; N])>,
+        (integrand, extra_exact): (
+            impl Fn(&Partials) -> [f64; N],
+            impl FnOnce() -> Option<([f64; N], [f64; N])>,
+        ),
         isoline: impl FnOnce(&Column<'_, '_>, (&[f64], f64)) -> Measure<([f64; N], [f64; N])>,
     ) -> Measure<([f64; N], [f64; N])> {
         if let Some(exact) =
@@ -1086,16 +1087,17 @@ impl FluxFrame<'_, '_> {
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
         self.inner_components(
             eval,
-            u,
-            interval,
+            (u, interval),
             span_bases,
             true,
-            |partials| orientation_density(partials, self.origin),
-            || {
-                self.exact_orientation
-                    .then(|| revolution_orientation(self.chart, u, interval, self.origin))
-                    .flatten()
-            },
+            (
+                |partials| orientation_density(partials, self.origin),
+                || {
+                    self.exact_orientation
+                        .then(|| revolution_orientation(self.chart, u, interval, self.origin))
+                        .flatten()
+                },
+            ),
             |column, breaks| self.isoline_orientation(eval, column, interval, breaks),
         )
     }
@@ -1158,12 +1160,10 @@ impl FluxFrame<'_, '_> {
     ) -> Measure<([f64; FLUX], [f64; FLUX])> {
         self.inner_components(
             eval,
-            u,
-            interval,
+            (u, interval),
             span_bases,
             false,
-            |partials| density(partials, self.origin),
-            || None,
+            (|partials| density(partials, self.origin), || None),
             |column, breaks| self.isoline_flux(eval, column, interval, breaks),
         )
     }
@@ -1414,8 +1414,7 @@ impl FluxFrame<'_, '_> {
                 &mut charge,
                 &mut integrand,
                 None,
-                u0,
-                u1,
+                [u0, u1],
                 u_breaks,
                 &GK15,
                 RuleSpec::gk15(Target::outer(orientation_scales(self.scale, self.reach))),
@@ -1440,8 +1439,7 @@ impl FluxFrame<'_, '_> {
             &mut charge,
             &mut integrand,
             None,
-            u0,
-            u1,
+            [u0, u1],
             u_breaks,
             &GK15,
             RuleSpec::gk15(
@@ -1558,8 +1556,7 @@ mod tests {
                 &mut charge,
                 &mut eval_full,
                 None,
-                interval[0],
-                interval[1],
+                interval,
                 &[],
                 &GK15,
                 RuleSpec::gk15(Target::inner([1.0; FLUX])),
@@ -1657,8 +1654,7 @@ mod tests {
                                 ))
                             },
                             None,
-                            from,
-                            to,
+                            [from, to],
                             &[],
                             &GK15,
                             RuleSpec::gk15(Target::inner([1.0; 4])),
@@ -1755,8 +1751,7 @@ mod tests {
                             &mut |_| Ok(()),
                             &mut |v| Ok(density(&column.partials(&eval, v)?, origin)),
                             None,
-                            from,
-                            to,
+                            [from, to],
                             &[0.4],
                             &GK15,
                             RuleSpec::gk15(Target::inner([1.0; FLUX])),
@@ -1880,7 +1875,7 @@ mod tests {
     fn loop_flux_error_counts_boundary_swept_error() {
         use super::{FluxFrame, FLUX};
         use crate::budget::{PassAllowance, WorkProfile};
-        use crate::canonical::placement::Placement;
+        use crate::cached_values::Placement;
         use crate::context::Eval;
         use crate::test_support::builders::{service_context, Builder, Frame};
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};

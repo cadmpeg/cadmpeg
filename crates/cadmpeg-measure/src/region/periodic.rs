@@ -89,7 +89,7 @@ fn encloses(points: &[[f64; 2]], point: [f64; 2], period: f64) -> bool {
         low = low.min(p[0]);
         high = high.max(p[0]);
     }
-    if !(low < high) {
+    if !matches!(low.partial_cmp(&high), Some(std::cmp::Ordering::Less)) {
         return false;
     }
     let Ok(lifts) = Lifts::periodic(point[0], [low, high], period) else {

@@ -340,8 +340,7 @@ pub(crate) fn integrate_point<const N: usize, const M: usize>(
     charge: &mut dyn FnMut(usize) -> Measure<()>,
     f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
     ahead: Option<&mut dyn Ahead>,
-    start: f64,
-    end: f64,
+    [start, end]: [f64; 2],
     breaks: &[f64],
     rule: &GkRule<M>,
     spec: RuleSpec<N>,
@@ -660,8 +659,7 @@ mod tests {
             charge,
             f,
             None,
-            start,
-            end,
+            [start, end],
             breaks,
             &GK15,
             RuleSpec::gk15(target),
@@ -766,8 +764,7 @@ mod tests {
             &mut free(),
             &mut f,
             None,
-            0.0,
-            1.0,
+            [0.0, 1.0],
             &[],
             &GK15,
             RuleSpec::gk15(target),
@@ -777,8 +774,7 @@ mod tests {
             &mut free(),
             &mut f,
             None,
-            1.0,
-            0.0,
+            [1.0, 0.0],
             &[],
             &GK15,
             RuleSpec::gk15(target),
@@ -817,7 +813,7 @@ mod tests {
 
         let mut f = |x: f64| -> Measure<[f64; 2]> { Ok([(3.0 * x).cos().exp(), x.sqrt()]) };
         let spec15 = RuleSpec::gk15(Target::outer([1.0; 2]));
-        let scalar = integrate_point(&mut free(), &mut f, None, 0.0, 2.0, &[0.5], &GK15, spec15)
+        let scalar = integrate_point(&mut free(), &mut f, None, [0.0, 2.0], &[0.5], &GK15, spec15)
             .expect("gk15 scalar");
         let batched = integrate_panels(
             &mut free(),
@@ -842,7 +838,7 @@ mod tests {
         assert_eq!(scalar.error[1].to_bits(), batched.error[1].to_bits());
 
         let spec7 = RuleSpec::gk7(Target::outer([1.0; 2]).with_relative(1.0e-3), 32);
-        let scalar7 = integrate_point(&mut free(), &mut f, None, 0.0, 2.0, &[0.5], &GK7, spec7)
+        let scalar7 = integrate_point(&mut free(), &mut f, None, [0.0, 2.0], &[0.5], &GK7, spec7)
             .expect("gk7 scalar");
         let batched7 = integrate_panels(
             &mut free(),
