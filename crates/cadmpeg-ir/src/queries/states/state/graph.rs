@@ -185,7 +185,7 @@ impl<'a> RefGraph<'a> {
         })
     }
 
-    pub(crate) fn record_count(&self) -> usize {
+    pub fn record_count(&self) -> usize {
         self.records.len()
     }
 
