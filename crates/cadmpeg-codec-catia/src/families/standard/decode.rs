@@ -868,17 +868,17 @@ mod consolidated_analytic_refinement_tests {
     fn a_cylinder_is_refined_whatever_the_direction_of_its_axis() {
         let turn = std::f64::consts::TAU * 2.0;
         let (sine, cosine) = 0.35_f64.sin_cos();
-        let across_19 = Vector3::new(0.0, 0.0, 1.0);
-        let across_0e = Vector3::new(1.0, 0.0, 0.0);
+        let along_z = Vector3::new(0.0, 0.0, 1.0);
+        let along_x = Vector3::new(1.0, 0.0, 0.0);
         // The zero mask of the record, the scalars that it does not omit, and a
         // direction across the axis for the standard surface.
         for (mask, frame, across) in [
-            (0x19, [1.0, 0.0, 1.0], across_19),
-            (0x19, [-1.0, 0.0, 1.0], across_19),
-            (0x19, [cosine, sine, 1.0], across_19),
-            (0x0e, [-1.0, 0.0, 1.0], across_0e),
-            (0x0e, [-1.0, sine, cosine], across_0e),
-            (0x0e, [1.0, -sine, cosine], across_0e),
+            (0x19, [1.0, 0.0, 1.0], along_z),
+            (0x19, [-1.0, 0.0, 1.0], along_z),
+            (0x23, [1.0, cosine, sine], along_z),
+            (0x0e, [-1.0, 0.0, 1.0], along_x),
+            (0x0e, [-1.0, sine, cosine], along_x),
+            (0x0e, [1.0, -sine, cosine], along_x),
         ] {
             let mut scalars = frame.to_vec();
             scalars.extend([2.0, 0.0, turn, -4.0, 5.0]);
@@ -891,7 +891,7 @@ mod consolidated_analytic_refinement_tests {
             let records = crate::wire::records::consolidated_records(&bytes);
             let exact = crate::families::b2::records::b2_cylinders_from_records(&bytes, &records)
                 .next()
-                .expect("one cylinder record")
+                .unwrap_or_else(|| panic!("no cylinder record for {mask:#04x} with {frame:?}"))
                 .carrier
                 .surface;
             let axis = *exact.frame().axis().as_raw();
