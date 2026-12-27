@@ -14,6 +14,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{Arrangement, Overrides};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
@@ -30,6 +31,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
 use crate::native::operation::{Definition, History};
+use crate::om::operation_state::OperationState;
 use operation::Operands;
 
 mod native_values;
@@ -124,6 +126,10 @@ fn state(
         features.push(Feature {
             unstated: (stated.operands == Operands::PartlyRead).then_some(Unstated::Members),
             name: Some(operation.label.clone()),
+            suppressed: operation
+                .state
+                .and_then(OperationState::suppressed)
+                .map(Dimension::Literal),
             native_ref: native_record_id(operation.native_ref.clone()),
             ..Feature::new(
                 operation.id.clone(),

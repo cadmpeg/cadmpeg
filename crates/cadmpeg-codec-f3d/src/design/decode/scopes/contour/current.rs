@@ -10,7 +10,7 @@ use crate::design::decode::scopes::parameter_scope::ParameterScopeSources;
 use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_contour_v7_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
     DesignContourCurrentFrame, DesignContourCurve, DesignContourExtent,
@@ -125,10 +125,7 @@ pub(super) fn operation(
     if !flag(&mut view)? {
         return None;
     }
-    let operation = Located {
-        offset: u64_from_index(view.position()),
-        value: view.u32_le()?,
-    };
+    let operation = Located::read(&mut view, View::u32_le)?;
     word(&mut view, 1)?;
     zeros(&mut view, prefix::SYMMETRIC - prefix::CONTROL_ZERO_RUN)?;
     let symmetric = flag(&mut view)?;
@@ -138,10 +135,9 @@ pub(super) fn operation(
         view.skip(DIRECTION_LEN)?;
         None
     } else {
-        Some(Located {
-            offset: u64_from_index(view.position()),
-            value: unit_vector(Vector3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))?,
-        })
+        Some(Located::read(&mut view, |view| {
+            unit_vector(Vector3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))
+        })?)
     };
     let against_owner = if view.unread().first() == Some(&0) {
         view.skip(1)?;
@@ -171,10 +167,7 @@ pub(super) fn operation(
     word(&mut view, 2)?;
     zeros(&mut view, EDGE_CONTROLS_LEN)?;
     let carrier = local(&mut view, types, Some(CARRIER_GUID)).filter(member)?;
-    let inline_thickness = Located {
-        offset: u64_from_index(view.position()),
-        value: PositiveReal::new(view.f64_le()?)?,
-    };
+    let inline_thickness = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
     word(&mut view, 2)?;
     zeros(&mut view, 10)?;
     word(&mut view, 1)?;

@@ -1640,3 +1640,42 @@ fn closed_c1_type128_promotes_periodicity_while_c0_crease_does_not() {
         "C0-only crease must not promote to periodic"
     );
 }
+
+#[test]
+fn type_120_full_revolution_with_angle_roundoff_promotes_periodic_v_seam() {
+    let build = |end_angle: &str| {
+        owned_test_file(&[
+            // D1: Revolution axis along Z through origin
+            OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+            // D3: Generatrix line at radius 1 from z=0 to z=2
+            OwnedTestEntity::new(110, 0, "GEN", "00010000", "110,1,0,0,1,0,2;"),
+            // D5: Type 120 revolution with serialized end angle
+            OwnedTestEntity::new(
+                120,
+                0,
+                "REV",
+                "00000000",
+                format!("120,1,3,0.0,{end_angle};"),
+            ),
+        ])
+    };
+
+    // 6.283185307 is 2*pi rounded to 10 digits (~1.8e-10 rad short of TAU,
+    // beyond ANGULAR_TOLERANCE but C1-closed within minimum resolution).
+    let full = decode(build("6.283185307"));
+    let full_surface = first_nurbs_surface(&full);
+    assert!(
+        full_surface.v_periodic(),
+        "rounded full revolution should promote v_periodic"
+    );
+    assert!(!full_surface.u_periodic());
+    assert_valid_model(full.ir());
+
+    // Negative case: genuinely open arc short of 2*pi stays non-periodic.
+    let partial = decode(build("6.28"));
+    let partial_surface = first_nurbs_surface(&partial);
+    assert!(
+        !partial_surface.v_periodic(),
+        "open revolution must not promote v_periodic"
+    );
+}

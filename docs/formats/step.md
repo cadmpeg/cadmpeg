@@ -401,19 +401,53 @@ assembly. The practice's Part 28 XML EER scope exclusion also means that an
 ordinary BO-Model `uid`/`uidRef` reference is not an EER.
 
 CADIR decision: the STEP codec classifies and decodes a BO-Model or Domain
-Model XML document independently by its published namespace. It reads
+Model XML document independently by its published namespace, recording
+`xml_schema_model` (`bo_model` or `domain_model`), `xml_schema_version`
+(`10303-3001-ed-1`, `10303-3001-ed-2`, `10303-4442-ed-1`, `10303-4442-ed-3`,
+`10303-4442-ed-4`, or `10303-4442-ed-5`), and `xml_root_namespace` separately
+from any AP edition. It reads
 `Uos/Header` metadata, `Part`/`PartVersion`/`PartView` definitions,
 `NextAssemblyOccurrenceUsage` and `PromissoryUsage` assembly edges,
 `CartesianTransformation` and `AxisPlacement` placement transforms scaled by
 `ExchangeContext.DefaultUnit`, and external file links from
 `ExternalGeometricModel`, `DigitalFile`, `FileLocations`, and
-`DocumentAssignment`. It does not discover a same-stem XML file, read linked
-external files, or infer an association from `FILE_NAME`, filename suffix, XML
-prefix, `Uos`, XML `uid`, XML `Id`, text value, or serialization order. It does
-not compose an XML graph with a Part 21 graph and does not let XML values
-override Part 21 values. A caller that composes separate documents must provide
-the explicit resource binding, the declared XML schema edition, an identity map
-for the domain fields it chooses to connect, and a conflict policy.
+`DocumentAssignment`. When the XML arrives in a ZIP package (`.stpxZ` or
+`.stpA`), external Part 21 references are resolved strictly from supplied
+archive members relative to the root XML member's directory, rejecting URI
+schemes, absolute paths, NUL bytes, queries/fragments, directory escapes
+(including backslash and percent-encoded traversal), and self-references. Each
+referenced Part 21 member is opened under the session archive limits, decoded
+once with a distinct identity scope, and attached to its referencing
+`ProductDefinition` as `Storage::File { document, source: Some(...) }` without
+duplicating bodies. Host filesystem paths are never read. Missing, unsafe,
+non-Part-21, or standalone unresolved external references keep the assembly
+structure (`Storage::External`) and report `step/container.reference-unresolved`
+naming the unresolved resource. For AP242 Domain Model XML semantic PMI
+(ISO/TS 10303-4442, separate from Part 21 AP242 edition 4), the reader also
+decodes `DiameterSize` (nominal and plus/minus or range limits scaled to
+millimetres, with optional dimension modifiers), `Datum` / `DatumFeature`
+(retaining datum letter identifications), `DatumSystem` / `DatumReferenceFrame`
+(preserving exact primary/secondary/tertiary datum precedence order and datum
+modifiers, both referenced and inline), and `PositionTolerance` (zone magnitude
+scaled to millimetres, cylindrical/spherical zone form, datum-system reference,
+and tolerance modifiers). Cross-file PMI targets expressed through
+`ShapeElement`, `DatumFeature`, `ExternalElementReference`, or
+`ExternalGeometricModel` resolve against already-opened linked Part 21 archive
+members by Part 21 entity label (`#id`), `ANCHOR` name, or unique face name
+into the member's rescoped `FaceId` or `SurfaceId` (or `ProductDefinitionId`
+for part-level references). Unresolved, missing, unsafe, or ambiguous
+cross-file targets remain `PmiTarget::External` or `PmiTarget::Unresolved` and
+report `step/container.reference-unresolved` without guessing a face;
+unrecognized tolerance or size subtypes report
+`step/decode.opaque-record-preserved`, malformed or negative magnitudes report
+`step/pmi.tolerance-magnitude-unread`, unresolved datum systems report
+`step/pmi.datum-system-unresolved`, and unresolved unit references report
+`step/pmi.length-unit-unresolved`. The codec does not discover a same-stem XML
+file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
+`Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
+composes separate documents outside a package must provide the explicit
+resource binding, the declared XML schema edition, an identity map for the
+domain fields it chooses to connect, and a conflict policy.
 
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:
@@ -464,6 +498,31 @@ the archive has:
 An index that names several files, and an archive with several Part 21 members
 and neither of the first two roots, are refused with the names of those files.
 An archive with no root is not a STEP package. An encrypted root is refused.
+
+Callers that need to inspect or choose among declared roots use
+`StepCodec::list_archive_roots`, `StepCodec::inspect_root`, and
+`StepCodec::decode_root`. `list_archive_roots` returns an `ArchiveRoots` value
+whose `source` identifies whether the source is a single stream, an Annex A.4
+archive (`ISO-10303.p21`), a `stpa.ini` index, or a scanned archive. For ZIP
+archives, it reads only the archive directory, `stpa.ini` when present, and
+bounded leading prefixes of the declared roots under `InspectOptions::limits`,
+classifying each member as Part 21, AP242 BO-Model XML, AP242 Domain Model XML,
+recognized-but-unsupported Part 28 XML or Part 26 HDF5, unrecognized, missing,
+or unreadable. Repeated root names in `stpa.ini` are separated into
+`ArchiveRoots::duplicates`.
+
+Without a selected root, `inspect` and `decode` keep the ambiguity refusal for
+multi-root archives (`NotImplemented`), while refusing repeated names in
+`stpa.ini` as malformed and missing sole roots as malformed. With a selected
+root name, `inspect_root` and `decode_root` enforce the same archive safety
+and resource limits, resolve relative `REFERENCE` and `ANCHOR` URIs from the
+selected root's directory, keep unselected roots out of the selected product
+tree, and report each excluded declared root with `step/container.root-excluded`
+(naming both the excluded and selected roots). Requesting an unsafe path, a
+name not declared as a root, a declared root absent from the archive, or a root
+from an archive whose `stpa.ini` repeats names returns `Malformed`; requesting
+a recognized but unsupported encoding returns `UnsupportedDialect`; calling
+`inspect_root` or `decode_root` on a bare or GZIP stream returns `WrongFormat`.
 
 A Part 21 ZIP container uses PKZIP 2.04g compression. It admits stored and
 Deflate entries. PKZIP 2.04g excludes encryption, Unicode filename support,
@@ -861,6 +920,16 @@ The writer's supported schema identifiers are:
 | `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 3 1 4 }`                                    | AP242 edition 2      |
 | `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }`                                    | AP242 edition 3      |
 
+The reader also recognizes the AP242 edition 4 identifier
+`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }` as
+the read-only dialect row `step:ap242-e4`. No write target exists for edition 4
+yet. The reader uses the shared Part 21 grammar and AP242 entity vocabulary;
+entities introduced in edition 4 (such as tessellated B-rep shells, hybrid
+B-rep representations, UUID attributes, and edition-4 PMI entities) are not yet
+decoded and remain named opaque records reported with
+`decode.opaque-record-preserved`. The nearest-strategy fallback for
+`step:unknown` remains AP242 edition 3.
+
 `AUTOMOTIVE_DESIGN_CC2` is the schema name of the AP214 committee draft. Its
 schema identity is AP214, with or without an object identifier. The object
 identifier of the committee draft is `{ 1 2 10303 214 -1 1 5 4 }`. The fifth
@@ -876,9 +945,10 @@ edition between the Edition 1 module (`442 1`) and the Edition 2 module
 (`442 3`).
 
 For the CADIR AP242 edition report, the first identifier must have the exact
-long-form name and one of the exact numeric object identifiers in the table, or
-the ISO/TS 10303-442:2018 identifier `{ 1 0 10303 442 2 1 4 }`, which reports
-Edition 2. An AP242 identifier with no object identifier, an ASN.1 named object
+long-form name and one of the exact numeric object identifiers in the table,
+the edition 4 identifier `{ 1 0 10303 442 7 1 4 }`, or the ISO/TS
+10303-442:2018 identifier `{ 1 0 10303 442 2 1 4 }`, which reports Edition 2.
+An AP242 identifier with no object identifier, an ASN.1 named object
 identifier, or another numeric object identifier reports an unspecified
 edition. ASCII case differences compare equal. Later identifiers do not
 override the first identifier's report.

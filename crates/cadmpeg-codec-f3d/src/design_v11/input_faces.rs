@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face witnesses in the input state after stored base geometry.
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
+use cadmpeg_core::decode::{insert_unique, DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::evaluation::CurrentState;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
@@ -179,12 +179,12 @@ impl<'a> FaceState<'a> {
             FastMap::with_capacity_and_hasher(topology.faces.len(), FastBuildHasher::default());
         for face in &topology.faces {
             faces.push(face);
-            cadmpeg_core::decode::insert_unique(&mut face_unique, face.id.as_str(), face);
+            insert_unique(&mut face_unique, face.id.as_str(), face);
         }
         let mut surfaces =
             FastMap::with_capacity_and_hasher(topology.surfaces.len(), FastBuildHasher::default());
         for surface in &topology.surfaces {
-            cadmpeg_core::decode::insert_unique(&mut surfaces, surface.id.as_str(), surface);
+            insert_unique(&mut surfaces, surface.id.as_str(), surface);
         }
         Self {
             bodies,
@@ -279,23 +279,17 @@ impl<'a> FaceStates<'a> {
             }
         }
 
-        let mut face_dups: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
-        let mut surface_dups: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
+        let mut stored_faces = FastMap::<&str, Option<()>>::default();
+        let mut stored_surfaces = FastMap::<&str, Option<()>>::default();
         if chain.root.is_some() {
-            let geom = self.geometry;
-            let mut seen_faces: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
-            for face in &geom.faces {
-                if faces.contains_key(face.id.as_str()) && !seen_faces.insert(face.id.as_str()) {
-                    face_dups.insert(face.id.as_str());
+            for face in &self.geometry.faces {
+                if faces.contains_key(face.id.as_str()) {
+                    insert_unique(&mut stored_faces, face.id.as_str(), ());
                 }
             }
-            let mut seen_surfaces: FastSet<&'a str> =
-                FastSet::with_hasher(FastBuildHasher::default());
-            for surface in &geom.surfaces {
-                if surfaces.contains_key(surface.id.as_str())
-                    && !seen_surfaces.insert(surface.id.as_str())
-                {
-                    surface_dups.insert(surface.id.as_str());
+            for surface in &self.geometry.surfaces {
+                if surfaces.contains_key(surface.id.as_str()) {
+                    insert_unique(&mut stored_surfaces, surface.id.as_str(), ());
                 }
             }
         }
@@ -307,10 +301,10 @@ impl<'a> FaceStates<'a> {
                 regions.remove(id);
                 shells.remove(id);
                 if faces.remove(id).is_some() {
-                    face_dups.remove(id);
+                    stored_faces.remove(id);
                 }
                 if surfaces.remove(id).is_some() {
-                    surface_dups.remove(id);
+                    stored_surfaces.remove(id);
                 }
             }
             for body in &delta.records.bodies {
@@ -338,7 +332,7 @@ impl<'a> FaceStates<'a> {
             FastMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
         for id in face_order {
             if let Some(face) = faces.get(id).copied() {
-                let val = (!face_dups.contains(id)).then_some(face);
+                let val = (stored_faces.get(id) != Some(&None)).then_some(face);
                 if face_unique.insert(id, val).is_none() {
                     ordered_faces.push(face);
                 }
@@ -347,7 +341,7 @@ impl<'a> FaceStates<'a> {
         let mut surface_unique =
             FastMap::with_capacity_and_hasher(surfaces.len(), FastBuildHasher::default());
         for (id, surface) in surfaces {
-            let val = (!surface_dups.contains(id)).then_some(surface);
+            let val = (stored_surfaces.get(id) != Some(&None)).then_some(surface);
             surface_unique.insert(id, val);
         }
 

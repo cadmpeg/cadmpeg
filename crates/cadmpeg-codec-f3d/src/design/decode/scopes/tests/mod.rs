@@ -7,7 +7,10 @@
 )]
 
 mod carrier_records;
+mod chamfer_lists;
+mod coil_extents;
 mod combine_list_prologue;
+mod copy_paste_component;
 mod derived_instance;
 mod draft_flags;
 mod extrude_refusals;
@@ -15,12 +18,14 @@ mod fixed_lanes;
 mod flange;
 mod full_rounds;
 mod history_admission;
+mod joint_origin_frames;
 mod labeled_tail;
 mod marked_symmetric_revolve;
 mod move_scope_matrix;
 mod path_pattern_settings;
 mod surfaces;
 mod typed_boolean_revolve;
+mod zero_body_frames;
 
 fn parse_revolve_scope(
     bytes: &[u8],

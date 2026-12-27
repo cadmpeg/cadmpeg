@@ -110,7 +110,7 @@ fn the_limits_of_a_joint_start_where_its_frames_meet() {
 }
 
 #[test]
-fn a_joint_limit_with_one_side_has_no_record() {
+fn a_joint_limit_with_one_side_costs_only_the_limit() {
     let mut ir = crate::test_support::design_ir(&pair(
         "revolute",
         false,
@@ -131,7 +131,9 @@ fn a_joint_limit_with_one_side_has_no_record() {
         panic!("one limit")
     };
     limits.max = None;
-    assert!(written(&ir).is_err());
+    let record = written(&ir).unwrap();
+    assert_eq!(record["kind"], "revolute");
+    assert_eq!(record["limits"], json!([null]));
 }
 
 #[test]

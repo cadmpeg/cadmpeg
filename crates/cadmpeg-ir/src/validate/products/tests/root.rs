@@ -150,8 +150,7 @@ fn the_root_rule_rolls_back_no_decoder_candidate() {
     let ir = decoded();
     for allowed in [
         crate::validate::admit::DRAFT_CORE,
-        crate::validate::admit::RHINO_DRAFT,
-        crate::validate::admit::CATIA_ADMISSION,
+        crate::validate::admit::ANNOTATED_DRAFT,
     ] {
         let report = crate::validate::admit::admit(
             &cadmpeg_core::decode::test_support::service_decode_context(),

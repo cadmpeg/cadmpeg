@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One-table indexes that mark every repeated key.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 
 /// Indexes `entries` by key, mapping a key that occurs more than once to `None`.
@@ -45,6 +45,14 @@ pub fn unique_keys<K: Eq + Hash>(keys: impl IntoIterator<Item = K>) -> HashSet<K
     unique_index(keys.into_iter().map(|key| (key, ())))
         .into_iter()
         .filter_map(|(key, once)| once.map(|()| key))
+        .collect()
+}
+
+/// The keys that occur more than once in `keys`.
+pub fn repeated_keys<K: Ord>(keys: impl IntoIterator<Item = K>) -> BTreeSet<K> {
+    unique_btree_index(keys.into_iter().map(|key| (key, ())))
+        .into_iter()
+        .filter_map(|(key, once)| once.is_none().then_some(key))
         .collect()
 }
 
@@ -97,10 +105,11 @@ impl<K: Ord, V> UniqueTable<K, V> for BTreeMap<K, Option<V>> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::{BTreeSet, HashMap, HashSet};
 
     use super::{
-        insert_unique_with, unique_btree_index, unique_entries, unique_index, unique_keys,
+        insert_unique_with, repeated_keys, unique_btree_index, unique_entries, unique_index,
+        unique_keys,
     };
 
     #[test]
@@ -128,6 +137,10 @@ mod tests {
         assert_eq!(
             unique_keys(entries.map(|(key, _)| key)),
             HashSet::from([2, 3])
+        );
+        assert_eq!(
+            repeated_keys(entries.map(|(key, _)| key)),
+            BTreeSet::from([1])
         );
     }
 

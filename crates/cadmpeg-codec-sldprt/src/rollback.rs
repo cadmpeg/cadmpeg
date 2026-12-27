@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{MainLineError, MarkLine};
@@ -209,10 +210,8 @@ pub(crate) fn stored_marks<'a>(
         else {
             continue;
         };
-        let frame = match DeltasRecords::read(&deltas.payload) {
-            Ok(frame) => frame,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(frame) = readable(DeltasRecords::read(&deltas.payload))? else {
+            continue;
         };
         let chain = mark_chain(&frame);
         let marks = match (&chain, name) {

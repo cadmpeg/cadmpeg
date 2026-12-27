@@ -109,6 +109,28 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
 }
 
 #[test]
+fn a_point_near_the_minor_vertex_is_measured_by_its_distance_to_the_ellipse() {
+    let flat = CurveShape::Ellipse {
+        center: Point3::new(0.0, 0.0, 0.0),
+        major_direction: Vector3::new(1.0, 0.0, 0.0),
+        minor_direction: Vector3::new(0.0, 1.0, 0.0),
+        major_radius: 10.0,
+        minor_radius: 1.0,
+        start: 0.0,
+        end: std::f64::consts::PI,
+        start_point: Point3::new(10.0, 0.0, 0.0),
+        end_point: Point3::new(-10.0, 0.0, 0.0),
+    };
+    for (height, agrees) in [(1.000_05, true), (0.999_95, true), (1.000_2, false)] {
+        assert_eq!(
+            point_on_curve_agrees(&point(0.0, height, 0.0), &flat, 1e-4),
+            agrees,
+            "{height}"
+        );
+    }
+}
+
+#[test]
 fn center_point_relation_binds_center_role_and_refuses_mismatch() {
     use crate::pmdc::{PmDcContentHeader, PmDcListMetadata, PmDcReference, PmDcReferenceList};
     use crate::record_identity::{Located, RecordTypeId};

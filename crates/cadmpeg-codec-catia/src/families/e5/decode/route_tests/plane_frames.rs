@@ -2,7 +2,7 @@
 
 use crate::families::e5::graph::E5BoundEntry;
 use crate::families::e5::graph::E5Bounds;
-use crate::families::e5::graph::{E5Edge, E5Face, E5Loop, E5Pcurve, E5Topology};
+use crate::families::e5::graph::{E5Edge, E5Face, E5Loop, E5Pcurve, E5PcurveKind, E5Topology};
 use crate::families::e5::records::E5Surface;
 use crate::families::e5::support::E5EdgeSupport;
 use crate::families::e5::tests::e5_loop_members;
@@ -19,11 +19,13 @@ fn e5_vertices_derive_from_bound_parameters_outside_the_native_range() {
     let mut topology = plane_line_topology();
     topology.pcurves.insert(
         20,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 100,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
             range: finite_pair([0.0, 1.0]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([0.0, 0.0]),
+                direction: finite_pair([1.0, 0.0]),
+            },
         },
     );
     topology.bounds.insert(
@@ -122,11 +124,13 @@ fn e5_one_sided_bounds_on_sibling_occurrences_fix_both_vertices() {
     });
     topology.pcurves.insert(
         21,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 100,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
             range: finite_pair([0.0, 4.0]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([0.0, 0.0]),
+                direction: finite_pair([1.0, 0.0]),
+            },
         },
     );
     topology.bounds.insert(
@@ -221,11 +225,13 @@ fn e5_unbound_edge_follows_a_vertex_fixed_by_a_named_bound() {
     );
     topology.pcurves.insert(
         21,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 100,
-            origin: finite_pair([2.0, 0.0]),
-            direction: finite_pair([-1.0, 0.0]),
             range: finite_pair([0.0, 1.0]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([2.0, 0.0]),
+                direction: finite_pair([-1.0, 0.0]),
+            },
         },
     );
     topology.vertex_refs = vec![1, 2, 3];
@@ -257,11 +263,13 @@ fn e5_conflicting_vertex_candidates_refuse_without_poisoning_valid_faces() {
                     y: f64| {
         topology.pcurves.insert(
             pcurve_id,
-            E5Pcurve::Line {
+            E5Pcurve {
                 surface: 100,
-                origin: finite_pair([0.0, y]),
-                direction: finite_pair([1.0, 0.0]),
                 range: finite_pair([0.0, 1.0]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.0, y]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
             },
         );
         topology.bounds.insert(
@@ -384,11 +392,13 @@ fn plane_line_topology() -> E5Topology {
         )]),
         pcurves: BTreeMap::from([(
             20,
-            E5Pcurve::Line {
+            E5Pcurve {
                 surface: 100,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
                 range: finite_pair([0.0, 1.0]),
+                kind: E5PcurveKind::Line {
+                    origin: finite_pair([0.0, 0.0]),
+                    direction: finite_pair([1.0, 0.0]),
+                },
             },
         )]),
         bounds: BTreeMap::from([
