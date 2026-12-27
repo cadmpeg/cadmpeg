@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -22,8 +22,10 @@ use crate::layout::{
 use crate::loss::CatiaLossCode;
 use crate::surface_distance::{box_holds, point_box, vertex_rounding};
 use crate::surfacic_mesh::vertex_boxes;
-use crate::surfacic_mesh::{MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
-use crate::visualization_table::coordinate;
+use crate::surfacic_mesh::{corner_reach, MeshIndex};
+use crate::visualization_table::{
+    compressed_rows, coordinate, raw_rows, row_control, REPEATED_ROW,
+};
 use crate::wire::bytes::parse_count;
 
 const NODE: [u8; 4] = [0x04, 0x04, 0xfd, 0xff];
@@ -143,11 +145,10 @@ pub(crate) fn stored_positions(file: &[u8]) -> Vec<Vec<FinitePoint3>> {
         .nodes
         .iter()
         .filter_map(|node| {
-            let origin = node.rank_of.contains(&None).then_some([0.0; 3]);
-            node.points
-                .iter()
-                .chain(origin.as_ref())
-                .map(|&[x, y, z]| {
+            let slots = node.points.iter().zip(&node.row_of).enumerate();
+            slots
+                .filter(|(slot, (_, row))| slot == *row)
+                .map(|(_, (&[x, y, z], _))| {
                     FinitePoint3::new(Point3::new(f64::from(x), f64::from(y), f64::from(z)))
                 })
                 .collect()
@@ -158,10 +159,11 @@ pub(crate) fn stored_positions(file: &[u8]) -> Vec<Vec<FinitePoint3>> {
 struct CompactNode {
     at: usize,
     end: usize,
-    n_verts: usize,
     sag: f32,
+    /// The coordinates of each vertex slot.
     points: Vec<[f32; 3]>,
-    rank_of: Vec<Option<usize>>,
+    /// For each slot, the first slot of the run of repeated rows that it is in.
+    row_of: Vec<usize>,
     assumed: bool,
 }
 
@@ -263,18 +265,31 @@ fn walk_node(file: &[u8], at: usize, reads: &WorkBudget) -> Option<CompactNode> 
     }
     let kind = *file.get(prefix.checked_add(mesh_prefix::KIND)?)?;
     let body = prefix.checked_add(mesh_prefix::LEN)?;
-    let (points, rank_of, end) = match kind {
-        0x01 => read_full(file, body, n_verts, reads)?,
-        0x00 => read_lcp(file, body, n_verts, reads)?,
+    let mut end = body;
+    let points = match kind {
+        0x01 => raw_rows(file, &mut end, n_verts, reads)?,
+        0x00 => {
+            let scalars = |file: &[u8], at: &mut usize| {
+                let stored = View::u32_le_at(file, *at)?;
+                *at = at.checked_add(4)?;
+                usize::try_from(stored).ok()
+            };
+            compressed_rows(file, &mut end, n_verts, scalars, reads)?
+        }
         _ => return None,
     };
+    let mut row_of = Vec::with_capacity(points.len());
+    for slot in 0..points.len() {
+        let repeats = kind == 0x00 && row_control(file, body, slot)? == REPEATED_ROW;
+        let before = row_of.last().copied().filter(|_| repeats);
+        row_of.push(before.unwrap_or(slot));
+    }
     Some(CompactNode {
         at,
         end,
-        n_verts,
         sag,
         points,
-        rank_of,
+        row_of,
         assumed: matches!(form, CountForm::CountU8),
     })
 }
@@ -319,102 +334,8 @@ fn earliest_count_form(
     best
 }
 
-type CoordBlock = (Vec<[f32; 3]>, Vec<Option<usize>>, usize);
-
-fn read_full(file: &[u8], body: usize, n_verts: usize, reads: &WorkBudget) -> Option<CoordBlock> {
-    bounded_len(
-        u64::try_from(n_verts).ok()?,
-        12,
-        file.len().checked_sub(body)?,
-    )?;
-    reads.charge_by(n_verts).then_some(())?;
-    let mut points = Vec::new();
-    let mut rank_of = Vec::new();
-    for index in 0..n_verts {
-        let at = body.checked_add(index.checked_mul(12)?)?;
-        points.push(read_xyz(file, at)?);
-        rank_of.push(Some(index));
-    }
-    let end = body.checked_add(n_verts.checked_mul(12)?)?;
-    Some((points, rank_of, end))
-}
-
-fn read_lcp(file: &[u8], body: usize, n_verts: usize, reads: &WorkBudget) -> Option<CoordBlock> {
-    let table_len = n_verts.checked_add(3)? / 4;
-    let write_at = body.checked_add(table_len)?;
-    let write_count = usize::try_from(View::u32_le_at(file, write_at)?).ok()?;
-    let scalars = write_at.checked_add(4)?;
-    bounded_len(
-        u64::try_from(write_count).ok()?,
-        4,
-        file.len().checked_sub(scalars)?,
-    )?;
-    reads.charge_by(n_verts).then_some(())?;
-    let mut slots = Vec::new();
-    for index in 0..table_len {
-        let byte = *file.get(body.checked_add(index)?)?;
-        for shift in [0u8, 2, 4, 6] {
-            slots.push((byte >> shift) & 3);
-        }
-    }
-    slots.truncate(n_verts);
-    let mut expect = 0usize;
-    for code in &slots {
-        expect = expect.checked_add(slot_words(*code))?;
-    }
-    if expect != write_count {
-        return None;
-    }
-    let mut previous = [0.0f32; 3];
-    let mut used = 0usize;
-    let mut points = Vec::new();
-    let mut rank_of = Vec::new();
-    let mut last_written = None;
-    for code in slots {
-        let words = slot_words(code);
-        if words == 0 {
-            rank_of.push(last_written);
-            continue;
-        }
-        let mut point = previous;
-        let start = match code {
-            2 => 2usize,
-            3 => 1,
-            _ => 0,
-        };
-        for offset in 0..words {
-            let at = scalars.checked_add(used.checked_mul(4)?)?;
-            let value = View::f32_le_at(file, at)?;
-            if !value.is_finite() {
-                return None;
-            }
-            point[start.checked_add(offset)?] = value;
-            used = used.checked_add(1)?;
-        }
-        previous = point;
-        last_written = Some(points.len());
-        rank_of.push(last_written);
-        points.push(point);
-    }
-    if used != write_count {
-        return None;
-    }
-    let end = scalars.checked_add(write_count.checked_mul(4)?)?;
-    Some((points, rank_of, end))
-}
-
-const fn slot_words(code: u8) -> usize {
-    match code {
-        0 => 3,
-        1 => 0,
-        2 => 1,
-        3 => 2,
-        _ => 0,
-    }
-}
-
 fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEmit {
-    let width = if node.n_verts <= 255 { 1 } else { 2 };
+    let width = if node.points.len() <= 255 { 1 } else { 2 };
     let events = collect_records(file, node.end, hi);
     let mut groups = Vec::new();
     let mut omitted = 0u64;
@@ -449,9 +370,7 @@ fn emit_node(file: &[u8], node: &CompactNode, hi: usize, index: usize) -> NodeEm
         })
         .collect();
     let id = format!("catia:compact:tessellation#{index}");
-    let mut rows = node.points.clone();
-    rows.push([0.0; 3]);
-    let point = |rank| coordinate(&rows, rank);
+    let point = |row| coordinate(&node.points, row);
     let mesh = grouped_mesh(id, &packets, |_| Vec::new(), point, Some(node.sag));
     let Some(GroupedMesh { tessellation, .. }) = mesh else {
         return NodeEmit::Unread { omitted };
@@ -650,7 +569,7 @@ fn read_ref(
     node: &CompactNode,
 ) -> Option<u32> {
     let slot = usize::try_from(read_width(file, pos, width, rend)?).ok()?;
-    resolve(node, slot)
+    u32::try_from(*node.row_of.get(slot)?).ok()
 }
 
 fn read_width(file: &[u8], pos: &mut usize, width: usize, rend: usize) -> Option<u32> {
@@ -664,23 +583,6 @@ fn read_width(file: &[u8], pos: &mut usize, width: usize, rend: usize) -> Option
     };
     *pos = pos.checked_add(width)?;
     Some(value)
-}
-
-fn resolve(node: &CompactNode, slot: usize) -> Option<u32> {
-    if slot >= node.n_verts {
-        return None;
-    }
-    if let Some(rank) = node.rank_of.get(slot).copied().flatten() {
-        return u32::try_from(rank).ok();
-    }
-    u32::try_from(node.points.len()).ok()
-}
-
-fn read_xyz(file: &[u8], at: usize) -> Option<[f32; 3]> {
-    let x = View::f32_le_at(file, at)?;
-    let y = View::f32_le_at(file, at.checked_add(4)?)?;
-    let z = View::f32_le_at(file, at.checked_add(8)?)?;
-    (x.is_finite() && y.is_finite() && z.is_finite()).then_some([x, y, z])
 }
 
 fn mesh_agrees(
@@ -728,7 +630,7 @@ fn holds_stored_vertices(stored: &[Point3], node: &CompactNode) -> bool {
     let index = MeshIndex::new(&positions);
     !stored.is_empty()
         && stored.iter().all(|&point| {
-            let reach = (INCIDENCE_MM + vertex_rounding(point)).min(INDEX_CELL_MM);
+            let reach = corner_reach(point);
             !index.within(point, reach).is_empty()
         })
 }
@@ -1021,7 +923,7 @@ mod tests {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let expected = [[5.0, 0.0], [10.0, 0.0], [0.0, 10.0], [0.0, 0.0]]
+        let expected = [[0.0, 0.0], [5.0, 0.0], [10.0, 0.0], [0.0, 10.0]]
             .map(|[x, y]| cadmpeg_ir::math::Point3::new(x, y, 0.0));
         assert_eq!(positions, vec![expected.to_vec()]);
     }

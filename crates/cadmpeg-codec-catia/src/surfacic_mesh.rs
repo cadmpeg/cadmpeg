@@ -34,6 +34,12 @@ const VERTEX_RECORD: [u8; 3] = [0x05, 0x08, 0x01];
 const VERTEX_TABLE: [u8; 2] = [0x01, 0x06];
 const VERTEX_RECORD_BYTES: usize = 15;
 pub(crate) const INDEX_CELL_MM: f64 = 1.0;
+
+/// How far a display vertex can lie from the stored point that it shows: the
+/// incidence tolerance, and the rounding of display coordinates to binary32.
+pub(crate) fn corner_reach(point: Point3) -> f64 {
+    (INCIDENCE_MM + vertex_rounding(point)).min(INDEX_CELL_MM)
+}
 const E5_FACE: &str = "catia:e5:face#";
 
 pub(crate) fn attach(
