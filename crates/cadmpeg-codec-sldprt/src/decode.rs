@@ -3373,8 +3373,14 @@ fn build_ir(
             &read.sketches,
             &histories,
         );
+        let chosen = |name: &str| {
+            let mut lanes = sketch_lanes.iter();
+            lanes.any(|lane| exact_profiles.selection(&lane.id, name).is_some())
+        };
         pmi_losses.extend(crate::history::bind::reused_contours_note(
             &read.nodes,
+            &histories,
+            chosen,
             &read.sketches,
         ));
         crate::resolved_features::component_paths::project_dissected_sketches(

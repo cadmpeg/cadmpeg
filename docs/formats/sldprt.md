@@ -3257,7 +3257,7 @@ The handle block of a direction reference is that of a line or edge and holds no
 The object writes u32 `0`, the instance identifier, the sketch-block instance record (marker prefix, f64 `1` at +48, eight zero bytes, nine f64 at +64 as the block's u, v and normal rows, the identity flags at +136, the origin at +144, the scale at +168, the mirror word at +176 and the centre, maximum and minimum box triples at +184, +208 and +232), one f64, u32 `0`, a count and that many 12-byte (block, entity, sketch entity) triples, u32 `1` and an `sgPointHandle` or `sgLineHandle`.
 
 A profile feature can also reuse another profile's sketch: after its feature, u32 `0`, u16 `0`, a u32 (`3`), a back-reference to the source profile (a u16 index, or `ff 7f` and a u32 index) and a `moContourChooser_c` of the contours it takes, in place of the ten zero bytes and the `sgSketch`. A profile that refers to a sketch written in an earlier stream with two zero u32 after it also occurs at `swVersion` 19000. A revolve whose axis reference ends with its seven f64, its zero byte and its `moRevEndSpec_c` writes its display objects next. A revolve whose block head writes u32 `0`, u32 `1`, u32 `0` after its child (the fields that follow two bytes shorter than an extrusion's) writes zero bytes (64) in place of its `moPMarkRecord_c`. A `moPerLinePtRefPlnData_c` (a plane through a point normal to a line) has the face form of the plane data, then an end-point reference, u32 `0`, a point (three f64), an optional u32 `0`, a line reference, u32 `0`, seven f64 and fifteen bytes; its references' handle tails write u16 `1` where others write u16 `0`. `sgSplineLengthDim`, `sgSplineTanMagnitudeDim` and `sgLoopLengthDim` dimensions have the layout of `sgPntPntDist` (a point and a spline handle as operands). A fillet's 40-byte end block (u32 `6`, u16 `0`, u16 `0x5230`, u16 `0`, a little-endian u32, the u16 values `0x5b2d`, `0`, `0x58b7`, `0` and `0x59d1`, u16 `0` and fourteen zero bytes) can be 39 bytes, with thirteen zero bytes before the next object.
-A profile feature can also reuse another profile's sketch: after its feature, u32 `0`, u16 `0`, a u32 (`3`), a back-reference to the source profile (a u16 index, or `ff 7f` and a u32 index) and a `moContourChooser_c` of the contours it takes, in place of the ten zero bytes and the `sgSketch`. Such a profile is named after its source with a `<n>` suffix, and its own sketch markers close no profile; the decoder gives it the source sketch's geometry, does not read the chooser's selection, and takes every contour of the source (`sketch.reuse-contours-assumed`). A profile that refers to a sketch written in an earlier stream with two zero u32 after it also occurs at `swVersion` 19000. A revolve whose axis reference ends with its seven f64, its zero byte and its `moRevEndSpec_c` writes its display objects next. A revolve whose block head writes u32 `0`, u32 `1`, u32 `0` after its child (the fields that follow two bytes shorter than an extrusion's) writes zero bytes (64) in place of its `moPMarkRecord_c`. A `moPerLinePtRefPlnData_c` (a plane through a point normal to a line) has the face form of the plane data, then an end-point reference, u32 `0`, a point (three f64), an optional u32 `0`, a line reference, u32 `0`, seven f64 and fifteen bytes; its references' handle tails write u16 `1` where others write u16 `0`. `sgSplineLengthDim`, `sgSplineTanMagnitudeDim` and `sgLoopLengthDim` dimensions have the layout of `sgPntPntDist` (a point and a spline handle as operands). A fillet's 40-byte end block (u32 `6`, u16 `0`, u16 `0x5230`, u16 `0`, a little-endian u32, the u16 values `0x5b2d`, `0`, `0x58b7`, `0` and `0x59d1`, u16 `0` and fourteen zero bytes) can be 39 bytes, with thirteen zero bytes before the next object. When the u16 at +30 of a dimension parameter's 32-byte block is `1`, the parameter writes fifteen f64 (a 3x3 rotation and six values) before its operands.
+A profile feature can also reuse another profile's sketch: after its feature, u32 `0`, u16 `0`, a u32 (`3`), a back-reference to the source profile (a u16 index, or `ff 7f` and a u32 index) and a `moContourChooser_c` of the contours it takes, in place of the ten zero bytes and the `sgSketch`. Such a profile is named after its source with a `<n>` suffix, and its own sketch markers close no profile; the decoder gives it the source sketch's geometry, and an extrusion or a revolution of it takes the parts that the chooser names (§5). Another feature takes every contour of the source (`sketch.reuse-contours-assumed`). A profile that refers to a sketch written in an earlier stream with two zero u32 after it also occurs at `swVersion` 19000. A revolve whose axis reference ends with its seven f64, its zero byte and its `moRevEndSpec_c` writes its display objects next. A revolve whose block head writes u32 `0`, u32 `1`, u32 `0` after its child (the fields that follow two bytes shorter than an extrusion's) writes zero bytes (64) in place of its `moPMarkRecord_c`. A `moPerLinePtRefPlnData_c` (a plane through a point normal to a line) has the face form of the plane data, then an end-point reference, u32 `0`, a point (three f64), an optional u32 `0`, a line reference, u32 `0`, seven f64 and fifteen bytes; its references' handle tails write u16 `1` where others write u16 `0`. `sgSplineLengthDim`, `sgSplineTanMagnitudeDim` and `sgLoopLengthDim` dimensions have the layout of `sgPntPntDist` (a point and a spline handle as operands). A fillet's 40-byte end block (u32 `6`, u16 `0`, u16 `0x5230`, u16 `0`, a little-endian u32, the u16 values `0x5b2d`, `0`, `0x58b7`, `0` and `0x59d1`, u16 `0` and fourteen zero bytes) can be 39 bytes, with thirteen zero bytes before the next object. When the u16 at +30 of a dimension parameter's 32-byte block is `1`, the parameter writes fifteen f64 (a 3x3 rotation and six values) before its operands.
 
 A `moVertexRef_c` reference of a plane by references (`moPerLinePtRefPlnData_c`, `moFacePtRefPlnData_c`) can be followed by a 58-byte handle block: u16 `0`, u32 `1`, u32 `0`, a u32 identifier, 12 zero bytes, three i32 `-12345` at +26, u32 `0`, the u32 version word at +42 and 12 zero bytes. An optional i32 `-1`, 16 zero bytes and an f64 follow the block, and the object of the next reference follows at once. A `moCompProfile_c` or `moCompReferenceCurve_c` whose flag byte is `1` and whose next byte is `1` has no compressed body: the eight `ff` bytes follow that next byte.
 
@@ -4242,6 +4242,43 @@ The decoder delimits no list of a wrapping class, whose own words the hop it
 wraps follows, so a name that reaches one carries the lists before it and no
 more; a pick that stores a list of the undelimited part names no face of that
 state.
+
+A profile feature states the parts of its sketch that its extrusion or revolution
+takes: the contours and chains of its `moContourChooser_c`, or, where it has no
+chooser, those that its `sgSketch` holds after its regions. The chains of a
+`moSketchRegion_c` state no such part. A `moOneContour_c` is one region: each of
+its edge references names one edge of the boundary of the region, the outer
+boundary and the holes in one list. The four identities of such a reference are
+the face of the region, the edges at the two ends of the edge and the edge
+itself. A `moSegmLeftTrimEdgeIdRep_c` or `moSegmRightTrimEdgeIdRep_c` identity
+names a curve of the sketch by its first own word, the chain identifier (§2.3)
+of the curve; another identity names no curve. A chain names whole curves, in
+their order, by the same identifiers, and the chains together take the regions
+that they close alternately. The `moBBoxCenterData_c` of a contour holds the
+center of the bounding box of its outer boundary in the space of the model
+(three f64, metres) and the length of the diagonal of that box (f64, metres).
+
+A solid extrusion or revolution picks the regions that its contours and chains
+name, or the whole sketch where they are all that the sketch closes. Several
+features can reuse one sketch (a profile feature with a `<n>` suffix), each with
+its own parts. The decoder takes, for a contour, the region that the named
+curves close, all of them in its boundary. Where several regions have the same
+curves, the pairs of curves that meet select one, then the box. Where the sketch
+does not hold one of the curves, or they close no region, the box alone selects
+the one region with that center and that diagonal. The box of a region follows
+its lines, arcs, ellipses and polynomial splines. The decoder does not measure a
+rational spline, and its regions match no box. A contour can name a curve
+that an edit of the sketch removed later, and no region can then have its box.
+Such a contour takes nothing where the decoder measures every region of the
+sketch and another contour or a chain of the feature
+selects a region: the feature picks what the others select, and the decoder
+charges `design.profile-contour-passed-over`. Where no contour or chain selects a
+region, or one whose curves the sketch holds or whose sketch has a region
+without a measure selects none, the feature picks
+what a feature without contours and chains picks: the whole sketch, or the regions
+of its stored profile where curves outside that profile divide them. The decoder
+charges `design.profile-contour-unmatched`. A sheet or a thin feature that
+states parts of its sketch takes the whole sketch with the same loss.
 
 The caps of an extrusion carry the end-face roles (`moEndFaceSurfIdRep_c` 40 or
 `moEndFace3IntSurfIdRep_c` 81) with the extrusion's identifier and end `0` or `1`

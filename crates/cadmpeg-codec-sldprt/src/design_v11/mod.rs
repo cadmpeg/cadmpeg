@@ -1091,6 +1091,7 @@ pub(crate) fn project(
         &sketches.entities,
         &mut inferred,
     ));
+    losses.extend(typed::unmatched_contours(&typed.unmatched_contours));
     losses.extend(typed::extrude_profiles_differ(
         &typed.extrude_profiles_differ,
         &timeline.features,
