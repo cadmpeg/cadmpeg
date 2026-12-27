@@ -674,7 +674,6 @@ struct PolynomialRoot {
     /// The error of `value` as the point of the bisection or division that gave
     /// it. It differs from `error` for a station that is not certified as a root.
     position_error: f64,
-    certified: bool,
     stationary: bool,
     multiple: bool,
 }
@@ -740,7 +739,6 @@ fn real_polynomial_roots(
             value,
             error,
             position_error: error,
-            certified: true,
             stationary: false,
             multiple: false,
         }];
@@ -811,7 +809,6 @@ fn real_polynomial_roots(
             && polynomial_is_exactly_zero(&derivative, station.value);
         if certified_crossing || certified_touch || certified_multiple {
             roots.push(PolynomialRoot {
-                certified: true,
                 multiple: certified_multiple,
                 ..station
             });
@@ -823,7 +820,6 @@ fn real_polynomial_roots(
                 error: (station.value + bound)
                     .abs()
                     .max((bound - station.value).abs()),
-                certified: false,
                 multiple: false,
                 ..station
             });
@@ -872,7 +868,6 @@ fn real_polynomial_roots(
             value,
             error,
             position_error: error,
-            certified: true,
             stationary: false,
             multiple: false,
         });
@@ -1659,7 +1654,7 @@ mod tests {
         ]);
 
         assert_eq!(roots.len(), 1);
-        assert!(!roots[0].certified);
+        assert!(roots[0].error > roots[0].position_error);
         assert!(!roots[0].multiple);
         assert!(
             (roots[0].value - roots[0].error..=roots[0].value + roots[0].error).contains(&-1.0)
