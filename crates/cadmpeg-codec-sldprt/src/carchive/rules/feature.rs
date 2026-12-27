@@ -4303,10 +4303,10 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             // vertex), up to the from-end specification, the end's display objects or an
             // up-to-face block.
             if reader.eq(at - UPTOFACE_LEAD.len(), &UPTOFACE_LEAD) {
-                reader.p = at - UPTOFACE_LEAD.len();
+                reader.jump(at - UPTOFACE_LEAD.len())?;
                 uptoface(reader)?;
             } else {
-                reader.p = at;
+                reader.jump(at)?;
             }
         } else if let Some(z) = (EXTRUDE_BLOCK_ZEROS_MIN..=EXTRUDE_BLOCK_ZEROS_MAX).find(|&z| {
             reader.zeros(reader.p, z) && isclass(reader, reader.p + z, DISPLAY).unwrap_or(false)
