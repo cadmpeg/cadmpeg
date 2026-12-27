@@ -8,11 +8,9 @@
 use std::path::PathBuf;
 
 use anyhow::Result;
-use cadmpeg_ir::design::edit::{
-    DependencyEdgeKind, DependencyImpact, DependencyNode, DesignDependencies,
-};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::Evaluated;
+use cadmpeg_ir::edit::{DependencyEdgeKind, DependencyImpact, DependencyNode, DesignDependencies};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;

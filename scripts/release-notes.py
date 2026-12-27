@@ -42,6 +42,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+import format_manifests
+
 IR_FILE = "crates/cadmpeg-ir/src/document.rs"
 IR_VERSION = re.compile(r'pub const IR_VERSION: &str = "(\d+)";')
 SUPPORT_FILE = "crates/cadmpeg-registry/docs/dialect-support.toml"
@@ -80,46 +82,9 @@ GENERAL = "General"
 PROJECT = "Project"
 TRAILING_AREAS = (CORE, GENERAL, PROJECT)
 AREAS = {
-    "f3d": "Fusion",
-    "f3z": "Fusion",
-    "fusion": "Fusion",
-    "inventor": "Inventor",
-    "sldprt": "SolidWorks",
-    "freecad": "FreeCAD",
-    "fcstd": "FreeCAD",
-    "step": "STEP",
-    "iges": "IGES",
-    "creo": "Creo",
-    "pvz": "Creo View",
-    "edrawings": "eDrawings",
-    "alibre": "Alibre",
-    "solidcraft": "SolidCraft",
-    "shapr3d": "Shapr3D",
-    "shapr": "Shapr3D",
-    "vwx": "Vectorworks",
-    "vectorworks": "Vectorworks",
-    "3dxml": "3DXML",
-    "skp": "SketchUp",
-    "sketchup": "SketchUp",
-    "prc": "PRC",
-    "3dpdf": "PRC",
-    "rvt": "Revit",
-    "revit": "Revit",
-    "rfa": "Revit",
-    "dwg": "AutoCAD DWG",
-    "zw3d": "ZW3D",
-    "plasticity": "Plasticity",
-    "dgn": "MicroStation DGN",
-    "nx": "NX",
-    "jt": "JT",
-    "rhino": "Rhino",
-    "catia": "CATIA",
-    "solidedge": "Solid Edge",
-    "ironcad": "IronCAD",
-    "sat": "ACIS",
+    **{scope: held.name for held in format_manifests.formats() for scope in held.scopes},
     "asm": "Shape Manager",
     "parasolid": "Parasolid",
-    "xt": "Parasolid",
     "ir": CORE,
     "core": CORE,
     "cli": CORE,

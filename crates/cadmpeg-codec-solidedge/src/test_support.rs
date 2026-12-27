@@ -5,7 +5,11 @@ use cadmpeg_test_support::bytes::{put_u16, put_u32};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature as DesignFeature, FeatureOperation};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_test_support::design::bare_feature;
 
 use crate::SolidEdgeCodec;
 
@@ -859,6 +863,20 @@ pub(crate) struct Slots {
     pub(crate) angle: Slot,
 }
 
+/// A document with these features in the active state and nothing else.
+pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperation)>) -> CadIr {
+    let mut ir = CadIr::empty();
+    ir.design.features.extend(
+        features
+            .into_iter()
+            .map(|(object, operation)| DesignFeature {
+                suppressed: Some(Dimension::Literal(false)),
+                ..bare_feature(crate::feature_list::feature_id(object), operation)
+            }),
+    );
+    ir
+}
+
 const SLOT_OBJECT: u32 = 400;
 pub(crate) const EXTENT_SET: u32 = 100;
 
@@ -1420,9 +1438,8 @@ fn slotted_document(
                 direction,
                 length,
             } => {
-                let mut bytes = 1_u32.to_le_bytes().to_vec();
-                bytes.extend_from_slice(&[0_u8; 5]);
-                bytes.extend(proxy_geometry_prefix());
+                let mut bytes = proxy_geometry_prefix();
+                bytes[1..5].copy_from_slice(&1_u32.to_le_bytes());
                 bytes.push(3);
                 for value in start.iter().chain(direction.iter()) {
                     bytes.extend_from_slice(&value.to_le_bytes());
@@ -1679,10 +1696,10 @@ mod partitions;
 pub(crate) use partitions::{
     body_entry, carrier_partition, construction_tolerant_partition, cube_partition, disc_partition,
     edge_sp_partition, general_acorn_and_wire_partition, intersection_swept_support_partition,
-    older_body_entry, role_partition, role_partition_with_identifier, solid_with_cavity_partition,
-    sphere_partition, spun_partition, swept_ring_partition, two_solid_regions_partition,
-    two_sphere_bodies_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
-    wire_members_partition, AcornVertexCase,
+    older_body_entry, project_partition, relinked, role_partition, role_partition_with_identifier,
+    solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
+    two_solid_regions_partition, two_sphere_bodies_partition, uncarried_ring_partition,
+    uncarried_swept_ring_partition, wire_members_partition, AcornVertexCase,
 };
 use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
@@ -1766,6 +1783,21 @@ pub(crate) fn body_record(
         }
         bytes.extend(1_u32.to_le_bytes());
     }
+    bytes
+}
+
+/// A record of a live section: a name in place of the creator.
+pub(crate) fn live_section_record(body: u32, style: u32, name: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0_u8, 0x80, 2, 0x84];
+    bytes.extend(0x24_u32.to_le_bytes());
+    bytes.extend(body.to_le_bytes());
+    bytes.extend(style.to_le_bytes());
+    bytes.push(2);
+    bytes.extend(u32::try_from(name.len()).unwrap().to_le_bytes());
+    bytes.extend(name);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(10_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
     bytes
 }
 

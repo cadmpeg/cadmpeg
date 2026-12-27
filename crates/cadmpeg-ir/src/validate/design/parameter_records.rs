@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::records::{DesignRecords, MemberKey};
 use crate::attributes::AttributeValue;
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
@@ -13,6 +12,7 @@ use crate::design::parameter::{
 };
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::ValueKind;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 type NameKey<'a> = (&'a str, Option<(&'static str, &'a str)>, &'a str);

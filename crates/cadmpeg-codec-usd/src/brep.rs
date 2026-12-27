@@ -11,7 +11,9 @@ mod scale;
 pub(crate) mod solid;
 
 use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
+use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Catalog {
@@ -183,6 +185,53 @@ pub(crate) struct NurbsSurfaceRecord {
     pub(crate) weights: Vec<f64>,
     pub(crate) u_knots: Vec<f64>,
     pub(crate) v_knots: Vec<f64>,
+}
+
+impl NurbsSurfaceRecord {
+    /// The surface with its points multiplied by `scale`, where `periodic`
+    /// tells the parameters that repeat.
+    pub(crate) fn surface(
+        &self,
+        scale: f64,
+        [u_periodic, v_periodic]: [bool; 2],
+    ) -> Result<NurbsSurface, String> {
+        let degree = |order: usize| {
+            let degree = order.checked_sub(1).and_then(|at| u32::try_from(at).ok());
+            degree.ok_or("an order has no degree")
+        };
+        let row = |u: usize| u * self.v_count..(u + 1) * self.v_count;
+        let rows = (0..self.u_count).map(|u| {
+            let points = self.points.get(row(u)).ok_or("a pole is missing")?;
+            let points = points.iter().map(|point| finite_point(*point, scale));
+            points.map(|point| point.map(FinitePoint3::get)).collect()
+        });
+        let rows = rows.collect::<Result<Vec<Vec<Point3>>, String>>()?;
+        let weights = rational(&self.weights).map(|weights| {
+            let rows = (0..self.u_count).map(|u| weights.get(row(u)).unwrap_or_default().to_vec());
+            rows.collect()
+        });
+        let poles = NurbsPoleGrid::from_lanes(rows, weights).map_err(|error| error.to_string())?;
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(degree(self.u_order)?, self.u_knots.clone(), u_periodic),
+            NurbsSurfaceAxis::new(degree(self.v_order)?, self.v_knots.clone(), v_periodic),
+            poles,
+            false,
+        )
+        .map_err(|error| error.to_string())
+    }
+}
+
+/// The weights of a rational carrier. `None` where each weight is one.
+pub(crate) fn rational(weights: &[f64]) -> Option<Vec<f64>> {
+    weights
+        .iter()
+        .any(|weight| *weight != 1.0)
+        .then(|| weights.to_vec())
+}
+
+pub(crate) fn finite_point(point: [f64; 3], scale: f64) -> Result<FinitePoint3, String> {
+    FinitePoint3::new(Point3::from(point.map(|value| value * scale)))
+        .ok_or_else(|| "a position is not finite".to_owned())
 }
 
 #[derive(Debug, Clone, PartialEq)]

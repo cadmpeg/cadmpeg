@@ -168,7 +168,7 @@ fn written(prepared: &super::Prepared<'_>) -> String {
                 triangles.len(),
                 props.as_deref().map_or(0, |p| p.text.len()),
             ),
-            super::super::Geometry::Patch(face, _) => format!("patch {}", face.id),
+            super::super::Geometry::Patch(patch) => format!("patch {}", patch.face.id),
             super::super::Geometry::Wires(wires) => format!("wires {}", wires.len()),
         })
         .collect::<Vec<_>>();

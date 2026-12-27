@@ -6,9 +6,7 @@ use std::io::{Cursor, Read, Write};
 
 use zip::CompressionMethod;
 
-use crate::test_support::body_map_fixture::{
-    f3d_with_model_breps_and_zero_pair_carrier, ModelBlob,
-};
+use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::cross_document_reference;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
@@ -284,16 +282,8 @@ pub(crate) fn f3z_archive(root_name: &str, members: &[(&str, &[u8])]) -> Vec<u8>
 
 pub(crate) fn f3z_with_shared_failing_member() -> Vec<u8> {
     let geometry = synthetic_geometry_smbh();
-    let model = ModelBlob {
-        basename: "BREP.model.smbh",
-        smbh: &geometry,
-        selector: 0,
-    };
-    let component = f3d_with_model_breps_and_zero_pair_carrier(
-        &[model],
-        "BREP.other.smbh",
-        &[("BREP.third.smbh", &geometry)],
-    );
+    let component =
+        f3d_with_breps_and_design(&[("BREP.model.smbh", &geometry)], &[0x5a; 64], &[0x5a; 64]);
     let root = f3d_without_brep(
         "assembly-design",
         "root.f3d",

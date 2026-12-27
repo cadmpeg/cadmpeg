@@ -264,31 +264,16 @@ pub(super) fn state(
         Definition::Offset { faces, distance } => {
             Stated::partly_read(FeatureOperation::Offset(Box::new(Offset {
                 sets: vec![OffsetSet {
-                    faces: faces_selection(faces),
                     distance: distance.map(Dimension::Literal),
+                    ..OffsetSet::new(faces_selection(faces))
                 }],
-                result: OffsetResult::Copy(sheet_output()),
-                join: None,
-                face_meeting: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Offset::new(OffsetResult::Copy(sheet_output()))
             })))
         }
         Definition::SymbolicThread(value) => symbolic_thread(value),
-        Definition::Thread | Definition::DetailedThread => Stated::partly_read(thread(
-            unread(),
-            ThreadSpec {
-                standard: None,
-                major_diameter: None,
-                minor_diameter: None,
-                pitch_diameter: None,
-                pitch: None,
-                hand: None,
-                length: None,
-                modeled: None,
-            },
-            NativeOptions::new(),
-        )),
+        Definition::Thread | Definition::DetailedThread => {
+            Stated::partly_read(thread(unread(), ThreadSpec::new(), NativeOptions::new()))
+        }
         Definition::StoredBrep | Definition::Brep | Definition::Snapshot => {
             stored(operation, StoredOrigin::Base {})
         }
@@ -309,8 +294,7 @@ pub(super) fn state(
                 edges: unread(),
                 section: FilletSection {
                     size,
-                    profile: None,
-                    weight: None,
+                    ..FilletSection::new()
                 },
                 spine: None,
                 hold: [None, None],
@@ -319,21 +303,15 @@ pub(super) fn state(
             stated
         }
         Definition::FaceBlend => fillet(FilletSet::Faces {
-            first: FaceSide {
-                faces: unread(),
-                hold: None,
-            },
-            second: Box::new(FaceSide {
-                faces: unread(),
-                hold: None,
-            }),
+            first: FaceSide::new(unread()),
+            second: Box::new(FaceSide::new(unread())),
             section: fillet_section(),
             spine: None,
             near: None,
             trim: None,
         }),
-        Definition::Datum(kind) => Stated::input_unread(FeatureOperation::Datum(Box::new(Datum {
-            element: match kind {
+        Definition::Datum(kind) => {
+            Stated::input_unread(FeatureOperation::Datum(Box::new(Datum::new(match kind {
                 DatumKind::Plane(resolved) => {
                     DatumElement::Plane(resolved_construction(resolved.clone()))
                 }
@@ -346,11 +324,8 @@ pub(super) fn state(
                 DatumKind::CoordinateSystem(resolved) => {
                     DatumElement::Frame(resolved_construction(resolved.clone()))
                 }
-            },
-            link: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+            }))))
+        }
         Definition::BridgeCurve => Stated::partly_read(curve(CurveDefinition::Bridge {
             ends: [bridge_end(), bridge_end()],
         })),
@@ -361,14 +336,8 @@ pub(super) fn state(
         })),
         Definition::CombinedProjection { .. } => {
             Stated::partly_read(curve(CurveDefinition::Combined {
-                first: CombineOperand {
-                    curve: unread(),
-                    direction: None,
-                },
-                second: CombineOperand {
-                    curve: unread(),
-                    direction: None,
-                },
+                first: CombineOperand::new(unread()),
+                second: CombineOperand::new(unread()),
                 nearest: None,
             }))
         }
@@ -382,95 +351,48 @@ pub(super) fn state(
             }))
         }
         Definition::TextCurve { content, font } => {
-            Stated::partly_read(curve(CurveDefinition::Text(TextCurve {
-                text: TextContent {
-                    content: content.clone(),
-                    font: font.clone(),
-                    height: None,
-                    width_factor: None,
-                    angle: None,
-                    horizontal: None,
-                    vertical: None,
-                    horizontal_box: None,
-                    vertical_box: None,
-                    tracking: None,
-                    oblique: None,
-                    filled: None,
-                },
-                placement: None,
-            })))
+            Stated::partly_read(curve(CurveDefinition::Text(TextCurve::new(TextContent {
+                font: font.clone(),
+                ..TextContent::new(content.clone())
+            }))))
         }
         Definition::Loft | Definition::CurveMesh | Definition::FreeformSurface => {
             unresolved(OperationFamily::Loft)
         }
         Definition::Draft(value) => draft(value, operation, parameters),
-        Definition::FillHole => Stated::partly_read(FeatureOperation::Patch(Box::new(Patch {
-            bounds: PatchBounds::Loops {
-                outer: vec![PatchEdge {
-                    curve: unread(),
-                    condition: None,
-                }],
+        Definition::FillHole => Stated::partly_read(FeatureOperation::Patch(Box::new(Patch::new(
+            PatchBounds::Loops {
+                outer: vec![PatchEdge::new(unread())],
                 inner: Vec::new(),
             },
-            passing: None,
-            planar: None,
-            simplified: None,
-            output: sheet_output(),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+            sheet_output(),
+        )))),
         Definition::MoveFace => unresolved(OperationFamily::MoveFaces),
         Definition::MoveObject => unresolved(OperationFamily::TransformBodies),
-        Definition::DeleteFace => {
-            Stated::partly_read(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-                faces: unread(),
-                heal: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })))
-        }
+        Definition::DeleteFace => Stated::partly_read(FeatureOperation::DeleteFaces(Box::new(
+            DeleteFaces::new(unread()),
+        ))),
         Definition::MirrorFace => {
-            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
-                seeds: PatternSeeds::Faces(unread()),
-                layout: PatternLayout::Mirror(MirrorLayout {
-                    plane: unread_construction(),
-                    stitch_tolerance: None,
-                }),
-                instances: PatternInstances::Implicit(Vec::new()),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })))
+            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern::new(
+                PatternSeeds::Faces(unread()),
+                PatternLayout::Mirror(MirrorLayout::new(unread_construction())),
+                PatternInstances::Implicit(Vec::new()),
+            ))))
         }
         Definition::MirrorFeature(value) => {
-            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
-                seeds: PatternSeeds::Features {
+            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern::new(
+                PatternSeeds::Features {
                     features: unread(),
                     method: None,
                 },
-                layout: PatternLayout::Mirror(MirrorLayout {
-                    plane: resolved_construction(value.plane.clone()),
-                    stitch_tolerance: None,
-                }),
-                instances: PatternInstances::Implicit(Vec::new()),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })))
+                PatternLayout::Mirror(MirrorLayout::new(resolved_construction(
+                    value.plane.clone(),
+                ))),
+                PatternInstances::Implicit(Vec::new()),
+            ))))
         }
         Definition::Subdivision => unresolved(OperationFamily::Form),
-        Definition::Rib => Stated::partly_read(FeatureOperation::Rib(Box::new(Rib {
-            profile: unread(),
-            thickness: None,
-            growth: None,
-            flipped: None,
-            extent: None,
-            draft: None,
-            thickness_at: None,
-            root_fillet: None,
-            extend_profile: None,
-            boolean: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))),
+        Definition::Rib => Stated::partly_read(FeatureOperation::Rib(Box::new(Rib::new(unread())))),
         Definition::Shell(value) => {
             let mut bound = BTreeSet::new();
             let thickness = value
@@ -485,27 +407,14 @@ pub(super) fn state(
                     }
                 });
             let mut stated = Stated::partly_read(FeatureOperation::Shell(Box::new(ShellFeature {
-                bodies: None,
-                removed: unread(),
                 thickness,
-                faces: Vec::new(),
-                join: None,
-                face_meeting: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..ShellFeature::new(unread())
             })));
             stated.bound = bound;
             stated
         }
         Definition::ExtendSheet => {
-            Stated::partly_read(FeatureOperation::Extend(Box::new(Extend {
-                edges: unread(),
-                limit: None,
-                method: None,
-                output: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })))
+            Stated::partly_read(FeatureOperation::Extend(Box::new(Extend::new(unread()))))
         }
         Definition::Chamfer(value) => chamfer(value, operation, parameters),
         Definition::Pattern { geometry, resolved } => {
@@ -536,19 +445,14 @@ const fn unresolved(family: OperationFamily) -> Stated {
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 fn input(role: Option<InputRole>, reference: InputReference) -> ConstructionInput {
     ConstructionInput {
         role,
         reference: Some(reference),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -591,11 +495,13 @@ fn pick(name: &str) -> Option<Picked> {
 
 fn selected<O: MemberOrder>(native: &str, picks: Option<Vec<Picked>>) -> Selection<O> {
     Selection {
-        at: Anchor::Input,
-        picks: picks
-            .and_then(|picks| Members::new(picks).ok())
-            .map_or(Picks::Unread, Picks::Named),
         native: vec![native.to_owned()].try_into().ok(),
+        ..Selection::new(
+            Anchor::Input,
+            picks
+                .and_then(|picks| Members::new(picks).ok())
+                .map_or(Picks::Unread, Picks::Named),
+        )
     }
 }
 
@@ -610,10 +516,7 @@ fn faces_selection<O: MemberOrder>(faces: &FaceOperand) -> Selection<O> {
 }
 
 const fn sheet_output() -> SheetOutput {
-    SheetOutput {
-        solid: None,
-        boolean: None,
-    }
+    SheetOutput::new()
 }
 
 fn boolean(mode: Option<PrimitiveMode>) -> Option<Boolean> {
@@ -629,16 +532,13 @@ fn boolean(mode: Option<PrimitiveMode>) -> Option<Boolean> {
 }
 
 fn primitive(shape: PrimitiveShape, mode: Option<PrimitiveMode>) -> Stated {
-    Stated::partly_read(FeatureOperation::Primitive(Box::new(Primitive {
+    Stated::partly_read(FeatureOperation::Primitive(Box::new(Primitive::new(
         shape,
-        placement: None,
-        output: SolidOutput {
-            body: None,
+        SolidOutput {
             boolean: boolean(mode),
+            ..SolidOutput::new()
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    ))))
 }
 
 fn block(
@@ -697,14 +597,14 @@ fn block(
     };
     Stated {
         operation: FeatureOperation::Primitive(Box::new(Primitive {
-            shape: PrimitiveShape::Box { size },
             placement,
-            output: SolidOutput {
-                body: None,
-                boolean: value.new_body.then_some(Boolean::NewBody),
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Primitive::new(
+                PrimitiveShape::Box { size },
+                SolidOutput {
+                    boolean: value.new_body.then_some(Boolean::NewBody),
+                    ..SolidOutput::new()
+                },
+            )
         })),
         operands,
         bound,
@@ -727,21 +627,21 @@ fn resolved_sphere(
         });
     let center_c = resolved_construction::<kinds::Point>(Some(center));
     let mut stated = Stated::partly_read(FeatureOperation::Primitive(Box::new(Primitive {
-        shape: PrimitiveShape::Sphere {
-            radius,
-            latitudes: None,
-            longitude: None,
-        },
         placement: Some(coincident(
             Subject::Origin,
             AnyConstruction::Point(center_c),
         )),
-        output: SolidOutput {
-            body: None,
-            boolean: boolean(mode),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Primitive::new(
+            PrimitiveShape::Sphere {
+                radius,
+                latitudes: None,
+                longitude: None,
+            },
+            SolidOutput {
+                boolean: boolean(mode),
+                ..SolidOutput::new()
+            },
+        )
     })));
     stated.bound = bound;
     stated
@@ -795,12 +695,8 @@ fn thicken(
             }
         });
     let mut stated = Stated::partly_read(FeatureOperation::Thicken(Box::new(Thicken {
-        faces: faces_selection(faces),
         thickness,
-        join: None,
-        boolean: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Thicken::new(faces_selection(faces))
     })));
     stated.bound = bound;
     stated
@@ -847,9 +743,8 @@ fn pattern(
                 }
             });
             PatternLayout::Linear(LinearLayout {
-                first: first_run,
                 second: second_run,
-                seed_only: None,
+                ..LinearLayout::new(first_run)
             })
         }
         ResolvedPattern::Circular {
@@ -874,16 +769,17 @@ fn pattern(
                 )
             });
             PatternLayout::Circular(CircularLayout {
-                axis: resolved_construction(Some(axis.clone())),
-                angular: PatternRun::new(
-                    Spacing::Pitch {
-                        count: Some(Dimension::Literal(*count)),
-                        pitch,
-                    },
-                    Some(RunSides::One),
-                ),
                 radial,
-                orientation: None,
+                ..CircularLayout::new(
+                    resolved_construction(Some(axis.clone())),
+                    PatternRun::new(
+                        Spacing::Pitch {
+                            count: Some(Dimension::Literal(*count)),
+                            pitch,
+                        },
+                        Some(RunSides::One),
+                    ),
+                )
             })
         }
     };
@@ -898,13 +794,11 @@ fn pattern(
             method: None,
         }
     };
-    let mut stated = Stated::partly_read(FeatureOperation::Pattern(Box::new(Pattern {
+    let mut stated = Stated::partly_read(FeatureOperation::Pattern(Box::new(Pattern::new(
         seeds,
         layout,
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })));
+        PatternInstances::Implicit(Vec::new()),
+    ))));
     stated.bound = bound;
     stated
 }
@@ -919,20 +813,20 @@ fn frame(transform: Transform) -> Option<FrameValue> {
 fn sphere(value: Sphere) -> FeatureOperation {
     let center = resolved_construction::<kinds::Point>(Some(value.center));
     FeatureOperation::Primitive(Box::new(Primitive {
-        shape: PrimitiveShape::Sphere {
-            radius: Some(cadmpeg_ir::design::ops::shared::RadialDimension::Radius(
-                Dimension::Literal(value.radius),
-            )),
-            latitudes: None,
-            longitude: None,
-        },
         placement: Some(coincident(Subject::Origin, AnyConstruction::Point(center))),
-        output: SolidOutput {
-            body: None,
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Primitive::new(
+            PrimitiveShape::Sphere {
+                radius: Some(cadmpeg_ir::design::ops::shared::RadialDimension::Radius(
+                    Dimension::Literal(value.radius),
+                )),
+                latitudes: None,
+                longitude: None,
+            },
+            SolidOutput {
+                boolean: Some(Boolean::NewBody),
+                ..SolidOutput::new()
+            },
+        )
     }))
 }
 
@@ -1013,18 +907,18 @@ fn cylinder(value: &Cylinder, operation: &Operation, parameters: &ParameterIndex
         )
     });
     let mut stated = Stated::partly_read(FeatureOperation::Primitive(Box::new(Primitive {
-        shape: PrimitiveShape::Cylinder {
-            radius,
-            height,
-            angle: None,
-        },
         placement,
-        output: SolidOutput {
-            body: None,
-            boolean: boolean(value.mode),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Primitive::new(
+            PrimitiveShape::Cylinder {
+                radius,
+                height,
+                angle: None,
+            },
+            SolidOutput {
+                boolean: boolean(value.mode),
+                ..SolidOutput::new()
+            },
+        )
     })));
     stated.bound = bound;
     stated
@@ -1099,28 +993,22 @@ fn extrude(
         .map(feature_boolean)
         .or_else(|| value.new_body.then_some(Boolean::NewBody));
     let mut stated = Stated::partly_read(FeatureOperation::Extrude(Box::new(Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks,
-            native,
-        },
-        loops: None,
         direction,
-        origin: None,
         span,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: value.form.map(|form| match form {
-                ExtrudeForm::Solid => BodyForm::Solid,
-                ExtrudeForm::Sheet => BodyForm::Sheet,
-            }),
-            boolean,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(
+            Selection {
+                native,
+                ..Selection::new(Anchor::Input, picks)
+            },
+            SolidOutput {
+                body: value.form.map(|form| match form {
+                    ExtrudeForm::Solid => BodyForm::Solid,
+                    ExtrudeForm::Sheet => BodyForm::Sheet,
+                }),
+                boolean,
+                ..SolidOutput::new()
+            },
+        )
     })));
     stated.bound = bound;
     stated
@@ -1172,24 +1060,18 @@ fn revolve(
             Some(Span::between(Limit::Amount(start), Limit::Amount(end)))
         });
     let mut stated = Stated::partly_read(FeatureOperation::Revolve(Box::new(Revolve {
-        profile: Selection {
-            at: Anchor::Input,
-            picks,
-            native: None,
-        },
-        loops: None,
         axis: value
             .axis
             .as_ref()
             .map(|axis| resolved_construction(Some(axis.clone()))),
         span,
-        fit: None,
-        output: SolidOutput {
-            body: None,
-            boolean: value.boolean.map(feature_boolean),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(
+            Selection::new(Anchor::Input, picks),
+            SolidOutput {
+                boolean: value.boolean.map(feature_boolean),
+                ..SolidOutput::new()
+            },
+        )
     })));
     stated.bound = bound;
     stated
@@ -1217,35 +1099,22 @@ fn sweep(value: &SweepRecord, operation: &Operation, parameters: &ParameterIndex
             parameters.positive_length_dim(inner_name)
         })
         .inspect(|dim| mark_dim_bound(&mut bound, operation, dim));
-    let mut stated = Stated::partly_read(FeatureOperation::Sweep(Box::new(Sweep {
-        section: SweepSection::Generated {
+    let mut stated = Stated::partly_read(FeatureOperation::Sweep(Box::new(Sweep::new(
+        SweepSection::Generated {
             shape: SectionShape::Circle {
                 diameter,
                 inner_diameter,
             },
             turn: None,
         },
-        path: unread(),
-        controls: SweepControls {
-            orientation: None,
-            twist: None,
-            scaling: None,
-        },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output: SolidOutput {
-            body: None,
+        unread(),
+        SweepControls::new(),
+        SpineLimits::new(),
+        SolidOutput {
             boolean: value.boolean.map(feature_boolean),
+            ..SolidOutput::new()
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })));
+    ))));
     stated.bound = bound;
     stated
 }
@@ -1285,15 +1154,10 @@ fn chamfer(
     });
     let mut stated = Stated::partly_read(FeatureOperation::Chamfer(Box::new(Chamfer {
         sets: vec![ChamferSet {
-            edges: unread(),
             size,
-            reference: None,
-            flip: None,
-            measure: None,
+            ..ChamferSet::new(unread())
         }],
-        controls: BlendControls::default(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Chamfer::new(BlendControls::default())
     })));
     stated.bound = bound;
     stated
@@ -1312,18 +1176,15 @@ fn draft(value: &DraftRecord, operation: &Operation, parameters: &ParameterIndex
     let mut stated = Stated::partly_read(FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces: Some(unread()),
-            fixed: None,
             angle,
+            ..DraftSet::new()
         }],
         pull: value.pull.map(|dir| resolved_construction(Some(dir))),
         neutral: value
             .neutral
             .as_ref()
             .map(|plane| resolved_construction(Some(plane.clone()))),
-        parting: None,
-        steps: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Draft::new()
     })));
     stated.bound = bound;
     stated
@@ -1350,11 +1211,8 @@ fn thread(
     native_options: NativeOptions,
 ) -> FeatureOperation {
     FeatureOperation::Thread(Box::new(Thread {
-        face,
-        start: None,
-        spec,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Thread::new(face, spec)
     }))
 }
 
@@ -1371,12 +1229,9 @@ fn symbolic_thread(value: &SymbolicThread) -> Stated {
         ThreadSpec {
             standard: value.standard.clone(),
             major_diameter: value.diameter.map(Dimension::Literal),
-            minor_diameter: None,
-            pitch_diameter: None,
             pitch: value.pitch.map(Dimension::Literal),
-            hand: None,
-            length: None,
             modeled: Some(Dimension::Literal(false)),
+            ..ThreadSpec::new()
         },
         options,
     ))
@@ -1406,12 +1261,7 @@ fn linked_face(source: Option<&WaveSource>, operation: &Operation) -> Stated {
         operation,
         StoredOrigin::Linked(Box::new(Link {
             source: source.map(|source| selected(&source.face, None)),
-            document: None,
-            transform: None,
-            scale: None,
-            associative: None,
-            state: None,
-            native_ref: None,
+            ..Link::new()
         })),
     )
 }
@@ -1419,34 +1269,18 @@ fn linked_face(source: Option<&WaveSource>, operation: &Operation) -> Stated {
 fn fillet(set: FilletSet) -> Stated {
     Stated::partly_read(FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: BlendControls::default(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Fillet::new(BlendControls::default())
     })))
 }
 
 const fn fillet_section() -> FilletSection {
-    FilletSection {
-        size: None,
-        profile: None,
-        weight: None,
-    }
+    FilletSection::new()
 }
 
 fn curve(definition: CurveDefinition) -> FeatureOperation {
-    FeatureOperation::Curve(Box::new(CurveFeature {
-        definition,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Curve(Box::new(CurveFeature::new(definition)))
 }
 
 fn bridge_end() -> BridgeEnd {
-    BridgeEnd {
-        curve: unread(),
-        at: None,
-        continuity: None,
-        tension: None,
-        reversed: None,
-    }
+    BridgeEnd::new(unread())
 }

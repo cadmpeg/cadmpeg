@@ -18,6 +18,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchLoop,
 };
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -414,16 +415,11 @@ fn rings<'a>(
 }
 
 fn outer(rings: &[Ring]) -> Result<usize, Reason> {
-    let mut candidates = rings.iter().enumerate().filter(|(index, ring)| {
-        !rings
-            .iter()
-            .enumerate()
-            .any(|(other, reaching)| other != *index && ring.leaves_out(reaching))
-    });
-    match (candidates.next(), candidates.next()) {
-        (Some((index, _)), None) => Ok(index),
-        _ => Err("the outer loop of a face of its stored shape is not certain"),
-    }
+    Nesting::new(rings.len(), |outer, inner| {
+        !rings[outer].leaves_out(&rings[inner])
+    })
+    .outermost()
+    .ok_or("the outer loop of a face of its stored shape is not certain")
 }
 
 fn ring<'a>(

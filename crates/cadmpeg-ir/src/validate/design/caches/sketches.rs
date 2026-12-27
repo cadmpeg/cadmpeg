@@ -12,7 +12,6 @@
 
 use std::collections::BTreeMap;
 
-use super::super::records::{DesignRecords, MemberKey};
 use super::super::warning;
 use super::dimension_value;
 use crate::design::configuration::DesignConfiguration;
@@ -23,6 +22,7 @@ use crate::design::ops::sketch::{
 };
 use crate::design::sketch_measure::Shape;
 use crate::math::portable::Portable;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 fn active_chain<'a>(

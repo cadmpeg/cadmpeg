@@ -4,8 +4,6 @@
 //! Regions, the design sketch builder, and sketch-entity selections read this
 //! record.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::FrameValue;
@@ -252,10 +250,7 @@ impl SolvedGeometry {
                 point(*anchor)?;
                 return Ok(EntityDefinition::Defined {
                     form: Box::new(EntityForm::Text(Box::new(
-                        cadmpeg_ir::design::ops::sketch::SketchText {
-                            text: content.clone(),
-                            layout: None,
-                        },
+                        cadmpeg_ir::design::ops::sketch::SketchText::new(content.clone()),
                     ))),
                     solved: None,
                 });
@@ -323,16 +318,8 @@ impl SolvedEntity {
 
     pub(in crate::reader) fn planar(&self, sketch: &SketchId) -> Mapping<SketchEntity<Planar>> {
         Ok(SketchEntity {
-            id: self.id.clone(),
-            sketch: sketch.clone(),
-            definition: self.geometry.design()?,
-            roles: Vec::new(),
             construction: Some(self.construction),
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..SketchEntity::new(self.id.clone(), sketch.clone(), self.geometry.design()?)
         })
     }
 }

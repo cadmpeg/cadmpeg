@@ -672,7 +672,7 @@ folded and flattened states.
 ### DR-4522. Older variable-table layout, remaining dimension encodings, and feature parameter bindings
 
 **Question.** What layout does an older `Name Manager object` use? What do the
-remaining `CLSID_JDim` kind bytes, non-zero tail words, driving/driven flags,
+remaining `CLSID_JDim` kind bytes, non-zero tail words,
 and diameter-vs-radius indicators encode? What does a `1E`-prefixed relation
 formula mean?
 
@@ -696,13 +696,14 @@ thickness options on solid protrusions and revolutions (`tag == 3, z = 6`),
 part-copy scale factors (`JMPartCopyFunction`), reference-plane offset
 distances (`ReferencePlaneObject`), `CLSID_JPattern2d` count and spacing
 inputs driven by `0M` relations, and contour-flange neutral factor,
-deduction, allowance, and start/end angles remain unlinked. Formulas on
-emitted sketch dimensions whose inputs are unnamed `CLSID_JDim` objects keep
-their literal values and emit a grouped `parameters.expression-unread` loss.
+deduction, allowance, and start/end angles remain unlinked. Section 5.5 states
+the driving state for 38-byte sketch dimension operands and the parameters of
+formula inputs that are readable sketch dimensions. The state and selectors
+of shorter operands remain open in DR-TODO.
 
 **Need.** Save a part in an early release with one named variable and one
 driven formula. Save a part with a radial/diameter dimension and change only
-driving vs driven state and diameter vs radius display. Save a part with a
+diameter vs radius display. Save a part with a
 constant `1E`-prefixed relation, a revolve angle, a scale-body factor, and a
 two-sided asymmetric finite cutout bound to named variables, and compare the
 `Name Manager object`, `CLSID_JDim` header and tail bytes, and relation texts.
@@ -784,9 +785,8 @@ unread. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
 `0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
 IR representation and stays unread. Kind `9` stores half the trailing value
 (consistent with a doubled distance across a revolution axis) but lacks
-sufficient designs to settle. A
-named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
-identifier, and the decoder binds matching sketch dimension constraints to
+sufficient designs to settle. A named `Name Manager object` entry links to a
+profile `CLSID_JDim` by its object identifier, and the decoder binds matching sketch dimension constraints to
 those parameters.
 
 **Need.** Save a base sketch with two intersecting lines and one circle. Save
@@ -930,3 +930,11 @@ state.
 **Need.** Save a sketch with a linear dimension and a circular dimension in
 each shorter form. Change only driving status, then only the selected point.
 Compare the header state and operand fields with an unchanged second save.
+
+### DR-5426. `Attachments` stream of a drawing
+
+**Question.** Does a drawing store the root stream `Attachments`, and does it hold the site records of an assembly?
+
+**Known.** An assembly stores the stream (§9.3). The decoder asks for the stream in each document type and accepts its absence, so a drawing view whose link does not read states a definition without a path when the stream is absent.
+
+**Need.** Save a drawing with views of two model documents and compare its root streams with those of an assembly of the same documents.

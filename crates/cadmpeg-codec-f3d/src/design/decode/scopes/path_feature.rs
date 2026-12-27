@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact path-feature construction scopes.
 
-use super::fixed_parameters::{
-    referenced_revolve_angle_owner, to_object_revolve_owner, two_sides_revolve_angle_owner,
-    unique_revolve_angle_owner,
-};
+use super::fixed_parameters::{revolve_angle_owner, RevolveAngleRule};
 use super::parameter_scope::{parameter_scope_label_bytes, parameter_scope_payload_length};
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;
@@ -189,8 +186,11 @@ fn two_sided_revolve_construction(
     let opposite_record_index =
         marked_record_reference(bytes, start + prologue.opposite_reference)?;
     let angle_record_index = marked_record_reference(bytes, start + prologue.angle_reference)?;
-    let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
-    let opposite = two_sides_revolve_angle_owner(scope, parameter_owners, opposite_record_index)?;
+    let owner = |index, ordinal, rule| {
+        revolve_angle_owner(scope, parameter_owners, Some(index), ordinal, rule)
+    };
+    let angle = owner(angle_record_index, 0, RevolveAngleRule::Positive)?;
+    let opposite = owner(opposite_record_index, 1, RevolveAngleRule::Any)?;
     let travel = cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?;
     // The form without a Project Axis flag stores a full turn as `2π` and zero.
     let full_turn = prologue.project_axis.is_none()
@@ -508,27 +508,49 @@ fn referenced_angle_revolve_construction(
         _ => return None,
     };
     let angle_record_index = marked_record_reference(bytes, start + angle_reference)?;
-    let angle = referenced_revolve_angle_owner(scope, parameter_owners, angle_record_index)?;
-    let value = angle.evaluated_value().get();
+    let angle = revolve_angle_owner(
+        scope,
+        parameter_owners,
+        Some(angle_record_index),
+        0,
+        RevolveAngleRule::Any,
+    )?;
     // Direction kind 1 is read for a full turn, whose swept solid is the same in each direction (DR-657).
     if bytes.get(start + referenced_revolve::DIRECTION_KIND) == Some(&1)
-        && (value.abs() - std::f64::consts::TAU).abs() > FULL_TURN_TOLERANCE
+        && (angle.evaluated_value().get().abs() - std::f64::consts::TAU).abs() > FULL_TURN_TOLERANCE
     {
         return None;
     }
+    one_sided_revolve(bytes, start + operation, angle, Some(solid))
+}
+
+/// A one-sided fixed-angle `Revolve`. A negative angle turns the other way.
+fn one_sided_revolve(
+    bytes: &[u8],
+    operation_offset: usize,
+    angle: &DesignParameterOwner,
+    solid: Option<bool>,
+) -> Option<path_features::DesignRevolveConstruction> {
+    let (travel, reversed) = signed_travel(angle.evaluated_value().get())?;
     Some(path_features::DesignRevolveConstruction {
-        operation: extrude_operation_at(bytes, start + operation)?,
-        operation_offset: u64::try_from(start + operation).ok()?,
-        travel: path_features::DesignRevolveTravel::Angle(cadmpeg_ir::scalar::PositiveAngle::new(
-            value.abs(),
-        )?),
-        angle_record_index,
+        operation: extrude_operation_at(bytes, operation_offset)?,
+        operation_offset: u64::try_from(operation_offset).ok()?,
+        travel,
+        angle_record_index: angle.record_index(),
         angle_offset: angle.evaluated_value_offset(),
         second_side: None,
         opposite_angle: None,
-        solid: Some(solid),
-        reversed: value < 0.0,
+        solid,
+        reversed,
     })
+}
+
+fn signed_travel(angle: f64) -> Option<(path_features::DesignRevolveTravel, bool)> {
+    let travel = cadmpeg_ir::scalar::PositiveAngle::new(angle.abs())?;
+    Some((
+        path_features::DesignRevolveTravel::Angle(travel),
+        angle < 0.0,
+    ))
 }
 
 /// A typed-reference one-sided fixed-angle `Revolve` scope: the unmarked u32-one
@@ -573,20 +595,14 @@ fn typed_unmarked_u32_one_revolve_construction(
     {
         return None;
     }
-    let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
-    Some(path_features::DesignRevolveConstruction {
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
-        travel: path_features::DesignRevolveTravel::Angle(cadmpeg_ir::scalar::PositiveAngle::new(
-            angle.evaluated_value().get(),
-        )?),
-        angle_record_index,
-        angle_offset: angle.evaluated_value_offset(),
-        second_side: None,
-        opposite_angle: None,
-        solid: None,
-        reversed: false,
-    })
+    let angle = revolve_angle_owner(
+        scope,
+        parameter_owners,
+        Some(angle_record_index),
+        0,
+        RevolveAngleRule::Any,
+    )?;
+    one_sided_revolve(bytes, operation_offset, angle, None)
 }
 
 const TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH: u64 = 900;
@@ -669,7 +685,13 @@ fn to_object_revolve_construction(
         _ => return None,
     };
     let owner_record_index = marked_record_reference(bytes, start + owner_reference)?;
-    let owner = to_object_revolve_owner(scope, parameter_owners, owner_record_index)?;
+    let owner = revolve_angle_owner(
+        scope,
+        parameter_owners,
+        Some(owner_record_index),
+        0,
+        RevolveAngleRule::Zero,
+    )?;
     let ordinal = |record_index: u32| {
         scope
             .reference_members()
@@ -796,35 +818,46 @@ fn unsettled_loft_version(type_version: Option<u32>) -> Option<String> {
     }
 }
 
-pub(super) fn loft_merge_flag_loss(
+/// The assumptions on the parts of a Loft whose meaning is settled for one type
+/// version only.
+pub(super) fn loft_version_losses(
     scope: &DesignParameterScope,
     construction: &path_features::DesignLoftConstruction,
     type_version: Option<u32>,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    if construction.section_records.is_empty() {
-        return None;
-    }
-    let version = unsettled_loft_version(type_version)?;
-    construction.merge_flag?.set()?;
-    Some(crate::loss::F3dLossCode::FeatureLoftMergeFlagAssumed.note(format!(
-        "Loft scope {} has a scope type of {version}; the flag byte before its result operation is read as the tangent-edge merge flag, as in version {SETTLED_LOFT_VERSION} (DR-331).",
-        scope.id
-    )))
-}
-
-pub(super) fn loft_end_condition_loss(
-    scope: &DesignParameterScope,
-    construction: &path_features::DesignLoftConstruction,
-    type_version: Option<u32>,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    construction
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use crate::loss::F3dLossCode as Code;
+    let Some(version) = unsettled_loft_version(type_version) else {
+        return Vec::new();
+    };
+    let merges = !construction.section_records.is_empty()
+        && construction
+            .merge_flag
+            .is_some_and(|flag| flag.set().is_some());
+    let ends = construction
         .first_condition
-        .or(construction.last_condition)?;
-    let version = unsettled_loft_version(type_version)?;
-    Some(crate::loss::F3dLossCode::FeatureLoftEndConditionAssumed.note(format!(
-        "Loft scope {} has a scope type of {version}; its end conditions are read as in version {SETTLED_LOFT_VERSION} (DR-331).",
-        scope.id
-    )))
+        .or(construction.last_condition)
+        .is_some();
+    [
+        (
+            merges,
+            Code::FeatureLoftMergeFlagAssumed,
+            "the flag byte before its result operation is read as the tangent-edge merge flag,",
+        ),
+        (
+            ends,
+            Code::FeatureLoftEndConditionAssumed,
+            "its end conditions are read",
+        ),
+    ]
+    .into_iter()
+    .filter(|(stated, ..)| *stated)
+    .map(|(_, code, reading)| {
+        code.note(format!(
+            "Loft scope {} has a scope type of {version}; {reading} as in version {SETTLED_LOFT_VERSION} (DR-331).",
+            scope.id
+        ))
+    })
+    .collect()
 }
 
 struct LoftBody {
@@ -939,14 +972,16 @@ pub(super) fn exact_path_feature_construction(
         .ok()
         .and_then(|end| bytes.get(..end))
         .unwrap_or_default();
-    let operation = |offset| {
-        Some(match View::u32_le_at(bytes, offset)? {
-            1 => DesignExtrudeOperation::Join,
-            2 => DesignExtrudeOperation::Cut,
-            3 => DesignExtrudeOperation::Intersect,
-            4 => DesignExtrudeOperation::NewBody,
-            _ => return None,
-        })
+    let one_sided = |operation: usize, angle_record_index: Option<u32>| {
+        let angle = revolve_angle_owner(
+            scope,
+            parameter_owners,
+            angle_record_index,
+            0,
+            RevolveAngleRule::Any,
+        )?;
+        one_sided_revolve(bytes, start + operation, angle, None)
+            .map(DesignPathFeatureConstruction::Revolve)
     };
     if let Some(construction) = two_sided_revolve_construction(bytes, scope, parameter_owners) {
         return Some(construction);
@@ -969,22 +1004,7 @@ pub(super) fn exact_path_feature_construction(
                     referenced_boolean_revolve_frame(length, scope.reference_members().len())
                 }) =>
         {
-            let angle = unique_revolve_angle_owner(scope, parameter_owners, None, 0)?;
-            Some(DesignPathFeatureConstruction::Revolve(
-                path_features::DesignRevolveConstruction {
-                    operation: operation(start + revolve::OPERATION)?,
-                    operation_offset: u64::try_from(start + revolve::OPERATION).ok()?,
-                    travel: path_features::DesignRevolveTravel::Angle(
-                        cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?,
-                    ),
-                    angle_record_index: angle.record_index(),
-                    angle_offset: angle.evaluated_value_offset(),
-                    second_side: None,
-                    opposite_angle: None,
-                    solid: None,
-                    reversed: false,
-                },
-            ))
+            one_sided(revolve::OPERATION, None)
         }
         DesignFeatureFamily::Revolve
             if parameter_scope_payload_length(scope) == Some(372)
@@ -1005,20 +1025,15 @@ pub(super) fn exact_path_feature_construction(
             if lanes.next().is_some() {
                 return None;
             }
-            if angle.ordinal != 0
-                || opposite.ordinal != 1
-                || angle.value.get() <= 0.0
-                || opposite.value.get() != 0.0
-            {
+            if angle.ordinal != 0 || opposite.ordinal != 1 || opposite.value.get() != 0.0 {
                 return None;
             }
+            let (travel, reversed) = signed_travel(angle.value.get())?;
             Some(DesignPathFeatureConstruction::Revolve(
                 path_features::DesignRevolveConstruction {
-                    operation: operation(start + revolve::OPERATION)?,
+                    operation: extrude_operation_at(bytes, start + revolve::OPERATION)?,
                     operation_offset: u64::try_from(start + revolve::OPERATION).ok()?,
-                    travel: path_features::DesignRevolveTravel::Angle(
-                        cadmpeg_ir::scalar::PositiveAngle::new(angle.value.get())?,
-                    ),
+                    travel,
                     angle_record_index,
                     angle_offset: angle.value_offset,
                     second_side: None,
@@ -1027,7 +1042,7 @@ pub(super) fn exact_path_feature_construction(
                         offset: opposite.value_offset,
                     }),
                     solid: None,
-                    reversed: false,
+                    reversed,
                 },
             ))
         }
@@ -1053,23 +1068,7 @@ pub(super) fn exact_path_feature_construction(
             if scope.reference_members().values().nth(6) != Some(&angle_record_index) {
                 return None;
             }
-            let angle =
-                unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
-            Some(DesignPathFeatureConstruction::Revolve(
-                path_features::DesignRevolveConstruction {
-                    operation: operation(start + unmarked_u32_one::OPERATION)?,
-                    operation_offset: u64::try_from(start + unmarked_u32_one::OPERATION).ok()?,
-                    travel: path_features::DesignRevolveTravel::Angle(
-                        cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?,
-                    ),
-                    angle_record_index,
-                    angle_offset: angle.evaluated_value_offset(),
-                    second_side: None,
-                    opposite_angle: None,
-                    solid: None,
-                    reversed: false,
-                },
-            ))
+            one_sided(unmarked_u32_one::OPERATION, Some(angle_record_index))
         }
         DesignFeatureFamily::Revolve
             if parameter_scope_payload_length(scope) == Some(373)
@@ -1093,24 +1092,7 @@ pub(super) fn exact_path_feature_construction(
                 bytes,
                 start + direction_pair_revolve::ANGLE_REFERENCE_MARKER,
             )?;
-            let angle =
-                unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
-            Some(DesignPathFeatureConstruction::Revolve(
-                path_features::DesignRevolveConstruction {
-                    operation: operation(start + direction_pair_revolve::OPERATION)?,
-                    operation_offset: u64::try_from(start + direction_pair_revolve::OPERATION)
-                        .ok()?,
-                    travel: path_features::DesignRevolveTravel::Angle(
-                        cadmpeg_ir::scalar::PositiveAngle::new(angle.evaluated_value().get())?,
-                    ),
-                    angle_record_index,
-                    angle_offset: angle.evaluated_value_offset(),
-                    second_side: None,
-                    opposite_angle: None,
-                    solid: None,
-                    reversed: false,
-                },
-            ))
+            one_sided(direction_pair_revolve::OPERATION, Some(angle_record_index))
         }
         DesignFeatureFamily::Revolve => {
             typed_unmarked_u32_one_revolve_construction(bytes, scope, parameter_owners, start)
@@ -1222,7 +1204,7 @@ pub(super) fn exact_path_feature_construction(
                     });
                 Some(DesignPathFeatureConstruction::Loft(
                     path_features::DesignLoftConstruction {
-                        operation: operation(start + offset)?,
+                        operation: extrude_operation_at(bytes, start + offset)?,
                         operation_offset: u64::try_from(start + offset).ok()?,
                         reference_target,
                         section_records,
@@ -1269,53 +1251,22 @@ pub(super) fn exact_path_feature_construction(
                 == Some(&[0; 10])
                 && (marker == Some(1)
                     || (marker == Some(0)
-                        && operation(start + compact_sweep::OPERATION).is_some()));
+                        && extrude_operation_at(bytes, start + compact_sweep::OPERATION)
+                            .is_some()));
             let standard = bytes
                 .get(start + standard_sweep::ZERO_RUN..start + standard_sweep::PRESENCE)
                 == Some(&[0; 9])
                 && bytes.get(start + standard_sweep::PRESENCE) == Some(&1)
                 && View::u32_le_at(bytes, start + standard_sweep::ZERO_WORD) == Some(0);
-            match candidate_lanes.as_slice() {
-                [l0, l1, l2, l3, l4, l5] => {
-                    let lanes = [*l0, *l1, *l2, *l3, *l4, *l5];
-                    let op_offset = start
-                        + if compact {
-                            compact_sweep::OPERATION
-                        } else {
-                            standard_sweep::OPERATION
-                        };
-                    let form = six_lane_form(bytes, op_offset);
-                    Some(DesignPathFeatureConstruction::Sweep(
-                        path_features::DesignSweepConstruction {
-                            operation: operation(op_offset)?,
-                            operation_offset: u64::try_from(op_offset).ok()?,
-                            values: lanes.iter().map(|(_, scalar)| scalar.value).collect(),
-                            record_indexes: lanes
-                                .iter()
-                                .map(|(record_index, _)| *record_index)
-                                .collect(),
-                            value_offsets: lanes
-                                .iter()
-                                .map(|(_, scalar)| scalar.value_offset)
-                                .collect(),
-                            orientation: sweep_orientation(bytes, op_offset, form),
-                            profile_scaling: sweep_profile_scaling(bytes, op_offset, form),
-                            chain_selection: (compact || standard)
-                                .then(|| sweep_chain_selection(scope_body, op_offset, form))
-                                .flatten(),
-                            solid_flag: (compact || standard)
-                                .then(|| sweep_solid_flag_offset(scope_body, op_offset, form))
-                                .flatten()
-                                .and_then(|at| {
-                                    Some(path_features::DesignStoredFlag {
-                                        value: *scope_body.get(at)?,
-                                        offset: u64::try_from(at).ok()?,
-                                    })
-                                }),
-                        },
-                    ))
-                }
-                [l0, l1]
+            let op_offset = start
+                + if compact {
+                    compact_sweep::OPERATION
+                } else {
+                    standard_sweep::OPERATION
+                };
+            let form = match candidate_lanes.as_slice() {
+                [_, _, _, _, _, _] if compact || standard => six_lane_form(bytes, op_offset),
+                [first, second]
                     if (scope.class_tag.as_str() == "372"
                         && scope.paired_class_tag.as_str() == "260"
                         && parameter_scope_payload_length(scope) == Some(423)
@@ -1326,42 +1277,46 @@ pub(super) fn exact_path_feature_construction(
                             && two_lane_controls_hold(
                                 scope_body,
                                 start + standard_sweep::OPERATION,
-                                [l0.0, l1.0],
+                                [first.0, second.0],
                             )) =>
                 {
-                    let op_offset = start
-                        + if compact {
-                            compact_sweep::OPERATION
-                        } else {
-                            standard_sweep::OPERATION
-                        };
-                    let lanes = [*l0, *l1];
-                    Some(DesignPathFeatureConstruction::Sweep(
-                        path_features::DesignSweepConstruction {
-                            operation: operation(op_offset)?,
-                            operation_offset: u64::try_from(op_offset).ok()?,
-                            values: lanes.iter().map(|(_, scalar)| scalar.value).collect(),
-                            record_indexes: lanes
-                                .iter()
-                                .map(|(record_index, _)| *record_index)
-                                .collect(),
-                            value_offsets: lanes
-                                .iter()
-                                .map(|(_, scalar)| scalar.value_offset)
-                                .collect(),
-                            orientation: sweep_orientation(bytes, op_offset, SweepForm::Two),
-                            profile_scaling: None,
-                            chain_selection: sweep_chain_selection(
-                                scope_body,
-                                op_offset,
-                                SweepForm::Two,
-                            ),
-                            solid_flag: None,
-                        },
-                    ))
+                    SweepForm::Two
                 }
-                _ => None,
-            }
+                _ => return None,
+            };
+            let six = !matches!(form, SweepForm::Two);
+            Some(DesignPathFeatureConstruction::Sweep(
+                path_features::DesignSweepConstruction {
+                    operation: extrude_operation_at(bytes, op_offset)?,
+                    operation_offset: u64::try_from(op_offset).ok()?,
+                    values: candidate_lanes
+                        .iter()
+                        .map(|(_, scalar)| scalar.value)
+                        .collect(),
+                    record_indexes: candidate_lanes
+                        .iter()
+                        .map(|(record_index, _)| *record_index)
+                        .collect(),
+                    value_offsets: candidate_lanes
+                        .iter()
+                        .map(|(_, scalar)| scalar.value_offset)
+                        .collect(),
+                    orientation: sweep_orientation(bytes, op_offset, form),
+                    profile_scaling: six
+                        .then(|| sweep_profile_scaling(bytes, op_offset, form))
+                        .flatten(),
+                    chain_selection: sweep_chain_selection(scope_body, op_offset, form),
+                    solid_flag: six
+                        .then(|| sweep_solid_flag_offset(scope_body, op_offset, form))
+                        .flatten()
+                        .and_then(|at| {
+                            Some(path_features::DesignStoredFlag {
+                                value: *scope_body.get(at)?,
+                                offset: u64::try_from(at).ok()?,
+                            })
+                        }),
+                },
+            ))
         }
         _ => None,
     }

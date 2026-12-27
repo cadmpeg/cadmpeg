@@ -177,14 +177,15 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
             return Ok(ParsedDim {
                 kind,
                 orientation: if legacy && kind == KIND_LINEAR {
-                    if bytes
+                    let axis = if bytes
                         .get(sketch_dim_header::MEASURE)
                         .is_some_and(|flags| flags & 1 != 0)
                     {
                         orientation & DIM_AXIS_VERT
                     } else {
                         DIM_AXIS_ALIGNED
-                    }
+                    };
+                    (orientation & DIM_RADIAL_DIFF_BIT) | axis
                 } else {
                     orientation
                 },
@@ -234,7 +235,7 @@ pub(super) fn project_member(
         let driving = dim.driving.unwrap_or(true);
         if let Some(constraint) = rctx.out.constraints.last_mut() {
             constraint.native_options.insert(
-                "solidedge:dimension-driven".into(),
+                cadmpeg_ir::codec_name!("solidedge:dimension-driven"),
                 NativeOption::Bool(Dimension::Literal(!driving)),
             );
         }
@@ -380,7 +381,7 @@ fn project_linear(
             rctx.cluster,
             rctx.types,
             rctx.listed_index,
-            rctx.sketch.owner_object,
+            rctx.sketch.user_object,
             &rctx.sketch.frame,
             proxy_op.entity,
         ) {

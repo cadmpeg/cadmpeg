@@ -1584,7 +1584,7 @@ fn parse_named_cplanes(
     record: &Record,
     archive: ArchiveVersion,
     scale: MillimeterScale,
-) -> Result<Vec<NamedConstructionPlane>, FramingError> {
+) -> Result<(Vec<NamedConstructionPlane>, Vec<LossNote>), FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let count_offset = reader.position();
     let count = usize::try_from(reader.i32()?).map_err(|_| {
@@ -1597,6 +1597,7 @@ fn parse_named_cplanes(
         ));
     }
     let mut values = Vec::new();
+    let mut losses = Vec::new();
     for index in 0..count {
         let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
         if chunk.typecode != VIEW_CPLANE || chunk.short() {
@@ -1604,6 +1605,15 @@ fn parse_named_cplanes(
                 reader.position(),
                 "named construction-plane record is invalid",
             ));
+        }
+        if let Some(warning) = checksum_note(data, &chunk)? {
+            push_view_loss(
+                &mut losses,
+                crate::loss::RhinoLossCode::IntegrityFailure,
+                chunk.header_start,
+                "VIEW/CPLANE",
+                format_args!("{warning}"),
+            );
         }
 
         values.push(NamedConstructionPlane {
@@ -1615,7 +1625,7 @@ fn parse_named_cplanes(
         reader.skip(chunk.next_offset() - reader.position())?;
     }
     reader.skip_remaining()?;
-    Ok(values)
+    Ok((values, losses))
 }
 
 fn give_up_settings_record(
@@ -1671,13 +1681,14 @@ impl ViewTables {
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         data: &[u8],
-        body: std::ops::Range<usize>,
+        (view_chunk, body): (std::ops::Range<usize>, std::ops::Range<usize>),
         archive: ArchiveVersion,
         scale: MillimeterScale,
         source_order: usize,
     ) -> Result<usize, FramingError> {
         let start = body.start;
         let mut losses = Vec::new();
+        let mut checksum_children = Vec::new();
         let view = parse_view_children(
             ctx,
             data,
@@ -1688,8 +1699,18 @@ impl ViewTables {
                 kind: ViewListKind::Detail,
                 index: source_order,
             },
-            (&mut losses, &mut Vec::new()),
+            (&mut losses, &mut checksum_children),
         )?;
+        let chunk = chunk_at(data, view_chunk.start, view_chunk.end, archive, false)?;
+        if let Some(warning) = direct_checksum_note(data, &chunk, &checksum_children)? {
+            push_view_loss(
+                &mut losses,
+                crate::loss::RhinoLossCode::IntegrityFailure,
+                chunk.header_start,
+                "VIEW/DETAIL",
+                format_args!("{warning}"),
+            );
+        }
         self.installed.losses.append(&mut losses);
         self.views.push(view);
         Ok(self.views.len() - 1)
@@ -1732,7 +1753,17 @@ pub(crate) fn read(
                         continue;
                     };
                     match parse_named_cplanes(ctx, scan.data, record, scan.archive, scale) {
-                        Ok(values) => cplanes.extend(values),
+                        Ok((values, mut parse_losses)) => {
+                            let retain = !parse_losses.is_empty();
+                            cplanes.extend(values);
+                            installed.losses.append(&mut parse_losses);
+                            if retain {
+                                installed.opaque_records.push(OpaqueRecord {
+                                    table_typecode: table.typecode,
+                                    record: record.clone(),
+                                });
+                            }
+                        }
                         Err(FramingError::Resource(limit)) => {
                             return Err(CodecError::ResourceLimit(limit));
                         }
@@ -2708,6 +2739,108 @@ mod tests {
                     .as_ref()
                     .and_then(|provenance| provenance.tag.as_deref())
                     == Some("VIEW/VIEWPORT_USERDATA")
+        }));
+    }
+
+    #[test]
+    fn named_cplane_child_checksum_mismatch_reports_integrity_failure() {
+        let archive = ArchiveVersion::V8;
+        let mut cplane_body = vec![0x11];
+        serialized_plane(&mut cplane_body);
+        cplane_body.extend(1.0_f64.to_le_bytes());
+        cplane_body.extend(0.5_f64.to_le_bytes());
+        cplane_body.extend(10_i32.to_le_bytes());
+        cplane_body.extend(5_i32.to_le_bytes());
+        cplane_body.extend(utf16_bytes("Top"));
+        cplane_body.push(1);
+        let mut cplane = crc_chunk(archive, super::VIEW_CPLANE, &cplane_body);
+        let crc_offset = cplane.len() - 1;
+        cplane[crc_offset] ^= 1;
+
+        let mut list_body = 1_i32.to_le_bytes().to_vec();
+        list_body.extend(&cplane);
+        let list_record =
+            Record::long(super::NAMED_CPLANES, 0..list_body.len(), 0..list_body.len());
+        let (values, losses) = super::parse_named_cplanes(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &list_body,
+            &list_record,
+            archive,
+            crate::settings::MillimeterScale::IDENTITY,
+        )
+        .expect("named cplane list");
+        assert_eq!(values.len(), 1);
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()
+                && loss
+                    .provenance
+                    .as_ref()
+                    .and_then(|provenance| provenance.tag.as_deref())
+                    == Some("VIEW/CPLANE")
+        }));
+    }
+
+    #[test]
+    fn detail_view_chunk_checksum_mismatch_reports_integrity_failure() {
+        let archive = ArchiveVersion::V8;
+        let end = short_chunk(archive, super::TCODE_ENDOFTABLE, 0);
+        let mut payload = 1_i32.to_le_bytes().to_vec();
+        payload.extend(0_i32.to_le_bytes());
+        let end_start = payload.len();
+        payload.extend(&end);
+        let end_end = payload.len();
+        let mut valid = crc_chunk_excluding(
+            archive,
+            0x4000_8000,
+            &payload,
+            std::slice::from_ref(&(end_start..end_end)),
+        );
+        let body = 20..(valid.len() - 4);
+        let mut tables = super::ViewTables {
+            views: Vec::new(),
+            cplanes: Vec::new(),
+            installed: super::NativeInstall {
+                losses: Vec::new(),
+                opaque_records: Vec::new(),
+                given_up: Vec::new(),
+            },
+        };
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        tables
+            .read_detail(
+                &ctx,
+                &valid,
+                (0..valid.len(), body.clone()),
+                archive,
+                crate::settings::MillimeterScale::IDENTITY,
+                0,
+            )
+            .expect("valid detail view");
+        assert!(
+            tables.installed.losses.is_empty(),
+            "{:?}",
+            tables.installed.losses
+        );
+
+        let last = valid.len() - 1;
+        valid[last] ^= 1;
+        tables
+            .read_detail(
+                &ctx,
+                &valid,
+                (0..valid.len(), body),
+                archive,
+                crate::settings::MillimeterScale::IDENTITY,
+                1,
+            )
+            .expect("corrupted detail view CRC still reads");
+        assert!(tables.installed.losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()
+                && loss
+                    .provenance
+                    .as_ref()
+                    .and_then(|provenance| provenance.tag.as_deref())
+                    == Some("VIEW/DETAIL")
         }));
     }
 }

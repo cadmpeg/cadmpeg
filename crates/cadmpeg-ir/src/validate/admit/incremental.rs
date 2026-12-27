@@ -20,7 +20,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::BTreeSet;
 
-type Ids = std::collections::HashMap<String, bool, crate::index::identities::FastBuildHasher>;
+type Ids = std::collections::HashMap<String, bool, crate::identity_hash::FastBuildHasher>;
 
 pub(crate) enum CandidateScope {
     Appended,

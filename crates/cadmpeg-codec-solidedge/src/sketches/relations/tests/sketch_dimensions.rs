@@ -90,7 +90,7 @@ fn driving_dimension_links_its_named_parameter_and_both_operands_under_edit() {
     editor
         .set_dimension(
             &id,
-            cadmpeg_ir::design::edit::Literal::Number {
+            cadmpeg_ir::edit::Literal::Number {
                 value: cadmpeg_ir::scalar::FiniteReal::new(0.02).unwrap(),
                 unit: cadmpeg_ir::design::units::UnitSymbol::M.into(),
             },
@@ -189,6 +189,57 @@ fn formula_dimensions_promote_unnamed_dimension_inputs() {
         ));
     }
     assert_checks(&result);
+}
+
+#[test]
+fn a_dimension_alias_uses_the_existing_parameter_and_refuses_mismatched_values() {
+    for input_length in [0.01_f64, 0.02] {
+        let result = dimension_doc(
+            dim_body(1, 144, &[(200, 1), (200, 2)], 0.01, 466),
+            false,
+            vec![
+                (202, "CLSID_JLine2d", line_body(0.0, 0.0, 0.0, input_length)),
+                (
+                    301,
+                    "CLSID_JDim",
+                    dim_body(1, 144, &[(202, 1), (202, 2)], input_length, 466),
+                ),
+                (400, "Name Manager object", sketch_names(&[(301, "height")])),
+                (
+                    401,
+                    "Assoc subsystem Standard Relation implementation",
+                    sketch_formula(300, &[301], "0E$1"),
+                ),
+            ],
+        );
+        let ir = result.ir();
+        assert_eq!(ir.design.parameters.len(), 1);
+        let constraint = ir
+            .design
+            .sketch_constraints
+            .iter()
+            .find(|constraint| constraint.id == crate::sketches::constraint_id(101, 300))
+            .unwrap();
+        let SketchRelation::Distance { value, .. } = &constraint.relation else {
+            panic!()
+        };
+        if input_length == 0.01 {
+            assert!(matches!(value, Dimension::Parameter(id) if id == &ir.design.parameters[0].id));
+            assert!(!charges(
+                &result,
+                SolidEdgeLossCode::ParameterExpressionUnread
+            ));
+        } else {
+            assert!(
+                matches!(value, Dimension::Literal(length) if (length.get() - 10.0).abs() < 1e-9)
+            );
+            assert!(charges(
+                &result,
+                SolidEdgeLossCode::ParameterExpressionUnread
+            ));
+        }
+        assert_checks(&result);
+    }
 }
 
 #[test]
@@ -325,7 +376,7 @@ fn driven_full_diameter_keeps_its_measured_value() {
 }
 
 #[test]
-fn relation_geometry_disagreement_is_reported_without_dropping_main_values() {
+fn relation_geometry_disagreement_keeps_the_readable_relation() {
     let mut parallel = vec![0; 22 - 8];
     put_u32(&mut parallel, 8, 200);
     put_u32(&mut parallel, 12, 201);
@@ -439,13 +490,25 @@ fn construction_curve_keypoints_keep_the_role_and_bound_no_region() {
 
 #[test]
 fn legacy_reference_line_dimension_checks_the_reference_and_measured_distance() {
-    for (reference, value, loss) in [
-        (200, 0.01, None),
-        (999, 0.01, Some(SolidEdgeLossCode::SketchRelationsUnread)),
-        (200, 0.02, Some(SolidEdgeLossCode::SketchRelationDisagrees)),
+    for (reference, value, orientation, loss) in [
+        (200, 0.01, 0, None),
+        (999, 0.01, 0, Some(SolidEdgeLossCode::SketchRelationsUnread)),
+        (
+            200,
+            0.02,
+            0,
+            Some(SolidEdgeLossCode::SketchRelationDisagrees),
+        ),
+        (
+            200,
+            0.01,
+            0x80,
+            Some(SolidEdgeLossCode::SketchRelationsUnread),
+        ),
     ] {
         let mut dimension = vec![0; 300 - 8];
         dimension[0] = 1;
+        dimension[11 - 8] = orientation;
         dimension[15 - 8] = 1;
         put_u32(&mut dimension, 112, 2);
         put_u32(&mut dimension, 116, 200);
@@ -484,26 +547,6 @@ fn shorter_two_operand_dimensions_refuse_unread_point_selectors() {
         assert!(charges(&result, SolidEdgeLossCode::SketchRelationsUnread));
         assert!(result.ir().design.sketch_constraints.is_empty());
     }
-}
-
-#[test]
-fn a_disagreeing_named_value_keeps_the_parameter_and_literal_dimension() {
-    let mut dimension = dim_body(1, 144, &[(200, 1), (200, 2)], 0.01, 466);
-    dimension.extend(0.02_f64.to_le_bytes());
-    dimension.extend([1, 0, 1, 0]);
-    dimension.extend(2_u32.to_le_bytes());
-    dimension.resize(dimension.len() + 52, 0);
-    let result = dimension_doc(
-        dimension,
-        false,
-        vec![(400, "Name Manager object", sketch_names(&[(300, "width")]))],
-    );
-    assert!(charges(&result, SolidEdgeLossCode::ParameterLinkMismatch));
-    assert!(matches!(&result.ir().design.sketch_constraints[0].relation,
-        SketchRelation::Distance { value: Dimension::Literal(value), .. }
-        if (value.get() - 10.0).abs() < 1e-9));
-    assert!(matches!(result.ir().design.parameters[0].value,
-        Some(ParameterValue::Number(value)) if (value.get() - 20.0).abs() < 1e-9));
 }
 
 #[test]

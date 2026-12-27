@@ -4,9 +4,10 @@
 use cadmpeg_ir::design::options::NativeOption;
 
 use super::{
-    build_formula_expression, build_literal_expression, collect_formulas, constraint_member,
-    features_in_scope, parameter_id, parse_assoc_relation, same_value, sketch_profiles_in_scope,
-    BoundParam, ReadValue, ASSOC_AFTER_SIG_LEN, ASSOC_RELATION_CLASS,
+    bound_parameters, build_formula_expression, build_literal_expression, constraint_member,
+    features_in_scope, formula_parameter, parameter_id, parse_assoc_relation, single_port,
+    sketch_profiles_in_scope, BoundParam, FormulaRecords, ReadValue, ASSOC_AFTER_SIG_LEN,
+    ASSOC_RELATION_CLASS,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -41,6 +42,7 @@ pub(super) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     definition: &ProductDefinitionId,
+    records: &FormulaRecords,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -90,8 +92,10 @@ pub(super) fn project(
     if measured.is_empty() {
         return Ok(());
     }
-    let mut ignored = Vec::new();
-    let (formulas, external) = collect_formulas(ctx, cluster, types, &mut ignored);
+    let FormulaRecords {
+        formulas,
+        external_links: external,
+    } = records;
     for object in cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(ASSOC_RELATION_CLASS))
@@ -116,41 +120,57 @@ pub(super) fn project(
             );
         }
     }
-    let mut by_oid = BTreeMap::new();
-    for parameter in &ir.design.parameters {
-        if parameter.scope != *definition {
-            continue;
+    let mut by_oid = bound_parameters(ir, definition);
+    for (member, measurement) in &measured {
+        if let Some(parameter) = by_oid.get_mut(member) {
+            if parameter.kind.is_none() || parameter.value.is_none() || measurement.driven {
+                parameter.kind = Some(ValueKind::Quantity(measurement.quantity));
+                parameter.value = Some(measurement.value);
+            }
         }
-        let Some(member) = parameter
-            .id
-            .as_str()
-            .rsplit_once('#')
-            .and_then(|(_, key)| key.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if parameter.id != parameter_id(member) {
-            continue;
-        }
-        by_oid.insert(
-            member,
-            BoundParam {
-                id: parameter.id.clone(),
-                kind: parameter.kind.clone(),
-                value: match &parameter.value {
-                    Some(ParameterValue::Number(value)) => Some(value.get()),
-                    _ => None,
-                },
-            },
-        );
     }
+    let aliases: BTreeSet<u32> = measured
+        .iter()
+        .filter(|(member, value)| {
+            !value.driven
+                && !by_oid.contains_key(*member)
+                && formulas.get(*member).is_some_and(|formula| {
+                    single_port(&formula.text)
+                        .and_then(|port| formula.inputs.get(port))
+                        .is_some_and(|input| by_oid.contains_key(input))
+                })
+        })
+        .map(|(member, _)| *member)
+        .collect();
+    let alias_parameters: Vec<_> = aliases
+        .iter()
+        .filter_map(|member| {
+            let measurement = measured.get(member)?;
+            let parameter = formula_parameter(
+                formulas.get(member)?,
+                &by_oid,
+                measurement.value,
+                measurement.quantity,
+            )?;
+            Some((
+                *member,
+                BoundParam {
+                    id: parameter.id.clone(),
+                    kind: parameter.kind.clone(),
+                    value: parameter.value,
+                },
+            ))
+        })
+        .collect();
+    by_oid.extend(alias_parameters);
     let mut required: BTreeSet<u32> = measured
         .iter()
         .filter(|(member, value)| {
-            value.driven
-                || formulas.contains_key(*member)
-                || external.contains_key(*member)
-                || by_oid.contains_key(*member)
+            !aliases.contains(*member)
+                && (value.driven
+                    || formulas.contains_key(*member)
+                    || external.contains_key(*member)
+                    || by_oid.contains_key(*member))
         })
         .map(|(member, _)| *member)
         .collect();
@@ -166,7 +186,10 @@ pub(super) fn project(
         }
         if let Some(formula) = formulas.get(&member) {
             for input in &formula.inputs {
-                if measured.contains_key(input) && required.insert(*input) {
+                if measured.contains_key(input)
+                    && !aliases.contains(input)
+                    && required.insert(*input)
+                {
                     pending.push(*input);
                 }
             }
@@ -176,19 +199,11 @@ pub(super) fn project(
         let Some(value) = measured.get(member) else {
             continue;
         };
-        by_oid
-            .entry(*member)
-            .and_modify(|parameter| {
-                if parameter.kind.is_none() || parameter.value.is_none() || value.driven {
-                    parameter.kind = Some(ValueKind::Quantity(value.quantity));
-                    parameter.value = Some(value.value);
-                }
-            })
-            .or_insert_with(|| BoundParam {
-                id: parameter_id(*member),
-                kind: Some(ValueKind::Quantity(value.quantity)),
-                value: Some(value.value),
-            });
+        by_oid.entry(*member).or_insert_with(|| BoundParam {
+            id: parameter_id(*member),
+            kind: Some(ValueKind::Quantity(value.quantity)),
+            value: Some(value.value),
+        });
     }
     let Some(dialect) = NonBlankString::new("solidedge").map(ExpressionDialect::Native) else {
         return Ok(());
@@ -200,7 +215,10 @@ pub(super) fn project(
         let formula = formulas.values().find(|formula| {
             parameter.id == parameter_id(formula.output)
                 && !measured.contains_key(&formula.output)
-                && formula.inputs.iter().any(|input| required.contains(input))
+                && formula
+                    .inputs
+                    .iter()
+                    .any(|input| required.contains(input) || aliases.contains(input))
         });
         let Some(formula) = formula else {
             continue;
@@ -306,63 +324,21 @@ pub(super) fn project(
         }
         ctx.charge_entities(1, "project Solid Edge sketch dimension parameter")?;
         ir.design.parameters.push(DesignParameter {
-            id,
-            scope: definition.clone(),
             owner: Some(ParameterOwner::Feature(measured.owner.clone())),
-            position: None,
-            name: None,
             kind: read.kind,
-            unit: None,
-            definition: if measured.driven {
-                ParameterDefinition::Driven
-            } else {
-                ParameterDefinition::Expression(expression)
-            },
             value: FiniteReal::new(measured.value).map(ParameterValue::Number),
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..DesignParameter::new(
+                id,
+                definition.clone(),
+                if measured.driven {
+                    ParameterDefinition::Driven
+                } else {
+                    ParameterDefinition::Expression(expression)
+                },
+            )
         });
     }
-    for constraint in &mut ir.design.sketch_constraints {
-        let Some(member) =
-            constraint_member(constraint, &scope).filter(|member| required.contains(member))
-        else {
-            continue;
-        };
-        let Some(measurement) = measured.get(&member) else {
-            continue;
-        };
-        let parameter = ir.design.parameters.iter().find(|parameter| {
-            parameter.scope == *definition && parameter.id == parameter_id(member)
-        });
-        let Some(parameter) = parameter else {
-            continue;
-        };
-        let holds = parameter.kind == Some(ValueKind::Quantity(measurement.quantity))
-            && matches!(parameter.value, Some(ParameterValue::Number(value))
-                if same_value(value.get(), measurement.value));
-        if !holds {
-            losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
-                "the parameter of sketch dimension {member:#x} disagrees with its measured value; \
-                 the literal dimension is kept"
-            )));
-            continue;
-        }
-        match &mut constraint.relation {
-            SketchRelation::Distance { value, .. } | SketchRelation::Radial { value, .. } => {
-                *value = Dimension::Parameter(parameter_id(member));
-            }
-            SketchRelation::Angle { value, .. } => {
-                *value = Dimension::Parameter(parameter_id(member));
-            }
-            _ => {}
-        }
-    }
+
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())
 }

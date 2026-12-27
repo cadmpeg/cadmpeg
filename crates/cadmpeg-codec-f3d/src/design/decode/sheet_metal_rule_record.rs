@@ -43,6 +43,36 @@ struct Tail {
     name: Option<String>,
 }
 
+/// Skip the members before the first entry word of a rule. Version 0 stores a
+/// list of settings references there.
+fn skip_rule_head(
+    view: &mut View<'_>,
+    version: u32,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<()> {
+    view.skip(rule_layout::ZERO_RUN_11)?;
+    zeros(view, rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11)?;
+    if version == 0 {
+        settings_references(view, types)?;
+    }
+    Some(())
+}
+
+/// The first entry of a rule when its name is `Thickness`.
+pub(super) fn first_entry_thickness(
+    mut view: View<'_>,
+    version: u32,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<Located<PositiveReal>> {
+    skip_rule_head(&mut view, version, types)?;
+    view.skip(rule_layout::FIRST_ENTRY_NAME - rule_layout::ENTRY_WORD)?;
+    (text(&mut view)? == "Thickness").then_some(())?;
+    positive(Located {
+        offset: u64_from_index(view.position()),
+        value: view.f64_le()?,
+    })
+}
+
 pub(super) fn read<'a>(
     mut view: View<'a>,
     version: u32,
@@ -52,14 +82,7 @@ pub(super) fn read<'a>(
     if !matches!(version, 0 | 1) {
         return None;
     }
-    view.skip(rule_layout::ZERO_RUN_11)?;
-    zeros(
-        &mut view,
-        rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11,
-    )?;
-    if version == 0 {
-        settings_references(&mut view, types)?;
-    }
+    skip_rule_head(&mut view, version, types)?;
     let three_bend_shape = view.u32_le()?;
     let three_bend_radius = entry(&mut view)?;
     if version == 0 && !matches!(view.u8()?, 0 | 1) {

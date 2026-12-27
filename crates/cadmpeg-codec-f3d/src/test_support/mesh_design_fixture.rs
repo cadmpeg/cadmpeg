@@ -190,6 +190,7 @@ pub(crate) struct MeshBodyCase {
     pub(crate) wrapped: bool,
     pub(crate) face_groups: bool,
     pub(crate) reduced: Option<f32>,
+    pub(crate) offset: f64,
 }
 
 impl MeshBodyCase {
@@ -203,6 +204,7 @@ impl MeshBodyCase {
             wrapped: true,
             face_groups: false,
             reduced: None,
+            offset: 0.0,
         }
     }
 }
@@ -375,6 +377,8 @@ fn push_body(stream: &mut Stream, first: u32, case: MeshBodyCase) {
             let at = transform - 11 + diagonal * 5 * 8;
             payload[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         }
+        let at = transform - 11 + 3 * 8;
+        payload[at..at + 8].copy_from_slice(&case.offset.to_le_bytes());
     }
     let scope = match case.scope {
         BodyScope::Import => IMPORT_SCOPE,

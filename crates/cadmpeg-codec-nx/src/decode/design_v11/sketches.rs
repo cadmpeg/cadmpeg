@@ -15,7 +15,6 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, Sketch, SketchEntity, SketchOrigin, SketchPlane,
     SketchSolve,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::native::native_record_id;
 
 use super::operation::resolved_construction;
@@ -26,19 +25,15 @@ pub(super) fn state(
     record: &SketchRecord,
 ) -> Result<(Sketch, Vec<SketchEntity<Planar>>), CodecError> {
     let sketch = Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: owner.clone(),
         name: record.name.clone(),
-        plane: SketchPlane::Placed(Box::new(resolved_construction(record.plane.clone()))),
         origin: record.plane.as_ref().map(|_| SketchOrigin::Stored),
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: native_record_id(record.native_ref.clone()),
+        ..Sketch::new(
+            record.id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(resolved_construction(record.plane.clone()))),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     };
     let entities = record
         .entities
@@ -56,16 +51,8 @@ pub(super) fn state(
                 }
             };
             Ok(SketchEntity::<Planar> {
-                id: entity.id.clone(),
-                sketch: record.id.clone(),
-                definition,
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
                 native_ref: entity.native_ref.clone().and_then(native_record_id),
+                ..SketchEntity::<Planar>::new(entity.id.clone(), record.id.clone(), definition)
             })
         })
         .collect::<Result<Vec<_>, CodecError>>()?;
