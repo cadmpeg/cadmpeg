@@ -13,7 +13,9 @@ use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandRole,
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
-use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_f3d_native::records::topology::sketch_profile::{
+    DesignSketchProfileOperand, DesignSketchProfileOperandDraft,
+};
 
 use crate::validate::path_features::validate_path_feature_operand_roles;
 
@@ -29,7 +31,7 @@ fn group(
             members,
         ))
         .unwrap();
-    group.operand_role = DesignConstructionOperandRole::Numeric(role);
+    group.operand_role = DesignConstructionOperandRole::Other(role);
     group
 }
 
@@ -48,11 +50,26 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
             10,
         )
         .unwrap();
-        let profile = DesignSketchProfileOperand::try_new_fixture(
-            20,
-            0,
-            "f3d:Design/BulkStream.dat:sketch-profile#20",
-        )
+        let profile = DesignSketchProfileOperand::try_new(DesignSketchProfileOperandDraft {
+            scope_reference_ordinal: 1,
+            record_index: 20,
+            byte_offset: 2000,
+            class_tag: "308".to_owned().try_into().unwrap(),
+            asset_id: "00000000-0000-0000-0000-000000000001"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            asset_id_offset: 2040,
+            entity_id: "0_1".to_owned().try_into().unwrap(),
+            entity_reference_offset: 2120,
+            compact_tail_flags: None,
+            region_selection: None,
+            text_record_index: None,
+            selection_unread: false,
+            sketch_absent: false,
+            paired_class_tag: "259".to_owned().try_into().unwrap(),
+            paired_byte_offset: 2200,
+        })
         .unwrap();
         let DesignScopePayloadMut::Sweep(payload) = scope.payload_mut() else {
             panic!("Sweep scope");
@@ -86,17 +103,24 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
             })
             .unwrap();
         let operand: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
-            json::from_value(json!({
+            json::from_value(cadmpeg_core::json!({
                 "id": "f3d:Design/BulkStream.dat:entity-selection#30",
                 "scope_record_index": 10,
                 "group_record_index": 13,
+                "group_member_ordinal": 0,
                 "record_index": 30,
-                "selection_byte_offset": 0,
+                "byte_offset": 3000,
+                "class_tag": "284",
+                "asset_id": "00000000-0000-0000-0000-000000000001",
+                "asset_id_offset": 3040,
+                "context_id": "00000000-0000-0000-0000-000000000002",
+                "context_id_offset": 3120,
+                "identity_record_index": 32,
+                "identity_record_offset": 3200,
                 "primary_identity": 1,
-                "primary_identity_offset": 0,
-                "secondary_identity": 0,
-                "secondary_identity_offset": 0,
-                "serialization_form": "standard",
+                "primary_identity_offset": 3221,
+                "next_record_index": 33,
+                "next_byte_offset": 3250,
             }))
             .unwrap();
         let mut groups = vec![

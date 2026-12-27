@@ -11,7 +11,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
-use cadmpeg_f3d_native::records::parameter::DesignParameterOwner;
+use cadmpeg_f3d_native::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
@@ -28,7 +28,6 @@ fn header(record_index: u32, class_tag: &str, byte_offset: u64) -> DesignRecordH
         record_index,
         class_tag: class_tag.to_owned().try_into().unwrap(),
         byte_offset,
-        ..DesignRecordHeader::default()
     }
 }
 
@@ -96,12 +95,10 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
     let scope_index = 100;
     let scope_offset = 10_000u64;
     let frame_length = class_383_scope::LEN as u64;
-    let mut scope = DesignParameterScope::try_empty(
-        format!("{stream}:design-parameter-scope#{scope_index}"),
-        DesignFeatureKind::Assemble,
-        scope_index,
-    )
-    .unwrap();
+    let scope_id = format!("{stream}:design-parameter-scope#{scope_index}");
+    let mut scope =
+        DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::Assemble, scope_index)
+            .unwrap();
     scope.class_tag = "383".to_owned().try_into().unwrap();
     scope.paired_class_tag = "258".to_owned().try_into().unwrap();
 
@@ -148,17 +145,26 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
         .iter()
         .enumerate()
         .map(|(ordinal, &ref_ordinal)| {
-            DesignParameterOwner::try_new_fixture(
-                format!("{stream}:design-parameter-owner#{}", members[ref_ordinal]),
-                scope_index,
-                members[ref_ordinal],
-                ordinal as u32,
-                0.0,
-            )
+            DesignParameterOwner::try_from(DesignParameterOwnerWire {
+                id: format!("{stream}:design-parameter-owner#{}", members[ref_ordinal]),
+                byte_offset: 100 + ordinal as u64 * 10,
+                frame_length: 103,
+                class_tag: "284".to_owned().try_into().unwrap(),
+                record_index: members[ref_ordinal],
+                scope_record_index: scope_index,
+                local_ordinal: ordinal as u32,
+                evaluated_value: 0.0,
+                evaluated_value_offset: 140 + ordinal as u64 * 10,
+                parameter_record_index: 500 + ordinal as u32,
+                owned_ordinal: 0,
+                variant: None,
+                companion_record_index: 600 + ordinal as u32,
+            })
             .unwrap()
         })
         .collect::<Vec<_>>();
 
+    let alignment_owner_ids: Vec<u32> = members[8..12].to_vec();
     scope
         .try_edit(|draft| {
             draft.byte_offset = scope_offset;
@@ -172,11 +178,24 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
                 payload,
             ) = &mut draft.payload
             {
-                let mut alignment = DesignAssemblyAlignment::default();
-                alignment.form = Some(DesignAssemblyAlignmentForm::qualified(
-                    &[first_frame, second_frame],
-                    [first_qualifier, second_qualifier],
-                ));
+                let alignment_owners = alignment_owner_ids
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &value)| Located {
+                        value,
+                        offset: scope_offset + 500 + i as u64 * 11,
+                    })
+                    .collect();
+                let alignment = DesignAssemblyAlignment::try_new(
+                    0.0,
+                    [0.0, 0.0, 0.0],
+                    alignment_owners,
+                    Some(DesignAssemblyAlignmentForm::qualified(
+                        [first_frame, second_frame],
+                        [first_qualifier, second_qualifier],
+                    )),
+                )
+                .unwrap();
                 *payload = Some(alignment);
             }
         })
