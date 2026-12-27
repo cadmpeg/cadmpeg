@@ -409,10 +409,6 @@ document termination.
 | named construction planes | `0x20008035` |
 | named views               | `0x20008036` |
 | views                     | `0x20008037` |
-
-The writer-version property is the openNURBS packed version `0xa0000026`.
-Version-gated readers use this stored value independently of the archive
-version.
 | current layer             | `0xa0000038` |
 | current material          | `0x20008039` |
 | current color             | `0x2000803a` |
@@ -423,6 +419,15 @@ version.
 | current font              | `0xa0000132` |
 | current dimstyle          | `0xa0000133` |
 | settings attributes       | `0x20008134` |
+
+The writer-version property record uses typecode `0xa0000026`. Its payload
+value is an OpenNURBS version number, not the typecode: archive 50 uses the
+nine-digit `YYYYMMDDn` form (for example `202401015`), and archives 60, 70, and
+80 use the high-bit encoded form produced by `ON_VersionNumberConstruct`
+(matching the declared archive major version: `2348836140` for 6.0 2017-08-24,
+`2386853780` for 7.17 2022-04-01, and `2415954340` for 8.0 2024-01-01).
+Version-gated readers use this stored value independently of the archive
+version.
 | plugin list               | `0x20008135` |
 | render userdata           | `0x20008136` |
 | anonymous chunk           | `0x40008000` |
@@ -2596,7 +2601,10 @@ minor >= 2:  linetype referenced index i32
 minor >= 3:  plot color, plot weight f64
 minor >= 4:  bool locked
 minor >= 5:  layer UUID
-minor >= 6:  parent UUID, bool expanded
+minor >= 6:  parent UUID, bool expanded (only when writer version > 200505110;
+             opennurbs_layer.cpp:779 notes that files written at 200505110 may
+             carry invalid parent/expanded fields, so minor version alone cannot
+             establish presence without the writer-version stamp)
 minor >= 7:  [rendering attributes](#84-rendering-attributes)
 minor >= 8:  display-material UUID
 minor == 9:   two obsolete u8 style fields
@@ -2894,10 +2902,22 @@ Defaults are normal object mode, visible unless hidden, layer color/linetype/
 material/plot color/plot weight sources, model space, wire density 1, and plot
 weight 0.0.
 
-The color source values are 0 layer color, 1 object color, 2 unresolved
-material color, and 3 parent color for an instance-definition member or layer
-color for another object. Other values retain the raw selector, leave neutral
-color unset, and emit a typed degradation loss.
+The color source values are 0 layer color, 1 object color, 2 material color
+(defined in OpenNURBS as the diffuse color of the object's render material,
+selected via `MaterialSource`; `opennurbs_3dm_attributes.h:146-148`), and 3
+parent color for an instance-definition member (resolved from the parent
+reference's attributes, or the parent's layer per-viewport color when the
+parent also uses `color_from_layer`; `opennurbs_3dm_attributes.cpp:2508-2523`)
+or layer color for another object. When an object selects `color_from_material`,
+the decoder reads the material table lazily and resolves the diffuse color of
+the material indexed by `material_source` (`0` layer `render_material_index`,
+`1` object `material_index`, `3` parent for a definition member or layer
+otherwise). A missing or ambiguous material index, or a `color_from_parent` /
+`material_from_parent` reference on a definition member inspected outside an
+instance placement, remains unresolved with a diagnostic; during instance
+expansion, `color_from_parent` inherits the parent reference's effective color.
+Other values retain the raw selector, leave neutral color unset, and emit a
+typed degradation loss.
 
 A nil object UUID means that the record stores no identity. CADIR decision: the
 source order and offset of the record then key the object, without a loss.
@@ -3790,6 +3810,8 @@ the expected channel byte count. Minor gates are:
 minor >= 2: i32 packed texture rotation
 minor >= 3: texture-mapping UUID, compressed surface parameters (2×f64/vertex)
 minor >= 4 and writer version >= 200606010:
+  (opennurbs_mesh.cpp:2694 requires the writer-version stamp; minor version
+  alone cannot distinguish pre-cutoff from post-cutoff tail layouts)
   anonymous mapping tag
   minor >= 5: manifold, oriented, solid bytes
   minor >= 6: ngon-present byte and optional ngon chunk
@@ -3914,10 +3936,13 @@ Major-2 has no serialized vertex table. The source reader establishes vertex
 identity by walking each directed loop ring and by joining both uses of an
 edge, with `reversed-3D` selecting which trim endpoint corresponds to each
 edge endpoint. It then averages the incident C3 endpoints for the vertex
-position. The decoder applies this same endpoint-equivalence rule. An edge
-with no trim uses its C3 endpoints as independent vertex positions. Such an
-endpoint shares a vertex only with another endpoint of these edges at the same
-position. It never joins a vertex of a trim.
+position. The decoder applies this same endpoint-equivalence rule. An edge with no trim
+has no vertex indices in OpenNURBS (`-1` on `ON_BrepEdge`). Because neutral
+edges require endpoint vertices, the decoder synthesizes vertices from the C3
+endpoints of a trimless edge, sharing a vertex only with another trimless-edge
+endpoint whose IEEE-754 coordinate bits match (treating `-0.0` and `+0.0` as
+equal), never with a vertex of a trim, and emits a
+`container.redundant-field-repaired` diagnostic.
 
 The face, loop, and trim bounds are cached source boxes. The source reader
 fills missing trim and loop boxes from the C2 curves after topology loading;
@@ -4174,8 +4199,16 @@ i32 face material channel
 ```
 
 An explicit neutral outer or inner boundary role selects loop type 1 or 2.
-When the role is unspecified, the first loop of a face is outer and the other
-loops are inner.
+When a face states a single loop with an unspecified role, that sole boundary
+is outer (type 1). When a face states multiple loops and any role is unspecified, the writer
+determines the unique outer loop from parameter-space strict containment (area,
+bounding box, point-in-polygon, and non-intersecting boundary checks), or for
+a non-planar two-loop tube band whose two single-coedge loops span the full
+surface `u` domain at distinct constant `v` values places the lower-`v` ring
+first. It orders that outer loop first in `face.m_li`, writes the other loops
+as inner (type 2), and never falls back to neutral list order. A multi-loop
+face whose outer loop cannot be uniquely determined from parameter-space
+containment is refused.
 
 A band is a face on a cylinder or a cone whose coedges carry no pcurve. Its
 two loops are stated in full. Each loop is one closed edge on a circle about
@@ -4270,8 +4303,11 @@ closed. Procedural loop types 4 and 5 use the single-trim rules above instead
 of the closed-ring test.
 
 A face states its loops in the order of its loop-index list. The first loop is
-the outer loop. CADIR states the first loop as the outer boundary and the
-others as inner boundaries when each other loop is an inner or a slit loop.
+the outer loop: OpenNURBS validity checks require `face.m_li[0]` to reference
+an `ON_BrepLoop::outer` loop (`opennurbs_brep.cpp:3907`,
+`opennurbs_brep_isvalid.cpp:244`). CADIR states the first loop as the outer
+boundary and the others as inner boundaries when each other loop is an inner or
+a slit loop (an all-slit face is admitted as unspecified loop roles).
 
 ### 15.5 Mesh sides, solid state, and regions
 
@@ -4298,18 +4334,21 @@ admissible when its analytic topology is valid.
 For minor at least 2, the writer copies the Brep `m_is_solid` cache to an
 `i32` without deriving it. Its OpenNURBS runtime meanings are 0 unset, 1 solid
 with outward normals, 2 solid with inward normals, and 3 not solid. The source
-reader resets a value below 0 or at least 3 to 0. It also resets the value to 0
-when the archive OpenNURBS writer version is before 2 October 2002. Thus 3 is a
-source-writable not-solid cache value, not a stable source-read value.
+reader resets a value below 0 or at least 3 to 0. In `opennurbs_brep_io.cpp:1134`,
+the source reader literally compares `ArchiveOpenNURBSVersion() < 20021002`
+(eight digits), which is always false for nine-digit `YYYYMMDDn` archive
+versions (`>= 200012210`).
 
 CADIR decision: the parser retains the serialized `i32` in native fidelity and
-reports an enumeration degradation for values outside 0 through 3. Neutral
-body kind treats 1 and 2 as solid. It treats 0, 3, a pre-2 October 2002 value,
-and an invalid value as unset and derives the result from the validated Brep. A
-Brep is closed when it has at least one face and every edge has exactly two
-trim uses. A closed Brep is solid; another Brep is a sheet. The outward and
-inward orientation distinction remains native fidelity because neutral
-`BodyKind` has no orientation field.
+reports an enumeration degradation for values outside 0 through 3. It
+deliberately applies the nine-digit 2 October 2002 cutoff (`200210020`) rather
+than the dead eight-digit literal so pre-2-October-2002 solid caches fall back
+to the closed-shell gauge. Neutral body kind treats 1 and 2 as solid. It treats
+0, 3, a writer version below `200210020`, and an invalid value as unset and
+derives the result from the validated Brep. A Brep is closed when it has at
+least one face and every edge has exactly two trim uses. A closed Brep is
+solid; another Brep is a sheet. The outward and inward orientation distinction
+remains native fidelity because neutral `BodyKind` has no orientation field.
 
 For archive version 50, minor 2 stores region topology through the temporary
 `ON_V5_BrepRegionTopologyUserData` item in section 7.2.5 when the topology
@@ -5083,7 +5122,11 @@ If a registered gradient userdata item has an unsupported outer anonymous
 major or fails its bounded field grammar, the hatch class data and loop curves
 remain typed. The codec emits the existing `hatch userdata extension failed`
 diagnostic, and the complete containing `TCODE_OBJECT_RECORD` remains retained.
-No field from the failed gradient payload enters the hatch feature.
+No field from the failed gradient payload enters the hatch feature. Consistent
+with `ON_Object::AttachUserData` first-item ownership, only the first
+serialized matching gradient userdata item owns the gradient state: if that
+item is malformed, a later duplicate does not supply a gradient; if the first
+item is valid, a later duplicate is ignored.
 
 ### 18.3 Detail views
 
@@ -5937,9 +5980,17 @@ Before writer version 1 December 2009, transparent RGB `(128,128,128)` is the
 obsolete default and the diffuse color replaces the complete transparent
 color.
 
-For archive versions 4, 5, and 50, the class-data payload begins with packed
-version `2.0`, followed by one anonymous long chunk. This outer version is a
-material-format discriminator; it has no fields beyond the child boundary.
+Writers emit the packed `2.0` form (leading byte `0x20`) for archive versions
+4, 5, and 50; readers also accept the packed `2.0` form in archive versions 60
+and later when the archive OpenNURBS writer version is below `2348833910`
+(`opennurbs_material.cpp:226-232`). Modern material class data begins with
+`TCODE_ANONYMOUS_CHUNK` (`0x00008000`, leading byte `0x00`). The decoder
+selects the anonymous form when the first class-data byte is `0x00` and the
+packed `2.0` form when it is `0x20`, rejecting any other leading byte. The
+obsolete transparent-color substitution (`writer_version < 200912010`) is bound
+to the same packed `2.0` branch. For the packed form, the payload begins with
+packed version `2.0`, followed by one anonymous long chunk. This outer version
+is a material-format discriminator; it has no fields beyond the child boundary.
 The child has major 1 and a nonnegative minor. Minor 1 adds the obsolete
 library string; minor 2 adds material channels; minor 3 adds shareable and
 lighting flags; minor 4 adds Fresnel fields; minor 5 adds the RDK UUID; and
@@ -6719,7 +6770,9 @@ u32 stack format
   zero suppression, angular zero suppression
 bool alternate text below main text
 3 × u32 arrow type 1, arrow type 2, leader arrow type
-3 × UUID arrow block IDs
+3 × UUID arrow block IDs (omitted when minor is 0, archive is 60, and the
+  archive OpenNURBS writer version is at most 2348833437;
+  opennurbs_dimensionstyle.cpp:3111-3134)
 ```
 
 The text-style index is the V5 referenced index in V1–V5 archives and is the

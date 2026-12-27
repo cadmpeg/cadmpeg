@@ -1728,20 +1728,19 @@ fn appearances_that_differ_in_one_field_stay_apart() {
     let base = resolve_appearance(
         LayerInputs::default(),
         vec![TextureRef {
-            asset_guid: TextureAssetId::Guid(cadmpeg_core::nonblank_const!("t")),
-            slot: "generic_diffuse".to_owned(),
-            schema: "UnifiedBitmapSchema".to_owned(),
             paths: vec!["a".to_owned()],
-            urn: None,
-            mapping: super::build_texture_mapping(None, None, &mut BTreeMap::default()),
-            bump: None,
+            ..TextureRef::new(
+                TextureAssetId::Guid(cadmpeg_core::nonblank_const!("t")),
+                "generic_diffuse".to_owned(),
+                "UnifiedBitmapSchema".to_owned(),
+                super::build_texture_mapping(None, None, &mut BTreeMap::default()),
+            )
         }],
     );
     let mut bumped = base.clone();
     bumped.textures[0].bump = Some(BumpMap {
-        normal_map: None,
         depth: Length::new(2.0),
-        normal_scale: None,
+        ..BumpMap::new()
     });
     let mut moved = base.clone();
     moved.textures[0].paths = vec!["b".to_owned()];
@@ -1762,4 +1761,88 @@ fn appearances_that_differ_in_one_field_stay_apart() {
     });
     assert_eq!(ir.model.appearances.len(), 3);
     assert_eq!(ids[0], ids[3]);
+}
+
+fn decode_with_losses(bytes: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let outcome = EdrawingsCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode succeeds");
+    (outcome.ir().clone(), outcome.report().losses.clone())
+}
+
+fn textured_sub_with_untextured_sibling(textured_missing_uv: bool) -> Vec<u8> {
+    let jpg = sample_jpeg(7);
+    let mut s = Stream::new();
+    s.header(0).camera("default");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("3dmodel")
+        .open("includes");
+    s.open("instance0").open("part");
+    s.open("/include library/shared/body0");
+    s.colour([200, 200, 200]);
+    s.open("body0sub0");
+    s.colour([200, 200, 200]);
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close();
+    s.open("body0sub1");
+    s.colour([200, 200, 200]);
+    texture_def(&mut s, "tex_a", "img_a");
+    image_record(&mut s, "img_a", &jpg);
+    s.material("diffuse texture=(tex_a)");
+    for _ in 0..3 {
+        s.shell_placeholder().slot();
+    }
+    s.close().close();
+    s.include("/include library/shared/body0");
+    s.close().close().close().close().close().close().close();
+    s.separator();
+    let uv_tail = box_uv_tail();
+    for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+        let Item::Shell { points, strips } = item else {
+            continue;
+        };
+        let tail: &[u8] = if idx >= 3 && !(textured_missing_uv && idx == 5) {
+            &uv_tail
+        } else {
+            &[]
+        };
+        s.shell_with_tail(u32::try_from(idx).unwrap(), &points, &strips, tail);
+    }
+    s.separator().trailer_and_end();
+    part_package(&s.into_bytes())
+}
+
+#[test]
+fn untextured_sub_segment_shells_without_uvs_do_not_charge_texture_reduced() {
+    let (ir, losses) = decode_with_losses(&textured_sub_with_untextured_sibling(false));
+    let kind = crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind();
+    assert!(
+        !losses.iter().any(|l| l.code == kind),
+        "unexpected texture-reduced loss: {losses:?}"
+    );
+    let tess = &ir.model.tessellations[0];
+    assert_eq!(tess.texture_coordinates().len(), 1);
+    assert_eq!(tess.texture_assignments().len(), 1);
+    assert_eq!(tess.texture_assignments()[0].triangles.len(), 6);
+}
+
+#[test]
+fn textured_sub_segment_shell_without_uvs_still_charges_texture_reduced() {
+    let (ir, losses) = decode_with_losses(&textured_sub_with_untextured_sibling(true));
+    let kind = crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind();
+    let note = losses
+        .iter()
+        .find(|l| l.code == kind)
+        .expect("expected texture-reduced loss for textured shell missing UVs");
+    assert!(
+        note.message
+            .contains("1 shells of textured bodies had no readable texture coordinates"),
+        "unexpected message: {}",
+        note.message
+    );
+    assert_eq!(ir.model.tessellations[0].texture_assignments().len(), 1);
 }

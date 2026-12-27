@@ -227,6 +227,7 @@ pub(super) fn construction_axis(
 pub(super) struct SketchPoint {
     pub(super) id: String,
     pub(super) pos: [f64; 2],
+    pub(super) fixed: bool,
 }
 
 pub(super) fn points(sketch: &Value) -> Vec<Option<SketchPoint>> {
@@ -244,6 +245,7 @@ pub(super) fn points(sketch: &Value) -> Vec<Option<SketchPoint>> {
                     Some(SketchPoint {
                         id: point.get("id")?.as_str()?.to_owned(),
                         pos: [u.as_f64()?, v.as_f64()?],
+                        fixed: point.get("fixed").and_then(Value::as_bool) == Some(true),
                     })
                 })
                 .collect()
@@ -484,6 +486,7 @@ mod tests {
                 Some(SketchPoint {
                     id: format!("p{index}"),
                     pos: *pos,
+                    fixed: false,
                 })
             })
             .collect()

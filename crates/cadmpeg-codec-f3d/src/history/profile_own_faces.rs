@@ -2,6 +2,7 @@
 //! Select the faces of an Extrude profile by the names that the recipes of its
 //! members store for them.
 
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
@@ -137,7 +138,7 @@ fn name_faces(
 ) -> bool {
     let mut faces = Vec::<i64>::new();
     let mut named = Vec::new();
-    let mut held = FastMap::<i64, usize>::default();
+    let mut held = FastMap::<i64, Option<()>>::default();
     let mut recipes = None;
     let mut queries = TopologyQueryCache::default();
     for member in members {
@@ -146,7 +147,7 @@ fn name_faces(
         };
         faces.extend(&operand.resolved_face_slots);
         for face in &operand.resolved_face_slots {
-            *held.entry(*face).or_default() += 1;
+            insert_unique(&mut held, *face, ());
         }
         if !operand.resolved_face_slots.is_empty()
             || operand.resolved_active_face.is_some()
@@ -181,11 +182,11 @@ fn name_faces(
                     lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches
                 }))
         {
-            *held.entry(face).or_default() += 1;
+            insert_unique(&mut held, face, ());
             named.push((*member, face, names));
         }
     }
-    named.retain(|(_, face, _)| held.get(face) == Some(&1));
+    named.retain(|(_, face, _)| held.get(face) == Some(&Some(())));
     faces.extend(named.iter().map(|(_, face, _)| *face));
     let tolerances = (input.linear_tolerance, input.angular_tolerance);
     if named.is_empty() || !share_plane(&faces, topology, tolerances) {

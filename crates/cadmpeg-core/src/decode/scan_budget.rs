@@ -4,8 +4,98 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-use super::{ScanLimits, StopReason};
+use serde::{Deserialize, Serialize};
+
 use crate::decode::{u64_from_index, SpaceId, View};
+
+/// Ceilings for one scan, including nested documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanLimits {
+    /// Cumulative physical bytes read.
+    pub source_bytes: u64,
+    /// Cumulative bytes produced by decompression.
+    pub expanded_bytes: u64,
+    /// Cumulative bytes admitted for retained data and parser storage.
+    pub retained_bytes: u64,
+    /// Host-measured elapsed time.
+    pub elapsed_time: Duration,
+    /// Maximum admitted feature visits.
+    pub feature_count: u64,
+    /// Maximum active document or reference depth, with the root at one.
+    pub nesting_depth: u64,
+}
+
+impl Default for ScanLimits {
+    fn default() -> Self {
+        Self {
+            source_bytes: 16 * 1024 * 1024,
+            expanded_bytes: 32 * 1024 * 1024,
+            retained_bytes: 64 * 1024 * 1024,
+            elapsed_time: Duration::from_secs(5),
+            feature_count: 100_000,
+            nesting_depth: 32,
+        }
+    }
+}
+
+/// Why a scan stopped before a complete census.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub enum StopReason {
+    /// The physical read ceiling refused the next operation.
+    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
+    SourceBytes,
+    /// The expansion ceiling refused the next operation.
+    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
+    ExpandedBytes,
+    /// The retained-storage ceiling refused the next operation.
+    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
+    RetainedBytes,
+    /// The elapsed-time ceiling expired.
+    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
+    ElapsedTime,
+    /// The feature-visit ceiling refused the next visit.
+    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
+    FeatureCount,
+    /// The active nesting ceiling refused the next descent.
+    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
+    NestingDepth,
+    /// The host cancelled the scan.
+    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
+    Cancelled,
+    /// Source bytes ended inside a required field.
+    Truncated(String),
+    /// A parsed record has invalid framing.
+    Malformed(String),
+    /// The selected reader has no scan for this listing.
+    Unsupported(String),
+    /// Detection could not select a reader.
+    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
+    Unrecognized,
+}
+
+impl From<crate::decode::ParseError> for StopReason {
+    fn from(error: crate::decode::ParseError) -> Self {
+        match error.kind {
+            crate::decode::ParseErrorKind::UnexpectedEof { .. } => {
+                Self::Truncated(error.operation.into())
+            }
+            crate::decode::ParseErrorKind::InvalidValue
+            | crate::decode::ParseErrorKind::InvalidFraming => {
+                Self::Malformed(error.operation.into())
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for StopReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for StopReason {}
 
 /// Host time and cancellation source; implementations can run on wasm.
 pub trait ScanClock {
@@ -78,7 +168,7 @@ pub struct ScanBudget<'a> {
 
 /// Admission for one feature-list visit.
 pub struct FeatureVisit<'a> {
-    pub(super) budget: &'a ScanBudget<'a>,
+    pub(crate) budget: &'a ScanBudget<'a>,
 }
 
 impl<'a> ScanBudget<'a> {

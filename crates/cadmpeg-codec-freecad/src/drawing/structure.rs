@@ -560,12 +560,11 @@ impl Reader<'_, '_> {
         placements: &HashMap<&str, Placement>,
     ) -> Result<Sheet, CodecError> {
         Ok(Sheet {
-            revision: None,
-            size: None,
             template: self.link("Template", targets, Role::Template),
             items: self.items(Role::Sheet, targets, hosts, &graph.inside, placements),
             scale: self.scale(None)?,
             projection: self.projection(&["First angle", "Third angle"])?,
+            ..Sheet::new()
         })
     }
 
@@ -599,6 +598,7 @@ impl Reader<'_, '_> {
             scale: self.scale(scale_from)?,
             scale_from,
             projection: self.projection(&["Default", "First angle", "Third angle"])?,
+            ..ProjectionGroup::new()
         })
     }
 
@@ -611,6 +611,7 @@ impl Reader<'_, '_> {
         Ok(Clip {
             items: self.items(Role::Clip, targets, hosts, &BTreeSet::new(), placements),
             size: self.size()?,
+            ..Clip::new()
         })
     }
 
@@ -773,9 +774,9 @@ impl Reader<'_, '_> {
                     }
                     let placed = link.object().and_then(|object| placements.get(object));
                     items.push(Placed {
-                        drawing: id.clone(),
                         position: placed.and_then(|placed| placed.position),
                         rotation: placed.and_then(|placed| placed.rotation),
+                        ..Placed::new(id.clone())
                     });
                 }
                 _ if link.object().is_some_and(|object| hosts.places(object)) => {}

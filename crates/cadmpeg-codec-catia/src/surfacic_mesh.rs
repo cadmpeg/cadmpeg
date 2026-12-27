@@ -14,7 +14,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
 };
-use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::topology::Face;
 
 use crate::display_mesh::TopologyIndex;
@@ -986,16 +985,14 @@ pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
             bodies: BTreeMap::new(),
         };
     }
-    let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let loops = loop_bodies(&faces, &geometry.loops);
     let ends: HashMap<_, _> = geometry
         .edges
         .iter()
         .filter_map(|edge| Some((&edge.id, edge.ends.as_ref()?)))
         .collect();
     let mut bodies = BTreeMap::<&BodyId, Vec<Point3>>::new();
-    for coedge in &geometry.coedges {
-        if let (Some(body), Some(ends)) = (loops.get(&coedge.owner_loop), ends.get(&coedge.edge)) {
+    for (body, edge) in geometry.body_edges() {
+        if let Some(ends) = ends.get(edge) {
             let points = [&ends.start, &ends.end]
                 .into_iter()
                 .filter_map(|vertex| positions.get(vertex).copied());

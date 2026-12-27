@@ -1168,12 +1168,7 @@ fn resolve_identity(
     let color = match color_selector {
         ColorSource::Layer => layer.map(|value| value.color),
         ColorSource::Object => object_color,
-        ColorSource::Material => {
-            warnings.push(format_args!(
-                "object {object_id} material color remains unresolved"
-            ));
-            None
-        }
+        ColorSource::Material => None,
         ColorSource::Parent if definition_member => {
             warnings.push(format_args!(
                 "object {object_id} parent color remains unresolved"
@@ -1513,6 +1508,79 @@ pub(crate) fn resolve_identities(
             }
         });
     }
+    Ok(resolved)
+}
+
+pub(crate) fn resolve_material_colors(
+    objects: &mut [ObjectRecord],
+    metadata: &DocumentMetadata,
+    materials: &HashMap<i32, Option<[u8; 4]>>,
+    warnings: &mut Diagnostics,
+) {
+    let mut layers = LayerLookup::new();
+    for layer in &metadata.layers {
+        layers.insert(layer);
+    }
+    for object in objects {
+        let ObjectRecord::Framed(descriptor) = object else {
+            continue;
+        };
+        let Some(attributes) = descriptor.attributes.parsed() else {
+            continue;
+        };
+        if attributes.color_source != ColorSource::Material {
+            continue;
+        }
+        let layer = match layers.resolve(attributes.layer_index) {
+            LayerMatch::Unique(layer) => Some(layer),
+            LayerMatch::Ambiguous | LayerMatch::Missing => None,
+        };
+        let definition_member = attributes.object_mode & 0x0f == IDEF_OBJECT_MODE;
+        let material_index = match attributes.material_source {
+            0 => layer.map(|value| value.render_material_index),
+            1 => Some(attributes.material_index),
+            3 if definition_member => None,
+            3 => layer.map(|value| value.render_material_index),
+            _ => None,
+        };
+        let object_id = attributes.object_id;
+        descriptor.identity.effective_color = match material_index
+            .and_then(|index| materials.get(&index).copied())
+        {
+            Some(Some(diffuse)) => Some(diffuse),
+            Some(None) => {
+                let message = format!(
+                        "object {object_id} references ambiguous material index; color remains unresolved"
+                    );
+                warnings.push_coded(
+                    crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                    format_args!("{message}"),
+                );
+                descriptor.warnings.push_coded(
+                    crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                    format_args!("{message}"),
+                );
+                None
+            }
+            None => {
+                let message = format!("object {object_id} material color remains unresolved");
+                warnings.push(format_args!("{message}"));
+                descriptor.warnings.push(format_args!("{message}"));
+                None
+            }
+        };
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_identities_with_materials(
+    objects: Vec<ObjectRecord<()>>,
+    metadata: &DocumentMetadata,
+    materials: &HashMap<i32, Option<[u8; 4]>>,
+    warnings: &mut Diagnostics,
+) -> Result<Vec<ObjectRecord>, cadmpeg_core::CodecError> {
+    let mut resolved = resolve_identities(objects, metadata, warnings)?;
+    resolve_material_colors(&mut resolved, metadata, materials, warnings);
     Ok(resolved)
 }
 
