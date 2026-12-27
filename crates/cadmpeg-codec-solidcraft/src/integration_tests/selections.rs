@@ -30,7 +30,8 @@ fn dressed(records: &[Value]) -> (Vec<Value>, Vec<String>) {
     let document = json!({"format": "solidcraft/87", "name": "Picks", "units": "mm",
         "params": [], "features": timeline});
     let validation =
-        cadmpeg_ir::validate::validate_neutral(&crate::test_support::design_ir(&document)).unwrap();
+        cadmpeg_check::validate::validate_neutral(&crate::test_support::design_ir(&document))
+            .unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
     let bytes = serde_json::to_vec(&document).unwrap();
     let operations = features(&bytes)

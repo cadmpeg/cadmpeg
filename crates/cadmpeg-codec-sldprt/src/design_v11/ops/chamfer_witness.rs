@@ -38,11 +38,7 @@ fn surfaces<'a>(
     let identities = context.names.identities().iter();
     let faces = identities.filter(|identity| of(&identity.values));
     let found = faces
-        .map(|identity| {
-            let face = context.faces.iter().find(|row| row.id == identity.target)?;
-            let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
-            Some(&surface.geometry)
-        })
+        .map(|identity| Some(&context.surface_of(&identity.target)?.geometry))
         .collect::<Option<Vec<_>>>()?;
     (!found.is_empty()).then_some(found)
 }

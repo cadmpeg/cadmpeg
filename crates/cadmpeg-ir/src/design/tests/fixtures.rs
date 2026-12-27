@@ -1,28 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hand-built values of the design types, one or more per variant.
 
+use crate::test_support::design_root::{
+    constructions, feature, frame_value, generated, id, picked, point, selections,
+};
 use std::collections::BTreeMap;
-use std::fmt::Debug;
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameAxis, FrameValue,
-    InputReference, InputRole, PostStep, Relation, ScalarDimension, SourceMode, Subject,
-};
-use crate::design::dimension::{Dimension, ParameterRef, RefTarget};
+use crate::design::construction::{kinds, AxisValue, Construction, FrameAxis};
+use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{
     BendVariable, BinaryOp, Constant, Expression, ExpressionDialect, ExpressionToken, Function,
     Measure, MeasureKind, MeasureTarget, Neutral, Node, UnaryOp,
 };
-use crate::design::ids::{ContainerId, FeatureId, ParameterId};
-use crate::design::names::{NameEntry, NameKind, NameTable, NativeName, NativeNameValue, TopoName};
-use crate::design::options::{NativeOption, NativeOptions};
+use crate::design::ids::{ContainerId, ParameterId};
+use crate::design::names::{NameEntry, NameTable, NativeName, NativeNameValue};
 use crate::design::refs::{ConfigurationRef, EntityRef, RecordRef};
-use crate::design::selection::NativeSelections;
 use crate::design::selection::{
-    Anchor, DatumPart, MemberOrder, Members, OccurrencePath, PathStep, PickContext, PickDomain,
-    PickTarget, Picked, Picks, PrincipalEntity, Selection, StepRef, Witness,
+    DatumPart, OccurrencePath, PathStep, PickContext, PickDomain, PickTarget, Picked,
+    PrincipalEntity, StepRef, Witness,
 };
 use crate::design::units::{Unit, UnitSymbol};
 use crate::document::Topology;
@@ -33,37 +30,15 @@ use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, OccurrenceId, PcurveId, PointId,
     ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SubdId, SurfaceId, VertexId,
 };
-use crate::math::Point3;
-use crate::scalar::{FiniteReal, Length, NonNegativeReal};
-use crate::units::FinitePoint3;
+use crate::scalar::{FiniteReal, NonNegativeReal};
 use crate::units::UnitVector3;
-
-pub(super) fn id<T>(kind: &str, key: u32) -> T
-where
-    T: TryFrom<String>,
-    T::Error: Debug,
-{
-    T::try_from(format!("test:design:{kind}#{key}")).unwrap()
-}
 
 pub(super) fn text(value: &str) -> NonBlankString {
     NonBlankString::new(value).unwrap()
 }
 
-pub(super) fn length(value: f64) -> Length {
-    Length::new(value).unwrap()
-}
-
 pub(super) fn real(value: f64) -> FiniteReal {
     FiniteReal::new(value).unwrap()
-}
-
-pub(super) fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
-    FinitePoint3::new(Point3 { x, y, z }).unwrap()
-}
-
-pub(super) fn feature(key: u32) -> FeatureId {
-    id("feature", key)
 }
 
 pub(super) fn container(key: u32) -> ContainerId {
@@ -116,16 +91,6 @@ pub(super) fn record_refs() -> Vec<RecordRef> {
     ]
 }
 
-pub(super) fn generated(key: u32) -> TopoName {
-    TopoName::Generated {
-        kind: NameKind::Face,
-        feature: feature(key),
-        role: None,
-        generator: None,
-        index: None,
-    }
-}
-
 pub(super) fn name_entries() -> Vec<NameEntry> {
     vec![
         NameEntry {
@@ -145,19 +110,6 @@ pub(super) fn name_tables() -> Vec<NameTable> {
         .zip(name_entries().into_iter().cycle())
         .collect::<BTreeMap<_, _>>();
     vec![NameTable::default(), NameTable::from(entries)]
-}
-
-pub(super) fn picked(key: u32) -> Picked {
-    Picked::new(PickTarget::Entity(generated(key)))
-}
-
-pub(super) fn frame_value() -> FrameValue {
-    FrameValue {
-        origin: point(1.0, 2.0, 3.0),
-        x_axis: UnitVector3::X_AXIS,
-        y_axis: UnitVector3::Y_AXIS,
-        z_axis: UnitVector3::Z_AXIS,
-    }
 }
 
 pub(super) fn witness_body() -> Topology {
@@ -226,88 +178,6 @@ pub(super) fn picks_full() -> Vec<Picked> {
                 feature: feature(2),
                 part: Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
             })
-        },
-    ]
-}
-
-pub(super) fn members_of<O: MemberOrder>(keys: &[u32]) -> Members<Picked, O> {
-    Members::new(keys.iter().map(|key| picked(*key)).collect()).unwrap()
-}
-
-pub(super) fn selections<O: MemberOrder>() -> Vec<Selection<O>> {
-    vec![
-        Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(members_of(&[1])),
-            native: None,
-        },
-        Selection {
-            at: Anchor::Current,
-            picks: Picks::Unread,
-            native: Some(NativeSelections::try_from(vec!["Edge<1>".to_owned()]).unwrap()),
-        },
-    ]
-}
-
-pub(super) fn source_mode() -> SourceMode {
-    let options = NativeOptions::from([
-        (
-            crate::codec_name!("sldprt:flip"),
-            NativeOption::Bool(Dimension::Literal(true)),
-        ),
-        (
-            crate::codec_name!("sldprt:offset"),
-            NativeOption::Length(Dimension::Literal(length(2.5))),
-        ),
-    ]);
-    SourceMode {
-        codec: crate::codec_id!("sldprt"),
-        method: NativeNameValue::Integers(vec![4]),
-        native_options: options,
-        source_settings: NativeOptions::new(),
-    }
-}
-
-pub(super) fn construction_inputs() -> Vec<ConstructionInput> {
-    vec![
-        ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Offset,
-            }),
-            reference: Some(InputReference::Picks(selections().remove(0))),
-            value: Some(ScalarDimension::Length(Dimension::Literal(length(5.0)))),
-            reversed: Some(false),
-        },
-        ConstructionInput {
-            role: None,
-            reference: None,
-            value: None,
-            reversed: None,
-        },
-    ]
-}
-
-pub(super) fn constructions<K: ConstructionKind>(
-    resolved: K::Value,
-    configuration: K::Value,
-) -> Vec<Construction<K>> {
-    vec![
-        Construction {
-            inputs: construction_inputs(),
-            after: vec![PostStep::Flip(Dimension::Literal(true))],
-            solution: Some(0),
-            mode: Some(source_mode()),
-            resolved: Some(resolved),
-            resolved_in: BTreeMap::from([(id("configuration", 1), configuration)]),
-        },
-        Construction {
-            inputs: Vec::new(),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: None,
-            resolved_in: BTreeMap::new(),
         },
     ]
 }

@@ -130,5 +130,5 @@ fuzz_target!(|data: &[u8]| {
         _ => {}
     }
 
-    let _ = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &source_fidelity);
+    let _ = cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &source_fidelity);
 });

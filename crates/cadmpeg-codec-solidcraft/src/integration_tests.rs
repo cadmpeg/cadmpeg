@@ -1524,7 +1524,7 @@ fn bare_parameter_reference_expressions_validate_and_write_back() {
             )
             .unwrap(),
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
     assert!(
         validation.is_ok(),
         "bare parameter references failed IR validation: {:?}",
@@ -1646,9 +1646,11 @@ fn sheet_contour_decodes_to_contour_flange_and_refuses_invalid_inputs() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let report =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
-            .unwrap();
+    let report = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        result.ir(),
+        result.source_fidelity(),
+    )
+    .unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
     let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[1].definition.operation
     else {
@@ -1699,9 +1701,11 @@ fn cached_intermediate_states_validate_and_respect_chain_depth_limit() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let report =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(full.ir(), full.source_fidelity())
-            .unwrap();
+    let report = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+        full.ir(),
+        full.source_fidelity(),
+    )
+    .unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
     assert_eq!(full.ir().design.evaluations.len(), 2);
 

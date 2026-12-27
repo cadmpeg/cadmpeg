@@ -611,7 +611,7 @@ fn check_and_summary_report_the_limits_of_a_partial_document() {
     let dir = tempdir().unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.set_scope(ContentScope::design());
-    let complete = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let complete = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(json::to_value(&complete).unwrap().get("coverage").is_none());
     ir.omitted_mut().insert(Product::ModelingHistory);
     let model = crate::support::fixture(dir.path(), "partial.json", &ir);
@@ -643,7 +643,7 @@ fn check_and_summary_report_the_limits_of_a_partial_document() {
 
     let mut shallow = cadmpeg_ir::CadIr::empty();
     shallow.set_scope(ContentScope::geometry());
-    let coverage = cadmpeg_ir::validate::validate_neutral(&shallow)
+    let coverage = cadmpeg_check::validate::validate_neutral(&shallow)
         .unwrap()
         .coverage;
     assert_eq!(

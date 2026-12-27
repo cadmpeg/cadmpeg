@@ -1,17 +1,14 @@
 //! Compact body, edge and surface selection decoding.
 
 use super::component_paths::{
-    component_path_input_features, component_path_terminal_feature,
-    surface_selection_producer_features,
+    component_path_features, component_path_input_features, component_path_terminal_feature,
+    with_named_producer,
 };
-use super::endpoints::{
-    legacy_wide_profile_roster_curve, marker_profile_curve_role,
-    wide_indexed_curve_endpoint_indices,
-};
+use super::curve_cells::{is_identity, marker_locus, CurveHead, Locus};
+use super::endpoints::{legacy_wide_profile_roster_curve, wide_indexed_curve_endpoint_indices};
 use super::feature_sources::FeatureIndex;
 use super::markers::{
-    linked_profile_point, marker_coordinates, marker_head, marker_is_geometry_locus,
-    marker_native_code,
+    has_prefix, linked_profile_point, marker_coordinates, marker_head, marker_native_code,
 };
 use super::operations::repeated_class_token;
 use super::scalars::{operand_kind, FeatureObjects};
@@ -291,10 +288,8 @@ pub(super) fn compact_edge_selections(
             let terminal_feature_ref =
                 edge_owners::resolve_path(&path, &components, &features, &feature.id)
                     .into_feature();
-            let producer_feature_refs = compact_edge_producer_features(
-                &components,
-                &features,
-                &feature.id,
+            let producer_feature_refs = with_named_producer(
+                component_path_input_features(&components, &features, &feature.id),
                 terminal_feature_ref.as_deref(),
             );
             let id = format!("sldprt:feature-input:edge-selection#{lane_key}:{offset}");
@@ -684,10 +679,9 @@ pub(super) fn compact_surface_selections(
                 &components,
                 &features,
             );
-            let producer_feature_refs = surface_selection_producer_features(
-                &components,
+            let producer_feature_refs = with_named_producer(
+                component_path_features(&components, &features),
                 terminal_feature_ref.as_deref(),
-                &features,
             );
             let id = format!("sldprt:feature-input:surface-selection#{lane_key}:{offset}");
             let parent = lane.id.clone();
@@ -2243,21 +2237,6 @@ fn edge_terminal_source_at(payload: &[u8], end: usize) -> Option<u32> {
     (source != 0).then_some(source)
 }
 
-pub(crate) fn compact_edge_producer_features(
-    components: &[FeatureInputComponentPathEntry],
-    features: &FeatureIndex<'_>,
-    consumer_ref: &str,
-    owner: Option<&str>,
-) -> Vec<String> {
-    let mut producers = component_path_input_features(components, features, consumer_ref);
-    if let Some(owner) = owner {
-        if !producers.iter().any(|producer| producer == owner) {
-            producers.push(owner.to_owned());
-        }
-    }
-    producers
-}
-
 pub(crate) fn surface_selection_terminal_feature_at(
     payload: &[u8],
     marker: usize,
@@ -2409,8 +2388,8 @@ fn compact_component_separator(payload: &[u8], cursor: usize, gap: usize) -> boo
             };
             (first == 0 && second == 0)
                 || (first == u32::MAX && second <= 1)
-                || (first == 0 && !matches!(second, 0 | u32::MAX))
-                || (second == 0 && !matches!(first, 0 | u32::MAX))
+                || (first == 0 && is_identity(second))
+                || (second == 0 && is_identity(first))
         }
         10 => payload.get(cursor..cursor + 10) == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0]),
         12 => payload.get(cursor..cursor + 12) == Some(&[0; 12]),
@@ -2594,9 +2573,7 @@ pub(super) fn declared_general_curve_profile_prefix(
 }
 
 fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usize)> {
-    component_source_record_matching(payload, source, |reference| {
-        matches!(reference, 0 | u32::MAX)
-    })
+    component_source_record_matching(payload, source, |reference| !is_identity(reference))
 }
 
 fn component_source_record_matching(
@@ -2648,10 +2625,8 @@ fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
     {
         return None;
     }
-    component_source_record_matching(payload, prefix.checked_add(section::LEN)?, |reference| {
-        reference != 0 && reference != u32::MAX
-    })
-    .map(|(source, _)| source)
+    component_source_record_matching(payload, prefix.checked_add(section::LEN)?, is_identity)
+        .map(|(source, _)| source)
 }
 
 /// Whether the ten-byte child prefix at `prefix` carries a complete sweep
@@ -2905,10 +2880,9 @@ pub(super) fn coordinate_marker_local_links(
     offset: usize,
 ) -> Option<(Vec<u16>, u16)> {
     let parsed = (|| {
-        let legacy_geometry_linked_point = payload.get(offset..offset + LEGACY_SKETCH_MARKER.len())
-            == Some(LEGACY_SKETCH_MARKER)
+        let legacy_geometry_linked_point = has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
             && marker_native_code(payload, offset) == Some(1)
-            && marker_is_geometry_locus(payload, offset);
+            && marker_locus(payload, offset) == Some(Locus::Geometry);
         if legacy_geometry_linked_point {
             let (_, links) = linked_profile_point(payload, offset)?;
             let selector = links.first()?.0;
@@ -2952,12 +2926,10 @@ pub(super) fn coordinate_marker_local_links(
 
 fn counted_legacy_profile_line_layout(payload: &[u8], offset: usize) -> bool {
     marker_head(payload, offset, LEGACY_SKETCH_MARKER)
-        && marker_native_code(payload, offset) == Some(0)
-        && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
-        && marker_profile_curve_role(payload, offset) == Some(1)
-        && payload.get(offset + 31..offset + 39)
-            == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
+        && matches!(
+            CurveHead::at(payload, offset),
+            Some(CurveHead(0, Locus::Profile, 1, _, 0x04))
+        )
         && payload.get(offset + 84..offset + 86) == Some(&2u16.to_le_bytes())
 }
 

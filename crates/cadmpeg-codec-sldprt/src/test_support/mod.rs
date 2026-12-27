@@ -308,11 +308,11 @@ pub(crate) fn set_parameter(
     value: f64,
     unit: UnitSymbol,
 ) {
-    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
+    cadmpeg_check::edit::Editor::new(ir, &cadmpeg_ir::report::strictness::Strictness::default())
         .unwrap()
         .set_dimension(
             parameter,
-            cadmpeg_ir::edit::Literal::Number {
+            cadmpeg_ir::changes::Literal::Number {
                 value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite value"),
                 unit: Unit::from(unit),
             },
