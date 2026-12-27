@@ -7119,20 +7119,17 @@ pub(crate) fn parameter_records_from_section(
     let mut records = Vec::new();
     for framed in &section.framed {
         let row = &payload[framed.start..framed.end];
-        let (curve_id, after_id) = compact_int(row, 0);
-        let Some(&type_byte) = row.get(after_id) else {
-            continue;
-        };
-        let (_, after_feature) = compact_int(row, after_id + 1);
-        let body_start = after_feature + 2;
-        let Some(close) = row.len().checked_sub(1) else {
-            continue;
-        };
-        if row.get(close) != Some(&psb::token::COMPOUND_CLOSE) || body_start > close {
-            continue;
-        }
         let suffix_start = framed.suffix_start;
-        if suffix_start < body_start {
+        let Some(TopologyPrefix {
+            id: curve_id,
+            type_byte,
+            end: body_start,
+            ..
+        }) = topology_prefix(row, 0, suffix_start)
+        else {
+            continue;
+        };
+        if row.last() != Some(&psb::token::COMPOUND_CLOSE) || body_start >= row.len() {
             continue;
         }
         let body = row[body_start..suffix_start].to_vec();
