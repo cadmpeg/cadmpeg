@@ -2,7 +2,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use super::{joint, pole_travel, ring_band, unwrap_lane, LoopWalk, RingBand};
+use super::{band_above, joint, pole_travel, ring_band, unwrap_lane, LoopWalk, RingBand};
 use crate::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
 use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry};
@@ -176,6 +176,18 @@ fn a_loop_goes_along_a_pole_with_the_face_beside_it() {
         assert_eq!(found, direction);
         assert!((length - amount).abs() <= 1.0e-12, "{length}");
         assert_eq!(pole_travel(0.5, 0.5, upper, reversed).1, 0.0);
+    }
+}
+
+#[test]
+fn a_face_lies_on_the_left_of_the_loop_that_turns_around_it() {
+    for (axis, forward) in [(0, true), (0, false), (1, true), (1, false)] {
+        let mut advance = [0.0; 2];
+        advance[axis] = if forward { 1.0 } else { -1.0 };
+        let left = [-advance[1], advance[0]];
+        let above = left[1 - axis] > 0.0;
+        assert_eq!(band_above(axis, forward, false), above);
+        assert_eq!(band_above(axis, forward, true), !above);
     }
 }
 
