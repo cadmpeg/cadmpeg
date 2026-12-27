@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::assembly::creating_features;
 use cadmpeg_ir::design::refs::Evaluated;
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::check::Finding;
 
@@ -125,10 +126,11 @@ fn check_pose(
 }
 
 fn first_occurrence(path: &OccurrencePath) -> Option<&str> {
-    match &path.0.first()?.occurrence {
-        StepRef::Occurrence(occurrence) => Some(occurrence.as_str()),
-        StepRef::Native(_) => None,
-    }
+    path.0
+        .first()?
+        .occurrence
+        .occurrence_id()
+        .map(OccurrenceId::as_str)
 }
 
 #[cfg(test)]
