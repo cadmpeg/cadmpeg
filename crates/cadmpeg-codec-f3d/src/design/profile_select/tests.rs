@@ -51,6 +51,7 @@ mod native_profile_picks;
 mod only_profile;
 pub(super) mod resolution_rules;
 mod revolve_rings;
+mod section_bindings;
 pub(super) mod selection_fixtures;
 mod spatial_transition;
 mod typed_regions;
@@ -168,19 +169,21 @@ fn planar_resolution<'a>(
     sketch_entities: &'a [SketchEntity],
 ) -> SketchProfileResolution<'a> {
     SketchProfileResolution {
-        profile_curves: &[],
         entities: &[],
-        entity_selection_operands: operands,
-        placements,
-        curve_identities,
-        sketches,
-        sketch_entities,
-        spatial_sketches: &[],
-        spatial_sketch_entities: &[],
         histories: &[],
         scope_histories: no_scope_histories(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &[],
+            operands,
+            placements,
+            curve_identities,
+            sketches,
+            sketch_entities,
+            spatial_sketches: &[],
+            spatial_sketch_entities: &[],
+        },
     }
 }
 
@@ -512,19 +515,21 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     .unwrap();
     let placements = [placement];
     let resolution = SketchProfileResolution {
-        profile_curves: &[],
         entities: &[],
-        entity_selection_operands: &[],
-        placements: &placements,
-        curve_identities: &curves,
-        sketches: &[],
-        sketch_entities: &[],
-        spatial_sketches: &spatial_sketches,
-        spatial_sketch_entities: &spatial_entities,
         histories: &[],
         scope_histories: &HashMap::new(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &[],
+            operands: &[],
+            placements: &placements,
+            curve_identities: &curves,
+            sketches: &[],
+            sketch_entities: &[],
+            spatial_sketches: &spatial_sketches,
+            spatial_sketch_entities: &spatial_entities,
+        },
     };
 
     assert_eq!(
@@ -606,7 +611,10 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     })
     .unwrap();
     let noncoincident_resolution = SketchProfileResolution {
-        spatial_sketch_entities: &noncoincident_entities,
+        paths: EntitySelectionPathResolution {
+            spatial_sketch_entities: &noncoincident_entities,
+            ..resolution.paths
+        },
         ..resolution
     };
     assert_eq!(
@@ -660,7 +668,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketch_entities,
     );
     assert_eq!(
-        resolve_entity_selection_path(&group, &resolution.path_resolution()),
+        resolve_entity_selection_path(&group, &resolution.paths),
         Some(
             PathCurves::sketch(
                 sketch.clone(),
@@ -682,7 +690,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(resolve_entity_selection_path(&group, &mixed_resolution.path_resolution()).is_none());
+    assert!(resolve_entity_selection_path(&group, &mixed_resolution.paths).is_none());
 
     let incomplete_resolution = planar_resolution(
         &operands,
@@ -691,9 +699,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(
-        resolve_entity_selection_path(&group, &incomplete_resolution.path_resolution()).is_none()
-    );
+    assert!(resolve_entity_selection_path(&group, &incomplete_resolution.paths).is_none());
 }
 
 #[test]

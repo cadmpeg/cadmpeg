@@ -68,10 +68,7 @@ pub fn mm() -> Unit {
 }
 
 pub fn reference(key: u32) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter_id(key)),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter_id(key)))
 }
 
 pub fn neutral(text: &str, refs: &[ParameterRef], measures: &[Measure]) -> Expression {
@@ -143,13 +140,11 @@ pub fn length(key: u32, expression: Expression, value: Option<f64>) -> DesignPar
 
 pub fn measure(at: Position, cached: f64) -> Measure {
     Measure {
-        kind: MeasureKind::Length,
-        of: MeasureTarget::Selection(Selection {
-            at: Anchor::Pinned(at),
-            picks: Picks::Unread,
-            native: None,
-        }),
         cached: Some(real(cached)),
+        ..Measure::new(
+            MeasureKind::Length,
+            MeasureTarget::Selection(Selection::new(Anchor::Pinned(at), Picks::Unread)),
+        )
     }
 }
 
@@ -164,26 +159,19 @@ pub fn evaluation(
     content: Option<StateContent>,
 ) -> Evaluation {
     Evaluation {
-        id: id("evaluation", key),
-        scope: definition(),
         configuration,
-        of,
-        status: EvaluationStatus::Current,
         content,
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", key),
+            definition(),
+            of,
+            EvaluationStatus::Current,
+        )
     }
 }
 
 pub fn body(key: u32) -> Body {
-    Body {
-        unstated: None,
-        id: id("body", key),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-    }
+    Body::new(id("body", key), BodyKind::Solid)
 }
 
 pub fn with_bodies(keys: &[u32]) -> StateContent {
@@ -211,11 +199,7 @@ pub fn timeline() -> CadIr {
         id: container.clone(),
         kind: OrderedKind::Timeline,
         members: (1..=3).map(|key| Member::Feature(feature(key))).collect(),
-        folders: vec![Folder {
-            name: None,
-            first: 1,
-            last: 2,
-        }],
+        folders: vec![Folder::new(1, 2)],
         rollback: Some(Rollback::End),
         placement: None,
     });
@@ -225,13 +209,7 @@ pub fn timeline() -> CadIr {
         active_configuration: None,
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
-        current: vec![CurrentState {
-            at: after(3),
-            bodies: Vec::new(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
-        }],
+        current: vec![CurrentState::new(after(3), EvaluationStatus::Current)],
         unproduced: BTreeSet::default(),
         unstated: None,
     });
@@ -268,17 +246,8 @@ pub fn timeline() -> CadIr {
 
 pub fn with_base(document: &mut CadIr) {
     document.design.configurations.push(DesignConfiguration {
-        id: configuration(9),
-        scope: definition(),
         name: NonBlankString::new("Base".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(configuration(9), definition(), Overrides::default())
     });
     document.design.scopes[0].active_configuration = Some(configuration(9));
     for evaluation in &mut document.design.evaluations {
@@ -309,20 +278,16 @@ pub fn cache(document: &CadIr, key: u32) -> Option<ParameterValue> {
 
 pub fn arrangement(key: u32, parameters: BTreeMap<ParameterId, ParameterOverride>) -> Arrangement {
     Arrangement {
-        id: id("arrangement", key),
-        scope: definition(),
         name: NonBlankString::new(format!("A{key}")),
         kind: Some(ArrangementKind::Positional),
-        configuration: None,
-        overrides: Overrides {
-            parameters,
-            ..Overrides::default()
-        },
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..Arrangement::new(
+            id("arrangement", key),
+            definition(),
+            Overrides {
+                parameters,
+                ..Overrides::default()
+            },
+        )
     }
 }
 
@@ -330,6 +295,7 @@ pub fn length_override(text: &str, refs: &[ParameterRef], value: f64) -> Paramet
     ParameterOverride {
         expression: Some(neutral(text, refs, &[])),
         value: Some(ParameterValue::Number(real(value))),
+        ..ParameterOverride::new()
     }
 }
 
@@ -371,11 +337,8 @@ pub fn grouped() -> CadIr {
     document.design.parameters.clear();
     document.design.scopes[0].current = (1..=3)
         .map(|key| CurrentState {
-            at: after(key),
             bodies: vec![id("body", key)],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(after(key), EvaluationStatus::Current)
         })
         .collect();
     document.geometry = crate::document::Topology::default();
@@ -403,17 +366,8 @@ pub fn configured() -> CadIr {
     document.design.evaluations.clear();
     for key in [1, 2] {
         document.design.configurations.push(DesignConfiguration {
-            id: configuration(key),
-            scope: definition(),
             name: NonBlankString::new(format!("C{key}")),
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            native_ref: None,
-            unstated: None,
+            ..DesignConfiguration::new(configuration(key), definition(), Overrides::default())
         });
     }
     let scope = &mut document.design.scopes[0];

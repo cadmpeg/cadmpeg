@@ -202,6 +202,7 @@ impl DesignDependencies {
             parameters: nodes.parameters,
             evaluations,
             current_states: current_states.into_iter().collect(),
+            ..DependencyImpact::new()
         }
     }
 
@@ -282,6 +283,7 @@ impl DesignDependencies {
             parameters: nodes.parameters,
             evaluations,
             current_states: current_states.into_iter().collect(),
+            ..DependencyImpact::new()
         }
     }
 

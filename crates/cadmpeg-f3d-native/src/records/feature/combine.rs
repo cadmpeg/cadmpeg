@@ -24,26 +24,6 @@ cadmpeg_core::named_optional_field!(
     "legacy_external_identity"
 );
 cadmpeg_core::named_optional_field!(deserialize_body_node, DesignCombineBodyNode, "body_node");
-cadmpeg_core::named_optional_field!(
-    deserialize_external_property_key,
-    DesignRelaxedGuidText,
-    "external_property_key"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_external_property_key_offset,
-    u64,
-    "external_property_key_offset"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_external_version_urn,
-    String,
-    "external_version_urn"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_external_version_urn_offset,
-    u64,
-    "external_version_urn_offset"
-);
 /// Serialized prologue form of a `Combine` scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,173 +45,291 @@ pub struct DesignExternalVersion {
     pub version_urn: Located<String>,
 }
 
-/// Cross-document persistent body identity carried by a `Combine` tool selector.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "DesignCombineExternalBodyIdentityWire")]
-pub struct DesignCombineExternalBodyIdentity {
-    /// Asset GUID of the enclosing body selector.
-    selector_asset_id: DesignRelaxedGuidText,
-    /// Byte offset of `selector_asset_id`.
-    selector_asset_id_offset: u64,
-    /// Context GUID of the enclosing body selector.
-    selector_context_id: DesignRelaxedGuidText,
-    /// Byte offset of `selector_context_id`.
-    selector_context_id_offset: u64,
-    /// Same-segment occurrence reference preceding the external body reference.
-    occurrence_reference: u64,
-    /// Byte offset of `occurrence_reference`.
-    occurrence_reference_offset: u64,
-    /// Entity reference of the body in the referenced document.
-    external_body_reference: u64,
-    /// Byte offset of `external_body_reference`.
-    external_body_reference_offset: u64,
-    /// Segment carried by the cross-document body reference.
-    external_segment: u32,
-    /// Byte offset of `external_segment`.
-    external_segment_offset: u64,
-    /// Byte offset of `external_asset_id`.
-    external_asset_id_offset: u64,
-    /// Link name carried by the cross-document body reference.
-    external_link_name: String,
-    /// Byte offset of `external_link_name`.
-    external_link_name_offset: u64,
-    /// Located property key and referenced-document version identity.
-    external_version: Option<DesignExternalVersion>,
-    /// Raw selection stamp and binary64 evaluation-scalar bits, separated by the epoch.
-    #[serde(default)]
-    tail_values: [u64; 2],
-    /// Byte offsets of `tail_values` in source order.
-    #[serde(default)]
-    tail_value_offsets: [u64; 2],
-}
-
-#[derive(Serialize)]
-struct DesignCombineExternalBodyIdentityRef<'a> {
-    selector_asset_id: &'a str,
-    selector_asset_id_offset: u64,
-    selector_context_id: &'a str,
-    selector_context_id_offset: u64,
-    occurrence_reference: u64,
-    occurrence_reference_offset: u64,
-    external_body_reference: u64,
-    external_body_reference_offset: u64,
-    external_segment: u32,
-    external_segment_offset: u64,
-    external_asset_id: &'a str,
-    external_asset_id_offset: u64,
-    external_link_name: &'a str,
-    external_link_name_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_property_key: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_property_key_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_version_urn: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_version_urn_offset: Option<u64>,
-    tail_values: [u64; 2],
-    tail_value_offsets: [u64; 2],
-}
-
-impl Serialize for DesignCombineExternalBodyIdentity {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DesignCombineExternalBodyIdentityRef {
-            selector_asset_id: self.selector_asset_id.as_str(),
-            selector_asset_id_offset: self.selector_asset_id_offset,
-            selector_context_id: self.selector_context_id.as_str(),
-            selector_context_id_offset: self.selector_context_id_offset,
-            occurrence_reference: self.occurrence_reference,
-            occurrence_reference_offset: self.occurrence_reference_offset,
-            external_body_reference: self.external_body_reference,
-            external_body_reference_offset: self.external_body_reference_offset,
-            external_segment: self.external_segment,
-            external_segment_offset: self.external_segment_offset,
-            external_asset_id: self.selector_asset_id.as_str(),
-            external_asset_id_offset: self.external_asset_id_offset,
-            external_link_name: &self.external_link_name,
-            external_link_name_offset: self.external_link_name_offset,
-            external_property_key: self
-                .external_version
-                .as_ref()
-                .map(|version| version.property_key.value.as_str()),
-            external_property_key_offset: self
-                .external_version
-                .as_ref()
-                .map(|version| version.property_key.offset),
-            external_version_urn: self
-                .external_version
-                .as_ref()
-                .map(|version| version.version_urn.value.as_str()),
-            external_version_urn_offset: self
-                .external_version
-                .as_ref()
-                .map(|version| version.version_urn.offset),
-            tail_values: self.tail_values,
-            tail_value_offsets: self.tail_value_offsets,
-        }
-        .serialize(serializer)
-    }
-}
-
-/// Wire fields for an external Combine body identity.
+/// Asset, context and occurrence columns that open an external selector.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DesignCombineExternalBodyIdentityWire {
-    /// Asset GUID of the enclosing body selector.
+pub struct DesignExternalSelectorHead {
+    /// Asset GUID of the enclosing selector.
     pub selector_asset_id: DesignRelaxedGuidText,
     /// Byte offset of `selector_asset_id`.
     pub selector_asset_id_offset: u64,
-    /// Context GUID of the enclosing body selector.
+    /// Context GUID of the enclosing selector.
     pub selector_context_id: DesignRelaxedGuidText,
     /// Byte offset of `selector_context_id`.
     pub selector_context_id_offset: u64,
-    /// Same-segment occurrence reference preceding the external body reference.
+    /// Same-segment occurrence reference preceding the external reference.
     pub occurrence_reference: u64,
     /// Byte offset of `occurrence_reference`.
     pub occurrence_reference_offset: u64,
+}
+
+/// Document columns that follow the object of a cross-document reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignExternalDocument {
+    /// Segment carried by the cross-document reference.
+    pub external_segment: u32,
+    /// Byte offset of `external_segment`.
+    pub external_segment_offset: u64,
+    /// Asset GUID carried by the cross-document reference.
+    pub external_asset_id: DesignRelaxedGuidText,
+    /// Byte offset of `external_asset_id`.
+    pub external_asset_id_offset: u64,
+    /// Link name carried by the cross-document reference.
+    pub external_link_name: String,
+    /// Byte offset of `external_link_name`.
+    pub external_link_name_offset: u64,
+    /// Located property key and referenced-document version identity.
+    #[serde(flatten, with = "external_version_columns")]
+    pub external_version: Option<DesignExternalVersion>,
+}
+
+mod external_version_columns {
+    use super::{DesignExternalVersion, DesignRelaxedGuidText, Located};
+    use serde::{Deserialize, Serialize};
+
+    cadmpeg_core::named_optional_field!(
+        deserialize_property_key,
+        DesignRelaxedGuidText,
+        "external_property_key"
+    );
+    cadmpeg_core::named_optional_field!(
+        deserialize_property_key_offset,
+        u64,
+        "external_property_key_offset"
+    );
+    cadmpeg_core::named_optional_field!(deserialize_version_urn, String, "external_version_urn");
+    cadmpeg_core::named_optional_field!(
+        deserialize_version_urn_offset,
+        u64,
+        "external_version_urn_offset"
+    );
+
+    #[derive(Deserialize)]
+    struct Wire {
+        #[serde(
+            rename = "external_property_key",
+            default,
+            deserialize_with = "deserialize_property_key"
+        )]
+        property_key: Option<DesignRelaxedGuidText>,
+        #[serde(
+            rename = "external_property_key_offset",
+            default,
+            deserialize_with = "deserialize_property_key_offset"
+        )]
+        property_key_offset: Option<u64>,
+        #[serde(
+            rename = "external_version_urn",
+            default,
+            deserialize_with = "deserialize_version_urn"
+        )]
+        version_urn: Option<String>,
+        #[serde(
+            rename = "external_version_urn_offset",
+            default,
+            deserialize_with = "deserialize_version_urn_offset"
+        )]
+        version_urn_offset: Option<u64>,
+    }
+
+    #[derive(Serialize)]
+    struct WireRef<'a> {
+        #[serde(rename = "external_property_key")]
+        property_key: &'a DesignRelaxedGuidText,
+        #[serde(rename = "external_property_key_offset")]
+        property_key_offset: u64,
+        #[serde(rename = "external_version_urn")]
+        version_urn: &'a str,
+        #[serde(rename = "external_version_urn_offset")]
+        version_urn_offset: u64,
+    }
+
+    pub(super) fn serialize<V, S: serde::Serializer>(
+        version: &V,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        for<'a> &'a V: IntoIterator<Item = &'a DesignExternalVersion>,
+    {
+        version
+            .into_iter()
+            .next()
+            .map(|version| WireRef {
+                property_key: &version.property_key.value,
+                property_key_offset: version.property_key.offset,
+                version_urn: &version.version_urn.value,
+                version_urn_offset: version.version_urn.offset,
+            })
+            .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<DesignExternalVersion>, D::Error> {
+        let wire = Wire::deserialize(deserializer)?;
+        match (
+            wire.property_key,
+            wire.property_key_offset,
+            wire.version_urn,
+            wire.version_urn_offset,
+        ) {
+            (None, None, None, None) => Ok(None),
+            (Some(key), Some(key_offset), Some(urn), Some(urn_offset)) => {
+                Ok(Some(DesignExternalVersion {
+                    property_key: Located {
+                        value: key,
+                        offset: key_offset,
+                    },
+                    version_urn: Located {
+                        value: urn,
+                        offset: urn_offset,
+                    },
+                }))
+            }
+            _ => Err(serde::de::Error::custom(
+                "external_property_key, external_property_key_offset, external_version_urn and external_version_urn_offset must occur together",
+            )),
+        }
+    }
+}
+
+impl DesignExternalSelectorHead {
+    /// The offset after the reference to `object` in `document` that follows
+    /// this head, when every column follows the one before it.
+    pub fn reference_end(
+        &self,
+        object: Located<u64>,
+        document: &DesignExternalDocument,
+    ) -> Result<u64, String> {
+        let text_end = |offset: u64, text: &str| -> Option<u64> {
+            offset.checked_add(
+                u64::try_from(text.encode_utf16().count())
+                    .ok()?
+                    .checked_mul(2)?,
+            )
+        };
+        let after_text = |offset: u64, text: &str, delta: u64| {
+            text_end(offset, text).and_then(|end| end.checked_add(delta))
+        };
+        let name_length = |field: &str, text: &str| {
+            (1..=256)
+                .contains(&text.encode_utf16().count())
+                .then_some(())
+                .ok_or_else(|| format!("{field} must hold 1 to 256 UTF-16 code units"))
+        };
+        if !document
+            .external_asset_id
+            .as_str()
+            .eq_ignore_ascii_case(self.selector_asset_id.as_str())
+        {
+            return Err("external_asset_id must match selector_asset_id".into());
+        }
+        if self.occurrence_reference == 0 || object.value == 0 {
+            return Err("occurrence and external references must be nonzero".into());
+        }
+        name_length("external_link_name", &document.external_link_name)?;
+        let link_name_end = text_end(
+            document.external_link_name_offset,
+            &document.external_link_name,
+        );
+        let chain = [
+            (
+                "selector_context_id_offset",
+                self.selector_context_id_offset,
+                after_text(
+                    self.selector_asset_id_offset,
+                    self.selector_asset_id.as_str(),
+                    4,
+                ),
+            ),
+            (
+                "occurrence_reference_offset",
+                self.occurrence_reference_offset,
+                after_text(
+                    self.selector_context_id_offset,
+                    self.selector_context_id.as_str(),
+                    13,
+                ),
+            ),
+            (
+                "external reference offset",
+                object.offset,
+                self.occurrence_reference_offset.checked_add(15),
+            ),
+            (
+                "external_segment_offset",
+                document.external_segment_offset,
+                object.offset.checked_add(9),
+            ),
+            (
+                "external_asset_id_offset",
+                document.external_asset_id_offset,
+                document.external_segment_offset.checked_add(8),
+            ),
+            (
+                "external_link_name_offset",
+                document.external_link_name_offset,
+                after_text(
+                    document.external_asset_id_offset,
+                    document.external_asset_id.as_str(),
+                    5,
+                ),
+            ),
+        ];
+        let (version_chain, end) = match &document.external_version {
+            None => (None, link_name_end.and_then(|end| end.checked_add(1))),
+            Some(version) => {
+                name_length("external_version_urn", &version.version_urn.value)?;
+                let version_chain = [
+                    (
+                        "external_property_key_offset",
+                        version.property_key.offset,
+                        link_name_end.and_then(|end| end.checked_add(5)),
+                    ),
+                    (
+                        "external_version_urn_offset",
+                        version.version_urn.offset,
+                        after_text(
+                            version.property_key.offset,
+                            version.property_key.value.as_str(),
+                            4,
+                        ),
+                    ),
+                ];
+                (
+                    Some(version_chain),
+                    text_end(version.version_urn.offset, &version.version_urn.value),
+                )
+            }
+        };
+        if let Some((field, ..)) = chain
+            .into_iter()
+            .chain(version_chain.into_iter().flatten())
+            .find(|(_, actual, expected)| *expected != Some(*actual))
+        {
+            return Err(format!(
+                "{field} disagrees with the external identity offset chain"
+            ));
+        }
+        end.ok_or_else(|| "external reference end overflows".into())
+    }
+}
+
+/// Cross-document persistent body identity carried by a `Combine` tool selector.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "DesignCombineExternalBodyIdentityWire")]
+pub struct DesignCombineExternalBodyIdentity(DesignCombineExternalBodyIdentityWire);
+
+/// Fields of an external Combine body identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignCombineExternalBodyIdentityWire {
+    #[serde(flatten)]
+    pub selector: DesignExternalSelectorHead,
     /// Entity reference of the body in the referenced document.
     pub external_body_reference: u64,
     /// Byte offset of `external_body_reference`.
     pub external_body_reference_offset: u64,
-    /// Segment carried by the cross-document body reference.
-    pub external_segment: u32,
-    /// Byte offset of `external_segment`.
-    pub external_segment_offset: u64,
-    /// Asset GUID carried by the cross-document body reference.
-    pub external_asset_id: DesignRelaxedGuidText,
-    /// Byte offset of `external_asset_id`.
-    pub external_asset_id_offset: u64,
-    /// Link name carried by the cross-document body reference.
-    pub external_link_name: String,
-    /// Byte offset of `external_link_name`.
-    pub external_link_name_offset: u64,
-    /// Optional property key preceding the version identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_external_property_key"
-    )]
-    pub external_property_key: Option<DesignRelaxedGuidText>,
-    /// Byte offset of `external_property_key` when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_external_property_key_offset"
-    )]
-    pub external_property_key_offset: Option<u64>,
-    /// Optional referenced-document version identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_external_version_urn"
-    )]
-    pub external_version_urn: Option<String>,
-    /// Byte offset of `external_version_urn` when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_external_version_urn_offset"
-    )]
-    pub external_version_urn_offset: Option<u64>,
+    #[serde(flatten)]
+    pub document: DesignExternalDocument,
     /// Raw selection stamp and binary64 evaluation-scalar bits, separated by the epoch.
     #[serde(default)]
     pub tail_values: [u64; 2],
@@ -241,213 +339,41 @@ pub struct DesignCombineExternalBodyIdentityWire {
 }
 
 impl DesignCombineExternalBodyIdentity {
-    pub fn selector_asset_id(&self) -> &DesignRelaxedGuidText {
-        &self.selector_asset_id
-    }
-    pub fn selector_asset_id_offset(&self) -> u64 {
-        self.selector_asset_id_offset
-    }
-    pub fn selector_context_id(&self) -> &DesignRelaxedGuidText {
-        &self.selector_context_id
-    }
-    pub fn occurrence_reference(&self) -> u64 {
-        self.occurrence_reference
+    pub fn selector(&self) -> &DesignExternalSelectorHead {
+        &self.0.selector
     }
     pub fn external_body_reference(&self) -> u64 {
-        self.external_body_reference
+        self.0.external_body_reference
     }
-    pub fn external_segment(&self) -> u32 {
-        self.external_segment
-    }
-    pub fn external_asset_id(&self) -> &DesignRelaxedGuidText {
-        &self.selector_asset_id
-    }
-    pub fn external_link_name(&self) -> &str {
-        &self.external_link_name
-    }
-    pub fn external_version(&self) -> Option<&DesignExternalVersion> {
-        self.external_version.as_ref()
+    pub fn document(&self) -> &DesignExternalDocument {
+        &self.0.document
     }
 }
 
 impl TryFrom<DesignCombineExternalBodyIdentityWire> for DesignCombineExternalBodyIdentity {
     type Error = String;
     fn try_from(wire: DesignCombineExternalBodyIdentityWire) -> Result<Self, Self::Error> {
-        let external_version = match (wire.external_property_key, wire.external_property_key_offset, wire.external_version_urn, wire.external_version_urn_offset) {
-            (None, None, None, None) => None,
-            (Some(key), Some(key_offset), Some(urn), Some(urn_offset)) => Some(DesignExternalVersion { property_key: Located { value: key, offset: key_offset }, version_urn: Located { value: urn, offset: urn_offset } }),
-            _ => return Err("external_property_key, external_property_key_offset, external_version_urn and external_version_urn_offset must occur together".into()),
-        };
-        if wire.external_asset_id != wire.selector_asset_id {
-            return Err("external_asset_id must match selector_asset_id".into());
-        }
-        if wire.occurrence_reference == 0 {
-            return Err("occurrence_reference must be nonzero".into());
-        }
-        if wire.external_body_reference == 0 {
-            return Err("external_body_reference must be nonzero".into());
-        }
-        if wire.external_link_name.is_empty() {
-            return Err("external_link_name must not be empty".into());
-        }
-        let utf16_end = |offset: u64, text: &str| -> Option<u64> {
-            offset.checked_add(
-                u64::try_from(text.encode_utf16().count())
-                    .ok()?
-                    .checked_mul(2)?,
-            )
-        };
-        let after_text = |offset: u64, text: &str, delta: u64| {
-            utf16_end(offset, text).and_then(|end| end.checked_add(delta))
-        };
         let prefix = u64_from_index(crate::layout::combine_external_selector_prefix::LEN + 4);
-        if wire.selector_asset_id_offset < prefix {
+        if wire.selector.selector_asset_id_offset < prefix {
             return Err("selector_asset_id_offset must follow the selector header".into());
         }
-        for (field, actual, expected) in [
-            (
-                "selector_context_id_offset",
-                wire.selector_context_id_offset,
-                after_text(
-                    wire.selector_asset_id_offset,
-                    wire.selector_asset_id.as_str(),
-                    4,
-                ),
-            ),
-            (
-                "occurrence_reference_offset",
-                wire.occurrence_reference_offset,
-                after_text(
-                    wire.selector_context_id_offset,
-                    wire.selector_context_id.as_str(),
-                    13,
-                ),
-            ),
-            (
-                "external_body_reference_offset",
-                wire.external_body_reference_offset,
-                wire.occurrence_reference_offset.checked_add(15),
-            ),
-            (
-                "external_segment_offset",
-                wire.external_segment_offset,
-                wire.external_body_reference_offset.checked_add(9),
-            ),
-            (
-                "external_asset_id_offset",
-                wire.external_asset_id_offset,
-                wire.external_segment_offset.checked_add(8),
-            ),
-            (
-                "external_link_name_offset",
-                wire.external_link_name_offset,
-                after_text(
-                    wire.external_asset_id_offset,
-                    wire.external_asset_id.as_str(),
-                    5,
-                ),
-            ),
-            (
-                "tail_value_offsets[1]",
-                wire.tail_value_offsets[1],
-                wire.tail_value_offsets[0].checked_add(12),
-            ),
-        ] {
-            if expected != Some(actual) {
-                return Err(format!(
-                    "{field} disagrees with the external identity offset chain"
-                ));
-            }
-        }
-        let tail_offset = match &external_version {
-            None => after_text(wire.external_link_name_offset, &wire.external_link_name, 7),
-            Some(version) => {
-                if version.version_urn.value.is_empty() {
-                    return Err("external_version_urn must not be empty".into());
-                }
-                if after_text(wire.external_link_name_offset, &wire.external_link_name, 5)
-                    != Some(version.property_key.offset)
-                {
-                    return Err(
-                        "external_property_key_offset disagrees with external_link_name".into(),
-                    );
-                }
-                if after_text(
-                    version.property_key.offset,
-                    version.property_key.value.as_str(),
-                    4,
-                ) != Some(version.version_urn.offset)
-                {
-                    return Err(
-                        "external_version_urn_offset disagrees with external_property_key".into(),
-                    );
-                }
-                after_text(version.version_urn.offset, &version.version_urn.value, 6)
-            }
-        };
-        if tail_offset != Some(wire.tail_value_offsets[0]) {
+        let end = wire.selector.reference_end(
+            Located {
+                value: wire.external_body_reference,
+                offset: wire.external_body_reference_offset,
+            },
+            &wire.document,
+        )?;
+        let tail_offset = end.checked_add(6);
+        if tail_offset != Some(wire.tail_value_offsets[0])
+            || tail_offset.and_then(|offset| offset.checked_add(12))
+                != Some(wire.tail_value_offsets[1])
+        {
             return Err(
-                "tail_value_offsets[0] disagrees with the external identity offset chain".into(),
+                "tail_value_offsets disagrees with the external identity offset chain".into(),
             );
         }
-        Ok(Self {
-            selector_asset_id: wire.selector_asset_id,
-            selector_asset_id_offset: wire.selector_asset_id_offset,
-            selector_context_id: wire.selector_context_id,
-            selector_context_id_offset: wire.selector_context_id_offset,
-            occurrence_reference: wire.occurrence_reference,
-            occurrence_reference_offset: wire.occurrence_reference_offset,
-            external_body_reference: wire.external_body_reference,
-            external_body_reference_offset: wire.external_body_reference_offset,
-            external_segment: wire.external_segment,
-            external_segment_offset: wire.external_segment_offset,
-            external_asset_id_offset: wire.external_asset_id_offset,
-            external_link_name: wire.external_link_name,
-            external_link_name_offset: wire.external_link_name_offset,
-            external_version,
-            tail_values: wire.tail_values,
-            tail_value_offsets: wire.tail_value_offsets,
-        })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignCombineExternalBodyIdentity> for DesignCombineExternalBodyIdentityWire {
-    fn from(record: DesignCombineExternalBodyIdentity) -> Self {
-        Self {
-            selector_asset_id: record.selector_asset_id.clone(),
-            selector_asset_id_offset: record.selector_asset_id_offset,
-            selector_context_id: record.selector_context_id,
-            selector_context_id_offset: record.selector_context_id_offset,
-            occurrence_reference: record.occurrence_reference,
-            occurrence_reference_offset: record.occurrence_reference_offset,
-            external_body_reference: record.external_body_reference,
-            external_body_reference_offset: record.external_body_reference_offset,
-            external_segment: record.external_segment,
-            external_segment_offset: record.external_segment_offset,
-            external_asset_id: record.selector_asset_id,
-            external_asset_id_offset: record.external_asset_id_offset,
-            external_link_name: record.external_link_name,
-            external_link_name_offset: record.external_link_name_offset,
-            external_property_key: record
-                .external_version
-                .as_ref()
-                .map(|version| version.property_key.value.clone()),
-            external_property_key_offset: record
-                .external_version
-                .as_ref()
-                .map(|version| version.property_key.offset),
-            external_version_urn: record
-                .external_version
-                .as_ref()
-                .map(|version| version.version_urn.value.clone()),
-            external_version_urn_offset: record
-                .external_version
-                .as_ref()
-                .map(|version| version.version_urn.offset),
-            tail_values: record.tail_values,
-            tail_value_offsets: record.tail_value_offsets,
-        }
+        Ok(Self(wire))
     }
 }
 

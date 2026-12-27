@@ -4,7 +4,6 @@
 use super::face_sources::indexed_operand_headers;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::text::{design_record_id, unbraced_guid};
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
@@ -22,6 +21,8 @@ use crate::metastream::{
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
@@ -445,11 +446,8 @@ pub(super) fn parse_work_point_sketch_point_frame(
     }
     let (identity_form, sketch_record_index, point_persistent_id) =
         if identity_at.checked_add(sketch_point_identity::LEN)? == next_at {
-            if bytes.get(
-                identity_at + indexed_header::LEN..identity_at + sketch_point_identity::PRESENCE,
-            )? != [0; 9]
-                || bytes.get(identity_at + sketch_point_identity::PRESENCE) != Some(&1)
-                || View::u32_le_at(bytes, identity_at + sketch_point_identity::PRESENCE + 1)? != 0
+            if empty_prologue_end(bytes, identity_at)?
+                != identity_at + sketch_point_identity::SKETCH_RECORD_INDEX
                 || View::u32_le_at(
                     bytes,
                     identity_at + sketch_point_identity::SKETCH_RECORD_INDEX + 4,
@@ -469,11 +467,9 @@ pub(super) fn parse_work_point_sketch_point_frame(
                 )?),
             )
         } else if identity_at.checked_add(compact_identity::LEN)? == next_at {
-            if !zeros_in(
-                bytes,
-                identity_at + indexed_header::LEN
-                    ..identity_at + compact_identity::SKETCH_RECORD_INDEX,
-            ) {
+            if empty_prologue_end(bytes, identity_at)?
+                != identity_at + compact_identity::SKETCH_RECORD_INDEX
+            {
                 return None;
             }
             (
@@ -558,14 +554,13 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         next_at,
         next_record_index,
     } = nested_identity::<3>(bytes, prefix.after_context_id, record_index)?;
-    let (primary_identity_offset, primary_identity, secondary) = if bytes
-        .get(identity_at + marked_curve::ZERO_PREFIX..identity_at + marked_curve::PRESENCE)?
-        == [0; 9]
-        && bytes.get(identity_at + marked_curve::PRESENCE) == Some(&1)
-        && bytes.get(
-            identity_at + marked_curve::PRESENCE + 1
-                ..identity_at + marked_curve::OWNER_RECORD_INDEX,
-        )? == [0; 12]
+    let prologue_end = empty_prologue_end(bytes, identity_at)?;
+    let unmarked = prologue_end == identity_at + compact_identity::SKETCH_RECORD_INDEX;
+    let (primary_identity_offset, primary_identity, secondary) = if !unmarked
+        && zeros_in(
+            bytes,
+            prologue_end..identity_at + marked_curve::OWNER_RECORD_INDEX,
+        )
         && View::u32_le_at(bytes, identity_at + marked_curve::OWNER_HIGH_ZERO)? == 0
         && View::u32_le_at(bytes, identity_at + marked_curve::CURVE_HIGH_ZERO)? == 0
         && identity_at.checked_add(marked_curve::LEN)? == next_at
@@ -595,9 +590,7 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
                 },
             ),
         )
-    } else if bytes.get(identity_at + 11..identity_at + 21)? == [0; 10]
-        && identity_at.checked_add(45)? == next_at
-    {
+    } else if unmarked && identity_at.checked_add(45)? == next_at {
         let curve_secondary_identity_offset = identity_at.checked_add(21)?;
         let primary_identity_offset = identity_at.checked_add(29)?;
         let secondary_identity_offset = identity_at.checked_add(37)?;
@@ -618,10 +611,7 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
                 },
             ),
         )
-    } else if sketch_point
-        && bytes.get(identity_at + 11..identity_at + compact_identity::SKETCH_RECORD_INDEX)?
-            == [0; 10]
-        && identity_at.checked_add(compact_identity::LEN)? == next_at
+    } else if sketch_point && unmarked && identity_at.checked_add(compact_identity::LEN)? == next_at
     {
         let primary_identity_offset =
             identity_at.checked_add(compact_identity::SKETCH_RECORD_INDEX)?;
@@ -640,9 +630,7 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
                 },
             ),
         )
-    } else if bytes.get(identity_at + 11..identity_at + 21)? == [0; 10]
-        && identity_at.checked_add(29)? == next_at
-    {
+    } else if unmarked && identity_at.checked_add(29)? == next_at {
         let primary_identity_offset = identity_at.checked_add(21)?;
         (
             primary_identity_offset,

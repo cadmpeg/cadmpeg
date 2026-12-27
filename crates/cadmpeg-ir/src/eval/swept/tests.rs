@@ -17,14 +17,13 @@ fn surface_id(name: &str) -> SurfaceId {
 
 fn push_surface(ir: &mut CadIr, name: &str, definition: ProceduralSurfaceDefinition) -> SurfaceId {
     let construction = ProceduralSurfaceId::mint(format!("test:ir:proc#{name}")).unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id(name),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id(name),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .procedural_surfaces
         .push(ProceduralSurface::new(construction, definition, None));
@@ -39,12 +38,9 @@ fn push_offset(ir: &mut CadIr, name: &str, support: SurfaceId, distance: f64) ->
 
 fn push_directrix(ir: &mut CadIr, solved: SolvedCurveGeometry) -> CurveId {
     let id = CurveId::mint("test:ir:curve#directrix").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(solved),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(id.clone(), CurveGeometry::Solved(solved)));
     id
 }
 

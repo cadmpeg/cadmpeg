@@ -172,5 +172,5 @@ fn body_entry(bytes: &[u8], start: usize, form: Form) -> Option<(u32, Entry)> {
 fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
     let (name, _) = crate::counted_span(bytes, tail.checked_add(body_name::COUNT)?, 2)?;
     (1..=NAME_LIMIT).contains(&(name.len() / 2)).then_some(())?;
-    crate::utf16le(name)
+    cadmpeg_core::decode::utf16le(name)
 }

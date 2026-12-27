@@ -201,26 +201,21 @@ fn a_dimension_resolves_through_the_active_configuration() {
     );
 
     document.design.configurations.push(DesignConfiguration {
-        id: configuration(1),
-        scope: definition(),
         name: NonBlankString::new("Long".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides {
-            parameters: BTreeMap::from([(
-                parameter_id(2),
-                ParameterOverride {
-                    expression: None,
-                    value: Some(ParameterValue::Number(real(50.0))),
-                },
-            )]),
-            ..Overrides::default()
-        },
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            configuration(1),
+            definition(),
+            Overrides {
+                parameters: BTreeMap::from([(
+                    parameter_id(2),
+                    ParameterOverride {
+                        value: Some(ParameterValue::Number(real(50.0))),
+                        ..ParameterOverride::new()
+                    },
+                )]),
+                ..Overrides::default()
+            },
+        )
     });
     document.design.scopes[0].active_configuration = Some(configuration(1));
     assert_eq!(
@@ -237,26 +232,21 @@ fn a_dimension_resolves_through_the_active_configuration() {
 fn a_dimension_inherits_the_nearest_configured_cache() {
     let mut document = timeline();
     let base = DesignConfiguration {
-        id: configuration(1),
-        scope: definition(),
         name: NonBlankString::new("parent".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides {
-            parameters: BTreeMap::from([(
-                parameter_id(2),
-                ParameterOverride {
-                    expression: None,
-                    value: Some(ParameterValue::Number(real(35.0))),
-                },
-            )]),
-            ..Overrides::default()
-        },
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            configuration(1),
+            definition(),
+            Overrides {
+                parameters: BTreeMap::from([(
+                    parameter_id(2),
+                    ParameterOverride {
+                        value: Some(ParameterValue::Number(real(35.0))),
+                        ..ParameterOverride::new()
+                    },
+                )]),
+                ..Overrides::default()
+            },
+        )
     };
     let mut child = base.clone();
     child.id = configuration(2);
@@ -319,26 +309,21 @@ fn stateless_features_follow_their_configuration() {
     document.design.features[1].suppressed = Some(Dimension::Negated(parameter_id(4)));
     assert_eq!(document.is_stateless(&feature(2), None), Ok(true));
     document.design.configurations.push(DesignConfiguration {
-        id: configuration(1),
-        scope: definition(),
         name: NonBlankString::new("Lean".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides {
-            features: BTreeMap::from([(
-                feature(3),
-                FeatureStateOverride {
-                    suppressed: Some(true),
-                    definition: None,
-                },
-            )]),
-            ..Overrides::default()
-        },
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            configuration(1),
+            definition(),
+            Overrides {
+                features: BTreeMap::from([(
+                    feature(3),
+                    FeatureStateOverride {
+                        suppressed: Some(true),
+                        ..FeatureStateOverride::new()
+                    },
+                )]),
+                ..Overrides::default()
+            },
+        )
     });
     assert_eq!(
         document.is_stateless(&feature(3), Some(&configuration(1))),

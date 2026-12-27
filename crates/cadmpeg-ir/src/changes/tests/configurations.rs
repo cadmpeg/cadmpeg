@@ -26,21 +26,16 @@ fn configuration_with(
     features: BTreeMap<FeatureId, FeatureStateOverride>,
 ) -> DesignConfiguration {
     DesignConfiguration {
-        id: configuration(key),
-        scope: definition(),
         name: cadmpeg_core::text::NonBlankString::new(format!("C{key}")),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides {
-            parameters,
-            features,
-            ..Overrides::default()
-        },
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            configuration(key),
+            definition(),
+            Overrides {
+                parameters,
+                features,
+                ..Overrides::default()
+            },
+        )
     }
 }
 
@@ -140,7 +135,7 @@ fn a_measured_cache_holds_only_where_nothing_differs() {
             feature(3),
             FeatureStateOverride {
                 suppressed: Some(true),
-                definition: None,
+                ..FeatureStateOverride::new()
             },
         )]),
     ));
@@ -184,13 +179,10 @@ fn an_own_value_holds_where_nothing_it_rests_on_differs() {
     use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 
     let mut document = timeline();
-    let external = ParameterRef {
-        target: RefTarget::External {
-            definition: id("product-definition", 2),
-            name: NonBlankString::new("width").unwrap(),
-        },
-        through: None,
-    };
+    let external = ParameterRef::new(RefTarget::External {
+        definition: id("product-definition", 2),
+        name: NonBlankString::new("width").unwrap(),
+    });
     let source = Expression::Source {
         dialect: ExpressionDialect::Creo,
         tokens: vec![ExpressionToken::Text("5".into())],
@@ -204,7 +196,7 @@ fn an_own_value_holds_where_nothing_it_rests_on_differs() {
         feature(3),
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     )]);
     document
@@ -241,10 +233,9 @@ fn an_own_value_holds_where_nothing_it_rests_on_differs() {
 fn an_edit_clears_a_cache_that_reads_through_an_occurrence() {
     let mut document = timeline();
     let through = ParameterRef {
-        through: Some(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(id("occurrence", 1)),
-            configuration: None,
-        }])),
+        through: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            id("occurrence", 1),
+        ))])),
         ..reference(1)
     };
     document
@@ -276,8 +267,8 @@ fn a_dimension_reads_the_arrangement_in_force_first() {
         BTreeMap::from([(
             parameter_id(1),
             ParameterOverride {
-                expression: None,
                 value: Some(ParameterValue::Number(real(value))),
+                ..ParameterOverride::new()
             },
         )])
     };
