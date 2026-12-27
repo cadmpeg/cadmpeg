@@ -186,6 +186,9 @@ pub(crate) enum SldprtLossCode {
     /// the part remains in its native feature-input section (open item DI-129).
     FeatureInputSupportFaceRetained,
     FeatureInputArchiveWalkStopped,
+    /// The archive walk reads a length, angle, scaler or integer parameter
+    /// that the scan of the named scalars does not take.
+    FeatureInputParameterWithoutScalar,
     FeatureInputClassMapUnreconciled,
     FeatureInputMapCountUnstated,
     /// The file states no `swVersion` that selects the object layouts of a
@@ -729,6 +732,7 @@ impl SldprtLossCode {
             Self::FeatureScaleConfigUnread => "feature.scale-config-unread",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
+            Self::FeatureInputParameterWithoutScalar => "feature.input-parameter-without-scalar",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
             Self::FeatureInputMapCountUnstated => "feature.input-map-count-unstated",
             Self::FeatureInputArchiveVersionUnstated => "feature.input-archive-version-unstated",
@@ -1234,6 +1238,7 @@ impl SldprtLossCode {
             | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputParameterWithoutScalar
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureInputMapCountUnstated
             | Self::FeatureInputArchiveVersionUnstated
@@ -1885,6 +1890,7 @@ impl SldprtLossCode {
             | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputParameterWithoutScalar
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureInputMapCountUnstated
             | Self::FeatureInputArchiveVersionUnstated
