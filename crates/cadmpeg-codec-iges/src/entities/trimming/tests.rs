@@ -1429,32 +1429,25 @@ fn boundary_vertex_clustering_rejects_non_transitive_tolerance_neighborhoods() {
 }
 
 #[test]
-fn a_boundary_with_a_joint_within_the_resolution_is_still_checked_for_nesting() {
-    for corner in ["1.75,0.25", "1.7505,0.25"] {
+fn a_boundary_that_crosses_itself_is_refused_with_a_joint_within_the_resolution() {
+    for joint in ["1,1", "1.0005,1"] {
         let result = decode(owned_spec(&format!(
             "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
-OUT1@00010000 110,0,0,0,1,0,0;
-OUT2@00010000 110,1,0,0,1,1,0;
-OUT3@00010000 110,1,1,0,0,1,0;
-OUT4@00010000 110,0,1,0,0,0,0;
-OUTER@00010000 102,4,3,5,7,9;
-OUTBND@00010000 142,0,1,0,11,2;
-IN1@00010000 110,1.25,0.25,0,1.75,0.25,0;
-IN2@00010000 110,{corner},0,1.75,0.75,0;
-IN3@00010000 110,1.75,0.75,0,1.25,0.75,0;
-IN4@00010000 110,1.25,0.75,0,1.25,0.25,0;
-INNER@00010000 102,4,15,17,19,21;
-INBND@00010000 142,0,1,0,23,2;
-FACE 144,1,1,1,13,25;"
+EDGE1@00010000 110,0,0,0,1,1,0;
+EDGE2@00010000 110,{joint},0,1,0,0;
+EDGE3@00010000 110,1,0,0,0,1,0;
+EDGE4@00010000 110,0,1,0,0,0,0;
+BOUNDARY@00010000 141,0,1,1,4,3,1,0,5,1,0,7,1,0,9,1,0;
+BOUNDED 143,0,1,1,11;"
         )));
-        assert!(result.ir().geometry.faces.is_empty(), "{corner}");
+        assert!(result.ir().geometry.faces.is_empty(), "{joint}");
         assert!(
             reports_text(
                 result.report(),
                 IgesLossCode::GeometryNotProjected,
-                "trimmed-surface boundary loops are not simple"
+                "boundary loops are not simple"
             ),
-            "{corner}: {:#?}",
+            "{joint}: {:#?}",
             result.report().losses
         );
     }

@@ -4,7 +4,7 @@ use crate::native::tests::code_count;
 use crate::test_support::test_owned::{
     append_tetrahedral_shell, owned_test_file, owned_test_file_with_structures, OwnedTestEntity,
 };
-use crate::test_support::{decode, decode_container, iges_arena};
+use crate::test_support::{decode, decode_container, iges_arena, source_tag};
 
 #[track_caller]
 fn first_fields(
@@ -417,9 +417,12 @@ fn decode_view_visibility_retains_both_declared_counts_when_the_entity_list_over
 
     assert_eq!(fields["declared_view_count"], 1);
     assert_eq!(fields["declared_entity_count"], 2);
-    assert!(fields["displays"].as_array().unwrap().is_empty());
+    assert_eq!(fields["displays"][0]["view"], "iges:presentation:view#D1");
     assert!(fields["entities"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::ParameterCountOverdeclared),
+        1
+    );
 }
 
 #[test]
@@ -434,9 +437,12 @@ fn decode_drawing_retains_both_declared_counts_when_the_annotation_list_overruns
 
     assert_eq!(fields["declared_view_count"], 1);
     assert_eq!(fields["declared_annotation_count"], 3);
-    assert!(fields["views"].as_array().unwrap().is_empty());
+    assert_eq!(fields["views"][0]["view"], "iges:presentation:view#D1");
     assert!(fields["annotations"].as_array().unwrap().is_empty());
-    assert_no_count_loss(&result);
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::ParameterCountOverdeclared),
+        1
+    );
 }
 
 #[test]
@@ -459,14 +465,15 @@ fn decode_drawing_with_a_negative_declared_view_count_locates_no_annotation_coun
 #[test]
 fn decode_general_symbol_keeps_its_geometry_when_the_leader_list_overruns() {
     let bytes = owned_test_file(&[
-        entity(
+        OwnedTestEntity::new(
             212,
             0,
             "NOTE",
+            "00010100",
             "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HS;",
         ),
         OwnedTestEntity::new(100, 0, "GEOMETRY", "00010100", "100,0,0,0,1,0,1,0;"),
-        entity(228, 0, "SYMBOL", "228,1,1,3,2,5;"),
+        OwnedTestEntity::new(228, 0, "SYMBOL", "00000100", "228,1,1,3,2,5;"),
     ]);
     assert_overdeclared_contract(&bytes, 5);
     let result = decode(bytes);
@@ -493,7 +500,7 @@ fn every_list_past_the_end_of_its_record_is_charged() {
         (310, 0, "310,1,1HA,0,10,3,65,10,0,1,0,0,0;"),
         (310, 0, "310,1,1HA,0,10,1,65,10,0,4,0,0,0;"),
         (302, 5001, "302,1,1,1,5,1;"),
-        (302, 5001, "302,4,1,1,1,1;"),
+        (302, 5001, "302,2,1,1,1,1;"),
         (320, 0, "320,0,3HNET,4,1,0,3HREF,0,0;"),
         (402, 3, "402,4,0,1;"),
         (402, 3, "402,0,4,1;"),
@@ -722,7 +729,7 @@ fn an_attribute_table_that_overruns_its_record_is_reported_once() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.message.contains("D3"))
+        .filter(|loss| source_tag(loss) == Some("directory_entry:D3"))
         .collect();
     assert_eq!(losses.len(), 1, "{losses:#?}");
     assert_eq!(

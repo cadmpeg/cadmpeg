@@ -341,7 +341,7 @@ pub(crate) struct OverdeclaredCount {
 /// A count field and the fixed-width items that it declares.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CountedList {
-    count: usize,
+    pub(crate) count: usize,
     items: usize,
     stride: usize,
     whole: bool,

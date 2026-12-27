@@ -408,7 +408,7 @@ fn spline_surface_patches_meet_within_the_global_resolution() {
         ("0.001", 0.0, 1.000_5, true),
         ("0.001", 0.0, 1.001_5, false),
         ("0", 1000.0, 1001.0, true),
-        ("0", 1000.0, 1001.000_000_01, false),
+        ("0", 1000.0, 1_001.000_000_01, false),
     ] {
         let patch = |x: f64| {
             let mut coefficients = [0.0; 48];

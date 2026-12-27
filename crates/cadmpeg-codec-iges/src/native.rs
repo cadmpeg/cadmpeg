@@ -1405,6 +1405,23 @@ impl OverdeclaredCounts {
         self.held(sequence, record, end, list).unwrap_or_default()
     }
 
+    /// The number of items of `list` in one item of an outer list. A record
+    /// that ends before the count holds only the outer items before it.
+    fn nested(
+        &mut self,
+        sequence: u32,
+        record: &ParameterRecord,
+        end: usize,
+        list: CountedList,
+        outer: OverdeclaredCount,
+    ) -> Option<usize> {
+        if list.count >= end {
+            self.charge(sequence, outer);
+            return None;
+        }
+        self.held(sequence, Some(record), end, list)
+    }
+
     /// The declared number of one-field items where `present` fields hold them.
     fn within(&mut self, sequence: u32, declared: Option<usize>, present: usize) -> Option<usize> {
         let declared = declared?;
@@ -2614,11 +2631,15 @@ pub(crate) fn store(
                     break;
                 };
                 let declared_motion_count = record.integer(count_index);
-                let motion_count = overdeclared_counts.held(
+                let motion_count = overdeclared_counts.nested(
                     entry.sequence,
-                    Some(record),
+                    record,
                     end,
                     CountedList::after(count_index, 3).whole(),
+                    OverdeclaredCount {
+                        declared: count,
+                        present: characters.len(),
+                    },
                 );
                 let Some(motion_count) = motion_count else {
                     malformed = true;
@@ -3543,11 +3564,15 @@ pub(crate) fn store(
                         complete = false;
                         break;
                     };
-                    let Some(item_count) = overdeclared_counts.held(
+                    let Some(item_count) = overdeclared_counts.nested(
                         entry.sequence,
-                        Some(record),
+                        record,
                         end,
                         CountedList::after(count_index, 1),
+                        OverdeclaredCount {
+                            declared: class_count,
+                            present: classes.len(),
+                        },
                     ) else {
                         complete = false;
                         break;
@@ -4733,9 +4758,10 @@ pub(crate) fn store(
             let width = if entry.form == 3 { 1 } else { 5 };
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
             let views = CountedList::after(1, width).at(3).whole();
-            let view_count = overdeclared_counts.counted(entry.sequence, record, end, views);
+            let held_views = overdeclared_counts.held(entry.sequence, record, end, views);
+            let view_count = held_views.unwrap_or_default();
             let entity_start = 3 + view_count * width;
-            let declared = record.and_then(|record| {
+            let declared = record.filter(|_| held_views.is_some()).and_then(|record| {
                 crate::parameter::view_visibility_entity_count(record, global.global_table())
             });
             let entity_count = overdeclared_counts
@@ -4899,11 +4925,16 @@ pub(crate) fn store(
             let width = if entry.form == 0 { 3 } else { 4 };
             let end = record.map_or(0, |record| clamped_primary_end(entry.sequence, record));
             let views = CountedList::after(1, width).whole();
-            let view_count = overdeclared_counts.counted(entry.sequence, record, end, views);
+            let held_views = overdeclared_counts.held(entry.sequence, record, end, views);
+            let view_count = held_views.unwrap_or_default();
             let annotation_count_index = 2 + view_count * width;
             let annotations = CountedList::after(annotation_count_index, 1);
-            let annotation_count =
-                overdeclared_counts.counted(entry.sequence, record, end, annotations);
+            let annotation_count = overdeclared_counts.counted(
+                entry.sequence,
+                record.filter(|_| held_views.is_some()),
+                end,
+                annotations,
+            );
             let declared_view_count = record.and_then(|record| record.integer(1));
             let declared_annotation_count = declared_view_count
                 .and_then(|count| usize::try_from(count).ok())
