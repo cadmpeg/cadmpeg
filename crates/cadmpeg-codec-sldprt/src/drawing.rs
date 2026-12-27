@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
@@ -244,10 +245,8 @@ fn extract_format_size_from_custom_xml(
     let Some(text) = crate::container::xml_text(section.payload()) else {
         return Ok(None);
     };
-    let doc = match ctx.parse_xml(&text, "SLDDRW custom.xml") {
-        Ok(doc) => doc,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(doc) = readable(ctx.parse_xml(&text, "SLDDRW custom.xml"))? else {
+        return Ok(None);
     };
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
         if node.tag_name().name() == "property" && node.attribute("name") == Some("SWFormatSize") {
@@ -277,10 +276,8 @@ fn add_doc_props_xml(
     let Some(text) = crate::container::xml_text(section.payload()) else {
         return Ok(());
     };
-    let doc = match ctx.parse_xml(&text, "SLDDRW docProps XML") {
-        Ok(doc) => doc,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(()),
+    let Some(doc) = readable(ctx.parse_xml(&text, "SLDDRW docProps XML"))? else {
+        return Ok(());
     };
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
         let local = node.tag_name().name();
