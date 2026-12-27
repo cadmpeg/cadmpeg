@@ -93,6 +93,22 @@ fn body_key_edit_does_not_rewrite_ordinal_design_selector() {
     assert!(edits.design.is_empty());
 }
 
+#[test]
+fn body_key_edit_joins_design_body_binding_offset_when_unlisted_elsewhere() {
+    let edits =
+        ordinal_blob_body_key_edit(Some("BREP.source.smb"), true, false).expect("body-key edit");
+
+    assert_eq!(edits.asm.get(&1), Some(&500));
+    assert!(
+        edits
+            .design
+            .get("Design1/BulkStream.dat")
+            .is_some_and(|offsets| offsets.contains(&(40, 500))),
+        "expected design body binding offset 40 -> 500 in {:?}",
+        edits.design
+    );
+}
+
 fn ordinal_blob_body_key_edit(
     source_brep: Option<&str>,
     bound: bool,

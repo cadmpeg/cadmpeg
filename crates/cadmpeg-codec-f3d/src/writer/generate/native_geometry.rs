@@ -5086,6 +5086,27 @@ mod pcurve_chart_tests {
             }
         }
     }
+
+    #[test]
+    fn conic_pcurve_converts_to_exact_rational_nurbs() {
+        use cadmpeg_ir::geometry::pcurve::{CirclePcurve, PcurveGeometry, PcurveNurbsPoles};
+        let circle = PcurveGeometry::Circle(
+            CirclePcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, 1.0),
+                2.0,
+            )
+            .unwrap(),
+        );
+        let nurbs = super::native_pcurve_geometry(&circle, [0.0, std::f64::consts::TAU])
+            .expect("circle pcurve should convert to exact rational NURBS");
+        assert!(nurbs.degree() >= 2);
+        assert!(matches!(
+            nurbs.pole_rows(),
+            PcurveNurbsPoles::Rational { .. }
+        ));
+    }
 }
 
 fn refuse_support_pcurve_intervals(context: &IntcurveSupportContext) -> Result<(), CodecError> {
