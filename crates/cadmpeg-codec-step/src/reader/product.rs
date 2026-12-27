@@ -256,18 +256,10 @@ pub(super) fn decode(
             let definition_description = definition
                 .and_then(|definition| definition_descriptions.get(&definition))
                 .map(std::borrow::ToOwned::to_owned);
-            let description = if defined != Some(&None) {
-                product_description
-                    .as_deref()
-                    .map(std::borrow::ToOwned::to_owned)
-                    .or(definition_description)
+            let description = if defined == Some(&None) {
+                definition_description.or_else(|| product_description.clone())
             } else {
-                match definition_description {
-                    Some(description) => Some(description),
-                    None => product_description
-                        .as_deref()
-                        .map(std::borrow::ToOwned::to_owned),
-                }
+                product_description.clone().or(definition_description)
             };
             let bound = definition
                 .and_then(|definition| Some((definition, shape_bindings.remove(&definition)?)));

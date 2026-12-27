@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::sole::sole_in;
-use std::collections::HashMap;
 
 use super::scalars::FeatureObjectNames;
 use crate::records::{FeatureHistory, FeatureInputLane};
