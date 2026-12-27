@@ -2976,6 +2976,21 @@ pub(super) fn transfer_charted_blend_pcurves_with_solves(
         .map(|((slot, side, _, _, _, _), restated)| (slot, side, restated))
         .collect();
     let coedges = coedge_pcurves_on_caches(ctx, solves, brep, &caches, &chart_tolerances, linear)?;
+    let turned = parametric_edges_on_caches(ctx, brep, &caches, linear)?;
+    for (slot, side, pcurve) in turned {
+        brep.procedural_curves[slot].edit_definition(|definition| {
+            if let ProceduralCurveDefinition::SurfaceCurve {
+                family:
+                    cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric {
+                        context, ..
+                    },
+                ..
+            } = definition
+            {
+                context.set_unmapped_pcurve(side, Some(pcurve));
+            }
+        });
+    }
     let mut support = 0;
     for (slot, side, restated) in moved {
         support += usize::from(restated.is_none());
@@ -2987,6 +3002,173 @@ pub(super) fn transfer_charted_blend_pcurves_with_solves(
     }
     let coedges = coedges.apply(brep);
     Ok(DroppedBlendPcurves { support, coedges })
+}
+
+/// The pcurves of the parametric edge curves on blends whose spine closes, in
+/// the turn of the spine that the cache covers.
+///
+/// A blend repeats after a whole turn of its spine, so its file may state such
+/// a curve in any turn. The cache covers one interval of the spine, and outside
+/// it its polynomials leave the blend. A pcurve moves by whole turns where its
+/// ends then lie on the vertices of its edge.
+fn parametric_edges_on_caches(
+    ctx: &DecodeContext<'_>,
+    brep: &ProjectedBrep,
+    caches: &HashMap<cadmpeg_ir::ids::SurfaceId, (&cadmpeg_ir::geometry::nurbs::NurbsSurface, f64)>,
+    linear: f64,
+) -> Result<Vec<(usize, usize, cadmpeg_ir::geometry::pcurve::PcurveGeometry)>, CodecError> {
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    let mut found = Vec::new();
+    for (slot, procedural) in brep.procedural_curves.iter().enumerate() {
+        let ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric { context, .. },
+            ..
+        } = procedural.definition()
+        else {
+            continue;
+        };
+        for (side, support) in context.sides().iter().enumerate() {
+            let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
+                continue;
+            };
+            let (Some(&(cache, fit_tolerance)), None, PcurveGeometry::Nurbs { nurbs }) = (
+                caches.get(surface),
+                pcurve.parameter_range,
+                &pcurve.geometry,
+            ) else {
+                continue;
+            };
+            found.push((
+                slot,
+                side,
+                &procedural.id,
+                surface,
+                cache,
+                fit_tolerance,
+                nurbs,
+            ));
+        }
+    }
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let curves: HashMap<_, _> = brep.curves.iter().map(|curve| (&curve.id, curve)).collect();
+    let mut turns: HashMap<&cadmpeg_ir::ids::ProceduralSurfaceId, f64> = HashMap::default();
+    for procedural in &brep.procedural_surfaces {
+        if let ProceduralSurfaceDefinition::Blend(blend) = procedural.definition() {
+            let spine = blend.spine().as_ref().and_then(|spine| curves.get(spine));
+            if let Some(turn) = spine.and_then(|spine| spine_turn(&spine.geometry)) {
+                turns.insert(&procedural.id, turn);
+            }
+        }
+    }
+    let constructions: HashMap<_, _> = brep
+        .surfaces
+        .iter()
+        .filter_map(|surface| Some((&surface.id, surface.geometry.procedural_construction()?)))
+        .collect();
+    let owners: HashMap<_, _> = brep
+        .curves
+        .iter()
+        .filter_map(|curve| Some((curve.geometry.procedural_construction()?, &curve.id)))
+        .collect();
+    let edges: HashMap<_, _> = brep
+        .edges
+        .iter()
+        .filter_map(|edge| Some((edge.curve()?, edge)))
+        .collect();
+    let vertices: HashMap<_, _> = brep
+        .vertices
+        .iter()
+        .map(|vertex| (&vertex.id, &vertex.point))
+        .collect();
+    let points: HashMap<_, _> = brep
+        .points
+        .iter()
+        .map(|point| (&point.id, point.position().get()))
+        .collect();
+    let mut turned = Vec::new();
+    for (slot, side, construction, surface, cache, fit_tolerance, nurbs) in found {
+        let turn = constructions
+            .get(surface)
+            .and_then(|construction| turns.get(construction));
+        let edge = owners.get(construction).and_then(|curve| edges.get(curve));
+        let (Some(&turn), Some(edge)) = (turn, edge) else {
+            continue;
+        };
+        let ends = edge.ends.as_ref().and_then(|ends| {
+            Some([
+                *points.get(vertices.get(&ends.start)?)?,
+                *points.get(vertices.get(&ends.end)?)?,
+            ])
+        });
+        let (Some(ends), Some(moved)) = (ends, in_cache_turn(cache, nurbs, turn)) else {
+            continue;
+        };
+        let own = edge
+            .tolerance
+            .map_or(linear, cadmpeg_ir::scalar::PositiveLength::get);
+        let moved = PcurveGeometry::Nurbs { nurbs: moved };
+        if ends_reach_on_cache(ctx, &moved, cache, own + fit_tolerance, (ends, None))? {
+            turned.push((slot, side, moved));
+        }
+    }
+    Ok(turned)
+}
+
+/// The parameter length of one turn of a closed spine.
+fn spine_turn(spine: &cadmpeg_ir::geometry::CurveGeometry) -> Option<f64> {
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
+    match spine.solved()? {
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
+            Some(std::f64::consts::TAU)
+        }
+        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
+            let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?;
+            let [low, high] = domain.endpoints();
+            Some(high - low)
+        }
+        _ => None,
+    }
+}
+
+/// `pcurve` moved by the whole turns that bring it into the spine interval of
+/// `cache`. `None` where it lies there as it is, or in no turn.
+fn in_cache_turn(
+    cache: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
+    turn: f64,
+) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbs> {
+    let knots = cache.u_knots().as_slice();
+    let (first, last) = (*knots.first()?, *knots.last()?);
+    let points = pcurve.pole_rows().raw_points();
+    let (low, high) = points
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), point| {
+            (low.min(point.u), high.max(point.u))
+        });
+    let rounding = turn * 1.0e-12;
+    let inside = |shift: f64| low + shift >= first - rounding && high + shift <= last + rounding;
+    if inside(0.0) {
+        return None;
+    }
+    let shift = ((first - low - rounding) / turn).ceil() * turn;
+    if !inside(shift) {
+        return None;
+    }
+    let mut moved = pcurve.clone();
+    moved
+        .try_map_control_points(|_, point| {
+            let point = point.get();
+            let u = (point.u + shift).clamp(first, last);
+            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, point.v))
+                .ok_or(())
+        })
+        .ok()?;
+    Some(moved)
 }
 
 struct CoedgePcurveMoves {
