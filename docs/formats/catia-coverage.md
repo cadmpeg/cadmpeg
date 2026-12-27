@@ -822,6 +822,8 @@ current levels require those matrices and representative fixtures.
 - An edge that takes its curve from a consolidated pcurve on a cylinder, cone,
   sphere, or torus record keeps that pcurve on each face that has the frame of
   the record. A face with another frame gets no pcurve from the record.
+  When the edge names no face for its pcurves, the one face with that frame
+  takes the pcurve.
 - A cylinder takes its frame from the zero mask of its two radial directions.
   A cylinder whose range origin disagrees with the midpoint of its
   circumferential interval and its radius is rejected.
