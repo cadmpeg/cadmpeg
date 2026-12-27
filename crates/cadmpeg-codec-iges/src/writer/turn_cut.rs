@@ -8,8 +8,8 @@
 
 use super::rational_support::{CurveEnd, SeamCuts};
 use super::{
-    effective_topology_tolerance, topology_edge_explicit_tolerance, CarrierEntity, CurveSpan,
-    TopologyIndex, WrittenBoundary, WrittenPcurveUse,
+    effective_topology_tolerance, point_coordinate_scale, topology_edge_explicit_tolerance,
+    CarrierEntity, CurveSpan, TopologyIndex, WrittenBoundary, WrittenPcurveUse,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -113,7 +113,7 @@ pub(super) fn start_at_seam_cut<'ir>(
     };
     let [start, end] = carrier.span.range.get();
     let seed = 0.5f64.mul_add(end - start, start);
-    let exact = CUT_RESOLUTION * point.x.abs().max(point.y.abs()).max(point.z.abs()).max(1.0);
+    let exact = CUT_RESOLUTION * point_coordinate_scale(point);
     let tolerance =
         effective_topology_tolerance(topology_edge_explicit_tolerance(index, carrier.edge));
     let mut parameter = None;
