@@ -9,8 +9,9 @@ use super::{
 };
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::geometry_error::GeometryError;
+use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
-use crate::test_support::test_dump::anonymous_chunk;
+use crate::test_support::test_dump::{anonymous_chunk, anonymous_chunk_excluding};
 use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -35,7 +36,25 @@ fn decode(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedSurface, GeometryError> {
-    with_test_context(|ctx| super::decode(ctx, data, class, range, scale, archive, depth))
+    let mut warnings = Diagnostics::new();
+    decode_with_warnings(data, class, range, scale, archive, depth, &mut warnings)
+}
+
+fn decode_with_warnings(
+    data: &[u8],
+    class: Uuid,
+    range: std::ops::Range<usize>,
+    scale: MillimeterScale,
+    archive: ArchiveVersion,
+    depth: usize,
+    warnings: &mut Diagnostics,
+) -> Result<DecodedSurface, GeometryError> {
+    with_test_context(|ctx| {
+        let (surface, mut decoded_warnings) =
+            super::decode(ctx, data, class, range, scale, archive, depth)?;
+        warnings.append(&mut decoded_warnings);
+        Ok(surface)
+    })
 }
 
 fn read_poles(
@@ -218,7 +237,10 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     clipping.push(1);
     let mut viewports = 1_i32.to_le_bytes().to_vec();
     viewports.extend([0x33; 16]);
-    clipping.extend(anonymous_chunk(ArchiveVersion::V5, 0, &viewports));
+    let viewports_chunk = anonymous_chunk(ArchiveVersion::V5, 0, &viewports);
+    let viewports_start = clipping.len();
+    clipping.extend(&viewports_chunk);
+    let viewports_range = viewports_start..clipping.len();
     clipping.extend(2.5_f64.to_le_bytes());
     clipping.push(1);
     clipping.push(if item_order_valid { 10 } else { 13 });
@@ -239,13 +261,96 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     }
     clipping.push(0);
     clipping.extend([0xaa, 0xbb]);
-    let clipping = anonymous_chunk(ArchiveVersion::V5, 5, &clipping);
-    let mut outer = 1_i32.to_le_bytes().to_vec();
-    outer.extend(2_i32.to_le_bytes());
-    outer.extend(carrier);
-    outer.extend(clipping);
+    let clipping = anonymous_chunk_excluding(ArchiveVersion::V5, 5, &clipping, &[viewports_range]);
+    let mut outer = Vec::new();
+    let carrier_start = outer.len();
+    outer.extend(&carrier);
+    let carrier_range = carrier_start..outer.len();
+    let clipping_start = outer.len();
+    outer.extend(&clipping);
+    let clipping_range = clipping_start..outer.len();
     outer.extend([0xcc, 0xdd]);
-    crc_chunk(ArchiveVersion::V5, 0x4000_8000, &outer)
+    anonymous_chunk_excluding(
+        ArchiveVersion::V5,
+        2,
+        &outer,
+        &[carrier_range, clipping_range],
+    )
+}
+
+#[test]
+fn clipping_plane_checks_nested_anonymous_checksums() {
+    let valid = clipping_plane_payload(true);
+    let mut warnings = Diagnostics::new();
+    decode_with_warnings(
+        &valid,
+        CLIPPING_PLANE_SURFACE,
+        0..valid.len(),
+        MillimeterScale::IDENTITY,
+        ArchiveVersion::V8,
+        0,
+        &mut warnings,
+    )
+    .expect("valid clipping plane");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    // Locate the 4 CRC-bearing anonymous chunks in the V5-framed payload:
+    // outer, plane carrier, clipping plane, and viewport UUID list.
+    let outer = crate::chunks::chunk_at(&valid, 0, valid.len(), ArchiveVersion::V8, false)
+        .expect("outer chunk");
+    let carrier = crate::chunks::chunk_at(
+        &valid,
+        outer.body().start + 8,
+        outer.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("carrier chunk");
+    let clipping = crate::chunks::chunk_at(
+        &valid,
+        carrier.next_offset(),
+        outer.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("clipping chunk");
+    let uuid_list_offset = clipping.body().start + 8 + 16 + 16 + 128 + 1;
+    let uuid_list = crate::chunks::chunk_at(
+        &valid,
+        uuid_list_offset,
+        clipping.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("viewport list chunk");
+
+    for (label, chunk) in [
+        ("clipping-plane surface", outer),
+        ("clipping-plane carrier", carrier),
+        ("clipping plane", clipping),
+        ("clipping viewport list", uuid_list),
+    ] {
+        let mut corrupted = valid.clone();
+        corrupted[chunk.body().end] ^= 0xff;
+        let mut warnings = Diagnostics::new();
+        decode_with_warnings(
+            &corrupted,
+            CLIPPING_PLANE_SURFACE,
+            0..corrupted.len(),
+            MillimeterScale::IDENTITY,
+            ArchiveVersion::V8,
+            0,
+            &mut warnings,
+        )
+        .expect("corrupted CRC retains typed carrier");
+        assert!(
+            warnings.iter().any(|warning| {
+                warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)
+                    && warning.message.contains(label)
+            }),
+            "expected integrity failure for {label}, got {warnings:?}"
+        );
+    }
 }
 
 #[test]
