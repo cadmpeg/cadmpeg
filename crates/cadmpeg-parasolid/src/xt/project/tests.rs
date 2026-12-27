@@ -42,6 +42,92 @@ fn a_pcurve_use_range_snaps_to_the_knot_domain() {
 }
 
 #[test]
+fn snap_pcurve_use_range_scales_allowance_by_endpoint_magnitude() {
+    let geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
+        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![10_000.0, 10_000.0, 10_001.0, 10_001.0],
+            vec![
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                cadmpeg_ir::math::Point2::new(1.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let raw = [9_999.999_5, 10_001.0];
+    assert_eq!(
+        super::clamped_to_domain([10_000.0, 10_001.0], raw),
+        Some([10_000.0, 10_001.0])
+    );
+    assert_eq!(
+        super::snap_pcurve_use_range(&geometry, raw),
+        Some([10_000.0, 10_001.0])
+    );
+}
+
+#[test]
+fn classify_body_kinds_treats_doubly_periodic_nurbs_whole_face_as_solid() {
+    use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
+
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let surface_id = SurfaceId::mint("t:s0:surface#0").unwrap();
+    let body_id = BodyId::mint("t:s0:body#1").unwrap();
+    let region_id = RegionId::mint("t:s0:region#1").unwrap();
+    let shell_id = ShellId::mint("t:s0:shell#1").unwrap();
+    let face_id = FaceId::mint("t:s0:face#1").unwrap();
+
+    let poles: Vec<Vec<Point3>> = (0..4)
+        .map(|u| {
+            (0..4)
+                .map(|v| {
+                    let a = u as f64 * std::f64::consts::FRAC_PI_2;
+                    let b = v as f64 * std::f64::consts::FRAC_PI_2;
+                    Point3::new(
+                        (2.0 + b.cos()) * a.cos(),
+                        (2.0 + b.cos()) * a.sin(),
+                        b.sin(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let knots = vec![-0.25, 0.0, 0.25, 0.5, 0.75, 1.0];
+    let nurbs = NurbsSurface::from_lanes(1, 1, knots.clone(), knots, poles, None, true, true)
+        .expect("doubly periodic nurbs");
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    ));
+    ir.geometry
+        .bodies
+        .push(Body::new(body_id.clone(), BodyKind::Sheet));
+    ir.geometry.regions.push(Region::new(
+        region_id.clone(),
+        body_id,
+        vec![shell_id.clone()],
+    ));
+    ir.geometry
+        .shells
+        .push(Shell::new(shell_id.clone(), region_id));
+    ir.geometry.faces.push(Face::new(
+        face_id,
+        shell_id,
+        surface_id,
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
+
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+}
+
+#[test]
 fn a_periodic_pcurve_use_range_keeps_one_period_across_the_seam() {
     let geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
         nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(

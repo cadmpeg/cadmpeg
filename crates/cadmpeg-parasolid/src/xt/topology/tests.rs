@@ -1559,3 +1559,57 @@ fn a_reciprocal_ring_has_no_unpaired_forward_link() {
     assert_eq!(rings, vec![(5, vec![30, 31, 32])]);
     assert!(!graph.ring_forward_link_unpaired(5, &rings[0].1));
 }
+
+#[test]
+fn body_node_ids_ignores_detached_fin_pointing_to_valid_loop() {
+    let mut stream = topology_partition_stream();
+    // Append an unlinked FIN whose loop back-pointer names the valid loop 5,
+    // with null edge (1) and null vertex (1), not reachable from loop 5's ring.
+    let mut detached = record(17, 23);
+    put_ref(&mut detached, 2, 99);
+    put_ref(&mut detached, 6, 5);
+    put_ref(&mut detached, 8, 99);
+    put_ref(&mut detached, 10, 99);
+    put_ref(&mut detached, 12, 1);
+    put_ref(&mut detached, 14, 1);
+    put_ref(&mut detached, 16, 1);
+    put_ref(&mut detached, 18, 1);
+    detached[22] = b'+';
+    stream.extend_from_slice(&detached);
+
+    let graph = Graph::parse(&stream, &FixtureLayout);
+    assert_eq!(graph.face_loop_rings(4), Ok(vec![(5, vec![7])]));
+    let scope = XtIdScope::new("test", "s0").expect("scope");
+    let body_id: BodyId = scope.id_from_display_kind("body", 2).expect("body id");
+    let ids = body_node_ids(&graph, &scope, "body").expect("body node ids");
+    assert!(
+        ids.contains_key(&body_id),
+        "valid body {body_id} should not be dropped by a detached FIN: {ids:?}"
+    );
+}
+
+#[test]
+fn declared_composite_curve_accepts_chart_with_null_end_terms() {
+    // Type-38 INTERSECTION with chart = 14 (>1), start term = 15 (>1), end term = 1 (null).
+    let mut stream = TYPE_38_SCHEMA_HEADER.to_vec();
+    let mut payload = Vec::new();
+    for value in [12u16, 100, 1, 1, 1, 1, 1] {
+        payload.extend_from_slice(&value.to_be_bytes());
+    }
+    payload.push(b'+');
+    for value in [10u16, 11, 14, 15, 1, 1] {
+        payload.extend_from_slice(&value.to_be_bytes());
+    }
+    stream.extend_from_slice(&payload);
+
+    let declared = declared_composite_curves(&stream, &FixtureLayout, XtKind::Partition);
+    assert_eq!(
+        declared.len(),
+        1,
+        "expected chart with null end term to decode"
+    );
+    assert_eq!(declared[0].xmt, 12);
+    assert_eq!(declared[0].references[2].map(u32::from), Some(14));
+    assert_eq!(declared[0].references[3].map(u32::from), Some(15));
+    assert_eq!(declared[0].references[4], None);
+}
