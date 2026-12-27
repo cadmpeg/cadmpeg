@@ -71,10 +71,10 @@ impl<'a> ClosedShell<'a> {
     /// way the shells face. Of two shells on the same surface, neither encloses
     /// the other. The test of a shell against its triangles runs when the
     /// caller asks for the next one.
-    pub(crate) fn shells_around<'s, T>(
+    pub(crate) fn shells_around<'s, T: 's>(
         &self,
         shells: impl Iterator<Item = (&'s ClosedShell<'s>, T)>,
-    ) -> impl Iterator<Item = T> {
+    ) -> impl Iterator<Item = T> + 's {
         let mut around = shells
             .filter(|(shell, _)| shell.can_enclose(self))
             .collect::<Vec<_>>();

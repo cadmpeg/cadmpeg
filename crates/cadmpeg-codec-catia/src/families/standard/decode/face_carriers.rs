@@ -195,13 +195,10 @@ pub(super) fn bind_owned_carriers(
     let Some(bindings) = invariant_face_carrier_bindings(&domains, owners.len(), budget) else {
         return Ok(0);
     };
-    let bound = faces
-        .iter()
-        .zip(bindings)
-        .filter_map(|((item, _), carrier)| {
-            let geometry = carriers[carrier?].geometry.clone();
-            Some((item.surface, SolvedSurfaceGeometry::Nurbs(geometry)))
-        });
+    let bound = faces.iter().zip(bindings).filter_map(|(item, carrier)| {
+        let geometry = carriers[carrier?].geometry.clone();
+        Some((item.surface, SolvedSurfaceGeometry::Nurbs(geometry)))
+    });
     write_carriers(ir, annotations, bound)
 }
 

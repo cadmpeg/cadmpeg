@@ -795,6 +795,7 @@ impl EntityRecord {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct EntityRuns {
     pub(crate) runs: Vec<Vec<EntityRecord>>,
     /// The runs before an object graph that have no reading, or more than one.
