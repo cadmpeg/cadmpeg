@@ -518,7 +518,7 @@ struct PackedIdSet {
     bytes: Vec<u8>,
     starts: Vec<usize>,
     slots: Vec<usize>,
-    hasher: cadmpeg_ir::index::FastBuildHasher,
+    hasher: cadmpeg_ir::identity_hash::FastBuildHasher,
 }
 
 impl PackedIdSet {
@@ -537,7 +537,7 @@ impl PackedIdSet {
             .map_or(16, |n| n.max(16));
         let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
         let mask = cap - 1;
-        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        let hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default();
         for idx in 0..count {
             let entry = &bytes[starts[idx]..starts[idx + 1]];
             let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
@@ -6626,7 +6626,7 @@ type DigestMap = FastMap<String, (u64, Vec<u8>, String)>;
 fn fast_payload_hash(bytes: &[u8]) -> u64 {
     use std::hash::{BuildHasher, Hasher};
 
-    let mut hasher = cadmpeg_ir::index::FastBuildHasher::default().build_hasher();
+    let mut hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default().build_hasher();
     hasher.write_usize(bytes.len());
     if bytes.len() <= 64 {
         hasher.write(bytes);

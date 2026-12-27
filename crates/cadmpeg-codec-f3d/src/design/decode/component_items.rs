@@ -8,6 +8,7 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames};
+use super::scopes::shared_frames::zero_run_end;
 use crate::container::ContainerScan;
 use crate::layout::component_record_with_item as layout;
 use crate::metastream::{MetaStream, PrimaryRecordFrame};
@@ -31,12 +32,6 @@ pub(super) fn local(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let (target, _) = take_reference(bytes, &mut end)?.into_local()?;
     let target = u32::try_from(target).ok().filter(|target| *target != 0)?;
     Some((target, end))
-}
-
-pub(super) fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
-    at.checked_add(len)
-        .and_then(|end| bytes.get(at..end))
-        .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
 }
 
 pub(super) fn names_any(bytes: &[u8], targets: &HashSet<u64>) -> bool {
@@ -82,9 +77,8 @@ fn created<'a>(records: impl Iterator<Item = Record<'a>>, pcb: &HashSet<u64>) ->
 
 fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)> {
     let header = crate::layout::indexed_design_record_header::LEN;
-    if !zeros(record, header, layout::MARKER.checked_sub(header)?)
-        || record.get(layout::MARKER) != Some(&layout::MARKER_VALUE)
-    {
+    zero_run_end(record, header, layout::MARKER.checked_sub(header)?)?;
+    if record.get(layout::MARKER) != Some(&layout::MARKER_VALUE) {
         return None;
     }
     let (_, after) = local(record, layout::AGGREGATE_REFERENCE)?;
@@ -94,12 +88,10 @@ fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)>
         .find(|at| record.get(*at) == Some(&1))?;
     let (_, at) = local(record, timestamps)?;
     let (item, after) = local(record, at)?;
-    if !zeros(record, after, 1) || after.checked_add(1)? != paired {
+    if zero_run_end(record, after, 1)? != paired {
         return None;
     }
-    if !zeros(record, paired.checked_add(header)?, 8) {
-        return None;
-    }
+    zero_run_end(record, paired.checked_add(header)?, 8)?;
     let (collection, end) = local(record, paired.checked_add(COLLECTION_REFERENCE)?)?;
     (end == record.len()).then_some((
         Located {

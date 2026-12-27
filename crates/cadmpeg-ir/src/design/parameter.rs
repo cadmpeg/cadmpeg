@@ -130,6 +130,8 @@ pub struct DesignParameter {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(DesignParameter, DesignParameter, id);
+
 impl DesignParameter {
     /// The parameter that a reference dimension of the feature `owner`
     /// measures, with its measured `value` in the canonical unit of
@@ -259,6 +261,9 @@ pub enum DimensionDisplay {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Tolerance {
     /// The limits less the nominal, in the canonical unit of the dimension's
     /// quantity.
@@ -326,6 +331,9 @@ impl Tolerance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Deviations {
     /// The lower deviation.
     pub lower: FiniteReal,
@@ -400,6 +408,7 @@ impl DeviationPair {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FitDeviations {
     /// The designation's cell at the nominal in a published table the decoder
     /// holds.
@@ -415,6 +424,7 @@ pub enum FitDeviations {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LimitSide {
     /// The nominal is the least permitted value.
     Minimum,

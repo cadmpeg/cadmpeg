@@ -9,6 +9,7 @@
 //! the generator refuses the design, the patched file is written and names each
 //! edit that it does not hold.
 
+use crate::decode::source_image_id;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -22,7 +23,6 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, Ft, In, Mm, Rad, M};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use cadmpeg_lower::lowering::lowering_report;
 
@@ -44,13 +44,6 @@ mod stored;
 
 fn zip_error(error: &zip::result::ZipError) -> CodecError {
     CodecError::malformed(format_args!("SolidCraft container: {error}"))
-}
-
-pub(crate) fn source_image_id() -> UnknownId {
-    UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("solidcraft", "native", "source-image"),
-        cadmpeg_ir::identity_key!("0"),
-    )
 }
 
 const LABEL: &str = "SolidCraft";

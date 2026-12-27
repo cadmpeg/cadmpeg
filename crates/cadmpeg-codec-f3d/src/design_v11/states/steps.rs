@@ -1055,7 +1055,7 @@ struct ArenaIdEntry {
 struct ArenaIdIndex {
     slots: Vec<usize>,
     entries: Vec<ArenaIdEntry>,
-    hasher: cadmpeg_ir::index::FastBuildHasher,
+    hasher: cadmpeg_ir::identity_hash::FastBuildHasher,
 }
 
 impl ArenaIdIndex {
@@ -1071,7 +1071,7 @@ impl ArenaIdIndex {
         let mut slots: Vec<usize> = (0..cap).map(|_| 0_usize).collect();
         let mut entries = Vec::with_capacity(arena.len());
         let mask = cap - 1;
-        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        let hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default();
         for (at, record) in arena.iter().enumerate() {
             let id = record.record_identity();
             let hash = hasher.hash_one(id.as_bytes());

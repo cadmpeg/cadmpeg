@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design segment metadata and the ordered feature timeline.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::index::IdentityHasher;
+use cadmpeg_ir::identity_hash::IdentityHasher;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::index::FastBuildHasher>;
+type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 #[derive(Clone, Debug)]
 pub(crate) enum StreamTypes<'a> {
-    Owned(HashMap<u64, (&'a str, u32), cadmpeg_ir::index::FastBuildHasher>),
+    Owned(HashMap<u64, (&'a str, u32), cadmpeg_ir::identity_hash::FastBuildHasher>),
     Cached {
         types: &'a [SegmentType],
         by_entity: Arc<CachedStreamTypesMap>,
@@ -381,11 +382,7 @@ fn component_name_after_context_uuid(bytes: &[u8], uuid_offset: usize) -> Option
 fn typed_component_context_uuid(bytes: &[u8], after_reference: usize) -> Option<(String, usize)> {
     [after_reference, after_reference.checked_add(1)?]
         .into_iter()
-        .filter(|&at| {
-            bytes
-                .get(after_reference..at)
-                .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
-        })
+        .filter(|&at| zeros_in(bytes, after_reference..at))
         .find_map(|at| Some((lp_utf16_bounded(bytes, at, 36..=36)?.0, at)))
 }
 
@@ -416,9 +413,8 @@ fn linked_component_binding(
     let reference_len = 1 + 8 + COMPONENT_BINDING_LINK_RESERVED_LEN;
     let reference = |at: usize, target: &dyn Fn(u64) -> bool| {
         let entity = View::u64_le_at(bytes, at.checked_add(1)?)?;
-        let reserved = bytes.get(at.checked_add(9)?..at.checked_add(reference_len)?)?;
-        (bytes.get(at) == Some(&1) && target(entity) && reserved.iter().all(|byte| *byte == 0))
-            .then_some(entity)
+        let reserved = at.checked_add(9)?..at.checked_add(reference_len)?;
+        (bytes.get(at) == Some(&1) && target(entity) && zeros_in(bytes, reserved)).then_some(entity)
     };
     if marker > 0 && bytes.get(marker - 1) == Some(&1) {
         return None;
@@ -525,7 +521,7 @@ pub(crate) fn decode_component_naming_spaces(
                 };
                 if bytes[marker] != 1
                     || (marker > 0 && bytes[marker - 1] == 1)
-                    || !bytes[marker + 9..uuid_offset].iter().all(|byte| *byte == 0)
+                    || !zeros_in(bytes, marker + 9..uuid_offset)
                 {
                     continue;
                 }

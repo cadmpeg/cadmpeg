@@ -36,12 +36,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Face};
 
 use crate::body::closure;
+use crate::boundary::EdgeGeometry;
 use crate::boundary::FaceFrame;
 use crate::budget::PassAllowance;
 use crate::canonical::placement::Placement;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
-use crate::edges::EdgeGeometry;
 use crate::face::{FaceResult, Verdict};
 use crate::failure::{settle, Measure, Outcome};
 use crate::owners::Owners;
