@@ -410,6 +410,7 @@ dependencies = [
  "cadmpeg-lower",
  "hashbrown",
  "itoa",
+ "roxmltree",
  "serde",
  "serde_json",
  "thiserror",

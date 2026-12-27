@@ -348,7 +348,7 @@ impl<'a> CompoundIndex<'a> {
             .into_iter()
             .map(|(curve, _)| curve)
             .collect::<Vec<_>>();
-        crate::curves::join_nurbs_segments(&curves, 0)
+        crate::nurbs_join::join_nurbs_segments(&curves, 0)
             .map(|join| (join.curve, widest))
             .map_err(|error| format!("the components do not join into one NURBS curve: {error}"))
     }
@@ -443,7 +443,7 @@ impl<'a> CompoundIndex<'a> {
                 .and_then(|target| <[FiniteReal; 2]>::try_from(target).ok())
                 .ok_or("a component interval leaves the finite range")?;
             pieces.push((
-                crate::curves::remap_nurbs_domain(piece, target, 0)
+                crate::nurbs_join::remap_nurbs_domain(piece, target, 0)
                     .map_err(|error| format!("component {id}: {error}"))?,
                 span,
             ));
@@ -546,7 +546,7 @@ fn over_range(nurbs: NurbsCurve, range: [f64; 2]) -> Result<NurbsCurve, String> 
     let [Some(start), Some(end)] = range.map(FiniteReal::new) else {
         return Err("the edge range is not finite".to_owned());
     };
-    crate::curves::remap_nurbs_domain(nurbs, [start, end], 0).map_err(|error| error.to_string())
+    crate::nurbs_join::remap_nurbs_domain(nurbs, [start, end], 0).map_err(|error| error.to_string())
 }
 
 fn face_uses<'a>(
