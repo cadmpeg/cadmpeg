@@ -1149,7 +1149,7 @@ fn explicit_loop_keeps_pcurve_with_zero_use_flag_and_charges_noncanonical() {
 
     let out_of_range = decode(build(
         "00010500",
-        "126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,0,0,0,1,3,0,2,0,0,0,1;",
+        "126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,0,0,0,1,5,0,2,0,0,0,1;",
     ));
     assert!(
         code_count(
@@ -1165,8 +1165,8 @@ fn explicit_loop_keeps_pcurve_with_zero_use_flag_and_charges_noncanonical() {
 fn explicit_solid_with_missing_edge_curve_keeps_readable_faces() {
     let result = decode(with_parameters(
         explicit_tetrahedron_solid_file(),
-        "504,6,21,33,1,33,2,",
-        "504,6,999,33,1,33,2,",
+        "504,6,21,33,1",
+        "504,6,99,33,1",
     ));
     assert!(
         !result.ir().geometry.faces.is_empty(),

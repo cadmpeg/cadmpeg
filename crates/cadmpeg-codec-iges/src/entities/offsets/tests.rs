@@ -381,7 +381,7 @@ fn uniform_offset_circle_refuses_non_coplanar_tilted_normal() {
 fn zero_distance_uniform_offset_on_nurbs_keeps_source_curve() {
     let bytes = offset_file_with_source(
         "126",
-        b"126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,1,0,0,0,0,1,0;",
+        b"126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,1,0,0,0,1,0,0,1;",
         b"130,1,1,0,,,0.0,,,,0,0,1,0,1;",
     );
     let result = decode(bytes);

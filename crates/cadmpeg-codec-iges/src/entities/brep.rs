@@ -307,13 +307,11 @@ fn resolve_pcurve(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     sequence: u32,
     support: &SurfaceSupport<'_>,
-    tolerance: f64,
+    shared: &BrepSharedContext<'_, '_>,
     ctx: &DecodeContext<'_>,
     composite_index: Option<&CompositeIndex>,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    precision: crate::global::RealPrecision,
 ) -> Result<Option<ResolvedPcurve>, super::composite::CompositeCurveError> {
+    let tolerance = shared.tolerance;
     let Some((geometry, range)) = pcurve_geometry(
         index,
         sequence,
@@ -341,9 +339,9 @@ fn resolve_pcurve(
     let intervals = super::trimming::surface_parameter_bound_intervals(
         support_bounds,
         support.id,
-        entries,
-        records,
-        precision,
+        shared.entries,
+        shared.records,
+        shared.precision,
     );
     let periodic = super::trimming::periodic_surface_parameters(support.geometry);
     let outside_support = super::trimming::pcurve_bounds_on_support(
@@ -429,17 +427,15 @@ fn missing_pcurve(ir: &CadIr, uses: &[(bool, u32)]) -> Option<u32> {
 }
 
 fn resolve_pcurve_uses<'a>(
-    source: &'a CadIr,
+    shared: &BrepSharedContext<'a, '_>,
     uses: &[(bool, u32)],
     support: &SurfaceSupport<'_>,
     endpoints: PcurveEndpointCheck,
     ctx: &DecodeContext<'_>,
     indexes: &mut BrepPcurveLookup<'a, '_>,
     body_pcurves: &mut BodyPcurves,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    precision: crate::global::RealPrecision,
 ) -> Result<Option<(ResolvedPcurveUses, Sense, bool)>, super::composite::CompositeCurveError> {
+    let source = shared.ir;
     let PcurveEndpointCheck {
         start: expected_start,
         end: expected_end,
@@ -481,17 +477,8 @@ fn resolve_pcurve_uses<'a>(
             Some(Some(pcurve)) => pcurve.clone(),
             seen => {
                 let repeated = seen.is_some();
-                let Some(pcurve) = resolve_pcurve(
-                    index,
-                    *sequence,
-                    support,
-                    tolerance,
-                    ctx,
-                    composite_index,
-                    entries,
-                    records,
-                    precision,
-                )?
+                let Some(pcurve) =
+                    resolve_pcurve(index, *sequence, support, shared, ctx, composite_index)?
                 else {
                     return Ok(None);
                 };
@@ -694,7 +681,7 @@ fn stage_brep_body<'a, 'entry>(
                             );
                         }
                         let Some((resolved, _, outside)) = (match resolve_pcurve_uses(
-                            ir,
+                            shared,
                             pcurves,
                             &SurfaceSupport {
                                 sequence: face_definition.surface,
@@ -711,9 +698,6 @@ fn stage_brep_body<'a, 'entry>(
                             ctx,
                             pcurve_indexes,
                             &mut body_pcurves,
-                            shared.entries,
-                            shared.records,
-                            shared.precision,
                         ) {
                             Ok(resolved) => resolved,
                             Err(error) => {
@@ -830,7 +814,7 @@ fn stage_brep_body<'a, 'entry>(
                         );
                     }
                     let Some((resolved, mut pcurve_traversal, outside)) = (match resolve_pcurve_uses(
-                        ir,
+                        shared,
                         pcurves,
                         &SurfaceSupport {
                             sequence: face_definition.surface,
@@ -847,9 +831,6 @@ fn stage_brep_body<'a, 'entry>(
                         ctx,
                         pcurve_indexes,
                         &mut body_pcurves,
-                        shared.entries,
-                        shared.records,
-                        shared.precision,
                     ) {
                         Ok(resolved) => resolved,
                         Err(error) => {

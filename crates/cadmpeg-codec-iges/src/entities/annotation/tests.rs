@@ -608,7 +608,7 @@ fn iges_4_0_point_dimension_rejects_type_106_form_63_enclosure() {
     let annotations = iges_arena(&result, "annotations");
     let ptdim = annotations
         .iter()
-        .find(|item| item.id() == "iges:annotation#D7")
+        .find(|item| item.id() == "iges:presentation:annotation#D7")
         .expect("point dimension native record");
     assert!(
         ptdim.fields().unwrap()["enclosure"].is_null(),
