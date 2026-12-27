@@ -20,6 +20,7 @@ use crate::axis::Sign;
 use crate::linear_system::{unique_solution, uniquely_solved_variables, LinearRow};
 use crate::psb::{self, compact_int, reference_id};
 use crate::scalar;
+use crate::uniqueness::UniqueById;
 
 const EPS_RELATION_ROUND: f64 = 1.0e-9;
 const EPS_DIMENSION_SOLUTION: f64 = 1.0e-9;
@@ -7238,11 +7239,21 @@ fn complete_pcurve_values(record: &CurveParameterRecord) -> Option<[f64; 8]> {
         .or_else(|| claimed_pcurve_values(record, true))
 }
 
+fn topology_row_of<'a>(
+    record: &CurveParameterRecord,
+    topology: &UniqueById<'a, CurveTopologyRow>,
+) -> Option<&'a CurveTopologyRow> {
+    topology
+        .get(record.curve_id)
+        .filter(|row| row.type_byte == record.type_byte)
+}
+
 pub(crate) fn pcurve_endpoints(
     parameters: &[CurveParameterRecord],
     topology: &[CurveTopologyRow],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<PcurveEndpoints> {
+    let topology = UniqueById::new(topology, |row| row.id);
     let mut result = Vec::new();
     for record in crate::identity::uniquely_identified_rows(parameters, |record| record.curve_id) {
         if !matches!(record.type_byte, 0x00 | 0x01 | 0x06 | 0x08) {
@@ -7268,13 +7279,9 @@ pub(crate) fn pcurve_endpoints(
             }
             continue;
         };
-        let mut matching = topology.iter().filter(|row| row.id == record.curve_id);
-        let Some(topology) = matching.next() else {
+        let Some(topology) = topology_row_of(record, &topology) else {
             continue;
         };
-        if matching.next().is_some() || topology.type_byte != record.type_byte {
-            continue;
-        }
         result.push(PcurveEndpoints {
             curve_id: record.curve_id,
             faces: topology.faces,
@@ -7937,18 +7944,15 @@ pub(crate) fn fc02_short_pcurve_endpoints(
     parameters: &[CurveParameterRecord],
     topology: &[CurveTopologyRow],
 ) -> Vec<Fc02ShortPcurveEndpoints> {
+    let topology = UniqueById::new(topology, |row| row.id);
     let mut result = Vec::new();
     for record in crate::identity::uniquely_identified_rows(parameters, |record| record.curve_id) {
         let Some(face_0_endpoints) = complete_fc02_short_pcurve_values(record) else {
             continue;
         };
-        let mut matching = topology.iter().filter(|row| row.id == record.curve_id);
-        let Some(topology) = matching.next() else {
+        let Some(topology) = topology_row_of(record, &topology) else {
             continue;
         };
-        if matching.next().is_some() || topology.type_byte != record.type_byte {
-            continue;
-        }
         result.push(Fc02ShortPcurveEndpoints {
             curve_id: record.curve_id,
             faces: topology.faces.map(stored_face_reference),
