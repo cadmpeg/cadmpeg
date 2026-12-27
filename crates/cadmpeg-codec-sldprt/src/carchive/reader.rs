@@ -1126,6 +1126,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) contexts: Vec<WalkedContext>,
     pub(crate) names: LayeredMap<usize, String>,
     pub(crate) marks: Vec<MarkOwner>,
+    /// Whether a jump took map indices for objects that no rule read.
     pub(crate) jumped: bool,
     pub(crate) native_body_lists: Arc<Vec<V>>,
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
@@ -2077,8 +2078,9 @@ impl<'b> Reader<'b> {
         let from = self.p;
         self.p = to;
         if to > from {
-            self.jumped = true;
+            let first = self.counter;
             self.count_skipped(from, to.min(self.b.len()))?;
+            self.jumped |= self.counter != first;
         }
         Ok(())
     }

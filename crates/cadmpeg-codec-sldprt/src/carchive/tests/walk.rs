@@ -156,7 +156,18 @@ fn tagged_word() -> [u8; 2] {
 }
 
 #[test]
-fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
+fn a_jump_over_bytes_without_an_object_leaves_the_map_certain() {
+    let bytes = [0x3f; 16];
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert_eq!((reader.jumped, reader.counter), (false, START_COUNTER));
+}
+
+#[test]
+fn a_snapshot_restores_whether_the_walk_passed_over_objects() {
     let mut bytes = declaration("mxAhead_c");
     bytes.extend_from_slice(&tagged_word());
     let arena = DecodeArena::new();
@@ -167,7 +178,7 @@ fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
     reader.jump(bytes.len()).expect("the jump moves");
     assert!(reader.jumped);
     reader.restore(snapshot);
-    assert!(!reader.jumped, "a read that was undone passed over nothing");
+    assert!(!reader.jumped, "a read that was undone passed no object");
 }
 
 const DECLARED_INDEX: u16 = 40;
