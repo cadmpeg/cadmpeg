@@ -268,6 +268,7 @@ fn normal_and_split_edges_keep_the_coedge_interval_until_spline_emission() {
         if split {
             let shells = ir
                 .geometry
+                .child_lists()
                 .complete_shells(&ir.geometry.regions[0])
                 .expect("a complete region");
             builder.split_non_manifold_edges(shells);

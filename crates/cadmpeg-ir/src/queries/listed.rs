@@ -4,11 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::design::evaluation::{StateBase, StateDelta};
-use crate::design::ids::{EvaluationId, ProcessStateId};
+use crate::design::evaluation::{Evaluation, StateBase, StateDelta};
 use crate::design::refs::{Position, RecordRef};
+use crate::design::state_chain::ArenaChains;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::process::state::ProcessBase;
+use crate::process::state::{ProcessBase, ProcessState};
 use crate::products::{ListedContent, ProductDefinition, RepresentationContent};
 use crate::CadIr;
 
@@ -44,12 +44,20 @@ struct Layer<'a> {
 }
 
 impl<'a> Layer<'a> {
-    fn over_layer(delta: &'a StateDelta, base: Option<usize>, bodies: &BTreeSet<&str>) -> Self {
+    fn new(
+        delta: &'a StateDelta,
+        base: Option<usize>,
+        design: Option<&'a StateBase>,
+        bodies: &BTreeSet<&str>,
+    ) -> Self {
         let records = delta.records.bodies.iter();
         Self {
             delta,
             base,
-            current: None,
+            current: match design {
+                Some(StateBase::Current(position)) => Some(position),
+                _ => None,
+            },
             records: records
                 .map(|body| body.id.as_str())
                 .filter(|body| bodies.contains(body))
@@ -60,23 +68,6 @@ impl<'a> Layer<'a> {
                 .map(RecordRef::id)
                 .filter(|body| bodies.contains(body))
                 .collect(),
-        }
-    }
-
-    fn over_design(
-        delta: &'a StateDelta,
-        base: &'a StateBase,
-        at: &HashMap<&EvaluationId, usize>,
-        bodies: &BTreeSet<&str>,
-    ) -> Self {
-        let (layer, current) = match base {
-            StateBase::Empty => (None, None),
-            StateBase::Current(position) => (None, Some(position)),
-            StateBase::Evaluation(base) => (at.get(base).copied(), None),
-        };
-        Self {
-            current,
-            ..Self::over_layer(delta, layer, bodies)
         }
     }
 }
@@ -99,35 +90,65 @@ const UNHELD: Holding<'static> = Holding {
     entry: None,
 };
 
+/// The evaluations, then the process states. A state without content has no
+/// layer.
 struct Layers<'a> {
-    layers: Vec<Layer<'a>>,
+    layers: Vec<Option<Layer<'a>>>,
     order: Vec<usize>,
 }
 
 impl<'a> Layers<'a> {
-    fn new(layers: Vec<Layer<'a>>) -> Self {
-        let mut ordered = vec![false; layers.len()];
-        let mut order = Vec::with_capacity(layers.len());
-        for start in 0..layers.len() {
-            let mut chain = Vec::new();
-            let mut next = Some(start);
-            while let Some(at) = next.filter(|at| !ordered[*at]) {
-                ordered[at] = true;
-                chain.push(at);
-                next = layers[at].base;
-            }
-            if let Some(first) = next.and_then(|at| chain.iter().position(|seen| *seen == at)) {
-                order.extend(chain[first..].iter().rev());
-            }
-            order.extend(chain.into_iter().rev());
+    fn new(
+        evaluations: &'a [Evaluation],
+        states: &'a [ProcessState],
+        bodies: &BTreeSet<&str>,
+    ) -> Self {
+        let chains = ArenaChains::of_evaluations(evaluations);
+        let state_chains = ArenaChains::of_process_states(states, &chains);
+        let offset = evaluations.len();
+        let of_evaluations = evaluations.iter().enumerate().map(|(at, evaluation)| {
+            let content = evaluation.content.as_ref()?;
+            Some(Layer::new(
+                &content.delta,
+                chains.base(at),
+                Some(&content.base),
+                bodies,
+            ))
+        });
+        let of_states = states.iter().enumerate().map(|(at, state)| {
+            let content = state.content.as_ref()?;
+            let (base, design) = match &content.base {
+                ProcessBase::State(_) => (state_chains.base(at).map(|base| offset + base), None),
+                ProcessBase::Design(design) => (
+                    match design {
+                        StateBase::Evaluation(base) => chains.place(base.as_str()),
+                        StateBase::Empty | StateBase::Current(_) => None,
+                    },
+                    Some(design),
+                ),
+            };
+            Some(Layer::new(&content.delta, base, design, bodies))
+        });
+        let state_order = state_chains.bases_first().into_iter();
+        Self {
+            layers: of_evaluations.chain(of_states).collect(),
+            order: chains
+                .bases_first()
+                .into_iter()
+                .chain(state_order.map(|at| offset + at))
+                .collect(),
         }
-        Self { layers, order }
+    }
+
+    fn bases_first(&self) -> impl Iterator<Item = (usize, &Layer<'a>)> {
+        self.order
+            .iter()
+            .filter_map(|&at| Some((at, self.layers[at].as_ref()?)))
     }
 
     fn holdings(&self, body: &BodyId) -> Vec<Holding<'a>> {
         let mut holdings = vec![UNHELD; self.layers.len()];
-        for &at in &self.order {
-            let layer = &self.layers[at];
+        for (at, layer) in self.bases_first() {
             let base = layer.base.map_or(UNHELD, |base| holdings[base]);
             let held = if layer.records.contains(body.as_str()) {
                 Held::Yes
@@ -146,29 +167,6 @@ impl<'a> Layers<'a> {
 }
 
 impl CadIr {
-    fn evaluation_places(&self) -> HashMap<&EvaluationId, usize> {
-        self.design
-            .evaluations
-            .iter()
-            .filter(|evaluation| evaluation.content.is_some())
-            .enumerate()
-            .map(|(at, evaluation)| (&evaluation.id, at))
-            .collect()
-    }
-
-    fn evaluation_layers(
-        &self,
-        at: &HashMap<&EvaluationId, usize>,
-        bodies: &BTreeSet<&str>,
-    ) -> Vec<Layer<'_>> {
-        self.design
-            .evaluations
-            .iter()
-            .filter_map(|evaluation| evaluation.content.as_ref())
-            .map(|content| Layer::over_design(&content.delta, &content.base, at, bodies))
-            .collect()
-    }
-
     pub(crate) fn listings_of<'b>(
         &self,
         bodies: impl IntoIterator<Item = &'b BodyId>,
@@ -200,36 +198,15 @@ impl CadIr {
             return;
         }
         let bodies: BTreeSet<&str> = moved.iter().map(|(body, ..)| body.as_str()).collect();
-        let at = self.evaluation_places();
-        let mut layers = self.evaluation_layers(&at, &bodies);
-        let scopes: Vec<&ProductDefinitionId> = self
-            .design
-            .evaluations
-            .iter()
-            .filter(|evaluation| evaluation.content.is_some())
-            .map(|evaluation| &evaluation.scope)
-            .collect();
-        let stored = || {
-            let states = self.process.states.iter();
-            states.filter_map(|state| Some((&state.id, state.content.as_ref()?)))
-        };
-        let states: HashMap<&ProcessStateId, usize> =
-            stored().map(|(id, _)| id).zip(layers.len()..).collect();
-        layers.extend(stored().map(|(_, content)| match &content.base {
-            ProcessBase::Design(base) => Layer::over_design(&content.delta, base, &at, &bodies),
-            ProcessBase::State(base) => {
-                Layer::over_layer(&content.delta, states.get(base).copied(), &bodies)
-            }
-        }));
-        let layers = Layers::new(layers);
+        let evaluations = &self.design.evaluations;
+        let layers = Layers::new(evaluations, &self.process.states, &bodies);
         let mut entries = vec![BTreeMap::new(); layers.layers.len()];
         for (body, before, after) in moved {
             let holdings = layers.holdings(body);
             let mut kept: Vec<Option<&ProductDefinitionId>> = vec![None; holdings.len()];
-            for &at in &layers.order {
-                let layer = &layers.layers[at];
+            for (at, layer) in layers.bases_first() {
                 let Holding { held, entry } = holdings[at];
-                let scope = scopes.get(at).copied().unwrap_or(scope);
+                let scope = evaluations.get(at).map_or(scope, |record| &record.scope);
                 let owner = entry.and_then(Option::as_ref).or_else(|| {
                     let (before, after) = (before.unwrap_or(scope), after.unwrap_or(scope));
                     (matches!(held, Held::Yes) && before != after).then_some(before)
@@ -245,17 +222,12 @@ impl CadIr {
             }
         }
         let evaluations = self.design.evaluations.iter_mut();
+        let states = self.process.states.iter_mut();
         let deltas = evaluations
-            .filter_map(|evaluation| evaluation.content.as_mut())
-            .map(|content| &mut content.delta)
-            .chain(
-                self.process
-                    .states
-                    .iter_mut()
-                    .filter_map(|state| state.content.as_mut())
-                    .map(|content| &mut content.delta),
-            );
+            .map(|evaluation| Some(&mut evaluation.content.as_mut()?.delta))
+            .chain(states.map(|state| Some(&mut state.content.as_mut()?.delta)));
         for (delta, entries) in deltas.zip(entries) {
+            let Some(delta) = delta else { continue };
             delta.owners.extend(entries);
         }
     }
@@ -302,8 +274,7 @@ impl CadIr {
         }
         let bodies: BTreeSet<&str> = listed.iter().map(|(_, body)| body.as_str()).collect();
         let current = listings(definitions);
-        let at = self.evaluation_places();
-        let layers = Layers::new(self.evaluation_layers(&at, &bodies));
+        let layers = Layers::new(&self.design.evaluations, &[], &bodies);
         let mut listing_definitions: BTreeMap<&BodyId, Vec<&ProductDefinitionId>> = BTreeMap::new();
         for (definition, body) in listed {
             listing_definitions
@@ -317,11 +288,9 @@ impl CadIr {
         for (body, definitions) in listing_definitions {
             let listing = current.get(body).copied();
             let holdings = layers.holdings(body);
-            for evaluation in &self.design.evaluations {
-                let Some(&at) = at.get(&evaluation.id) else {
-                    continue;
-                };
-                let Holding { held, entry } = holdings[at];
+            for (evaluation, Holding { held, entry }) in
+                self.design.evaluations.iter().zip(holdings)
+            {
                 let owner = entry
                     .and_then(Option::as_ref)
                     .or(listing)

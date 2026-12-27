@@ -137,6 +137,8 @@ fn a_body_uses_what_its_topology_names_and_no_body_that_shares_a_radial_ring() {
 
     let reached = BodyIndex::new(&both).reach(UsedRecord::Body(&both.bodies[0].id));
     assert_eq!(both.subset(|id| reached.contains(id)), cube);
+    let part = BodyIndex::new(&both).part([UsedRecord::Body(&both.bodies[0].id)]);
+    assert_eq!(part, cube);
     let mut retained = both.clone();
     retained.cut_to(|id| reached.contains(id));
     assert_eq!(retained, cube);
