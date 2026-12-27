@@ -4,8 +4,8 @@
 use crate::analytic;
 use crate::nurbs::blend::{optional_rolling_ball_surface, surface_ranges};
 use crate::nurbs::core::{
-    curve_block, located_early_close_projection, owned_curve_cache_resolving_refs,
-    owned_surface_cache_resolving_refs, solved_curve_and_next, surface_block,
+    curve_block, early_close_projection_from_owned, owned_curve_cache_resolving_refs,
+    owned_surface_cache_resolving_refs, solved_curve_and_next_with_markers, surface_block,
 };
 use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_surface::{
@@ -895,7 +895,7 @@ fn selected_pcurve(decoded: &DecodedProceduralCurve, slot: usize) -> Option<&Pcu
 }
 
 fn direct_pcurve_after_curve(toks: &[Token]) -> Option<PcurveNurbs> {
-    let position = toks::owned_marker_positions(toks)?.into_iter().next()?;
+    let position = toks::first_owned_marker_balanced(toks)?;
     let (_, end) = curve_block(toks, position)?;
     pcurve_block_with_end(toks, end).map(|(pcurve, _)| pcurve)
 }
@@ -972,10 +972,16 @@ fn procedural_curve_recursive(
         .flatten()
         .map(|(definition, _)| definition);
     let projection = (present & B_PROJECTION != 0)
-        .then(|| located_early_close_projection(toks))
+        .then(|| early_close_projection_from_owned(toks, &owned))
         .flatten();
-    let place = projection.or_else(|| toks::cache_scope_from_owned(toks, &owned))?;
-    if let Some((curve, next)) = solved_curve_and_next(toks, place) {
+    let (start, scope, markers) = match projection {
+        Some((start, scope)) => (start, scope, None),
+        None => {
+            let (start, scope, markers) = toks::cache_scope_with_markers_from_owned(toks, &owned)?;
+            (start, scope, Some(markers))
+        }
+    };
+    if let Some((curve, next)) = solved_curve_and_next_with_markers(toks, start, scope, markers) {
         let cache_fit_tolerance = match next {
             Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
             _ => None,

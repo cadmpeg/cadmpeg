@@ -55,7 +55,7 @@ pub(super) struct Extent<'a> {
 
 pub(super) struct Instance<'a> {
     pub(super) path: &'a OccurrencePath,
-    pub(super) records: HashSet<&'a str>,
+    pub(super) records: FastSet<&'a str>,
 }
 
 enum Reached<'a> {
@@ -347,6 +347,19 @@ impl<'a> States<'a> {
             .contains(id)
             .then(|| get(&self.ir.geometry, self.geometry.get(id)?))
             .flatten()
+    }
+
+    pub(super) fn has_evaluation(&self, evaluation: &str) -> bool {
+        let Some(mut last) = self.chains.index(evaluation) else {
+            return false;
+        };
+        for index in self.chains.down(last) {
+            last = index;
+            if self.layers[index].is_none() {
+                return false;
+            }
+        }
+        self.chains.start(last).is_ok()
     }
 
     pub(super) fn table(&self, evaluation: &str) -> Option<BTreeMap<&'a EntityRef, &'a NameEntry>> {

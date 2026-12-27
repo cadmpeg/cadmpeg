@@ -140,7 +140,7 @@ pub(crate) struct ProfileGeometryWork {
     composed_profile_groups: Cell<usize>,
     body_circle_rings_assumed_selections: Cell<usize>,
     counted_features: RefCell<[NamedRecords; COUNTERS]>,
-    sampled_regions: RefCell<Vec<RegionSampleEntry>>,
+    sampled_regions: RefCell<FastMap<u64, Vec<RegionSampleEntry>>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<Arc<SharedArrangements>>>,
     paid_builds: RefCell<PaidBuilds>,
@@ -332,10 +332,12 @@ fn arrangement_key(
     )
 }
 
+type CachedRegionSamples = Arc<[(Point2, Vec<usize>)]>;
+
 struct RegionSampleEntry {
     tolerance: u64,
     polylines: Vec<Vec<Point2>>,
-    samples: Option<Vec<(Point2, Vec<usize>)>>,
+    samples: Option<CachedRegionSamples>,
 }
 
 pub(super) struct ProfileForks {
@@ -640,7 +642,7 @@ impl ProfileGeometryWork {
             composed_profile_groups: Cell::new(0),
             body_circle_rings_assumed_selections: Cell::new(0),
             counted_features: RefCell::default(),
-            sampled_regions: RefCell::new(Vec::new()),
+            sampled_regions: RefCell::new(FastMap::default()),
             arrangement_reuse: RefCell::new(None),
             shared_arrangements: RefCell::new(None),
             paid_builds: RefCell::default(),
@@ -1046,7 +1048,9 @@ impl ProfileGeometryWork {
         regions: &[AtomicSketchRegion],
         tolerance: f64,
         sample: impl FnOnce() -> Option<Vec<(Point2, Vec<usize>)>>,
-    ) -> Option<Vec<(Point2, Vec<usize>)>> {
+    ) -> Option<CachedRegionSamples> {
+        use std::hash::{BuildHasher, Hasher};
+
         let same_points = |left: &[Point2], right: &[Point2]| {
             left.len() == right.len()
                 && left
@@ -1054,32 +1058,50 @@ impl ProfileGeometryWork {
                     .zip(right)
                     .all(|(a, b)| a.u.to_bits() == b.u.to_bits() && a.v.to_bits() == b.v.to_bits())
         };
+        let tol_bits = tolerance.to_bits();
+        let mut hasher = cadmpeg_ir::index::FastBuildHasher::default().build_hasher();
+        hasher.write_u64(tol_bits);
+        hasher.write_usize(regions.len());
+        for region in regions {
+            hasher.write_usize(region.polyline.len());
+            for point in &region.polyline {
+                hasher.write_u64(point.u.to_bits());
+                hasher.write_u64(point.v.to_bits());
+            }
+        }
+        let hash = hasher.finish();
         let hit = self
             .sampled_regions
             .borrow()
-            .iter()
-            .find(|entry| {
-                entry.tolerance == tolerance.to_bits()
-                    && entry.polylines.len() == regions.len()
-                    && entry
-                        .polylines
-                        .iter()
-                        .zip(regions)
-                        .all(|(polyline, region)| same_points(polyline, &region.polyline))
+            .get(&hash)
+            .and_then(|bucket| {
+                bucket.iter().find(|entry| {
+                    entry.tolerance == tol_bits
+                        && entry.polylines.len() == regions.len()
+                        && entry
+                            .polylines
+                            .iter()
+                            .zip(regions)
+                            .all(|(polyline, region)| same_points(polyline, &region.polyline))
+                })
             })
             .map(|entry| entry.samples.clone());
         if let Some(samples) = hit {
             return samples;
         }
-        let samples = sample();
-        self.sampled_regions.borrow_mut().push(RegionSampleEntry {
-            tolerance: tolerance.to_bits(),
-            polylines: regions
-                .iter()
-                .map(|region| region.polyline.clone())
-                .collect(),
-            samples: samples.clone(),
-        });
+        let samples: Option<CachedRegionSamples> = sample().map(Arc::from);
+        self.sampled_regions
+            .borrow_mut()
+            .entry(hash)
+            .or_default()
+            .push(RegionSampleEntry {
+                tolerance: tol_bits,
+                polylines: regions
+                    .iter()
+                    .map(|region| region.polyline.clone())
+                    .collect(),
+                samples: samples.clone(),
+            });
         samples
     }
 

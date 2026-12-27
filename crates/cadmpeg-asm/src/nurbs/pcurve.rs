@@ -163,7 +163,7 @@ fn pcurve_block(toks: &[Token], marker_pos: usize) -> Option<PcurveNurbs> {
 /// stream the free walk refuses is a state [`toks::SubtypeScope`] cannot hold.
 /// Marker positions index the scope's own tokens.
 pub fn explicit_pcurve_cache(scope: toks::SubtypeScope<'_>) -> Option<PcurveNurbs> {
-    let position = scope.owned_marker_positions().into_iter().next()?;
+    let position = scope.first_owned_marker()?;
     pcurve_block(scope.tokens(), position)
 }
 
@@ -188,11 +188,7 @@ pub fn explicit_pcurve_cache_from_subtype_ref(
 /// Marker positions index the scope's own tokens.
 pub fn pcurve_fit_tolerance(scope: toks::SubtypeScope<'_>) -> Option<f64> {
     let tokens = scope.tokens();
-    let (_, end) = scope
-        .owned_marker_positions()
-        .into_iter()
-        .rev()
-        .find_map(|pos| pcurve_block_with_end(tokens, pos))?;
+    let (_, end) = scope.for_each_owned_marker_rev(|pos| pcurve_block_with_end(tokens, pos))?;
     match tokens.get(end) {
         Some(Token::Double(value)) => Some(*value),
         _ => None,
