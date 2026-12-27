@@ -151,6 +151,7 @@ fn a_role_that_only_the_source_kind_suggests_is_an_assumption() {
     for (source_kind, owner, kind, assumed) in [
         ("Linear Dimension-2", Some(70), Dimension, true),
         ("AlongDistance", Some(70), Feature, true),
+        ("Lineare Bemaßung", Some(71), Feature, true),
         ("Linear Dimension-2", None, Dimension, true),
         ("AlongDistance", None, Feature, false),
         ("User Parameter", None, DesignParameterKind::User, false),
@@ -164,4 +165,12 @@ fn a_role_that_only_the_source_kind_suggests_is_an_assumption() {
             "{source_kind} {owner:?}"
         );
     }
+}
+
+#[test]
+fn a_detached_parameter_has_no_role_to_assume() {
+    let roles = ParameterRoles::new(&[], &[], &[], &[], &[]);
+    let mut parameters = [parameter("AlongDistance", Some(71))];
+    parameters[0].mark_detached();
+    assert!(roles.settle(&mut parameters).is_none());
 }

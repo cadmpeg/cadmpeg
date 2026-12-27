@@ -111,15 +111,17 @@ impl<'a> ParameterRoles<'a> {
 
     /// Gives each parameter the role that the records state. A parameter
     /// without one keeps the reading of its `source_kind`, which the note names
-    /// when the parameter has an owner or is read as a dimension.
+    /// when the parameter names an owner or is read as a dimension. A detached
+    /// parameter belongs to the document and has no owner to name.
     pub(crate) fn settle(&self, parameters: &mut [DesignParameter]) -> Option<LossNote> {
         let mut assumed = NamedRecords::default();
         for parameter in parameters {
             if let Some(dimension) = self.is_dimension(parameter) {
                 parameter.set_dimension(dimension);
-            } else if self.owner(parameter).is_some()
-                || parameter.kind() == DesignParameterKind::Dimension
-            {
+                continue;
+            }
+            let owned = parameter.owner_record_index().is_some() && !parameter.flags().detached;
+            if owned || parameter.kind() == DesignParameterKind::Dimension {
                 assumed.push(&parameter.id);
             }
         }
