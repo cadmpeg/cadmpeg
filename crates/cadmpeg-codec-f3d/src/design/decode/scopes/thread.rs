@@ -10,6 +10,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::{
     empty_prologue_end, lp_utf16_bounded, take_reference, zeros_in, Reference,
 };
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::thread;
@@ -18,6 +19,7 @@ use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::report::loss::LossNote;
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 /// The 88-byte companion tail of a Thread scope that owns a Hole.
@@ -138,8 +140,6 @@ pub(super) struct StoredThread {
     pub(super) construction: DesignThreadConstruction,
     /// The count of the 16-byte entries; `None` in a record without that member.
     pub(super) entries: Option<usize>,
-    /// The records that the length-owner and offset-owner references name.
-    named_owners: [Option<u32>; 2],
     /// Whether an owner reference that the full-length flag requires is null, or
     /// one of the two is, or one of the two does not read.
     owner_missing: bool,
@@ -262,17 +262,8 @@ pub(super) fn stored_thread(
         if version != ThreadVersion::Stated {
             stored.construction.layout = thread::DesignThreadLayout::Assumed;
         }
-        let contradicted = !stored.construction.groups_hold(scope)
-            || (stored.complete
-                && !known_owners(&stored, scope, owners).is_empty()
-                && table_groups(&stored, scope, owners).is_some_and(|table| {
-                    stored
-                        .entries
-                        .is_none_or(|count| count == 0 || count == table.len())
-                        && !stored.construction.names_the_groups(&table)
-                }));
-        if contradicted {
-            stored.construction.face_group_source = thread::DesignThreadGroupSource::ReferenceTable;
+        if stored.construction.face_group_source == thread::DesignThreadGroupSource::Record {
+            stored.construction.face_group_source = group_source(&stored, scope, owners);
         }
         Some((layout, stored))
     });
@@ -288,7 +279,7 @@ pub(super) fn stored_thread(
                 .is_some_and(|(_, stored)| stored.complete || !complete)
         })
     };
-    let place = first(&|_, stored| !stored.construction.groups_from_table())
+    let place = first(&|_, stored| !stored.construction.groups_assumed())
         .or_else(|| first(&|layout, _| Some(layout) == version.layout()))
         .or_else(|| last(true))
         .or_else(|| last(false))
@@ -299,39 +290,75 @@ pub(super) fn stored_thread(
         .flatten()
         .ok_or(ThreadRefusal::Members)?;
     if stored.construction.groups_from_table() {
-        stored.construction.face_group_record_indices =
-            table_groups(&stored, scope, owners).unwrap_or_default();
+        let unknown = stored.entries.is_some() && owners_unknown(&stored, scope, owners);
+        stored.construction.face_group_record_indices = table_groups(&stored, scope, owners)
+            .filter(|_| !unknown)
+            .unwrap_or_default();
     }
     Ok(stored)
 }
 
-/// The parameter owners of `scope` and the records that `stored` names as an
-/// owner.
-fn known_owners(
+/// The source of the groups of a record whose group list reads.
+fn group_source(
     stored: &StoredThread,
     scope: &DesignParameterScope,
     owners: &[DesignParameterOwner],
-) -> Vec<u32> {
-    scope
-        .owners_among(owners)
+) -> thread::DesignThreadGroupSource {
+    if !stored.construction.groups_hold(scope) {
+        return thread::DesignThreadGroupSource::ReferenceTable;
+    }
+    let Some(table) = table_groups(stored, scope, owners)
+        .filter(|table| stored.complete && !stored.construction.names_the_groups(table))
+    else {
+        return thread::DesignThreadGroupSource::Record;
+    };
+    let counted = stored
+        .entries
+        .is_some_and(|count| count != 0 && count != table.len());
+    if counted || owners_unknown(stored, scope, owners) {
+        thread::DesignThreadGroupSource::RecordAgainstTable
+    } else {
+        thread::DesignThreadGroupSource::ReferenceTable
+    }
+}
+
+/// The records that are parameter owners in the stream of `scope`, or that
+/// `stored` names as an owner.
+fn owner_records(
+    stored: &StoredThread,
+    scope: &DesignParameterScope,
+    owners: &[DesignParameterOwner],
+) -> HashSet<u32> {
+    let stream = native_stream(&scope.id);
+    owners
+        .iter()
+        .filter(|owner| native_stream(owner.id()) == stream)
         .map(DesignParameterOwner::record_index)
-        .chain(stored.named_owners.into_iter().flatten())
+        .chain(stored.construction.owners.named())
         .collect()
 }
 
+/// Whether the reference table can list an owner that `stored` requires as a
+/// record that nothing states to be one.
+fn owners_unknown(
+    stored: &StoredThread,
+    scope: &DesignParameterScope,
+    owners: &[DesignParameterOwner],
+) -> bool {
+    stored.owner_missing
+        && !owner_records(stored, scope, owners)
+            .into_iter()
+            .any(|record| scope.names_record(record))
+}
+
 /// The first record of each pair of references that `scope` lists beside its
-/// [`known_owners`] and the Hole of `stored`. The table can list the owners
-/// that a record without them requires, so it gives no groups where none is
-/// known.
+/// [`owner_records`] and the Hole of `stored`.
 fn table_groups(
     stored: &StoredThread,
     scope: &DesignParameterScope,
     owners: &[DesignParameterOwner],
 ) -> Option<Vec<u32>> {
-    let mut named = known_owners(stored, scope, owners);
-    if named.is_empty() && stored.owner_missing {
-        return None;
-    }
+    let mut named = owner_records(stored, scope, owners);
     named.extend(stored.construction.hole.map(|hole| hole.value.get()));
     let pairs = scope
         .reference_members()
@@ -427,13 +454,7 @@ fn thread_members(
     let groups = tail.groups.filter(|groups| {
         !groups.is_empty() && entries.is_none_or(|count| count == 0 || count == groups.len())
     });
-    let [length, offset] = tail.owners;
-    let owners = length
-        .zip(offset)
-        .map(|(length, offset)| thread::DesignThreadOwners {
-            length_record_index: length,
-            offset_record_index: offset,
-        });
+    let owners = tail.owners;
     Some(StoredThread {
         construction: DesignThreadConstruction {
             external,
@@ -451,7 +472,7 @@ fn thread_members(
             hole: tail.hole,
             owners,
             layout: if tail.irregular
-                || owners.is_none()
+                || !owners.both()
                 || !tail.complete
                 || layout != Layout::STATED
             {
@@ -468,9 +489,8 @@ fn thread_members(
             face_group_record_indices: groups.unwrap_or_default(),
         },
         entries,
-        named_owners: tail.owners,
-        owner_missing: owners.is_none()
-            && (tail.owner_unread || length.or(offset).is_some() || !full_length),
+        owner_missing: !owners.both()
+            && (tail.owner_unread || owners.named().next().is_some() || !full_length),
         hand: tail.hand,
         complete: tail.complete,
     })
@@ -481,8 +501,7 @@ fn thread_members(
 #[derive(Default)]
 struct ThreadTail {
     hole: Option<Located<NonZeroU32>>,
-    /// The length owner and the offset owner.
-    owners: [Option<u32>; 2],
+    owners: thread::DesignThreadOwners,
     owner_unread: bool,
     hand: Option<Hand>,
     groups: Option<Vec<u32>>,
@@ -510,11 +529,16 @@ fn thread_tail(record: &[u8], record_offset: u64, mut at: usize, hole: bool) -> 
             }
         }
     }
-    for owner in &mut tail.owners {
+    for second in [false, true] {
         match take_thread_reference(record, record_offset, &mut at, PARAMETER_OWNER_TYPE_GUID) {
             Some(ThreadReference::Null) => {}
             Some(ThreadReference::Record { target, typed }) => {
-                *owner = Some(target.value.get());
+                let owner = Some(target.value.get());
+                if second {
+                    tail.owners.offset_record_index = owner;
+                } else {
+                    tail.owners.length_record_index = owner;
+                }
                 tail.irregular |= typed;
             }
             Some(ThreadReference::Other) => tail.owner_unread = true,
@@ -647,15 +671,22 @@ pub(super) fn thread_losses(
             },
         )
     };
-    let groups = stored.construction.groups_from_table().then(|| {
-        crate::loss::F3dLossCode::ThreadFaceGroupsAssumed.note(format!(
-            "Thread scope {} stores face-selection groups that do not read or that disagree with its reference table; the groups are read as the first record of each pair of references that the table lists beside the owners and the Hole, and none is read where the table has no such pairs (DR-142).",
-            scope.id
-        ))
+    let groups = match construction.face_group_source {
+        thread::DesignThreadGroupSource::Record => None,
+        thread::DesignThreadGroupSource::RecordAgainstTable => {
+            Some("stores face-selection groups that its reference table contradicts; those of the record are read, because the number of its face entries agrees with them or the table can list an owner that the record does not name (DR-142)")
+        }
+        thread::DesignThreadGroupSource::ReferenceTable => {
+            Some("stores face-selection groups that do not read or that its reference table contradicts; the groups are read as the first record of each pair of references that the table lists beside the owners and the Hole, and none is read where the table has no such pairs or can list an owner that a record with a face-entry count does not name (DR-142)")
+        }
+    }
+    .map(|reading| {
+        crate::loss::F3dLossCode::ThreadFaceGroupsAssumed
+            .note(format!("Thread scope {} {reading}.", scope.id))
     });
     let owner = (stored.owner_missing || !construction.owners_hold(scope, owners)).then(|| {
         crate::loss::F3dLossCode::ThreadOwnerUnresolved.note(format!(
-            "Thread scope {} stores a null owner that its full-length flag or its other owner requires, or an owner reference that does not read, or names an owner that its reference table does not list, or names one record as both owners, or an owner whose record is absent or does not have the value of its member; the length and the start of the thread come from the owner that the record names for each, or else from the owner with the ordinal of each in type version 5, or are not stated.",
+            "Thread scope {} stores a null owner that its full-length flag or its other owner requires, or an owner reference that does not read, or names an owner that its reference table does not list, or names one record as both owners, or an owner whose record is absent, does not have the value of its member, or in the stated layout does not have its local ordinal; the length and the start of the thread come from the owner that the record names for each, or else from the owner with the ordinal of each in type version 5, or are not stated.",
             scope.id
         ))
     });

@@ -19,6 +19,8 @@ cadmpeg_core::named_optional_field!(
     "trailing_reference_record_index"
 );
 cadmpeg_core::named_optional_field!(deserialize_owners, DesignThreadOwners, "owners");
+cadmpeg_core::named_optional_field!(deserialize_length_record_index, u32, "length_record_index");
+cadmpeg_core::named_optional_field!(deserialize_offset_record_index, u32, "offset_record_index");
 
 /// The end of its cylindrical face that a Thread measures its offset and
 /// length from.
@@ -57,18 +59,44 @@ pub enum DesignThreadLayout {
 pub enum DesignThreadGroupSource {
     /// The group list of the record.
     Record,
+    /// The group list of the record, which the reference table of the scope
+    /// contradicts (DR-142).
+    RecordAgainstTable,
     /// The reference table of the scope, in place of the record (DR-142).
     ReferenceTable,
 }
 
-/// The parameter-owner records that the trailer of a Thread scope names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The parameter-owner records that the trailer of a Thread scope names. A
+/// member whose reference is null or does not read is absent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignThreadOwners {
     /// Record index of the length owner, which the record names first.
-    pub length_record_index: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_length_record_index"
+    )]
+    pub length_record_index: Option<u32>,
     /// Record index of the offset owner, which the record names second.
-    pub offset_record_index: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_offset_record_index"
+    )]
+    pub offset_record_index: Option<u32>,
+}
+
+impl DesignThreadOwners {
+    pub fn named(self) -> impl Iterator<Item = u32> {
+        [self.length_record_index, self.offset_record_index]
+            .into_iter()
+            .flatten()
+    }
+
+    pub const fn both(self) -> bool {
+        self.length_record_index.is_some() && self.offset_record_index.is_some()
+    }
 }
 
 /// The construction that a `Thread` scope stores.
@@ -102,7 +130,7 @@ pub struct DesignThreadConstruction {
     /// The Hole scope that the thread belongs to.
     pub hole: Option<Located<NonZeroU32>>,
     /// The length and offset owners.
-    pub owners: Option<DesignThreadOwners>,
+    pub owners: DesignThreadOwners,
     /// Whether the record settles its members.
     pub layout: DesignThreadLayout,
     /// The turning sense that the record stores.
@@ -145,6 +173,11 @@ impl DesignThreadConstruction {
         self.face_group_source == DesignThreadGroupSource::ReferenceTable
     }
 
+    /// Whether the record and the reference table do not settle the groups.
+    pub fn groups_assumed(&self) -> bool {
+        self.face_group_source != DesignThreadGroupSource::Record
+    }
+
     /// Whether the full length of an external thread with a Hole is read as in
     /// every other thread (DR-142).
     pub fn full_length_assumed(&self) -> bool {
@@ -169,27 +202,31 @@ impl DesignThreadConstruction {
         groups != 0 && groups.checked_mul(2) == Some(scope.reference_members().len())
     }
 
-    /// Whether the scope reference table lists the two owners, and each has a
-    /// record of `scope` with a value that its member
-    /// admits. A thread along the full face length can store length zero.
+    /// Whether the scope reference table lists each named owner, and each has a
+    /// record of `scope` with a value that its member admits and, in the stated
+    /// layout, the local ordinal of its member. A thread along the full face
+    /// length can store length zero.
     pub fn owners_hold(
         &self,
         scope: &super::scope::DesignParameterScope,
         owners: &[crate::records::parameters::DesignParameterOwner],
     ) -> bool {
-        let Some(named) = self.owners else {
-            return true;
-        };
-        let holds = |record_index, zero_admitted: bool| {
+        let holds = |record_index, ordinal, zero_admitted: bool| {
             let Some(owner) = scope.sole_owner_at(record_index, owners) else {
                 return false;
             };
             let value = owner.evaluated_value().get();
-            (value > 0.0 || (zero_admitted && value >= 0.0)) && scope.names_record(record_index)
+            (self.layout_assumed() || owner.local_ordinal() == ordinal)
+                && (value > 0.0 || (zero_admitted && value >= 0.0))
+                && scope.names_record(record_index)
         };
-        named.offset_record_index != named.length_record_index
-            && holds(named.offset_record_index, true)
-            && holds(named.length_record_index, self.full_length)
+        let (length, offset) = (
+            self.owners.length_record_index,
+            self.owners.offset_record_index,
+        );
+        (length.is_none() || length != offset)
+            && offset.is_none_or(|offset| holds(offset, 0, true))
+            && length.is_none_or(|length| holds(length, 1, self.full_length))
     }
 }
 
@@ -314,7 +351,8 @@ impl Serialize for DesignThreadConstruction {
             .ok_or_else(|| serde::ser::Error::custom("nominal_size_text is not a positive size"))?;
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            19 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
+            19 + 2 * usize::from(self.hole.is_some())
+                + usize::from(self.owners.named().next().is_some()),
         )?;
         fields.serialize_field("external", &self.external)?;
         fields.serialize_field("class", self.class.as_str())?;
@@ -334,8 +372,8 @@ impl Serialize for DesignThreadConstruction {
             fields.serialize_field("trailing_reference_record_index", &hole.value.get())?;
             fields.serialize_field("trailing_reference_offset", &hole.offset)?;
         }
-        if let Some(owners) = &self.owners {
-            fields.serialize_field("owners", owners)?;
+        if self.owners.named().next().is_some() {
+            fields.serialize_field("owners", &self.owners)?;
         }
         fields.serialize_field("end", &self.end)?;
         fields.serialize_field("layout", &self.layout)?;
@@ -451,7 +489,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             full_length: value.full_length,
             end: value.end,
             hole,
-            owners: value.owners,
+            owners: value.owners.unwrap_or_default(),
             layout: value.layout,
             hand: value.hand,
             face_group_source: value.face_group_source,

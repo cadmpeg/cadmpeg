@@ -15,8 +15,8 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
 const OWNERS: DesignThreadOwners = DesignThreadOwners {
-    length_record_index: 30,
-    offset_record_index: 20,
+    length_record_index: Some(30),
+    offset_record_index: Some(20),
 };
 
 pub(super) fn construction() -> DesignThreadConstruction {
@@ -50,7 +50,7 @@ fn stated_thread(stated: &Stated) -> &Thread {
 fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
     let mut stored = construction();
     stored.full_length = false;
-    stored.owners = Some(OWNERS);
+    stored.owners = OWNERS;
     let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
     assert!(stated.complete());
     let spec = &stated_thread(&stated).spec;
@@ -63,6 +63,18 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
     assert_eq!(stated_thread(&older).spec.length, spec.length);
     let offset = document(&stored).owners([(30, 1.2), (20, 0.5)]).stated();
     assert!(offset.lost("the start of the thread"));
+    stored.owners.offset_record_index = None;
+    let half = document(&stored).owners([(30, 1.2), (20, 0.5)]).stated();
+    assert_eq!(stated_thread(&half).spec.length, spec.length);
+    assert!(!half.lost("the start of the thread"));
+    stored.owners = DesignThreadOwners {
+        length_record_index: None,
+        offset_record_index: Some(20),
+    };
+    let unnamed = document(&stored).owners([(30, 1.2), (20, 0.5)]).stated();
+    assert_eq!(stated_thread(&unnamed).spec.length, None);
+    assert!(unnamed.lost("the start of the thread"));
+    stored.owners = OWNERS;
     let unowned = document(&stored).stated();
     assert!(unowned.lost("the length"));
     assert!(!unowned.noted(F3dLossCode::ThreadFullLengthAssumed));
@@ -78,7 +90,7 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
     let unlisted = groups_alone(&stored);
     assert!(unlisted.lost("the length"));
     assert!(!unlisted.noted(F3dLossCode::ThreadFullLengthAssumed));
-    stored.owners = None;
+    stored.owners = DesignThreadOwners::default();
     let ownerless = groups_alone(&stored);
     assert!(ownerless.complete());
     assert!(ownerless.noted(F3dLossCode::ThreadFullLengthAssumed));
@@ -87,13 +99,13 @@ fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
         stated_thread(&ownerless).spec.length,
         Some(ThreadLength::Full)
     );
-    stored.owners = Some(OWNERS);
+    stored.owners = OWNERS;
 
     stored.full_length = true;
     let full = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
     assert!(full.complete());
     assert_eq!(stated_thread(&full).spec.length, Some(ThreadLength::Full));
-    stored.owners = None;
+    stored.owners = DesignThreadOwners::default();
 
     let whole = Document::new([referring(
         scope(DesignScopePayload::Thread(Some(stored))),
@@ -114,7 +126,7 @@ fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
             .cloned()
     };
     let mut stored = construction();
-    stored.owners = Some(OWNERS);
+    stored.owners = OWNERS;
     for (stored_end, name) in [
         (DesignThreadEnd::High, "high"),
         (DesignThreadEnd::Low, "low"),
@@ -452,7 +464,7 @@ fn a_thread_states_its_side_and_notes_its_start() {
 
     let mut offset_thread = construction();
     offset_thread.full_length = false;
-    offset_thread.owners = Some(OWNERS);
+    offset_thread.owners = OWNERS;
     let offset_stated = document(&offset_thread)
         .owners([(20, 22.5), (30, 1.0)])
         .stated();
@@ -542,7 +554,7 @@ fn the_thread_of_a_hole_charges_an_unread_length() {
         offset: 0,
     });
     stored.full_length = false;
-    stored.owners = Some(OWNERS);
+    stored.owners = OWNERS;
     let open = |stored: &DesignThreadConstruction| {
         let thread = referring(
             scope_at(DesignScopePayload::Thread(Some(stored.clone())), 40),

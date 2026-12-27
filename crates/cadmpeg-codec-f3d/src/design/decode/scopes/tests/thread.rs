@@ -331,10 +331,10 @@ fn every_type_version_reads_the_same_members() {
             assert_eq!(thread.hole, None);
             assert_eq!(
                 thread.owners,
-                Some(DesignThreadOwners {
-                    length_record_index: LENGTH_OWNER,
-                    offset_record_index: OFFSET_OWNER,
-                })
+                DesignThreadOwners {
+                    length_record_index: Some(LENGTH_OWNER),
+                    offset_record_index: Some(OFFSET_OWNER),
+                }
             );
             assert_eq!(thread.face_group_record_indices, [101, 105, 109]);
         }
@@ -391,7 +391,7 @@ fn the_side_and_hand_bytes_are_flags_in_every_type_version() {
                 let assumed = thread_losses(&scope(&hand.table()), &stored, &[])
                     .any(|loss| loss.code == F3dLossCode::ThreadHandAssumed.kind());
                 assert_eq!((stored.construction.hand, assumed), sense, "{hand:?}");
-                assert_eq!(stored.construction.owners.is_some(), owners != [0, 0]);
+                assert_eq!(stored.construction.owners.both(), owners != [0, 0]);
                 assert_eq!(stored.construction.face_group_record_indices, [101]);
             }
         }
@@ -415,7 +415,7 @@ fn an_owner_that_the_other_members_require_and_that_is_null_charges_a_loss() {
                     .any(|loss| loss.code == F3dLossCode::ThreadOwnerUnresolved.kind());
                 (
                     stored.construction.full_length,
-                    stored.construction.owners.is_some(),
+                    stored.construction.owners.both(),
                     missing,
                 )
             })
@@ -460,10 +460,13 @@ fn an_owner_that_its_record_does_not_confirm_charges_a_loss() {
     assert!(unconfirmed(0, &[]));
     assert!(unconfirmed(0, &[offset(0.0)]));
     assert!(unconfirmed(0, &[length(1.0)]));
-    assert!(!unconfirmed(
-        0,
-        &[owner(OFFSET_OWNER, 1, 0.0), owner(LENGTH_OWNER, 0, 0.5)]
-    ));
+    let swapped = [owner(OFFSET_OWNER, 1, 0.0), owner(LENGTH_OWNER, 0, 0.5)];
+    assert!(unconfirmed(0, &swapped));
+    let older = Record::version_two();
+    assert_eq!(
+        codes(&older, &older.table(), &swapped),
+        ["feature.thread-layout-assumed"]
+    );
     assert!(unconfirmed(0, &[offset(0.0), length(1.0), length(1.0)]));
 
     let mut wire = DesignParameterOwnerWire::from(length(1.0));
@@ -623,10 +626,10 @@ fn the_reference_table_gives_the_groups_that_do_not_read() {
                 );
                 assert_eq!(
                     thread.owners,
-                    Some(DesignThreadOwners {
-                        length_record_index: LENGTH_OWNER,
-                        offset_record_index: OFFSET_OWNER,
-                    })
+                    DesignThreadOwners {
+                        length_record_index: Some(LENGTH_OWNER),
+                        offset_record_index: Some(OFFSET_OWNER),
+                    }
                 );
                 assert_eq!(thread.hand, Hand::Right);
             }
@@ -736,7 +739,7 @@ fn a_reference_target_is_a_nonzero_record_index() {
         let mut damaged = bytes.clone();
         damaged[target..target + 8].copy_from_slice(&refused.to_le_bytes());
         let stored = record.decode_bytes(&damaged).unwrap();
-        assert_eq!(stored.construction.owners, None, "{refused}");
+        assert!(!stored.construction.owners.both(), "{refused}");
         assert_eq!(groups(&stored), (vec![101], false), "{refused}");
         assert!(owner_unresolved(&stored), "{refused}");
     }
@@ -782,7 +785,7 @@ fn type_version_zero_stores_no_hole_reference() {
             };
             let thread = record.decode().unwrap().construction;
             assert_eq!(thread.hole, None);
-            assert_eq!(thread.owners.is_some(), owners != [0, 0]);
+            assert_eq!(thread.owners.both(), owners != [0, 0]);
             assert_eq!(thread.hand, Hand::Right);
             assert_eq!(thread.face_group_record_indices, [101]);
         }
@@ -797,7 +800,7 @@ fn an_inline_type_names_the_role_of_its_reference() {
             ..Record::version_one()
         };
         let stored = record.decode().unwrap();
-        assert_eq!(stored.construction.owners, None);
+        assert!(!stored.construction.owners.both());
         assert_eq!(groups(&stored), (vec![101], false));
         assert!(owner_unresolved(&stored));
     }
@@ -816,7 +819,7 @@ fn an_inline_type_names_the_role_of_its_reference() {
         let stored = record.decode_bytes(&other).unwrap();
         (
             stored.construction.hole.map(|hole| hole.value.get()),
-            stored.construction.owners.is_some(),
+            stored.construction.owners.both(),
             groups(&stored),
         )
     };
@@ -1101,15 +1104,45 @@ fn the_prologue_and_the_marker_bytes_are_checked() {
 }
 
 #[test]
-fn a_thread_whose_owners_are_unknown_takes_no_group_from_the_reference_table() {
+fn a_thread_with_a_face_entry_count_and_unknown_owners_takes_no_group_from_the_table() {
     let table = [OFFSET_OWNER, LENGTH_OWNER, 101, 102];
     for layout in Record::layouts() {
         let bytes = layout.through_scalars();
         let read = |owners: &[DesignParameterOwner]| {
             groups(&layout.decode_with(&bytes, &table, owners).unwrap())
         };
-        assert_eq!(read(&[]), (Vec::new(), true));
+        let unknown = if layout.entries.is_some() {
+            Vec::new()
+        } else {
+            vec![OFFSET_OWNER, 101]
+        };
+        assert_eq!(read(&[]), (unknown, true));
         assert_eq!(read(&owners(0.0, 1.0)), (vec![101], true));
+    }
+}
+
+#[test]
+fn a_reference_table_that_contradicts_the_group_list_charges_a_loss() {
+    let more = [OFFSET_OWNER, LENGTH_OWNER, 101, 102, 105, 106];
+    let counted = Record {
+        entries: Some(1),
+        ..Record::version_five()
+    };
+    let stored = counted.decode_in(&counted.bytes(), &more).unwrap();
+    assert_eq!(groups(&stored), (vec![101], true));
+    for layout in Record::layouts() {
+        let read = |full_length, table: &[u32]| {
+            let record = Record {
+                full_length,
+                owners: [0, 0],
+                ..layout.clone()
+            };
+            groups(&record.decode_in(&record.bytes(), table).unwrap())
+        };
+        assert_eq!(read(1, &more[2..]), (vec![101, 105], true));
+        assert_eq!(read(1, &more[2..4]), (vec![101], false));
+        assert_eq!(read(0, &more[..4]), (vec![101], true));
+        assert_eq!(read(0, &more[2..4]), (vec![101], false));
     }
 }
 
@@ -1131,7 +1164,7 @@ fn a_record_that_ends_before_its_pitch_diameter_is_refused() {
         let stored = layout
             .decode_with(&bytes[..required], &table, &owners)
             .unwrap();
-        assert_eq!(stored.construction.owners, None);
+        assert!(!stored.construction.owners.both());
         assert!(stored.construction.layout_assumed() && owner_unresolved(&stored));
     }
     let empty = Record {

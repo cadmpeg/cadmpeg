@@ -71,7 +71,7 @@ fn a_thread_keeps_its_owners_and_its_full_length_flag() {
         let mut wire = thread_wire();
         wire["full_length"] = cadmpeg_core::json!(full_length);
         let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
-        assert_eq!(construction.owners, None);
+        assert!(!construction.owners.both());
         assert_eq!(json::to_value(&construction).unwrap(), wire);
         wire["owners"] =
             cadmpeg_core::json!({"length_record_index": 123, "offset_record_index": 120});
@@ -79,10 +79,10 @@ fn a_thread_keeps_its_owners_and_its_full_length_flag() {
         assert_eq!(construction.full_length, full_length);
         assert_eq!(
             construction.owners,
-            Some(DesignThreadOwners {
-                length_record_index: 123,
-                offset_record_index: 120,
-            })
+            DesignThreadOwners {
+                length_record_index: Some(123),
+                offset_record_index: Some(120),
+            }
         );
         assert_eq!(json::to_value(&construction).unwrap(), wire);
     }
@@ -96,7 +96,7 @@ fn the_side_the_hand_and_the_layout_flag_are_required_and_round_trip() {
         ("layout", cadmpeg_core::json!(["stated", "assumed"])),
         (
             "face_group_source",
-            cadmpeg_core::json!(["record", "reference_table"]),
+            cadmpeg_core::json!(["record", "record_against_table", "reference_table"]),
         ),
         ("hand", cadmpeg_core::json!(["left", "right"])),
     ] {

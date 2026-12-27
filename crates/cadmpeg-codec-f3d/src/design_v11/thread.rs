@@ -55,7 +55,7 @@ pub(super) fn thread(
         stored.face_group_record_indices.iter().copied(),
         "the threaded face",
     );
-    if stored.groups_from_table() && !stored.face_group_record_indices.is_empty() {
+    if stored.groups_assumed() && !stored.face_group_record_indices.is_empty() {
         source.mark("value.face", Exactness::Inferred);
     }
     let length = length_owner(stored, source.scope, source.read).and_then(|record| {
@@ -127,8 +127,9 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
 
 /// Note a start of the thread of `scope` that the operation does not state.
 fn start(stored: &DesignThreadConstruction, scope: &DesignParameterScope, source: &mut Source<'_>) {
-    let named = stored.owners.map(|named| named.offset_record_index);
-    let starts_off = named_owner(named, 0, scope, source.read)
+    let named = stored.owners;
+    let [length, offset] = [named.length_record_index, named.offset_record_index];
+    let starts_off = named_owner(offset, length, 0, scope, source.read)
         .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
     if starts_off {
         source.unstated("the start of the thread");
@@ -268,21 +269,27 @@ fn length_owner(
     scope: &DesignParameterScope,
     read: &Read<'_>,
 ) -> Option<u32> {
-    let named = stored.owners.map(|named| named.length_record_index);
-    Some(named_owner(named, 1, scope, read)?.record_index())
+    let named = stored.owners;
+    let [length, offset] = [named.length_record_index, named.offset_record_index];
+    Some(named_owner(length, offset, 1, scope, read)?.record_index())
 }
 
 /// The owner of `scope` that its thread names, else the one with `ordinal`,
-/// the local ordinal of that member in type version 5.
+/// the local ordinal of that member in type version 5, unless the thread names
+/// it as the `other` member.
 fn named_owner<'a>(
     named: Option<u32>,
+    other: Option<u32>,
     ordinal: u32,
     scope: &'a DesignParameterScope,
     read: &Read<'a>,
 ) -> Option<&'a DesignParameterOwner> {
     named
         .and_then(|record| read.scalar_owner(scope, record))
-        .or_else(|| read.local_owner(scope, ordinal))
+        .or_else(|| {
+            read.local_owner(scope, ordinal)
+                .filter(|owner| Some(owner.record_index()) != other)
+        })
 }
 
 /// The full length where the thread stores that choice, else `length`. A
@@ -305,7 +312,7 @@ fn extent(
     if let Some(length) = length {
         return Some(ThreadLength::Blind(length));
     }
-    (stored.owners.is_none() && stored.table_lists_groups_alone(scope)).then(|| {
+    (!stored.owners.both() && stored.table_lists_groups_alone(scope)).then(|| {
         source.mark(length_field, Exactness::Inferred);
         source.assume(
             F3dLossCode::ThreadFullLengthAssumed,

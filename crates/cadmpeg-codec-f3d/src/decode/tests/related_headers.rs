@@ -124,7 +124,7 @@ fn the_hole_of_a_thread_is_a_related_record() {
             value: std::num::NonZeroU32::new(2075).unwrap(),
             offset: 144,
         }),
-        owners: None,
+        owners: cadmpeg_f3d_native::records::feature::thread::DesignThreadOwners::default(),
         end: cadmpeg_f3d_native::records::feature::thread::DesignThreadEnd::High,
         layout: cadmpeg_f3d_native::records::feature::thread::DesignThreadLayout::Stated,
         face_group_source:

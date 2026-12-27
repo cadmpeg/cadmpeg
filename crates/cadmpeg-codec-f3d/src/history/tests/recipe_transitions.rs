@@ -261,7 +261,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             modeled: false,
             full_length: true,
             hole: None,
-            owners: None,
+            owners: cadmpeg_f3d_native::records::feature::thread::DesignThreadOwners::default(),
             end: cadmpeg_f3d_native::records::feature::thread::DesignThreadEnd::High,
             layout: cadmpeg_f3d_native::records::feature::thread::DesignThreadLayout::Stated,
             face_group_source:

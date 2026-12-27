@@ -378,7 +378,7 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
             value: std::num::NonZeroU32::new(10).unwrap(),
             offset: 0,
         }),
-        owners: None,
+        owners: cadmpeg_f3d_native::records::feature::thread::DesignThreadOwners::default(),
         end: DesignThreadEnd::High,
         layout: cadmpeg_f3d_native::records::feature::thread::DesignThreadLayout::Stated,
         face_group_source:
