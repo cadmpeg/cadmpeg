@@ -7505,7 +7505,7 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
         let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
-    body_move::note(r, data, r.p, reference);
+    body_move::note(r, data, r.p, reference, n);
     let rotation = f64s(r, 9)?;
     let Some(tail) = (r.p..r.p + MOVE_COPY_TAIL_REACH)
         .find(|&q| isclass(r, q, &["moMatrixIndexHelper_c"]).unwrap_or(false))

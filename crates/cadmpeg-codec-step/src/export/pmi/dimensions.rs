@@ -486,7 +486,7 @@ impl<'a> Writer<'_, 'a> {
         let [x, y, z] = *direction.as_raw();
         let along =
             cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
-        let axis = cadmpeg_ir::units::reference::ReferenceRule::STEP_PMI.direction(along);
+        let axis = along.derived_reference();
         let emitter = &mut self.b.emitter;
         let origin = geometry::point(emitter, cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
         let axis = geometry::direction(emitter, axis.into());

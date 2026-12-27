@@ -522,7 +522,16 @@ fn project_points(
             &rctx.sketch.frame,
             proxy_member,
             proxy_sel,
-        ) {
+        )
+        .or_else(|| {
+            origin_proxy::resolve_projected_point(
+                rctx.cluster,
+                rctx.types,
+                &rctx.sketch.frame,
+                proxy_member,
+                proxy_sel,
+            )
+        }) {
             let Some(plan) = rctx.keypoints.plan(rctx.sketch, curve_member, curve_sel) else {
                 return Ok(MemberOutcome::Unread("unsupported keypoint selector"));
             };

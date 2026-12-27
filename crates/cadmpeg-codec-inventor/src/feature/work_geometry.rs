@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
@@ -13,19 +13,14 @@ use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 use super::node::{Node, NodeKind};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind};
 use crate::label::PmDcFeatureLabel;
-
-const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
+use crate::units::point_mm;
 
 pub(crate) const AXIS_NATIVE_KIND: &str = "WorkAxis";
 pub(crate) const POINT_NATIVE_KIND: &str = "WorkPoint";
 pub(crate) const FRAME_NATIVE_KIND: &str = "UserCoordinateSystem";
 
 fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
-    FinitePoint3::new(Point3::new(
-        origin[0].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[1].get() * CENTIMETRE_TO_MILLIMETRE,
-        origin[2].get() * CENTIMETRE_TO_MILLIMETRE,
-    ))
+    FinitePoint3::new(point_mm(origin))
 }
 
 pub(crate) fn axis(origin: &[FiniteReal; 3], span: &[FiniteReal; 3]) -> Option<AxisValue> {

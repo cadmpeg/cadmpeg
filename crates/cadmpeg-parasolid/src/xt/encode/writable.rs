@@ -23,7 +23,8 @@
 //! are all on coedges whose edge states a 3D curve becomes a fitted B-curve on
 //! the same parameter, and the result names its uses. Any other polar use on
 //! a coedge whose edge states a 3D curve is omitted, and the result names it. An edge on a degenerate curve states no curve, because XT has no
-//! point-curve record, and the result names it. A constant-radius blend whose
+//! point-curve record, and the result names it. An edge on such a curve that
+//! starts and ends at one vertex becomes that vertex. A constant-radius blend whose
 //! radius sign disagrees with its first support's offset side is named,
 //! because a `BLEND_SURF` states the radius sign by that side. A POLYLINE
 //! states the parameter `base_parm + i` at position `i`, so a polyline curve
@@ -42,6 +43,7 @@
 //! the interval between the points of the control polyline nearest the
 //! vertices. Every other carrier stays as decoded, and the writers refuse it.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -84,10 +86,12 @@ use crate::xt::carrier::pcurves::{
 use crate::xt::project::{
     canonical_trim_range, edge_range_allowance, orient_range_by_ends, polyline_vertex_range,
 };
+use edge_forms::without_point_edges;
 use opaque::{curve_supports, without_opaque_carriers};
 pub use opaque::{OmittedFace, OpaqueOmission};
 
 mod ball_supports;
+mod edge_forms;
 mod polar_fit;
 
 /// The family of one reduced or omitted carrier.
@@ -163,6 +167,8 @@ pub struct WritableModel<'a> {
     /// The edges whose carrier is a degenerate curve. XT has no point-curve
     /// record, so each such edge states no curve; its vertices state the point.
     pub degenerate_edge_curves: Vec<String>,
+    /// Edges that are one point: the loop states their vertex alone.
+    pub point_edges: Vec<String>,
     /// The edges whose interval the solved cache of their reduced procedural
     /// carrier drops: the interval leaves the cache knot domain, or its ends
     /// miss the edge vertices beyond the edge and vertex tolerances.
@@ -227,6 +233,7 @@ impl WritableModel<'_> {
 pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
     let source = ir;
     let (ir, undrawn) = with_redrawn_pcurves(EvaluationAdmission::Standard, Cow::Borrowed(source))?;
+    let (ir, point_edges) = without_point_edges(ir);
     let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(ir);
     let found = FoundSteps::default();
     let ir = ball_supports::with_ball_supports(ir, &found)?;
@@ -257,6 +264,7 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
         fitted_pcurves,
         restated_blend_radii,
         degenerate_edge_curves,
+        point_edges,
         dropped_edge_intervals,
         indexed_polylines,
         unreached_pcurves,
@@ -531,20 +539,17 @@ fn restated_sweep_vectors(ir: &CadIr) -> Vec<String> {
 }
 
 fn restated_offset_extensions(ir: &CadIr) -> Vec<String> {
-    let definitions: BTreeMap<&ProceduralSurfaceId, &ProceduralSurfaceDefinition> = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
-    let surfaces: BTreeMap<&SurfaceId, &SurfaceGeometry> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
-    let definition = |id: &ProceduralSurfaceId| definitions.get(id).copied();
-    let surface_of = |id: &SurfaceId| surfaces.get(id).copied();
+    let records = TopologyRecords::new(&ir.geometry);
+    let definition = |id: &ProceduralSurfaceId| {
+        records
+            .procedural_surfaces(id.as_str())
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+    };
+    let surface_of = |id: &SurfaceId| {
+        records
+            .surfaces(id.as_str())
+            .map(|surface| &surface.geometry)
+    };
     ir.geometry
         .surfaces
         .iter()
@@ -978,16 +983,14 @@ impl<'a> EdgeIntervalIndex<'a> {
                 edges.entry(curve).or_default().push(edge);
             }
         }
-        let points: BTreeMap<_, _> = model
-            .points
-            .iter()
-            .map(|point| (&point.id, point.position().get()))
-            .collect();
+        let records = TopologyRecords::new(model);
         let vertices = model
             .vertices
             .iter()
             .filter_map(|vertex| {
-                let position = *points.get(&vertex.point)?;
+                let position = records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?;
                 Some((
                     &vertex.id,
                     (
@@ -1090,11 +1093,7 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
             omitted_surfaces.insert(surface.id.clone());
         }
     }
-    let curve_definitions: BTreeMap<_, _> = model
-        .procedural_curves
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
+    let records = TopologyRecords::new(model);
     let mut omitted_curves = BTreeSet::new();
     for curve in &model.curves {
         if !referenced.contains(&CarrierId::Curve(&curve.id)) && unwritten_curve(&curve.geometry) {
@@ -1102,7 +1101,9 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
                 curve
                     .geometry
                     .procedural_construction()
-                    .and_then(|construction| curve_definitions.get(construction)),
+                    .and_then(|construction| records
+                        .procedural_curves(construction.as_str())
+                        .map(cadmpeg_ir::geometry::ProceduralCurve::definition)),
                 Some(ProceduralCurveDefinition::SurfaceCurve { .. })
             );
             omitted.push(OmittedCarrier {

@@ -8,7 +8,10 @@ use crate::test_support::test_prt::ug_part_prt;
 use crate::test_support::test_streams::partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{BodyKind, Color};
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::loss::NxLossCode;
 
@@ -81,6 +84,58 @@ fn ctc_03_exports_the_solid_that_its_body_records_name() {
             (high[axis] - CTC_03_VERTEX_BOX_MM[1][axis]).abs() < CTC_03_VERTEX_BOX_TOLERANCE_MM
         );
     }
+}
+
+/// The part states its lengths in inches, its solid in metres.
+#[test]
+fn ctc_03_sketch_lines_end_on_the_corners_of_its_solid() {
+    const TOLERANCE_MM: f64 = 1e-3;
+    let result = decode_prt(CTC_03.to_vec());
+    let ir = result.ir();
+    let corners = ir
+        .geometry
+        .points
+        .iter()
+        .map(|point| point.position().get())
+        .collect::<Vec<_>>();
+    let mut lines_between_corners = 0;
+    for entity in &ir.design.sketch_entities {
+        let EntityDefinition::Free(PlanarCurve::Line { start, end }) = &entity.definition else {
+            continue;
+        };
+        let sketch = ir
+            .design
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == entity.sketch)
+            .expect("the sketch of the entity");
+        let SketchPlane::Placed(plane) = &sketch.plane else {
+            continue;
+        };
+        let Some(frame) = &plane.resolved else {
+            continue;
+        };
+        let origin = frame.origin.get();
+        let [x_axis, y_axis] = [frame.x_axis, frame.y_axis].map(Vector3::from);
+        let on_corner = |place: &FinitePoint2| {
+            let place = place.get();
+            let position = [
+                origin.x + place.u * x_axis.x + place.v * y_axis.x,
+                origin.y + place.u * x_axis.y + place.v * y_axis.y,
+                origin.z + place.u * x_axis.z + place.v * y_axis.z,
+            ];
+            corners.iter().any(|corner| {
+                [corner.x, corner.y, corner.z]
+                    .into_iter()
+                    .zip(position)
+                    .all(|(corner, value)| (corner - value).abs() < TOLERANCE_MM)
+            })
+        };
+        if on_corner(start) && on_corner(end) {
+            lines_between_corners += 1;
+        }
+    }
+    assert!(lines_between_corners >= 28, "{lines_between_corners}");
 }
 
 fn rgb(color: Option<Color>) -> Option<[f64; 3]> {
@@ -291,4 +346,50 @@ fn an_assumed_exclusion_is_reported_when_the_selected_stream_has_no_body() {
     };
     assert_eq!(decode(0), (true, false));
     assert_eq!(decode(4), (false, true));
+}
+
+/// The labels of the features of a part, by whether the part suppresses them.
+fn labels_by_suppression(bytes: Vec<u8>) -> [Vec<String>; 3] {
+    use cadmpeg_ir::design::dimension::Dimension;
+
+    let result = decode_prt(bytes);
+    let mut labels = [Vec::new(), Vec::new(), Vec::new()];
+    for feature in &result.ir().design.features {
+        let slot = match feature.suppressed {
+            Some(Dimension::Literal(false)) => 0,
+            Some(Dimension::Literal(true)) => 1,
+            _ => 2,
+        };
+        labels[slot].push(feature.name.clone().expect("an operation label"));
+    }
+    labels
+}
+
+#[test]
+fn ctc_03_states_that_its_features_are_not_suppressed() {
+    let [active, suppressed, unstated] = labels_by_suppression(CTC_03.to_vec());
+    assert!(active.len() > 100, "{}", active.len());
+    assert_eq!(suppressed, Vec::<String>::new());
+    assert!(unstated.iter().all(|label| label == "DELETE"));
+}
+
+#[test]
+fn the_state_byte_of_one_operation_suppresses_its_feature_alone() {
+    /// The state byte of a `BLEND` operation.
+    const BLEND_STATE: usize = 664_069;
+    let mut bytes = CTC_03.to_vec();
+    let [active_before, _, unstated_before] = labels_by_suppression(bytes.clone());
+    assert_eq!(bytes[BLEND_STATE], 0x01);
+    for state in [0x02, 0x12] {
+        bytes[BLEND_STATE] = state;
+        let [active, suppressed, unstated] = labels_by_suppression(bytes.clone());
+        assert_eq!(active.len(), active_before.len() - 1);
+        assert_eq!(suppressed, ["BLEND"]);
+        assert_eq!(unstated, unstated_before);
+    }
+    for state in [0x05, 0x11] {
+        bytes[BLEND_STATE] = state;
+        let [active, ..] = labels_by_suppression(bytes.clone());
+        assert_eq!(active, active_before);
+    }
 }
