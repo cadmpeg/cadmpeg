@@ -921,10 +921,7 @@ fn simple_hole_block_reference(
 ) -> Option<SimpleHoleBlockReference> {
     let block = blocks.iter().find(|block| {
         block.block_ordinal == token.value()
-            && block
-                .id
-                .rsplit_once(":block#")
-                .is_some_and(|(owner, _)| owner == prefix)
+            && crate::container::OffsetBlockId::store(&block.id) == Some(prefix)
     })?;
     let source_offset = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))?;
     Some(SimpleHoleBlockReference {

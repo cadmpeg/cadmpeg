@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::sab::{Record, Token};
 
 const COEDGE_PARTNER: usize = 5;
@@ -13,7 +14,7 @@ const LOOP_FACE: usize = 5;
 
 fn is_kind(record: &Record, kinds: &[&str]) -> bool {
     kinds.contains(&record.head())
-        || (super::history_section(&record.name)
+        || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(),
                 Some(Token::Ident(name)) if kinds.contains(&name.as_str())))
 }

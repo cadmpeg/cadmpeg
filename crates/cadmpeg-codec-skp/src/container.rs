@@ -250,13 +250,13 @@ pub(crate) fn summary(
                     attributes: BTreeMap::new(),
                 });
             }
-            if let classic::ClassicThumbnail::Png(png) = scan.thumbnail {
+            if let classic::ClassicThumbnail::Image { view, .. } = scan.thumbnail {
                 entries.push(ContainerEntry {
                     name: "CDib".to_owned(),
                     role: ContainerRole::PreviewImage,
                     storage: EntryStorage::Verbatim {
                         label: VerbatimLabel::None,
-                        size: VerbatimSize::Exact(u64_from_index(png.window().len())),
+                        size: VerbatimSize::Exact(u64_from_index(view.window().len())),
                     },
                     attributes: BTreeMap::new(),
                 });
@@ -294,21 +294,11 @@ pub(crate) fn insert_attribute(
     }
 }
 
-pub(crate) fn format_hex_16(bytes: [u8; 16]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(32);
-    for byte in bytes {
-        out.push(char::from(HEX[usize::from(byte >> 4)]));
-        out.push(char::from(HEX[usize::from(byte & 0x0F)]));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::View;
 
-    use super::{format_hex_16, parse_preamble, PreambleOutcome};
+    use super::{parse_preamble, PreambleOutcome};
     use crate::test_support::{push_mfc_utf16, skp_preamble};
 
     #[test]
@@ -333,14 +323,5 @@ mod tests {
             parse_preamble(View::over_retained(&bad_ver)),
             PreambleOutcome::NotSkp
         );
-    }
-
-    #[test]
-    fn formats_sixteen_byte_guid_as_lowercase_hex() {
-        let guid = [
-            0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0xFE, 0xDC, 0xBA, 0x98, 0x76, 0x54,
-            0x32, 0x10,
-        ];
-        assert_eq!(format_hex_16(guid), "0123456789abcdeffedcba9876543210");
     }
 }

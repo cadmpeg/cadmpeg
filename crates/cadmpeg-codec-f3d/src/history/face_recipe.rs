@@ -1281,7 +1281,7 @@ impl FaceRecipeIndex {
             if reference.design_reference < 0 && reading != Lanes::PriorFeature {
                 continue;
             }
-            let faces = super::face_resolution::effective_faces(reference)
+            let faces = crate::design::face_resolve::effective_faces(reference)
                 .iter()
                 .filter_map(|face| super::body_closures::stable_ref(face.as_str()))
                 .filter(|slot| self.boundaries.contains_key(slot));

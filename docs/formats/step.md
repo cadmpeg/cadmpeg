@@ -3485,10 +3485,39 @@ owns the body. On one of them the display colour stands before a binding, and
 the first binding stands before the later ones. The `COLOUR_RGB` name is that of
 the appearance with this colour. A binding with another base colour or another
 name is not written, and `appearance.binding-target-conflict` names it with its
-target. A binding with a `path` or a `state` holds in one placed instance or one
-state only. The writer styles no single instance, so it does not write such a
-binding, and `appearance.binding-instance-omitted` names it. A styled item is
-hidden where any binding on its face or on the body hides it.
+target.
+
+On every target schema that defines presentation overrides (AP203 edition 2,
+AP214, and AP242 editions 1, 2, and 3), the writer emits a binding with an
+occurrence `path` and no `state` or step `configuration` as a
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` whose `style_context` is the
+root-to-leaf list of `REPRESENTATION_RELATIONSHIP` entities from the
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` records along the path, overriding the
+target's base `STYLED_ITEM` (or a `NULL_STYLE` base `STYLED_ITEM` when the
+target has no unscoped style). When a body has an occurrence-scoped override,
+the writer places the body's base `STYLED_ITEM` on the body item itself rather
+than copying it onto uncoloured faces, so face colours keep precedence on every
+occurrence and the override applies to the body in that occurrence alone. A
+conflicting second override on the same target and path reports
+`appearance.binding-target-conflict`. On AP203 edition 1, or when a binding
+has a `state` or step `configuration`, a dangling or discontinuous path, or a
+path whose final prototype does not own the targeted entity, the writer fails
+closed rather than styling the shared definition, and
+`appearance.binding-instance-omitted` names it. Configuration-specific styles
+remain separate from occurrence-specific overrides. A styled item is hidden
+where any binding on its face or on the body hides it.
+
+For presentation layers, when a layer item names an occurrence `path` and no
+`state` or step `configuration` on a schema that supports
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`, and the paths for that item do not
+cover every emitted direct occurrence of its owning definition, the writer
+emits a `NULL_STYLE` `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` scoped to
+that path and assigns it to `PRESENTATION_LAYER_ASSIGNMENT` so both layer
+membership and `INVISIBILITY` remain restricted to that occurrence without
+creating a colour binding. Where all direct occurrences of a definition share
+the item, where the target schema is AP203 edition 1, or where a path cannot
+be resolved strictly, the writer assigns the definition's item and reports
+`layer.item-instance-widened` naming the affected item and path.
 
 Visibility remains binding-level and does not change visibility on a shared
 geometry carrier. The writer emits binding-specific `INVISIBILITY` records for
@@ -3716,6 +3745,23 @@ the tolerance. Those of the bounds of a `TOLERANCE_VALUE` are
 `step:tolerance_value_format` and `step:tolerance_type_qualifier` of the
 dimension, where the bounds agree. Orientations or formats that disagree transfer none
 and report `pmi.orientation-ambiguous` or `pmi.value-format-disagreed`.
+
+On AP242 Edition 2 and Edition 3 targets, a product definition's general
+tolerance rule is written as a `PROPERTY_DEFINITION` named `general tolerance`
+attached to that definition's `PRODUCT_DEFINITION_SHAPE`, associated with a
+matching `GENERAL_PROPERTY` and represented by `COMPOUND_REPRESENTATION_ITEM`
+entries (`linear uniform`, `linear iso 2768`, `linear by decimals`,
+`angular uniform`, and `angular by decimals`). A dimension that inherits the
+rule carries a `DESCRIPTIVE_REPRESENTATION_ITEM('dimensional note','general tolerance')`
+in its `SHAPE_DIMENSION_REPRESENTATION` (and, for `by_decimals` rules, a
+`PROPERTY_DEFINITION` named `general tolerance decimals` holding its lookup
+key), keeping inherited, explicit local-override, and unspecified dimensions
+distinct. On AP242 Edition 1 targets, resolvable general-tolerance dimensions
+are flattened to `PLUS_MINUS_TOLERANCE` with `TOLERANCE_VALUE` and the loss of
+inheritance is reported as `export:general_tolerance.dropped` naming the
+dimension and product definition. Missing tables, unsupported nominal ranges,
+and ambiguous or conflicting definitions fail closed without inventing a
+default.
 
 `GEOMETRIC_TOLERANCE.toleranced_shape_aspect` identifies the tolerance's
 target. An `ALL_AROUND_SHAPE_ASPECT` target specifies all-around scope and

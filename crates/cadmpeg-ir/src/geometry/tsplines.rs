@@ -233,8 +233,9 @@ impl TSplineSubtransform {
 #[serde(try_from = "TSplineSurfaceConstructionWire")]
 #[derive(cadmpeg_derive::Identities)]
 pub struct TSplineSurfaceConstruction {
-    /// Ordered U and V native parameter intervals.
-    pub(super) parameter_ranges: [crate::topology::ParameterInterval; 2],
+    /// U and V native parameter intervals, `None` in a direction where the
+    /// source records none.
+    pub(super) parameter_ranges: [Option<crate::topology::ParameterInterval>; 2],
     /// Native T-spline type integer.
     pub(super) type_code: i64,
     /// Inline or referenced shared subtransform object.
@@ -262,7 +263,7 @@ impl TSplineSurfaceConstruction {
     /// Admit finite ordered ranges, finite discontinuities, a valid revision
     /// cache, and a resolved subtransform.
     pub fn try_new(
-        parameter_ranges: [[f64; 2]; 2],
+        parameter_ranges: [Option<[f64; 2]>; 2],
         type_code: i64,
         subtransform: TSplineSubtransform,
         trailing_value: i64,
@@ -270,12 +271,13 @@ impl TSplineSurfaceConstruction {
         discontinuity_flag: bool,
         cache: Option<CacheContract<RevisionSurfaceForm>>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let parameter_ranges = [
-            crate::topology::ParameterInterval::new(parameter_ranges[0])
-                .map_err(ProceduralGeometryError::Payload)?,
-            crate::topology::ParameterInterval::new(parameter_ranges[1])
-                .map_err(ProceduralGeometryError::Payload)?,
-        ];
+        let [u, v] = parameter_ranges.map(|range| {
+            range
+                .map(crate::topology::ParameterInterval::new)
+                .transpose()
+                .map_err(ProceduralGeometryError::Payload)
+        });
+        let parameter_ranges = [u?, v?];
         let discontinuities = FiniteReal::lanes(discontinuities).ok_or(
             ProceduralGeometryError::Payload("T-spline discontinuities must be finite"),
         )?;
@@ -297,8 +299,8 @@ impl TSplineSurfaceConstruction {
         })
     }
 
-    /// Return ordered U and V intervals.
-    pub fn parameter_ranges(&self) -> [crate::topology::ParameterInterval; 2] {
+    /// Return the recorded U and V intervals.
+    pub fn parameter_ranges(&self) -> [Option<crate::topology::ParameterInterval>; 2] {
         self.parameter_ranges
     }
 
@@ -338,8 +340,9 @@ impl TSplineSurfaceConstruction {
 #[cfg_attr(feature = "schema", schemars(rename = "TSplineSurfaceConstruction"))]
 #[serde(deny_unknown_fields)]
 pub(super) struct TSplineSurfaceConstructionWire {
-    /// Ordered U and V native parameter intervals.
-    pub(super) parameter_ranges: [[f64; 2]; 2],
+    /// U and V native parameter intervals, `None` in a direction where the
+    /// source records none.
+    pub(super) parameter_ranges: [Option<[f64; 2]>; 2],
     /// Native T-spline type integer.
     pub(super) type_code: i64,
     /// Inline or referenced shared subtransform object.
