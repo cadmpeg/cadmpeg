@@ -237,14 +237,10 @@ fn initial_unproduced(
         .bodies
         .iter()
         .filter(|body| {
-            body.id
-                .as_str()
-                .strip_prefix("nx:s")
-                .and_then(|rest| rest.split_once(':'))
-                .is_some_and(|(stream, _)| {
-                    streams.contains(stream) && !written_streams.contains(stream)
-                })
-                && !used.contains(&body.id)
+            crate::parasolid::body_stream_index(&body.id).is_some_and(|stream| {
+                let stream = stream.to_string();
+                streams.contains(&stream) && !written_streams.contains(&stream)
+            }) && !used.contains(&body.id)
         })
         .map(|body| body.id.clone())
         .collect())

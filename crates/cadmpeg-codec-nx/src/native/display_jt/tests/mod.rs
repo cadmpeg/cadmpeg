@@ -1448,6 +1448,7 @@ fn jt9_topology_packets_retain_decoded_primal_values() {
             &container,
             &elements,
             &[],
+            &mut super::DisplayJtUnreadReasons::default(),
         )
         .expect("compute the display JT topology packet sequences")
     })
@@ -1897,6 +1898,7 @@ fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
             source_offset: bad_offset,
         },
     ];
+    let mut unread = super::DisplayJtUnreadReasons::default();
     let arrays = crate::test_support::with_decode_context(|ctx| {
         display_jt_topology_packet_sequences(
             ctx,
@@ -1904,11 +1906,13 @@ fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
             &container,
             &elements,
             &[],
+            &mut unread,
         )
         .expect("compute display JT topology packet sequences")
     });
     assert_eq!(arrays.sequences.len(), 1);
     assert_eq!(arrays.sequences[0].element, "good-lod");
+    assert_eq!(unread.losses().len(), 1);
 }
 
 mod scene_admission;

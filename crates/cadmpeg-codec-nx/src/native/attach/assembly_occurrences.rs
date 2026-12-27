@@ -23,14 +23,16 @@ use crate::native::om::{ExpressionUnit, ExternalReference, ParameterFormula};
 use crate::native::structure::FastLoadComponentOccurrence;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PartLengthUnit {
+pub(super) enum PartLengthUnit {
     Millimeter,
     Inch,
     Mixed,
     Undeclared,
 }
 
-fn part_length_unit<'a>(units: impl IntoIterator<Item = &'a ExpressionUnit>) -> PartLengthUnit {
+pub(super) fn part_length_unit<'a>(
+    units: impl IntoIterator<Item = &'a ExpressionUnit>,
+) -> PartLengthUnit {
     let (mut millimeter, mut inch) = (false, false);
     for unit in units {
         match unit {
@@ -203,6 +205,18 @@ pub(super) fn attach(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let placements = &model.om.assembly_placements;
+    let refused = &model.om.refused_assembly_placements;
+    if !refused.is_empty() {
+        let offsets = refused
+            .iter()
+            .map(|offset| offset.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+            "Refused {} NX assembly placement frame(s) with a mirrored or non-rigid matrix at offset(s): {offsets}.",
+            refused.len()
+        )));
+    }
     let use_count = model.structure.occurrences.as_slice().len();
     if placements.is_empty() {
         if use_count != 0 {
@@ -219,18 +233,17 @@ pub(super) fn attach(
             .iter()
             .map(|expression: &ParameterFormula| &expression.unit),
     );
-    let reason = match unit {
-        PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => None,
-        PartLengthUnit::Inch => Some("its length expressions declare inches"),
-        PartLengthUnit::Mixed => Some("its length expressions declare both millimeters and inches"),
+    let length_scale = match unit {
+        PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => 1.0,
+        PartLengthUnit::Inch => 25.4,
+        PartLengthUnit::Mixed => {
+            losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+                "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: its length expressions declare both millimeters and inches. Their placement frames and component uses remain in the NX native namespace.",
+                placements.len()
+            )));
+            return Ok(());
+        }
     };
-    if let Some(reason) = reason {
-        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
-            "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: {reason}. Their placement frames and component uses remain in the NX native namespace.",
-            placements.len()
-        )));
-        return Ok(());
-    }
 
     let roster_prototypes = placement_prototypes(ctx, model)?;
     let named_children = reference_children(placements, &model.om.assembly_children);
@@ -355,7 +368,14 @@ pub(super) fn attach(
             }
         };
         let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
-        let mut occurrence = Occurrence::new(id.clone(), definition, placement.transform());
+        let transform = placement.transform().and_then(|t| {
+            if length_scale == 1.0 {
+                Some(t)
+            } else {
+                t.scaled_translation(length_scale)
+            }
+        });
+        let mut occurrence = Occurrence::new(id.clone(), definition, transform);
         occurrence.name = name;
         occurrence.native_ref = native_record_id(placement.id.clone());
         ir.model.occurrences.push(occurrence);
@@ -372,14 +392,18 @@ pub(super) fn attach(
         .occurrences
         .sort_by(|left, right| left.id.cmp(&right.id));
 
-    losses.push(if unit == PartLengthUnit::Millimeter {
-        NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
+    losses.push(match unit {
+        PartLengthUnit::Millimeter => NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
             "The {resolved} emitted NX placement translation(s) use millimeters, the length unit that every numeric expression of the part declares."
-        ))
-    } else {
-        NxLossCode::AssemblyPlacementUnitAssumed.note(format!(
-            "The {resolved} emitted NX placement translation(s) use millimeters by assumption; the part declares no length expression."
-        ))
+        )),
+        PartLengthUnit::Inch => NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
+            "The {resolved} emitted NX placement translation(s) convert inches to millimeters, the length unit that every numeric expression of the part declares."
+        )),
+        PartLengthUnit::Undeclared | PartLengthUnit::Mixed => {
+            NxLossCode::AssemblyPlacementUnitAssumed.note(format!(
+                "The {resolved} emitted NX placement translation(s) use millimeters by assumption; the part declares no length expression."
+            ))
+        }
     });
     losses.push(NxLossCode::AssemblyPlacementParentAssumed.note(format!(
         "The {resolved} emitted NX placement(s) are attached to the assembly root by assumption; the serialized parent relation of a placement is unresolved."

@@ -1090,8 +1090,48 @@ impl FramedSectionCache<'_> {
 type FramedSections<'a> = Vec<(usize, crate::om::Section<'a>)>;
 type FramedSectionLayouts = Vec<(usize, crate::om::cache::SectionLayout)>;
 
+pub(crate) struct OffsetBlockId;
+
+impl OffsetBlockId {
+    pub(crate) fn mint(section: usize, block: usize) -> String {
+        format!("nx:om-data-blocks-{section}:block#{block}")
+    }
+
+    pub(crate) fn split(id: &str) -> Option<(&str, &str)> {
+        id.rsplit_once(":block#")
+    }
+
+    pub(crate) fn store(id: &str) -> Option<&str> {
+        Self::split(id).map(|(store, _)| store)
+    }
+
+    pub(crate) fn split_section(id: &str) -> Option<(&str, &str)> {
+        id.strip_prefix("nx:om-data-blocks-")
+            .and_then(|rest| rest.split_once(":block#"))
+    }
+
+    pub(crate) fn parse_canonical(id: &str) -> Option<(usize, usize)> {
+        let (section, block) = Self::split_section(id)?;
+        let parse = |text: &str| {
+            let value = text.parse::<usize>().ok()?;
+            let digits = value
+                .checked_ilog10()
+                .map_or(1, |d| cadmpeg_core::decode::index_from_u32(d) + 1);
+            (text.len() == digits).then_some(value)
+        };
+        Some((parse(section)?, parse(block)?))
+    }
+
+    pub(crate) fn one_store<'a>(ids: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+        let mut ids = ids.into_iter();
+        let first = Self::store(ids.next()?)?;
+        ids.all(|id| Self::store(id) == Some(first))
+            .then_some(first)
+    }
+}
+
 fn offset_block_key(section: usize, block: usize) -> String {
-    format!("nx:om-data-blocks-{section}:block#{block}")
+    OffsetBlockId::mint(section, block)
 }
 
 fn parse_framed_section_cache<'bytes>(
@@ -1514,6 +1554,20 @@ fn try_entry(
         _ => DirEntryBody::Directory,
     };
     Ok(Some((DirEntry { name, region, body }, next)))
+}
+
+pub(crate) fn is_span_retained(
+    fidelity: &cadmpeg_ir::SourceFidelity,
+    stream: &str,
+    start: u64,
+    end: u64,
+) -> bool {
+    fidelity.retained_records().values().any(|kept| {
+        kept.data().is_some()
+            && kept.stream() == stream
+            && kept.offset() <= start
+            && kept.end_offset() >= end
+    })
 }
 
 pub(crate) fn within_retained_ceiling<'a>(
