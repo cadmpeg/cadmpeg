@@ -2,6 +2,9 @@
 //! The listed features of a document (`docs/formats/solidedge.md` §4): their
 //! kinds, their identities, and the function names of their part objects.
 
+#[path = "features/index.rs"]
+pub(crate) mod index;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;

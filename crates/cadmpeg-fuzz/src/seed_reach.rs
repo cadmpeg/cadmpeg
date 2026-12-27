@@ -40,6 +40,16 @@ fn assert_history(codec: &dyn Codec, target: &str, name: &str) {
 
 #[test]
 fn valid_container_seeds_reach_geometry_or_history() {
+    assert_history(
+        &cadmpeg_codec_solidedge::SolidEdgeCodec,
+        "solidedge_codec",
+        "predecessor-chain",
+    );
+    assert_history(
+        &cadmpeg_codec_solidedge::SolidEdgeCodec,
+        "solidedge_codec",
+        "reverse-objects",
+    );
     assert_geometry(
         &cadmpeg_codec_f3d::F3dCodec,
         "f3d_container",

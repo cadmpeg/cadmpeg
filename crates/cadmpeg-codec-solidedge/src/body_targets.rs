@@ -8,7 +8,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::DesignBody;
-use crate::feature_list::{feature_id, Kind, Listed};
+use crate::feature_list::index::FeatureIndex;
+use crate::feature_list::{Kind, Listed};
 use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::loss::SolidEdgeLossCode;
 
@@ -22,6 +23,7 @@ pub(crate) fn project(
 ) {
     let proved = proofs(listed);
     let record = record.filter(|record| holds_one_body(listed, record));
+    let features = FeatureIndex::of(ir);
     let mut assumed = 0_usize;
     for (entry, single) in listed.iter().zip(proved) {
         let recorded = !single
@@ -30,12 +32,7 @@ pub(crate) fn project(
         if !(single || recorded) || entry.suppressed.is_none() {
             continue;
         }
-        let Some(feature) = ir
-            .design
-            .features
-            .iter_mut()
-            .find(|f| f.id == feature_id(entry.object))
-        else {
+        let Some(feature) = features.get_mut(ir, entry.object) else {
             continue;
         };
         if let Some(targets) = targets_of(&mut feature.definition.operation) {

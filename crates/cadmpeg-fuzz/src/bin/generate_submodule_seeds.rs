@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writes minimal structural inputs for focused parser fuzz targets.
 
+#[path = "../seeds/solidedge.rs"]
+mod solidedge;
+
 use std::fs;
 use std::io::Write as _;
 
@@ -369,6 +372,9 @@ fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
 }
 
 fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
+    for (name, bytes) in solidedge::documents() {
+        write_seed("seeds/solidedge_codec", name, &bytes)?;
+    }
     let cfb = synthetic_cfb_seed()?;
     write_seed("seeds/inventor_codec", "minimal", &cfb)?;
     write_seed(

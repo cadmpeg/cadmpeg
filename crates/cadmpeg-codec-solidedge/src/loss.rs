@@ -59,6 +59,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParameterValueUnread,
     ParameterExpressionUnread,
     ParameterLinkMismatch,
+    ObjectReadsCapped,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -429,6 +430,9 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureChainAssumed => ("feature.chain-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::ObjectReadsCapped => {
+                ("storage.object-reads-capped", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureStorageUnread => {
                 ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
             }

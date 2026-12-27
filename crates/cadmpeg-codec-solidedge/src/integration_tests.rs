@@ -2,6 +2,8 @@
 
 mod construction_curves;
 mod construction_offsets;
+mod damaged_documents;
+mod fuzz_seeds;
 mod part_copies;
 mod reference_planes;
 mod standalone_profiles;

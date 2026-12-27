@@ -207,6 +207,7 @@ impl<'a, 'b> Slots<'a, 'b> {
         if self.edge_count == 1 {
             let id = slot(self.object, self.end, flange_slots::EDGE)?;
             let proxy = named_of_class(self.cluster, self.types, id, "edge", PROXY_CLASS)?;
+            self.cluster.charge_scan(&proxy)?;
             return sheet_edges(&proxy);
         }
         let mut combined = Vec::new();
@@ -218,6 +219,7 @@ impl<'a, 'b> Slots<'a, 'b> {
                 flange_slots::EDGE + index * EDGE_SLOT_STRIDE,
             )?;
             let proxy = named_of_class(self.cluster, self.types, id, "edge", PROXY_CLASS)?;
+            self.cluster.charge_scan(&proxy)?;
             let (selection, stated) =
                 sheet_edges::<cadmpeg_ir::design::selection::Ordered>(&proxy)?;
             all_stated &= stated;
@@ -243,6 +245,7 @@ impl<'a, 'b> Slots<'a, 'b> {
         }
         let id = slot(self.object, self.end, flange_slots::EDGE)?;
         let (proxy, _) = named(self.cluster, self.types, id, "edge")?;
+        self.cluster.charge_scan(&proxy)?;
         if crate::proxy::selects_several_edges(&proxy) {
             return Err("offset width is not defined across multiple flange edges".to_owned());
         }

@@ -10,7 +10,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::CompoundStreamEntry;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::loss::SolidEdgeLossCode;
 use cadmpeg_core::CodecError;
 
 use crate::layout::{
@@ -320,12 +323,16 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     (at == bytes.len()).then_some(found?)
 }
 
-#[derive(Debug, Clone)]
+const OBJECT_WORK_FLOOR: usize = 1 << 24;
+const OBJECT_WORK_PER_BYTE: usize = 64;
+
+#[derive(Debug)]
 pub(crate) struct Cluster<'a> {
     bytes: &'a [u8],
     items: Vec<SpaceItem>,
     by_id: BTreeMap<u32, usize>,
     free_lists: BTreeMap<u32, &'a BTreeSet<u16>>,
+    work: WorkBudget,
 }
 
 impl<'a> Cluster<'a> {
@@ -333,6 +340,18 @@ impl<'a> Cluster<'a> {
     /// by `PSMclustertable` (§3.1). An object whose frame does not match its
     /// item is unreadable on its own; the cluster stays readable.
     pub(crate) fn parse_many(bytes: &'a [u8], maps: &'a [(u32, SpaceMap)]) -> Option<Self> {
+        let work = bytes
+            .len()
+            .saturating_mul(OBJECT_WORK_PER_BYTE)
+            .saturating_add(OBJECT_WORK_FLOOR);
+        Self::parse_with_work(bytes, maps, work)
+    }
+
+    pub(crate) fn parse_with_work(
+        bytes: &'a [u8],
+        maps: &'a [(u32, SpaceMap)],
+        work: usize,
+    ) -> Option<Self> {
         if View::u32_le_at(bytes, cluster_header::MAGIC)? != cluster_header::MAGIC_VALUE {
             return None;
         }
@@ -366,6 +385,7 @@ impl<'a> Cluster<'a> {
             items,
             by_id,
             free_lists,
+            work: WorkBudget::new(work),
         })
     }
 
@@ -427,6 +447,36 @@ impl<'a> Cluster<'a> {
                 .class_name(object.form, object.flags)
                 .is_some_and(|name| classes.contains(&name))
         })
+    }
+
+    pub(crate) fn charge_reads(&self, units: usize) -> bool {
+        self.work.charge_by(units)
+    }
+
+    pub(crate) fn charge_scan(&self, object: &Object<'_>) -> Result<(), String> {
+        if self.charge_reads(object.bytes.len()) {
+            Ok(())
+        } else {
+            Err(format!(
+                "the object-read work limit was reached at object {:#x}",
+                object.id
+            ))
+        }
+    }
+
+    pub(crate) fn reads_exhausted(&self) -> bool {
+        self.work.exhausted()
+    }
+
+    pub(crate) fn state_losses(&self, losses: &mut Vec<LossNote>) {
+        if self.reads_exhausted() {
+            let loss = SolidEdgeLossCode::ObjectReadsCapped.note(
+                "the PSM object-read work limit was reached; remaining shared-record scans are not transferred",
+            );
+            if !losses.contains(&loss) {
+                losses.push(loss);
+            }
+        }
     }
 
     pub(crate) fn objects(&self) -> impl Iterator<Item = Object<'a>> + '_ {
@@ -598,3 +648,35 @@ fn declaration(bytes: &[u8], at: usize, expected: usize) -> Option<(String, usiz
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod work_tests {
+    use super::*;
+    use crate::test_support::{cluster_and_map, Object};
+
+    #[test]
+    fn shared_record_reads_charge_one_budget_and_report_one_loss() {
+        let (bytes, map) = cluster_and_map(&[Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; 16],
+        }]);
+        let maps = [(0, SpaceMap::parse(&map).unwrap())];
+        let cluster = Cluster::parse_with_work(&bytes, &maps, 24).unwrap();
+        let object = cluster.object(1).unwrap();
+        assert!(cluster.charge_scan(&object).is_ok());
+        let mut losses = Vec::new();
+        cluster.state_losses(&mut losses);
+        assert!(losses.is_empty());
+        let _ = cluster.charge_scan(&object);
+        assert_eq!(cluster.object(1), Some(object));
+        cluster.state_losses(&mut losses);
+        cluster.state_losses(&mut losses);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SolidEdgeLossCode::ObjectReadsCapped.note("").code
+        );
+    }
+}

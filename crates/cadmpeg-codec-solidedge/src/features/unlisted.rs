@@ -89,7 +89,8 @@ fn smart_pattern_candidates(
 ) -> Option<AtomicGroup> {
     let smart = smart_pattern_operands(group)?;
     let mut parts = BTreeMap::new();
-    for &id in &smart.results {
+    let results: BTreeSet<u32> = smart.results.iter().copied().collect();
+    for id in results {
         for part_id in smart_pattern_result_parts(cluster, types, id, smart.seeds.len())? {
             let part = cluster.object_of_class(types, part_id, PART_CLASS)?;
             parts.insert(part.id, predecessor(&part)?);

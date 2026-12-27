@@ -3,6 +3,7 @@
 //! (`docs/formats/solidedge.md` §4.2): pattern groups that list the parts
 //! they hold, and mirror groups that list the parts they created.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
@@ -153,15 +154,19 @@ pub(crate) fn mirror_group(bytes: &[u8]) -> Option<MirrorGroup> {
 }
 
 fn result_lists<'a>(
+    cluster: &'a Cluster<'a>,
     bytes: &'a [u8],
     known: impl Fn(u32) -> bool + 'a,
 ) -> impl Iterator<Item = Vec<u32>> + 'a {
     (0..bytes.len())
         .flat_map(|at| RESULT_LISTS.map(|form| (at, form)))
+        .take_while(move |_| cluster.charge_reads(1))
         .filter_map(move |(at, (first, stride))| {
             let count = View::u32_le_at(bytes, at)?;
             let first = at.checked_add(first)?;
-            identifiers(bytes, first, stride, count, &known)
+            identifiers(bytes, first, stride, count, |id| {
+                cluster.charge_reads(1) && known(id)
+            })
         })
 }
 
@@ -182,21 +187,27 @@ fn created_parts(
         same.then_some(run)
     };
     let is_part = |id: u32| chain.positions.contains_key(&id);
-    let runs: BTreeSet<Vec<u32>> =
-        result_lists(object.bytes, |id| is_part(id) || unnamed.contains(&id))
-            .flat_map(|list| {
-                let nested = match list.as_slice() {
-                    [group] if unnamed.contains(group) => cluster.object(*group),
-                    _ => None,
-                };
-                match nested {
-                    Some(group) => result_lists(group.bytes, is_part)
-                        .filter_map(|list| run_of(&list))
-                        .collect::<Vec<_>>(),
-                    None => run_of(&list).into_iter().collect(),
-                }
-            })
-            .collect();
+    let mut runs = BTreeSet::new();
+    let mut nested = BTreeSet::new();
+    for list in result_lists(cluster, object.bytes, |id| {
+        is_part(id) || unnamed.contains(&id)
+    }) {
+        match list.as_slice() {
+            [group] if unnamed.contains(group) => {
+                nested.insert(*group);
+            }
+            _ => runs.extend(run_of(&list)),
+        }
+    }
+    for id in nested {
+        let Some(group) = cluster.object(id) else {
+            continue;
+        };
+        runs.extend(result_lists(cluster, group.bytes, is_part).filter_map(|list| run_of(&list)));
+    }
+    if cluster.reads_exhausted() {
+        return None;
+    }
     let mut runs = runs.into_iter();
     let run = runs.next()?;
     runs.next().is_none().then_some(run)
@@ -207,20 +218,27 @@ pub(super) fn result_group(
     types: &TypeTable,
     mirror: &Object<'_>,
 ) -> Option<u32> {
+    let read = RefCell::new(BTreeMap::new());
     let is_result = |id: u32| {
-        cluster
-            .object_of_class(types, id, GROUP_CLASS)
-            .is_some_and(|object| {
-                counted_names(object.bytes).next().is_none()
-                    && group_carrier(cluster, types, &object).is_none()
-            })
+        *read.borrow_mut().entry(id).or_insert_with(|| {
+            cluster
+                .object_of_class(types, id, GROUP_CLASS)
+                .is_some_and(|object| {
+                    cluster.charge_scan(&object).is_ok()
+                        && counted_names(object.bytes).next().is_none()
+                        && group_carrier(cluster, types, &object).is_none()
+                })
+        })
     };
-    let found: BTreeSet<u32> = result_lists(mirror.bytes, is_result)
+    let found: BTreeSet<u32> = result_lists(cluster, mirror.bytes, is_result)
         .filter_map(|list| match list.as_slice() {
             [group] => Some(*group),
             _ => None,
         })
         .collect();
+    if cluster.reads_exhausted() {
+        return None;
+    }
     let mut found = found.into_iter();
     let group = found.next()?;
     found.next().is_none().then_some(group)
@@ -289,6 +307,9 @@ pub(super) fn placed(cluster: &Cluster<'_>, types: &TypeTable, order: &[u32]) ->
     let mut mirrors = BTreeMap::new();
     let mut seeds = BTreeMap::new();
     for object in &free {
+        if cluster.charge_scan(object).is_err() {
+            break;
+        }
         let Some(mirror) = mirror_group(object.bytes) else {
             continue;
         };
@@ -341,3 +362,52 @@ pub(super) fn placed(cluster: &Cluster<'_>, types: &TypeTable, order: &[u32]) ->
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    use crate::loss::SolidEdgeLossCode;
+    use crate::psm::SpaceMap;
+    use crate::test_support::{cluster_and_map, type_table, Object as StoredObject};
+
+    #[test]
+    fn a_result_scan_requires_enough_work_to_finish() {
+        let mut references = vec![0; 9];
+        references[..4].copy_from_slice(&1_u32.to_le_bytes());
+        references[5..9].copy_from_slice(&17_u32.to_le_bytes());
+        let (bytes, map) = cluster_and_map(&[
+            StoredObject {
+                id: 17,
+                form: 0,
+                flags: 0,
+                body: vec![0; 16],
+            },
+            StoredObject {
+                id: 18,
+                form: 0,
+                flags: 0,
+                body: references,
+            },
+        ]);
+        let maps = [(0, SpaceMap::parse(&map).unwrap())];
+        let types = TypeTable::parse(&type_table(&[GROUP_CLASS], &[])).unwrap();
+        let cluster = Cluster::parse_many(&bytes, &maps).unwrap();
+        assert_eq!(
+            result_group(&cluster, &types, &cluster.object(18).unwrap()),
+            Some(17)
+        );
+        let cluster = Cluster::parse_with_work(&bytes, &maps, 1).unwrap();
+        assert_eq!(
+            result_group(&cluster, &types, &cluster.object(18).unwrap()),
+            None
+        );
+        let mut losses = Vec::new();
+        cluster.state_losses(&mut losses);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SolidEdgeLossCode::ObjectReadsCapped.note("").code
+        );
+        assert_eq!(cluster.object(17).unwrap().bytes.len(), 24);
+    }
+}
