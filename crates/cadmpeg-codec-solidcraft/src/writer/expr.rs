@@ -335,10 +335,7 @@ mod tests {
     #[test]
     fn renames_a_bare_source_reference() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         let expression = Expression::Source {
             dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
             tokens: vec![ExpressionToken::Text("D1".into())],
@@ -357,10 +354,7 @@ mod tests {
     #[test]
     fn own_tokens_follow_target_names_but_unplaced_dependencies_do_not() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         let original = Names::from([(id.clone(), "width".into())]);
         let names = Names::from([(id, "width_2".into())]);
         let source = |tokens, unplaced| Expression::Source {
@@ -388,10 +382,7 @@ mod tests {
     fn foreign_tokens_and_names_are_not_a_formula() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
         let names = Names::from([(id.clone(), "w".into())]);
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id));
         for token in [
             ExpressionToken::Text("w".into()),
             ExpressionToken::Reference(reference),

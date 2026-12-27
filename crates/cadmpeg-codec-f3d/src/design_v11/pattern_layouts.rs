@@ -59,11 +59,8 @@ pub(super) fn pattern(
     native_options: NativeOptions,
 ) -> FeatureOperation {
     FeatureOperation::Pattern(Box::new(Pattern {
-        seeds,
-        layout,
-        instances: PatternInstances::Implicit(instances),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Pattern::new(seeds, layout, PatternInstances::Implicit(instances))
     }))
 }
 
@@ -286,18 +283,16 @@ pub(super) fn circular(
 fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
     let axis = source.unread("the axis");
     source.unstated("the angular run");
-    CircularLayout {
-        axis: Construction::new(vec![input(axis, None)], None),
-        angular: PatternRun::new(
+    CircularLayout::new(
+        Construction::new(vec![input(axis, None)], None),
+        PatternRun::new(
             Spacing::Span {
                 count: None,
                 span: None,
             },
             None,
         ),
-        radial: None,
-        orientation: None,
-    }
+    )
 }
 
 fn circular_components(
@@ -383,10 +378,10 @@ pub(super) fn mirror(
             let plane = source.members(plane, MIRROR_PLANE);
             source.assume(F3dLossCode::FeatureMirrorPlaneUnresolved, NO_MIRROR_PLANE);
             source.unstated(STITCH_TOLERANCE);
-            MirrorLayout {
-                plane: Construction::new(vec![ConstructionInput::coincident(plane)], None),
-                stitch_tolerance: None,
-            }
+            MirrorLayout::new(Construction::new(
+                vec![ConstructionInput::coincident(plane)],
+                None,
+            ))
         }
     };
     Some(pattern(
@@ -771,18 +766,16 @@ fn circle(
         Quantity::ANGLE,
         stored.angle_record_index,
     ));
-    CircularLayout {
+    CircularLayout::new(
         axis,
-        angular: PatternRun::new(
+        PatternRun::new(
             Spacing::Span {
                 count: Some(source.counted(stored.count.get(), stored.count_record_index)),
                 span,
             },
             sides,
         ),
-        radial: None,
-        orientation: None,
-    }
+    )
 }
 
 fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> MirrorLayout {
@@ -881,8 +874,11 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         source.unstated(STITCH_TOLERANCE);
     }
     MirrorLayout {
-        plane: Construction::new(vec![ConstructionInput::coincident(selection)], resolved),
         stitch_tolerance,
+        ..MirrorLayout::new(Construction::new(
+            vec![ConstructionInput::coincident(selection)],
+            resolved,
+        ))
     }
 }
 

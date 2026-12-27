@@ -90,16 +90,12 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
         .unwrap();
     for i in 0..2 {
         ir.model.occurrences.push(Occurrence {
-            id: format!("f3d:model:occurrence#{i}").try_into().unwrap(),
-            prototype: "f3d:model:definition#test".to_owned().try_into().unwrap(),
-            transform: Some(Transform::identity()),
-            suppressed: None,
-            visible: None,
-            excluded_from_bom: None,
-            representation: None,
-            overrides: Vec::new(),
-            name: None,
             native_ref: cadmpeg_ir::native::native_record_id(key.clone()),
+            ..Occurrence::new(
+                format!("f3d:model:occurrence#{i}").try_into().unwrap(),
+                "f3d:model:definition#test".to_owned().try_into().unwrap(),
+                Some(Transform::identity()),
+            )
         });
     }
     let body = frame(6, true);

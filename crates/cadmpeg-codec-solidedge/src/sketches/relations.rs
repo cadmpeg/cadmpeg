@@ -16,7 +16,6 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchConstraint,
     SketchEntity, SketchRelation,
 };
-use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -536,9 +535,10 @@ fn project_points(
         } else {
             (second, sel_b, first, sel_a, true)
         };
-        if origin_proxy::resolves_to_frame_origin(
+        if let Some(target) = origin_proxy::resolve_origin_point(
             rctx.cluster,
             rctx.types,
+            rctx.listed_index,
             &rctx.sketch.frame,
             proxy_member,
             proxy_sel,
@@ -549,19 +549,13 @@ fn project_points(
             if rctx
                 .keypoints
                 .coords(&plan)
-                .is_some_and(|coords| points_fit(kind, coords))
+                .is_some_and(|(u, v)| points_fit(kind, (u - target.u, v - target.v)))
             {
                 let entity = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
                 let (a, b) = if proxy_first {
-                    (
-                        Operand::Frame(PrincipalEntity::Origin),
-                        Operand::Entity(entity),
-                    )
+                    (target.operand, Operand::Entity(entity))
                 } else {
-                    (
-                        Operand::Entity(entity),
-                        Operand::Frame(PrincipalEntity::Origin),
-                    )
+                    (Operand::Entity(entity), target.operand)
                 };
                 rctx.emit(
                     constraint_id(rctx.source_profile, object.id),

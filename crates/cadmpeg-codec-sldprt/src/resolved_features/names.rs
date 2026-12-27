@@ -1,7 +1,7 @@
 //! Object name and class declaration records.
 
 use super::{is_class_token, NAME_MARKER};
-use crate::carchive::declaration::{schema_one_declarations, Declaration};
+use crate::declaration::{schema_one_declarations, Declaration};
 use crate::records::ObjectId;
 use crate::records::{FeatureInputClass, FeatureInputName, FeatureInputOperandKind};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};

@@ -78,10 +78,10 @@ impl super::Builder<'_, '_, '_, '_> {
             .filter(|value| value.is_finite() && *value >= 0.0)
             .and_then(|value| NonNegativeReal::new(value * scale));
         self.ir.model.physics_scenes.push(PhysicsScene {
-            id: id.clone(),
             name: Some(prim.display_name().to_owned()),
             gravity_direction,
             gravity_magnitude,
+            ..PhysicsScene::new(id.clone())
         });
         self.admit("usd_physics_scene")?;
         self.physx(
@@ -197,11 +197,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             self.ir.model.solver_settings.push(SolverSettings {
-                id: crate::ids::solver_settings(&pending.path, &pending.schema),
-                solver: pending.solver.to_owned(),
-                schema: pending.schema,
-                target: target.into(),
                 values,
+                ..SolverSettings::new(
+                    crate::ids::solver_settings(&pending.path, &pending.schema),
+                    pending.solver.to_owned(),
+                    pending.schema,
+                    target.into(),
+                )
             });
             self.admit("usd_solver_settings")?;
         }

@@ -21,7 +21,9 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain, Link};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn chain_uses(
+/// The curves of a chain as uses of section entities. `row` gives the entity
+/// of a chained row, and whether the row runs against that entity.
+pub(in super::super) fn chain_uses(
     sketch: &SketchId,
     links: Vec<Link>,
     row: impl Fn(usize) -> (u32, bool),

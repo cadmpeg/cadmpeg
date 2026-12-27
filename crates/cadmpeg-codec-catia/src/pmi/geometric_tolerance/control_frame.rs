@@ -291,13 +291,7 @@ fn tolerance_cell(cell: &[Run<'_>], stated: &Row<'_>) -> Option<Statement> {
         Some(unit.clone())
     };
     let mut statement = Statement {
-        zones: form
-            .into_iter()
-            .map(|form| ToleranceZone {
-                form,
-                projections: Vec::new(),
-            })
-            .collect(),
+        zones: form.into_iter().map(ToleranceZone::new).collect(),
         unit,
         ..Statement::default()
     };

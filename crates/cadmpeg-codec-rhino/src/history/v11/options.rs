@@ -195,11 +195,7 @@ impl<'c, 'd> Options<'c, 'd> {
             Members::new(vec![pick(carrier.to_owned(), None)?]).map_err(CodecError::malformed)?;
         self.set(
             key,
-            NativeOption::Selection(Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(picks),
-                native: None,
-            }),
+            NativeOption::Selection(Selection::new(Anchor::Current, Picks::Named(picks))),
         )
     }
 

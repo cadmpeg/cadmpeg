@@ -44,34 +44,35 @@ pub(crate) struct LayerRecord {
 }
 
 /// Extracts presentation layers from `Shared Objects` into
-/// `ir.model.presentation_layers` under the remaining optional budget. Other
-/// drafting style records in `Shared Objects` (line types, hatch patterns, and
+/// `ir.model.presentation_layers` under the remaining optional budget. Returns
+/// `true` when at least one presentation layer was admitted. Other drafting
+/// style records in `Shared Objects` (line types, hatch patterns, and
 /// dimension/text/table styles) remain reported by `scene_streams`.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     ir: &mut CadIr,
-) -> Result<(), CodecError> {
+) -> Result<bool, CodecError> {
     let Some(entry) = snapshot.stream(SHARED_OBJECTS) else {
-        return Ok(());
+        return Ok(false);
     };
     if entry.logical_size() == 0 || entry.chain_error().is_some() {
-        return Ok(());
+        return Ok(false);
     }
     let Ok(stream) = ctx.run_part(|| snapshot.open_part(ctx, entry))? else {
-        return Ok(());
+        return Ok(false);
     };
     let payload = if frame::is_framed(stream.window()) {
         match ctx.run_part(|| frame::payload(ctx, stream))? {
             Ok(decoded) => decoded.payload,
-            Err(_) => return Ok(()),
+            Err(_) => return Ok(false),
         }
     } else {
         stream
     };
     let layers = parse_layers(payload.window());
     if layers.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let Some(bytes) = layers.iter().try_fold(0_u64, |acc, layer| {
         acc.checked_add(u64_from_index(layer.name.len()))?
@@ -79,7 +80,7 @@ pub(crate) fn project(
                 layer.description.as_ref().map_or(0, String::len),
             ))
     }) else {
-        return Ok(());
+        return Ok(false);
     };
     if ctx
         .admit_optional(
@@ -89,7 +90,7 @@ pub(crate) fn project(
         )
         .is_err()
     {
-        return Ok(());
+        return Ok(false);
     }
     for (index, layer) in layers.into_iter().enumerate() {
         let id = LayerId::mint(format!("ironcad:presentation:layer#{index}"))
@@ -100,7 +101,7 @@ pub(crate) fn project(
             ..PresentationLayer::new(id, layer.name)
         });
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn parse_layers(bytes: &[u8]) -> Vec<LayerRecord> {

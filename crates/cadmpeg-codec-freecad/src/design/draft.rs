@@ -3,7 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{clone, property, PropertyRecord};
+use super::{clone, PropertyRecord};
+use crate::native::property;
 use crate::native::ObjectRecord;
 
 pub(super) fn is_feature(object: &ObjectRecord, properties: &[&PropertyRecord]) -> bool {

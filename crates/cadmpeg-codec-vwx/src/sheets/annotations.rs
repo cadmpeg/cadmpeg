@@ -243,6 +243,7 @@ fn build_text_style(
     let style = TextStyle {
         height,
         font_family,
+        ..TextStyle::new()
     };
     (!style.is_empty()).then_some(style)
 }
@@ -831,11 +832,8 @@ fn emit_dimension(
         anchors.push(a2);
     }
     let display = DimensionDisplay {
-        number_format: None,
-        negated: None,
-        line_directions: None,
         anchors,
-        line_at: None,
+        ..DimensionDisplay::new()
     };
 
     let (text, at, rotation, anchor, style_parts) = match decoded_child {

@@ -16,7 +16,7 @@ use super::{
     subfigure_definition_label_display_valid, subfigure_definition_transform_valid,
     PlacementFailure, PlacementRejection, SubfigureDirectoryFields,
 };
-use crate::directory::DirectoryEntry;
+use crate::directory::{stated_target, DirectoryEntry};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
@@ -115,9 +115,7 @@ impl<'a> Sources<'a> {
         }
         let display_valid = record.integer_or(start + 2, 0).is_some_and(|value| {
             value == 0
-                || u32::try_from(value)
-                    .ok()
-                    .and_then(|sequence| self.entries.get(&sequence))
+                || stated_target(value, self.entries)
                     .is_some_and(|target| target.entity_type == 312)
         });
         NetworkFields {
@@ -412,13 +410,9 @@ fn network_connect_points(
             }
             None
         } else {
-            let sequence = u32::try_from(value).ok().filter(|sequence| {
-                sequence % 2 == 1
-                    && entries
-                        .get(sequence)
-                        .is_some_and(|entry| entry.entity_type == 132)
-            })?;
-            Some(sequence)
+            let target =
+                stated_target(value, entries).filter(|target| target.entity_type == 132)?;
+            Some(target.sequence)
         };
 
         points.push(point);
@@ -591,10 +585,7 @@ fn settle_definition(
 fn definition_members(record: &ParameterRecord, count: usize) -> Option<Vec<u32>> {
     let mut members = Vec::new();
     for index in 0..count {
-        let sequence = record
-            .integer(4 + index)
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|sequence| sequence % 2 == 1)?;
+        let sequence = pointer(record, 4 + index)?;
         members.push(sequence);
     }
     Some(members)

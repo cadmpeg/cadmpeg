@@ -88,15 +88,13 @@ fn edge_with_dangling_coedge_still_reports_intact_owning_body() {
     let body = solid.bodies[0].id.as_str().to_owned();
     let edge = solid.edges[0].id.clone();
     let dangling_coedge = CoedgeId::mint("f3d:brep:entity#dangling-coedge").unwrap();
-    solid.coedges.push(Coedge {
-        id: dangling_coedge.clone(),
-        owner_loop: LoopId::mint("f3d:brep:entity#missing-loop").unwrap(),
-        edge: edge.clone(),
-        sense: Sense::Forward,
-        radial_next: dangling_coedge,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+    solid.coedges.push(Coedge::new(
+        dangling_coedge.clone(),
+        LoopId::mint("f3d:brep:entity#missing-loop").unwrap(),
+        edge.clone(),
+        dangling_coedge,
+        Sense::Forward,
+    ));
     let owners = EntityOwners::from_topologies(&[&solid]);
     assert_eq!(
         owning_bodies(&owners, EntityKind::Edge, edge.as_str()),

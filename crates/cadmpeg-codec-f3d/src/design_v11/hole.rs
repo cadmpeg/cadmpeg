@@ -119,10 +119,10 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
     let standard = names.filter(|_| sized).and_then(|names| {
         let named = |name: &str| NonBlankString::new(name);
         Some(StandardSize {
-            standard: named(&names.standard)?,
             kind: named(&names.fastener),
             size: named(&names.size).map(Dimension::Literal),
             class: named(&names.fit),
+            ..StandardSize::new(named(&names.standard)?)
         })
     });
     let sizing = names.is_some_and(|names| {
@@ -134,17 +134,13 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         source.unstated("the standard size");
     }
     let mut hole = Hole {
-        positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
         direction: direction.map(|direction| Construction::new(Vec::new(), Some(direction))),
-        shape,
         extent,
         standard,
-        thread: None,
         targets: Some(targets(source)),
-        series: Vec::new(),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Hole::new(positions(stored.point.as_ref(), source), shape)
     };
     super::thread::of_hole(&mut hole, source);
     let stated = match (stored_tap, &hole.thread) {
@@ -567,8 +563,8 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
             }
             Some(HoleHead::Countersink(Cone {
                 diameter: countersink,
-                depth: None,
                 angle,
+                ..Cone::new()
             }))
         }
         _ => {
@@ -598,11 +594,8 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
     Bore {
         diameter: diameter.map(Dimension::Parameter),
         head,
-        taper: None,
         bottom,
-        near_chamfer: None,
-        neck_chamfer: None,
-        far_chamfer: None,
+        ..Bore::new()
     }
 }
 

@@ -134,7 +134,7 @@ fn disjoint_planar_regions_keep_each_hole_with_its_outer_ring() {
                 incidence: &map,
                 vertices: &vertices,
                 native_pcurves: &NativePcurveCandidates::new(),
-                two_chart_pcurves: &[],
+                chart_paths: &crate::curve::ChartPaths::default(),
                 curves: NativeCurveEvidence {
                     model_curves: &curves,
                     curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
@@ -419,7 +419,7 @@ fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
                 incidence: &incidence,
                 vertices: &vertices,
                 native_pcurves: &NativePcurveCandidates::new(),
-                two_chart_pcurves: &[],
+                chart_paths: &crate::curve::ChartPaths::default(),
                 curves: NativeCurveEvidence {
                     model_curves: &curves,
                     curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
@@ -559,7 +559,7 @@ fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
             incidence: &incidence,
             vertices: &vertices_by_id,
             native_pcurves: &NativePcurveCandidates::new(),
-            two_chart_pcurves: &[],
+            chart_paths: &crate::curve::ChartPaths::default(),
             curves: NativeCurveEvidence {
                 model_curves: &curves,
                 curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
