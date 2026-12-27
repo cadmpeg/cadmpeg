@@ -34,10 +34,13 @@ pub(crate) fn design_metastream_with_magic(
     design_metastream_with_index(types, (records, &[]), magic)
 }
 
-/// `index` holds the primary and the secondary `(entity id, offset)` rows.
+/// The `(entity id, offset)` rows of one record index.
+type IndexRows<'a> = &'a [(u64, u64)];
+
+/// `index` holds the primary and the secondary rows.
 pub(crate) fn design_metastream_with_index(
     types: &[(&str, &str, u32, &str, &[u64])],
-    index: (&[(u64, u64)], &[(u64, u64)]),
+    index: (IndexRows<'_>, IndexRows<'_>),
     magic: u32,
 ) -> Vec<u8> {
     segment_metastream(
@@ -55,7 +58,7 @@ fn segment_metastream(
     full_name: &str,
     add_in: &str,
     types: &[(&str, &str, u32, &str, &[u64])],
-    (primary, secondary): (&[(u64, u64)], &[(u64, u64)]),
+    (primary, secondary): (IndexRows<'_>, IndexRows<'_>),
     magic: u32,
 ) -> Vec<u8> {
     let mut out = Vec::new();
