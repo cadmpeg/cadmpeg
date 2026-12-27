@@ -71,14 +71,6 @@ pub(super) fn exact_solid_primitive(
     .flatten();
     let mut box_members_end = None;
     let (operation, operation_offset, frame_transform) = match scope.kind_name() {
-        "SpherePrimitive" => {
-            let operation_offset = start.checked_add(25)?;
-            (
-                extrude_operation_at(bytes, operation_offset)?,
-                operation_offset,
-                None,
-            )
-        }
         "BoxPrimitive" => {
             let reference_count = usize::try_from(
                 scope
@@ -136,46 +128,7 @@ pub(super) fn exact_solid_primitive(
         }
         _ => return None,
     };
-    let matrix = |relative_offset: usize| {
-        let matrix_at = start.checked_add(relative_offset)?;
-        Some((
-            rigid_transform_at(bytes, matrix_at)?,
-            u64_from_index(matrix_at),
-        ))
-    };
     match scope.kind_name() {
-        "SpherePrimitive"
-            if scope.frame_length() == 462
-                && bytes.get(start + 29) == Some(&1)
-                && bytes.get(start + 30) == Some(&1)
-                && bytes.get(start + 41) == Some(&1)
-                && bytes.get(start + 52) == Some(&1) =>
-        {
-            let diameter_record_index = View::u32_le_at(bytes, start + 42)?;
-            let (diameter, diameter_offset) =
-                exact_primitive_diameter(bytes, records, diameter_record_index)?;
-            let (transform, transform_offset) = matrix(64)?;
-            Some(DesignSolidPrimitive::Sphere(
-                cadmpeg_f3d_native::records::feature::primitives::DesignSpherePrimitive {
-                    placement_record_index: Some(marked_record_reference(
-                        bytes,
-                        start + crate::layout::sphere_compact_prefix::PLACEMENT,
-                    )?),
-                    prefix_framing_assumed: false,
-                    diameter_owner_assumed: false,
-                    diameter_source_assumed: false,
-                    support_transform: None,
-                    local_frame_assumption: None,
-                    transform,
-                    transform_offset: Some(transform_offset),
-                    diameter,
-                    diameter_record_index,
-                    diameter_offset,
-                    operation,
-                    operation_offset: u64_from_index(operation_offset),
-                },
-            ))
-        }
         "BoxPrimitive" => {
             if scope.frame_length() < 78 || scope.reference_members().len() < 5 {
                 return None;

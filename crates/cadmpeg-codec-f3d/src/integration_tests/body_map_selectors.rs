@@ -9,8 +9,6 @@ use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::sketch_region_fixture::{
     snapshot_map_design, triangle_bodies_smbh, TriangleBody, MODEL_BODY,
 };
-use cadmpeg_ir::codec::DecodeOptions;
-use std::io::Cursor;
 
 const BLOB: &str = "BREP.snapshot.smb";
 
@@ -84,17 +82,19 @@ fn selectors_that_name_a_keyed_body_twice_read_as_the_blob_ordinals() {
 }
 
 #[test]
-fn selectors_that_neither_reading_maps_one_to_one_stay_refused() {
-    let Err(refused) = crate::test_support::archive_session::decode(
-        &mut Cursor::new(archive(&[1, 5, 9], &[(0, 350), (1, 351), (7, 352)])),
-        &DecodeOptions::default(),
-    ) else {
-        panic!("a body selected twice under both readings is refused");
-    };
-    assert!(
-        refused.to_string().contains("is selected by both"),
-        "{refused}"
+fn selectors_that_neither_reading_maps_one_to_one_keep_the_first_body() {
+    let result = super::decode(archive(&[1, 5, 9], &[(0, 350), (1, 351), (7, 352)]));
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(
+        bound_ordinals(&result),
+        [(350, Some(0)), (351, None), (352, None)]
     );
+    assert_eq!(ordinal_losses(&result), 0);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::BodySelectorAmbiguous.kind()));
 }
 
 #[test]

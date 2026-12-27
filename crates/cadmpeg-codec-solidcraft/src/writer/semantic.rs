@@ -30,7 +30,8 @@ use cadmpeg_lower::edits::{
 use serde_json::Value;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::{source_image_id, zip_error, LABEL};
+use super::{zip_error, LABEL};
+use crate::decode::source_image_id;
 use crate::dialect::FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Package, DOCUMENT_MEMBER, MARKER_MEMBER};
@@ -335,10 +336,10 @@ mod tests {
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::design::edit::{DependencyNode, Literal};
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Unit, UnitSymbol};
+    use cadmpeg_ir::edit::{DependencyNode, Literal};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::FiniteReal;
 

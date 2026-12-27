@@ -373,40 +373,42 @@ fn a_dimension_resolves_the_style_the_document_stores() {
 
 #[test]
 fn user_string_owner_mapping_preserves_order_and_source_cleanup() {
-    let geometry = anonymous(
+    let list_chunk = |entries: &[Vec<u8>]| {
+        let mut body = i32::try_from(entries.len())
+            .expect("entry count")
+            .to_le_bytes()
+            .to_vec();
+        let mut children = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let start = body.len();
+            body.extend_from_slice(entry);
+            children.push(start..body.len());
+        }
+        crate::test_support::test_dump::anonymous_chunk_excluding(
+            ArchiveVersion::V8,
+            0,
+            &body,
+            &children,
+        )
+    };
+    let geometry = list_chunk(&[anonymous(
         0,
-        &[
-            1_i32.to_le_bytes().as_slice(),
-            anonymous(
-                0,
-                &[utf16_bytes("GeometryKey"), utf16_bytes("geometry value")].concat(),
-            )
-            .as_slice(),
-        ]
-        .concat(),
-    );
-    let attributes = anonymous(
-        0,
-        &[
-            3_i32.to_le_bytes().as_slice(),
-            anonymous(
-                0,
-                &[utf16_bytes("$TEMP_OBJECT$"), utf16_bytes("temporary")].concat(),
-            )
-            .as_slice(),
-            anonymous(
-                0,
-                &[utf16_bytes("AttributeKey"), utf16_bytes("attribute value")].concat(),
-            )
-            .as_slice(),
-            anonymous(
-                0,
-                &[utf16_bytes("MixedCase"), utf16_bytes("mixed value")].concat(),
-            )
-            .as_slice(),
-        ]
-        .concat(),
-    );
+        &[utf16_bytes("GeometryKey"), utf16_bytes("geometry value")].concat(),
+    )]);
+    let attributes = list_chunk(&[
+        anonymous(
+            0,
+            &[utf16_bytes("$TEMP_OBJECT$"), utf16_bytes("temporary")].concat(),
+        ),
+        anonymous(
+            0,
+            &[utf16_bytes("AttributeKey"), utf16_bytes("attribute value")].concat(),
+        ),
+        anonymous(
+            0,
+            &[utf16_bytes("MixedCase"), utf16_bytes("mixed value")].concat(),
+        ),
+    ]);
     let geometry_start = 0;
     let attributes_start = geometry.len();
     let data = [geometry, attributes].concat();

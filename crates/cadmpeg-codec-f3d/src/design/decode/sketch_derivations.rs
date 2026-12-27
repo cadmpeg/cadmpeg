@@ -51,9 +51,7 @@ impl<'f, 'a> Frames<'f, 'a> {
         let frame = self.0.get(&u64::from(index))?;
         frame
             .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(guid)
+            .is_type(guid)
             .then(|| bytes.get(frame.start..frame.member_end))
             .flatten()
     }
@@ -179,13 +177,10 @@ fn decode_stream(
     let by_index = Frames::new(frames);
     let mut out = Vec::new();
     let mut undecoded = Vec::new();
-    for frame in frames.iter().filter(|frame| {
-        frame
-            .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(DERIVATION_TYPE)
-    }) {
+    for frame in frames
+        .iter()
+        .filter(|frame| frame.design_type.is_type(DERIVATION_TYPE))
+    {
         let decoded = (|| {
             let index = u32::try_from(frame.entity_id).ok()?;
             let payload = bytes.get(frame.start..frame.member_end)?;

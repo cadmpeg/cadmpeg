@@ -814,14 +814,20 @@ impl<'a> DecodeContext<'a> {
                                     key.clone(),
                                 ))
                             }?;
-                            match crate::subd::decode_mesh_proxy(
+                            let mut proxy_warnings = Diagnostics::new();
+                            let proxy_result = crate::subd::decode_mesh_proxy(
                                 self.scan.data,
                                 &extra,
                                 self.archive(),
                                 scale,
                                 subd_id,
                                 fingerprint,
-                            ) {
+                                &mut proxy_warnings,
+                            );
+                            for warning in proxy_warnings {
+                                self.scan_diagnostic(source_order, &warning);
+                            }
+                            match proxy_result {
                                 Ok(Some(decoded)) => {
                                     proxy_transferred = self.commit_subd_surface(
                                         source_order,

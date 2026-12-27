@@ -637,6 +637,21 @@ fn design_projection_gaps(
         }
     }
 
+    let mut unprojected_sketch_relations = NamedRecords::default();
+    let mut unprojected_sketch_pattern_states = NamedRecords::default();
+    for relation in &native.sketch_relations {
+        if projected_constraint_refs.contains(relation.id.as_str()) {
+            continue;
+        }
+        if crate::design::decode::sketch::sketch_pattern_state(relation)
+            .is_some_and(|state| state.stays_native())
+        {
+            unprojected_sketch_pattern_states.push(relation.id.as_str());
+        } else {
+            unprojected_sketch_relations.push(relation.id.as_str());
+        }
+    }
+
     let authored_scopes =
         match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
@@ -775,26 +790,8 @@ fn design_projection_gaps(
             })
             .map(|text| text.id.as_str())
             .collect(),
-        unprojected_sketch_relations: native
-            .sketch_relations
-            .iter()
-            .filter(|relation| {
-                !projected_constraint_refs.contains(relation.id.as_str())
-                    && crate::design::decode::sketch::sketch_pattern_neutral_state(relation)
-                        != Some(false)
-            })
-            .map(|relation| relation.id.as_str())
-            .collect(),
-        unprojected_sketch_pattern_states: native
-            .sketch_relations
-            .iter()
-            .filter(|relation| {
-                !projected_constraint_refs.contains(relation.id.as_str())
-                    && crate::design::decode::sketch::sketch_pattern_neutral_state(relation)
-                        == Some(false)
-            })
-            .map(|relation| relation.id.as_str())
-            .collect(),
+        unprojected_sketch_relations,
+        unprojected_sketch_pattern_states,
         unprojected_sketch_flags: native
             .design_sketch_placements
             .iter()
@@ -1471,34 +1468,19 @@ fn report_design_projection_gaps(
     Ok(())
 }
 
+/// The first BREP entry of each selected basename. An entry whose payload does
+/// not read has no facts.
 fn model_brep_candidates<'s>(
     scan: &'s ContainerScan<'_>,
     blob_names: &[String],
-) -> Result<Vec<&'s BrepFacts>, CodecError> {
-    let mut candidates = Vec::new();
-    for blob_name in blob_names {
-        let mut matches = container::design_breps(scan)
-            .filter(|brep| brep.name.rsplit('/').next() == Some(blob_name.as_str()));
-        let Some(brep) = matches.next() else {
-            if container::brep_entries(scan).any(|entry| {
-                entry.name.rsplit('/').next() == Some(blob_name.as_str())
-                    && entry.attributes.contains_key("payload_error")
-            }) {
-                continue;
-            }
-            return Err(CodecError::malformed(format_args!(
-                "Design body map references missing BREP entry {blob_name}"
-            )));
-        };
-        if matches.next().is_some() {
-            return Err(CodecError::malformed(format_args!(
-                "Design body map BREP basename is ambiguous: {blob_name}"
-            )));
-        }
-
-        candidates.push(brep);
-    }
-    Ok(candidates)
+) -> Vec<&'s BrepFacts> {
+    blob_names
+        .iter()
+        .filter_map(|name| {
+            container::design_breps(scan)
+                .find(|brep| brep.name.rsplit('/').next() == Some(name.as_str()))
+        })
+        .collect()
 }
 
 /// result names them.
@@ -2402,6 +2384,12 @@ impl<'a> F3dDecodeSession<'a> {
             self.given_up
                 .extend(scan.give_up_entry(self.ctx, &stream, cause, error)?);
         }
+        self.given_up
+            .extend(crate::design::decode::record::give_up_frames(
+                self.ctx,
+                scan,
+                act.given_up,
+            )?);
         self.native.act_entities = act.entities;
         self.native.act_guids = act.guids;
         self.native.act_registry_channels = act.registry_channels;
@@ -2621,18 +2609,20 @@ impl<'a> F3dDecodeSession<'a> {
                 &mut self.ir.model,
                 &local_components,
             ));
+        let placed_components = has_assembly.then(|| {
+            act_roles::PlacedComponents::new(
+                &local_components,
+                &prereqs.design_component_occurrences,
+            )
+        });
         let unresolved_links = self
             .native
             .act_component_links
             .iter()
             .filter(|link| {
-                !act_roles::resolved(
-                    link.stream(),
-                    link.references.tracked_entity,
-                    &local_components,
-                    &prereqs.design_component_occurrences,
-                    has_assembly,
-                )
+                placed_components.as_ref().is_some_and(|placed| {
+                    !placed.resolves(link.stream(), link.references.tracked_entity)
+                })
             })
             .map(|link| link.id().as_str())
             .collect::<NamedRecords>();
@@ -2691,7 +2681,6 @@ impl<'a> F3dDecodeSession<'a> {
                     .xref_table()
                     .map_or(&[], |table| table.references.as_slice()),
                 crate::design::decode::removed_occurrences::decode_removals(
-                    self.ctx,
                     self.scan,
                     &prereqs.design_parameter_scopes,
                     prereqs.feature_timelines().unwrap_or_default(),
@@ -3420,6 +3409,7 @@ pub(crate) fn decode_archive_member<'a>(
     token: NativeToken,
     scan: &'a ContainerScan<'a>,
     dialects: &cadmpeg_core::dialect::DialectLayers,
+    member: &str,
     design: bool,
     native_compact: NativeCompact,
 ) -> Result<AuthoredDecoded, CodecError> {
@@ -3429,6 +3419,7 @@ pub(crate) fn decode_archive_member<'a>(
         scan,
         crate::report::ReportScope::ArchiveMember {
             layers: dialects.clone(),
+            member: member.to_owned(),
             design,
         },
         std::collections::BTreeMap::new(),
@@ -3563,7 +3554,7 @@ fn decode_scanned_document<'a>(
                 crate::design::decode::body::design_model_selection_and_bindings(ctx, scan)?;
             (sel, bind, None)
         };
-    let model_breps = model_brep_candidates(scan, &model_selection.blob_names)?;
+    let model_breps = model_brep_candidates(scan, &model_selection.blob_names);
     let only_history_bodies = !unbound_body_bindings.is_empty()
         && unbound_body_bindings
             .iter()
@@ -3857,7 +3848,15 @@ fn project_inline_meshes(
     native: &mut F3dNative,
     report: &mut DecodeBody,
 ) -> Result<usize, CodecError> {
-    let meshes = match crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan) {
+    let mut unread = NamedRecords::default();
+    let decoded = crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan, &mut unread);
+    if !unread.is_empty() {
+        report.losses.push(F3dLossCode::MeshInlineUndecoded.note_records(
+            &unread,
+            "record(s) of a mesh in a Design stream have a type version that the decoder does not read; the mesh stays native.",
+        ));
+    }
+    let meshes = match decoded {
         Ok(meshes) => meshes,
         Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
         Err(e) => {
@@ -3999,7 +3998,8 @@ fn project_mesh_bodies(
     for texture in native
         .design_mesh_features
         .iter()
-        .flat_map(|feature| feature.texture_table.resources())
+        .flat_map(|feature| &feature.texture_table)
+        .flat_map(cadmpeg_f3d_native::records::mesh::DesignMeshTextureTable::resources)
     {
         if ir
             .model
@@ -4024,7 +4024,11 @@ fn project_mesh_bodies(
     let mut texture_tables = std::collections::HashMap::new();
     for feature in &native.design_mesh_features {
         let mut texture_table = Vec::new();
-        for texture in feature.texture_table.resources_in_flags_order() {
+        for texture in feature
+            .texture_table
+            .iter()
+            .flat_map(|table| table.resources_in_flags_order())
+        {
             let source_id = texture.resource_guid.as_str().to_owned();
             let asset = texture.asset.clone();
             texture_table.push((source_id, asset));
@@ -4065,12 +4069,22 @@ fn project_mesh_bodies(
             .ok_or_else(|| {
                 CodecError::Malformed("F3D joined mesh body has no owning texture table".into())
             })?;
-        let texture_assignments = mesh_texture_assignments(
+        let (texture_assignments, unresolved_textures) = mesh_texture_assignments(
             ctx,
             body.texture_ids.as_deref(),
             &texture_table,
             body.tessellation.triangle_count(),
         )?;
+        if unresolved_textures > 0 {
+            let mesh = body.tessellation.id.as_str();
+            let triangles = body.tessellation.triangle_count();
+            let numbers = body.texture_ids.as_ref().map_or(0, Vec::len);
+            report.losses.push(F3dLossCode::MeshTextureUnresolved.note(if numbers == triangles {
+                format!("{unresolved_textures} triangle(s) of mesh body {mesh} name no texture of the Design texture table; they stay untextured.")
+            } else {
+                format!("mesh body {mesh} states {numbers} texture number(s) for {triangles} triangle(s); the mesh stays untextured.")
+            }));
+        }
         for (domain, count) in body.unresolved_attributes {
             *unresolved.entry(domain).or_default() += count;
         }
@@ -4092,37 +4106,42 @@ fn project_mesh_bodies(
     Ok(projection)
 }
 
+/// The texture assignments of a mesh, and the triangles whose texture number
+/// names no texture. A number list of another length than the triangle list
+/// assigns no texture.
 fn mesh_texture_assignments(
     ctx: &DecodeContext<'_>,
     texture_ids: Option<&[u32]>,
     textures: &[(String, cadmpeg_ir::assets::AssetId)],
     triangle_count: usize,
-) -> Result<Vec<cadmpeg_ir::tessellation::TessellationTextureAssignment>, CodecError> {
+) -> Result<
+    (
+        Vec<cadmpeg_ir::tessellation::TessellationTextureAssignment>,
+        usize,
+    ),
+    CodecError,
+> {
     let Some(texture_ids) = texture_ids else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     };
     if texture_ids.len() != triangle_count {
-        return Err(CodecError::Malformed(
-            "F3D mesh texture-id count differs from the triangle count".into(),
-        ));
+        return Ok((Vec::new(), triangle_count));
     }
+    let mut unresolved = 0;
     let mut triangles =
         ctx.alloc_filled(textures.len(), Vec::new(), "f3d mesh texture assignments")?;
     for (triangle, texture_id) in texture_ids.iter().enumerate() {
         if *texture_id == 0 {
             continue;
         }
-        let index = texture_id
-            .checked_sub(1)
-            .and_then(|index| usize::try_from(index).ok())
-            .filter(|index| *index < textures.len())
-            .ok_or_else(|| {
-                CodecError::Malformed(
-                    "F3D mesh triangle texture id names no Design texture resource".into(),
-                )
-            })?;
-
-        triangles[index].push(u32::try_from(triangle).map_err(|_| {
+        let assigned = usize::try_from(*texture_id - 1)
+            .ok()
+            .and_then(|index| triangles.get_mut(index));
+        let Some(assigned) = assigned else {
+            unresolved += 1;
+            continue;
+        };
+        assigned.push(u32::try_from(triangle).map_err(|_| {
             CodecError::Malformed("F3D mesh triangle ordinal is out of range".into())
         })?);
     }
@@ -4140,7 +4159,7 @@ fn mesh_texture_assignments(
             triangles,
         });
     }
-    Ok(assignments)
+    Ok((assignments, unresolved))
 }
 
 fn report_unresolved_mesh_attributes(
@@ -4389,14 +4408,8 @@ pub(crate) fn apply_carrier_classification(
     }
 }
 
-fn apply_mesh_body_classification(
-    report: &mut DecodeBody,
-    current_brep_streams: usize,
-    bodies: usize,
-) {
-    if current_brep_streams > 0 {
-        return;
-    }
+/// A document that needs no B-rep geometry has transferred its geometry.
+fn settle_geometry_transferred(report: &mut DecodeBody) {
     report.losses.retain(|loss| {
         !matches!(
             loss.code.taxonomy(),
@@ -4406,6 +4419,17 @@ fn apply_mesh_body_classification(
         )
     });
     report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(report.transfer.depth(), true);
+}
+
+fn apply_mesh_body_classification(
+    report: &mut DecodeBody,
+    current_brep_streams: usize,
+    bodies: usize,
+) {
+    if current_brep_streams > 0 {
+        return;
+    }
+    settle_geometry_transferred(report);
     push_loss_vec(
         &mut report.losses,
         F3dLossCode::MeshVertexPrecisionReduced,
@@ -4436,15 +4460,7 @@ fn apply_bodyless_design_classification(
     {
         return;
     }
-    report.losses.retain(|loss| {
-        !matches!(
-            loss.code.taxonomy(),
-            LossTaxonomy::GeometryNotTransferred
-                | LossTaxonomy::TopologyNotTransferred
-                | LossTaxonomy::MissingGeometryStream
-        )
-    });
-    report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(report.transfer.depth(), true);
+    settle_geometry_transferred(report);
     if empty_design {
         report.losses.push(F3dLossCode::EmptyDesign.note(
             "empty design: the document selects no body and declares no body, sketch entity, reference image, or Design record",
@@ -4671,17 +4687,24 @@ fn decode_result(
         &mut ir,
         &mut source_fidelity,
     )?);
-    let archive_member = matches!(
-        report_scope,
-        crate::report::ReportScope::ArchiveMember { .. }
-    );
-    if archive_member {
+    let archive_member = match &report_scope {
+        crate::report::ReportScope::ArchiveMember { member, .. } => Some(member.as_str()),
+        crate::report::ReportScope::Standalone => None,
+    };
+    if archive_member.is_some() {
         report
             .losses
             .extend(crate::tree::state_root_definition(ctx, token, &mut ir)?);
         crate::design::decode::units::state_document_units(scan, &mut ir, &mut report.losses);
     }
-    crate::cam::project::collect(ctx, token, scan, &mut ir, &mut report.losses)?;
+    crate::cam::project::collect(
+        ctx,
+        token,
+        scan,
+        archive_member,
+        &mut ir,
+        &mut report.losses,
+    )?;
     let source = crate::report::classify_document(
         scan,
         report_scope,
@@ -6159,7 +6182,14 @@ impl SelectedBreps {
             });
         }
         let mut body_selectors = match selected_body_keys.get(blob_name) {
-            Some(keys) => part.body_selectors_for(keys, reads_ordinals)?,
+            Some(keys) => {
+                let (selectors, contested) = part.body_selectors_for(keys, reads_ordinals);
+                for selector in contested {
+                    part.contested_selectors
+                        .push(&format!("{blob_name}: {selector}"));
+                }
+                selectors
+            }
             None => part.body_selectors(),
         };
         for body in &mut part.asm.bodies {
@@ -6186,7 +6216,7 @@ impl SelectedBreps {
             } else {
                 part.qualify_ids(ctx, cadmpeg_f3d_native::ids::ID_FORMAT, namespace)?;
                 body_selectors = match selected_body_keys.get(blob_name) {
-                    Some(keys) => part.body_selectors_for(keys, reads_ordinals)?,
+                    Some(keys) => part.body_selectors_for(keys, reads_ordinals).0,
                     None => part.body_selectors(),
                 };
             }
@@ -6388,6 +6418,7 @@ fn build_geometry_ir(
         creation_timestamps,
         sketch_region_bodies_omitted: _,
         ordinal_blobs: _,
+        contested_selectors: _,
     } = brep;
     let (records, remainder) = transfer_typed(ctx, &mut ir, asm)?;
     let native = F3dNative {
@@ -6577,6 +6608,12 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         F3dLossCode::SketchRegionBodyOmitted,
         &decoded.sketch_region_bodies_omitted,
         "sketch-region body record(s) of a keyless BREP blob are not model bodies and stay in the BREP stream.",
+    );
+    push_named(
+        &mut losses,
+        F3dLossCode::BodySelectorAmbiguous,
+        &decoded.contested_selectors,
+        "body selector(s) name two bodies of their BREP blob, or a body that a lower selector names; the first body stands, and a body that no selector names is left out.",
     );
     for blob in &decoded.ordinal_blobs {
         push_loss_vec(

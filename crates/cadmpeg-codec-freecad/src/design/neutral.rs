@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::num::NonZeroI8;
 use std::ops::Range;
 
-use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{
     self, format_unit, shortest_decimal, Expression, ExpressionDialect, Node,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::edit::parameter_expression_matches;
 
 use super::cell_content::formula::{self, Kind, Scope};
 use super::cell_content::neutral;

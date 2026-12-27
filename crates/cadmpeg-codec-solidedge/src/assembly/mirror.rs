@@ -19,8 +19,7 @@ use cadmpeg_ir::design::ops::assembly::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
-    Picks, Selection, StepRef,
+    Anchor, Members, OccurrencePath, OrderedSelection, PathStep, Picked, Picks, Selection, StepRef,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -87,6 +86,14 @@ fn read_ref_block(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     }
     let id = View::u32_le_at(bytes, at + 32)?;
     Some((id, end))
+}
+
+fn read_pair(bytes: &[u8]) -> Option<(u32, u32, u32)> {
+    let (seed, after_seed) = read_ref_block(bytes, 0)?;
+    let copy = View::u32_le_at(bytes, after_seed)?;
+    let external = View::u32_le_at(bytes, after_seed.checked_add(4)?)?;
+    let (repeated, _) = read_ref_block(bytes, after_seed.checked_add(8)?)?;
+    (repeated == copy).then_some((seed, copy, external))
 }
 
 struct Making {
@@ -305,18 +312,7 @@ fn mirror_plane(
 }
 
 fn component_pick(step: StepRef) -> Picked {
-    Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: step,
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::component(OccurrencePath(vec![PathStep::new(step)]))
 }
 
 fn read_mirror(
@@ -377,56 +373,79 @@ fn read_mirror(
     let mut inferred = Vec::new();
     let mut pending = Vec::new();
     let mut native_seeds = Vec::new();
-    let mut seen_seeds = BTreeSet::new();
-    let mut seen_copies = BTreeSet::new();
-    for pair in pairs.chunks_exact(PAIR_ENTRY_LEN) {
-        let (seed_id, after_seed) = read_ref_block(pair, 0)?;
-        let copy_id = View::u32_le_at(pair, after_seed)?;
-        let ext_ref_id = View::u32_le_at(pair, after_seed.checked_add(4)?)?;
-        let (copy_repeat, _) = read_ref_block(pair, after_seed.checked_add(8)?)?;
-        if copy_repeat != copy_id
-            || (!linked && seed_id == copy_id)
-            || !seen_seeds.insert(seed_id)
-            || !seen_copies.insert(copy_id)
-        {
-            return None;
-        }
-        let seed_placed = if linked {
-            None
-        } else {
-            Some(placements.get(&seed_id)?)
+    let mut unread_results = Vec::new();
+    let entries: Vec<_> = pairs.chunks_exact(PAIR_ENTRY_LEN).map(read_pair).collect();
+    let mut seed_counts = BTreeMap::<u32, usize>::new();
+    let mut copy_counts = BTreeMap::<u32, usize>::new();
+    for &(seed, copy, _) in entries.iter().flatten() {
+        *seed_counts.entry(seed).or_default() += 1;
+        *copy_counts.entry(copy).or_default() += 1;
+    }
+    for (bytes, entry) in pairs.chunks_exact(PAIR_ENTRY_LEN).zip(entries) {
+        let Some((seed_id, copy_id, ext_ref_id)) = entry else {
+            unread_results.push(View::u32_le_at(bytes, REF_BLOCK_LEN)?);
+            continue;
         };
-        let seed_transform = seed_placed
-            .map(|seed| seed.transform.as_ref().copied())
-            .transpose()
-            .ok()?;
-        let copy_placed = placements.get(&copy_id)?;
-        let copy_transform = *copy_placed.transform.as_ref().ok()?;
-        let site_opposite = seed_placed.map(|seed| seed.site != copy_placed.site);
-        let (orientation, opposite_hand) = if let Some(making) = cluster
-            .object_of_class(types, ext_ref_id, EXT_REF_CLASS)
-            .and_then(|object| read_making(object.bytes))
+        if (!linked && seed_id == copy_id)
+            || seed_counts.get(&seed_id) != Some(&1)
+            || copy_counts.get(&copy_id) != Some(&1)
         {
-            let seed = seed_transform.unwrap_or(making.seed);
-            if site_opposite.is_some_and(|opposite| making.rotated() == opposite)
-                || !making.seed.agrees_with(seed, EPS_MIRROR_MM, EPS_MIRROR_ROT)
-                || !making.gives(&plane_value, seed, copy_transform)
-            {
-                return None;
+            unread_results.push(copy_id);
+            continue;
+        }
+        let read_result = || {
+            let seed_placed = if linked {
+                None
+            } else {
+                Some(placements.get(&seed_id)?)
+            };
+            let seed_transform = seed_placed
+                .map(|seed| seed.transform.as_ref().copied())
+                .transpose()
+                .ok()?;
+            let copy_placed = placements.get(&copy_id)?;
+            let copy_transform = *copy_placed.transform.as_ref().ok()?;
+            let site_opposite = seed_placed.map(|seed| seed.site != copy_placed.site);
+            let external = cluster.object_of_class(types, ext_ref_id, EXT_REF_CLASS);
+            let making = match external {
+                Some(object) if object.bytes.len() >= external::PART_PLANE_NORMAL + 24 => {
+                    Some(read_making(object.bytes)?)
+                }
+                _ => None,
+            };
+            let (orientation, opposite_hand) = if let Some(making) = &making {
+                let seed = seed_transform.unwrap_or(making.seed);
+                if site_opposite.is_some_and(|opposite| making.rotated() == opposite)
+                    || !making.seed.agrees_with(seed, EPS_MIRROR_MM, EPS_MIRROR_ROT)
+                    || !making.gives(&plane_value, seed, copy_transform)
+                {
+                    return None;
+                }
+                (making.orientation()?, !making.rotated())
+            } else {
+                (
+                    inferred_orientation(&plane_value, seed_transform?, copy_transform)?,
+                    site_opposite?,
+                )
+            };
+            Some((seed_placed, copy_placed, orientation, opposite_hand, making))
+        };
+        let Some((seed_placed, copy_placed, orientation, opposite_hand, making)) = read_result()
+        else {
+            unread_results.push(copy_id);
+            continue;
+        };
+        if let Some(making) = &making {
+            if part_plane_options(&mut native_options, copy_id, making).is_none() {
+                unread_results.push(copy_id);
+                continue;
             }
-            let orientation = making.orientation()?;
             if matches!(orientation, MirrorOrientation::SeedAxes { about: None, .. }) {
                 pending.push(copy_id);
             }
-            part_plane_options(&mut native_options, copy_id, &making)?;
-            (orientation, !making.rotated())
         } else {
             inferred.push(copy_id);
-            (
-                inferred_orientation(&plane_value, seed_transform?, copy_transform)?,
-                site_opposite?,
-            )
-        };
+        }
         let step = if let Some(seed) = seed_placed {
             seed_ids.push(seed_id);
             StepRef::Occurrence(seed.occurrence.clone())
@@ -440,12 +459,21 @@ fn read_mirror(
         copy_ids.push(copy_id);
         seed_picks.push(component_pick(step));
         results.push(MirrorResult {
-            occurrence: copy_placed.occurrence.clone(),
             orientation: (!opposite_hand).then_some(orientation),
+            ..MirrorResult::new(copy_placed.occurrence.clone())
         });
     }
-    let incomplete = !pending.is_empty() || !native_seeds.is_empty();
+    if results.is_empty() {
+        return None;
+    }
+    let incomplete = !pending.is_empty() || !native_seeds.is_empty() || !unread_results.is_empty();
     let mut source_settings = NativeOptions::new();
+    if !unread_results.is_empty() {
+        source_settings.insert(
+            cadmpeg_ir::codec_name!("solidedge:native-result-objects"),
+            object_list(unread_results),
+        );
+    }
     if !inferred.is_empty() {
         source_settings.insert(
             cadmpeg_ir::codec_name!("solidedge:inferred-result-objects"),
@@ -464,32 +492,22 @@ fn read_mirror(
             object_list(pending),
         );
     }
-    let seeds: OrderedSelection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(seed_picks).ok()?),
-        native: None,
-    };
+    let seeds: OrderedSelection =
+        Selection::new(Anchor::Input, Picks::Named(Members::new(seed_picks).ok()?));
     let feature = Feature {
-        id: feature_id(object.id),
         name: (!name.is_empty()).then_some(name),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::MirrorComponents(Box::new(MirrorComponents {
-                seeds,
-                plane: plane_construction,
-                results,
-                native_options,
-                source_settings,
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         unstated: incomplete.then_some(cadmpeg_ir::topology::Unstated::Members),
-        native_ref: None,
+        ..Feature::new(
+            feature_id(object.id),
+            FeatureDefinition::new(FeatureOperation::MirrorComponents(Box::new(
+                MirrorComponents {
+                    results,
+                    native_options,
+                    source_settings,
+                    ..MirrorComponents::new(seeds, plane_construction)
+                },
+            ))),
+        )
     };
     Some(DecodedMirror {
         object: object.id,

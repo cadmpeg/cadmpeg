@@ -44,22 +44,12 @@ pub(crate) fn design_parameter(
         );
     }
     Ok(DesignParameter {
-        id,
-        scope,
         owner,
-        position: None,
         name: NonBlankString::new(parameter.name.clone()),
         kind: Some(value_kind(parameter.kind)),
-        unit: None,
-        definition: ParameterDefinition::Expression(definition),
         value: Some(value),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
         source_settings,
-        native_ref: None,
+        ..DesignParameter::new(id, scope, ParameterDefinition::Expression(definition))
     })
 }
 

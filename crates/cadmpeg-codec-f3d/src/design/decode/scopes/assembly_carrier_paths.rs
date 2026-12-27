@@ -146,16 +146,23 @@ fn exact_class_363_operand_path(
                 return None;
             }
         }
+        let guids = |at| {
+            identity_guid_pair(
+                bytes,
+                at,
+                class_363_identity::OCCURRENCE_GUID,
+                class_363_identity::COMPONENT_IDENTITY_GUID,
+            )
+            .transpose()
+        };
         let (occurrence_guid, identity_guid, occurrence_guid_offset, identity_guid_offset) =
-            match exact_class_363_identity_guids(bytes, leading_identity.start) {
-                Ok(Some(value)) => value,
-                Ok(None) => return None,
+            match guids(leading_identity.start)? {
+                Ok(value) => value,
                 Err(error) => return Some(Err(error)),
             };
         let (terminal_occurrence_guid, terminal_identity_guid, _, _) =
-            match exact_class_363_identity_guids(bytes, terminal_identity.start) {
-                Ok(Some(value)) => value,
-                Ok(None) => return None,
+            match guids(terminal_identity.start)? {
+                Ok(value) => value,
                 Err(error) => return Some(Err(error)),
             };
         if occurrence_guid != terminal_occurrence_guid || identity_guid != terminal_identity_guid {
@@ -385,24 +392,4 @@ fn exact_class_363_node_frame(
         start,
         scope_reference: class_363_child::SCOPE_REFERENCE,
     })
-}
-
-fn exact_class_363_identity_guids(
-    bytes: &[u8],
-    start: usize,
-) -> Result<
-    Option<(
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        u64,
-        u64,
-    )>,
-    CodecError,
-> {
-    identity_guid_pair(
-        bytes,
-        start,
-        class_363_identity::OCCURRENCE_GUID,
-        class_363_identity::COMPONENT_IDENTITY_GUID,
-    )
 }

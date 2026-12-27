@@ -651,7 +651,16 @@ fn assert_placed_once(result: &cadmpeg_ir::codec::DecodeResult, expected: &[(u32
                 _ => 0,
             })
             .sum();
-        assert_eq!(creators, 1);
+        assert!(creators <= 1);
+        let owners = result
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .flat_map(|definition| &definition.occurrences)
+            .filter(|id| **id == occurrence)
+            .count();
+        assert_eq!(owners, 1);
     }
 }
 
@@ -822,26 +831,14 @@ fn a_missing_or_unread_external_reference_infers_the_reversed_axis() {
 }
 
 #[test]
-fn placement_or_mode_disagreements_keep_the_native_definition_and_placed_parts() {
+fn seed_placement_and_result_rotation_disagreements_remain_native() {
     let seeds = [placed(20, 10, [0.030, 0.0, 0.0])];
     let rotation = [-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0];
     let cases = [
         (
-            placed(21, 10, [-0.031, 0.0, 0.0]),
-            5,
-            IDENTITY,
-            [0.030, 0.0, 0.0],
-        ),
-        (
             placed(21, 10, [-0.030, 0.0, 0.0]),
             5,
             rotation,
-            [0.030, 0.0, 0.0],
-        ),
-        (
-            placed(21, 10, [-0.030, 0.0, 0.0]),
-            1,
-            IDENTITY,
             [0.030, 0.0, 0.0],
         ),
         (
@@ -993,7 +990,7 @@ fn conflicting_part_plane_kinds_and_unrepresentable_normals_remain_native() {
 }
 
 #[test]
-fn duplicate_self_and_missing_pair_occurrences_remain_native() {
+fn duplicate_pair_occurrences_remain_native() {
     let seeds = [
         placed(20, 10, [0.030, 0.0, 0.0]),
         placed(22, 10, [0.010, 0.0, 0.0]),
@@ -1010,9 +1007,6 @@ fn duplicate_self_and_missing_pair_occurrences_remain_native() {
     for (offset, value, repeat) in [
         (entries + 80 + 32, 20, None),
         (entries + 80 + 36, 21, Some(entries + 80 + 44 + 32)),
-        (entries + 32, 21, None),
-        (entries + 32, 999, None),
-        (entries + 36, 999, Some(entries + 44 + 32)),
     ] {
         let result = decode(assembly_copy_document(
             &seeds,
@@ -1213,5 +1207,143 @@ fn a_linked_seed_without_a_readable_reference_remains_native() {
         )));
         assert!(has_loss(&result, "assembly.copy-operands-pending"));
         assert_placed_once(&result, &[(20, [30.0, 0.0, 0.0]), (21, [-30.0, 0.0, 0.0])]);
+    }
+}
+
+#[test]
+fn an_unread_result_keeps_the_other_result_typed_and_every_occurrence_placed() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::topology::Unstated;
+
+    let seeds = [
+        placed(20, 10, [0.030, 0.0, 0.0]),
+        placed(22, 10, [0.010, 0.0, 0.0]),
+    ];
+    let copies = [
+        placed(21, 10, [-0.030, 0.0, 0.0]),
+        placed(23, 10, [-0.010, 0.0, 0.0]),
+    ];
+    for linked in [false, true] {
+        for bad_index in 0..2 {
+            for damage in 0..13 {
+                if linked && matches!(damage, 1 | 6 | 10) || !linked && damage == 8 {
+                    continue;
+                }
+                let mut copies = copies
+                    .each_ref()
+                    .map(|copy| placed(copy.id, copy.site, copy.translation));
+                if damage == 9 {
+                    copies[bad_index].translation[1] = 0.001;
+                }
+                let mut externals: Vec<_> = seeds
+                    .iter()
+                    .map(|seed| Some(seed.copy_external_body(5, 1, [0.0; 3], [1.0, 0.0, 0.0])))
+                    .collect();
+                let external = externals[bad_index].as_mut().unwrap();
+                match damage {
+                    0 => external[175 - 8..179 - 8].copy_from_slice(&99_u32.to_le_bytes()),
+                    1 => external[56 - 8..60 - 8].copy_from_slice(&1_u32.to_le_bytes()),
+                    2 => external[164 - 8..172 - 8].copy_from_slice(&2.0_f64.to_le_bytes()),
+                    3 => external[172 - 8] = 0,
+                    4 => external[203 - 8..211 - 8].copy_from_slice(&f64::NAN.to_le_bytes()),
+                    5 => external[140 - 8..148 - 8].copy_from_slice(&0.031_f64.to_le_bytes()),
+                    6..=12 => {}
+                    _ => unreachable!(),
+                }
+                let result = decode(assembly_copy_document(
+                    &seeds,
+                    &copies,
+                    &[],
+                    &externals,
+                    |copy| {
+                        let end = 8 + 2 * "Mirror".len();
+                        if linked {
+                            copy[end..end + 4].copy_from_slice(&2_u32.to_le_bytes());
+                            copy[end + 4..end + 8].copy_from_slice(&600_u32.to_le_bytes());
+                        }
+                        let pair = end + 36 + 80 * bad_index;
+                        let (offset, value) = match damage {
+                            6 => (pair + 32, 999_u32),
+                            7 => (pair + 36, 999_u32),
+                            8 => (pair + 40, 999_u32),
+                            10 => (pair + 32, copies[bad_index].id),
+                            11 => (pair, 0_u32),
+                            12 => (pair + 76, 999_u32),
+                            _ => return,
+                        };
+                        copy[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+                        if damage == 7 {
+                            copy[pair + 76..pair + 80].copy_from_slice(&value.to_le_bytes());
+                        }
+                    },
+                ));
+                let mirror = typed_mirror(&result);
+                assert_eq!(mirror.results.len(), 1);
+                assert_eq!(
+                    mirror.results[0].occurrence,
+                    super::super::occurrence_id(copies[1 - bad_index].id)
+                );
+                assert_eq!(
+                    mirror
+                        .source_settings
+                        .get(&cadmpeg_ir::codec_name!("solidedge:native-result-objects")),
+                    Some(&NativeOption::List(vec![NativeOption::Integer(
+                        Dimension::Literal(i64::from(if damage == 7 {
+                            999
+                        } else {
+                            copies[bad_index].id
+                        }))
+                    )]))
+                );
+                let feature = result
+                    .ir()
+                    .design
+                    .features
+                    .iter()
+                    .find(|feature| {
+                        matches!(
+                            feature.definition.operation,
+                            FeatureOperation::MirrorComponents(_)
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(feature.unstated, Some(Unstated::Members));
+                assert!(has_loss(&result, "assembly.copy-operands-pending"));
+                assert!(!has_loss(&result, "assembly.copy-assumed"));
+                assert_placed_once(
+                    &result,
+                    &[
+                        (20, [30.0, 0.0, 0.0]),
+                        (22, [10.0, 0.0, 0.0]),
+                        (
+                            21,
+                            [
+                                -30.0,
+                                if damage == 9 && bad_index == 0 {
+                                    1.0
+                                } else {
+                                    0.0
+                                },
+                                0.0,
+                            ],
+                        ),
+                        (
+                            23,
+                            [
+                                -10.0,
+                                if damage == 9 && bad_index == 1 {
+                                    1.0
+                                } else {
+                                    0.0
+                                },
+                                0.0,
+                            ],
+                        ),
+                    ],
+                );
+                assert!(validate_neutral(result.ir()).unwrap().is_ok());
+            }
+        }
     }
 }

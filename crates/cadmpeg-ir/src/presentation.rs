@@ -11,8 +11,6 @@ use crate::ids::{
     ProductDefinitionId, SurfaceId, VertexId,
 };
 
-pub mod carriers;
-
 /// A model or presentation object assigned to a layer.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,
@@ -20,6 +18,7 @@ pub mod carriers;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PresentationItem {
     /// Shape body.
     Body {
@@ -93,6 +92,7 @@ pub enum PresentationItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PresentationLayer {
     /// Stable layer identity.
     pub id: LayerId,
@@ -136,6 +136,8 @@ pub struct PresentationLayer {
     )]
     pub native_ref: Option<Identity>,
 }
+
+entity_schema!(PresentationLayer, PresentationLayer);
 
 impl PresentationLayer {
     pub(crate) fn each_item_mut(
@@ -377,5 +379,3 @@ mod tests {
 cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
 cadmpeg_core::named_optional_field!(deserialize_description, String, "description");
-
-mod identity_rewrite;

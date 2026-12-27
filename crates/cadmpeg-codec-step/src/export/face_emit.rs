@@ -22,8 +22,9 @@ use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
@@ -45,9 +46,9 @@ use super::{
     is_neutral_extrusion, single_vertex, will_emit_procedural_curve, will_emit_procedural_surface,
     FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, WrittenAnalyticSurface, WrittenSurface,
 };
+use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 const START_CLEARANCE_GAIN: f64 = 1.0e-12;

@@ -10,8 +10,8 @@ use super::topology_cache::TopologyQueryCache;
 use super::{
     EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9,
 };
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
-use cadmpeg_f3d_native::history_records::sole_relation_members;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashSet};
 use std::hash::BuildHasher;
@@ -420,32 +420,16 @@ pub(super) fn resolve_bounded_face_recipe_target<'a>(
         target_candidates.retain(|face| candidates.contains(face));
     }
     let mut construction_faces = Vec::new();
-    'bodies: for body in inserted_bodies {
-        let Some(regions) = sole_relation_members(&result.body_regions, *body) else {
-            continue;
-        };
-        let mut unique = None;
-        let mut ambiguous = false;
-        for region in regions {
-            let Some(shells) = sole_relation_members(&result.region_shells, *region) else {
-                continue 'bodies;
-            };
-            for shell in shells {
-                let Some(faces) = sole_relation_members(&result.shell_faces, *shell) else {
-                    continue 'bodies;
-                };
-                for face in faces {
-                    if unique.is_some_and(|prior| prior != *face) {
-                        ambiguous = true;
-                    }
-                    unique = Some(*face);
-                }
-            }
-        }
-        if !ambiguous {
-            if let Some(face) = unique {
-                construction_faces.push(face);
-            }
+    let result_bodies = CompleteBodyIndex::new(result);
+    for body in inserted_bodies {
+        if let Some([face]) = result_bodies
+            .relation_faces(
+                cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Body,
+                *body,
+            )
+            .as_deref()
+        {
+            construction_faces.push(*face);
         }
     }
     if construction_faces.is_empty() {

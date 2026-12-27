@@ -4,6 +4,7 @@
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::scopes::shared_frames::marked_reference;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::metastream::next_indexed_record_offset_with_index;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -232,10 +233,7 @@ fn parse_canvas_layout(
             layout,
             "8EF00D65-F18D-4179-A644-FE0CA39943D6",
         )? != component_entity_suffix
-        || bytes
-            .get(component_at + layout.reference_len()..asset_at)?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(bytes, component_at + layout.reference_len()..asset_at)
     {
         return None;
     }
